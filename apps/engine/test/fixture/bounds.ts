@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { storeRows } from "../platform-engine.ts";
 import { type Answer, composed, composedBehindFront, field, listIn, rewritten } from "./harness.ts";
 
+const longestCall = 60_000;
+const clockDifference = 500;
+
 describe("the request counts of a signed-in account through its Chrome", () => {
   test("a list with details sends one request for an empty list, one more per conversation up to two, and refuses three before any detail", async () => {
     const seen = await composedBehindFront({}, async ({ call, sent }, front) => {
@@ -140,7 +143,7 @@ describe("the request counts of a signed-in account through its Chrome", () => {
         },
         async () => {
           const { error } = await call("get_conversation", { id: "c-2" });
-          return { error, early: performance.now() - start < 60_000 };
+          return { error, waited: performance.now() - start };
         },
       );
       const slow = front.during(
@@ -155,8 +158,9 @@ describe("the request counts of a signed-in account through its Chrome", () => {
       );
       const [passed, refused] = await Promise.all([slow, late]);
       const end = await Promise.race([aborted.promise, Bun.sleep(5_000).then(() => "running")]);
-      return { passed, refused, end, stored: storeRows(root, "a", "SELECT id FROM entity WHERE kind = 'conversation' AND id LIKE 'c-%'") };
+      return { waited: refused.waited, outcome: { passed, refused: refused.error, end, stored: storeRows(root, "a", "SELECT id FROM entity WHERE kind = 'conversation' AND id LIKE 'c-%'") } };
     });
-    expect(seen).toEqual({ passed: "c-1", refused: { error: "OutcomeUnknown", early: false }, end: "aborted", stored: [["c-1"]] });
+    expect(seen.outcome).toEqual({ passed: "c-1", refused: "OutcomeUnknown", end: "aborted", stored: [["c-1"]] });
+    expect(seen.waited).toBeGreaterThan(longestCall - clockDifference);
   }, 120_000);
 });

@@ -964,11 +964,33 @@ describe("the sign-in window of an account", () => {
     return { minimized: bounds.windowState === "minimized", minimize: () => Effect.runPromise(chrome.call("Browser.setWindowBounds", { windowId, bounds: { windowState: "minimized" } })) };
   };
 
+  const opensAt = (site: FixtureSite["Service"], generation: Watched, page: string) => settles(async () => (await evaluateIn(generation, page, "location.origin")) === site.origin, "The page of the sign-in window");
+
+  const activated = ({ chrome }: Watched, targetId: string) => Effect.runPromise(chrome.call("Target.activateTarget", { targetId }));
+
+  const belongsTo = (front: string, { pid }: { readonly pid: number }) => (process.platform === "linux" ? front !== "" : front.endsWith(`:${pid}`));
+
+  const clickedApp = async (heir?: number) => {
+    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "../../../packages/browser/test/other-app-win32.ts"), ...(heir === undefined ? [] : [String(heir)])], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+    children.push(child);
+    const { value } = await child.stdout.getReader().read();
+    expect(JSON.parse(new TextDecoder().decode(value))).toEqual({ front: true, allowed: heir !== undefined });
+    return child;
+  };
+
   const inFront = async ({ generation, page }: { readonly generation: Watched; readonly page: string }, site: FixtureSite["Service"], look: () => string, besides = "") => {
-    await settles(async () => (await evaluateIn(generation, page, "location.origin")) === site.origin, "The page of the sign-in window");
-    await settles(async () => look() !== "" && look() !== besides, "The window in front");
+    await opensAt(site, generation, page);
     await Bun.sleep(1_000);
-    return look();
+    if (process.platform === "win32" && !belongsTo(look(), generation)) {
+      await clickedApp(generation.pid);
+      await activated(generation, page);
+    }
+    let front = "";
+    await settles(async () => {
+      front = look();
+      return belongsTo(front, generation) && front !== besides;
+    }, "The window in front");
+    return front;
   };
 
   for (const hidden of ["minimized", "behind the window of b"]) {
@@ -1005,6 +1027,47 @@ describe("the sign-in window of an account", () => {
     }, 120_000);
   }
 
+  const windowBehindApps = async (site: FixtureSite["Service"], { window, signInPage }: ReturnType<typeof windowsOver>) => {
+    const look = await frontWindow();
+    const { opened, close } = await window("a", site.origin);
+    const { generation, page } = signInPage();
+    await opensAt(site, generation, page);
+    const raisedOver = async (other: { readonly pid: number }) => {
+      await Effect.runPromise(opened?.raise ?? Effect.void);
+      await Bun.sleep(1_500);
+      const front = look();
+      return belongsTo(front, generation) ? "the window of a" : belongsTo(front, other) ? "the other app" : front;
+    };
+    return { generation, page, raisedOver, close };
+  };
+
+  test.skipIf(process.platform !== "win32")("raise leaves the window of a behind another app that the person clicked, and brings it to the front once that app has given its right to the engine", async () => {
+    const observed = await using([enrolled("a")], async (engine, site) => {
+      const { raisedOver, close } = await windowBehindApps(site, engine);
+      const withoutRight = await raisedOver(await clickedApp());
+      const withRight = await raisedOver(await clickedApp(process.pid));
+      await close();
+      return { withoutRight, withRight };
+    });
+    expect(observed).toEqual({ withoutRight: "the other app", withRight: "the window of a" });
+  }, 120_000);
+
+  test.skipIf(process.platform !== "win32")("raise brings the minimized window of a to the front of another app that the person clicked and that gave the engine no right", async () => {
+    const { allowForeground } = await import("../../../packages/browser/windows.ts");
+    const observed = await using([enrolled("a")], async (engine, site) => {
+      const { generation, page, raisedOver, close } = await windowBehindApps(site, engine);
+      await (await windowOf(generation, page)).minimize();
+      await Bun.sleep(1_000);
+      const other = await clickedApp();
+      const right = allowForeground(generation.pid);
+      const front = await raisedOver(other);
+      const { minimized } = await windowOf(generation, page);
+      await close();
+      return { right, front, minimized };
+    });
+    expect(observed).toEqual({ right: false, front: "the window of a", minimized: false });
+  }, 120_000);
+
   test("raise brings the sign-in popup of the window of a to the front of its page, and the page itself after the popup has signed in and closed", async () => {
     const observed = await using([enrolled("a")], async ({ window, signInPage }, site) => {
       const look = await frontWindow();
@@ -1014,7 +1077,7 @@ describe("the sign-in window of an account", () => {
       const raise = () => Effect.runPromise(opened?.raise ?? Effect.void);
       const popup = await popupIn({ generation, page });
       const signIn = await inFront({ generation, page: popup }, site, look, main);
-      await Effect.runPromise(generation.chrome.call("Target.activateTarget", { targetId: page }));
+      await activated(generation, page);
       await Bun.sleep(1_500);
       const behind = look() === main;
       await raise();

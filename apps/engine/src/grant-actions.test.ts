@@ -116,6 +116,57 @@ describe("client grant against its revision", () => {
     expect(await savedFrom([a1, a2, a3], named([held(a1, "readWrite"), held(a2, "readWrite"), held(a3, "readWrite")]), edited, { accepted: [], removed: [a3] })).toEqual(edited);
   });
 
+  test("K3: a Save gives an account that is not connected no entry, no higher level and no lifted exception, and stores its other edits", async () => {
+    const a3 = { kind: "account", account: "a3", integration: "site" } as const;
+    const saved = named([held(a1, "read"), held(a2, "read", ["site_messages_list"])]);
+    const edited = named([held(a1, "readWrite"), held(a2, "readWrite"), held(a3, "readWrite")]);
+    expect(await savedFrom([a1], saved, edited)).toEqual(named([held(a1, "readWrite"), held(a2, "read", ["site_messages_list"])]));
+  });
+
+  test("K3: a Save that lowers or removes an account that is not connected keeps the loss", async () => {
+    const both = [held(a1, "readWrite"), held(a2, "readWrite")];
+    const lowered = named([held(a1, "readWrite"), held(a2, "none")]);
+    const all = { ...grantOf("default", "readWrite"), entries: both };
+    const removed = await savedFrom([a1], all, { ...all, entries: [held(a1, "readWrite")] }, { accepted: [], removed: [a2] });
+    expect({ lowered: await savedFrom([a1], named(both), lowered), removed }).toEqual({ lowered, removed: named([held(a1, "readWrite")]) });
+  });
+
+  test("K3: an account that is not connected keeps its No access when a Save for all accounts leaves it out", async () => {
+    const all = grantOf("default", "readWrite");
+    expect(await savedFrom([a1], { ...all, entries: [held(a2, "none")] }, { ...all, entries: [held(a1, "read")] })).toEqual({ ...all, entries: [held(a1, "read"), held(a2, "none")] });
+  });
+
+  test("K3: a lower level for new accounts gives an account that is not connected no entry above it", async () => {
+    const shown = [held(a1, "readWrite"), held(a2, "readWrite")];
+    const kept = [held(a1, "readWrite")];
+    const lowered = async (edited: Grant) => await savedFrom([a1], grantOf("default", "readWrite"), { ...edited, entries: shown });
+    expect({ none: await lowered(named([])), read: await lowered(grantOf("default", "read")) }).toEqual({ none: named(kept), read: { ...grantOf("default", "read"), entries: kept } });
+  });
+
+  test("K3: a Save for all accounts keeps a lower level and a turned-off tool of accounts that are not connected", async () => {
+    const a3 = { kind: "account", account: "a3", integration: "site" } as const;
+    const a4 = { kind: "account", account: "a4", integration: "site" } as const;
+    const all = grantOf("default", "readWrite");
+    const edited = { ...all, entries: [held(a2, "read"), held(a3, "readWrite", [send.name]), held(a4, "readWrite", [send.name])] };
+    expect(await savedFrom([a1], { ...all, entries: [held(a4, "readWrite")] }, edited)).toEqual(edited);
+  });
+
+  test("K3: a Save for all accounts that leaves out an account that is not connected and a connection keeps the entry of the account alone", async () => {
+    const all = grantOf("default", "readWrite");
+    const off: Grant = { ...all, newTools: "off", entries: [held(a2, "readWrite")] };
+    const added = await savedFrom([a1], off, { ...off, known: [send.name], entries: [] }, { accepted: [{ resource: a1, names: [send.name] }], removed: [] });
+    const lowered = await savedFrom([a1], { ...all, entries: [held(a2, "read"), held(c1, "read")] }, grantOf("default", "read"));
+    expect({ added: added.entries, lowered: lowered.entries }).toEqual({ added: [held(a2, "readWrite", [send.name])], lowered: [held(a2, "read"), held(a1, "readWrite")] });
+  });
+
+  test("K3: a tool that a Save adds stays off on an account that is not connected", async () => {
+    const both = [held(a1, "readWrite"), held(a2, "readWrite")];
+    const off: Grant = { ...named(both), newTools: "off" };
+    const edit = { accepted: [a1, a2].map((resource) => ({ resource, names: [send.name] })), removed: [] };
+    const saved = await savedFrom([a1], off, { ...off, known: [send.name] }, edit);
+    expect(saved.entries).toEqual([held(a1, "readWrite"), held(a2, "readWrite", [send.name])]);
+  });
+
   test("K2: two successive Saves, each with the revision the one before returned, both succeed", async () => {
     const outcomes = await served(store(), owner, seamsWith([a1]), (client) =>
       Effect.gen(function* () {

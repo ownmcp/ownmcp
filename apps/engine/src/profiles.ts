@@ -4,7 +4,7 @@ import { type ClientProfile as Profile, ClientProfile } from "@ownmcp/actions/re
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { type Entry, Grant, type GrantAccess, type GrantSave, type Level, type Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
-import { type CurrentTool, grantDenied, idOf, type Resource } from "@ownmcp/core/grant";
+import { type CurrentTool, grantDenied, idOf, type Resource, resourceLevel } from "@ownmcp/core/grant";
 import { Context, Data, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
 import { Accounts } from "./admission.ts";
 import { AuthorityGate, makeGate } from "./gate.ts";
@@ -117,6 +117,28 @@ const selected = ({ grant, edit }: GrantSave): Grant => ({
   entries: grant.entries.filter((entry) => !edit.removed.some((removed) => sameResource(removed, entry))),
 });
 
+const isAmong = (resources: ReadonlyArray<Resource>, resource: Resource | Entry) => resources.some((present) => sameResource(present, resource));
+
+const levels: ReadonlyArray<Level> = ["none", "read", "readWrite"];
+
+const lower = (one: Level, other: Level): Level => (levels.indexOf(one) < levels.indexOf(other) ? one : other);
+
+const narrowed = (saved: Grant, grant: Grant, entry: Entry): ReadonlyArray<Entry> => {
+  const held = saved.entries.find((other) => sameResource(other, entry));
+  const sent = grant.entries.find((other) => sameResource(other, entry));
+  const level = lower(resourceLevel(saved, entry), resourceLevel(grant, entry));
+  const exceptions = unionOf(held?.exceptions ?? [], sent?.exceptions ?? []);
+  if (held !== undefined) return sent !== undefined || (entry.kind === "account" && defaultOf(grant) !== undefined) ? [{ ...entry, level, exceptions }] : [];
+  const fallback = resourceLevel({ ...grant, entries: [] }, entry);
+  const capped = lower(level, fallback);
+  return capped !== fallback || (capped !== "none" && exceptions.length > 0) ? [{ ...entry, level: capped, exceptions }] : [];
+};
+
+const withoutOpening = (saved: Grant, grant: Grant, resources: ReadonlyArray<Resource>): Grant => {
+  const omitted = saved.entries.filter((entry) => !isAmong(resources, entry) && !grant.entries.some((sent) => sameResource(sent, entry)));
+  return { ...grant, entries: [...grant.entries, ...omitted].flatMap((entry) => (isAmong(resources, entry) ? [entry] : narrowed(saved, grant, entry))) };
+};
+
 const filled = (saved: Grant, grant: Grant, { edit }: GrantSave, resources: ReadonlyArray<Resource>): ReadonlyArray<Entry> => {
   if (grant.selection.kind === saved.selection.kind && defaultOf(grant) === defaultOf(saved)) return grant.entries;
   const unheld = accountsAt(resources).filter((account) => !grant.entries.some((entry) => sameResource(entry, account)) && !edit.removed.some((removed) => sameResource(removed, account)));
@@ -126,9 +148,7 @@ const filled = (saved: Grant, grant: Grant, { edit }: GrantSave, resources: Read
 const declined = (saved: Grant, grant: Grant, { edit }: GrantSave, resources: ReadonlyArray<Resource>) => {
   const added = saved.newTools === "off" ? grant.known.filter((name) => !saved.known.includes(name)) : [];
   return (resource: Resource | Entry) =>
-    resources.some((present) => sameResource(present, resource))
-      ? added.filter((name) => !edit.accepted.some((accepted) => sameResource(accepted.resource, resource) && accepted.names.includes(name)))
-      : [];
+    isAmong(resources, resource) ? added.filter((name) => !edit.accepted.some((accepted) => sameResource(accepted.resource, resource) && accepted.names.includes(name))) : added;
 };
 
 const excepted = (saved: Grant, grant: Grant, entries: ReadonlyArray<Entry>, { edit }: GrantSave): ReadonlyArray<Entry> => {
@@ -140,7 +160,7 @@ const excepted = (saved: Grant, grant: Grant, entries: ReadonlyArray<Entry>, { e
 };
 
 export const committed = (saved: Grant, save: GrantSave, { resources, tools }: Inventory): Grant => {
-  const grant = selected(save);
+  const grant = withoutOpening(saved, selected(save), resources);
   const entries = filled(saved, grant, save, resources);
   if (saved.newTools === "level" && grant.newTools === "off") return { ...grant, known: unionOf(tools.map((tool) => tool.name)), entries: excepted(saved, grant, entries, save) };
   const exceptionsOf = declined(saved, grant, save, resources);

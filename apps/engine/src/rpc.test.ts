@@ -4,8 +4,8 @@ import { actions, layerRunningWrites } from "@ownmcp/actions/registry";
 import { preface } from "@ownmcp/protocol/interface";
 import { Cause, Clock, DateTime, Deferred, Effect, Exit, Fiber, Layer, Logger, Ref, Scope } from "effect";
 import { TestClock } from "effect/testing";
-import { layerNoPlatform } from "../test/admission-seams.ts";
-import { daemon, Mirror } from "./daemon.ts";
+import { layerNoMirror, layerNoPlatform } from "../test/admission-seams.ts";
+import { daemon } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
 import { type Duplex, endMarker, SessionTransport } from "./session.ts";
@@ -15,7 +15,7 @@ import { currentUserSid } from "./windows/pipe.ts";
 import { statusTool } from "./actions.ts";
 import { version } from "./version.ts";
 
-const noPlatform = Layer.merge(Layer.succeed(Mirror)({ _tag: "Absent" }), layerNoPlatform);
+const noPlatform = Layer.merge(layerNoMirror, layerNoPlatform);
 
 const encoder = new TextEncoder();
 const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "test", version: "1.0.0" }, "io.modelcontextprotocol/clientCapabilities": {} };

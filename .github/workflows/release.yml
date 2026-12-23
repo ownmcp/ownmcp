@@ -56,7 +56,7 @@ jobs:
   package_macos:
     name: package macos-latest
     needs: inputs
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false') }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/') && (needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false')) }}
     runs-on: macos-latest
     timeout-minutes: 60
     env:
@@ -233,6 +233,7 @@ jobs:
           done
           rm -rf target/release/bundle
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os != 'macOS'
         with:
           name: negative-${{ runner.os }}
           path: ${{ runner.temp }}/negative
@@ -405,6 +406,23 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         timeout-minutes: 10
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun apps/engine/test/installed-assistants.ts apps/desktop/target/release/bundle "$RUNNER_TEMP/assistants/node_modules"
+      - name: Remove the positive package before the checks of the negative one
+        if: runner.os == 'macOS'
+        run: |
+          app="$HOME/Applications/OwnMCP.app"
+          rm -rf "$app" || true
+          if [ -e "$app" ]; then
+            echo "::error::The positive package is still at $app."
+            exit 1
+          fi
+      - name: Install the negative package and check that the store refuses typed
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: bun apps/engine/test/installed-store.ts negative "$RUNNER_TEMP/negative"
+      - name: Install the negative package again and check that the Unicode service refuses typed
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: bun apps/engine/test/installed-unicode.ts negative "$RUNNER_TEMP/negative" packages/icu/test
 
   package_windows:
     name: package windows-latest
@@ -430,11 +448,10 @@ jobs:
       BUN_SHA256: 94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb
     steps: *package
 
-  negative_macos:
-    name: negative macos-latest
-    needs: package_macos
-    if: ${{ !cancelled() && needs.package_macos.result == 'success' }}
-    runs-on: macos-latest
+  negative_windows:
+    name: negative windows-latest
+    needs: package_windows
+    runs-on: windows-latest
     timeout-minutes: 20
     steps: &negative
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -460,13 +477,6 @@ jobs:
         timeout-minutes: 10
         run: bun apps/engine/test/installed-unicode.ts negative "$RUNNER_TEMP/negative" packages/icu/test
 
-  negative_windows:
-    name: negative windows-latest
-    needs: package_windows
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps: *negative
-
   negative_linux:
     name: negative ubuntu-latest
     needs: package_linux
@@ -477,7 +487,7 @@ jobs:
   drill:
     name: update drill macos-latest
     needs: inputs
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false') }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/') && (needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false')) }}
     runs-on: macos-latest
     timeout-minutes: 75
     env:

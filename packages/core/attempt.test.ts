@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { AttemptRequest } from "@ownmcp/contracts/attempt";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
-import { DateTime, Effect, Option, Result } from "effect";
+import { DateTime, Effect, Option, Result, type Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { type AttemptRecord, type Authorities, deliver, type Journal, listAttempts, lookupWrite, readAttempt, recordOf, writerOf } from "./attempt.ts";
+import { ceilings } from "./dispatcher.ts";
 import { type CurrentTool, owner as ownerPrincipal, principalOf, profileOf, scopeOf, type Scope as JournalScope } from "./grant.ts";
 import type { StoredAttempt } from "./journal.ts";
 import { journalOf, type Scope, settledAt } from "./test/attempt-journal.ts";
@@ -157,6 +158,22 @@ describe("the attempt writer and settle time", () => {
       Effect.andThen(TestClock.setTime(settledAt + 86_400_000), Effect.all({ timed: read(scope("k1")), untimed: read({ ...scope("k1"), settledAt: null }) })).pipe(Effect.provide(TestClock.layer())),
     );
     expect(observed).toEqual({ timed: stated(committed), untimed: "OutcomeUnknown" });
+  });
+
+  test("shows a committed value at the ceiling of a result, and above it by one byte or one row only that the value is too large, by intent and by handle", () => {
+    const bare = JSON.stringify({ text: "" }).length;
+    const bytes = (count: number) => ({ text: "x".repeat(count - bare) });
+    const rows = (count: number) => ({ items: Array.from({ length: count }, () => 0) });
+    const reads = (value: Schema.Json) => {
+      const { journal } = journalOf([[{ ...scope("k1"), attemptId: "h1" }, { ...committed, value }]]);
+      return [{ tool: send.name, account: "a1", intentId: "k1" }, { attemptId: "h1" }].map((request) => outcome(run(readAttempt(reading(current(owner, "readWrite")), request, journal))));
+    };
+    const [exactBytes, exactRows] = [bytes(ceilings.resultBytes), rows(ceilings.rows)];
+    const twice = <A>(state: A) => [state, state];
+    const withheld = { ...stated({ ...committed, value: null }), valueTooLarge: true as const };
+    expect(reads(exactBytes)).toEqual(twice(stated({ ...committed, value: exactBytes })));
+    expect(reads(exactRows)).toEqual(twice(stated({ ...committed, value: exactRows })));
+    expect([reads(bytes(ceilings.resultBytes + 1)), reads(rows(ceilings.rows + 1))]).toEqual([twice(withheld), twice(withheld)]);
   });
 });
 

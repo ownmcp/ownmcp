@@ -137,6 +137,33 @@ describe("mirror handle lifetimes under the admission gate", () => {
     await ran;
   });
 
+  test("an account admitted while the handles run opens, a second admission keeps its held borrowers within reach of a disconnect, and a retired account stays retired", async () => {
+    const { result, log } = await scenario(
+      ab,
+      (handles) =>
+        Effect.gen(function* () {
+          yield* handles.admit("b", "g1");
+          const slow = yield* slowBorrower(handles, "b");
+          const ready = yield* Deferred.make<void>();
+          const endless = yield* Effect.forkDetach(held(handles, "b", ready, false));
+          yield* Deferred.await(ready);
+          yield* handles.admit("b", "g1");
+          const again = yield* read(handles, "b");
+          yield* slow.release;
+          const [finished] = yield* exits([slow.fiber]);
+          const retiring = yield* Effect.forkDetach(handles.retire("b", "Disconnected"));
+          const disconnected = yield* bounded(Effect.map(Fiber.await(endless), outcome));
+          yield* Fiber.interrupt(endless);
+          yield* Fiber.await(retiring);
+          yield* handles.retire("a", "Disconnected");
+          yield* handles.admit("a", "g1");
+          return { again, finished, disconnected, retired: yield* read(handles, "a") };
+        }),
+      () => ({ accounts: [["a", "g1"]] }),
+    );
+    expect({ result, opens: seqs(log, "open", "b").length }).toEqual({ result: { again: "success", finished: "success", disconnected: "StoreRetired", retired: "StoreRetired" }, opens: 1 });
+  });
+
   test("a disconnect retires two held borrowers and a racing read, closes the one connection before it publishes closed, and a reconnect reads the marker and its hit while B keeps working", async () => {
     const progress: Progress = { started: 0, failed: 0, done: [] };
     const during: Array<boolean> = [];
@@ -445,7 +472,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(result).toEqual({ failed: "defect", after: "success", status: "closed" });
   });
 
-  test("from the start of a shutdown a connect and a borrow of an already retired account are refused while another account drains", async () => {
+  test("from the start of a shutdown a connect and a borrow of an already retired account and an admission of a new one are refused while another account drains", async () => {
     const late: Array<string> = [];
     let draining: () => void = () => undefined;
     const drained = new Promise<void>((resolve) => {
@@ -460,6 +487,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
             Effect.gen(function* () {
               yield* Effect.promise(() => drained);
               late.push(outcome(yield* Effect.exit(handles.connect("a"))));
+              late.push(outcome(yield* Effect.exit(handles.admit("c", "g1"))));
               late.push(yield* read(handles, "a"));
               yield* slow.release;
             }),
@@ -472,7 +500,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
         },
       }),
     );
-    expect(late).toEqual(["StoreRetired", "StoreRetired"]);
+    expect(late).toEqual(["StoreRetired", "StoreRetired", "StoreRetired"]);
     expect(seqs(log, "open", "a")).toEqual([]);
   });
 });
