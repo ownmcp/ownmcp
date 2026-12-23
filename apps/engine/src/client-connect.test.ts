@@ -260,10 +260,7 @@ describe("client connect", () => {
     const where = rootIn("client-connect-existing");
     fs.writeFileSync(path.join(where.data, "profiles.json"), JSON.stringify({ profiles: [{ id: "work", desktopControl: true }], grants: [readOnly("work")] }));
     fs.writeFileSync(await connectedByHand(where, "work"), "{}");
-    const seen = await onDevice(where, (client) => Effect.gen(function* () {
-      const again = yield* client["client connect"]({ client: "claude-code" });
-      return { again, after: yield* rightsAfter(client) };
-    }));
+    const seen = await onDevice(where, (client) => Effect.all({ again: client["client connect"]({ client: "claude-code" }), after: rightsAfter(client) }));
     expect(seen).toEqual({ again: expect.objectContaining({ state: "client_managed", profile: "work" }), after: onlyWork });
   });
 
