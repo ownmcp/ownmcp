@@ -24,6 +24,7 @@ export interface CheckedDirectory {
   readonly refusals: ReadonlyArray<FileRefusal>;
   readonly recipe: CompiledRecipe | undefined;
   readonly cases: ReplayCases | undefined;
+  readonly logo: string | undefined;
 }
 
 const fileRefusal = (file: string, reason: string): FileRefusal => ({ file, declaration: "", field: "", pointer: "", reason });
@@ -44,7 +45,7 @@ export const checkDirectory = (directory: string) =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const listed = yield* Effect.result(fs.readDirectory(directory));
-    if (Result.isFailure(listed)) return { refusals: [fileRefusal(directory, "the recipe directory cannot be read")], recipe: undefined, cases: undefined } satisfies CheckedDirectory;
+    if (Result.isFailure(listed)) return { refusals: [fileRefusal(directory, "the recipe directory cannot be read")], recipe: undefined, cases: undefined, logo: undefined } satisfies CheckedDirectory;
     const names = new Set(listed.success);
     const refusals: FileRefusal[] = [];
     const refused = new Set<string>();
@@ -80,5 +81,5 @@ export const checkDirectory = (directory: string) =>
     const casesSource = yield* read(casesFile);
     const decoded = recipe !== undefined && Option.isSome(casesSource) ? validateCases(casesSource.value, recipe) : undefined;
     if (decoded !== undefined && Result.isFailure(decoded)) refusals.push(...decoded.failure.map((refusal) => ({ ...refusal, file: casesFile })));
-    return { refusals, recipe, cases: decoded !== undefined && Result.isSuccess(decoded) ? decoded.success : undefined } satisfies CheckedDirectory;
+    return { refusals, recipe, cases: decoded !== undefined && Result.isSuccess(decoded) ? decoded.success : undefined, logo: Option.getOrUndefined(Option.map(logo, (bytes) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes))) } satisfies CheckedDirectory;
   });

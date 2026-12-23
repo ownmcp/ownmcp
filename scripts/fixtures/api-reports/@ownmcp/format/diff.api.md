@@ -27,6 +27,19 @@ export interface Change {
 }
 
 // @public (undocumented)
+export interface ChangedValue {
+    // (undocumented)
+    readonly after?: Json;
+    // (undocumented)
+    readonly before?: Json;
+    // (undocumented)
+    readonly pointer: string;
+}
+
+// @public (undocumented)
+export const changedValues: (before: Json | undefined, after: Json | undefined, path?: ReadonlyArray<string>) => ReadonlyArray<ChangedValue>;
+
+// @public (undocumented)
 export type CodecCheck = "confirmed" | "refuted" | "unavailable";
 
 // @public (undocumented)

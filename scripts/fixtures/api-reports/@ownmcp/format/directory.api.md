@@ -141,12 +141,15 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
             }[];
         }[];
     } | undefined;
+    logo: string | undefined;
 }, never, FileSystem.FileSystem | Path.Path>;
 
 // @public (undocumented)
 export interface CheckedDirectory {
     // (undocumented)
     readonly cases: ReplayCases | undefined;
+    // (undocumented)
+    readonly logo: string | undefined;
     // (undocumented)
     readonly recipe: CompiledRecipe | undefined;
     // (undocumented)
