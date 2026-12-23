@@ -11,6 +11,7 @@ import { type Journal, makeJournal } from "@ownmcp/core/journal";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Carrier } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, unavailable } from "@ownmcp/mirror/credential";
+import type { LockCause } from "@ownmcp/mirror/gate";
 import type { Observation } from "@ownmcp/mirror/mirror";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { preface } from "@ownmcp/protocol/interface";
@@ -52,6 +53,7 @@ export interface FixtureOptions {
   readonly platform?: string;
   readonly credentials?: Credentials["Service"];
   readonly unavailable?: (ref: CredentialRef) => boolean;
+  readonly cause?: LockCause;
   readonly journalLookup?: Effect.Effect<void>;
   readonly afterOpen?: (file: string, connection: Connection) => void;
   readonly unicode?: Layer.Layer<Unicode, unknown>;
@@ -118,14 +120,14 @@ export const platformAt = (root: string, options: FixtureOptions = {}) => {
         ref.purpose === "journal" && ref.account === "dispatch" ? (options.journalLookup ?? Effect.void) : Effect.void,
         Effect.suspend(() => {
           keyLookups++;
-          return refused(ref) ? Effect.succeed(unavailable("Denied")) : base.lookup(ref);
+          return refused(ref) ? Effect.succeed(unavailable(options.cause ?? "Denied")) : base.lookup(ref);
         }),
       ),
     create: (ref, key) =>
       Effect.suspend(() => {
         keyCreations++;
         createdKeys.push(`${ref.purpose}/${ref.account}`);
-        return refused(ref) ? Effect.succeed(unavailable("Denied")) : base.create(ref, key);
+        return refused(ref) ? Effect.succeed(unavailable(options.cause ?? "Denied")) : base.create(ref, key);
       }),
   });
   const builds = { carrier: 0, credentials: 0 };

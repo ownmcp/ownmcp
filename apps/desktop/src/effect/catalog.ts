@@ -164,7 +164,7 @@ const texts: Texts = {
       ? "The answer was too big to show, so running it unchanged will fail again. If this tool lets you narrow your request, ask for less instead."
       : `The answer was too big for OwnMCP to show. ${look}`,
   OriginDenied: () => "OwnMCP stopped this tool from reaching a site it is not made for. An OwnMCP update can fix this.",
-  StoreLocked: () => "OwnMCP cannot open your data. Quit OwnMCP and open it again.",
+  StoreLocked: ({ keyringLocked }, { again }) => (keyringLocked === true ? `Your device's keychain or keyring is locked, so unlock it first. ${again}` : "OwnMCP cannot open your data. Quit OwnMCP and open it again."),
   StorageFull: (_, { again }) => `Your device has no room to save this, so make space first. ${again}`,
   StoreRefused: () => "The data on your device does not match this version of OwnMCP. Update your copy of OwnMCP first.",
   UnicodeUnavailable: missingPart,

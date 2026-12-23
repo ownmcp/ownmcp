@@ -35,6 +35,7 @@ export const NextAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("call_again") }),
   Schema.Struct({ kind: Schema.Literal("ask_the_user") }),
   Schema.Struct({ kind: Schema.Literal("ask_before_new_attempt"), after: Schema.optionalKey(Instant) }),
+  Schema.Struct({ kind: Schema.Literal("unlock_keyring") }),
   Schema.Struct({ kind: Schema.Literal("read_current_settings"), ...ReadCurrent }),
 ]).pipe(Schema.toTaggedUnion("kind"));
 
@@ -70,7 +71,7 @@ export const CatalogError = Schema.Union([
     ProviderOrderViolation: {},
     SettingRefused: { setting: Schema.String },
     StorageFull: { store: Schema.String, limit: Schema.Literals(["volume", "quota", "pageCeiling", "cannotGrow"]) },
-    StoreLocked: {},
+    StoreLocked: { keyringLocked: Schema.optionalKey(Schema.Literal(true)) },
     NetworkUnavailable: {},
     SettingsConflict: ReadCurrent,
     SettingHistoryUnavailable: ReadCurrent,
@@ -199,7 +200,7 @@ export const catalog = {
   ProviderOrderViolation: { code: "provider_order_violation", summary: "The provider returned rows out of order.", next: repairIntegration },
   SettingRefused: { code: "setting_refused", summary: "The operating system refused a setting of the desktop app.", details: (error) => [{ origin: "core", text: `The setting is ${error.setting}.` }], next: askTheUser },
   StorageFull: { code: "storage_full", summary: "A store could not grow to hold this change.", details: (error) => engineText(storageLimits[error.limit](error.store)), next: askTheUser },
-  StoreLocked: { code: "store_locked", summary: "A store this call needs is locked.", next: askTheUser },
+  StoreLocked: { code: "store_locked", summary: "A store this call needs is locked.", next: ({ keyringLocked }) => (keyringLocked === true ? { kind: "unlock_keyring" } : askTheUser()) },
   NetworkUnavailable: { code: "network_unavailable", summary: "The site gave no answer, and the call had no effect. The user can check the device's internet connection or the site.", next: callAgain },
   SettingsConflict: { code: "settings_conflict", summary: "The edit names a revision that is no longer current or belongs to another target.", next: readCurrentSettings },
   SettingHistoryUnavailable: { code: "setting_history_unavailable", summary: "No earlier value of this setting is kept for the restore.", next: readCurrentSettings },
@@ -259,6 +260,7 @@ const instructions: { readonly [K in NextAction["kind"]]: (action: Extract<NextA
     after === undefined
       ? "Ask the user. Call again only if they clearly want a new attempt, with a new intent id."
       : `Wait until ${DateTime.formatIso(after)}. Then check whether the change is already on the site. Call again only if the change is missing and the user clearly agrees, with a new intent id.`,
+  unlock_keyring: () => "Ask the user to unlock the keychain or keyring on the device, then call again, no restart.",
   read_current_settings: (action) => `Read the current settings through ${action.read}, then edit from the revision it returns.`,
 };
 

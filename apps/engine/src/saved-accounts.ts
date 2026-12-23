@@ -104,6 +104,7 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
 
       const settled = (account: string, left: Left) =>
         Effect.gen(function* () {
+          yield* stores.resume;
           if ((yield* mirror.current)._tag === "Absent") return;
           const row = (yield* fence.use((held) => held.candidates)).find((held) => held.account === account);
           if (row === undefined || row.number === null) return;

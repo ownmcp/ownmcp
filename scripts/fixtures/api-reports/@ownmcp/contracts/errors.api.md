@@ -62,6 +62,8 @@ export const catalog: {
             readonly kind: "ask_before_new_attempt";
             readonly after?: DateTime.Utc;
         } | {
+            readonly kind: "unlock_keyring";
+        } | {
             readonly read: "schedule show" | "limit show" | "client access";
             readonly kind: "read_current_settings";
         };
@@ -92,6 +94,8 @@ export const catalog: {
         } | {
             readonly kind: "ask_before_new_attempt";
             readonly after?: DateTime.Utc;
+        } | {
+            readonly kind: "unlock_keyring";
         } | {
             readonly read: "schedule show" | "limit show" | "client access";
             readonly kind: "read_current_settings";
@@ -268,7 +272,34 @@ export const catalog: {
     readonly StoreLocked: {
         readonly code: "store_locked";
         readonly summary: "A store this call needs is locked.";
-        readonly next: () => NextAction;
+        readonly next: (input: {
+            readonly _tag: "StoreLocked";
+            readonly keyringLocked?: true;
+        }) => {
+            readonly kind: "sign_in_again";
+        } | {
+            readonly kind: "correct_input";
+        } | {
+            readonly until: DateTime.Utc;
+            readonly untilOrigin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly kind: "wait_until";
+        } | {
+            readonly kind: "repair_integration";
+        } | {
+            readonly kind: "check_outcome";
+        } | {
+            readonly kind: "call_again";
+        } | {
+            readonly kind: "ask_the_user";
+        } | {
+            readonly kind: "ask_before_new_attempt";
+            readonly after?: DateTime.Utc;
+        } | {
+            readonly kind: "unlock_keyring";
+        } | {
+            readonly read: "schedule show" | "limit show" | "client access";
+            readonly kind: "read_current_settings";
+        };
     };
     readonly NetworkUnavailable: {
         readonly code: "network_unavailable";
@@ -446,7 +477,9 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
         readonly store: Schema.String;
         readonly limit: Schema.Literals<readonly ["volume", "quota", "pageCeiling", "cannotGrow"]>;
     }>;
-    readonly StoreLocked: Schema.TaggedStruct<"StoreLocked", {}>;
+    readonly StoreLocked: Schema.TaggedStruct<"StoreLocked", {
+        readonly keyringLocked: Schema.optionalKey<Schema.Literal<true>>;
+    }>;
     readonly NetworkUnavailable: Schema.TaggedStruct<"NetworkUnavailable", {}>;
     readonly SessionChanged: Schema.TaggedStruct<"SessionChanged", {}>;
     readonly SessionUnavailable: Schema.TaggedStruct<"SessionUnavailable", {}>;
@@ -518,6 +551,8 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"ask_before_new_attempt">;
         readonly after: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
     }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unlock_keyring">;
+    }>, Schema.Struct<{
         readonly read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
         readonly kind: Schema.Literal<"read_current_settings">;
     }>]>;
@@ -543,6 +578,8 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_before_new_attempt">;
         readonly after: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unlock_keyring">;
     }>, Schema.Struct<{
         readonly read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
         readonly kind: Schema.Literal<"read_current_settings">;
@@ -587,6 +624,8 @@ export const NextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"ask_before_new_attempt">;
     readonly after: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
+}>, Schema.Struct<{
+    readonly kind: Schema.Literal<"unlock_keyring">;
 }>, Schema.Struct<{
     readonly read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
     readonly kind: Schema.Literal<"read_current_settings">;

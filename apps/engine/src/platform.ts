@@ -9,6 +9,7 @@ import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { Credentials, removedWith, type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
 import type { Fence, Unnamed } from "@ownmcp/mirror/fence";
+import { keyringLocked, StoreLocked as Lock } from "@ownmcp/mirror/gate";
 import type { FenceCheck, Verdict } from "@ownmcp/mirror/mirror";
 import { storageFull } from "@ownmcp/mirror/storage-authority";
 import { creationLimitOf, diagnosed } from "@ownmcp/mirror/storage-limit";
@@ -19,7 +20,7 @@ import type { SqlClient } from "effect/sql";
 import { AccountRegistry } from "./accounts.ts";
 import { WriteJournal } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
-import { described, isStorageFull, type JournalServices, layerMirror, Mirror, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror } from "./daemon.ts";
+import { described, isStorageFull, type JournalServices, layerMirror, Mirror, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror, storeLockedBy } from "./daemon.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 
 export const journalFile = (installation: string) => path.join(installation, "storage", "dispatch.sqlite");
@@ -56,6 +57,7 @@ export class DeviceStores extends Context.Service<
   DeviceStores,
   {
     readonly ensure: Effect.Effect<void, CatalogError>;
+    readonly resume: Effect.Effect<void>;
     readonly create: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly admit: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly connect: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
@@ -112,7 +114,7 @@ const deviceOf = <S>(file: string, exit: Exit.Exit<S, unknown>, identity: Identi
     opened: Exit.isSuccess(exit),
     status,
     use: <A, E, R>(work: (store: S) => Effect.Effect<A, E, R>) =>
-      Effect.flatMap(status, ({ readiness }): Effect.Effect<A, E | StoreLocked, R> => (readiness === "ready" && Exit.isSuccess(exit) ? work(exit.value) : Effect.fail(storeLocked))),
+      Effect.flatMap(status, ({ readiness, cause }): Effect.Effect<A, E | StoreLocked, R> => (readiness === "ready" && Exit.isSuccess(exit) ? work(exit.value) : Effect.fail(storeLockedBy(cause)))),
   };
 };
 
@@ -183,7 +185,7 @@ const catalogOf = (store: string, file: string, error: unknown): Effect.Effect<C
   if (error instanceof CarrierUnavailable) return Effect.succeed({ _tag: "CarrierUnavailable" });
   if (error instanceof UnicodeUnavailable) return Effect.succeed({ _tag: "UnicodeUnavailable" });
   if (isStorageFull(error)) return Effect.succeed(error);
-  return Effect.map(creationLimitOf(file, error), (limit) => (limit === undefined ? storeLocked : storageFull(store, limit)));
+  return Effect.map(creationLimitOf(file, error), (limit) => (limit === undefined ? storeLockedBy(error) : storageFull(store, limit)));
 };
 
 const refusedAs = (store: string, file: string) => (error: unknown) => Effect.flatMap(catalogOf(store, file, error), Effect.fail);
@@ -253,6 +255,8 @@ const reconciled = (registry: AccountRegistry, mirror: MirrorState) =>
 
 const journalLine = ({ readiness, cause }: JournalStatus) => (readiness === "ready" || readiness === "absent" || cause === undefined ? `journal: ${readiness}` : `journal ${readiness}: ${described(cause)}`);
 
+const lockIn = ({ readiness, cause }: JournalStatus) => (readiness === "locked" && cause instanceof Lock ? cause : undefined);
+
 const withoutFile = (mirror: MirrorState) => (mirror._tag === "Started" && mirror.accounts.length > 0 ? "create" : mirror._tag === "Unavailable" ? "unknown" : "absent");
 
 export const layerPlatform = (place: MirrorPlace) =>
@@ -296,8 +300,26 @@ export const layerPlatform = (place: MirrorPlace) =>
         return state;
       });
       const alone = <A>(work: (state: StartedMirror) => Effect.Effect<A, CatalogError>) => one.withPermits(1)(Effect.uninterruptible(Effect.flatMap(started, work)));
+      const ensure = alone(() => Effect.void);
+      const lock = Effect.gen(function* () {
+        const state = yield* mirror.current;
+        if (state._tag === "Unavailable") return state.lock;
+        return lockIn(yield* device.status) ?? lockIn(yield* settings.device.status);
+      });
+      const [shared, renewed] = yield* Effect.cachedInvalidateWithTTL(
+        Effect.ignore(
+          Effect.gen(function* () {
+            const { keyring } = Context.get(yield* services, Credentials);
+            if ((yield* keyring)._tag === "Ready") yield* ensure;
+          }),
+        ),
+        0,
+      );
+      const resume = Effect.flatMap(lock, (found) => (found === undefined ? Effect.void : Effect.andThen(shared, renewed)));
+      const resuming = <S>({ status, use }: Held<S>): Held<S> => ({ status, use: (work) => Effect.andThen(resume, use(work)) });
       const stores: DeviceStores["Service"] = {
-        ensure: alone(() => Effect.void),
+        ensure,
+        resume,
         create: (account, generation) =>
           alone(() => {
             const file = fileOf(account, generation);
@@ -305,7 +327,7 @@ export const layerPlatform = (place: MirrorPlace) =>
             const made = Effect.flatMap(services, (context) => Effect.provideContext(place.stores.created.mirror(account, generation)(file), context));
             return Effect.catch(made, refusedAs(mirrorStore(account), file));
           }),
-        admit: (account, generation) => alone(({ handles }) => Effect.mapError(handles.admit(account, generation), () => storeLocked)),
+        admit: (account, generation) => alone(({ handles }) => Effect.mapError(handles.admit(account, generation), storeLockedBy)),
         connect: (account, generation) => alone(({ handles }) => Effect.andThen(handles.admit(account, generation), handles.connect(account, generation)).pipe(Effect.catchDefect(Effect.fail), Effect.catch(refusedAs(mirrorStore(account), fileOf(account, generation))))),
         remove: ({ store, generation }) =>
           alone(() => {
@@ -321,37 +343,26 @@ export const layerPlatform = (place: MirrorPlace) =>
       const fences: FenceStore["Service"] = {
         open: Effect.map(mirror.current, ({ _tag }) => _tag === "Started"),
         opened: mirror.opened,
-        use: (work) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? Effect.catch(work(state.fence), refusedAs("the account register", fence)) : Effect.fail(storeLocked))),
+        use: (work) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? Effect.catch(work(state.fence), refusedAs("the account register", fence)) : Effect.fail(storeLockedBy(state._tag === "Unavailable" ? state.lock : undefined)))),
       };
-      const locked = Effect.gen(function* () {
-        const state = yield* mirror.current;
-        if (state._tag === "Unavailable") return state.locked;
-        return (yield* device.status).readiness === "locked" || (yield* settings.device.status).readiness === "locked";
-      });
-      const [shared, renewed] = yield* Effect.cachedInvalidateWithTTL(
-        Effect.ignore(
-          Effect.gen(function* () {
-            const { keyring } = Context.get(yield* services, Credentials);
-            if ((yield* keyring)._tag === "Ready") yield* stores.ensure;
-          }),
-        ),
-        0,
-      );
-      const resumed = Effect.andThen(shared, renewed);
       const dispatching: DispatchJournal["Service"] = {
         use: (work) =>
-          Effect.andThen(
-            Effect.flatMap(locked, (closed) => (closed ? resumed : Effect.void)),
-            Effect.flatMap(running, Option.match({ onNone: () => Effect.fail(storeLocked), onSome: ({ decorated }) => device.use((opened) => work(decorated(opened))) })),
-          ),
+          Effect.gen(function* () {
+            yield* resume;
+            const left = yield* lock;
+            if (keyringLocked(left)) return yield* Effect.fail(storeLockedBy(left));
+            const held = yield* running;
+            if (Option.isNone(held)) return yield* Effect.fail(storeLocked);
+            return yield* device.use((opened) => work(held.value.decorated(opened)));
+          }),
       };
       return Context.make(Mirror, mirror).pipe(
         Context.add(DeviceStores, stores),
         Context.add(FenceStore, fences),
         Context.add(DeviceJournal, device),
-        Context.add(SettingsFile, settings.device),
+        Context.add(SettingsFile, resuming(settings.device)),
         Context.add(DispatchJournal, dispatching),
-        Context.add(WriteJournal, adapterOf(device)),
+        Context.add(WriteJournal, adapterOf(resuming(device))),
         Context.add(MirrorAnswers, {
           get: (account, entity, key) => answersOr(({ answers }) => answers.get(account, entity, key), unfilled.get(account, entity, key)),
           update: (account, entity, key, next) => answersOr(({ answers }) => answers.update(account, entity, key, next), unfilled.update(account, entity, key, next)),
