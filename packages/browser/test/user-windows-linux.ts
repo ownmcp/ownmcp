@@ -33,6 +33,13 @@ const detailsOf = (window: string) => {
 
 export const shownWindows = () => owned().map(({ window, owner }) => ({ number: Number(window), owner, details: () => detailsOf(window) }));
 
-export const closeWindowsOf = (pid: number) => {
-  for (const { window, owner } of owned()) if (owner === pid) Bun.spawnSync(["xdotool", "windowactivate", "--sync", window, "key", "ctrl+w"], { stdout: "ignore", stderr: "inherit" });
+export const closeWindowsOf = async (pid: number) => {
+  let pressed = false;
+  for (const deadline = Date.now() + 15_000; Date.now() < deadline; await Bun.sleep(250)) {
+    const windows = owned().filter(({ owner }) => owner === pid);
+    if (pressed && windows.length === 0) return;
+    for (const { window } of windows) Bun.spawnSync(["xdotool", "windowactivate", "--sync", window, "key", "ctrl+w"], { stdout: "ignore", stderr: "inherit", timeout: 5_000 });
+    pressed ||= windows.length > 0;
+  }
+  throw new Error(`The process ${pid} ${pressed ? "still shows a window" : "showed no window"} after 15 s of Ctrl+W.`);
 };

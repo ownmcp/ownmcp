@@ -7,7 +7,7 @@ import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
 import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
-import { Refused } from "../../../packages/browser/errors.ts";
+import { NoAnswer, Refused } from "../../../packages/browser/errors.ts";
 import { locate } from "../../../packages/browser/locator.ts";
 import { accountLayout, type ProcessTable } from "../../../packages/browser/profile.ts";
 import type { Generation } from "../../../packages/browser/supervisor.ts";
@@ -455,7 +455,7 @@ const Created = Schema.Struct({ targetId: Schema.String });
 const closeByPerson = async ({ chrome, pid }: Watched, targetId: string) => {
   if (process.platform === "darwin") return void (await Effect.runPromise(chrome.call("Target.closeTarget", { targetId })));
   const { closeWindowsOf } = await (process.platform === "win32" ? import("../../../packages/browser/test/user-windows-win32.ts") : import("../../../packages/browser/test/user-windows-linux.ts"));
-  closeWindowsOf(pid);
+  await closeWindowsOf(pid);
 };
 
 const readClassOf = async (target: Endpoint, account: string) => {
@@ -793,11 +793,12 @@ const continueWhereLeft = async ({ chrome }: Watched) => {
 describe("the sign-in window of an account", () => {
   const readsBeside = process.platform === "darwin";
 
-  const using = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountEngine & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => Promise<A>) =>
+  const using = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountEngine & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => Promise<A>, intercept?: Parameters<typeof watching>[0]) =>
     withEngine(
       accounts,
       (engine, site) => use({ ...engine, ...windowsOver(engine) }, site),
       signedInExceptA,
+      intercept,
     );
 
   const signedInExceptA: SignIn = (tab) => (tab.subject === "a" ? Effect.void : sessionOf(tab));
@@ -997,6 +998,58 @@ describe("the sign-in window of an account", () => {
       return { ended, answer, after: await whoami() };
     });
     expect(observed).toEqual({ ended: Option.some("personClosed"), answer: { id: "a" }, after: { id: "a" } });
+  }, 120_000);
+
+  const silentAbout = (pages: { silent: boolean }): Parameters<typeof watching>[0] => (_, chrome) => (method, params, sessionId, within) =>
+    Effect.suspend(() => (pages.silent && method === "Target.getTargets" ? Effect.fail(new NoAnswer({ method })) : chrome.call(method, params, sessionId, within)));
+
+  test("the window of a that a person closes ends as personClosed, also when Chrome answers the question for its pages only seconds later", async () => {
+    const pages = { silent: false };
+    const observed = await using(
+      [enrolled("a")],
+      async ({ window, signInPage, whoami }, site) => {
+        const { opened, close } = await window("a", site.origin);
+        const { generation, page } = signInPage();
+        await signInAt(site, { generation, page });
+        pages.silent = true;
+        await closeByPerson(generation, page);
+        await settles(async () => !(await stillOpen({ generation, page })), "The end of the page");
+        await Bun.sleep(3_000);
+        pages.silent = false;
+        const ended = opened === undefined ? "refused" : await Effect.runPromise(Effect.timeoutOption(opened.ended, Duration.seconds(10)));
+        const answer = await whoami();
+        await close();
+        return { ended, answer };
+      },
+      silentAbout(pages),
+    );
+    expect(observed).toEqual({ ended: Option.some("personClosed"), answer: { id: "a" } });
+  }, 120_000);
+
+  test("a page that opens before Chrome answers the question for the pages of the window of a keeps the window, and its end is the end of the window", async () => {
+    const pages = { silent: false };
+    const observed = await using(
+      [enrolled("a")],
+      async ({ window, signInPage }, site) => {
+        const { opened, close } = await window("a", site.origin);
+        const { generation, page } = signInPage();
+        await opensAt(site, generation, page);
+        const ended = opened?.ended ?? Effect.die(new Error("The lease opened no window."));
+        pages.silent = true;
+        await Effect.runPromise(generation.chrome.call("Target.closeTarget", { targetId: page }));
+        await settles(async () => !(await stillOpen({ generation, page })), "The end of the page");
+        const { targetId } = Schema.decodeUnknownSync(Created)(await Effect.runPromise(generation.chrome.call("Target.createTarget", { url: `${site.origin}/`, newWindow: true })));
+        pages.silent = false;
+        const early = await Effect.runPromise(Effect.timeoutOption(ended, Duration.seconds(3)));
+        const kept = await stillOpen({ generation, page: targetId });
+        await Effect.runPromise(generation.chrome.call("Target.closeTarget", { targetId }));
+        const late = await Effect.runPromise(Effect.timeoutOption(ended, Duration.seconds(30)));
+        await close();
+        return { early, kept, late };
+      },
+      silentAbout(pages),
+    );
+    expect(observed).toEqual({ early: Option.none(), kept: true, late: Option.some("personClosed") });
   }, 120_000);
 
   const windowOf = async ({ chrome }: Watched, targetId: string) => {
