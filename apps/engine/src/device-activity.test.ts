@@ -80,6 +80,34 @@ describe("the record of device changes", () => {
     expect({ value, asked, warnings }).toEqual({ value: { answer: false, attempts: [{ by: command, wanted: false, outcome: observed(false) }] }, asked: [false], warnings: 2 });
   });
 
+  test("holds each of many attempts at the same time, in memory and in the file", async () => {
+    const file = fresh();
+    const before = await opened(file, (activity) =>
+      Effect.andThen(Effect.all(Array.from({ length: 40 }, (_, index) => activity.autostart(command, index % 2 === 0, Effect.succeed(true))), { concurrency: "unbounded" }), activity.attempts),
+    );
+    const after = await opened(file, (activity) => activity.attempts);
+    expect({ after, length: before.value.length, warnings: before.warnings }).toEqual({ after: before, length: 40, warnings: 0 });
+  });
+
+  test.skipIf(process.platform === "win32")("a write of the record that hangs delays the setting by its deadline alone, in the call that waits for it and in the next one", async () => {
+    const file = fresh();
+    const { value, warnings } = await opened(file, (activity) =>
+      Effect.gen(function* () {
+        const staged = `${file}.${process.pid}.tmp`;
+        Bun.spawnSync(["mkfifo", staged]);
+        const asked: boolean[] = [];
+        const set = (wanted: boolean) => Effect.uninterruptible(activity.autostart(command, wanted, Effect.sync(() => (asked.push(wanted), wanted))));
+        const calls = yield* Effect.forkChild(Effect.all([set(true), set(false)]));
+        yield* Effect.sleep("6 seconds");
+        const during = [...asked];
+        yield* Effect.promise(() => fs.promises.readFile(staged));
+        yield* Fiber.join(calls);
+        return during;
+      }),
+    );
+    expect({ value, warned: warnings > 0 }).toEqual({ value: [true, false], warned: true });
+  });
+
   test("a damaged record starts empty with one warning, and the next attempt is kept", async () => {
     const file = fresh();
     fs.writeFileSync(file, '{"attempts":[{"id":');

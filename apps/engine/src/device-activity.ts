@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { type AttemptedBy, type AutostartOutcome, type DeviceAttempt, DeviceAttempts, type Face } from "@ownmcp/contracts/device-activity";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import { Context, Data, DateTime, Effect, Layer, Result, Schema, SynchronizedRef } from "effect";
+import { Context, Data, DateTime, Duration, Effect, Fiber, Layer, Option, Ref, Result, Schema, Semaphore } from "effect";
 import { isAbsent, replaceFile } from "./staged-file.ts";
 
 export type DeviceActivity = {
@@ -30,14 +30,22 @@ const outcomeOf = Result.match({
   onFailure: (error: CatalogError): AutostartOutcome => ({ kind: error._tag === "SettingRefused" ? "refused" : "unknown" }),
 });
 
-const make = (held: SynchronizedRef.SynchronizedRef<ReadonlyArray<DeviceAttempt>>, save: (attempts: ReadonlyArray<DeviceAttempt>) => Effect.Effect<void>): DeviceActivity => {
+type Save = { readonly write: (attempts: ReadonlyArray<DeviceAttempt>) => Effect.Effect<void>; readonly late: Effect.Effect<void> };
+
+const saveWait = Duration.seconds(1);
+
+const make = (held: Ref.Ref<ReadonlyArray<DeviceAttempt>>, { write, late }: Save): DeviceActivity => {
+  const writing = Semaphore.makeUnsafe(1);
+  const latest = writing.withPermits(1)(Effect.flatMap(Ref.get(held), write));
   const commit = (update: (attempts: ReadonlyArray<DeviceAttempt>) => ReadonlyArray<DeviceAttempt>) =>
-    SynchronizedRef.updateEffect(held, (attempts) => {
-      const next = update(attempts);
-      return Effect.as(save(next), next);
+    Effect.gen(function* () {
+      yield* Ref.update(held, update);
+      const saving = yield* Effect.forkDetach(latest);
+      const saved = yield* Effect.timeoutOption(Fiber.join(saving), saveWait);
+      if (Option.isNone(saved)) yield* late;
     });
   return {
-    attempts: SynchronizedRef.get(held),
+    attempts: Ref.get(held),
     autostart: (by, wanted, change) =>
       Effect.gen(function* () {
         const id = crypto.randomUUID();
@@ -51,7 +59,7 @@ const make = (held: SynchronizedRef.SynchronizedRef<ReadonlyArray<DeviceAttempt>
 };
 
 export const DeviceActivity = Context.Reference<DeviceActivity>("ownmcp/engine/DeviceActivity", {
-  defaultValue: () => make(SynchronizedRef.makeUnsafe<ReadonlyArray<DeviceAttempt>>([]), () => Effect.void),
+  defaultValue: () => make(Ref.makeUnsafe<ReadonlyArray<DeviceAttempt>>([]), { write: () => Effect.void, late: Effect.void }),
 });
 
 const Stored = Schema.fromJsonString(DeviceAttempts);
@@ -69,10 +77,9 @@ const loaded = (file: string) =>
     Effect.catchTag("RecordUnread", ({ absent }) => Effect.as(absent ? Effect.void : Effect.logWarning(`The record of device changes in ${file} cannot be read, so it starts empty.`), [])),
   );
 
-const saved = (file: string) => (attempts: ReadonlyArray<DeviceAttempt>) =>
-  Effect.catch(
-    Effect.flatMap(encodeStored({ attempts }), (text) => replaceFile(file, text)),
-    () => Effect.logWarning(`The record of device changes in ${file} cannot be saved, so the next start may miss the latest one.`),
-  );
+const saveIn = (file: string): Save => {
+  const late = Effect.logWarning(`The record of device changes in ${file} cannot be saved, so the next start may miss the latest one.`);
+  return { late, write: (attempts) => Effect.catch(Effect.flatMap(encodeStored({ attempts }), (text) => replaceFile(file, text)), () => late) };
+};
 
-export const layerDeviceActivity = (file: string) => Layer.effect(DeviceActivity)(Effect.map(Effect.flatMap(loaded(file), SynchronizedRef.make), (held) => make(held, saved(file))));
+export const layerDeviceActivity = (file: string) => Layer.effect(DeviceActivity)(Effect.map(Effect.flatMap(loaded(file), Ref.make), (held) => make(held, saveIn(file))));
