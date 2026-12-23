@@ -166,7 +166,7 @@ export const catalog = {
   DeviceOffline: { code: "device_offline", summary: "The device does not answer.", next: askTheUser },
   RecordingOff: { code: "recording_off", summary: "Recording is switched off for this client.", next: askTheUser },
   Redirected: { code: "redirected", summary: "The site redirected the request.", next: repairIntegration },
-  GrantDenied: { code: "grant_denied", summary: "The account or tool does not exist on this device, or this client is not allowed to use it.", next: askTheUser },
+  GrantDenied: { code: "grant_denied", summary: "OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Accounts page adds an account, and the page of this assistant under Assistants allows it.", next: askTheUser },
   RecipeRemoved: { code: "recipe_removed", summary: "The recipe of this integration was removed.", next: repairIntegration },
   BridgeIncompatible: { code: "bridge_incompatible", summary: "The bridge of this integration is incompatible with its state.", next: repairIntegration },
   ResultTooLarge: { code: "result_too_large", summary: "The result is larger than the ceiling.", next: correctInput },

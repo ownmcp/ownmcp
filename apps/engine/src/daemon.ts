@@ -179,7 +179,7 @@ const terminated = Effect.callback<string>((resume) => {
 });
 
 const instructions =
-  "OwnMCP connects you to the user's own accounts on this device. The tools you see are the ones the user allows you to use. The user adds accounts and allows them for you in the OwnMCP app. If an account or a tool you need is missing, tell the user what is missing and that they can add or allow it there.";
+  "OwnMCP gives you the user's own accounts on this device and shows you only what the user allows. When an account, a tool or a setting is missing or refused, OwnMCP is the reason, and only the user can change it, in the OwnMCP app. The Accounts page adds an account. Your page under Assistants allows accounts for you and lets you change OwnMCP settings, such as limits and working times. You cannot tell an account that nobody added from one that is not allowed, so name both pages for it.";
 
 type Serve = (duplex: Duplex) => Effect.Effect<void>;
 
