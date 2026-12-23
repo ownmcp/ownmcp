@@ -211,6 +211,8 @@ export const clearLeftovers = (
     return ours.length;
   });
 
+const reasonOf = (cause: unknown) => (cause instanceof Error && "code" in cause ? String(cause.code) : String(cause));
+
 export type Reset = { readonly _tag: "Cleared"; readonly profiles: ReadonlyArray<string> } | { readonly _tag: "Pending"; readonly profile: string };
 
 export const resetProfiles = (layouts: ReadonlyArray<Layout>, system: NodeJS.Platform = process.platform, table: ProcessTable = processTable(system)) =>
@@ -223,7 +225,7 @@ export const resetProfiles = (layouts: ReadonlyArray<Layout>, system: NodeJS.Pla
     for (const layout of layouts) {
       yield* Effect.try({
         try: () => rmSync(layout.profile, { recursive: true, force: true }),
-        catch: (cause) => new SetupFailed({ setup: "the profile removal", detail: cause instanceof Error ? cause.message : String(cause) }),
+        catch: (cause) => new SetupFailed({ setup: "the profile removal", detail: reasonOf(cause), profile: layout.profile }),
       });
     }
     return { _tag: "Cleared", profiles: layouts.map((layout) => layout.profile) } satisfies Reset;
