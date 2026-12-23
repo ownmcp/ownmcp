@@ -44,6 +44,8 @@ const definitionOf = (client: LocalDefinition["id"]) => {
     : Effect.succeed(definition);
 };
 
+type Opening = { readonly id: string; readonly access: "fresh" | "closed" };
+
 const profileFor = (client: LocalDefinition["id"]) =>
   Effect.gen(function* () {
     const configurator = yield* Effect.option(yield* ClientConfigurator);
@@ -131,7 +133,7 @@ const handlers = {
     ),
   "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
   "client connect": ({ client, profile }) =>
-    Effect.flatMap(profile === undefined ? profileFor(client) : Effect.succeed({ id: profile, access: "fresh" as const }), ({ id, access }) =>
+    Effect.flatMap(profile === undefined ? profileFor(client) : Effect.succeed<Opening>({ id: profile, access: "fresh" }), ({ id, access }) =>
       recorded(
         configured((configurator) =>
           Effect.gen(function* () {
