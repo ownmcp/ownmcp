@@ -143,14 +143,17 @@ describe("client connect", () => {
     );
     const seen = await onDevice(where, (client) =>
       Effect.gen(function* () {
-        const { state, ...answer } = yield* client["client connect"]({ client: "grok-build", ...(profile === undefined ? {} : { profile }) });
-        return { state, reason: "reason" in answer ? answer.reason : undefined, entry: "step" in answer ? answer.step.entry : undefined, profiles: yield* listed(client), grant: (yield* grantOf(client, carried)).grant };
+        const answer = yield* client["client connect"]({ client: "grok-build", ...(profile === undefined ? {} : { profile }) });
+        return { answer, profiles: yield* listed(client), grant: (yield* grantOf(client, carried)).grant };
       }),
     );
-    expect({ ...seen, entry: JSON.parse(seen.entry ?? "{}"), kept: fs.readFileSync(file, "utf8") === outdated }).toEqual({
-      state: "client_managed",
-      reason: "replacement",
-      entry: { mcpServers: { ownmcp: { command: where.command, args: ["--client-profile", carried, "--installation", installationOf(where)] } } },
+    expect({ ...seen, kept: fs.readFileSync(file, "utf8") === outdated }).toEqual({
+      answer: {
+        state: "client_managed",
+        destination: file,
+        reason: "replacement",
+        step: { kind: "add", key: "mcpServers.ownmcp.args", entry: `"args": ["--client-profile", "${carried}", "--installation", "${installationOf(where)}"]\n`, after: definition("grok-build").after },
+      },
       profiles: [["default", false], ["work", false], ...(carried === "other" ? [["other", true]] : [])],
       grant: carried === "other" ? freshGrant(stdio("other")) : closedGrant(stdio(carried)),
       kept: true,

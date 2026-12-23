@@ -7,6 +7,7 @@ import type { CatalogError } from "@ownmcp/contracts/errors";
 import { evidenceFile, readEvidence, writeClientsDocuments } from "../../../packages/actions/clients-document.ts";
 import { Deferred, Effect, Fiber, Option } from "effect";
 import type { Configurator, Point } from "../src/clients/configurator.ts";
+import { installationFile } from "../src/clients/installation.ts";
 import { journalFiles, openJournal } from "../src/clients/journal.ts";
 import { buildsOf, filesystemOf, journalIn, osUserOf, qualifiedBy } from "../src/clients/layer.ts";
 import { system } from "../src/system.ts";
@@ -466,6 +467,21 @@ describe("receipts and retries", () => {
     expect({ state: stateOf(retried), fresh: field(retried, "receipt") !== field(first, "receipt"), bytes: bytesOf(file) }).toEqual({ state: "applied", fresh: true, bytes });
   });
 
+  test("a registered entry of an installation whose id changed yields the documented replacement with its whole entry", async () => {
+    const where = rootIn("outcome-renewed");
+    const client = definition("claude-desktop");
+    prepareDirectory(where, client);
+    await connectIn(where, "claude-desktop");
+    const registered = bytesOf(destinationIn(where, client)) ?? "";
+    const old = installationOf(where);
+    fs.rmSync(installationFile(where.data));
+    const replaced = await connectIn(where, "claude-desktop");
+    expect({ replaced: [stateOf(replaced), field(replaced, "reason")], step: field(replaced, "step") }).toEqual({
+      replaced: ["client_managed", "replacement"],
+      step: { kind: "add", key: "mcpServers.ownmcp", entry: registered.replace(old, installationOf(where)), after: client.after },
+    });
+  });
+
   test("an entry for another installation that takes the place of the registered one yields the documented replacement, and the registered one again counts as registered", async () => {
     const where = rootIn("outcome-restored");
     const client = definition("claude-desktop");
@@ -479,9 +495,9 @@ describe("receipts and retries", () => {
     const kept = bytesOf(file) === old;
     write(file, registered);
     const again = await connectIn(where, "claude-desktop");
-    expect({ replaced: [stateOf(replaced), field(replaced, "reason")], entry: Reflect.get(Object(field(replaced, "step")), "entry"), kept, again: [stateOf(again), field(again, "receipt")] }).toEqual({
+    expect({ replaced: [stateOf(replaced), field(replaced, "reason")], step: field(replaced, "step"), kept, again: [stateOf(again), field(again, "receipt")] }).toEqual({
       replaced: ["client_managed", "replacement"],
-      entry: registered,
+      step: { kind: "add", key: "mcpServers.ownmcp.args", entry: `"args": ["--client-profile", "default", "--installation", "${installationOf(where)}"]\n`, after: client.after },
       kept: true,
       again: ["already_registered", field(applied, "receipt")],
     });

@@ -159,7 +159,7 @@ export const catalog: {
     };
     readonly InstallationUnavailable: {
         readonly code: "installation_unavailable";
-        readonly summary: "This assistant is set up for another installation of OwnMCP. Run `ownmcp client connect` for it and put the entry it shows in place of the old one.";
+        readonly summary: "This assistant is set up for another installation of OwnMCP. Run `ownmcp client connect` for it and change its entry as shown.";
         readonly next: () => NextAction;
     };
     readonly CaptureUnavailable: {

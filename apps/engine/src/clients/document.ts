@@ -160,6 +160,8 @@ const tomlString = (text: string) => JSON.stringify(text).replace(/\u007f/gu, "\
 
 const tomlValue = (value: Json): string => (Array.isArray(value) ? `[${value.map(tomlValue).join(", ")}]` : typeof value === "string" ? tomlString(value) : JSON.stringify(value));
 
+export const argumentsText = (format: Format, args: ReadonlyArray<string>) => (format.format === "json" ? `"args": [${args.map((argument) => JSON.stringify(argument)).join(", ")}]\n` : `args = ${tomlValue([...args])}\n`);
+
 export const entryText = (format: Format, entry: { readonly [name: string]: Json }) => {
   const [table, alias] = format.key;
   if (format.format === "json") return `${JSON.stringify({ [table]: { [alias]: entry } }, null, 2)}\n`;

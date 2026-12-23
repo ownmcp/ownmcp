@@ -2,7 +2,7 @@ import { alias, type Connected, type FileOperation, type Launch, launchOf, type 
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp/contracts/profile";
 import { Context, Effect, Option, Schema } from "effect";
-import { argumentAfter, commandOf, decodeDocument, entryText, fingerprintOf } from "./document.ts";
+import { argumentAfter, argumentsText, commandOf, decodeDocument, entryText, fingerprintOf } from "./document.ts";
 import { asideOf, generationAt, identityOf, inodeOf, isRefusal, moveAside, type Observed, observe, publishVacant, removeFile, stage, stageOf } from "./files.ts";
 import type { Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, type Surroundings } from "./places.ts";
@@ -77,6 +77,8 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     after: client.after,
   });
 
+  const argumentsStep = (client: LocalClient, { launch }: Intended): Step => ({ kind: "add", key: [...client.format.key, "args"].join("."), entry: argumentsText(client.format, launch.args), after: client.after });
+
   const removeStep = (client: LocalClient): Step => ({ kind: "remove", key: client.format.key.join("."), ...(client.commands === undefined ? {} : { command: client.commands.remove }), after: client.after });
 
   const intended = (client: LocalClient, profile: string): Effect.Effect<Intended, CatalogError> => {
@@ -99,7 +101,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const occupied = (client: LocalClient, destination: string, id: string, seen: Seen, wanted: Intended): Effect.Effect<Connected, CatalogError> =>
     seen._tag === "File" && seen.outdated
-      ? settle(id, "replacement", Effect.succeed(managed(destination, "replacement", addStep(client, wanted))))
+      ? settle(id, "replacement", Effect.succeed(managed(destination, "replacement", argumentsStep(client, wanted))))
       : settle(id, "name_in_use", Effect.fail<CatalogError>({ _tag: "NameInUse" }));
 
   const publish = (client: LocalClient, planned: Planned, id: string, wanted: Intended, ready: Effect.Effect<void, CatalogError>): Effect.Effect<Connected, CatalogError> =>
@@ -164,8 +166,9 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       if (unreported !== undefined) return yield* settle(id, "reported", Effect.succeed(unresolvedOf(unreported, addStep(client, wanted))));
       const seen = yield* observedBy(id, look(client, target.path));
       if (receipt !== undefined && seen._tag === "File" && seen.fingerprint !== undefined) {
-        if (seen.fingerprint !== receipt.fingerprint && !seen.outdated) return yield* settle(id, "changed", Effect.fail<CatalogError>({ _tag: "ClientRegistrationChanged", receipt: receipt.id }));
-        if (seen.fingerprint !== wanted.fingerprint) return yield* settle(id, "replacement", Effect.succeed(managed(target.path, "replacement", addStep(client, wanted))));
+        if (seen.fingerprint !== receipt.fingerprint && seen.outdated) return yield* occupied(client, target.path, id, seen, wanted);
+        if (seen.fingerprint !== receipt.fingerprint) return yield* settle(id, "changed", Effect.fail<CatalogError>({ _tag: "ClientRegistrationChanged", receipt: receipt.id }));
+        if (receipt.fingerprint !== wanted.fingerprint) return yield* settle(id, "replacement", Effect.succeed(managed(target.path, "replacement", addStep(client, wanted))));
         return yield* settle(id, "already_registered", Effect.succeed({ state: "already_registered" as const, receipt: receipt.id, destination: target.path, readiness: "unverified" as const, next: client.after }));
       }
       if (receipt !== undefined) yield* journal.retire(receipt.id);

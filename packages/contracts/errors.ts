@@ -174,7 +174,7 @@ export const catalog = {
   DesktopAppNotRunning: { code: "desktop_app_not_running", summary: "The desktop app is not running.", next: askTheUser },
   InstallationUnavailable: {
     code: "installation_unavailable",
-    summary: "This assistant is set up for another installation of OwnMCP. Run `ownmcp client connect` for it and put the entry it shows in place of the old one.",
+    summary: "This assistant is set up for another installation of OwnMCP. Run `ownmcp client connect` for it and change its entry as shown.",
     next: askTheUser,
   },
   CaptureUnavailable: { code: "capture_unavailable", summary: "The capture store cannot record this action.", next: askTheUser },
