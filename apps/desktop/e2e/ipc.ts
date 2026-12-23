@@ -40,6 +40,7 @@ export type MockedShell = {
   tools: readonly Installed[];
   results: Readonly<Record<string, Json>>;
   failing: CatalogError | null;
+  accountsFailing: CatalogError | null;
   refusing: unknown;
   readonly saves: unknown[];
   readonly requests: string[];
@@ -176,7 +177,7 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "storage reclaim":
       return reclaimed(payload);
     case "account list":
-      return { accounts: access.accounts };
+      return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts } : { refused: window.ownmcpShell.accountsFailing };
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
       const offering = typeof integration === "string" ? access.integrations[integration] : undefined;
@@ -283,6 +284,7 @@ window.ownmcpShell = {
   },
   storage: { shown: null, unread: null, keeps: {}, refusals: {} },
   failing: null,
+  accountsFailing: null,
   refusing: null,
   saves: [],
   requests: [],
