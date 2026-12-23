@@ -46,10 +46,14 @@ const definitionOf = (client: LocalDefinition["id"]) => {
     : Effect.succeed(definition);
 };
 
-const profileOf = (client: LocalDefinition["id"]) => {
-  const definition = localClients.find(({ id }) => id === client);
-  return (definition === undefined ? undefined : readersOf(system, definition)[0]) ?? client;
-};
+const profileFor = (client: LocalDefinition["id"]) =>
+  Effect.gen(function* () {
+    const configurator = yield* ClientConfigurator;
+    const definition = localClients.find(({ id }) => id === client);
+    if (definition === undefined) return client;
+    const held = Option.isSome(configurator) ? yield* configurator.value.profileIn(definition) : undefined;
+    return held ?? readersOf(system, definition)[0] ?? client;
+  });
 
 const attemptedBy = Effect.gen(function* () {
   const principal = yield* Principal;
@@ -127,17 +131,19 @@ const handlers = {
       (outcome) => ({ action: "client grant", target: request.grant.principal, outcome }),
     ),
   "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
-  "client connect": ({ client, profile: id = profileOf(client) }) =>
-    recorded(
-      configured((configurator) =>
-        Effect.gen(function* () {
-          const definition = yield* definitionOf(client);
-          yield* (yield* Profiles).open(id);
-          return yield* configurator.connect({ client: definition, profile: id });
-        }),
+  "client connect": ({ client, profile }) =>
+    Effect.flatMap(profile === undefined ? profileFor(client) : Effect.succeed(profile), (id) =>
+      recorded(
+        configured((configurator) =>
+          Effect.gen(function* () {
+            const definition = yield* definitionOf(client);
+            const profiles = yield* Profiles;
+            return yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id) });
+          }),
+        ),
+        endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),
+        (outcome) => ({ action: "client connect", target: client, profile: id, outcome }),
       ),
-      endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),
-      (outcome) => ({ action: "client connect", target: client, profile: id, outcome }),
     ),
   "client undo": ({ client }) =>
     recorded(

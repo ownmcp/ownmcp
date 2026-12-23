@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer, Option, Result } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
+import { configuratorIn, definition, destinationIn, prepareDirectory, type Root, rootIn } from "../test/configurator-fixture.ts";
 import { noEdit } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
 import { layerActionsFor } from "./actions.ts";
@@ -23,21 +24,24 @@ type Client = Effect.Success<typeof connected>;
 
 const store = () => path.join(scratch("client-connect"), "profiles.json");
 
+const answered = <A, E>(file: string, configurator: Configurator, program: (client: Client) => Effect.Effect<A, E>) =>
+  Effect.scoped(Effect.flatMap(connected, program)).pipe(
+    Effect.provide(layerActionsFor(owner).pipe(Layer.provideMerge(Layer.mergeAll(layerProfiles(file).pipe(Layer.provide(layerNoPlatform)), layerNoPlatform, layerDeviceActivity(`${file}.activity`))))),
+    Effect.provideService(ClientConfigurator, Option.some(configurator)),
+  );
+
 const served = async <A, E>(file: string, program: (client: Client) => Effect.Effect<A, E>) => {
   const launched: [string, string][] = [];
   const configurator: Configurator = {
-    connect: ({ client, profile }) => Effect.sync(() => (launched.push([client.id, profile]), { state: "already_configured" as const, destination: "" })),
+    profileIn: () => Effect.succeed(undefined),
+    connect: ({ client, profile, ready = Effect.void }) => Effect.as(ready, (launched.push([client.id, profile]), { state: "already_configured" as const, destination: "" })),
     undo: () => Effect.succeed({ state: "already_absent", destination: "" }),
     reconcile: Effect.void,
   };
-  const answer = await Effect.runPromise(
-    Effect.scoped(Effect.flatMap(connected, program)).pipe(
-      Effect.provide(layerActionsFor(owner).pipe(Layer.provideMerge(Layer.mergeAll(layerProfiles(file).pipe(Layer.provide(layerNoPlatform)), layerNoPlatform, layerDeviceActivity(`${file}.activity`))))),
-      Effect.provideService(ClientConfigurator, Option.some(configurator)),
-    ),
-  );
-  return { answer, launched };
+  return { answer: await Effect.runPromise(answered(file, configurator, program)), launched };
 };
+
+const onDevice = <A, E>(where: Root, program: (client: Client) => Effect.Effect<A, E>) => Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(where), (configurator) => answered(path.join(where.data, "profiles.json"), configurator, program))));
 
 const listed = (client: Client) => Effect.map(client["client list"]({}), ({ profiles }) => profiles.map(({ id, desktopControl }) => [id, desktopControl]));
 
@@ -95,6 +99,37 @@ describe("client connect", () => {
       codex: freshGrant(stdio("codex-cli")),
     });
     expect((await served(file, listed)).answer).toEqual(answer.profiles);
+  });
+
+  test("keeps the profile of a connected assistant when the next connect names none, also from another program that reads the file", async () => {
+    const where = rootIn("client-connect-again");
+    prepareDirectory(where, definition("codex-cli"));
+    const entry = destinationIn(where, definition("codex-cli"));
+    const seen = await onDevice(where, (client) =>
+      Effect.gen(function* () {
+        const first = yield* client["client connect"]({ client: "codex-cli", profile: "work" });
+        const written = fs.readFileSync(entry, "utf8");
+        yield* client["client group"]({ id: "work", desktopControl: false });
+        const again = yield* Effect.forEach(["codex-cli", "codex-desktop"] as const, (id) => client["client connect"]({ client: id }));
+        return { states: [first, ...again].map(({ state }) => state), profiles: yield* listed(client), kept: fs.readFileSync(entry, "utf8") === written };
+      }),
+    );
+    expect(seen).toEqual({
+      states: ["applied", "already_registered", "already_registered"],
+      profiles: [
+        ["default", true],
+        ["work", false],
+      ],
+      kept: true,
+    });
+  });
+
+  test("adds no profile when the connect fails", async () => {
+    const where = rootIn("client-connect-foreign");
+    prepareDirectory(where, definition("grok-build"));
+    fs.writeFileSync(destinationIn(where, definition("grok-build")), JSON.stringify({ mcpServers: { ownmcp: { command: "/usr/bin/other", args: ["serve"] } } }));
+    const seen = await onDevice(where, (client) => Effect.all({ outcome: Effect.result(client["client connect"]({ client: "grok-build" })), profiles: listed(client) }));
+    expect({ failed: Result.isFailure(seen.outcome) && seen.outcome.failure._tag, profiles: seen.profiles }).toEqual({ failed: "NameInUse", profiles: [["default", true]] });
   });
 
   test("starts every new profile without access once the stored profiles were unreadable, also after a restart", async () => {
