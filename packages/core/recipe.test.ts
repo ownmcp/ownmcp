@@ -833,6 +833,13 @@ describe("the read order without a context subject", () => {
     const invalid = { outcome: { error: "InputInvalid" }, sent: 0, claims: [] };
     expect(observed).toEqual({ list: signedOut, listInvalid: invalid, single: signedOut, singleInvalid: invalid });
   });
+
+  test("a read that names the account in neither its request nor its reply is SignedOut without that subject", async () => {
+    const unnamed = validated(withOperation("getConversation", (operation) => Object.fromEntries(Object.entries(operation).filter(([name]) => name !== "subject"))));
+    const found = caseOf("get_conversation", "found");
+    const answered = async (subject: string | undefined) => (await replayed(found, found.input, Result.getOrThrow(compileRecipe(unnamed, { ...context, subject })))).outcome;
+    expect({ signedOut: await answered(undefined), signedIn: await answered("a") }).toEqual({ signedOut: { error: "SignedOut" }, signedIn: found.expect });
+  });
 });
 
 describe("write identity and settlement", () => {

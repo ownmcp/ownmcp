@@ -46,6 +46,7 @@ const segmentedAt = (path: string) =>
 const segmentCase = (value: string, url: string): ReplayCase => ({
   id: "segment",
   tool: "segment",
+  binding: { subject: "me" },
   input: { segment: value },
   expect: { result: { id: "me" } },
   exchanges: [{ request: { method: "GET", url }, reply: { status: 200, json: { account: { id: "me" } } } }],
@@ -196,6 +197,7 @@ describe("runCase", () => {
     const element = (id: string): ReplayCase => ({
       id: "mark",
       tool: "mark_read",
+      binding: { subject: "a" },
       input: { conversation: "c1" },
       expect: { result: { done: true } },
       exchanges: [{ request: { method: "POST", url: "http://127.0.0.1:8787/api/batch", body: { kind: "json", value: [{ op: "read", id }] } }, reply: { status: 200, json: [{ done: true, id: "c1" }] } }],
@@ -538,6 +540,15 @@ describe("runCase with the format mechanisms", () => {
     ]);
   });
 
+  test("returns SignedOut for a read that names the account nowhere when the case holds no binding subject, after an invalid input is InputInvalid", async () => {
+    const unnamed = compiled((document) => void delete at(document, "operations", "getConversation").subject);
+    const verdicts = await Promise.all([undefined, { id: "" }].map((input) => run(caseOf("found", (replayCase) => void Object.assign(replayCase, { binding: {} }, input === undefined ? {} : { input })), unnamed)));
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 0, calls: [{ error: "SignedOut" }] },
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+    ]);
+  });
+
   test("gives NetworkUnavailable for an absent reply to a read, and to a read before a write, which stays unsent", async () => {
     const read = await run(caseOf("signed-in", (replayCase) => void delete at(replayCase, "exchanges", 0).reply));
     const live = await run(caseOf("committed", (replayCase) => void delete at(replayCase, "exchanges", 0).reply));
@@ -554,6 +565,7 @@ describe("runCase with the format mechanisms", () => {
     const first = (next: string | undefined, input: Node = { conversation: "c1" }, extra: Node = {}): Node => ({
       id: "messages",
       tool: "list_messages",
+      binding: { subject: "me" },
       input,
       expect: { result: {} },
       exchanges: [exchange(`/api/conversations/c1/messages${"unread" in input ? "?unread=true" : ""}`, { messages: [{ id: "m1", text: "a" }], ...(next === undefined ? {} : { next }) })],
@@ -594,6 +606,7 @@ describe("runCase with the format mechanisms", () => {
       const continued = (extra: Node, reply?: Node): Node => ({
         id: "continued",
         tool: "list_messages",
+        binding: { subject: "me" },
         input: { conversation: "c1" },
         continuation: bound([{ name: "after", value: "x" }]),
         expect: { result: {} },
@@ -602,8 +615,8 @@ describe("runCase with the format mechanisms", () => {
       });
       const verdicts = await Promise.all([
         replayed(continued({}, { status: 302, headers: { location: "https://login.example/" } })),
-        replayed(continued({ binding: { generation: 1 } })),
-        replayed(continued({ binding: { account: "b" } })),
+        replayed(continued({ binding: { subject: "me", generation: 1 } })),
+        replayed(continued({ binding: { subject: "me", account: "b" } })),
         replayed(continued({ input: { conversation: "c2" } })),
         replayed(continued({ continuation: "listMessages:1:%7Bbad" })),
         replayed(continued({ continuation: bound([{ name: "after", value: "x" }]).replace("listMessages", "listConversations") })),
@@ -832,6 +845,7 @@ describe("runCase with the format mechanisms", () => {
     const supplied = (values: ReadonlyArray<Node>, query: string, input: Node = { conversation: "c1" }): Node => ({
       id: "supplied",
       tool: "list_messages",
+      binding: { subject: "me" },
       input,
       continuation: continuationOf("listMessages", JSON.stringify({ account: "", device: "", generation: 0, input, values })),
       expect: { result: {} },
@@ -864,6 +878,7 @@ describe("runCase with the format mechanisms", () => {
       ({
         id: "supplied",
         tool: "list_messages",
+        binding: { subject: "me" },
         input: { conversation: "c1", unread: true },
         continuation: continuationOf("listMessages", JSON.stringify({ account: "", device: "", generation: 0, input: { conversation: "c1", unread: true }, values })),
         expect: { result: {} },
@@ -932,7 +947,7 @@ describe("runCase with the format mechanisms", () => {
       if (validated === undefined) throw new Error("the case file holds one case");
       return run(validated, idOnly);
     };
-    const messages = (next: string): Node => ({ id: "messages", tool: "list_messages", input: { conversation: "c1" }, expect: { result: {} }, exchanges: [exchange("/api/conversations/c1/messages", { messages: [{ id: "m1" }], next })] });
+    const messages = (next: string): Node => ({ id: "messages", tool: "list_messages", binding: { subject: "me" }, input: { conversation: "c1" }, expect: { result: {} }, exchanges: [exchange("/api/conversations/c1/messages", { messages: [{ id: "m1" }], next })] });
     const verdicts = await Promise.all([
       listedRun('{"account":{"id":"me"},"items":[{"id":"c1"}],"next":"p2\\uFDD0"}'),
       validatedRun(messages("messages?after=x%EF%B7%90")),
