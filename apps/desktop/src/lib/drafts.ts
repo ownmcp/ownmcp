@@ -17,7 +17,7 @@ export type Submission = {
   readonly account: string;
   readonly input: Schema.JsonObject;
   readonly intentId: string | undefined;
-  readonly state: "first" | "open" | "refused";
+  readonly state: "first" | "open" | "refused" | "arrived";
   readonly at: number;
 };
 
@@ -39,7 +39,7 @@ const persist = () =>
   saveSubmissions([
     ...earlier,
     ...[...unresolved.values()].flatMap(({ tool, form, account, intentId, state, at }): ReadonlyArray<Stored> =>
-      intentId === undefined || known?.listed.has(account) === false ? [] : [{ digest: digestOf(intentId, { tool, form }), account, intentId, state, at }],
+      intentId === undefined || state === "arrived" || known?.listed.has(account) === false ? [] : [{ digest: digestOf(intentId, { tool, form }), account, intentId, state, at }],
     ),
   ]);
 
@@ -95,6 +95,13 @@ export const failed = (submission: Submission, unclear: boolean) => {
   const key = keyOf(submission);
   if (unresolved.get(key) !== submission) return;
   unresolved.set(key, { ...submission, state: submission.state === "first" && !unclear ? "refused" : "open" });
+  persist();
+};
+
+export const arrived = (submission: Submission) => {
+  const key = keyOf(submission);
+  if (unresolved.get(key) !== submission) return;
+  unresolved.set(key, { ...submission, state: "arrived" });
   persist();
 };
 

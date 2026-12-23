@@ -21,7 +21,7 @@ test("a kept draft replaces the linked inputs at its own location only", () => {
   expect(draftOf("/tool/mail/send?to=y", [["to", "y"]])).toEqual([["to", "y"]]);
 });
 
-test("the same message to two accounts has two digests on the disk, so nobody can prepare two messages with one digest", () => {
+test("the same message has another digest on the disk for each account and each tool", () => {
   const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const disk = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", {
@@ -30,9 +30,10 @@ test("the same message to two accounts has two digests on the disk, so nobody ca
   });
   try {
     for (const account of ["alex-morgan", "alex-morgan-consulting"]) keepSubmission(newSubmission("send", account, linked, { to: "a@b.example" }, `intent of ${account}`));
+    keepSubmission(newSubmission("reply", "alex-morgan", linked, { to: "a@b.example" }, "intent of alex-morgan"));
     const digests = loadSubmissions().map(({ digest }) => digest);
-    expect(digests).toHaveLength(2);
-    expect(new Set(digests).size).toBe(2);
+    expect(digests).toHaveLength(3);
+    expect(new Set(digests).size).toBe(3);
   } finally {
     if (before === undefined) Reflect.deleteProperty(globalThis, "localStorage");
     else Object.defineProperty(globalThis, "localStorage", before);

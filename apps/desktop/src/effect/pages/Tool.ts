@@ -4,7 +4,7 @@ import { Receipt } from "@ownmcp/core/tool";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import { answered, changeOf, draftOf, failed, heldSubmission, keepDraft, keepSubmission, newSubmission, openAccount, resubmitted, type Submission } from "$lib/drafts.ts";
+import { answered, arrived, changeOf, draftOf, failed, heldSubmission, keepDraft, keepSubmission, newSubmission, openAccount, resubmitted, type Submission } from "$lib/drafts.ts";
 import { engine } from "$lib/shell.ts";
 import { desktop, integrationHref, listAccounts } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
@@ -120,7 +120,10 @@ class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
             return Result.succeed(null);
           },
           onSuccess: ({ result, attemptId }) => {
-            if (intentId !== undefined && attemptId === undefined && isReceipt(result)) return Result.succeed(repeatable("arrived"));
+            if (intentId !== undefined && attemptId === undefined && isReceipt(result)) {
+              arrived(submission);
+              return Result.succeed(repeatable("arrived"));
+            }
             answered(submission);
             return Result.succeed(Outcome.Result({ text: JSON.stringify(result, null, 2) }));
           },

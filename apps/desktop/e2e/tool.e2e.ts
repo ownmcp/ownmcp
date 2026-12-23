@@ -944,6 +944,15 @@ const intentOf = async (page: Page) => {
   return first?.intentId ?? "";
 };
 
+const asksAgain = async (page: Page, intentId: string, sentence = lookFirst) => {
+  await restart(page);
+  await expect(selector(page)).toHaveText("alex-morgan");
+  await run(page).click();
+  await expect(alert(page)).toHaveText(sentence);
+  expect(await intentOf(page)).toBe(intentId);
+  expect(await writes(page)).toEqual([]);
+};
+
 const loseWrite = async (page: Page) => {
   await openSend(page);
   await settling(page, lost);
@@ -953,25 +962,55 @@ const loseWrite = async (page: Page) => {
   return intentOf(page);
 };
 
-for (const { ending, settled, sentence, asked } of [
-  { ending: "without an answer", settled: lost, sentence: lookFirst, asked: 2 },
-  { ending: "that arrived with an unreadable answer", settled: committed, sentence: arrived, asked: 1 },
-]) {
-  test(`a change ${ending} keeps its account when the app opens again, and Run asks about it and sends nothing`, async ({ page }) => {
-    await openSend(page);
-    await settling(page, settled);
-    await run(page).click();
-    await expect(alert(page)).toHaveText(sentence);
-    expect(await writes(page)).toHaveLength(1);
-    const intentId = await intentOf(page);
-    await restart(page);
-    await expect(selector(page)).toHaveText("alex-morgan");
-    await run(page).click();
-    await expect(alert(page)).toHaveText(sentence);
-    expect(await calls(page)).toEqual(Array.from({ length: asked }, () => ({ tool: "send_message", account: "alex-morgan", intentId })));
-    expect(await writes(page)).toEqual([]);
-  });
-}
+test("a change without an answer keeps its account when the app opens again, and Run asks about it and sends nothing", async ({ page }) => {
+  const intentId = await loseWrite(page);
+  await restart(page);
+  await expect(selector(page)).toHaveText("alex-morgan");
+  await run(page).click();
+  await expect(alert(page)).toHaveText(lookFirst);
+  expect(await calls(page)).toEqual(Array.from({ length: 2 }, () => ({ tool: "send_message", account: "alex-morgan", intentId })));
+  expect(await writes(page)).toEqual([]);
+});
+
+test("a change without an answer leaves the other account free when the app opens again", async ({ page }) => {
+  const intentId = await loseWrite(page);
+  await restart(page);
+  await expect(selector(page)).toHaveText("alex-morgan");
+  await selector(page).click();
+  await page.getByRole("option", { name: "alex-morgan-consulting", exact: true }).click();
+  await run(page).click();
+  await expect(result(page)).toBeVisible();
+  expect(await writes(page)).toEqual([{ account: "alex-morgan-consulting", intentId: await intentOf(page) }]);
+  expect(await intentOf(page)).not.toBe(intentId);
+  expect(await onDisk(page)).toContain(intentId);
+});
+
+test("a change that arrived with an unreadable answer is over once the page says so, and the same values are a new change when the app opens again", async ({ page }) => {
+  await openSend(page);
+  await settling(page, committed);
+  await run(page).click();
+  await expect(alert(page)).toHaveText(arrived);
+  const intentId = await intentOf(page);
+  expect(await onDisk(page)).not.toContain(intentId);
+  await restart(page);
+  await choose(page, "alex-morgan");
+  await run(page).click();
+  await expect(result(page)).toBeVisible();
+  expect(await intentOf(page)).not.toBe(intentId);
+});
+
+test("a change that the end of the app cut off keeps its account after a sign-out", async ({ page }) => {
+  await openSend(page);
+  await hold(page);
+  await run(page).click();
+  await called(page, 1);
+  const intentId = await intentOf(page);
+  await restart(page);
+  await refuse(page, "SignedOut");
+  await run(page).click();
+  await expect(alert(page)).toContainText("Your account is signed out right now.");
+  await asksAgain(page, intentId, arrived);
+});
 
 for (const { moment, failing } of [
   { moment: "after the engine took the change", failing: null },
@@ -1127,15 +1166,6 @@ const disconnect = (page: Page) =>
     const { access } = window.ownmcpShell;
     window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan" ? { ...held, state: "disconnected" as const } : held)) };
   });
-
-const asksAgain = async (page: Page, intentId: string) => {
-  await restart(page);
-  await expect(selector(page)).toHaveText("alex-morgan");
-  await run(page).click();
-  await expect(alert(page)).toHaveText(lookFirst);
-  expect(await intentOf(page)).toBe(intentId);
-  expect(await writes(page)).toEqual([]);
-};
 
 const accountReads = (page: Page) => page.evaluate(() => window.ownmcpShell.requests.filter((sent) => sent === "account list").length);
 
