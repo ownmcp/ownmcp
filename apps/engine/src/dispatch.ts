@@ -146,6 +146,21 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         });
     };
 
+    const keptOver = (connection: number, build: Effect.Effect<DispatcherOf, never, Scope.Scope>) =>
+      Effect.gen(function* () {
+        const scope = yield* Scope.fork(lifetime, "sequential");
+        const dispatcherOf = yield* Scope.provide(build, scope);
+        const bindingsOf = bindingsIn();
+        const running = yield* Semaphore.make(callsAtOnce);
+        let closed = false;
+        const dispatch: Kept["dispatch"] = (enrolled, recipe, request) =>
+          running.withPermit(
+            Effect.suspend((): Effect.Effect<Dispatched, ToolResultError | SessionClosed> => (closed || enrolled.connection !== connection ? Effect.fail(new SessionClosed()) : Effect.flatMap(bindingsOf(enrolled, recipe), (bindings) => dispatcherOf<never>(bindings).dispatch(request)))),
+          );
+        const close = running.withPermits(callsAtOnce)(Effect.andThen(Effect.sync(() => (closed = true)), Scope.close(scope, Exit.void)));
+        return { dispatch, close } satisfies Kept;
+      });
+
     const sessionOf = (key: string, connection: number, build: Effect.Effect<DispatcherOf, never, Scope.Scope>) =>
       Effect.suspend(() => {
         const known = sessions.get(key);
@@ -155,17 +170,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         const building = Effect.gen(function* () {
           const former = known === undefined ? undefined : yield* Effect.exit(Deferred.await(known.made));
           if (former !== undefined && Exit.isSuccess(former)) yield* former.value.close;
-          const scope = yield* Scope.fork(lifetime, "sequential");
-          const dispatcherOf = yield* Scope.provide(build, scope);
-          const bindingsOf = bindingsIn();
-          const running = yield* Semaphore.make(callsAtOnce);
-          let closed = false;
-          const dispatch: Kept["dispatch"] = (enrolled, recipe, request) =>
-            running.withPermit(
-              Effect.suspend((): Effect.Effect<Dispatched, ToolResultError | SessionClosed> => (closed || enrolled.connection !== connection ? Effect.fail(new SessionClosed()) : Effect.flatMap(bindingsOf(enrolled, recipe), (bindings) => dispatcherOf<never>(bindings).dispatch(request)))),
-            );
-          const close = running.withPermits(callsAtOnce)(Effect.andThen(Effect.sync(() => (closed = true)), Scope.close(scope, Exit.void)));
-          return { dispatch, close } satisfies Kept;
+          return yield* keptOver(connection, build);
         });
         return Effect.andThen(Effect.forkIn(Effect.exit(Effect.onExit(building, (exit) => Deferred.done(made, exit))), lifetime), Deferred.await(made));
       });

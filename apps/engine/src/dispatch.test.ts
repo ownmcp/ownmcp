@@ -292,6 +292,24 @@ describe("a kept session of an account", () => {
     for (const answer of answers) expect(answer).toEqual({ answer: { id: expect.any(String) }, sent: 1 });
   });
 
+  test("follows who is signed in: a call is signed out while nobody is, and answered once the person is back", async () => {
+    const site = fixtureSite();
+    const observed = await run(
+      Effect.gen(function* () {
+        const { call, grant, source } = yield* composed([signedInAs("a", 1)], () => Effect.succeed(site.executor));
+        yield* grant(everyAccount);
+        const read = () => call(profile, "get_conversation", { account: "a", id: "c-1" });
+        const before = yield* read();
+        yield* SubscriptionRef.set(source, [{ ...signedInAs("a", 1), bindings: [] }]);
+        const without = yield* read();
+        yield* SubscriptionRef.set(source, [signedInAs("a", 1)]);
+        return { before, without, after: yield* read() };
+      }),
+    );
+    const answered = expect.objectContaining({ id: "c-1" });
+    expect(observed).toEqual({ before: answered, without: expect.objectContaining({ _tag: "SignedOut" }), after: answered });
+  });
+
   test("gives nothing to a caller that lost its rights, before and after a new sign-in, and sends nothing", async () => {
     const site = fixtureSite();
     const observed = await run(
