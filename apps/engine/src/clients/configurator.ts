@@ -38,7 +38,6 @@ const sameDestination = (system: System, client: LocalClient) => (other: LocalCl
 
 export const readersOf = (system: System, client: LocalClient) => localClients.filter(sameDestination(system, client)).map(({ id }) => id);
 
-
 const observedOf = (outcome: string | undefined): ObservedKind => (outcome === "own_fingerprint" || outcome === "foreign_entry" ? outcome : "absent");
 
 const kindOf = (seen: Seen, fingerprint: string): ObservedKind => (seen._tag === "Absent" || seen.fingerprint === undefined ? "absent" : seen.fingerprint === fingerprint ? "own_fingerprint" : "foreign_entry");
