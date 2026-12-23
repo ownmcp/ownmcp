@@ -53,12 +53,12 @@ const invalid = (diagnostic: string, ...input: ReadonlyArray<string>) =>
 
 const invalidField = (name: string, diagnostic: string) => new ActionFailed({ error: { _tag: "InputInvalid", details: [{ origin: "core", text: diagnostic }], paths: [pointerOf([name])] } });
 
-const anyOfThem = new Intl.ListFormat("en", { type: "disjunction" });
+const anyOf = (choices: ReadonlyArray<string>) => (choices.length < 3 ? choices.join(" or ") : `${choices.slice(0, -1).join(", ")}, or ${choices.at(-1)}`);
 
 const takenBy = ({ scalar, choices }: Field) => {
   if (scalar === "boolean") return "true or false";
   if (scalar === "number") return "a number";
-  return choices.length === 0 ? undefined : anyOfThem.format(choices);
+  return choices.length === 0 ? undefined : anyOf(choices);
 };
 
 const readAs = ({ scalar, choices }: Field, text: string) => {
