@@ -424,7 +424,7 @@ const Managed = { state: Schema.Literal("client_managed"), destination: Schema.S
 
 const Registered = { receipt: Schema.String, destination: Schema.String, readiness: Schema.Literal("unverified"), next: Schema.String };
 
-const Access = { withoutAccess: Schema.optionalKey(ProfileId) };
+const Access = { profile: Schema.optionalKey(ProfileId), withoutAccess: Schema.optionalKey(ProfileId) };
 
 export const Connected = Schema.Union([
   Schema.Struct({ state: Schema.Literal("applied"), ...Registered, ...Access }),

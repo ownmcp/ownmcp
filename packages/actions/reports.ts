@@ -50,9 +50,9 @@ const connection = (result: Connected, { client }: typeof ConnectRequest.Type) =
 
 export const connectReport = (result: Connected, request: typeof ConnectRequest.Type) => {
   const text = connection(result, request);
-  if (result.state === "unresolved" || result.withoutAccess === undefined) return text;
-  const profile = result.withoutAccess;
-  return paragraphs(text, `The ${profile} profile has no access to any accounts yet. In OwnMCP, go to Assistants and open the ${profile} page to choose which accounts it can use.`);
+  if (result.state === "unresolved") return text;
+  if (result.withoutAccess !== undefined) return paragraphs(text, `The ${result.withoutAccess} profile has no access to any accounts. Open OwnMCP, go to Assistants, and choose which accounts it can use.`);
+  return result.profile === undefined ? text : paragraphs(text, `${nameOf(request.client)} uses the ${result.profile} profile in OwnMCP.`);
 };
 
 export const undoReport = (result: Undone, { client }: typeof UndoRequest.Type) => {

@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
+import promises from "node:fs/promises";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Stream } from "effect";
@@ -142,6 +143,39 @@ describe("grant storage", () => {
       }),
     );
     expect(answers).toEqual({ unknown: "InputInvalid", unsaved: "NotSaved", held: closedGrant(stdio("work")), files: ["profiles.json", path.join("profiles.json", "occupied")] });
+  });
+
+  test("a save that is interrupted ends before the next one starts, so the file holds the rights in memory", async () => {
+    const file = storeWith(withoutGrants);
+    const { writeFile } = promises;
+    const [reached, release] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const slow = spyOn(promises, "writeFile").mockImplementationOnce(async (...args) => {
+      reached.resolve();
+      await release.promise;
+      await writeFile(...args);
+    });
+    try {
+      const held = await opened(
+        file,
+        Effect.gen(function* () {
+          const profiles = yield* Profiles;
+          const used = yield* Effect.forkChild(profiles.used("work", Option.none()), { startImmediately: true });
+          yield* Effect.promise(() => reached.promise);
+          const ended = yield* Effect.forkChild(Fiber.interrupt(used), { startImmediately: true });
+          const changed = yield* Effect.forkChild(profiles.setGroup("work", true), { startImmediately: true });
+          yield* Effect.raceFirst(Fiber.await(changed), Effect.sleep("200 millis"));
+          yield* Effect.sync(() => release.resolve());
+          yield* Fiber.await(changed);
+          yield* Fiber.await(ended);
+          yield* Effect.sleep("100 millis");
+          return (yield* profiles.all).find(({ id }) => id === "work")?.desktopControl;
+        }),
+      );
+      const saved = (JSON.parse(fs.readFileSync(file, "utf8")) as typeof withoutGrants).profiles.find(({ id }) => id === "work")?.desktopControl;
+      expect({ held, saved }).toEqual({ held: true, saved: true });
+    } finally {
+      slow.mockRestore();
+    }
   });
 
   test("a full disk refuses a change with StorageFull, keeps the held rights at the saved ones without a temporary file, and takes the change once there is room", () =>

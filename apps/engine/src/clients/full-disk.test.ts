@@ -48,12 +48,12 @@ describe("the setup of assistants on a full disk", () => {
             yield* Effect.sync(disk.free);
             const together = yield* Effect.all([configurator, configurator], { concurrency: "unbounded" }).pipe(Effect.provideService(References.MaxOpsBeforeYield, 1));
             const opened = yield* configurator;
-            return { refused, left, stores: new Set([...together, opened]).size, after: (yield* opened.profileIn(definition("codex-cli"))) === undefined };
+            return { refused, left, stores: new Set([...together, opened]).size, after: yield* answerOf(opened.reconcile) };
           }),
         ),
       );
       const claims = await Effect.runPromise(Effect.scoped(Effect.flatMap(journal(directory), ({ open }) => open)));
-      expect({ ...seen, claims }).toEqual({ refused: full, left: { open: false, staged: [] }, stores: 1, after: true, claims: [] });
+      expect({ ...seen, claims }).toEqual({ refused: full, left: { open: false, staged: [] }, stores: 1, after: undefined, claims: [] });
     }),
   );
 });

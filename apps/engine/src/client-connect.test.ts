@@ -3,6 +3,7 @@ import fs from "node:fs";
 import promises from "node:fs/promises";
 import path from "node:path";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
+import type { Grant } from "@ownmcp/contracts/grant";
 import { Effect, Layer, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
@@ -35,7 +36,6 @@ const answered = <A, E>(file: string, configurator: Configurator, program: (clie
 const served = async <A, E>(file: string, program: (client: Client) => Effect.Effect<A, E>) => {
   const launched: [string, string][] = [];
   const configurator: Configurator = {
-    profileIn: () => Effect.succeed(undefined),
     connect: ({ client, profile, ready = Effect.void }) => Effect.as(ready, (launched.push([client.id, profile]), { state: "already_configured" as const, destination: "" })),
     undo: () => Effect.succeed({ state: "already_absent", destination: "" }),
     reconcile: Effect.void,
@@ -218,37 +218,114 @@ describe("client connect", () => {
       });
     }));
 
-  const connectedByHand = async (where: Root) => {
+  const connectedByHand = async (where: Root, profile?: string) => {
     const file = destinationIn(where, definition("claude-code"));
     fs.writeFileSync(file, "{}");
-    const { step } = Schema.decodeUnknownSync(Schema.Struct({ step: Schema.Struct({ entry: Schema.String }) }))(await onDevice(where, (client) => client["client connect"]({ client: "claude-code" })));
+    const { step } = Schema.decodeUnknownSync(Schema.Struct({ step: Schema.Struct({ entry: Schema.String }) }))(await onDevice(where, (client) => client["client connect"]({ client: "claude-code", ...(profile === undefined ? {} : { profile }) })));
     const { ownmcp } = JSON.parse(step.entry).mcpServers;
     fs.writeFileSync(file, JSON.stringify({ mcpServers: { ownmcp: { ...ownmcp, env: {} } } }));
     return file;
   };
 
-  test("gives a profile that only the file of the program names no access, says so, and leaves the restricted one as it was", async () => {
-    const where = rootIn("client-connect-stray");
-    const file = await connectedByHand(where);
-    const readOnly = { ...freshGrant(stdio("claude-code")), selection: { kind: "allAccounts" as const, defaultLevel: "read" as const } };
+  const readOnly = (profile: string): Grant => ({ ...freshGrant(stdio(profile)), selection: { kind: "allAccounts", defaultLevel: "read" } });
+
+  const restricted = (client: Client, profile: string) =>
+    Effect.flatMap(grantOf(client, profile), ({ revision }) => client["client grant"]({ grant: readOnly(profile), expectedRevision: revision, edit: noEdit }));
+
+  const rightsAfter = (client: Client) => Effect.all({ profiles: listed(client), work: Effect.map(grantOf(client, "work"), ({ grant }) => grant) });
+
+  const onlyWork = { profiles: [["default", true], ["work", true]], work: readOnly("work") };
+
+  const named = (profile: string) => (text: string) => text.replace('"--client-profile","work"', `"--client-profile","${profile}"`);
+
+  test.each<[string, (text: string) => string, unknown]>([
+    ["deletes its entry", () => "{}", { state: "client_managed", profile: "work" }],
+    ["writes the name of the program into its entry", named("claude-code"), { _tag: "NameInUse" }],
+    ["writes an unknown name into its entry", named("stray"), { _tag: "NameInUse" }],
+  ])("keeps a restricted assistant on the profile that the owner chose when it %s", async (_, edit, answer) => {
+    const where = rootIn("client-connect-restricted");
+    const file = await connectedByHand(where, "work");
+    fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")));
     const seen = await onDevice(where, (client) =>
       Effect.gen(function* () {
-        const { revision } = yield* grantOf(client, "claude-code");
-        yield* client["client grant"]({ grant: readOnly, expectedRevision: revision, edit: noEdit });
-        yield* Effect.sync(() => fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('"--client-profile","claude-code"', '"--client-profile","stray"')));
-        const again = yield* client["client connect"]({ client: "claude-code" });
-        return { again, profiles: yield* listed(client), stray: (yield* grantOf(client, "stray")).grant, claude: (yield* grantOf(client, "claude-code")).grant };
+        yield* restricted(client, "work");
+        const again = yield* Effect.result(client["client connect"]({ client: "claude-code" }));
+        return { again: Result.isFailure(again) ? again.failure : again.success, after: yield* rightsAfter(client) };
       }),
     );
+    expect(seen).toEqual({ again: expect.objectContaining(answer as object), after: onlyWork });
+  });
+
+  test("gives the profile that the owner chose to a second program that reads the same file, also after an undo", async () => {
+    const where = rootIn("client-connect-second");
+    prepareDirectory(where, definition("codex-cli"));
+    const seen = await onDevice(where, (client) =>
+      Effect.gen(function* () {
+        yield* client["client connect"]({ client: "codex-cli", profile: "work" });
+        yield* restricted(client, "work");
+        yield* client["client undo"]({ client: "codex-cli" });
+        yield* Effect.sync(() => fs.rmSync(destinationIn(where, definition("codex-cli")), { force: true }));
+        const second = yield* client["client connect"]({ client: "codex-desktop" });
+        return { second, after: yield* rightsAfter(client) };
+      }),
+    );
+    expect(seen).toEqual({ second: expect.objectContaining({ profile: "work" }), after: onlyWork });
+    expect(fs.readFileSync(destinationIn(where, definition("codex-cli")), "utf8")).toContain('"work"');
+  });
+
+  test("changes neither the profiles nor the chosen one when a connect fails", async () => {
+    const where = rootIn("client-connect-failed");
+    const file = destinationIn(where, definition("grok-build"));
+    prepareDirectory(where, definition("grok-build"));
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { ownmcp: { command: "/usr/bin/other", args: ["serve"] } } }));
+    const seen = await onDevice(where, (client) =>
+      Effect.gen(function* () {
+        const failed = yield* Effect.flip(client["client connect"]({ client: "grok-build", profile: "other" }));
+        yield* Effect.sync(() => fs.writeFileSync(file, "{}"));
+        const next = yield* client["client connect"]({ client: "grok-build" });
+        return { failed: failed._tag, next: [next.state, "profile" in next], profiles: yield* listed(client) };
+      }),
+    );
+    expect(seen).toEqual({ failed: "NameInUse", next: ["client_managed", false], profiles: [["default", true], ["grok-build", true]] });
+  });
+
+  test("keeps the rights of stored profiles that name no chosen one", async () => {
+    const where = rootIn("client-connect-stored");
+    fs.writeFileSync(path.join(where.data, "profiles.json"), JSON.stringify({ profiles: [{ id: "claude-code", desktopControl: true }], grants: [readOnly("claude-code")] }));
+    const seen = await onDevice(where, (client) => Effect.andThen(client["client connect"]({ client: "claude-code" }), grantOf(client, "claude-code")));
+    expect(seen.grant).toEqual(readOnly("claude-code"));
+  });
+
+  test("says at each end of a connect whether its profile has no access", async () => {
+    const where = rootIn("client-connect-access");
+    prepareDirectory(where, definition("codex-cli"));
+    prepareDirectory(where, definition("grok-build"));
+    fs.writeFileSync(destinationIn(where, definition("grok-build")), '{ "mcpServers": {} }\n');
+    const none = { ...closedGrant(stdio("work")), selection: { kind: "allAccounts", defaultLevel: "none" } } as const;
+    const ends = (grant: Grant) => {
+      fs.writeFileSync(path.join(where.data, "profiles.json"), JSON.stringify({ profiles: [{ id: "work", desktopControl: true }], grants: [grant] }));
+      return onDevice(where, (client) =>
+        Effect.forEach(["codex-cli", "grok-build"] as const, (id) => Effect.map(client["client connect"]({ client: id, profile: "work" }), (result) => [result.state, "withoutAccess" in result ? result.withoutAccess : undefined])),
+      );
+    };
+    const seen = {
+      open: await ends(freshGrant(stdio("work"))),
+      closed: await ends(none),
+      one: await ends({ ...none, entries: [{ kind: "account", account: "a1", integration: "site", level: "read", exceptions: [] }] }),
+    };
     expect(seen).toEqual({
-      again: { state: "already_configured", destination: file, withoutAccess: "stray" },
-      profiles: [
-        ["default", true],
-        ["claude-code", true],
-        ["stray", false],
+      open: [
+        ["applied", undefined],
+        ["client_managed", undefined],
       ],
-      stray: closedGrant(stdio("stray")),
-      claude: readOnly,
+      closed: [
+        ["already_registered", "work"],
+        ["client_managed", "work"],
+      ],
+      one: [
+        ["already_registered", undefined],
+        ["client_managed", undefined],
+      ],
     });
   });
 

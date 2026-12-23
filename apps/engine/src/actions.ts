@@ -44,17 +44,10 @@ const definitionOf = (client: LocalDefinition["id"]) => {
     : Effect.succeed(definition);
 };
 
-type Opening = { readonly id: string; readonly access: "fresh" | "closed" };
-
-const profileFor = (client: LocalDefinition["id"]) =>
-  Effect.gen(function* () {
-    const configurator = yield* Effect.option(yield* ClientConfigurator);
-    const definition = localClients.find(({ id }) => id === client);
-    if (definition === undefined) return { id: client, access: "fresh" as const };
-    const own = readersOf(system, definition)[0] ?? client;
-    const held = Option.isSome(configurator) ? yield* configurator.value.profileIn(definition) : undefined;
-    return held === undefined || held === own ? { id: own, access: "fresh" as const } : { id: held, access: "closed" as const };
-  });
+const programOf = (client: LocalDefinition["id"]) => {
+  const definition = localClients.find(({ id }) => id === client);
+  return definition === undefined ? client : (readersOf(system, definition)[0] ?? client);
+};
 
 const attemptedBy = Effect.gen(function* () {
   const principal = yield* Principal;
@@ -133,14 +126,16 @@ const handlers = {
     ),
   "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
   "client connect": ({ client, profile }) =>
-    Effect.flatMap(profile === undefined ? profileFor(client) : Effect.succeed<Opening>({ id: profile, access: "fresh" }), ({ id, access }) =>
+    Effect.flatMap(profile === undefined ? Profiles.use(({ chosenFor }) => chosenFor(programOf(client))) : Effect.succeed(profile), (id) =>
       recorded(
         configured((configurator) =>
           Effect.gen(function* () {
             const definition = yield* definitionOf(client);
             const profiles = yield* Profiles;
-            const result = yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id, access) });
-            return result.state !== "unresolved" && opensNothing(yield* profiles.grant(stdio(id))) ? { ...result, withoutAccess: id } : result;
+            const program = programOf(client);
+            const result = yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id, program) });
+            if (result.state === "unresolved") return result;
+            return { ...result, ...(id === program ? {} : { profile: id }), ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}) };
           }),
         ),
         endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),

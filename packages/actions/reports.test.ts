@@ -25,9 +25,13 @@ describe("what the command line says about a connect", () => {
     expect(connectReport({ state: "applied", receipt: "r", destination, readiness: "unverified", next: "Start again." }, { client: "claude-code" })).toBe(`Claude Code is connected through ${destination}.\nStart again.`);
   });
 
-  test("names the page where a profile without access gets some", () => {
-    expect(connectReport({ state: "already_configured", destination, withoutAccess: "work" }, { client: "claude-code" })).toBe(
-      `Claude Code is already connected through ${destination}.\n\nThe work profile has no access to any accounts yet. In OwnMCP, go to Assistants and open the work page to choose which accounts it can use.`,
+  test("names the profile when it is not the one of the program", () => {
+    expect(connectReport({ state: "already_configured", destination, profile: "work" }, { client: "claude-code" })).toBe(`Claude Code is already connected through ${destination}.\n\nClaude Code uses the work profile in OwnMCP.`);
+  });
+
+  test("says that a profile has no access and where a person changes that", () => {
+    expect(connectReport({ state: "already_configured", destination, profile: "work", withoutAccess: "work" }, { client: "claude-code" })).toBe(
+      `Claude Code is already connected through ${destination}.\n\nThe work profile has no access to any accounts. Open OwnMCP, go to Assistants, and choose which accounts it can use.`,
     );
   });
 });

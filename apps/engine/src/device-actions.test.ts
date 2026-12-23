@@ -36,7 +36,7 @@ const byHand: Connected & Undone = { state: "client_managed", destination, reaso
 
 const removed: Undone = { state: "removed", receipt: "secret-receipt", destination };
 
-const configurator = (connect: Effect.Effect<Connected, CatalogError>, undo: Effect.Effect<Undone, CatalogError>): Configurator => ({ profileIn: () => Effect.succeed(undefined), connect: () => connect, undo: () => undo, reconcile: Effect.void });
+const configurator = (connect: Effect.Effect<Connected, CatalogError>, undo: Effect.Effect<Undone, CatalogError>): Configurator => ({ connect: () => connect, undo: () => undo, reconcile: Effect.void });
 
 const working = configurator(Effect.succeed(applied), Effect.succeed(removed));
 
