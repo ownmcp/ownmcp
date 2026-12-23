@@ -666,7 +666,7 @@ export const passing = () => {
     if (pending() > most) throw new Error(`${pending()} timers of ${limit} ms are pending, and the test expects at most ${most}.`);
     skip(limit);
   };
-  return { clock: { ...clock, sleep }, pass };
+  return { clock: { ...clock, sleep }, pass, skip };
 };
 
 export const entryProfiles = ["default", "local", "local-user"] as const;

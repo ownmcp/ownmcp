@@ -745,7 +745,8 @@ describe("a signed-in account whose tab goes away", () => {
       const starts = () => watch.watched().filter(({ account }) => account === "a").length;
       const refused = [await sentAway({ time }, site, whoami), await sentAway({ time }, site, whoami)];
       const asked = starts();
-      await Bun.sleep(5_000);
+      time.skip(60_000);
+      await Bun.sleep(2_000);
       return { refused, asked, later: starts(), other: await whoami("b") };
     });
     expect(observed).toEqual({ refused: [{ error: "SessionUnavailable" }, { error: "SessionUnavailable" }], asked: 2, later: 2, other: { id: "b" } });
