@@ -162,7 +162,7 @@ export const catalog = {
     details: (error) => (error.derived === undefined ? [] : engineText(`The page cannot read the value behind ${error.derived}.`)),
     next: repairIntegration,
   },
-  OutcomeUnknown: { code: "outcome_unknown", summary: "No readable reply arrived, so the outcome of the call is unknown.", next: checkOutcome },
+  OutcomeUnknown: { code: "outcome_unknown", summary: "The call may have taken effect, but its result is not available.", next: checkOutcome },
   DeviceOffline: { code: "device_offline", summary: "The device does not answer.", next: askTheUser },
   RecordingOff: { code: "recording_off", summary: "Recording is switched off for this client.", next: askTheUser },
   Redirected: { code: "redirected", summary: "The site redirected the request.", next: repairIntegration },

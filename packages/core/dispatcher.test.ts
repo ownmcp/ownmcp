@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
-import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Logger, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
 import { SqlError } from "effect/sql";
@@ -113,8 +113,8 @@ const callOf =
   (tool: Tools["name"], input: Json): Effect.Effect<Called> =>
     Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool, input }), ({ value }) => value)), (result) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta] }));
 
-const sending = (journal: Journal, executor: Executor, decode: WriteBinding["task"]["write"]["decode"], bound: Session = session) =>
-  makeDispatcher<typeof send>(journal, settingsOf(limitsOf(), always), { message_send: { ...writeBinding, task: { ...writeBinding.task, write: { ...writeBinding.task.write, decode } } } }, bound).pipe(
+const sending = (journal: Journal, executor: Executor, decode: WriteBinding["task"]["write"]["decode"], bound: Session = session, output: WriteBinding["output"] = send.output) =>
+  makeDispatcher<typeof send>(journal, settingsOf(limitsOf(), always), { message_send: { ...writeBinding, output, task: { ...writeBinding.task, write: { ...writeBinding.task.write, decode } } } }, bound).pipe(
     Effect.map((dispatcher) => (input: Json) => callOf(dispatcher)("message_send", input)),
     Effect.provideService(ExecutorLease, fixedLease(executor)),
     Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
@@ -527,7 +527,7 @@ describe("the current authority at the four points of a dispatch", () => {
           const { answer, bound } = revoking(({ effect }) => effect === "write");
           const outcome = yield* (yield* sending(journal, makeOrigin(answer).executor, decode, bound))({ text: "hello" });
           return { outcome, claims: yield* claimsOf(journal) };
-        }),
+        }).pipe(Effect.provide(Logger.layer([]))),
       );
     const observed = Object.fromEntries(await Promise.all(decoded.map(async ([name, decode]) => [name, await run(decode)] as const)));
     const held = (outcome: Called, state: ClaimState, kept: Outcome) => ({ outcome, claims: [[state, kept]] });
@@ -1769,6 +1769,31 @@ describe("a marker commit that fails and a committed value outside the output", 
       before: { outcome: denied, mutations: 0, claims: [["released", "not_sent"]] },
       after: { outcome: unknownOutcome, mutations: 0, claims: [["dispatched", null]] },
     });
+  });
+
+  test("a write that arrived with a result of one byte or one row above its ceiling is unknown to the caller, a repeat gets its receipt, and a result at the ceiling is returned", async () => {
+    const Rows = Schema.Struct({ items: Schema.Array(Schema.Json) });
+    const bare = JSON.stringify({ text: "" }).length;
+    const run = (value: Json, output: WriteBinding["output"] = send.output) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          const call = yield* sending(journal, origin.executor, () => Effect.succeed(value), session, output);
+          const outcome = yield* call({ text: "hello", intentId: "intent-1" });
+          const repeat = yield* call({ text: "hello", intentId: "intent-1" });
+          return { outcome: "result" in outcome ? "result" : outcome, repeat: "result" in repeat ? repeat.result : repeat, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+        }),
+      );
+    const items = (count: number) => ({ items: Array.from({ length: count }, () => 0) });
+    const observed = {
+      bytes: await run({ text: "x".repeat(ceilings.resultBytes - bare) }),
+      byteAbove: await run({ text: "x".repeat(ceilings.resultBytes - bare + 1) }),
+      rows: await run(items(ceilings.rows), Rows),
+      rowAbove: await run(items(ceilings.rows + 1), Rows),
+    };
+    const claims: Array<[ClaimState, Outcome]> = [["settled", "committed"]];
+    const arrived = (outcome: "result" | typeof unknownOutcome) => ({ outcome, repeat: { duplicateOf: expect.any(String), outcome: "committed" }, mutations: 1, claims });
+    expect(observed).toEqual({ bytes: arrived("result"), byteAbove: arrived(unknownOutcome), rows: arrived("result"), rowAbove: arrived(unknownOutcome) });
   });
 
   test("a write that commits with a value outside its output is unknown to the caller, and its attempt reads committed with its receipt and no value", async () => {

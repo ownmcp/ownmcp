@@ -190,10 +190,9 @@ const storeLocked: ToolResultError = { _tag: "StoreLocked" };
 const toolErrorOf = (failure: Failure): ToolResultError => {
   if (failure._tag === "Withdrawn") return grantDenied;
   if (failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return storeLocked;
-  if (failure._tag === "NotDispatchable") return { _tag: "OutcomeUnknown" };
+  if (failure._tag === "NotDispatchable" || failure._tag === "CommittedUnreadable") return { _tag: "OutcomeUnknown" };
   if (failure._tag === "OutsideSchedule") return failure;
   if (failure._tag === "Rejected") return { _tag: failure.error };
-  if (failure._tag === "CommittedUnreadable") return { _tag: "UpstreamChanged" };
   return failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure);
 };
 
@@ -596,7 +595,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
             return yield* Effect.fail(outcomeUnknown);
           }
           yield* settled(claim, withSpent({ outcome: "committed", value: ran.success }, spent()), "succeeded");
-          return { value: yield* fitted(ran.success), attemptId: claim };
+          return { value: yield* Effect.mapError(fitted(ran.success), () => outcomeUnknown), attemptId: claim };
         }
         const failure = ran.failure;
         if (!marker.set) {
@@ -607,6 +606,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         }
         if (failure._tag === "CommittedUnreadable") {
           yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
+          yield* Effect.logWarning(`The integration cannot read the reply to ${failure.operation} of the tool ${tool}, so it needs a repair.`);
           return yield* Effect.fail(toolErrorOf(failure));
         }
         if (failure._tag === "ProofFailed") {
