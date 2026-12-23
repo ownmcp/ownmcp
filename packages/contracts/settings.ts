@@ -30,7 +30,7 @@ export const ScheduleReceipt = Schema.Struct({
   ...receiptFields,
   action: Schema.Literals(["setRule", "replace", "off", "restore"]),
   ruleId: Schema.NullOr(Schema.String),
-  history: Schema.Literals(["retained", "capacity", "none"]),
+  history: Schema.Literals(["retained", "capacity", "unsupported"]),
 });
 
 export const LimitReceipt = Schema.Struct({
@@ -82,6 +82,50 @@ export const LimitEdit = Schema.Struct({ account: Account, key: LimitKey, name: 
 export const LimitSet = Schema.Union([LimitRestore, LimitEdit]);
 
 export type LimitSet = typeof LimitSet.Type;
+
+const MadeBy = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("owner") }),
+  Schema.Struct({ kind: Schema.Literal("assistant"), profile: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("otherAssistant") }),
+]);
+
+export type MadeBy = typeof MadeBy.Type;
+
+const changeFields = {
+  change: Schema.String,
+  account: Account,
+  before: Revision,
+  after: Revision,
+  at: Schema.DateTimeUtcFromString,
+  by: MadeBy,
+  reverses: Schema.NullOr(Schema.String),
+};
+
+const retained = <S extends Schema.Top>(value: S) => ({ history: Schema.Literal("retained"), values: Schema.Struct({ before: value, after: value }), isHead: Schema.Boolean });
+
+const capacity = { history: Schema.Literal("capacity") };
+
+const limitFields = { ...changeFields, setting: Schema.Literal("limit"), action: Schema.Literals(["set", "restore"]), key: LimitKey, name: Schema.NullOr(Schema.String) };
+
+const ruleFields = { ...changeFields, setting: Schema.Literal("schedule"), action: Schema.Literals(["setRule", "restore"]), ruleId: Schema.String };
+
+export const ActivityChange = Schema.Union([
+  Schema.Struct({ ...limitFields, ...retained(Limit) }),
+  Schema.Struct({ ...limitFields, ...capacity }),
+  Schema.Struct({ ...ruleFields, ...retained(Rule) }),
+  Schema.Struct({ ...ruleFields, ...capacity }),
+  Schema.Struct({ ...changeFields, setting: Schema.Literal("schedule"), action: Schema.Literals(["replace", "off"]), ruleId: Schema.Null, history: Schema.Literal("unsupported") }),
+]);
+
+export type ActivityChange = typeof ActivityChange.Type;
+
+export const ActivityList = Schema.Struct({ account: Account, limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))), cursor: Schema.optionalKey(Schema.String) });
+
+export type ActivityList = typeof ActivityList.Type;
+
+export const ActivityPage = Schema.Struct({ changes: Schema.Array(ActivityChange), cursor: Schema.NullOr(Schema.String) });
+
+export type ActivityPage = typeof ActivityPage.Type;
 
 const Instant = Schema.DateTimeUtcFromString;
 

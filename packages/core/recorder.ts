@@ -62,7 +62,7 @@ export const replaying = (entries: ReadonlyArray<Recorded>) =>
   });
 
 export interface HarnessRecord {
-  readonly kind: "dispatch" | "journal";
+  readonly kind: "dispatch" | "journal" | "activity";
   readonly name: string;
 }
 

@@ -1,6 +1,7 @@
 import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
 import { Clock, DateTime, Effect, Result, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { historyFor, type InstallationHistory, installationHistory } from "./history.ts";
 
 export const scheduleMigrations = {
   "1_schedule": Effect.gen(function* () {
@@ -31,8 +32,12 @@ export interface Actor {
   readonly entry: string;
 }
 
+export const localOwner: Actor = { principal: "local-user", entry: "local" };
+
 export type Action = "setRule" | "replace" | "off" | "restore";
-export type History = "retained" | "capacity" | "none";
+export type History = "retained" | "capacity" | "unsupported";
+
+type StoredHistory = "retained" | "capacity" | "none";
 
 export interface Receipt {
   readonly change: string;
@@ -97,6 +102,7 @@ export interface Restore<I> {
 
 export interface StoreOptions {
   readonly pairLimit: number;
+  readonly installation?: InstallationHistory;
 }
 
 type StoredRule = { readonly id: string; readonly value: string; readonly revision: number };
@@ -109,7 +115,7 @@ type State = {
   readonly rules: ReadonlyArray<StoredRule>;
 };
 
-type ChangeRow = {
+export type ScheduleChangeRow = {
   readonly id: string;
   readonly account: string;
   readonly rule: string | null;
@@ -119,8 +125,28 @@ type ChangeRow = {
   readonly principal: string;
   readonly entry: string;
   readonly at: number;
-  readonly history: History;
+  readonly history: StoredHistory;
   readonly reverses: string | null;
+};
+
+const tokenOf = (stamp: string, account: string, ruleId: string | null, revision: number) => `${stamp}.${revision}.${ruleId ?? "-"}.${account}`;
+
+export const scheduleReceipt = (stamp: string, row: ScheduleChangeRow): Receipt => {
+  const aggregate = row.action === "replace" || row.action === "off";
+  const target = aggregate ? null : row.rule;
+  return {
+    change: row.id,
+    action: row.action,
+    account: row.account,
+    ruleId: row.rule,
+    before: tokenOf(stamp, row.account, target, row.before),
+    after: tokenOf(stamp, row.account, target, row.after),
+    principal: row.principal,
+    entry: row.entry,
+    at: DateTime.makeUnsafe(row.at),
+    history: row.history === "none" ? "unsupported" : row.history,
+    reverses: row.reverses,
+  };
 };
 
 const conflict = () => Effect.fail<SettingsConflict>({ _tag: "SettingsConflict", read: "schedule show" });
@@ -144,8 +170,6 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
 
   const generation = Effect.map(sql<{ readonly generation: string }>`SELECT generation FROM schedule_meta WHERE id = 1`, (rows) => rows[0]?.generation ?? "");
 
-  const tokenOf = (stamp: string, account: string, ruleId: string | null, revision: number) => `${stamp}.${revision}.${ruleId ?? "-"}.${account}`;
-
   const load = (account: string) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -167,36 +191,20 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
       }
     });
 
-  const receiptOf = (stamp: string, row: ChangeRow): Receipt => {
-    const aggregate = row.action === "replace" || row.action === "off";
-    const target = aggregate ? null : row.rule;
-    return {
-      change: row.id,
-      action: row.action,
-      account: row.account,
-      ruleId: row.rule,
-      before: tokenOf(stamp, row.account, target, row.before),
-      after: tokenOf(stamp, row.account, target, row.after),
-      principal: row.principal,
-      entry: row.entry,
-      at: DateTime.makeUnsafe(row.at),
-      history: row.history,
-      reverses: row.reverses,
-    };
-  };
+  const historyOf = (account: string, ruleId: string, prior: string, next: string) =>
+    Effect.flatMap(sql<{ readonly pairs: number }>`SELECT COUNT(*) AS pairs FROM schedule_pair WHERE account = ${account} AND rule = ${ruleId}`, ([row]) =>
+      (row?.pairs ?? 0) < options.pairLimit ? historyFor(sql, options.installation ?? installationHistory, prior, next) : Effect.succeed("capacity" as const),
+    );
 
-  const historyFor = (account: string, ruleId: string) =>
-    Effect.map(sql<{ readonly pairs: number }>`SELECT COUNT(*) AS pairs FROM schedule_pair WHERE account = ${account} AND rule = ${ruleId}`, ([row]): History => ((row?.pairs ?? 0) < options.pairLimit ? "retained" : "capacity"));
-
-  const commit = (stamp: string, actor: Actor, fields: { readonly account: string; readonly ruleId: string | null; readonly action: Action; readonly before: number; readonly after: number; readonly history: History; readonly reverses: string | null; readonly pair?: { readonly prior: string; readonly next: string } }) =>
+  const commit = (stamp: string, actor: Actor, fields: { readonly account: string; readonly ruleId: string | null; readonly action: Action; readonly before: number; readonly after: number; readonly history: StoredHistory; readonly reverses: string | null; readonly pair?: { readonly prior: string; readonly next: string } }) =>
     Effect.gen(function* () {
-      const row: ChangeRow = { id: crypto.randomUUID(), account: fields.account, rule: fields.ruleId, action: fields.action, before: fields.before, after: fields.after, principal: actor.principal, entry: actor.entry, at: yield* Clock.currentTimeMillis, history: fields.history, reverses: fields.reverses };
+      const row: ScheduleChangeRow = { id: crypto.randomUUID(), account: fields.account, rule: fields.ruleId, action: fields.action, before: fields.before, after: fields.after, principal: actor.principal, entry: actor.entry, at: yield* Clock.currentTimeMillis, history: fields.history, reverses: fields.reverses };
       yield* sql`INSERT INTO schedule_change (id, account, rule, action, before, after, principal, entry, at, history, reverses)
         VALUES (${row.id}, ${row.account}, ${row.rule}, ${row.action}, ${row.before}, ${row.after}, ${row.principal}, ${row.entry}, ${row.at}, ${row.history}, ${row.reverses})`;
       if (fields.pair !== undefined && fields.ruleId !== null && fields.history === "retained") {
         yield* sql`INSERT INTO schedule_pair (change, account, rule, prior, next) VALUES (${row.id}, ${row.account}, ${fields.ruleId}, ${fields.pair.prior}, ${fields.pair.next})`;
       }
-      return receiptOf(stamp, row);
+      return scheduleReceipt(stamp, row);
     });
 
   const entryOf = (stamp: string, account: string, stored: StoredRule) =>
@@ -209,7 +217,7 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
 
   const ruleChange = (stamp: string, actor: Actor, account: string, state: State, current: StoredRule, value: string, action: "setRule" | "restore", reverses: string | null) =>
     Effect.gen(function* () {
-      const history = yield* historyFor(account, current.id);
+      const history = yield* historyOf(account, current.id, current.value, value);
       const committed: StoredRule = { id: current.id, value, revision: current.revision + 1 };
       yield* save(account, { ...state, revision: state.revision + 1, rules: state.rules.map((rule) => (rule.id === current.id ? committed : rule)) });
       const receipt = yield* commit(stamp, actor, { account, ruleId: current.id, action, before: current.revision, after: committed.revision, history, reverses, pair: { prior: current.value, next: value } });
@@ -312,8 +320,8 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
   const receipts = (account: string) =>
     Effect.gen(function* () {
       const stamp = yield* generation;
-      const rows = yield* sql<ChangeRow>`SELECT id, account, rule, action, before, after, principal, entry, at, history, reverses FROM schedule_change WHERE account = ${account} ORDER BY at DESC, rowid DESC`;
-      return rows.map((row) => receiptOf(stamp, row));
+      const rows = yield* sql<ScheduleChangeRow>`SELECT id, account, rule, action, before, after, principal, entry, at, history, reverses FROM schedule_change WHERE account = ${account} ORDER BY at DESC, rowid DESC`;
+      return rows.map((row) => scheduleReceipt(stamp, row));
     });
 
   const pairOf = (change: string) =>

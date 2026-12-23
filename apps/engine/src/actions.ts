@@ -1,7 +1,7 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountList, type ActionName, actions, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountList, type ActionName, actions, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
@@ -16,7 +16,7 @@ import { installedClients } from "./clients/detect.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
 import { type ActionCaller, actionCaller, desktop, owner, Principal, Profiles } from "./profiles.ts";
-import { scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
+import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
 import { reclaimStorage, showStorage } from "./storage-actions.ts";
 import { ShellControl } from "./supervised.ts";
@@ -129,6 +129,7 @@ const handlers = {
   "schedule off": turnScheduleOff,
   "limit show": showLimit,
   "limit set": setLimit,
+  "activity list": listActivity,
   "storage show": () => showStorage,
   "storage reclaim": reclaimStorage,
 } satisfies Handlers;
@@ -199,6 +200,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "schedule off": toolOf(scheduleOff, (request) => Effect.provideContext(handlers["schedule off"](request), services)),
   "limit show": toolOf(limitShow, (request) => Effect.provideContext(handlers["limit show"](request), services)),
   "limit set": toolOf(limitSet, (request) => Effect.provideContext(handlers["limit set"](request), services)),
+  "activity list": toolOf(activityList, (request) => Effect.provideContext(handlers["activity list"](request), services)),
   "storage show": toolOf(storageShow, () => Effect.provideContext(handlers["storage show"](), services)),
   "storage reclaim": toolOf(storageReclaim, (request) => Effect.provideContext(handlers["storage reclaim"](request), services)),
 });

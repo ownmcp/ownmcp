@@ -103,12 +103,13 @@ describe("the audience of each action", () => {
       "schedule off": desktop,
       "limit show": desktop,
       "limit set": desktop,
+      "activity list": desktop,
       "storage show": desktop,
       "storage reclaim": desktop,
     });
   });
 
   test("F9: the command line holds a command for every action outside catalog list and catalog call", () => {
-    expect(actionCommands(actions, () => Effect.void).map(({ name }) => name)).toEqual(["schema", "status", "settings", "client", "account", "integration", "attempt", "tool", "schedule", "limit", "storage"]);
+    expect(actionCommands(actions, () => Effect.void).map(({ name }) => name)).toEqual(["schema", "status", "settings", "client", "account", "integration", "attempt", "tool", "schedule", "limit", "activity", "storage"]);
   });
 });
