@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const REMOVED_VARIABLES: [&str; 2] = ["BUN_BE_BUN", "BUN_OPTIONS"];
+pub const REMOVED_VARIABLES: [&str; 3] = ["BUN_BE_BUN", "BUN_OPTIONS", "ICU_DATA"];
 
 pub const ENGINE: &str = if cfg!(windows) { "ownmcp-engine.exe" } else { "ownmcp-engine" };
 

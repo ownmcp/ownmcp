@@ -182,25 +182,35 @@ fn a_started_engine_reports_its_endpoint() {
 }
 
 #[test]
-fn the_engine_starts_without_the_bun_variables_and_the_bus_address_of_the_linux_shell() {
+fn the_engine_starts_without_the_bun_variables_the_icu_folder_and_the_bus_address_of_the_linux_shell() {
+    if std::env::var_os("OWNMCP_FIXTURE_MARK").is_none() {
+        let again = Command::new(std::env::current_exe().expect("the test binary"))
+            .args([
+                "the_engine_starts_without_the_bun_variables_the_icu_folder_and_the_bus_address_of_the_linux_shell",
+                "--exact",
+            ])
+            .envs([
+                ("BUN_BE_BUN", "1"),
+                ("BUN_OPTIONS", "--preload ./pre.ts"),
+                ("ICU_DATA", "/nonexistent"),
+                ("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent"),
+                ("OWNMCP_FIXTURE_MARK", "kept"),
+            ])
+            .output()
+            .expect("the test starts again");
+        let said = String::from_utf8_lossy(&again.stdout);
+        assert!(again.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
     let state = scratch("env");
-    let supervisor = supervise(
-        "normal",
-        &state.0,
-        &[
-            ("BUN_BE_BUN", "1"),
-            ("BUN_OPTIONS", "--preload ./pre.ts"),
-            ("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent"),
-            ("OWNMCP_FIXTURE_MARK", "kept"),
-        ],
-    );
+    let supervisor = supervise("normal", &state.0, &[]);
     let pid = running(&supervisor).engine.expect("an engine pid");
     let recorded = std::fs::read_to_string(state.0.join(format!("spawn-{pid}"))).expect("the engine recorded its environment");
     supervisor.shutdown();
     let bus = if cfg!(target_os = "linux") { "<unset>" } else { "unix:path=/nonexistent" };
     assert_eq!(
         recorded,
-        format!("BUN_BE_BUN=<unset>\nBUN_OPTIONS=<unset>\nDBUS_SYSTEM_BUS_ADDRESS={bus}\nOWNMCP_FIXTURE_MARK=kept")
+        format!("BUN_BE_BUN=<unset>\nBUN_OPTIONS=<unset>\nICU_DATA=<unset>\nDBUS_SYSTEM_BUS_ADDRESS={bus}\nOWNMCP_FIXTURE_MARK=kept")
     );
 }
 
