@@ -16,7 +16,8 @@ import { markerBody, migrationCopy, servicesAt, storedMarker } from "../test/mir
 import { actionTools, layerActionsFor } from "./actions.ts";
 import { Installed } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
-import { Mirror, type StartedMirror, mirrorLayout, openFence, storageAt } from "./daemon.ts";
+import { Mirror, type StartedMirror, openFence, storageAt } from "./daemon.ts";
+import { mirrorLayout } from "./mirror-layout.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
 
 const child = path.join(import.meta.dir, "..", "test", "mirror-start-child.ts");
@@ -52,7 +53,7 @@ const startedAt = (root: string) =>
     const rows = yield* fence.lifetimes;
     const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: mirrorAcquire(mirrorLayout(root).fileOf) });
     const storage = yield* storageAt(handles, fence, root);
-    return { _tag: "Started", handles, storage, accounts: rows.map((row) => row.account), refused: [] } satisfies StartedMirror;
+    return { _tag: "Started", fence, handles, storage, accounts: rows.map((row) => row.account), refused: [] } satisfies StartedMirror;
   });
 
 const connected = Effect.gen(function* () {

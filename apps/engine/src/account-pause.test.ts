@@ -32,7 +32,7 @@ const signedIn = Layer.effect(AccountSource)(
 
 const recipes = Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.some(fixtureLogo) });
 
-const enrolmentIn = (root: string, lease: AccountLease["Service"]): Enrolment => Layer.mergeAll(signedIn, recipes, Layer.succeed(AccountLease)(lease)).pipe(Layer.provideMerge(layerAccountRegistry(root)));
+const enrolmentWith = (lease: AccountLease["Service"]): Enrolment => Layer.mergeAll(signedIn, recipes, Layer.succeed(AccountLease)(lease));
 
 const joinedIn = async (root: string, count: number) => {
   const accounts = Array.from({ length: count }, freshSelector);
@@ -43,7 +43,7 @@ const joinedIn = async (root: string, count: number) => {
 
 const startedAt = async (root: string, acquire: Parameters<typeof scriptedLease>[0]) => {
   const target = testEndpoint(scratch("pause-endpoint"));
-  const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentIn(root, scriptedLease(acquire).lease));
+  const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentWith(scriptedLease(acquire).lease));
   await engine.announced;
   let stopping: Promise<unknown> | undefined;
   const stop = () => (stopping ??= engine.stop());

@@ -11,8 +11,10 @@ import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Context, Effect, Layer, Option, Result, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { AccountSource, type Enrolled, Recipes } from "../../src/accounts.ts";
+import { layerCandidates } from "../../src/candidates.ts";
 import { AccountLease } from "../../src/dispatch.ts";
 import { type Instrument, layerChromeLease } from "../../src/lease.ts";
+import { FenceStore } from "../../src/platform.ts";
 import type { Browser, Layer as Reading } from "./compare.ts";
 import { probePath, probeSubject, reported, type Visit } from "./servers.ts";
 
@@ -78,7 +80,7 @@ export const readTab = async (reader: Reader, tab: Opened, fault: Fault = {}): P
   const root = mkdtempSync("/tmp/ownmcp-coherence-");
   const account = reader === "anonymous" ? "open" : "session";
   const recipe = recipeOf(tab.origin, reader);
-  const enrolled: Enrolled = { account, integration, paused: false, bindings: reader === "anonymous" ? [] : [{ origin: tab.origin, subject: probeSubject }] };
+  const enrolled: Enrolled = { account, integration, connection: 1, paused: false, folder: account, bindings: reader === "anonymous" ? [] : [{ origin: tab.origin, subject: probeSubject }] };
   const request: SessionRequest = { account, operation: "probe", method: "GET", url: probePath, ...(reader === "anonymous" ? {} : { subject: { reply: ["http_version"] } }) };
   let browser: Browser | undefined;
   const bound: { chrome?: Generation; sessionId?: string } = {};
@@ -99,6 +101,8 @@ export const readTab = async (reader: Reader, tab: Opened, fault: Fault = {}): P
       Layer.mergeAll(
         Layer.succeed(AccountSource)({ device: "coherence", known: Effect.succeed([]), current: Effect.succeed([enrolled]), changes: Stream.make([enrolled]) }),
         Layer.succeed(Recipes)({ of: () => Option.some(recipe), logoOf: () => Option.none() }),
+        Layer.succeed(FenceStore)({ open: Effect.succeed(true), opened: Effect.void, use: () => Effect.fail({ _tag: "StoreLocked" }) }),
+        layerCandidates,
         spawnerWith([...tab.arguments, ...(fault.arguments ?? [])], fault.executable, (executable, args) => (browser = { name: reader, layer: tab.layer, executable, arguments: args })),
       ),
     ),

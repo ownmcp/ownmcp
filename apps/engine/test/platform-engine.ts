@@ -13,17 +13,19 @@ import { type CredentialRef, Credentials, unavailable } from "@ownmcp/mirror/cre
 import type { Observation } from "@ownmcp/mirror/mirror";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { preface } from "@ownmcp/protocol/interface";
-import { Clock, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
+import { Clock, Context, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { AccountSource, type Enrolled, type Known, Recipes } from "../src/accounts.ts";
-import { mirrorLayout, type MirrorPlace, type Stores, storesFor } from "../src/daemon.ts";
+import { Candidates, layerCandidates } from "../src/candidates.ts";
+import { type MirrorPlace, type Stores, storesFor } from "../src/daemon.ts";
+import { mirrorLayout } from "../src/mirror-layout.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
 import type { ProcessTable } from "../../../packages/browser/profile.ts";
 import type { Generation } from "../../../packages/browser/supervisor.ts";
-import { journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
+import { FenceStore, journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
 import { boundsIn, type Stores as SettingStores } from "../src/settings.ts";
 import { makeLimitStore } from "@ownmcp/core/limit-store";
 import { Rule, Schedule } from "@ownmcp/core/schedule";
@@ -274,9 +276,9 @@ export const grantOver = async (target: Endpoint, grant: Grant, present: Readonl
   return callAction(target, "client grant", { grant: exact, expectedRevision: revision, edit: { accepted: [], removed: selection.kind === "allAccounts" ? [] : unheld } });
 };
 
-export const enrolled = (account: string, paused = false): Enrolled => ({ account, integration, paused, bindings: [...fixtureRecipe.origins.keys()].map((origin) => ({ origin, subject: account })) });
+export const enrolled = (account: string, paused = false): Enrolled => ({ account, integration, connection: 1, paused, bindings: [...fixtureRecipe.origins.keys()].map((origin) => ({ origin, subject: account })), folder: account });
 
-export const enrolledOpen = (account: string): Enrolled => ({ account, integration: openIntegration, paused: false, bindings: [] });
+export const enrolledOpen = (account: string): Enrolled => ({ account, integration: openIntegration, connection: 1, paused: false, bindings: [], folder: account });
 
 type Special = (request: SessionRequest) => SessionReply | undefined;
 
@@ -369,6 +371,8 @@ export const scriptedLease = (acquire: (account: string) => ReturnType<ExecutorL
   const lease: AccountLease["Service"] = {
     leaseOf: (account) => ({ acquire: () => Effect.andThen(Effect.sync(() => acquired.push(account)), acquire(account)) }),
     window: (account) => Effect.fail(new SessionUnavailable({ account })),
+    identify: (account) => Effect.fail(new SessionUnavailable({ account })),
+    forget: (account) => Effect.fail(new SessionUnavailable({ account })),
   };
   return { lease, acquired: () => [...acquired] };
 };
@@ -390,7 +394,9 @@ const sourceOf = (accounts: Source, recipes = fixtureRecipes) =>
     Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: (named) => (recipes.has(named) ? Option.some(fixtureLogo) : Option.none()) }),
   );
 
-export const enrolmentOf = (accounts: Source, lease: AccountLease["Service"], recipes = fixtureRecipes): Enrolment => Layer.merge(sourceOf(accounts, recipes), Layer.succeed(AccountLease)(lease));
+type Satisfied = Layer.Layer<Layer.Success<Enrolment>>;
+
+export const enrolmentOf = (accounts: Source, lease: AccountLease["Service"], recipes = fixtureRecipes): Satisfied => Layer.merge(sourceOf(accounts, recipes), Layer.succeed(AccountLease)(lease));
 
 export type SignedIn = { readonly origin: string; readonly subject: string; readonly status: unknown };
 
@@ -488,6 +494,13 @@ export const evaluatedIn = <A>({ chrome, made, closed }: Watched, expression: st
 
 export const documentsIn = (watched: Watched) => evaluatedIn(watched, drawing, Drawn);
 
+export const layerFenceOpen = Layer.succeed(FenceStore)({ open: Effect.succeed(true), opened: Effect.void, use: () => Effect.fail({ _tag: "StoreLocked" }) });
+
+const composedOr = <Id, Service>(service: Context.Service<Id, Service>, alone: Layer.Layer<Id>) =>
+  Layer.unwrap(Effect.map(Effect.serviceOption(service), Option.match({ onNone: () => alone, onSome: (composed) => Layer.succeed(service)(composed) })));
+
+const layerComposed = Layer.merge(composedOr(FenceStore, layerFenceOpen), composedOr(Candidates, layerCandidates));
+
 export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes, hook?: SignIn, table?: ProcessTable) => {
   const acquired: Array<string> = [];
   const signedIn: Array<SignedIn> = [];
@@ -504,7 +517,7 @@ export const chromeEnrolment = (root: string, accounts: Source, instrument?: Ins
       return { ...inner, leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
     }),
   );
-  const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, hook ?? sessionSignIn, table, instrument)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(BunServices.layer));
+  const enrolment: Satisfied = counted.pipe(Layer.provide(layerChromeLease(root, hook ?? sessionSignIn, table, instrument)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(Layer.merge(BunServices.layer, layerComposed)));
   return { enrolment, acquired: () => [...acquired], signedIn: () => [...signedIn], lease: leased.promise };
 };
 
