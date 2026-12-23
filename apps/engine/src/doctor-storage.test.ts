@@ -21,6 +21,7 @@ const files = {
   "mirror/b/g1/mirror.db": "x".repeat(3000),
   "mirror/b/g1/mirror.db.migration": "y".repeat(300),
   "browser/61/profile/Default/Cookies": "v".repeat(700),
+  "browser/63/profile/Default/Cookies": "v".repeat(60),
   "browser/orphan/Cookies": "v".repeat(40),
   "profile/Default/Preferences": "{}",
   "staging/download-1.part": "z".repeat(5000),
@@ -41,7 +42,7 @@ const hashes = (directory: string) => {
 };
 
 describe("ownmcp-engine doctor --storage", () => {
-  test("reads the installation's storage from disk with the engine stopped, marks the live fields unknown and changes no byte", async () => {
+  test("reads the installation's storage from disk with the engine stopped, gives no row to a browser folder without an account, marks the live fields unknown and changes no byte", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "ownmcp-doctor-storage-"));
     try {
       const { env, data } = placed(home);
@@ -83,7 +84,11 @@ describe("ownmcp-engine doctor --storage", () => {
         roots: ["mirror", "profile", "staging", "media"],
         database: { unknown: "storeClosed" },
         copy: "migrationCopy",
-        browser: [{ category: "profile", account: "a", apparent: 700 }, { category: "profile", account: undefined, apparent: 40 }],
+        browser: [
+          { category: "profile", account: "a", apparent: 700 },
+          { category: "profile", account: undefined, apparent: 60 },
+          { category: "profile", account: undefined, apparent: 40 },
+        ],
         media: "media",
         quota: [{ unknown: "engineStopped" }],
         available: ["number"],
@@ -96,7 +101,7 @@ describe("ownmcp-engine doctor --storage", () => {
         selections: report.selections.map(({ id, account, apparent, releases }) => ({ id, account, apparent, releases })),
       }).toEqual({
         accounts: [["a", ofA], ["b", 3300]],
-        other: 40 + 2 + 5000 + 9000,
+        other: 60 + 40 + 2 + 5000 + 9000,
         selections: [{ id: { unknown: "engineStopped" }, account: "a", apparent: 4096, releases: { unknown: "engineStopped" } }],
       });
       const plain = await run([]);
@@ -112,7 +117,7 @@ describe("ownmcp-engine doctor --storage", () => {
         exitCode: 0,
         destination: true,
         database: true,
-        rows: [`account a ${ofA}`, "account b 3300", "other files 14042", "copy to reclaim in account a 4096"],
+        rows: [`account a ${ofA}`, "account b 3300", "other files 14102", "copy to reclaim in account a 4096"],
         releases: 1,
         notes: [...report.notes],
       });
