@@ -212,6 +212,8 @@ const closedPages = (chrome: Generation) =>
     Effect.match({ onFailure: () => false, onSuccess: Option.isSome }),
   );
 
+const allowedToFront = ({ pid }: Generation) => (process.platform === "win32" ? Effect.promise(async () => (await import("@ownmcp/browser/windows")).allowForeground(pid)) : Effect.void);
+
 const signInPage = (chrome: Generation, origin: string, end: (why: WindowEnd) => Effect.Effect<void>, context?: string) =>
   Effect.gen(function* () {
     const events = yield* chrome.events;
@@ -232,7 +234,7 @@ const signInPage = (chrome: Generation, origin: string, end: (why: WindowEnd) =>
       }),
     );
     const open = Effect.suspend(() => (opened.size === 0 ? pagesOf(chrome) : Effect.succeed([...opened])));
-    return Effect.ignore(Effect.flatMap(open, (pages) => Option.match(Arr.last(pages), { onNone: () => Effect.void, onSome: (latest) => chrome.call("Target.activateTarget", { targetId: latest }) })));
+    return Effect.ignore(Effect.flatMap(open, (pages) => Option.match(Arr.last(pages), { onNone: () => Effect.void, onSome: (latest) => Effect.andThen(allowedToFront(chrome), chrome.call("Target.activateTarget", { targetId: latest })) })));
   });
 
 export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.void, table: ProcessTable = processTable(), instrument: Instrument = (_, chrome) => Effect.succeed(chrome)) =>
