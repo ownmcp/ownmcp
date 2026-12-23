@@ -364,6 +364,18 @@ test("Run on the only account sends nothing and asks when a second one was conne
   expect(await calls(page)).toEqual([]);
 });
 
+test("the error of a Run that could not read the account list stays while the engine restarts", async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await page.evaluate(() => {
+    window.ownmcpShell.accountsFailing = { _tag: "OutcomeUnknown" };
+  });
+  await page.getByRole("textbox", { name: "text", exact: true }).press("Enter");
+  await expect(page.getByRole("alert")).toContainText("This tool could not be loaded.");
+  await page.evaluate(() => window.ownmcpShell.phase({ phase: "restarting", since: Date.now(), episode: 2, version: "0.1.0" }));
+  await settle(page);
+  await expect(page.getByRole("alert")).toContainText("This tool could not be loaded.");
+});
+
 test("Run on the only account sends nothing when the account list cannot be read, and the next Run that sends clears the error", async ({ page }) => {
   await openOnOnlyAccount(page);
   await page.evaluate(() => {
@@ -874,4 +886,26 @@ test("a held Enter still makes new lines in a field with several lines, and a he
   await page.keyboard.up("Space");
   await expect(textField(page)).toHaveValue(" ".repeat(4));
   expect(await writes(page)).toEqual([]);
+});
+
+test("the selector is locked when the person comes back while the engine is away, and has its accounts once the engine is back", async ({ page }) => {
+  await openSend(page);
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+  await page.evaluate(() => {
+    window.ownmcpShell.answering = false;
+  });
+  await page.goBack();
+  await expect(alert(page)).toContainText("This tool could not be loaded.");
+  await expect(selector(page)).toBeDisabled();
+  await selector(page).click({ force: true });
+  await expect(selector(page)).toHaveAttribute("aria-expanded", "false");
+  for (const key of ["Enter", "Space", "ArrowDown"]) {
+    await selector(page).press(key);
+    await expect(selector(page)).toHaveAttribute("aria-expanded", "false");
+  }
+  await running(page);
+  await expect(selector(page)).toHaveText("Choose an account");
+  await selector(page).click();
+  await expect(page.getByRole("option")).toHaveText(["alex-morgan", "alex-morgan-consulting"]);
 });

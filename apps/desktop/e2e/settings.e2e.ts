@@ -9,13 +9,10 @@ const failed = "OwnMCP could not restart the engine. Try again.";
 const paused = "An update is installing. Restart returns when it finishes.";
 
 const settings = async (page: Page, answering = false) => {
-  const before = await page.evaluate((on) => {
-    window.ownmcpShell.answering = on;
-    return window.ownmcpShell.listeners();
-  }, answering);
+  await page.evaluate((on) => (window.ownmcpShell.answering = on), answering);
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.listeners())).toBe(before + 2);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.listeners())).toBe(3);
   return {
     phase: (next: EngineState) => page.evaluate((delivered) => window.ownmcpShell.phase(delivered), next),
     restarts: () => page.evaluate(() => window.ownmcpShell.restarts()),

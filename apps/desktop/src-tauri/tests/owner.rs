@@ -31,8 +31,12 @@ fn home(name: &str) -> PathBuf {
     home
 }
 
-fn shell(home: &PathBuf) -> Command {
-    let mut command = Command::new(SHELL);
+fn shell(home: &Path) -> Command {
+    shell_at(Path::new(SHELL), home)
+}
+
+fn shell_at(program: &Path, home: &Path) -> Command {
+    let mut command = Command::new(program);
     command
         .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))
@@ -689,7 +693,7 @@ fn a_background_start_stays_hidden_until_a_plain_launch_opens_it() {
     assert!(status.success(), "the second background launch ended with {status:?}: {stderr}");
     let opened = |seen: &[String]| seen.iter().any(|line| line == "window visible");
     assert!(
-        !gather(&lines_of_first, &mut seen, Duration::from_secs(3), opened),
+        !gather(&lines_of_first, &mut seen, Duration::from_secs(4), opened),
         "a background start showed the window: {seen:?}"
     );
     assert!(
@@ -703,4 +707,199 @@ fn a_background_start_stays_hidden_until_a_plain_launch_opens_it() {
         gather(&lines_of_first, &mut seen, WAIT, opened),
         "a plain launch did not show the window: {seen:?}"
     );
+}
+
+struct WaitingEngine(PathBuf);
+
+impl Drop for WaitingEngine {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0.join("ownmcp"));
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl WaitingEngine {
+    fn beside_a_shell(name: &str) -> WaitingEngine {
+        use std::os::unix::fs::PermissionsExt;
+        let waiting = WaitingEngine(home(name));
+        let engine = waiting.0.join("ownmcp-engine");
+        let script = format!("#!/bin/sh\nwhile [ ! -e \"$HOME/ready\" ]; do [ -e \"$HOME/ownmcp\" ] || exit 1; sleep 0.1; done\nexec '{ENGINE}' \"$@\"\n");
+        std::fs::copy(SHELL, waiting.0.join("ownmcp"))
+            .and_then(|_| std::fs::write(&engine, script))
+            .and_then(|()| std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)))
+            .unwrap_or_else(|error| panic!("the test cannot place a shell in {}: {error}", waiting.0.display()));
+        waiting
+    }
+
+    fn shell(&self, argument: &str) -> (Running, Receiver<String>) {
+        let mut launch = shell_at(&self.0.join("ownmcp"), &self.0);
+        launch.arg(argument);
+        launched(launch)
+    }
+
+    fn release(&self) {
+        std::fs::write(self.0.join("ready"), "").unwrap_or_else(|error| panic!("the test cannot release the engine: {error}"));
+    }
+}
+
+const LINK_WITHIN: Duration = Duration::from_secs(3);
+
+fn visible(seen: &[String]) -> bool {
+    seen.iter().any(|line| line == "window visible")
+}
+
+fn reports(seen: &[String]) -> Vec<&str> {
+    seen.iter()
+        .map(String::as_str)
+        .filter(|line| line.starts_with("shown ") || line.starts_with("retired "))
+        .collect()
+}
+
+#[test]
+fn a_cold_link_shows_the_window_after_3_seconds_of_a_waiting_engine_and_opens_its_target_once_the_engine_runs() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (link, target) in [
+        ("ownmcp://tool/linkedin/search_people", None),
+        ("ownmcp://assistant/claude-desktop", Some("shown /assistant/claude-desktop")),
+    ] {
+        let engine = WaitingEngine::beside_a_shell("waiting-link");
+        let (_shell, lines) = engine.shell(link);
+        let mut seen = Vec::new();
+        assert!(
+            gather(&lines, &mut seen, COLD_START, |seen| seen.iter().any(|line| line == "started")),
+            "the shell wrote no started line for {link}: {seen:?}"
+        );
+        let started = Instant::now();
+        assert!(
+            gather(&lines, &mut seen, WAIT, visible),
+            "no window for {link} while the engine waits: {seen:?}"
+        );
+        let waited = started.elapsed();
+        assert!(
+            waited > LINK_WITHIN - Duration::from_secs(1),
+            "the window for {link} came {waited:?} after the start: {seen:?}"
+        );
+        assert_eq!(reports(&seen), Vec::<&str>::new(), "{link} was reported before the engine ran");
+        let Some(target) = target else { continue };
+        engine.release();
+        assert!(
+            gather(&lines, &mut seen, WAIT, |seen| seen.iter().any(|line| line.starts_with("shown "))),
+            "{link} never opened its target: {seen:?}"
+        );
+        assert_eq!(reports(&seen), ["retired 1", target]);
+    }
+}
+
+#[test]
+fn a_newer_link_that_needs_no_engine_passes_a_waiting_tool_link_and_retires_both_once() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let engine = WaitingEngine::beside_a_shell("passed-link");
+    let (_shell, lines) = engine.shell("ownmcp://tool/linkedin/search_people");
+    let mut seen = Vec::new();
+    assert!(gather(&lines, &mut seen, COLD_START, visible), "no window while the engine waits: {seen:?}");
+    let (status, stderr) = leave(
+        shell(&engine.0)
+            .arg("ownmcp://settings")
+            .spawn()
+            .unwrap_or_else(|error| panic!("the second shell does not start: {error}")),
+    );
+    assert!(status.success(), "the launch with a newer link ended with {status:?}: {stderr}");
+    assert!(
+        gather(&lines, &mut seen, START_WINDOW, |seen| seen.iter().any(|line| line.starts_with("shown "))),
+        "the newer link waited for the engine: {seen:?}"
+    );
+    assert_eq!(reports(&seen), ["retired 1", "retired 2", "shown /settings"]);
+}
+
+fn openbox() -> Running {
+    let manager = Running(
+        tool("openbox", &[])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap_or_else(|error| panic!("openbox does not start: {error}")),
+    );
+    let deadline = Instant::now() + WAIT;
+    while !tool("xprop", &["-root", "_NET_SUPPORTING_WM_CHECK"])
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("window id"))
+    {
+        assert!(Instant::now() < deadline, "openbox does not manage the display within {WAIT:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    manager
+}
+
+#[test]
+fn a_window_closed_while_its_link_waits_stays_closed_when_the_link_opens() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _manager = openbox();
+    let engine = WaitingEngine::beside_a_shell("closed-window");
+    let (shell, lines) = engine.shell("ownmcp://assistant/claude-desktop");
+    let mut seen = Vec::new();
+    assert!(gather(&lines, &mut seen, COLD_START, visible), "no window while the engine waits: {seen:?}");
+    let pid = shell.0.id().to_string();
+    let activate = [
+        "search",
+        "--all",
+        "--onlyvisible",
+        "--pid",
+        &pid,
+        "--name",
+        "^OwnMCP$",
+        "windowactivate",
+        "--sync",
+    ];
+    let hidden = |seen: &[String]| seen.iter().any(|line| line == "window hidden");
+    let deadline = Instant::now() + WAIT;
+    let mut failed = None;
+    seen.clear();
+    while !hidden(&seen) {
+        assert!(
+            Instant::now() < deadline,
+            "the window did not close within {WAIT:?}, the last failed step is {failed:?}: {seen:?}"
+        );
+        for step in [&activate[..], &["key", "alt+F4"]] {
+            let done = tool("xdotool", step).stdout(Stdio::null()).status();
+            if !done.as_ref().is_ok_and(ExitStatus::success) {
+                failed = Some(format!("xdotool {step:?} with {done:?}"));
+            }
+        }
+        gather(&lines, &mut seen, Duration::from_secs(1), hidden);
+    }
+    engine.release();
+    assert!(
+        gather(&lines, &mut seen, WAIT, |seen| seen.iter().any(|line| line.starts_with("shown "))),
+        "the link never opened its target: {seen:?}"
+    );
+    assert_eq!(reports(&seen), ["retired 1", "shown /assistant/claude-desktop"]);
+    assert!(!visible(&seen), "the link opened the closed window again: {seen:?}");
+}
+
+#[test]
+fn a_background_start_with_a_waiting_engine_stays_hidden_until_3_seconds_after_a_link() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let engine = WaitingEngine::beside_a_shell("waiting-background");
+    let (_shell, lines) = engine.shell("--background");
+    let mut seen = Vec::new();
+    assert!(
+        gather(&lines, &mut seen, COLD_START, |seen| seen.iter().any(|line| line == "shown /inbox")),
+        "the background shell reported no view: {seen:?}"
+    );
+    assert!(
+        !gather(&lines, &mut seen, LINK_WITHIN + Duration::from_secs(1), visible),
+        "a background start showed the window: {seen:?}"
+    );
+
+    let (status, stderr) = leave(
+        shell(&engine.0)
+            .arg("ownmcp://assistant/claude-desktop")
+            .spawn()
+            .unwrap_or_else(|error| panic!("the second shell does not start: {error}")),
+    );
+    assert!(status.success(), "the launch with a link ended with {status:?}: {stderr}");
+    assert!(
+        gather(&lines, &mut seen, WAIT, visible),
+        "no window for a link to the hidden app while the engine waits: {seen:?}"
+    );
+    assert_eq!(reports(&seen), ["shown /inbox"], "the link was reported before the engine ran");
 }

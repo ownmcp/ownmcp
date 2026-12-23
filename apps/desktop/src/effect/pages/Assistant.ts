@@ -19,15 +19,16 @@ import { BotIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../ui/icon
 import { Switch } from "../ui/switch.ts";
 import { cn } from "../ui/utils.ts";
 import { lastUse } from "./Assistants.ts";
+import { waitingOrFailure } from "./lines.ts";
 import { inTurn, type Read, rereading } from "./reads.ts";
 
 const AssistantMessage = UiSchema.TaggedEnum({
   Read: { profile: ClientProfile, at: Schema.Number },
-  Failed: { failure: Schema.String, at: Schema.Number },
+  Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
   Toggled: { desktopControl: Schema.Boolean },
   Grouped: { profile: Schema.NullOr(ClientProfile), failure: Schema.NullOr(Schema.String), at: Schema.Number },
   AccessRead: { snapshot: Snapshot },
-  AccessFailed: { error: CatalogError },
+  AccessFailed: { error: Schema.NullOr(CatalogError) },
   ChangedMenu: { open: Schema.Boolean },
   PickedNewAccounts: { level: Level },
   Cancelled: {},
@@ -91,31 +92,33 @@ const AccessView = Schema.Struct({ draft: DraftModel, accounts: Snapshot.fields.
 
 export const AssistantNoDeps = Html.component({
   name: "Assistant",
-  props: Schema.Struct({ principal: Principal }),
+  props: Schema.Struct({ principal: Principal, waiting: Schema.NullOr(Schema.String) }),
   model: Schema.Struct({
     profile: Schema.NullOr(ClientProfile),
     failure: Schema.NullOr(Schema.String),
+    unread: Schema.NullOr(Schema.String),
     pending: Schema.Boolean,
     now: Schema.Number,
     access: Schema.NullOr(AccessView),
     accessFailure: Schema.NullOr(Schema.String),
+    accessUnread: Schema.NullOr(Schema.String),
     saving: Schema.Boolean,
     menuOpen: Schema.Boolean,
   }),
   message: AssistantMessage,
   events: AssistantEvents,
 }).make({
-  init: () => ({ profile: null, failure: null, pending: false, now: 0, access: null, accessFailure: null, saving: false, menuOpen: false }),
+  init: () => ({ profile: null, failure: null, unread: null, pending: false, now: 0, access: null, accessFailure: null, accessUnread: null, saving: false, menuOpen: false }),
   update: ($, message) => {
     const access = $.model.access;
     return AssistantMessage.match(message, {
-      Read: ({ profile, at }) => $.evolve({ profile, failure: null, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
-      Failed: ({ failure, at }) => $.evolve({ failure, now: at }).emit(AssistantEvents.Named({ label: $.model.profile === null ? null : nameOf($.model.profile) })),
+      Read: ({ profile, at }) => $.evolve({ profile, failure: null, unread: null, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
+      Failed: ({ failure, at }) => $.evolve({ unread: failure, now: at }).emit(AssistantEvents.Named({ label: $.model.profile === null ? null : nameOf($.model.profile) })),
       Toggled: ({ desktopControl }) => ($.props.principal.entry === "stdio" ? $.evolve({ pending: true }).run(GroupClient.make({ id: $.props.principal.profile, desktopControl })) : $),
       Grouped: ({ profile, failure, at }) =>
-        profile === null ? $.evolve({ failure, pending: false, now: at }) : $.evolve({ profile, failure: null, pending: false, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
-      AccessRead: ({ snapshot }) => $.evolve({ access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered }, accessFailure: null }),
-      AccessFailed: ({ error }) => $.evolve({ accessFailure: failureText(error, accessPlace($.props.principal)) }),
+        profile === null ? $.evolve({ failure, unread: null, pending: false, now: at }) : $.evolve({ profile, failure: null, unread: null, pending: false, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
+      AccessRead: ({ snapshot }) => $.evolve({ access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered }, accessFailure: null, accessUnread: null }),
+      AccessFailed: ({ error }) => $.evolve({ accessUnread: error === null ? null : failureText(error, accessPlace($.props.principal)) }),
       ChangedMenu: ({ open }) => $.evolve({ menuOpen: open }),
       PickedNewAccounts: ({ level }) =>
         access === null || level === newAccountsLevel(access.draft.grant)
@@ -126,11 +129,12 @@ export const AssistantNoDeps = Html.component({
       Saved: ({ access: saved }) =>
         access === null
           ? $.evolve({ saving: false })
-          : $.evolve({ saving: false, accessFailure: null, access: { ...access, draft: start(saved.grant, saved.revision, accountsOf(access.accounts)), changed: [] } }),
+          : $.evolve({ saving: false, accessFailure: null, accessUnread: null, access: { ...access, draft: start(saved.grant, saved.revision, accountsOf(access.accounts)), changed: [] } }),
       SaveRefused: ({ error, snapshot }) =>
         $.evolve({
           saving: false,
           accessFailure: error._tag === "SettingsConflict" ? null : failureText(error, places.saveAccess),
+          accessUnread: null,
           access: snapshot === null ? access : { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered },
         }),
     });
@@ -152,11 +156,11 @@ export const AssistantNoDeps = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { principal } = h.props;
+    const { principal, waiting } = h.props;
     const profile = model.profile;
     const access = model.access;
     const editing = access !== null && dirty(access.draft);
-    const failure = model.failure ?? model.accessFailure;
+    const failure = model.unread ?? model.accessUnread ?? model.failure ?? model.accessFailure;
     const name = principal.entry === "desktop" ? desktopCopy.name : profile === null ? null : nameOf(profile);
     const actions = editing
       ? h.div.class("flex shrink-0 items-center gap-2").children(
@@ -248,7 +252,7 @@ export const AssistantNoDeps = Html.component({
                   ),
                 ),
           ),
-      failure === null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(failure),
+      waitingOrFailure(h, name === null || access === null ? waiting : null, failure),
     );
   },
 });

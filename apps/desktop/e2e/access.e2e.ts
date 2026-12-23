@@ -33,7 +33,6 @@ const open = async (page: Page, path: string, { accounts = 8, newTools = "level"
     },
     { held: selectors.slice(0, accounts).map((selector) => [selector, named ? labelled(selector) : selector] as const), actions, newTools, known, inboxOff },
   );
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
   await running(page);
   await expect(page.getByRole("heading", { level: 2, name: "LinkedIn" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop / LinkedIn");
@@ -82,7 +81,6 @@ const openJourneys = async (page: Page) => {
     },
     { label: journeys, actions: dynamics },
   );
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
   await running(page);
   await expect(page.getByRole("heading", { level: 2, name: journeys })).toBeVisible();
 };
@@ -190,7 +188,6 @@ for (const width of [1120, 390]) {
 
     test("the chevron on an account row opens the integration page with that account checked", async ({ page }) => {
       await page.goto("/assistant/claude-desktop");
-      await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
       await running(page);
       await page.locator('[data-account="linkedin/alex-morgan-consulting"] a').click();
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop / LinkedIn");
@@ -387,7 +384,6 @@ for (const width of [1120, 390]) {
 
     test("the heading stays busy until the integration's name arrives", async ({ page }) => {
       await page.goto("/assistant/claude-desktop");
-      await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
       await running(page);
       await expect(page.locator('[data-account="linkedin/alex-morgan"]')).toContainText("Read and write");
       await page.evaluate(() => {

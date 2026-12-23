@@ -321,6 +321,28 @@ fn attempt_focus(app: &AppHandle, started: u64) -> Check {
     decision
 }
 
+const LINK_WITHIN: Duration = Duration::from_secs(3);
+
+fn still_waits(started: u64, current: u64, background: bool) -> bool {
+    started == current && !background
+}
+
+fn present_without_the_link(app: &AppHandle) {
+    let started = app.state::<Presence>().generation.load(Ordering::SeqCst);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(LINK_WITHIN);
+        let app = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            app.state::<Shown>().0.store(true, Ordering::SeqCst);
+            let current = app.state::<Presence>().generation.load(Ordering::SeqCst);
+            if still_waits(started, current, app.state::<Background>().0.load(Ordering::SeqCst)) {
+                present(&app, true);
+            }
+        });
+    });
+}
+
 fn show(app: &AppHandle) {
     app.state::<Background>().0.store(false, Ordering::SeqCst);
     if app.state::<Shown>().0.load(Ordering::SeqCst) {
@@ -339,25 +361,33 @@ fn presents_without_the_place(queued: bool, rendered: bool) -> bool {
     !queued && rendered
 }
 
+fn bring(app: &AppHandle, queued: bool) {
+    let rendered = app.state::<Shown>().0.load(Ordering::SeqCst);
+    if presents_without_the_place(queued, rendered) {
+        present(app, true);
+    } else if rendered {
+        present_without_the_link(app);
+    }
+}
+
 fn go_to(app: &AppHandle, place: Place) {
     app.state::<Background>().0.store(false, Ordering::SeqCst);
     let queued = app.state::<Links>().place(place);
-    if presents_without_the_place(queued, app.state::<Shown>().0.load(Ordering::SeqCst)) {
-        present(app, true);
-    }
+    bring(app, queued);
 }
 
 fn receive(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
     app.state::<Background>().0.store(false, Ordering::SeqCst);
     let queued = app.state::<Links>().receive(urls);
-    if !queued && app.state::<Shown>().0.load(Ordering::SeqCst) {
-        present(app, true);
-    }
+    bring(app, queued);
 }
 
 #[tauri::command]
-fn links(listener: Channel<Delivery>, queue: State<'_, Links>) {
+fn links(listener: Channel<Delivery>, app: AppHandle, queue: State<'_, Links>) {
     queue.listen(listener);
+    if !app.state::<Shown>().0.load(Ordering::SeqCst) {
+        present_without_the_link(&app);
+    }
 }
 
 #[tauri::command]
@@ -962,6 +992,7 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                window.state::<Background>().0.store(true, Ordering::SeqCst);
                 present(window.app_handle(), false);
             }
         })
@@ -1441,6 +1472,15 @@ mod tests {
         assert_eq!(
             cases.map(|(queued, rendered)| crate::presents_without_the_place(queued, rendered)),
             [false, false, true, false]
+        );
+    }
+
+    #[test]
+    fn a_link_that_waits_shows_the_window_unless_it_opened_or_closed_since_or_the_app_started_in_the_background() {
+        let cases = [(1, 1, false), (1, 2, false), (1, 3, false), (1, 1, true)];
+        assert_eq!(
+            cases.map(|(started, current, background)| crate::still_waits(started, current, background)),
+            [true, false, false, false]
         );
     }
 
