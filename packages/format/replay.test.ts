@@ -1050,6 +1050,20 @@ describe("a denial and a checkpoint by the site", () => {
     expect(verdictsOf(verdicts)).toEqual(verdicts.map(() => ({ passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "Redirected" } })));
   });
 
+  test("settles a probe redirect to a declared login path as SignedOut, and keeps another origin, another path and a read there as Redirected", async () => {
+    const signedOut = compiled((document) => Object.assign(at(document, "auth"), { checkpoint: [{ location: "/checkpoint/challenge" }], signedOut: [{ location: "/login" }, { location: "/checkpoint/lg/login" }] }));
+    const cells = [
+      ["signed-in", { status: 302, redirect: "/login" }, "SignedOut"],
+      ["signed-in", { status: 303, headers: { Location: "/checkpoint/lg/login?next=1" } }, "SignedOut"],
+      ["signed-in", { status: 302, redirect: "/checkpoint/challenge/token-7" }, "AccountCheckpoint"],
+      ["signed-in", { status: 302, redirect: "https://login.example/login" }, "Redirected"],
+      ["signed-in", { status: 302, redirect: "/feed/login" }, "Redirected"],
+      ["first-page", { status: 302, redirect: "/login" }, "Redirected"],
+    ] as const;
+    const verdicts = await Promise.all(cells.map(([id, reply, error]) => run(replying(id, reply, { error }), signedOut)));
+    expect(verdictsOf(verdicts)).toEqual(cells.map(([, , error]) => ({ passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error } })));
+  });
+
   test("keeps a probe redirect to another origin as Redirected when its body quotes a checkpoint marker", async () => {
     const verdict = await run(replying("signed-in", { status: 302, redirect: "https://login.example/checkpoint/challenge", text: "Moved to https://login.example/checkpoint/challenge" }, { error: "Redirected" }), guarded);
     expect(summary(verdict)).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
