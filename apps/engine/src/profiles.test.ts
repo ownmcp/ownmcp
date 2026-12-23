@@ -4,6 +4,7 @@ import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Stream } from "effect";
 import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
+import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { Accounts } from "./admission.ts";
 import { accountsOf } from "../test/admission-seams.ts";
@@ -142,6 +143,32 @@ describe("grant storage", () => {
     );
     expect(answers).toEqual({ unknown: "InputInvalid", unsaved: "OutcomeUnknown", held: closedGrant(stdio("work")) });
   });
+
+  test("a full disk refuses a change with StorageFull, keeps the held rights at the saved ones without a temporary file, and takes the change once there is room", () =>
+    onDisk("full-profiles", async (disk) => {
+      const file = path.join(disk.root, "profiles.json");
+      const before = JSON.stringify(withoutGrants);
+      fs.writeFileSync(file, before);
+      const seen = await opened(
+        file,
+        Effect.gen(function* () {
+          const profiles = yield* Profiles;
+          const held = Effect.map(profiles.all, (all) => all.find(({ id }) => id === "work")?.desktopControl);
+          yield* Effect.sync(() => disk.fill());
+          const refused = yield* Effect.flip(profiles.setGroup("work", true));
+          const full = { refused, held: yield* held, saved: fs.readFileSync(file, "utf8") === before, files: fs.readdirSync(disk.root) };
+          yield* Effect.sync(disk.free);
+          yield* profiles.setGroup("work", true);
+          return { full, held: yield* held };
+        }),
+      );
+      const after = await opened(file, Effect.flatMap(Profiles, ({ find }) => find("work")));
+      expect({ ...seen, after: Option.getOrUndefined(after)?.desktopControl }).toEqual({
+        full: { refused: { _tag: "StorageFull", store: "the client profiles", limit: "volume" }, held: false, saved: true, files: ["profiles.json"] },
+        held: true,
+        after: true,
+      });
+    }));
 
   test("the grant stream of a profile emits on a grant change and stays quiet on a change of its label", async () => {
     const file = storeWith(withoutGrants);

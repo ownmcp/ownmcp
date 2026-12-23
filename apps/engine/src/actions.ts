@@ -34,9 +34,7 @@ const configured = <A>(use: (configurator: Configurator) => Effect.Effect<A, Cat
   Effect.gen(function* () {
     const principal = yield* Principal;
     if (principal._tag !== "Owner") return yield* Effect.fail(grantDenied);
-    const configurator = yield* ClientConfigurator;
-    if (Option.isNone(configurator)) return yield* Effect.fail<CatalogError>({ _tag: "StoreRefused" });
-    return yield* use(configurator.value);
+    return yield* use(yield* yield* ClientConfigurator);
   });
 
 const definitionOf = (client: LocalDefinition["id"]) => {
@@ -48,7 +46,7 @@ const definitionOf = (client: LocalDefinition["id"]) => {
 
 const profileFor = (client: LocalDefinition["id"]) =>
   Effect.gen(function* () {
-    const configurator = yield* ClientConfigurator;
+    const configurator = yield* Effect.option(yield* ClientConfigurator);
     const definition = localClients.find(({ id }) => id === client);
     if (definition === undefined) return client;
     const held = Option.isSome(configurator) ? yield* configurator.value.profileIn(definition) : undefined;

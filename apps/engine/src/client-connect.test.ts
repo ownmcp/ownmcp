@@ -2,11 +2,12 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
-import { Effect, Layer, Option, Result, Schema } from "effect";
+import { Effect, Layer, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { configuratorIn, definition, destinationIn, prepareDirectory, type Root, rootIn } from "../test/configurator-fixture.ts";
 import { noEdit } from "../test/grants.ts";
+import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { layerActionsFor } from "./actions.ts";
 import { ClientConfigurator, type Configurator } from "./clients/configurator.ts";
@@ -27,7 +28,7 @@ const store = () => path.join(scratch("client-connect"), "profiles.json");
 const answered = <A, E>(file: string, configurator: Configurator, program: (client: Client) => Effect.Effect<A, E>) =>
   Effect.scoped(Effect.flatMap(connected, program)).pipe(
     Effect.provide(layerActionsFor(owner).pipe(Layer.provideMerge(Layer.mergeAll(layerProfiles(file).pipe(Layer.provide(layerNoPlatform)), layerNoPlatform, layerDeviceActivity(`${file}.activity`))))),
-    Effect.provideService(ClientConfigurator, Option.some(configurator)),
+    Effect.provideService(ClientConfigurator, Effect.succeed(configurator)),
   );
 
 const served = async <A, E>(file: string, program: (client: Client) => Effect.Effect<A, E>) => {
@@ -159,6 +160,27 @@ describe("client connect", () => {
       fs.chmodSync(closed, 0o700);
     }
   });
+
+  test("answers StorageFull and leaves the folder of the program as it was when the profile finds no room, and works once there is room", () =>
+    onDisk("full-connect-profile", async (disk) => {
+      const where = rootIn("client-connect-full");
+      const folder = prepareDirectory(where, definition("codex-cli"));
+      const connect = async () => ({ ...(await refused(where, "codex-cli", path.join(disk.root, "profiles.json"))), files: fs.readdirSync(folder) });
+      disk.fill("saves");
+      const full = await connect();
+      disk.free();
+      expect({ full, room: await connect() }).toEqual({
+        full: { failed: "StorageFull", profiles: [["default", true]], files: [] },
+        room: {
+          failed: false,
+          profiles: [
+            ["default", true],
+            ["codex-cli", true],
+          ],
+          files: ["config.toml"],
+        },
+      });
+    }));
 
   test("brings the profile of a connected Claude Code back, without access, once the stored profiles were unreadable", async () => {
     const where = rootIn("client-connect-lost");

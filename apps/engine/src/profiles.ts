@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import path from "node:path";
 import { type ClientProfile as Profile, ClientProfile } from "@ownmcp/actions/registry";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { type Entry, Grant, type GrantAccess, type GrantSave, type Level, type Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import { type CurrentTool, grantDenied, idOf, type Resource, resourceLevel } from "@ownmcp/core/grant";
+import { fullOf } from "@ownmcp/mirror/storage-authority";
 import { Context, Data, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
 import { Accounts } from "./admission.ts";
 import { AuthorityGate, makeGate } from "./gate.ts";
@@ -203,7 +205,7 @@ const isActionCaller = (caller: Caller): caller is ActionCaller => caller._tag =
 
 export const actionCaller = Principal.use((caller: Caller) => (isActionCaller(caller) ? Effect.succeed(caller) : Effect.fail(grantDenied)));
 
-const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) => Effect.Effect<void, unknown>, gate: AuthorityGate): Profiles => {
+const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) => Effect.Effect<void, CatalogError>, gate: AuthorityGate): Profiles => {
   const find = (id: string) => Effect.map(SubscriptionRef.get(held), ({ profiles }) => Option.fromNullishOr(profiles.find((profile) => profile.id === id)));
   const grantOf = (state: Held, principal: GrantPrincipal) => state.grants.find((grant) => holds(grant, principal));
   const admits = (state: Held, principal: GrantPrincipal) => principal.entry === "desktop" || state.profiles.some((profile) => profile.id === principal.profile);
@@ -211,7 +213,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
     SubscriptionRef.modifyEffect(held, (state) =>
       Effect.flatMap(update(state), (updated) => {
         if (updated === undefined) return Effect.fail(unknownProfile(id));
-        return Effect.as(Effect.mapError(save(updated[1]), () => unsaved), updated);
+        return Effect.as(save(updated[1]), updated);
       }),
     );
   const idOfPrincipal = (principal: GrantPrincipal) => (principal.entry === "desktop" ? "desktop" : principal.profile);
@@ -290,7 +292,10 @@ const loaded = (file: string, inventory: Effect.Effect<ReadonlyArray<Resource>>)
     ),
   );
 
-const saved = (file: string) => (state: Held) => Effect.flatMap(encodeStored(state), (text) => replaceFile(file, text));
+const saved = (file: string) => (state: Held) =>
+  Effect.mapError(encodeStored(state), () => unsaved).pipe(
+    Effect.flatMap((text) => Effect.mapError(replaceFile(file, text), ({ cause }) => fullOf("the client profiles", path.dirname(file), cause) ?? unsaved)),
+  );
 
 export const layerProfiles = (file: string) =>
   Layer.effectContext(

@@ -28,7 +28,7 @@ const startIn = async (directory: string) => {
   const configurator = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        return yield* ClientConfigurator;
+        return yield* Effect.option(yield* ClientConfigurator);
       }).pipe(Effect.provide(layerClientConfigurator(directory))),
     ).pipe(Effect.provide(logger)),
   );
