@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Duration, Effect, Exit, Option, Result, Stream } from "effect";
+import { Duration, Effect, Exit, Option, Result, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { catalogErrorOf } from "./errors.ts";
+import { catalogErrorOf, SetupFailed } from "./errors.ts";
 import { processTable } from "./processes.ts";
 import { type Layout, writeRecord } from "./profile.ts";
 import type { Launched } from "./launch.ts";
 import { generation, type Stopped, stopBrowser } from "./supervisor.ts";
-import { alive, holders, longRunning, run, standInExecutable, withData } from "./test/support.ts";
+import { alive, hangingListing, holders, longRunning, run, standInExecutable, withData, withEnvironment } from "./test/support.ts";
 
 const stopsOf = (executable: string, layout: Layout) =>
   run(
@@ -81,6 +81,27 @@ describe("the stop of a browser", () => {
     );
     expect({ ...stopped, counted }).toEqual({ step: 3, leaderMs: undefined, zeroMs: undefined, helpersKilled: false, resolved: false, counted: 0 });
   });
+});
+
+describe.skipIf(process.platform !== "darwin")("a process listing that never ends", () => {
+  test("fails the start of a browser after 5 s, leaves no process, and the next start succeeds", async () => {
+    await withData(async (data, layout) => {
+      const executable = standInExecutable(data, "obedient");
+      const start = () => run(Effect.scoped(Effect.match(generation({ executable, layout, admission: Effect.void }), { onFailure: (failure) => failure, onSuccess: () => "started" })));
+      const { first, left, second } = await withEnvironment(hangingListing(data, 2), async () => ({ first: await start(), left: await holders(layout), second: await start() }));
+      expect({ first, left, second }).toEqual({ first: new SetupFailed({ setup: "the process table", detail: "no listing within 5 s" }), left: [], second: "started" });
+    });
+  }, 30_000);
+
+  test("delays the stop of a browser by 5 s and the stop resolves with the next listing", async () => {
+    await withData(async (data, layout) => {
+      const executable = standInExecutable(data, "obedient");
+      const scope = Scope.makeUnsafe();
+      const started = await run(Scope.provide(generation({ executable, layout, admission: Effect.void }), scope));
+      const stopped = await withEnvironment(hangingListing(data, 1), () => run(Effect.andThen(Scope.close(scope, Exit.void), started.stopped)));
+      expect({ step: stopped.step, resolved: stopped.resolved, delayed: (stopped.zeroMs ?? 0) >= 5_000, record: existsSync(layout.record) }).toEqual({ step: 1, resolved: true, delayed: true, record: false });
+    });
+  }, 30_000);
 });
 
 describe("ChromeSupervisor with a stand-in browser", () => {

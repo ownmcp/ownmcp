@@ -1,4 +1,4 @@
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -32,6 +32,14 @@ export const standInExecutable = (directory: string, mode: string) => {
   writeFileSync(file, `#!/bin/sh\nSTAND_IN_MODE=${mode} exec "${process.execPath}" "${standIn}" "$@"\n`);
   chmodSync(file, 0o755);
   return file;
+};
+
+export const hangingListing = (directory: string, hangs: number) => {
+  const places = path.join(directory, `listing-${hangs}`);
+  mkdirSync(places);
+  writeFileSync(path.join(places, "ps"), `#!/bin/sh\necho >> "$0.calls"\n[ "$(wc -l < "$0.calls")" -eq ${hangs} ] && exec sleep 300\nexec /bin/ps "$@"\n`);
+  chmodSync(path.join(places, "ps"), 0o755);
+  return { PATH: `${places}${path.delimiter}${process.env["PATH"] ?? ""}` };
 };
 
 export const holders = (layout: Layout) => Effect.runPromise(Effect.map(processTable(), (rows) => holdersOf(process.platform, rows, layout.profile).holders.map((row) => row.pid)));
