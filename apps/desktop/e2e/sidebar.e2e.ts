@@ -433,6 +433,28 @@ test.describe("the edge", () => {
     await expect(shell(page).opener).toBeFocused();
   });
 
+  test("the shortcut moves focus to the opener for a person who reached the edge while the page opened", async ({ page }) => {
+    await page.addInitScript(() => {
+      const insertBefore = Node.prototype.insertBefore;
+      Node.prototype.insertBefore = function <T extends Node>(this: Node, node: T, before: Node | null) {
+        const inserted = insertBefore.call(this, node, before);
+        const edge = document.querySelector<HTMLElement>('[data-slot="sidebar-edge"]');
+        if (edge !== null) {
+          Node.prototype.insertBefore = insertBefore;
+          edge.focus();
+        }
+        return inserted as T;
+      };
+    });
+    await page.goto("/");
+    const { edge, opener } = shell(page);
+    await expect(page.getByText("MacBook Pro")).toBeVisible();
+    await expect(edge).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect(opener).toHaveAttribute("aria-expanded", "false");
+    await expect(opener).toBeFocused();
+  });
+
   test("the opener still closes the sidebar after a resize, and the closed sidebar has no edge", async ({ page }) => {
     const { opener, edge, sidebar } = shell(page);
     await edge.focus();
