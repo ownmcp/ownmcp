@@ -162,7 +162,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
           let closed = false;
           const dispatch: Kept["dispatch"] = (enrolled, recipe, request) =>
             running.withPermit(
-              Effect.suspend(() => (closed || enrolled.connection !== connection ? Effect.fail(new SessionClosed()) : Effect.flatMap(bindingsOf(enrolled, recipe), (bindings) => dispatcherOf<never>(bindings).dispatch(request)))),
+              Effect.suspend((): Effect.Effect<Dispatched, ToolResultError | SessionClosed> => (closed || enrolled.connection !== connection ? Effect.fail(new SessionClosed()) : Effect.flatMap(bindingsOf(enrolled, recipe), (bindings) => dispatcherOf<never>(bindings).dispatch(request)))),
             );
           const close = running.withPermits(callsAtOnce)(Effect.andThen(Effect.sync(() => (closed = true)), Scope.close(scope, Exit.void)));
           return { dispatch, close } satisfies Kept;

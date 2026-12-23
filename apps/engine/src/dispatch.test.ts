@@ -233,7 +233,7 @@ describe("a kept session of an account", () => {
         return { allowed, kept, renewed: yield* tried(), requests: site.requests().length - requests };
       }),
     );
-    const denied = [{ _tag: "GrantDenied" }, { _tag: "GrantDenied" }];
+    const denied: [Seen, Seen] = [{ _tag: "GrantDenied" }, { _tag: "GrantDenied" }];
     expect(observed).toEqual({ allowed: expect.objectContaining({ id: "c-1" }), kept: denied, renewed: denied, requests: 0 });
   });
 });
