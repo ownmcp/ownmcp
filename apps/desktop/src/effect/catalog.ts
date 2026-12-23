@@ -77,8 +77,6 @@ export type Place = { readonly failed: string; readonly again: string; readonly 
 
 const reading = (failed: string): Place => ({ failed, again: "This page loads again every minute and when you return to the window." });
 
-const running: Place = { failed: "This tool did not finish running.", again: 'You can select "Run" to try again.' };
-
 export const places = {
   assistants: reading("Your list of assistants did not load."),
   assistant: reading("This assistant or what it can use did not load."),
@@ -106,8 +104,7 @@ export const places = {
     again: 'You can select "Clear" to try again.',
     look: 'Some temporary files may already be cleared. The size next to "Clear" shows what is left, and clearing again is safe.',
   },
-  runRead: running,
-  runWrite: { ...running, look: 'Your change may have arrived on the site. Check there before selecting "Run" again, because a second run can send it twice.' },
+  runTool: { failed: "This tool did not finish running.", again: 'You can select "Run" to try again.' },
 } as const satisfies Readonly<Record<string, Place>>;
 
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
