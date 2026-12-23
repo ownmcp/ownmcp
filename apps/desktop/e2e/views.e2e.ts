@@ -288,6 +288,40 @@ test("a draft keeps its edit through a focus reread and a 60 s reread and names 
   await expect(page.getByRole("status")).toHaveCount(0);
 });
 
+test("the line of outside changes keeps the label of an account that is then disconnected, and leaves out one that changed and went in the same read", async ({ page }) => {
+  await openAssistant(page);
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = {
+      ...access,
+      accounts: [
+        { selector: "alex-morgan", label: "Alex Morgan", integration: "linkedin", state: "active" },
+        { selector: "alex-morgan-consulting", label: "Alex Consulting", integration: "linkedin", state: "active" },
+        { selector: "casey", label: "Casey Lee", integration: "linkedin", state: "active" },
+      ],
+    };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Alex Consulting");
+  await pickNewAccounts(page, "No access");
+  const disconnect = (account: string) =>
+    page.evaluate((gone) => {
+      const access = window.ownmcpShell.access;
+      window.ownmcpShell.access = { ...access, accounts: access.accounts.filter(({ selector }) => selector !== gone) };
+      window.dispatchEvent(new Event("focus"));
+    }, account);
+  await changeAccess(page, [{ account: "alex-morgan-consulting", level: "readWrite" }], "r2");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("status")).toHaveText("Alex Consulting changed outside this page.");
+  await disconnect("alex-morgan-consulting");
+  await expect(accountRow(page, "alex-morgan-consulting")).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveText("Alex Consulting changed outside this page.");
+  await changeAccess(page, [{ account: "casey", level: "read" }], "r3");
+  await disconnect("casey");
+  await expect(accountRow(page, "casey")).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveText("Alex Consulting changed outside this page.");
+});
+
 test("a page without a draft shows the grant the engine changed once the window regains focus", async ({ page }) => {
   await openAssistant(page);
   await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");

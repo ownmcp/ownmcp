@@ -8,7 +8,7 @@ import { actionOf, commonOrigin, matches, ownOrigins, siteOf, touches } from "..
 import { AccountChips, revealChip } from "../access/chips.ts";
 import { desktopCopy } from "../access/copy.ts";
 import { type Account, type Action, cycle, type Draft, dirty, keyOf, levelLine, mixedReason, payload, saveNote, start, stateOf } from "../access/draft.ts";
-import { accessReads, accountsOf, DraftModel, labelOf, type Listed, received, save, Snapshot } from "../access/reads.ts";
+import { accessReads, accountsOf, Changed, changedLine, DraftModel, labelOf, type Listed, received, save, Snapshot } from "../access/reads.ts";
 import { collectiveState, type Group, type SectionLevel, sectionLevel, sectionsOf, setSection } from "../access/sections.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
@@ -56,7 +56,7 @@ class SaveIntegration extends Command.Service<SaveIntegration>()("ownmcp/SaveInt
   );
 }
 
-const AccessView = Schema.Struct({ draft: DraftModel, accounts: Snapshot.fields.accounts, offered: Snapshot.fields.offered, changed: Schema.Array(Schema.String) });
+const AccessView = Schema.Struct({ draft: DraftModel, accounts: Snapshot.fields.accounts, offered: Snapshot.fields.offered, changed: Changed });
 
 type AccessView = typeof AccessView.Type;
 
@@ -98,8 +98,6 @@ const subtitle = (accounts: number, actions: ReadonlyArray<IntegrationAction>) =
 };
 
 const band = "bg-muted/50 flex items-center gap-3 border-t px-4 py-3";
-
-const changedLine = (names: ReadonlyArray<string>) => `${names.join(", ")} changed outside this page.`;
 
 export const AssistantIntegrationNoDeps = Html.component({
   name: "AssistantIntegration",
@@ -284,7 +282,7 @@ export const AssistantIntegrationNoDeps = Html.component({
             )
           : null,
       ),
-      access.changed.length === 0 ? null : h.p.key("changed").attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed.map(labelFor))),
+      access.changed.length === 0 ? null : h.p.key("changed").attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed)),
       AccountChips(h, {
         accounts: accounts.map((account) => ({ key: keyOf(account), label: name(account) })),
         checked: draft.checked.map(keyOf),
