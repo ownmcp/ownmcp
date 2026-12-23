@@ -400,6 +400,7 @@ export type Watched = {
   readonly chrome: Generation;
   readonly created: ReadonlyArray<Created>;
   readonly made: ReadonlyArray<string>;
+  readonly closed: ReadonlyArray<string>;
   readonly stopped: boolean;
   readonly alone: boolean;
 };
@@ -410,15 +411,15 @@ const TargetCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Sche
 
 const isTargetCreated = Schema.is(TargetCreated);
 
-const isMade = Schema.is(Schema.Struct({ targetId: Schema.String }));
+const isTarget = Schema.is(Schema.Struct({ targetId: Schema.String }));
 
 export const watching = (intercept: (account: string, chrome: Generation) => Generation["call"] = (_, chrome) => chrome.call) => {
-  type Entry = Omit<Watched, "created" | "made" | "stopped"> & { readonly created: Array<Created>; readonly made: Array<string>; stopped: boolean };
+  type Entry = Omit<Watched, "created" | "made" | "closed" | "stopped"> & { readonly created: Array<Created>; readonly made: Array<string>; readonly closed: Array<string>; stopped: boolean };
   const watched: Array<Entry> = [];
   const instrument: Instrument = (account, chrome) =>
     Effect.gen(function* () {
       const events = yield* chrome.events;
-      const entry: Entry = { account, pid: chrome.pid, chrome, created: [], made: [], stopped: false, alone: watched.every((earlier) => earlier.account !== account || earlier.stopped) };
+      const entry: Entry = { account, pid: chrome.pid, chrome, created: [], made: [], closed: [], stopped: false, alone: watched.every((earlier) => earlier.account !== account || earlier.stopped) };
       watched.push(entry);
       yield* Effect.forkDetach(Effect.andThen(chrome.stopped, Effect.sync(() => (entry.stopped = true))));
       yield* Effect.forkScoped(
@@ -435,12 +436,13 @@ export const watching = (intercept: (account: string, chrome: Generation) => Gen
         call: (method, params, sessionId, within) =>
           Effect.tap(call(method, params, sessionId, within), (reply) =>
             Effect.sync(() => {
-              if (method === "Target.createTarget" && isMade(reply)) entry.made.push(reply.targetId);
+              if (method === "Target.createTarget" && isTarget(reply)) entry.made.push(reply.targetId);
+              if (method === "Target.closeTarget" && isTarget(params)) entry.closed.push(params.targetId);
             }),
           ),
       };
     });
-  return { instrument, watched: (): ReadonlyArray<Watched> => watched.map((entry) => ({ ...entry, created: [...entry.created], made: [...entry.made] })) };
+  return { instrument, watched: (): ReadonlyArray<Watched> => watched.map((entry) => ({ ...entry, created: [...entry.created], made: [...entry.made], closed: [...entry.closed] })) };
 };
 
 export const unexplainedPages = (generations: ReadonlyArray<Watched>, test: ReadonlyArray<string> = []) =>
@@ -471,16 +473,14 @@ const drawing = `(async () => ({
 
 export const drawn = (origin: string): typeof Drawn.Type => ({ origin, visibility: "visible", focus: true, sized: true, frame: true });
 
-export const evaluatedIn = <A>({ chrome, made }: Watched, expression: string, value: Schema.Codec<A>) =>
+export const evaluatedIn = <A>({ chrome, made, closed }: Watched, expression: string, value: Schema.Codec<A>) =>
   Effect.runPromise(
-    Effect.flatMap(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Targets)), ({ targetInfos }) =>
-      Effect.forEach(made.filter((id) => targetInfos.some(({ targetId }) => targetId === id)), (targetId) =>
-        Effect.gen(function* () {
-          const { sessionId } = yield* Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
-          const { result } = yield* Effect.flatMap(chrome.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId), Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value }) })));
-          return result.value;
-        }),
-      ),
+    Effect.forEach(made.filter((targetId) => !closed.includes(targetId)), (targetId) =>
+      Effect.gen(function* () {
+        const { sessionId } = yield* Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
+        const { result } = yield* Effect.flatMap(chrome.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId), Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value }) })));
+        return result.value;
+      }),
     ),
   );
 
