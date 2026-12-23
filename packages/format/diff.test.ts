@@ -44,7 +44,14 @@ const forTool = (changes: ReadonlyArray<Change>, tool: string) => changes.filter
 const closedSession = (document: Node) => void (at(document, "operations", "session", "output").schema = { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false });
 const referencedWho = (values: ReadonlyArray<string>) => (document: Node) =>
   void (at(document, "operations", "findConversation").input = { type: "object", properties: { with: { $ref: "#/$defs/Who" } }, required: ["with"], $defs: { Who: { type: "string", enum: values } } });
-const titles = (values: ReadonlyArray<string>) => (document: Node) => void (at(document, "operations", "readConversation", "output", "schema", "properties").title = { type: "string", enum: values });
+const withoutTitleReaders = (document: Node) => {
+  delete at(document, "entities", "conversation").text;
+  delete document.views;
+};
+const titles = (values: ReadonlyArray<string>) => (document: Node) => {
+  withoutTitleReaders(document);
+  at(document, "operations", "readConversation", "output", "schema", "properties").title = { type: "string", enum: values };
+};
 
 describe("diffRecipes", () => {
   test("requires a major for an optional input made required, with the request it now refuses", () => {
@@ -470,6 +477,7 @@ describe("diffRecipes", () => {
       { level: "patch", changes: [{ level: "patch", direction: "tool", path: "/tools/whoami", reason: "the tool changes in prose or form, not in meaning" }] },
     ]);
     const dictionaries = (document: Node) => {
+      withoutTitleReaders(document);
       const list = at(document, "operations", "listConversations");
       list.input = { type: "object", additionalProperties: { type: "integer" } };
       list.request = { query: [{ name: "cursor", value: "{cursor}" }] };
@@ -646,7 +654,6 @@ describe("the encoded projection of a native codec", () => {
 
   test("requires a major for a changed legacy key, direction or author of an entity", () => {
     const message = (entity: Node) => (document: Node) => {
-      Object.assign(at(document, "entities", "message", "schema", "properties"), { direction: { type: "string" }, author: { type: "object", properties: { id: { type: "string" }, name: { type: ["string", "null"] } } } });
       Object.assign(at(document, "entities", "message"), { legacy: "sentAt", direction: { at: "#/direction", outgoing: "out", incoming: "in" }, author: "#/author/id" }, entity);
     };
     const released = message({});

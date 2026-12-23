@@ -7,7 +7,7 @@ import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Ro
 import { canonicalJson } from "./json.ts";
 import { caseRepeats, sameJson } from "./request.ts";
 import { hostileSlotValues, routeOf } from "./route.ts";
-import { bodyOf, compileSelector, type Field, type Projection, select } from "./selector.ts";
+import { bodyOf, compileSelector, type Field, type Projection, select, type Selector } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
 import { checkStyleSheet, compileTemplate, ViewRejected } from "./view.ts";
 
@@ -391,6 +391,24 @@ const schemaAt = (schema: Json, path: ReadonlyArray<string>, definitions: JsonOb
     definitions,
   );
 
+const followed = (place: Path, schema: Json | undefined, definitions: JsonObject): readonly [Path, Json | undefined] => {
+  const reference = isObject(schema) ? schema["$ref"] : undefined;
+  if (typeof reference !== "string") return [place, schema];
+  const name = referenceTarget(reference);
+  return followed(["$defs", name], own(definitions, name), definitions);
+};
+
+const declarationAt = (schema: Json, path: ReadonlyArray<string>, definitions: JsonObject) => {
+  const [place, field] = path.reduce<readonly [Path, Json | undefined]>(
+    ([at, node], token) => {
+      const [owner, current] = followed(at, node, definitions);
+      return isObject(current) && current["type"] === "array" ? [[...owner, "items"], current["items"]] : [[...owner, "properties", token], own(propertiesOf(current), token)];
+    },
+    [[], schema],
+  );
+  return field === undefined ? undefined : { place, field };
+};
+
 const pagingSlots = (paging: Paging | undefined): ReadonlyArray<string> => {
   switch (paging?.kind) {
     case "cursor":
@@ -443,10 +461,19 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
 
   const contractOf = contracts();
   const addressing = new Map<string, ReadonlySet<string>>();
-  const entityField = (path: Path, entity: Entity, fragment: string) => {
+  const readings = new Map<string, Map<string, { readonly path: ReadonlyArray<string>; readonly places: Path[] }>>();
+  const deliveries = new Map<string, Array<{ readonly at: Path; readonly schema: Json; readonly row: ReadonlyArray<string> }>>();
+  const reads = (name: string, place: Path, { fragment, path }: Selector) => {
+    const fields = readings.get(name) ?? new Map<string, { readonly path: ReadonlyArray<string>; readonly places: Path[] }>();
+    const reading = fields.get(fragment) ?? { path, places: [] };
+    reading.places.push(place);
+    readings.set(name, fields.set(fragment, reading));
+  };
+  const entityField = (path: Path, name: string, entity: Entity, fragment: string) => {
     const selector = selectorAt(path, fragment);
     const field = selector === undefined ? undefined : schemaAt(entity.schema, selector.path, definitionsOf(entity.schema));
     if (selector !== undefined && field === undefined) refuse(path, `the entity schema declares no field at ${fragment}`);
+    if (selector !== undefined && field !== undefined) reads(name, path, selector);
     return field;
   };
 
@@ -459,12 +486,13 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     if (keySchema === undefined || !requiredOf(entity.schema).includes(entity.key)) refuse(at("key"), `the key ${entity.key} is a required field of the entity schema`);
     else if (imported !== undefined) entityKeys.set(name, contractOf(keySchema, definitionsOf(entity.schema)));
     if (entity.legacy !== undefined && (entity.legacy === entity.key || !Object.hasOwn(fields, entity.legacy))) refuse(at("legacy"), `the legacy key ${entity.legacy} is a field of the entity schema apart from its key`);
-    if (entity.direction !== undefined) entityField(at("direction", "at"), entity, entity.direction.at);
+    else if (entity.legacy !== undefined) reads(name, at("legacy"), { fragment: JsonPointer.formatUriFragment([entity.legacy]), path: [entity.legacy] });
+    if (entity.direction !== undefined) entityField(at("direction", "at"), name, entity, entity.direction.at);
     if (entity.direction !== undefined && entity.direction.outgoing === entity.direction.incoming) refuse(at("direction"), "the outgoing and incoming values differ");
-    if (entity.author !== undefined) entityField(at("author"), entity, entity.author);
-    if (entity.authorName !== undefined) entityField(at("authorName"), entity, entity.authorName);
+    if (entity.author !== undefined) entityField(at("author"), name, entity, entity.author);
+    if (entity.authorName !== undefined) entityField(at("authorName"), name, entity, entity.authorName);
     for (const [position, fragment] of (entity.text ?? []).entries()) {
-      const field = entityField(at("text", String(position)), entity, fragment);
+      const field = entityField(at("text", String(position)), name, entity, fragment);
       if (field !== undefined && !typesOf(field).includes("string")) refuse(at("text", String(position)), `the entity schema declares no string field at ${fragment}`);
     }
     if (entity.core !== undefined) {
@@ -602,9 +630,13 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       const declared = own(propertiesOf(record), key);
       return entityKey === undefined || (declared !== undefined && requiredOf(record).includes(key) && contractOf(declared, definitions) === entityKey);
     };
+    const delivers = (name: string, row: ReadonlyArray<string>) => {
+      if (output !== undefined) deliveries.set(name, [...(deliveries.get(name) ?? []), { at: at("output", "schema"), schema: operation.output.schema, row }]);
+    };
     if (entity !== undefined && output !== undefined) {
       const schema = operation.output.schema;
       const definitions = definitionsOf(schema);
+      delivers(entity, isObject(schema) && schema["type"] === "array" ? ["0"] : []);
       if (!keyed(entity, resolved(isObject(schema) && schema["type"] === "array" ? schema["items"] : schema, definitions), definitions)) {
         refuse(at("output", "schema"), `the output of the entity ${entity} declares its key ${own(entities, entity)?.key ?? ""} as a required field with the key schema of the entity`);
       }
@@ -666,6 +698,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       const selector = selectorAt(at("rows", index, "pointer"), pointer);
       const target = selector === undefined ? undefined : schemaAt(operation.output.schema, selector.path, definitions);
       if (selector !== undefined && !(isObject(target) && target["type"] === "array")) refuse(at("rows", index, "pointer"), `the output schema declares no array at ${pointer}`);
+      if (selector !== undefined && isObject(target) && target["type"] === "array") delivers(rowEntity, [...selector.path, "0"]);
       if (!Object.hasOwn(entities, rowEntity)) refuse(at("rows", index, "entity"), `entities declares no ${rowEntity}`);
       else if (isObject(target) && target["type"] === "array" && !keyed(rowEntity, resolved(target["items"], definitions), definitions)) {
         refuse(at("rows", index, "entity"), `the rows at ${pointer} declare the key ${own(entities, rowEntity)?.key ?? ""} of the entity ${rowEntity} as a required field with the key schema of the entity`);
@@ -798,8 +831,26 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     for (const [binding, fragment] of bindings) {
       const place = ["views", name, "bindings", binding];
       if (entity === undefined) selectorAt(place, fragment);
-      else entityField(place, entity, fragment);
+      else entityField(place, name, entity, fragment);
       if (template !== undefined && !template.fields.includes(binding)) refuse(place, `the template holds no {{ ${binding} }}`);
+    }
+  }
+
+  for (const [name, fields] of readings) {
+    const entity = own(entities, name);
+    const delivered = deliveries.get(name) ?? [];
+    if (entity === undefined || !entityKeys.has(name) || delivered.length === 0) continue;
+    for (const [fragment, { path, places }] of fields) {
+      const declared = new Map<string, { readonly place: Path; readonly contract: number }>();
+      for (const { at, schema, row } of delivered) {
+        const found = declarationAt(schema, [...row, ...path], definitionsOf(schema));
+        if (found === undefined) continue;
+        const place = [...at, ...found.place];
+        declared.set(pointerOf(place), { place, contract: contractOf(found.field, definitionsOf(schema)) });
+      }
+      if (declared.size === 0) for (const place of places) refuse(place, `no operation that returns the entity ${name} declares a field at ${fragment}`);
+      const expected = contractOf(schemaAt(entity.schema, path, definitionsOf(entity.schema)) ?? null, definitionsOf(entity.schema));
+      for (const { place, contract } of declared.values()) if (contract !== expected) refuse(place, `the field differs from the schema of the entity ${name} at ${fragment}`);
     }
   }
 

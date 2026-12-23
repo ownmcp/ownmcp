@@ -38,7 +38,7 @@ describe("validateRecipe", () => {
 
   test("keeps the hint away from an entity mapped to core@1", () => {
     const named = editing(encode(source.toString().replaceAll('"id": { "type": "string" }', '"id": { "type": "string", "minLength": 1 }')));
-    const mapped = named([["entities", "message", "core"], "Message"], [["entities", "message", "schema"], { type: "object", properties: messageFields, required: ["id", "sentAt", "text"] }]);
+    const mapped = named([["entities", "message", "core"], "Message"], [["entities", "message", "schema"], { type: "object", properties: messageFields, required: ["id", "sentAt", "text"] }], [["entities", "message", "author"], undefined], [["entities", "message", "authorName"], undefined]);
     expect(Result.getOrThrow(validateRecipe(mapped)).hints).toEqual([]);
   });
 
@@ -171,6 +171,53 @@ describe("validateRecipe", () => {
     const shown = (fragment: string) => refusalsOf(edited([["views", "conversation"], { html: "<p>{{ title }}</p>", bindings: { title: fragment } }]));
     const refused = [{ declaration: "views.conversation.bindings", field: "title", pointer: "/views/conversation/bindings/title" }];
     expect({ required: shown("#/id"), optional: shown("#/title"), undeclared: shown("#/subject"), below: shown("#/title/text") }).toEqual({ required: [], optional: [], undeclared: refused, below: refused });
+  });
+
+  test("refuses a field that an entity or its view reads and an operation returns with another type, at its place in that operation", () => {
+    const returned = (id: string, place: ReadonlyArray<string>, schema: unknown) => pointersOf(edited([["operations", id, "output", "schema", ...place], schema]));
+    const nullable = { type: ["string", "null"] };
+    expect({
+      described: returned("listMessages", ["items", "properties", "text"], { type: "string", description: "The text of the message." }),
+      text: returned("listMessages", ["items", "properties", "text"], nullable),
+      author: returned("listMessages", ["items", "properties", "author", "properties", "id"], { type: "integer" }),
+      referenced: returned("getConversation", ["$defs", "Message", "properties", "direction"], { type: "string" }),
+      textAndView: returned("listConversations", ["items", "properties", "title"], nullable),
+      legacy: returned("getConversation", ["properties", "legacyId"], { type: "integer" }),
+    }).toEqual({
+      described: [],
+      text: ["/operations/listMessages/output/schema/items/properties/text"],
+      author: ["/operations/listMessages/output/schema/items/properties/author/properties/id"],
+      referenced: ["/operations/getConversation/output/schema/$defs/Message/properties/direction"],
+      textAndView: ["/operations/listConversations/output/schema/items/properties/title"],
+      legacy: ["/operations/getConversation/output/schema/properties/legacyId"],
+    });
+  });
+
+  test("refuses a field that an entity or its view reads and no operation returns, and accepts one that a single operation leaves out", () => {
+    const text = { type: "string" };
+    const unsent = (entity: string, ...reading: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) => pointersOf(edited([["entities", entity, "schema", "properties", "note"], text], ...reading));
+    const unused = { schema: { type: "object", properties: { id: text, note: text }, required: ["id"] }, key: "id", class: "cache", maxAge: 0, text: ["#/note"] };
+    expect({
+      leftOut: pointersOf(edited([["operations", "listMessages", "output", "schema", "items", "properties", "author"], undefined])),
+      unread: unsent("message"),
+      author: unsent("message", [["entities", "message", "author"], "#/note"]),
+      authorName: unsent("message", [["entities", "message", "authorName"], "#/note"]),
+      direction: unsent("message", [["entities", "message", "direction", "at"], "#/note"]),
+      text: unsent("message", [["entities", "message", "text"], ["#/text", "#/note"]]),
+      legacy: unsent("message", [["entities", "message", "legacy"], "note"]),
+      view: unsent("conversation", [["views", "conversation", "bindings", "title"], "#/note"]),
+      unused: pointersOf(edited([["entities", "unused"], unused])),
+    }).toEqual({
+      leftOut: [],
+      unread: [],
+      author: ["/entities/message/author"],
+      authorName: ["/entities/message/authorName"],
+      direction: ["/entities/message/direction/at"],
+      text: ["/entities/message/text/1"],
+      legacy: ["/entities/message/legacy"],
+      view: ["/views/conversation/bindings/title"],
+      unused: [],
+    });
   });
 
   test("refuses a role output read by a role that does not follow it, and a role with the wrong effect", () => {
@@ -478,7 +525,7 @@ const listMessages = {
   request: { query: [{ name: "unread", value: "{unread}" }], slots: { conversation: { from: "input", field: "conversation" }, unread: { from: "input", field: "unread" } } },
   paging: { kind: "nextLink", next: "#/next", values: ["after"] },
   projection: "#/messages",
-  output: { schema: { type: "array", items: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } }, required: ["id"] } }, entity: "message" },
+  output: { schema: { type: "array", items: { type: "object", properties: { id: { type: "string" }, text: { type: "string" }, legacyId: { type: "string" } }, required: ["id"] } }, entity: "message" },
   effect: "read",
   class: "read",
   weight: 1,
@@ -498,8 +545,6 @@ const mechanisms: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]> = [
   [["operations", "listMessages"], listMessages],
   [["tools", "list_messages"], { description: "Lists the messages of a conversation.", task: { kind: "listPaged", list: "listMessages" }, aliases: { conversationId: "conversation" } }],
   [["entities", "message", "schema", "properties", "legacyId"], { type: "string" }],
-  [["entities", "message", "schema", "properties", "direction"], { type: "string" }],
-  [["entities", "message", "schema", "properties", "author"], { type: "object", properties: { id: { type: "string" }, name: { type: ["string", "null"] } } }],
   [["entities", "message", "legacy"], "legacyId"],
   [["entities", "message", "direction"], { at: "#/direction", outgoing: "out", incoming: "in" }],
   [["entities", "message", "author"], "#/author/id"],
