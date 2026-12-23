@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
 import { build, controlFlags, productionFlags } from "../build.ts";
 import { type System, system } from "../src/system.ts";
 import { version } from "../src/version.ts";
@@ -14,7 +15,6 @@ import {
   open,
   type Outcome,
   pass,
-  removeOnceReleased,
   row,
   requestLines,
   run,

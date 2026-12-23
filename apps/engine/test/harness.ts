@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
 import { build, engineEntry, executable } from "../build.ts";
 import { scratchDirectories } from "./scratch-directories.ts";
 
@@ -59,42 +60,13 @@ export const within = <A>(promise: Promise<A>, ms: number, what: string): Promis
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 };
 
-const heldCodes = new Set(["EBUSY", "EPERM"]);
-
-const isHeld = (error: unknown) => process.platform === "win32" && error instanceof Error && "code" in error && heldCodes.has(String(error.code));
-
-export const removeOnceReleased = async (directory: string, releaseMs = 10_000) => {
-  const deadline = performance.now() + releaseMs;
-  for (;;) {
-    try {
-      fs.rmSync(directory, { recursive: true, force: true });
-      return;
-    } catch (error) {
-      if (!isHeld(error)) throw error;
-      await Bun.sleep(Math.min(20, Math.max(0, deadline - performance.now())));
-      if (performance.now() >= deadline) throw error;
-    }
-  }
-};
-
 export const scratch = (label: string) => {
   const root = process.platform === "win32" ? tmpdir() : "/tmp";
   const directory = fs.mkdtempSync(path.join(root, `ownmcp-${label}-`));
   scratchDirectories.add(directory);
-  onFinish(async () => {
-    try {
-      await removeOnceReleased(directory);
-    } catch (error) {
-      throw new Error(`${described(error)}, processes whose executable lies there: ${await holders(directory)}`);
-    }
-  });
+  onFinish(() => removeOnceReleased(directory));
   return directory;
 };
-
-const holders = async (directory: string) =>
-  process.platform === "win32"
-    ? (await run(["powershell.exe", "-NoProfile", "-Command", `Get-Process | Where-Object { $_.Path -like '*\\${path.basename(directory)}\\*' } | ForEach-Object { "$($_.Id) $($_.Path)" }`])).stdout.trim() || "none"
-    : "not listed on this system";
 
 export const engineName = executable("ownmcp-engine");
 
