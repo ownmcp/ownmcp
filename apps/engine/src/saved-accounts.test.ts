@@ -287,6 +287,24 @@ describe("a registry that cannot be read", () => {
     expect({ settled, after, files: filesIn(root) }).toEqual({ settled: "StoreRefused", after: before, files });
   });
 
+  test("opens no store at the start, and the next start that reads it opens the store of the account", async () => {
+    const root = scratch("saved-unopened");
+    const engine = await started(root);
+    const account = await connect(root, engine, "ann");
+    await engine.close();
+    const kept = readFileSync(registryFile(root));
+    const opens = async () => {
+      const files = new Set<string>();
+      const again = await started(root, { fixture: { executed: (file) => void files.add(file) } });
+      await again.close();
+      return files.has(mirrorLayout(root).fileOf(account, "g1"));
+    };
+    writeFileSync(registryFile(root), "no registry, ".repeat(400));
+    const unread = await opens();
+    writeFileSync(registryFile(root), kept);
+    expect({ unread, read: await opens() }).toEqual({ unread: false, read: true });
+  });
+
   test("ends the preparation of an account with StoreRefused before a store exists", async () => {
     const root = scratch("saved-unmade");
     mkdirSync(registryFile(root));
@@ -459,6 +477,20 @@ describe("a key service that is locked at the start", () => {
 });
 
 describe("the person of a removed account", () => {
+  test("has a closed store in the same run and after the next start, and an open one with its messages after the return", async () => {
+    const root = scratch("saved-left");
+    const engine = await started(root);
+    const account = await connect(root, engine, "ann");
+    const open = await engine.statusOf(account);
+    await engine.disconnect(account);
+    const left = [await engine.statusOf(account), await engine.messageIn(account)];
+    await engine.close();
+    const again = await started(root);
+    const later = [await again.statusOf(account), await again.messageIn(account)];
+    const back = await again.run(again.saved.confirm(account, 2, "several"));
+    expect({ open, left, later, back: back._tag, message: await again.messageIn(account) }).toEqual({ open: "ready", left: ["closed", "refused"], later: ["closed", "refused"], back: "Connected", message: markerBody(account) });
+  });
+
   const removedX = async (root: string) => {
     const engine = await started(root);
     const [x, b] = [await connect(root, engine, "ann"), await connect(root, engine, "bea")];

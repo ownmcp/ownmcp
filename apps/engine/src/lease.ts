@@ -268,7 +268,10 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const chromes = new Map<string, Deferred.Deferred<Chrome, LeaseFailure>>();
       const live = new Map<string, Generation>();
       const windows = new Map<string, Generation | undefined>();
+      const closers = new Map<string, Effect.Effect<void>>();
       const forgetting = new Set<string>();
+      const retiring = new Set<string>();
+      const barred = (account: string) => forgetting.has(account) || retiring.has(account);
       const readable = (account: string) => (windows.has(account) && windows.get(account) !== live.get(account) ? undefined : live.get(account));
 
       const knownAs = (account: string) =>
@@ -382,7 +385,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
 
       const chromeOf = (account: string): Effect.Effect<Chrome, LeaseFailure> =>
         Effect.suspend(() => {
-          if (forgetting.has(account) || (windows.has(account) && readable(account) === undefined)) return Effect.fail(new SessionUnavailable({ account }));
+          if (barred(account) || (windows.has(account) && readable(account) === undefined)) return Effect.fail(new SessionUnavailable({ account }));
           const known = chromes.get(account);
           const ready = (made: Deferred.Deferred<Chrome, LeaseFailure>) =>
             Effect.flatMap(Deferred.await(made), (chrome) => (live.get(account) === chrome.generation ? Effect.succeed(chrome) : Effect.andThen(chrome.end, chromeOf(account))));
@@ -403,6 +406,14 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const openChromeOf = (account: string) =>
         Effect.flatMap(chromeOf(account), (chrome) => Effect.flatMap(pipeOpen(chrome.generation), (open) => (open ? Effect.succeed(chrome) : Effect.andThen(Effect.flatMap(Effect.forkIn(chrome.end, lifetime), Fiber.join), chromeOf(account)))));
 
+      const isPaused = (account: string) => Effect.map(Effect.orElseSucceed(source.known, () => []), (rows) => rows.some((row) => row.account === account && row.state === "paused"));
+
+      const endedWhilePaused = (account: string, chrome: Chrome) =>
+        Effect.andThen(
+          chrome.idle,
+          Effect.flatMap(isPaused(account), (paused) => (paused && !windows.has(account) ? chrome.end : Effect.void)),
+        );
+
       const signInWindow = (account: string, origin: string): Effect.Effect<SignInWindow, WindowFailure, Scope.Scope> =>
         Effect.gen(function* () {
           const unavailable = new SessionUnavailable({ account });
@@ -414,8 +425,9 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           let read = tabPlace.place === "userDesktop" ? Option.getOrUndefined(yield* Effect.option(openChromeOf(account))) : undefined;
           let reason: WindowEnd | undefined;
           const claimed = Effect.gen(function* () {
+            if ((yield* knownAs(account)) === undefined) return yield* unavailable;
             if (windows.has(account)) return yield* new WindowOpen({ account });
-            if (forgetting.has(account)) return yield* unavailable;
+            if (barred(account)) return yield* unavailable;
             windows.set(account, read?.generation);
             const held = yield* Scope.fork(lifetime, "sequential");
             yield* Scope.addFinalizer(
@@ -423,7 +435,8 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               Effect.gen(function* () {
                 const closed = read === undefined || (yield* closedPages(read.generation));
                 windows.delete(account);
-                if (read !== undefined && (!closed || live.get(account) !== read.generation)) yield* read.end;
+                closers.delete(account);
+                if (read !== undefined) yield* closed && live.get(account) === read.generation ? Effect.forkIn(endedWhilePaused(account, read), lifetime) : read.end;
                 yield* Deferred.succeed(ended, reason ?? "chromeEnded");
               }),
             );
@@ -434,6 +447,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
                 reason ??= why;
                 return closed;
               });
+            closers.set(account, close("scopeClosed"));
             return { held, scope, close };
           });
           const { held, scope, close } = yield* Effect.acquireRelease(claimed, (claim) => claim.close("scopeClosed"));
@@ -454,7 +468,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           }).pipe(
             Effect.mapError((failure) => (failure._tag === "ChromeMissing" ? failure : unavailable)),
             Effect.forkIn(held),
-            Effect.flatMap(Fiber.join),
+            Effect.flatMap((opening) => Effect.flatMap(Fiber.await(opening), (exit) => (Exit.hasInterrupts(exit) ? Effect.fail(unavailable) : exit))),
             Effect.onError(() => close("chromeEnded")),
           );
           return { ended: Deferred.await(ended), raise: Effect.flatMap(Deferred.isDone(ended), (done) => (done ? Effect.void : raise)) };
@@ -468,11 +482,42 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             Effect.mapError(openChromeOf(account), () => unavailable),
             (chrome) => {
               const ended = Effect.andThen(chrome.idle, chrome.end);
-              return chrome.complete ? Effect.tapError(chrome.reports, () => ended) : Effect.ensuring(chrome.reports, ended);
+              if (!chrome.complete) return Effect.ensuring(chrome.reports, ended);
+              return chrome.reports.pipe(
+                Effect.tapError(() => ended),
+                Effect.tap(() => Effect.forkIn(endedWhilePaused(account, chrome), lifetime)),
+              );
             },
           );
           return yield* Effect.flatMap(Effect.forkIn(asked, lifetime), Fiber.join);
         });
+
+      const withChrome = (account: string, use: (chrome: Chrome) => Effect.Effect<void>) =>
+        Effect.suspend(() => {
+          const reading = chromes.get(account);
+          return reading === undefined ? Effect.void : Effect.ignore(Effect.flatMap(Deferred.await(reading), use));
+        });
+
+      const endedIdle = (chrome: Chrome) => Effect.andThen(chrome.idle, chrome.end);
+
+      const rest = (account: string) =>
+        Effect.flatMap(
+          Effect.forkIn(
+            withChrome(account, (chrome) => endedWhilePaused(account, chrome)),
+            lifetime,
+          ),
+          Fiber.join,
+        );
+
+      const retire = (account: string) => {
+        const closed = Effect.suspend(() => closers.get(account) ?? Effect.void);
+        const work = Effect.acquireUseRelease(
+          Effect.sync(() => retiring.add(account)),
+          () => Effect.andThen(closed, withChrome(account, (chrome) => chrome.end)),
+          () => Effect.sync(() => retiring.delete(account)),
+        );
+        return Effect.flatMap(Effect.forkIn(work, lifetime), Fiber.join);
+      };
 
       const forget = (account: string) =>
         Effect.gen(function* () {
@@ -480,11 +525,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           if (folder === undefined) return yield* new SessionUnavailable({ account });
           const kept = new FolderKept({ account });
           const blocked = Effect.suspend(() => (windows.has(account) || forgetting.has(account) ? Effect.fail(kept) : Effect.sync(() => forgetting.add(account))));
-          const ended = Effect.suspend(() => {
-            const reading = chromes.get(account);
-            return reading === undefined ? Effect.void : Effect.ignore(Effect.flatMap(Deferred.await(reading), (chrome) => Effect.andThen(chrome.idle, chrome.end)));
-          });
-          const gone = Effect.andThen(ended, Effect.mapError(removed(accountLayout(data, folder), table), () => kept));
+          const gone = Effect.andThen(withChrome(account, endedIdle), Effect.mapError(removed(accountLayout(data, folder), table), () => kept));
           const work = Effect.acquireUseRelease(blocked, () => gone, () => Effect.sync(() => forgetting.delete(account)));
           yield* Effect.flatMap(Effect.forkIn(work, lifetime), Fiber.join);
         });
@@ -499,6 +540,8 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
         window: signInWindow,
         identify,
         forget,
+        rest,
+        retire,
       };
     }),
   );

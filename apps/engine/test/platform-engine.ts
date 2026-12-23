@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { BunServices } from "@effect/platform-bun";
 import { type ActionName, actions, type Input } from "@ownmcp/actions/registry";
 import { type Grant, GrantAccess } from "@ownmcp/contracts/grant";
+import { firstConnection } from "@ownmcp/core/account";
 import { type Executor, type ExecutorLease, type SessionReply, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
 import { type Journal, makeJournal } from "@ownmcp/core/journal";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
@@ -15,7 +16,7 @@ import { Unicode } from "@ownmcp/mirror/unicode";
 import { preface } from "@ownmcp/protocol/interface";
 import { Clock, Context, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
 import { Reactivity } from "effect/reactivity";
-import { AccountSource, type Enrolled, type Known, Recipes } from "../src/accounts.ts";
+import { AccountRegistry, AccountSource, type Enrolled, type Known, Recipes, unreadRegistry } from "../src/accounts.ts";
 import { Candidates, layerCandidates } from "../src/candidates.ts";
 import { type MirrorPlace, type Stores, storesFor } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
@@ -276,6 +277,9 @@ export const grantOver = async (target: Endpoint, grant: Grant, present: Readonl
   return callAction(target, "client grant", { grant: exact, expectedRevision: revision, edit: { accepted: [], removed: selection.kind === "allAccounts" ? [] : unheld } });
 };
 
+export const registryOf = (accounts: ReadonlyArray<string>) =>
+  Layer.succeed(AccountRegistry)({ ...unreadRegistry, known: Effect.succeed(accounts.map((account, at) => ({ account, integration, number: at + 1, placement: "device", held: firstConnection }))) });
+
 export const enrolled = (account: string, paused = false): Enrolled => ({ account, integration, connection: 1, paused, bindings: [...fixtureRecipe.origins.keys()].map((origin) => ({ origin, subject: account })), folder: account });
 
 export const enrolledOpen = (account: string): Enrolled => ({ account, integration: openIntegration, connection: 1, paused: false, bindings: [], folder: account });
@@ -373,6 +377,8 @@ export const scriptedLease = (acquire: (account: string) => ReturnType<ExecutorL
     window: (account) => Effect.fail(new SessionUnavailable({ account })),
     identify: (account) => Effect.fail(new SessionUnavailable({ account })),
     forget: (account) => Effect.fail(new SessionUnavailable({ account })),
+    rest: () => Effect.void,
+    retire: () => Effect.void,
   };
   return { lease, acquired: () => [...acquired] };
 };

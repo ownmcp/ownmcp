@@ -44,6 +44,7 @@ import {
   fixtureRecipe,
   fixtureSite,
   platformAt,
+  registryOf,
   runDaemon,
   scriptedLease,
   seedAccounts,
@@ -604,7 +605,7 @@ describe("the device journal keeps its own failure classes", () => {
       }),
     );
     const fixture = platformAt(root, options);
-    const seen = await built(fixture, () =>
+    const seen = await built({ ...fixture, platform: fixture.platform.pipe(Layer.provide(registryOf(["a", "b"]))) }, () =>
       Effect.sync(() => ({
         opens: fixture.opens() - fixture.opens(settingsFile(root)),
         stores: Object.fromEntries(
