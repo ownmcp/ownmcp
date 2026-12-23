@@ -1,9 +1,9 @@
 import { type Controls, splitControls } from "@ownmcp/contracts/controls";
-import { catalog, CatalogError, type Detail, invalidInputFor, pointerOf } from "@ownmcp/contracts/errors";
+import { catalog, CatalogError, type Detail, invalidInputFor, pointerOf, reasonsOf } from "@ownmcp/contracts/errors";
 import { Console, Context, Effect, FileSystem, Option, Result, Runtime, Schema, Stdio, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import { OpenRpc, type RpcGroup } from "effect/rpc";
-import { CommandPath, type Declared, entriesOf, isEnvelope, isJournaledAction, revisionReadOf } from "./registry.ts";
+import { CommandPath, type Declared, entriesOf, isEnvelope, isJournaledAction, reportOf, revisionReadOf } from "./registry.ts";
 
 export type Call<E, R> = (name: string, input: unknown, controls: Controls) => Effect.Effect<unknown, CatalogError | E, R>;
 
@@ -16,11 +16,13 @@ export class ActionFailed extends Schema.TaggedError<ActionFailed>()("ActionFail
 
 const isCatalogError = Schema.is(CatalogError);
 
-const Properties = Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ type: Schema.optionalKey(Schema.Json) })));
+const Properties = Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ type: Schema.optionalKey(Schema.Json), enum: Schema.optionalKey(Schema.Array(Schema.Json)) })));
 
 const Fields = Schema.Struct({ properties: Properties, anyOf: Schema.optionalKey(Schema.Array(Schema.Struct({ properties: Properties }))) });
 
 type Scalar = "string" | "boolean" | "number";
+
+type Field = { readonly name: string; readonly scalar: Scalar; readonly choices: ReadonlyArray<string> };
 
 const scalarOf = (type: Schema.Json | undefined): Scalar | undefined => {
   if (type === "string") return "string";
@@ -29,17 +31,21 @@ const scalarOf = (type: Schema.Json | undefined): Scalar | undefined => {
   return undefined;
 };
 
-const scalarFields = (rpc: Declared): ReadonlyArray<readonly [string, Scalar]> => {
+const scalarFields = (rpc: Declared): ReadonlyArray<Field> => {
   const { schema } = Schema.toJsonSchemaDocument(Schema.toCodecJson(rpc.payloadSchema));
   const { properties = {}, anyOf = [] } = Schema.decodeUnknownSync(Fields)(schema);
   const candidates = [properties, ...anyOf.map((member) => member.properties ?? {})].flatMap((held) =>
     Object.entries(held).flatMap(([name, property]) => {
       const scalar = scalarOf(property.type);
-      return scalar === undefined ? [] : [[name, scalar] as const];
+      return scalar === undefined ? [] : [{ name, scalar, choices: scalar === "string" ? (property.enum ?? []).map(String) : [] }];
     }),
   );
-  const scalars = Map.groupBy(candidates, ([name]) => name);
-  return [...scalars].flatMap(([name, [first, ...rest]]) => (first !== undefined && rest.every(([, scalar]) => scalar === first[1]) ? [first] : []));
+  const scalars = Map.groupBy(candidates, ({ name }) => name);
+  return [...scalars].flatMap(([, [first, ...rest]]) => {
+    if (first === undefined || rest.some(({ scalar }) => scalar !== first.scalar)) return [];
+    const each = [first, ...rest].map(({ choices }) => choices);
+    return [{ ...first, choices: each.some((choices) => choices.length === 0) ? [] : [...new Set(each.flat())] }];
+  });
 };
 
 const invalid = (diagnostic: string, ...input: ReadonlyArray<string>) =>
@@ -47,11 +53,30 @@ const invalid = (diagnostic: string, ...input: ReadonlyArray<string>) =>
 
 const invalidField = (name: string, diagnostic: string) => new ActionFailed({ error: { _tag: "InputInvalid", details: [{ origin: "core", text: diagnostic }], paths: [pointerOf([name])] } });
 
-const valueOf = (name: string, scalar: Scalar, text: string): Effect.Effect<Schema.Json, ActionFailed> => {
-  if (scalar === "string") return Effect.succeed(text);
-  if (scalar === "boolean") return text === "true" || text === "false" ? Effect.succeed(text === "true") : Effect.fail(invalidField(name, `--${name} takes true or false.`));
+const anyOfThem = new Intl.ListFormat("en", { type: "disjunction" });
+
+const takenBy = ({ scalar, choices }: Field) => {
+  if (scalar === "boolean") return "true or false";
+  if (scalar === "number") return "a number";
+  return choices.length === 0 ? undefined : anyOfThem.format(choices);
+};
+
+const readAs = ({ scalar, choices }: Field, text: string) => {
+  if (scalar === "string") return choices.length === 0 || choices.includes(text) ? text : undefined;
+  if (scalar === "boolean") return text === "true" || text === "false" ? text === "true" : undefined;
   const number = Number(text);
-  return text.trim() !== "" && Number.isFinite(number) ? Effect.succeed(number) : Effect.fail(invalidField(name, `--${name} takes a number.`));
+  return text.trim() !== "" && Number.isFinite(number) ? number : undefined;
+};
+
+const valueOf = (field: Field, text: string): Effect.Effect<Schema.Json, ActionFailed> => {
+  const value = readAs(field, text);
+  return value === undefined ? Effect.fail(invalidField(field.name, `--${field.name} takes ${takenBy(field)}.`)) : Effect.succeed(value);
+};
+
+const flagOf = (field: Field) => {
+  const flag = Flag.String(field.name);
+  const taken = takenBy(field);
+  return (taken === undefined ? flag : flag.pipe(Flag.withDescription(`Takes ${taken}.`))).pipe(Flag.optional);
 };
 
 const controlsOf = (intentId: Option.Option<string>): Effect.Effect<Controls, ActionFailed> => {
@@ -77,7 +102,7 @@ const encodeError = Schema.encodeSync(CatalogError);
 
 const shown = (value: unknown, json: boolean) => (json ? JSON.stringify(value) : JSON.stringify(value, null, 2));
 
-export const failureText = (error: CatalogError) => `${error._tag} (${catalog[error._tag].code}): ${catalog[error._tag].summary}`;
+export const failureText = (error: CatalogError) => [`${error._tag} (${catalog[error._tag].code}): ${catalog[error._tag].summary}`, ...reasonsOf(error)].join("\n");
 
 const tagOf = (failure: unknown) => (typeof failure === "object" && failure !== null && "_tag" in failure && typeof failure._tag === "string" ? failure._tag : "Unknown");
 
@@ -94,9 +119,11 @@ type Given = {
   readonly fields: { readonly [name: string]: Option.Option<string> };
 };
 
-const fromFlags = (flagged: ReadonlyArray<readonly [string, Scalar, string]>) =>
+type Flagged = ReadonlyArray<readonly [Field, string]>;
+
+const fromFlags = (flagged: Flagged) =>
   Effect.map(
-    Effect.forEach(flagged, ([field, scalar, text]) => Effect.map(valueOf(field, scalar, text), (decoded) => [field, decoded] as const)),
+    Effect.forEach(flagged, ([field, text]) => Effect.map(valueOf(field, text), (decoded) => [field.name, decoded] as const)),
     (entries): Schema.JsonObject => Object.fromEntries(entries),
   );
 
@@ -104,7 +131,8 @@ const optionalField = (name: string, value: Option.Option<Schema.Json>) => Optio
 
 const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
   const enveloped = isEnvelope(rpc);
-  const fields = scalarFields(rpc).filter(([name]) => !enveloped || name !== "intentId");
+  const fields = scalarFields(rpc).filter(({ name }) => !enveloped || name !== "intentId");
+  const reported = reportOf(rpc);
   const decodeInput = Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.payloadSchema), strict);
   const encodeOutput = Schema.encodeEffect(Schema.toCodecJson(rpc.successSchema));
   const jsonFlag = Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the result as one line of JSON."));
@@ -113,8 +141,8 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
     Flag.optional,
   );
   const intentFlag = Flag.String("intent-id").pipe(Flag.withDescription("Names the intent of this write: a retry with the same id and input after a lost reply sends nothing new."));
-  const fieldFlags = Object.fromEntries(fields.map(([name]) => [name, Flag.String(name).pipe(Flag.optional)]));
-  const payloadOf = (input: Option.Option<string>, intentId: Option.Option<string>, flagged: ReadonlyArray<readonly [string, Scalar, string]>) =>
+  const fieldFlags = Object.fromEntries(fields.map((field) => [field.name, flagOf(field)]));
+  const payloadOf = (input: Option.Option<string>, intentId: Option.Option<string>, flagged: Flagged) =>
     Effect.gen(function* () {
       const read = Option.isSome(input) ? Option.some(yield* inputFrom(input.value)) : Option.none<Schema.Json>();
       if (enveloped) return { ...(yield* fromFlags(flagged)), ...optionalField("input", read), ...optionalField("intentId", intentId) };
@@ -123,13 +151,14 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
     });
   const run = ({ json, input, intentId, fields: given }: Given) =>
     Effect.gen(function* () {
-      const flagged = fields.flatMap(([field, scalar]) => Option.match(given[field] ?? Option.none(), { onNone: () => [], onSome: (text) => [[field, scalar, text] as const] }));
+      const flagged = fields.flatMap((field) => Option.match(given[field.name] ?? Option.none(), { onNone: () => [], onSome: (text) => [[field, text] as const] }));
       const value = yield* payloadOf(input, intentId, flagged);
       const controls = enveloped ? {} : yield* controlsOf(intentId);
       const decoded = yield* decodeInput(value).pipe(Effect.mapError((issue) => new ActionFailed({ error: invalidInputFor(revisionReadOf(rpc))(issue) })));
       const result = yield* call(rpc._tag, decoded, controls).pipe(Effect.mapError((error) => (isCatalogError(error) ? new ActionFailed({ error }) : error)));
       const encoded = yield* encodeOutput(result).pipe(Effect.mapError(() => new ActionFailed({ error: { _tag: "OutcomeUnknown" } })));
-      yield* Console.log(shown(encoded, json));
+      const report = reported(result, decoded);
+      yield* Console.log(json || report === undefined ? shown(encoded, json) : report);
     }).pipe(
       Effect.tapError((failure) => {
         if (json) return Console.log(JSON.stringify({ error: machineError(failure) }));
@@ -162,8 +191,10 @@ const third = <E, R>(branches: ReadonlyMap<string, Branch>, call: Call<E, R>) =>
 const second = <E, R>(branches: ReadonlyMap<string, Branch>, call: Call<E, R>) =>
   [...branches].map(([word, { leaf, children }]) => (Option.isSome(leaf) ? commandOf(leaf.value, word, call) : Command.make(word).pipe(Command.withSubcommands(third(children, call)))));
 
-const first = <E, R>(branches: ReadonlyMap<string, Branch>, call: Call<E, R>) =>
-  [...branches].map(([word, { leaf, children }]) => (Option.isSome(leaf) ? commandOf(leaf.value, word, call) : Command.make(word).pipe(Command.withSubcommands(second(children, call)))));
+type Nouns = { readonly [noun: string]: string };
 
-export const actionCommands = <Rpcs extends Declared, E, R>(group: RpcGroup.RpcGroup<Rpcs>, call: Call<E, R>) =>
-  first(branchesOf([...group.requests.values()].filter((rpc) => entriesOf(rpc).includes("cli")), 0), call);
+const first = <E, R>(branches: ReadonlyMap<string, Branch>, call: Call<E, R>, nouns: Nouns) =>
+  [...branches].map(([word, { leaf, children }]) => (Option.isSome(leaf) ? commandOf(leaf.value, word, call) : Command.make(word).pipe(Command.withSubcommands(second(children, call)), Command.withDescription(nouns[word] ?? word))));
+
+export const actionCommands = <Rpcs extends Declared, E, R>(group: RpcGroup.RpcGroup<Rpcs>, call: Call<E, R>, nouns: Nouns = {}) =>
+  first(branchesOf([...group.requests.values()].filter((rpc) => entriesOf(rpc).includes("cli")), 0), call, nouns);

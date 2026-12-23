@@ -1,6 +1,6 @@
 import { actionCommands } from "@ownmcp/actions/cli";
 import { InstallationId, ProfileId } from "@ownmcp/contracts/profile";
-import { actions } from "@ownmcp/actions/registry";
+import { actions, nouns } from "@ownmcp/actions/registry";
 import path from "node:path";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { layerInstalled as carrierInstalled } from "@ownmcp/mirror/carrier";
@@ -71,7 +71,7 @@ const builtIns = CliConfig.layer({ builtIns: [GlobalFlag.Help, versionFlag] });
 
 type ProductToolbox = Effect.Effect<Toolbox, never, AdmissionServices>;
 
-export const productCommands = actionCommands(actions, callEngine(actions));
+export const productCommands = actionCommands(actions, callEngine(actions), nouns);
 
 type Commands = typeof productCommands;
 

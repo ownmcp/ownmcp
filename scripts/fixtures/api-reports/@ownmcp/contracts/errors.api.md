@@ -154,7 +154,7 @@ export const catalog: {
     };
     readonly DesktopAppNotRunning: {
         readonly code: "desktop_app_not_running";
-        readonly summary: "The desktop app is not running.";
+        readonly summary: "OwnMCP does not answer. Open the app. If it is open, choose Restart engine in its settings.";
         readonly next: () => NextAction;
     };
     readonly CaptureUnavailable: {
@@ -541,6 +541,9 @@ export type Origin = typeof Origin.Type;
 export const pointerOf: (path: ReadonlyArray<PropertyKey | {
     readonly key: PropertyKey;
 }>) => string;
+
+// @public (undocumented)
+export const reasonsOf: (error: CatalogError) => ReadonlyArray<string>;
 
 // @public (undocumented)
 export const SettingsRead: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
