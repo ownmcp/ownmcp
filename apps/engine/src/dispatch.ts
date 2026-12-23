@@ -157,8 +157,8 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         const principal = principalFor(caller);
         if (Result.isFailure(principal)) return yield* Effect.fail(principal.failure);
         const scope = scopeOf(principal.success);
-        const fenced = yield* Effect.provideContext(fencedFor(caller), policy);
         const afterSend = yield* Effect.provideContext(fencedOverKnown(caller), policy);
+        const fenced = yield* Effect.provideContext(fencedFor(caller), policy);
         const chosen = account ?? (yield* fenced((current) => selected(current, tool)).pipe(Effect.catchTag("Expired", () => Effect.fail(storeLocked))));
         return yield* journals.use((journal) =>
           Effect.gen(function* () {
