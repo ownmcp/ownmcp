@@ -54,7 +54,7 @@ const fenced = (root: string) => {
 const filesIn = (root: string) =>
   fs
     .readdirSync(root, { recursive: true, encoding: "utf8" })
-    .filter((name) => fs.statSync(path.join(root, name)).isFile())
+    .filter((name) => !name.endsWith("-shm") && fs.statSync(path.join(root, name)).isFile())
     .sort()
     .map((name) => [name, fs.readFileSync(path.join(root, name)).toString("base64")]);
 
