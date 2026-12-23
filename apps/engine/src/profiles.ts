@@ -187,7 +187,7 @@ const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", de
 
 const twoEntries: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "A grant holds one entry for each account or connection." }], paths: ["/grant/entries"] };
 
-const unsaved: CatalogError = { _tag: "OutcomeUnknown" };
+const unsaved: CatalogError = { _tag: "NotSaved" };
 
 export type ActionCaller = { readonly _tag: "Owner" } | { readonly _tag: "Profile"; readonly profile: string };
 

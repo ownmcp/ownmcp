@@ -138,10 +138,10 @@ describe("grant storage", () => {
         fs.rmSync(file);
         fs.mkdirSync(path.join(file, "occupied"), { recursive: true });
         const unsaved = tagOf(yield* Effect.result(regranted(granted("work"))));
-        return { unknown, unsaved, held: yield* profiles.grant(stdio("work")) };
+        return { unknown, unsaved, held: yield* profiles.grant(stdio("work")), files: fs.readdirSync(path.dirname(file), { recursive: true }).map(String).toSorted() };
       }),
     );
-    expect(answers).toEqual({ unknown: "InputInvalid", unsaved: "OutcomeUnknown", held: closedGrant(stdio("work")) });
+    expect(answers).toEqual({ unknown: "InputInvalid", unsaved: "NotSaved", held: closedGrant(stdio("work")), files: ["profiles.json", path.join("profiles.json", "occupied")] });
   });
 
   test("a full disk refuses a change with StorageFull, keeps the held rights at the saved ones without a temporary file, and takes the change once there is room", () =>

@@ -145,7 +145,7 @@ fn read_only_home(name: &str) -> PathBuf {
 
 fn cannot_save(home: &Path) -> String {
     format!(
-        "OwnMCP cannot start: OwnMCP cannot save files in {}. Make the folder writable or free some space, then open OwnMCP again.",
+        "OwnMCP cannot start: OwnMCP cannot save files in {}. Allow writing to the folder or make space on your device, then open OwnMCP again.",
         home.join("data/dev.ownmcp.desktop").display()
     )
 }
@@ -197,7 +197,7 @@ fn a_start_without_a_display_leaves_one_line_and_exit_code_1() {
         (status.code(), stderr.trim_end()),
         (
             Some(1),
-            "OwnMCP cannot start: OwnMCP needs a graphical session. Sign in to your desktop, then try again."
+            "OwnMCP cannot start: OwnMCP needs a desktop to show its window. Sign in to your desktop, then open OwnMCP again."
         )
     );
 }

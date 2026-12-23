@@ -103,7 +103,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       if (written._tag !== "Staged") {
         yield* removeFile(staged);
         if (written._tag === "StorageFull") return yield* settle(id, "storage_full", Effect.fail(written));
-        return yield* settle(id, written._tag === "Refused" ? "read_only" : "stage_failed", Effect.fail<CatalogError>(written._tag === "Refused" ? { _tag: "ReadOnly" } : { _tag: "OutcomeUnknown" }));
+        return yield* settle(id, written._tag === "Refused" ? "read_only" : "stage_failed", Effect.fail<CatalogError>(written._tag === "Refused" ? { _tag: "ReadOnly" } : { _tag: "NotSaved" }));
       }
       yield* reached("connect:staged");
       const { generation } = written;

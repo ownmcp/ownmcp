@@ -789,7 +789,7 @@ fn unowned(error: &std::io::Error, directory: &std::path::Path) -> String {
     use std::io::ErrorKind::{PermissionDenied, QuotaExceeded, ReadOnlyFilesystem, StorageFull};
     match error.kind() {
         PermissionDenied | QuotaExceeded | ReadOnlyFilesystem | StorageFull => format!(
-            "OwnMCP cannot save files in {}. Make the folder writable or free some space, then open OwnMCP again.",
+            "OwnMCP cannot save files in {}. Allow writing to the folder or make space on your device, then open OwnMCP again.",
             directory.display()
         ),
         _ => failed(error),
@@ -864,7 +864,7 @@ fn main() {
     keep_webkit_from_realtimekit();
     #[cfg(target_os = "linux")]
     if !has_display() {
-        eprintln!("{CANNOT_START}: OwnMCP needs a graphical session. Sign in to your desktop, then try again.");
+        eprintln!("{CANNOT_START}: OwnMCP needs a desktop to show its window. Sign in to your desktop, then open OwnMCP again.");
         leave(1)
     }
     let (answered, answer) = channel();
@@ -1115,7 +1115,7 @@ mod tests {
     fn a_folder_that_takes_no_file_names_itself_and_another_error_names_the_restart() {
         use std::io::{Error, ErrorKind};
         let folder = std::path::Path::new("/home/ada/OwnMCP");
-        let save = "OwnMCP cannot save files in /home/ada/OwnMCP. Make the folder writable or free some space, then open OwnMCP again.";
+        let save = "OwnMCP cannot save files in /home/ada/OwnMCP. Allow writing to the folder or make space on your device, then open OwnMCP again.";
         for kind in [
             ErrorKind::ReadOnlyFilesystem,
             ErrorKind::PermissionDenied,
