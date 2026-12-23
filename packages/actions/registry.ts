@@ -9,6 +9,7 @@ import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 import { ConnectRequest, Connected, Detected, Undone, UndoRequest } from "./clients.ts";
+import { connectReport, undoReport } from "./reports.ts";
 
 export type EffectClass = "read" | "write";
 
@@ -40,6 +41,10 @@ export const CommandPath = Context.Reference<readonly string[]>("ownmcp/actions/
 
 export const RevisionRead = Context.Reference<SettingsRead | undefined>("ownmcp/actions/RevisionRead", { defaultValue: () => undefined });
 
+type Reported = (result: unknown, request: unknown) => string | undefined;
+
+const ActionReport = Context.Reference<Reported>("ownmcp/actions/ActionReport", { defaultValue: () => () => undefined });
+
 type Word<Text extends string> = Text extends "" | `${string} ${string}` ? never : Text;
 
 export type ActionNameForm<Name extends string> = Name extends "schema"
@@ -66,13 +71,20 @@ export type ActionOptions<Payload extends Schema.Top, Success extends Schema.Top
   readonly envelope?: true;
   readonly cli?: false;
   readonly revisionRead?: SettingsRead;
+  readonly report?: (result: Success["Type"], request: Payload["Type"]) => string;
 };
 
 const strict = { onExcessProperty: "error" } as const;
 
+const reporting = <Payload extends Schema.Top, Success extends Schema.Top>(payload: Payload, success: Success, report: (result: Success["Type"], request: Payload["Type"]) => string): Reported => {
+  const isResult = Schema.is(success);
+  const isRequest = Schema.is(payload);
+  return (result, request) => (isResult(result) && isRequest(request) ? report(result, request) : undefined);
+};
+
 export const action = <const Name extends string, Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top & { readonly Type: CatalogError }>(
   name: Name & ActionNameForm<Name>,
-  { description, effect, audience, mcp, payload, success, error, journaled, envelope, cli, revisionRead }: ActionOptions<Payload, Success, Error>,
+  { description, effect, audience, mcp, payload, success, error, journaled, envelope, cli, revisionRead, report }: ActionOptions<Payload, Success, Error>,
 ) =>
   Rpc.make(name, { payload, success, error })
     .annotate(OpenRpc.Description, description)
@@ -84,7 +96,10 @@ export const action = <const Name extends string, Payload extends Schema.Top, Su
     .annotate(ActionCli, cli !== false)
     .annotate(CommandPath, name.split(" "))
     .annotate(RevisionRead, revisionRead)
+    .annotate(ActionReport, report === undefined ? () => undefined : reporting(payload, success, report))
     .annotate(Rpc.ParseOptions, strict);
+
+export const reportOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionReport);
 
 export const revisionReadOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, RevisionRead);
 
@@ -273,6 +288,7 @@ export const clientConnect = action("client connect", {
   payload: ConnectRequest,
   success: Connected,
   error: CatalogError,
+  report: connectReport,
 });
 
 export const clientUndo = action("client undo", {
@@ -284,6 +300,7 @@ export const clientUndo = action("client undo", {
   payload: UndoRequest,
   success: Undone,
   error: CatalogError,
+  report: undoReport,
 });
 
 export const accountList = action("account list", {
@@ -494,6 +511,23 @@ export const actions = group(schema, statusShow, settingsShow, settingsSet, clie
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 
 export type ActionName = Actions["_tag"];
+
+type NounOf<Name extends string> = Name extends `${infer Noun} ${string}` ? Noun : never;
+
+export const nouns = {
+  status: "Shows the version of OwnMCP and where its command is.",
+  settings: "Shows and changes the settings of the app.",
+  client: "Connects assistants and sets what each one can use.",
+  account: "Lists the accounts on this device.",
+  integration: "Lists what an integration can do.",
+  attempt: "Shows what happened to an earlier write.",
+  tool: "Runs a tool on one of the accounts.",
+  catalog: "Lists and runs the tools the app can use.",
+  schedule: "Shows and sets the working times of an account.",
+  limit: "Shows and sets the limits of an account.",
+  activity: "Lists what changed on this device.",
+  storage: "Shows how much space OwnMCP uses and frees some of it.",
+} as const satisfies { readonly [Noun in NounOf<ActionName>]: string };
 
 export type ActionServices = Rpc.ToHandler<Actions>;
 
