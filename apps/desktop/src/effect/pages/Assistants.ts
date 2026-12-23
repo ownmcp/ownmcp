@@ -24,7 +24,7 @@ const none = <Msg>(h: Html.H<Msg>) =>
     EmptyHeader(h).children(
       EmptyMedia(h, { variant: "icon" }).children(Icon(h, BotIcon)),
       EmptyTitle(h).children("No assistants yet"),
-      EmptyDescription(h).children("Assistants you connect show up here."),
+      EmptyDescription(h).children("When you connect an assistant, it shows up here so you can see what it can do."),
     ),
   );
 
