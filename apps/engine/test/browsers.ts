@@ -682,7 +682,7 @@ describe("a signed-in account whose tab goes away", () => {
         const first = await whoami();
         const generation = lastOf(watch.watched());
         await apply(generation, site);
-        await Bun.sleep(1_000);
+        await until(() => watch.watched()[0]?.stopped === true, 1_000);
         await whoami();
         const next = await whoami();
         return { first, next, successor: lastOf(watch.watched()).pid !== generation.pid };
@@ -760,7 +760,8 @@ const heldIn = async (folder: string) => {
 const continueWhereLeft = async ({ chrome }: Watched) => {
   const { targetId } = Schema.decodeUnknownSync(Schema.Struct({ targetId: Schema.String }))(await Effect.runPromise(chrome.call("Target.createTarget", { url: "chrome://settings/", newWindow: true })));
   const { sessionId } = Schema.decodeUnknownSync(Attached)(await Effect.runPromise(chrome.call("Target.attachToTarget", { targetId, flatten: true })));
-  await Bun.sleep(2_000);
+  const ready = async () => Schema.decodeUnknownSync(Evaluated)(await Effect.runPromise(chrome.call("Runtime.evaluate", { expression: `typeof chrome.settingsPrivate?.setPref === "function"`, returnByValue: true }, sessionId))).result.value === true;
+  await until(() => ready().catch(() => false), 2_000);
   await Effect.runPromise(chrome.call("Runtime.evaluate", { expression: `new Promise((resolve) => chrome.settingsPrivate.setPref("session.restore_on_startup", 1, "", resolve))`, awaitPromise: true }, sessionId));
   await Effect.runPromise(chrome.call("Target.closeTarget", { targetId }));
   return targetId;
@@ -952,8 +953,9 @@ describe("the sign-in window of an account", () => {
       await popupIn({ generation, page })
         .then((popup) => finishIn(generation, popup))
         .catch(() => undefined);
-      await Bun.sleep(1_000);
-      const viewer = await evaluateIn(generation, page, `document.querySelector("#viewer").textContent`).catch(() => "no page");
+      const shown = () => evaluateIn(generation, page, `document.querySelector("#viewer").textContent`).catch(() => "no page");
+      await until(async () => (await shown()) === "Ada", 1_000);
+      const viewer = await shown();
       await close();
       return { viewer, answer: await whoami(), unexplained: unexplainedPages(watch.watched(), [page]) };
     });
@@ -995,7 +997,10 @@ describe("the sign-in window of an account", () => {
 
   const inFront = async ({ generation, page }: { readonly generation: Watched; readonly page: string }, site: FixtureSite["Service"], look: () => string, besides = "") => {
     await opensAt(site, generation, page);
-    await Bun.sleep(1_000);
+    await until(() => {
+      const front = look();
+      return belongsTo(front, generation) && front !== besides;
+    }, 1_000);
     if (process.platform === "win32" && !belongsTo(look(), generation)) {
       await clickedApp(generation.pid);
       await activated(generation, page);
@@ -1023,10 +1028,14 @@ describe("the sign-in window of an account", () => {
           uncover = (await window("b", site.origin)).close;
           await inFront(signInPage(), site, look, front);
         }
-        await Bun.sleep(1_000);
+        const shown = async () => {
+          const { minimized, front } = await state();
+          return !minimized && front;
+        };
+        await until(async () => !(await shown()), 1_000);
         const before = await state();
         await raise();
-        await Bun.sleep(1_500);
+        await until(shown, 1_500);
         const after = await state();
         await close();
         await leavesScreen(generation.pid);
@@ -1049,7 +1058,7 @@ describe("the sign-in window of an account", () => {
     await opensAt(site, generation, page);
     const raisedOver = async (other: { readonly pid: number }) => {
       await Effect.runPromise(opened?.raise ?? Effect.void);
-      await Bun.sleep(1_500);
+      await until(() => belongsTo(look(), generation), 1_500);
       const front = look();
       return belongsTo(front, generation) ? "the window of a" : belongsTo(front, other) ? "the other app" : front;
     };
@@ -1072,7 +1081,7 @@ describe("the sign-in window of an account", () => {
     const observed = await using([enrolled("a")], async (engine, site) => {
       const { generation, page, raisedOver, close } = await windowBehindApps(site, engine);
       await (await windowOf(generation, page)).minimize();
-      await Bun.sleep(1_000);
+      await until(async () => (await windowOf(generation, page)).minimized, 1_000);
       const other = await clickedApp();
       const right = allowForeground(generation.pid);
       const front = await raisedOver(other);
@@ -1093,17 +1102,17 @@ describe("the sign-in window of an account", () => {
       const popup = await popupIn({ generation, page });
       const signIn = await inFront({ generation, page: popup }, site, look, main);
       await activated(generation, page);
-      await Bun.sleep(1_500);
+      await until(() => look() === main, 1_500);
       const behind = look() === main;
       await raise();
-      await Bun.sleep(1_500);
+      await until(() => look() === signIn, 1_500);
       const withPopup = look();
       await finishIn(generation, popup);
       await (await windowOf(generation, page)).minimize();
-      await Bun.sleep(1_000);
+      await until(() => look() !== main, 1_000);
       const minimized = look() !== main;
       await raise();
-      await Bun.sleep(1_500);
+      await until(() => look() === main, 1_500);
       const afterPopup = look();
       await close();
       const named = (front: string) => (front === signIn ? "popup" : front === main ? "page" : front);
@@ -1126,10 +1135,10 @@ describe("the sign-in window of an account", () => {
       await settles(async () => !(await pagesIn(generation)).includes(page), "The end of the sign-in page");
       const { minimize } = await windowOf(generation, targetId);
       await minimize();
-      await Bun.sleep(1_000);
+      await until(() => look() !== earlier, 1_000);
       const hidden = look() !== earlier;
       await Effect.runPromise(opened?.raise ?? Effect.void);
-      await Bun.sleep(1_500);
+      await until(() => look() === earlier, 1_500);
       const front = look() === earlier;
       await close();
       return { hidden, front };
