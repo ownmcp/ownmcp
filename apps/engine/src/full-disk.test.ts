@@ -29,8 +29,9 @@ const askingAt =
     return Result.isSuccess(answer) ? answer.success : answer.failure;
   };
 
-const running = async (disk: Disk, special?: (request: SessionRequest) => SessionReply | undefined) => {
-  await seedAccounts(disk.root, [account]);
+type Special = (request: SessionRequest) => SessionReply | undefined;
+
+const started = async (disk: Disk, special?: Special) => {
   const files = { journal: journalFile(disk.root), mirror: mirrorLayout(disk.root).fileOf(account, "g1") };
   let filling: { readonly moment: Moment; seen: number } | undefined;
   const site = fixtureSite(special);
@@ -43,6 +44,11 @@ const running = async (disk: Disk, special?: (request: SessionRequest) => Sessio
   const engine = runDaemon(platformAt(disk.root, { carrier: disk.carrier, executed }).place, target, undefined, enrolmentOf(sourceWith([enrolled(account)]), scriptedLease(() => Effect.succeed(site.executor)).lease));
   await engine.announced;
   return { target, site, ask: askingAt(target), stop: engine.stop, fillAt: (moment: Moment) => void (filling = { moment, seen: 0 }), claims: () => withJournal(disk.root, "retained", (journal) => Effect.map(journal.claims, (rows) => rows.map(({ operation, state, outcome }) => [operation, state, outcome]))) };
+};
+
+const running = async (disk: Disk, special?: Special) => {
+  await seedAccounts(disk.root, [account]);
+  return started(disk, special);
 };
 
 const transaction = "BEGIN IMMEDIATE";
@@ -159,6 +165,84 @@ describe("a change of the settings on a full disk", () => {
       expect({ refused, whileFull, after, sent: site.requests() }).toEqual({ refused: full("the settings store"), whileFull: before, after: expect.objectContaining({ status: "applied" }), sent: [] });
     }));
 });
+
+const calls = {
+  write: { tool: "send_message", account, input: { conversation: "c-1", text: "hi" }, intentId: "i-1" },
+  read: { tool: "get_conversation", account, input: { id: "c-1" } },
+};
+
+const outcomeOf = (answer: unknown) => (typeof answer === "object" && answer !== null && "_tag" in answer ? answer._tag : "answered");
+
+const fullAtWrite = (kind: keyof typeof calls, count: number) =>
+  onDisk("full-sweep", async (disk) => {
+    const { site, ask, stop, claims } = await running(disk);
+    const call = async () => outcomeOf(await ask("tool call", calls[kind]));
+    disk.fillAtWrite(count);
+    const answer = await call();
+    const sent = { messages: site.mutations(), requests: site.requests().length };
+    disk.free();
+    const journal = (await claims()).map(([, state, outcome]) => outcome ?? state);
+    const again = await call();
+    await stop();
+    return { met: disk.met(), step: { count, answer, sent, journal, again, messages: site.mutations() } };
+  });
+
+const swept = async (kind: keyof typeof calls) => {
+  const steps = [];
+  for (let count = 1; ; count += 1) {
+    const { met, step } = await fullAtWrite(kind, count);
+    if (!met) break;
+    steps.push(step);
+  }
+  console.log(`The disk got full at ${steps.length} writes of a ${kind}: ${steps.map(({ answer, sent }) => `${answer} after ${sent.requests} requests`).join(", ")}.`);
+  return { steps, named: steps.filter(({ answer }) => answer === "StorageFull").length };
+};
+
+const mayHaveLeft = new Set<unknown>(["dispatched", "maybe_committed"]);
+
+const left = new Set<unknown>([...mayHaveLeft, "committed"]);
+
+describe("a disk that gets full at any write", () => {
+  test("of a message never answers StorageFull beside a message that may have left, and one message leaves in all", async () => {
+    const { steps, named } = await swept("write");
+    const holds = ({ answer, sent, journal, messages }: (typeof steps)[number]) => {
+      if (messages !== 1) return false;
+      if (answer === "StorageFull") return sent.messages === 0 && !journal.some((state) => mayHaveLeft.has(state));
+      return sent.messages === 0 || (journal.length > 0 && journal.every((state) => left.has(state)));
+    };
+    expect(steps.filter((step) => !holds(step))).toEqual([]);
+    expect(named).toBeGreaterThan(0);
+  }, 300_000);
+
+  test("of a read answers StorageFull or the result, and the same read answers once there is space", async () => {
+    const { steps, named } = await swept("read");
+    const holds = ({ answer, again, messages }: (typeof steps)[number]) => messages === 0 && again === "answered" && (answer === "StorageFull" || answer === "answered");
+    expect(steps.filter((step) => !holds(step))).toEqual([]);
+    expect(named).toBeGreaterThan(0);
+  }, 300_000);
+});
+
+test("a read whose disk gets full after its request counts once against the limit of the day, in this run and in the next", () =>
+  onDisk("full-counted", async (disk) => {
+    let filling = true;
+    const first = await running(disk, () => {
+      if (filling) disk.fill();
+      filling = false;
+      return undefined;
+    });
+    const shown = Object(await first.ask("limit show", { account }));
+    const day = shown.limits.find(({ key }: { readonly key: string }) => key === "day");
+    await first.ask("limit set", { account, key: "day", limit: 2, expectedRevision: day.configured.revision });
+    const read = async ({ ask }: typeof first) => outcomeOf(await ask("tool call", { tool: "whoami", account, input: {} }));
+    const refused = await read(first);
+    disk.free();
+    const later = [await read(first), await read(first)];
+    await first.stop();
+    const next = await started(disk);
+    const restarted = await read(next);
+    await next.stop();
+    expect({ refused, later, restarted, sent: [first.site.requests(), next.site.requests()] }).toEqual({ refused: "StorageFull", later: ["answered", "RateLimited"], restarted: "RateLimited", sent: [["session", "session"], []] });
+  }));
 
 const fullList = full("the list of accounts");
 

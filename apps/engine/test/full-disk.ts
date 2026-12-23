@@ -21,11 +21,12 @@ type Refusal = keyof typeof recorded | "files" | "saves" | "entries";
 
 const noSpace = (syscall: string) => Object.assign(new Error(`ENOSPC: no space left on device, ${syscall}`), { code: "ENOSPC", errno: -28, syscall });
 
-const refusing = (full: () => Refusal | undefined) => {
+const refusing = (full: () => Refusal | undefined, writing: () => void) => {
   const { exec, query } = Database.prototype;
   const { openSync, linkSync, renameSync, writeSync, writeFileSync } = fs;
   const { writeFile } = promises;
   const written = (by: "files" | "saves") => {
+    writing();
     const refusal = full();
     if (refusal !== undefined && (refusal !== "saves" || by === "saves")) throw noSpace("write");
   };
@@ -33,6 +34,7 @@ const refusing = (full: () => Refusal | undefined) => {
     if (full() === "entries") throw noSpace(syscall);
   };
   const stored = () => {
+    writing();
     const code = full();
     if (code !== undefined && code !== "files" && code !== "saves" && code !== "entries") throw Object.assign(new Error(recorded[code].message), { name: "SQLiteError", code, errno: recorded[code].errno });
   };
@@ -88,7 +90,7 @@ type Connection = Parameters<Native["close"]>[0];
 const refused = (code: number, extended: number, message: string, operation: string) =>
   Object.assign(new Error(message), { code, extendedCode: extended, errno: extended, osErrno: process.platform === "win32" ? 112 : 28, operation });
 
-const refusingCarrier = (full: () => Refusal | undefined): Native => {
+const refusingCarrier = (full: () => Refusal | undefined, writing: () => void): Native => {
   const statements = new Map<unknown, { readonly connection: Connection; readonly text: string }>();
   const begun = new Map<Connection, unknown>();
   const changes = (connection: Connection) => {
@@ -109,7 +111,9 @@ const refusingCarrier = (full: () => Refusal | undefined): Native => {
     const { connection, text } = known;
     if (text.startsWith("BEGIN")) begun.set(connection, changes(connection));
     const writes = text === "COMMIT" ? begun.get(connection) !== changes(connection) : !nativeCarrier.inTransaction(connection) && /^(INSERT|UPDATE|DELETE)/u.test(text);
-    if (writes && full() !== undefined) throw refused(13, 13, "database or disk is full", "step");
+    if (!writes) return;
+    writing();
+    if (full() !== undefined) throw refused(13, 13, "database or disk is full", "step");
   };
   return {
     ...nativeCarrier,
@@ -145,24 +149,41 @@ const filled = (folder: string, refusal: Refusal) => {
   }
 };
 
-export type Disk = { readonly root: string; readonly carrier: Native; readonly fill: (refusal?: Refusal) => void; readonly free: () => void };
+export type Disk = { readonly root: string; readonly carrier: Native; readonly fill: (refusal?: Refusal) => void; readonly fillAtWrite: (count: number) => void; readonly met: () => boolean; readonly free: () => void };
+
+const watched = async <A>(root: string, full: () => Refusal | undefined, { fill, free }: Pick<Disk, "fill" | "free">, use: (disk: Disk) => Promise<A>): Promise<A> => {
+  let left = 0;
+  let met = false;
+  const writing = () => {
+    if (left === 0) return;
+    left -= 1;
+    if (left > 0) return;
+    met = true;
+    fill();
+  };
+  const restore = refusing(full, writing);
+  const freed = () => {
+    left = 0;
+    free();
+  };
+  try {
+    return await use({ root, carrier: refusingCarrier(full, writing), fill, fillAtWrite: (count) => void (left = count), met: () => met, free: freed });
+  } finally {
+    restore();
+  }
+};
 
 export const onDisk = async <A>(label: string, use: (disk: Disk) => Promise<A>): Promise<A> => {
   if (volume === undefined) {
     let full: Refusal | undefined;
-    const restore = refusing(() => full);
-    try {
-      return await use({ root: scratch(label), carrier: refusingCarrier(() => full), fill: (refusal = "SQLITE_FULL") => void (full = refusal), free: () => void (full = undefined) });
-    } finally {
-      restore();
-    }
+    return watched(scratch(label), () => full, { fill: (refusal = "SQLITE_FULL") => void (full = refusal), free: () => void (full = undefined) }, use);
   }
   const base = fs.mkdtempSync(path.join(volume, `${label}-`));
   const filler = path.join(base, "filler");
   const root = path.join(base, "root");
   fs.mkdirSync(root);
   try {
-    return await use({ root, carrier: nativeCarrier, fill: (refusal = "SQLITE_FULL") => filled(filler, refusal), free: () => fs.rmSync(filler, { recursive: true, force: true }) });
+    return await watched(root, () => undefined, { fill: (refusal = "SQLITE_FULL") => filled(filler, refusal), free: () => fs.rmSync(filler, { recursive: true, force: true }) }, use);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
