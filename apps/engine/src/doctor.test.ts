@@ -4,7 +4,6 @@ import { TestClock } from "effect/testing";
 import { decodeSupport, type Observation, observe, supportOf } from "./doctor.ts";
 import { socketIn } from "./endpoint.ts";
 import { EndpointAbsent, EndpointForeign, EndpointUnavailable, EndpointUnsafe } from "./errors.ts";
-import { inBound, windowTrace } from "../test/window.ts";
 
 const target = socketIn("/nonexistent/ownmcp-doctor-test");
 
@@ -45,9 +44,9 @@ describe("the bounded doctor read", () => {
     expect({ engine: run.observation.engine, at: run.at }).toEqual({ engine: "not_answering", at: 5_000 });
   });
 
-  test("counts a resolution of 3 s against the 5 s, so a reply 2.5 s after it gets not answering", async () => {
+  test("starts its 5 s after a resolution of 3 s, so a reply 2.5 s after it gets answering", async () => {
     const run = await observed(reply("0.1.0", "2500 millis"), Effect.delay(Effect.succeed(target), "3 seconds"));
-    expect({ engine: run.observation.engine, at: run.at }).toEqual({ engine: "not_answering", at: 5_000 });
+    expect({ engine: run.observation.engine, at: run.at }).toEqual({ engine: "answering", at: 5_500 });
   });
 
   test("reports not answering for a reply with an invalid release, a malformed reply and a lost outcome", async () => {
@@ -91,27 +90,16 @@ describe("the bounded doctor read", () => {
 });
 
 describe("the doctor deadline on the live clock", () => {
-  test("ends at its bound when a resolution holds the thread for a third of it and the engine stays silent", async () => {
-    const trace = windowTrace(Duration.millis(600));
-    const blocking = Effect.sync(() => {
-      trace.hold(200);
-      return target;
-    });
-    const observation = await Effect.runPromise(trace.run(observe(blocking, () => Effect.never, Duration.millis(600))));
-    expect({ engine: observation.engine, order: trace.order() }).toEqual({ engine: "not_answering", order: inBound });
-  });
-
-  test("reports not answering and reads nothing after a resolution that outlasts its bound, also when the resolution then fails", async () => {
+  test("reports the failure of a resolution that outlasts its bound, and reads the engine after one that succeeds", async () => {
     const outlasting = <A>(result: Effect.Effect<A, EndpointUnavailable>) =>
       Effect.andThen(
         Effect.sync(() => Bun.sleepSync(700)),
         result,
       );
-    let reads = 0;
-    const read = () => Effect.sync(() => ((reads += 1), { version: "0.1.0" }));
+    const read = () => Effect.succeed({ version: "0.1.0" });
     const found = await Effect.runPromise(observe(outlasting(Effect.succeed(target)), read, Duration.millis(600)));
     const failed = await Effect.runPromise(observe(outlasting(Effect.fail(new EndpointUnavailable({ endpoint: "the runtime directory of user 1000", reason: "the system bus is unavailable" }))), read, Duration.millis(600)));
-    expect({ found: found.engine, failed: failed.engine, reads }).toEqual({ found: "not_answering", failed: "not_answering", reads: 0 });
+    expect({ found, failed }).toEqual({ found: { engine: "answering", release: "0.1.0" }, failed: { engine: "unknown", cause: "EndpointUnavailable" } });
   });
 
   test("reports not answering for a valid reply that arrives after its bound", async () => {

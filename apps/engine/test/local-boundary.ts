@@ -361,7 +361,7 @@ await script(async () => {
 
   const openRuntime = 'mount -t tmpfs -o mode=0755,uid="$SUDO_UID",gid="$SUDO_GID" tmpfs "/run/user/$SUDO_UID"';
 
-  const inNamespace = (setup: string | undefined, command: readonly string[], stdin?: string) =>
+  const asUser = (setup: string | undefined, command: readonly string[], stdin?: string) =>
     run(
       [
         "sudo",
@@ -373,13 +373,31 @@ await script(async () => {
         "-c",
         `${setup === undefined ? "" : `${setup} && `}exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups -- "$@"`,
         "sh",
-        engine,
         ...command,
       ],
-      { ...(stdin === undefined ? {} : { stdin }), timeoutMs: 15_000 },
+      { ...(stdin === undefined ? {} : { stdin }), timeoutMs: 30_000 },
     );
 
+  const inNamespace = (setup: string | undefined, command: readonly string[], stdin?: string) => asUser(setup, [engine, ...command], stdin);
+
+  const daemonAndShim = [
+    'HOME="$2" "$1" daemon 2>"$2/daemon.log" & daemon=$!',
+    'until grep -q "listening on" "$2/daemon.log" || ! kill -0 "$daemon"; do sleep 0.1; done',
+    'HOME="$2" "$1" stdio; code=$?',
+    'cat "$2/daemon.log" >&2; kill "$daemon"; exit "$code"',
+  ].join("\n");
+
   if (system === "linux" && onRunner) {
+    await row("a daemon and a stdio shim start and answer while the login manager answers each of their calls after 2.5 s", async () => {
+      const slow = scratch("slow-login-manager");
+      const bus = Bun.spawn([process.execPath, path.join(import.meta.dir, "slow-login-manager.ts"), path.join(slow, "system_bus_socket"), "2500", "GetUser", "RuntimePath"], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+      tracked(bus.pid);
+      await bus.stdout.getReader().read();
+      const both = await asUser(`mount --bind "${slow}" /run/dbus`, ["sh", "-c", daemonAndShim, "sh", engine, scratch("slow-home")], discover);
+      await stopPid(bus.pid);
+      return verdict(both.exitCode === 0 && both.stdout.includes("2026-07-28") && both.ms >= 10_000, `exit ${both.exitCode} after ${both.ms} ms, stdout "${both.stdout.trim()}", stderr "${both.stderr.trim()}"`);
+    });
+
     await row("a stdio shim that cannot reach the login manager ends with EndpointUnavailable and exit 7, writes nothing and starts no desktop app", async () => {
       const control = await inNamespace(undefined, ["doctor", "--json"]);
       const shim = await inNamespace(hiddenBus, ["stdio"], discover);
