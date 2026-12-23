@@ -102,7 +102,7 @@ const withoutLinuxMember = (member: string) => {
 };
 
 const addon = "usr/lib/ownmcp/ownmcp-sqlcipher.node";
-const plugin = "usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so";
+const plugin = "usr/lib/ownmcp/gstreamer-1.0/libgsttauriasset.so";
 const icon = "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png";
 const desktop = "usr/bin/ownmcp-desktop";
 const stdio = "usr/bin/ownmcp-stdio";
@@ -129,7 +129,7 @@ const resourceLoop = (bytes: Uint8Array) => {
 };
 
 const sameLengthLock = (from: string, to: string) => {
-  const lock = Buffer.from(fileIn(linuxTree(), "usr/lib/OwnMCP/bridge.lock.json").bytes).toString("utf8");
+  const lock = Buffer.from(fileIn(linuxTree(), "usr/lib/ownmcp/bridge.lock.json").bytes).toString("utf8");
   if (from.length !== to.length || !lock.includes(from)) throw new Error(`The lock fixture holds no ${from} of the same length as ${to}.`);
   return text(lock.replace(from, to));
 };
@@ -273,7 +273,7 @@ export const cases: readonly Case[] = [
         [dmg, "Contents/Resources/bridge.lock.json"],
         [app, "Contents/Resources/bridge.lock.json"],
         [setup, "bridge.lock.json"],
-        [deb, "usr/lib/OwnMCP/bridge.lock.json"],
+        [deb, "usr/lib/ownmcp/bridge.lock.json"],
       ].map(([file, member]) => `${file}: ${member} has SHA-256 ${changedLock}, and the binding records ${boundOf(staging, "linux-x86_64").lock.sha256}.`);
     },
   },
@@ -287,23 +287,23 @@ export const cases: readonly Case[] = [
     },
     expected: (staging) => {
       const [mapping] = boundOf(staging, "linux-x86_64").mappings;
-      const row = (commitId: string) => JSON.stringify([["ownmcp-integrations/whatsapp", commitId, "usr/lib/OwnMCP/mappings/whatsapp.mjs", mapping.sha256]]);
-      return [`${deb}: usr/lib/OwnMCP/bridge.lock.json names the mappings ${row(mappingCommit)}, and the binding records ${row(mapping.commit)}.`];
+      const row = (commitId: string) => JSON.stringify([["ownmcp-integrations/whatsapp", commitId, "usr/lib/ownmcp/mappings/whatsapp.mjs", mapping.sha256]]);
+      return [`${deb}: usr/lib/ownmcp/bridge.lock.json names the mappings ${row(mappingCommit)}, and the binding records ${row(mapping.commit)}.`];
     },
   },
   {
     name: "a binding that names a mapping the payload lacks fails",
     staging: () => {
       const staging = stage();
-      boundOf(staging, "linux-x86_64").mappings[0].member = "usr/lib/OwnMCP/mappings/telegram.mjs";
+      boundOf(staging, "linux-x86_64").mappings[0].member = "usr/lib/ownmcp/mappings/telegram.mjs";
       return staging;
     },
     expected: (staging) => {
       const [mapping] = boundOf(staging, "linux-x86_64").mappings;
       const row = (member: string) => JSON.stringify([["ownmcp-integrations/whatsapp", mappingCommit, member, mapping.sha256]]);
       return [
-        `${deb}: usr/lib/OwnMCP/mappings/telegram.mjs is missing from the payload.`,
-        `${deb}: usr/lib/OwnMCP/bridge.lock.json names the mappings ${row("usr/lib/OwnMCP/mappings/whatsapp.mjs")}, and the binding records ${row(mapping.member)}.`,
+        `${deb}: usr/lib/ownmcp/mappings/telegram.mjs is missing from the payload.`,
+        `${deb}: usr/lib/ownmcp/bridge.lock.json names the mappings ${row("usr/lib/ownmcp/mappings/whatsapp.mjs")}, and the binding records ${row(mapping.member)}.`,
       ];
     },
   },
@@ -388,8 +388,8 @@ export const cases: readonly Case[] = [
   },
   {
     name: "a payload file that the inventory does not list fails",
-    staging: () => stage({ linux: (tree) => tree.set("usr/lib/OwnMCP/helper", file(text("fetched helper"), 0o755)) }),
-    expected: () => [`${deb}: usr/lib/OwnMCP/helper is in the payload, and the inventory does not list it.`],
+    staging: () => stage({ linux: (tree) => tree.set("usr/lib/ownmcp/helper", file(text("fetched helper"), 0o755)) }),
+    expected: () => [`${deb}: usr/lib/ownmcp/helper is in the payload, and the inventory does not list it.`],
   },
   {
     name: "an app archive whose payload differs from the disk image fails",
@@ -556,12 +556,12 @@ export const cases: readonly Case[] = [
   },
   {
     name: "a DEB control file with a repeated field fails",
-    staging: () => stage({ debControl: "Package: own-mcp\nVersion: 0.1.0\nArchitecture: amd64\nVersion: 0.1.0\n" }),
+    staging: () => stage({ debControl: "Package: ownmcp\nVersion: 0.1.0\nArchitecture: amd64\nVersion: 0.1.0\n" }),
     expected: () => [`${deb}: the deb cannot be read: the control file holds the field Version twice.`],
   },
   {
     name: "a DEB control file that repeats a field in another case fails",
-    staging: () => stage({ debControl: "Package: own-mcp\nVersion: 0.1.0\nArchitecture: amd64\nVERSION: 0.1.0\n" }),
+    staging: () => stage({ debControl: "Package: ownmcp\nVersion: 0.1.0\nArchitecture: amd64\nVERSION: 0.1.0\n" }),
     expected: () => [`${deb}: the deb cannot be read: the control file holds the field VERSION twice.`],
   },
   {
