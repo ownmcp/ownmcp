@@ -133,7 +133,7 @@ export const issueBody = (state: Exclude<State, { readonly name: "clear" }>, rep
     "",
     state.name === "red"
       ? "Hold every PR that changes an input of the macOS packages (`scripts/package-inputs.ts`), except the fix."
-      : "Merge a PR that changes an input of the macOS packages (`scripts/package-inputs.ts`) only when its own two macOS package jobs are green.",
+      : "Merge a PR that changes an input of the macOS packages (`scripts/package-inputs.ts`) only when the two macOS package jobs of its train are green.",
     "",
     "Full run on the newest commit:",
     "",

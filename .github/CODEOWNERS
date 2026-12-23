@@ -7,6 +7,9 @@
 /scripts/package-inputs.ts @stickerdaniel
 /scripts/main-packages.ts @stickerdaniel
 /scripts/macos-jobs.test.ts @stickerdaniel
+/scripts/required.ts @stickerdaniel
+/scripts/train.ts @stickerdaniel
+/scripts/train-merges.ts @stickerdaniel
 /eslint.config.ts @stickerdaniel
 /apps/desktop/src-tauri/tauri.conf.json @stickerdaniel
 /apps/desktop/src-tauri/capabilities/ @stickerdaniel

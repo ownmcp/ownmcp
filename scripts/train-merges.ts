@@ -13,7 +13,7 @@ export const inRepository = async <Result>(use: (folder: string) => Promise<Resu
   }
 };
 
-const mergedTree = async (folder: string, first: string, second: string): Promise<string | undefined> => {
+export const mergedTree = async (folder: string, first: string, second: string): Promise<string | undefined> => {
   const { exitCode, stdout, stderr } = await $`git merge-tree --write-tree ${first} ${second}`.cwd(folder).nothrow().quiet();
   if (exitCode > 1) throw new Error(`git merge-tree ended with ${exitCode}: ${stderr.toString().trim()}`);
   return exitCode === 0 ? stdout.toString().trim() : undefined;
@@ -31,7 +31,7 @@ export const membersOf = async (folder: string, base: string, train: string): Pr
   return members.toReversed();
 };
 
-const trainPrefix = "train/";
+export const trainPrefix = "train/";
 
 export const isTrain = (repo: string, branch: unknown, repository: unknown): boolean => repository === repo && typeof branch === "string" && branch.startsWith(trainPrefix);
 
@@ -48,4 +48,30 @@ export const readMembers = (folder: string, remote: string, base: string): Membe
     known.set(train, members);
     return members;
   };
+};
+
+export type Step = { readonly head: string; readonly tree: string };
+export type Plan = { readonly steps: readonly Step[]; readonly left: readonly string[]; readonly train: string };
+
+export const treeOf = async (folder: string, commit: string): Promise<string> => (await $`git rev-parse ${`${commit}^{tree}`}`.cwd(folder).text()).trim();
+
+const commitOf = async (folder: string, tree: string, parents: readonly string[], message: string): Promise<string> =>
+  (await $`git commit-tree ${tree} ${parents.flatMap((parent) => ["-p", parent])} -m ${message}`.cwd(folder).text()).trim();
+
+export const planOf = async (folder: string, base: string, heads: readonly string[]): Promise<Plan> => {
+  let squashed = base;
+  let train = base;
+  const steps: Step[] = [];
+  const left: string[] = [];
+  for (const head of heads) {
+    const tree = await mergedTree(folder, squashed, head);
+    if (tree === undefined || tree === (await treeOf(folder, squashed)) || tree !== (await mergedTree(folder, train, head))) {
+      left.push(head);
+      continue;
+    }
+    squashed = await commitOf(folder, tree, [squashed], `Land ${head}`);
+    train = await commitOf(folder, tree, [train, head], `Merge ${head} into the train`);
+    steps.push({ head, tree });
+  }
+  return { steps, left, train };
 };
