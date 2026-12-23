@@ -11,7 +11,7 @@ import { Refused } from "../../../packages/browser/errors.ts";
 import { locate } from "../../../packages/browser/locator.ts";
 import { accountLayout, type ProcessTable } from "../../../packages/browser/profile.ts";
 import type { Generation } from "../../../packages/browser/supervisor.ts";
-import { frontWindow, onScreen } from "../../../packages/browser/test/on-screen.ts";
+import { frontWindow, leavesScreen, onScreen } from "../../../packages/browser/test/on-screen.ts";
 import { longRunning, withEnvironment } from "../../../packages/browser/test/support.ts";
 import type { Enrolled } from "../src/accounts.ts";
 import { AccountLease } from "../src/dispatch.ts";
@@ -871,6 +871,7 @@ describe("the sign-in window of an account", () => {
         return { during: await mostOf(generation.pid), first, pid: generation.pid, page, second: second.refused };
       });
       await first.close();
+      await leavesScreen(pid);
       const after = await onScreen(async ({ windowsOf }) => {
         await Bun.sleep(1_000);
         return windowsOf(pid);
@@ -888,6 +889,7 @@ describe("the sign-in window of an account", () => {
       const opened = signInPage();
       await signInAt(site, opened);
       await close();
+      await leavesScreen(opened.generation.pid);
       const read = await onScreen(async ({ windowsOf }) => {
         const answer = await whoami();
         const [generation] = watch.watched().slice(-1);
@@ -990,6 +992,7 @@ describe("the sign-in window of an account", () => {
         await Bun.sleep(1_500);
         const after = await state();
         await close();
+        await leavesScreen(generation.pid);
         await raise();
         const left = await onScreen(async ({ windowsOf }) => {
           await Bun.sleep(1_000);
@@ -1109,6 +1112,7 @@ describe("the sign-in window of an account", () => {
           return { opened, close, shown, signedIn };
         });
         await finish({ close, ...signedIn, ended: opened?.ended ?? Effect.void });
+        await leavesScreen(signedIn.generation.pid);
         const moved = await readUnseen(engine);
         return { shown, moved, restarted: await restarted(engine, readUnseen) };
       });
@@ -1131,6 +1135,7 @@ describe("the sign-in window of an account", () => {
       const settings = readsBeside ? [await continueWhereLeft(signedIn.generation)] : [];
       await oldPageIn(site, signedIn);
       await close();
+      await leavesScreen(signedIn.generation.pid);
       const moved = await reopened(engine, [signedIn.page, ...settings]);
       const next = await restarted(engine, (successor) => reopened(successor, []));
       return { moved, next, loads: await requestsAt(site, "status") };
@@ -1588,7 +1593,10 @@ describe("the sign-in window of an account", () => {
         const { window, signInPage } = windowsOver(engine);
         const { close } = await window("a", site.origin);
         const { generation } = signInPage();
-        const lost = await sentAndLost(engine, site, close);
+        const lost = await sentAndLost(engine, site, async () => {
+          await close();
+          await leavesScreen(generation.pid);
+        });
         const windows = await onScreen(async ({ windowsOf }) => {
           await Bun.sleep(1_000);
           return windowsOf(generation.pid);

@@ -15,13 +15,14 @@ const lineageOf = (pid: number) => {
 
 const firstSeen = ({ number, owner, details }: ReturnType<typeof shownWindows>[number], at: number) => ({ pids: lineageOf(owner), number, ...details(), seen: { from: at, until: at, samples: 0 } });
 
-const [stop = "", within = "0", started = "", spawned = "0"] = process.argv.slice(2);
+const [stop = "", within = "0", started = "", spawned = "0", leaving] = process.argv.slice(2);
 const deadline = Date.now() + Number(within);
 const sampled = { from: 0, until: 0, samples: 0 };
 const most: Record<number, number> = {};
 const windows = new Map<string, ReturnType<typeof firstSeen>>();
 
-while (!existsSync(stop) && Date.now() < deadline) {
+let left = false;
+while (!left && !existsSync(stop) && Date.now() < deadline) {
   const at = Date.now() - Number(spawned);
   const shown = new Map<number, number>();
   for (const window of shownWindows()) {
@@ -37,6 +38,7 @@ while (!existsSync(stop) && Date.now() < deadline) {
   sampled.until = at;
   sampled.samples++;
   if (sampled.samples === 1) writeFileSync(started, "");
+  left = leaving !== undefined && !shown.has(Number(leaving));
   Bun.sleepSync(20);
 }
-console.log(JSON.stringify({ sampled, most, windows: [...windows.values()] }));
+console.log(JSON.stringify({ sampled, most, windows: [...windows.values()], left }));

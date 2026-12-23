@@ -5,13 +5,14 @@ import { foreground } from "./foreground.ts";
 
 const samplerScript = `ObjC.import("CoreGraphics");
 ObjC.import("Foundation");
-function run([stop, within, started, spawned]) {
+function run([stop, within, started, spawned, leaving]) {
   const files = $.NSFileManager.defaultManager;
   const deadline = Date.now() + Number(within);
   const sampled = { samples: 0 };
   const most = {};
   const windows = {};
-  while (!files.fileExistsAtPath(stop) && Date.now() < deadline) {
+  let left = false;
+  while (!left && !files.fileExistsAtPath(stop) && Date.now() < deadline) {
     const at = Date.now() - Number(spawned);
     const shown = {};
     const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID));
@@ -34,8 +35,9 @@ function run([stop, within, started, spawned]) {
     sampled.until = at;
     sampled.samples++;
     if (sampled.samples === 1) files.createFileAtPathContentsAttributes(started, $(), $());
+    left = leaving !== undefined && !shown[leaving];
   }
-  return JSON.stringify({ sampled, most, windows: Object.values(windows) });
+  return JSON.stringify({ sampled, most, windows: Object.values(windows), left });
 }`;
 
 const frontScript = `ObjC.import("CoreGraphics");
@@ -56,7 +58,7 @@ type Span = { readonly from: number; readonly until: number; readonly samples: n
 
 type Seen = { readonly number: number; readonly title?: string; readonly width?: number; readonly height?: number; readonly layer?: number; readonly onScreen?: boolean; readonly seen: Span };
 
-type Sampled = { readonly sampled: Span; readonly most: Readonly<Record<string, number>>; readonly windows: ReadonlyArray<Seen & { readonly pids: ReadonlyArray<number> }> };
+type Sampled = { readonly sampled: Span; readonly most: Readonly<Record<string, number>>; readonly windows: ReadonlyArray<Seen & { readonly pids: ReadonlyArray<number> }>; readonly left: boolean };
 
 type ShownWindow = Seen & { readonly sampled: Span };
 
@@ -65,30 +67,65 @@ type Screen = {
   readonly mostOf: (pid: number) => Promise<number>;
 };
 
-export const onScreen = async <A>(use: (screen: Screen) => Promise<A>) => {
+const startSampler = (within: number, leaving?: number) => {
   const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-windows-"));
   const stop = path.join(directory, "stop");
   const started = path.join(directory, "started");
-  const sampling = Bun.spawn([...sampler, stop, "60000", started, String(Date.now())], { stdout: "pipe", stderr: "pipe" });
-  let ended: Promise<Sampled> | undefined;
-  const end = async () => {
-    writeFileSync(stop, "");
+  const sampling = Bun.spawn([...sampler, stop, String(within), started, String(Date.now()), ...(leaving === undefined ? [] : [String(leaving)])], { stdout: "pipe", stderr: "pipe" });
+  const result = async () => {
     const [text] = await Promise.all([new Response(sampling.stdout).text(), sampling.exited]);
     const sampled: Sampled = JSON.parse(text);
     if (sampled.sampled.samples === 0) throw new Error("The window sampler took no sample.");
     return sampled;
   };
-  const windowsOf = async (pid: number) => {
-    const { sampled, windows } = await (ended ??= end());
-    return windows.flatMap(({ pids, ...window }) => (pids.includes(pid) ? [{ ...window, sampled }] : []));
+  return {
+    started: async () => {
+      while (!existsSync(started) && sampling.exitCode === null) await Bun.sleep(10);
+    },
+    stop: () => writeFileSync(stop, ""),
+    result,
+    remove: async () => {
+      sampling.kill();
+      await sampling.exited;
+      rmSync(directory, { recursive: true, force: true });
+    },
   };
+};
+
+const shownBy = (pid: number, { sampled, windows }: Sampled): ReadonlyArray<ShownWindow> => windows.flatMap(({ pids, ...window }) => (pids.includes(pid) ? [{ ...window, sampled }] : []));
+
+const leavesWithin = 2_000;
+
+export const leavesScreen = async (pid: number) => {
+  const sampling = startSampler(leavesWithin, pid);
+  try {
+    const result = await sampling.result();
+    const { sampled, left } = result;
+    const shown = shownBy(pid, result);
+    if (!left || (shown.length > 0 && sampled.until > leavesWithin)) throw new Error(`Chrome ${pid} still shows a window ${leavesWithin} ms after close() returned: ${JSON.stringify(shown)}`);
+    console.log(
+      shown.length === 0
+        ? `window of Chrome ${pid}: gone before the first sample at ${sampled.from} ms after close() returned`
+        : `window of Chrome ${pid}: gone between the last sample with it at ${Math.max(...shown.map(({ seen }) => seen.until))} ms and the first without it at ${sampled.until} ms after close() returned`,
+    );
+  } finally {
+    await sampling.remove();
+  }
+};
+
+export const onScreen = async <A>(use: (screen: Screen) => Promise<A>) => {
+  const sampling = startSampler(60_000);
+  let ended: Promise<Sampled> | undefined;
+  const end = () => {
+    sampling.stop();
+    return sampling.result();
+  };
+  const windowsOf = async (pid: number) => shownBy(pid, await (ended ??= end()));
   const mostOf = async (pid: number) => (await (ended ??= end())).most[String(pid)] ?? 0;
   try {
-    while (!existsSync(started) && sampling.exitCode === null) await Bun.sleep(10);
+    await sampling.started();
     return await use({ windowsOf, mostOf });
   } finally {
-    sampling.kill();
-    await sampling.exited;
-    rmSync(directory, { recursive: true, force: true });
+    await sampling.remove();
   }
 };
