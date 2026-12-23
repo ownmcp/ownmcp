@@ -35,6 +35,7 @@ export type MockedShell = {
   answering: boolean;
   holding: readonly string[];
   links: readonly Link[];
+  profiles: ReadonlyArray<{ readonly id: string; readonly label?: string; readonly usedAt?: string; readonly desktopControl: boolean }>;
   access: Access;
   storage: Stored;
   tools: readonly Installed[];
@@ -79,7 +80,6 @@ const episodeOf = (payload: unknown) => {
 const answers: Readonly<Record<string, unknown>> = {
   "settings show": { autostart: true },
   "status show": { version: "0.1.0" },
-  "client list": { profiles: [{ id: "claude-desktop", label: "Claude Desktop", desktopControl: false }] },
   "client group": { id: "claude-desktop", label: "Claude Desktop", desktopControl: true },
 };
 
@@ -176,6 +176,8 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     }
     case "storage reclaim":
       return reclaimed(payload);
+    case "client list":
+      return { profiles: window.ownmcpShell.profiles };
     case "account list":
       return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts } : { refused: window.ownmcpShell.accountsFailing };
     case "integration actions": {
@@ -282,6 +284,7 @@ window.ownmcpShell = {
     },
     send_message: { id: "c-1-m2" },
   },
+  profiles: [{ id: "claude-desktop", label: "Claude Desktop", desktopControl: false }],
   storage: { shown: null, unread: null, keeps: {}, refusals: {} },
   failing: null,
   accountsFailing: null,
