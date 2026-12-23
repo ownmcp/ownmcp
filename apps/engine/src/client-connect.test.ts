@@ -256,6 +256,17 @@ describe("client connect", () => {
     expect(seen).toEqual({ again: expect.objectContaining(answer as object), after: onlyWork });
   });
 
+  test("keeps an assistant on a profile that was there before the owner chose it", async () => {
+    const where = rootIn("client-connect-existing");
+    fs.writeFileSync(path.join(where.data, "profiles.json"), JSON.stringify({ profiles: [{ id: "work", desktopControl: true }], grants: [readOnly("work")] }));
+    fs.writeFileSync(await connectedByHand(where, "work"), "{}");
+    const seen = await onDevice(where, (client) => Effect.gen(function* () {
+      const again = yield* client["client connect"]({ client: "claude-code" });
+      return { again, after: yield* rightsAfter(client) };
+    }));
+    expect(seen).toEqual({ again: expect.objectContaining({ state: "client_managed", profile: "work" }), after: onlyWork });
+  });
+
   test("gives the profile that the owner chose to a second program that reads the same file, also after an undo", async () => {
     const where = rootIn("client-connect-second");
     prepareDirectory(where, definition("codex-cli"));

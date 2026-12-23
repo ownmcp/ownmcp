@@ -145,6 +145,19 @@ describe("grant storage", () => {
     expect(answers).toEqual({ unknown: "InputInvalid", unsaved: "NotSaved", held: closedGrant(stdio("work")), files: ["profiles.json", path.join("profiles.json", "occupied")] });
   });
 
+  test("a new profile and the program it is chosen for are both in the file after one save, when every later save fails", async () => {
+    const file = storeWith(withoutGrants);
+    const { writeFile } = promises;
+    const failing = spyOn(promises, "writeFile").mockImplementation(() => Promise.reject(new Error("no more writes"))).mockImplementationOnce(writeFile);
+    try {
+      await opened(file, Effect.flatMap(Profiles, (profiles) => Effect.ignore(profiles.open("private", "codex-cli"))));
+    } finally {
+      failing.mockRestore();
+    }
+    const reloaded = await opened(file, Effect.flatMap(Profiles, (profiles) => Effect.all({ known: Effect.map(profiles.find("private"), Option.isSome), chosen: profiles.chosenFor("codex-cli") })));
+    expect(reloaded).toEqual({ known: true, chosen: "private" });
+  });
+
   test("a save that is interrupted ends before the next one starts, so the file holds the rights in memory", async () => {
     const file = storeWith(withoutGrants);
     const { writeFile } = promises;
