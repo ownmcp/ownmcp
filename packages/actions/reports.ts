@@ -1,0 +1,63 @@
+import { type Connected, type ConnectRequest, localClients, type Step, type Undone, type UndoRequest } from "./clients.ts";
+
+const plain = /^[\w@%+=:,./\\-]+$/u;
+
+const quoted = (word: string) => (plain.test(word) ? word : `"${word.startsWith("/") ? word.replace(/[$`"\\]/gu, "\\$&") : word}"`);
+
+const indented = (text: string) =>
+  text
+    .trimEnd()
+    .split("\n")
+    .map((line) => (line === "" ? "" : `  ${line}`))
+    .join("\n");
+
+const paragraphs = (...parts: ReadonlyArray<string>) => parts.join("\n\n");
+
+const nameOf = (client: string) => localClients.find(({ id }) => id === client)?.name ?? client;
+
+const run = (command: ReadonlyArray<string>) => paragraphs("Run this command:", indented(command.map(quoted).join(" ")));
+
+const addition = ({ command, entry = "" }: Step, destination: string) => (command === undefined ? paragraphs(`Add this to ${destination}:`, indented(entry)) : run(command));
+
+const removal = ({ command, key }: Step, destination: string) => (command === undefined ? `Remove ${key} from ${destination}.` : run(command));
+
+const observations = {
+  absent: "The file has no entry for OwnMCP.",
+  own_fingerprint: "The file has the entry for OwnMCP.",
+  foreign_entry: "The file has another entry with the name ownmcp.",
+} as const;
+
+const unfinished = ({ destination, observed }: Extract<Connected, { readonly state: "unresolved" }>) => paragraphs(`The last change of ${destination} did not finish. ${observations[observed]}`, "Run the same command again.");
+
+export const connectReport = (result: Connected, { client }: typeof ConnectRequest.Type) => {
+  const name = nameOf(client);
+  switch (result.state) {
+    case "applied":
+      return `${name} is connected through ${result.destination}.\n${result.next}`;
+    case "already_registered":
+      return `${name} is already connected through ${result.destination}.\n${result.next}`;
+    case "already_configured":
+      return `${name} is already connected through ${result.destination}.`;
+    case "client_managed": {
+      const { step, destination, reason } = result;
+      if (reason === "replacement") return paragraphs(`${name} still has an older entry for OwnMCP.`, paragraphs(`Replace ${step.key} in ${destination} with this:`, indented(step.entry ?? "")), step.after);
+      return paragraphs(`${name} is not connected yet.`, addition(step, destination), step.after);
+    }
+    case "unresolved":
+      return unfinished(result);
+  }
+};
+
+export const undoReport = (result: Undone, { client }: typeof UndoRequest.Type) => {
+  const name = nameOf(client);
+  switch (result.state) {
+    case "removed":
+      return `${name} is no longer connected. ${result.destination} is gone, it had only the entry for OwnMCP.`;
+    case "already_absent":
+      return `${name} is not connected. ${result.destination} has no entry for OwnMCP.`;
+    case "client_managed":
+      return paragraphs(`${name} is still connected.`, removal(result.step, result.destination), result.step.after);
+    case "unresolved":
+      return unfinished(result);
+  }
+};
