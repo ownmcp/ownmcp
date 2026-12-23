@@ -38,7 +38,7 @@ const signalText = (system: System, signal: Signal) => {
   return `${signalNames[signal.kind]} ${where}${page}, ${signal.checked === undefined ? "not checked" : checkedText(signal.checked)}`;
 };
 
-const example = launchOf("<ownmcp>", "<profile>", "<installation>");
+const example = launchOf("<ownmcp-stdio>", "<profile>", "<installation>");
 
 const exampleUrl = httpRouteOf("<address>", "<installation>");
 
@@ -140,7 +140,7 @@ export const renderClientsDocument = (evidence: Evidence) =>
     "",
     "`client detect` looks only at checked signals. A signal is checked on a system once the released program was installed there, was found by that signal, and was no longer found after its removal. A program is `found` when one checked signal is present, and `not found` when every signal of the program on that system is checked and absent. In every other case the answer is `unknown`. The command checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.",
     "",
-    "`<ownmcp>` stands for the absolute path of the installed `ownmcp` command, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.",
+    "`<ownmcp-stdio>` stands for the absolute path of the installed `ownmcp-stdio` program, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.",
     "",
     "`client connect` creates a missing personal file only where every copy of the program that it finds reports a build with an observed row of a passing `creation` on that system and filesystem, and `client undo` removes its own file only where every copy has one of a passing `removal`. Everywhere else both return the documented step for the user. A copy is an executable at a place that this page lists, or the first one in an absolute folder on the login path. A copy at any other place, such as an nvm folder, stays unseen.",
     "",

@@ -1,10 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { localClients } from "@ownmcp/actions/clients";
 import { build, buildDevelopment, buildLaunchers, executable } from "../build.ts";
 import { version } from "../src/version.ts";
+import { givenBy } from "./client-entry.ts";
 import { buildEngine, type Environment, isolatedEnvironment, onFinish, open, requestLines, row, run, scratch, script, startDaemon, stopPid, tracked, until, verdict } from "./harness.ts";
-import { long, type Target, targets } from "./installed-targets.ts";
+import { endAll, long, processCount, type Target, targets } from "./installed-targets.ts";
 
 type Layout = {
   readonly label: string;
@@ -95,18 +97,6 @@ const relocatedFixture = async (): Promise<Fixture> => {
   };
 };
 
-const processCount = async (file: string) => {
-  const name = path.basename(file);
-  const found = process.platform === "win32" ? await run(["tasklist.exe", "/FI", `IMAGENAME eq ${name}`, "/FO", "CSV", "/NH"]) : await run(["pgrep", "-x", name]);
-  return found.stdout.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("INFO:")).length;
-};
-
-const endAll = async (file: string) => {
-  const name = path.basename(file);
-  await (process.platform === "win32" ? run(["taskkill.exe", "/F", "/T", "/IM", name]) : run(["pkill", "-KILL", "-x", name]));
-  await until(async () => (await processCount(file)) === 0, 15_000, `The end of every ${name}`);
-};
-
 const installedLayout = (target: Target, label: string, root?: string): Layout => {
   const moved = (file: string) => (root === undefined ? file : path.join(root, path.relative(path.dirname(path.dirname(path.dirname(target.engine))), file)));
   const engine = moved(target.engine);
@@ -177,6 +167,20 @@ const commandRows = async (layout: Layout, env: Environment) => {
     const answer = JSON.stringify(answerTo(ran.stdout, 2));
     return verdict(ran.exitCode === 0 && answer.includes(`"structuredContent":${reportedBy(layout)}`), `${shown(ran)}, answer ${answer}`);
   });
+};
+
+const entryRows = async (layout: Layout, env: Environment) => {
+  for (const { id } of localClients) {
+    await row(`${layout.label}: the entry that client connect gives for ${id} starts from an unrelated directory and lists the tools`, async () => {
+      const connected = await run([layout.command, "client", "connect", "--client", id, "--json"], { env, cwd: unrelated("connect"), timeoutMs: 30_000 });
+      if (connected.exitCode !== 0) return verdict(false, shown(connected));
+      const { launch, add } = givenBy(connected.stdout);
+      const ran = await run(launch, { env, cwd: unrelated("entry"), stdin: requestLines(["server/discover"], ["tools/list"]), timeoutMs: 30_000 });
+      const listed = `${JSON.stringify(answerTo(ran.stdout, 2))}`.includes('"name":"ownmcp_status_show"');
+      const printed = add.length === 0 || add.slice(add.indexOf("--") + 1).join("\0") === launch.join("\0");
+      return verdict(ran.exitCode === 0 && listed && printed, `entry ${JSON.stringify(launch)}, command ${JSON.stringify(add)}, ${shown(ran)}`);
+    });
+  }
 };
 
 const environmentRows = async (layout: Layout, env: Environment) => {
@@ -294,6 +298,7 @@ const runtimeRow = (env: Environment) =>
 const allRows = async (layout: Layout, env: Environment, sessions: boolean) => {
   onFinish(layout.stop);
   await commandRows(layout, env);
+  await entryRows(layout, env);
   await environmentRows(layout, env);
   if (sessions) await sessionRows(layout, env);
   await unavailableRows(layout, env);

@@ -33,7 +33,7 @@ export const rootAt = (root: string, moved: Variables): Root => {
       ? { home: made(path.join(root, "home")), localAppData: made(path.join(root, "local")), appData: made(path.join(root, "roaming")), programFiles: made(path.join(root, "program files")) }
       : { home: made(path.join(root, "home")), root: made(path.join(root, "root")) };
   for (const directory of Object.values(moved)) made(directory);
-  const command = path.join(made(path.join(root, "Own MCP", "bin")), system === "win32" ? "ownmcp.exe" : "ownmcp");
+  const command = path.join(made(path.join(root, "Own MCP", "bin")), system === "win32" ? "ownmcp-stdio.exe" : "ownmcp-stdio");
   return { root, moved, data: made(path.join(root, "data")), surroundings: { roots, loginPath: [], variables: moved }, command };
 };
 
