@@ -1825,6 +1825,47 @@
         "additionalProperties": false
       }
     },
+    "account disconnect": {
+      "effect": "write",
+      "mcp": "desktopControl",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "maxLength": 12
+          }
+        },
+        "required": [
+          "account"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "paused",
+              "signedOut",
+              "disconnected",
+              "unsupported"
+            ]
+          }
+        },
+        "required": [
+          "account",
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    },
     "integration actions": {
       "effect": "read",
       "mcp": "none",
@@ -9837,6 +9878,152 @@
                     "action": {
                       "type": "string",
                       "enum": [
+                        "account disconnect"
+                      ]
+                    },
+                    "target": {
+                      "type": "string"
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "returned"
+                              ]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "active",
+                                "paused",
+                                "signedOut",
+                                "disconnected",
+                                "unsupported"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "failed"
+                              ]
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "error"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "by",
+                    "action",
+                    "target",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "owner"
+                              ]
+                            },
+                            "face": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "interface",
+                                    "command"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "face"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "assistant"
+                              ]
+                            },
+                            "profile": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "profile"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
                         "storage reclaim"
                       ]
                     },
@@ -10600,5 +10787,12 @@
         }
       }
     }
+  },
+  "breaking": {
+    "base": "sha256:4f71b1fd735eaf2d0f8f189629af0bab4b7412a53aec06a2c494ad11e9f75e66",
+    "candidate": "sha256:fa7f464b35445296995f7d975ec930abd57ab7a46183b9efc9f50cc343b75c3c",
+    "names": [
+      "activity device"
+    ]
   }
 }

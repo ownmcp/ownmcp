@@ -5,8 +5,9 @@ import { accountLayout, type ProcessTable } from "@ownmcp/browser/profile";
 import type { Fence, Person } from "@ownmcp/mirror/fence";
 import type { StoreState } from "@ownmcp/mirror/credential";
 import { Context, Effect, Exit, Layer, Logger, Result, Scope } from "effect";
+import { layerAccountTurns } from "../src/account-lifecycle.ts";
 import { layerAccountRegistry, layerRegistered } from "../src/account-registry.ts";
-import { AccountTurns, layerAccountTurns } from "../src/account-turns.ts";
+import { AccountTurns } from "../src/account-turns.ts";
 import { type AccountLimit, AccountRegistry, AccountSource } from "../src/accounts.ts";
 import { Mirror } from "../src/daemon.ts";
 import { AccountLease } from "../src/dispatch.ts";
@@ -36,7 +37,8 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
   const stores = Layer.effect(DeviceStores)(Effect.map(DeviceStores, seams.stores ?? ((held) => held)));
   const { lease } = scriptedLease(() => Effect.die(new Error("No account of this test calls its site.")));
   const layer = layerSavedAccounts(root, seams.table ?? noProcesses).pipe(
-    Layer.provideMerge(Layer.mergeAll(layerAccountTurns, stores, seams.lease ?? Layer.succeed(AccountLease)(lease))),
+    Layer.provideMerge(layerAccountTurns),
+    Layer.provideMerge(Layer.merge(stores, seams.lease ?? Layer.succeed(AccountLease)(lease))),
     Layer.provideMerge(layerRegistered),
     Layer.provideMerge(platformAt(root, seams.fixture).platform),
     Layer.provideMerge(registry),
@@ -93,11 +95,7 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
     publish,
     settle: (account: string) => run(Effect.result(saved.inSettledTurn(account, Effect.void))).then(Result.match({ onSuccess: () => "settled", onFailure: ({ _tag }) => _tag })),
     known: () => run(Context.get(context, AccountRegistry).known),
-    disconnect: async (account: string) => {
-      await run(Context.get(context, AccountRegistry).apply(account, { _tag: "Disconnect" }));
-      const state = await mirror();
-      if (state._tag === "Started") await run(state.handles.retire(account, "Disconnected"));
-    },
+    disconnect: (account: string) => run(Context.get(context, AccountTurns).disconnect(account)),
     close: () => (closing ??= Effect.runPromise(Scope.close(scope, Exit.void))),
   };
 };
