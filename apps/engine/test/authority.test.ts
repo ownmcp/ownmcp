@@ -638,7 +638,7 @@ describe("the desktop through catalog list and catalog call", () => {
     });
   });
 
-  test("D7: the same intent id again answers catalog call with the receipt of a committed, a rejected and an unsent write and with OutcomeUnknown for a lost one, sends nothing more, and only a first success names an attempt id", async () => {
+  test("D7: the same intent id again answers catalog call with the receipt of a committed and a rejected write and with OutcomeUnknown for a lost one, sends only an unsent one, and only a first success names an attempt id", async () => {
     const replies = new Map([
       ["unreadable", json(201, { account: "a", conversationId: "c-1", token: "t-1" })],
       ["refused", json(409, { applied: false, token: "t-1" })],
@@ -669,7 +669,7 @@ describe("the desktop through catalog list and catalog call", () => {
       unreadable: { first: "OutcomeUnknown", again: receipt("committed"), sent: 1 },
       refused: { first: "UpstreamChanged", again: receipt("rejected"), sent: 1 },
       lost: { first: "OutcomeUnknown", again: "OutcomeUnknown", sent: 1 },
-      paused: { first: "AccountPaused", again: receipt("not_sent"), sent: 0 },
+      paused: { first: "AccountPaused", again: { result: { id: expect.any(String) }, attemptId: expect.any(String) }, sent: 1 },
     });
   });
 });

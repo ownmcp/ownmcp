@@ -32,6 +32,7 @@ export const NextAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("wait_until"), ...Deadline }),
   Schema.Struct({ kind: Schema.Literal("repair_integration") }),
   Schema.Struct({ kind: Schema.Literal("check_outcome") }),
+  Schema.Struct({ kind: Schema.Literal("call_again") }),
   Schema.Struct({ kind: Schema.Literal("ask_the_user") }),
   Schema.Struct({ kind: Schema.Literal("read_current_settings"), ...ReadCurrent }),
 ]).pipe(Schema.toTaggedUnion("kind"));
@@ -105,6 +106,7 @@ const signInAgain = (): NextAction => ({ kind: "sign_in_again" });
 const correctInput = (): NextAction => ({ kind: "correct_input" });
 const repairIntegration = (): NextAction => ({ kind: "repair_integration" });
 const checkOutcome = (): NextAction => ({ kind: "check_outcome" });
+const callAgain = (): NextAction => ({ kind: "call_again" });
 const askTheUser = (): NextAction => ({ kind: "ask_the_user" });
 const waitUntil = ({ until, untilOrigin }: { readonly until: DateTime.Utc; readonly untilOrigin: Origin }): NextAction => ({ kind: "wait_until", until, untilOrigin });
 const readCurrentSettings = ({ read }: { readonly read: SettingsRead }): NextAction => ({ kind: "read_current_settings", read });
@@ -186,7 +188,7 @@ export const catalog = {
   SettingRefused: { code: "setting_refused", summary: "The operating system refused a setting of the desktop app.", details: (error) => [{ origin: "core", text: `The setting is ${error.setting}.` }], next: askTheUser },
   StorageFull: { code: "storage_full", summary: "A store could not grow to hold this change.", details: (error) => engineText(storageLimits[error.limit](error.store)), next: askTheUser },
   StoreLocked: { code: "store_locked", summary: "A store this call needs is locked.", next: askTheUser },
-  NetworkUnavailable: { code: "network_unavailable", summary: "A connection this call needs failed.", next: askTheUser },
+  NetworkUnavailable: { code: "network_unavailable", summary: "The site gave no answer, and the call had no effect. The user can check the device's internet connection or the site.", next: callAgain },
   SettingsConflict: { code: "settings_conflict", summary: "The edit names a revision that is no longer current or belongs to another target.", next: readCurrentSettings },
   SettingHistoryUnavailable: { code: "setting_history_unavailable", summary: "No earlier value of this setting is kept for the restore.", next: readCurrentSettings },
   SessionChanged: { code: "session_changed", summary: "The browser session no longer matches this call.", next: askTheUser },
@@ -238,6 +240,7 @@ const instructions: { readonly [K in NextAction["kind"]]: (action: Extract<NextA
   wait_until: (action) => `Wait until ${DateTime.formatIso(action.until)}, then call again. ${timeSources[action.untilOrigin]}`,
   repair_integration: () => "The integration needs a repair. Do not call it again until it is updated.",
   check_outcome: () => "Check the outcome of this attempt through its journal entry or receipt. Do not send the call again while its outcome is unknown.",
+  call_again: () => "Call again once without asking the user first, and after a second failure stop and ask the user.",
   ask_the_user: () => "Ask the user to act at the device, then call again.",
   read_current_settings: (action) => `Read the current settings through ${action.read}, then edit from the revision it returns.`,
 };

@@ -234,7 +234,6 @@ describe("the storage, network, session and settings classes", () => {
   test.each<[ToolResultError, string, Record<string, string>, string]>([
     [{ _tag: "StorageFull", store: "the mirror of account A", limit: "cannotGrow" }, "storage_full", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "StoreLocked" }, "store_locked", { kind: "ask_the_user" }, askTheUser],
-    [{ _tag: "NetworkUnavailable" }, "network_unavailable", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "SessionChanged" }, "session_changed", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "SessionUnavailable" }, "session_unavailable", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "SettingsConflict", read: "limit show" }, "settings_conflict", { kind: "read_current_settings", read: "limit show" }, "Engine advice: Read the current settings through limit show, then edit from the revision it returns."],
@@ -243,6 +242,17 @@ describe("the storage, network, session and settings classes", () => {
     const result = toToolResult(error);
     expect(result._meta[errorMeta]).toMatchObject({ class: error._tag, code, nextAction });
     expect(lines(error).filter((line) => line.startsWith("Engine advice:"))).toEqual([advice]);
+  });
+
+  test("tells a caller without an answer from the site that the call had no effect, what may be the problem and to call again once", () => {
+    const result = toToolResult({ _tag: "NetworkUnavailable" });
+    expect({ meta: result._meta[errorMeta], text: lines({ _tag: "NetworkUnavailable" }) }).toEqual({
+      meta: { class: "NetworkUnavailable", code: "network_unavailable", nextAction: { kind: "call_again" } },
+      text: [
+        "NetworkUnavailable (network_unavailable): The site gave no answer, and the call had no effect. The user can check the device's internet connection or the site.",
+        "Engine advice: Call again once without asking the user first, and after a second failure stop and ask the user.",
+      ],
+    });
   });
 
   test("reports a rate limit with no reset by its reason, with no instant and no wait", () => {
@@ -307,6 +317,13 @@ describe("a checkpoint and a denial by the site", () => {
       },
       { meta: { class: "RequestDenied", code: "request_denied", nextAction: { kind: "ask_the_user" } }, text: ["RequestDenied (request_denied): The site denied the request.", advice] },
     ]);
+  });
+});
+
+describe("the next action to call again", () => {
+  test("carries its kind alone, so no caller reads a cause from it", () => {
+    const accepts = (nextAction: Schema.Json) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)({ class: "StoreLocked", code: "store_locked", nextAction }, { onExcessProperty: "error" }));
+    expect({ bare: accepts({ kind: "call_again" }), caused: accepts({ kind: "call_again", cause: "network" }), unlisted: accepts({ kind: "try_later" }) }).toEqual({ bare: true, caused: false, unlisted: false });
   });
 });
 
