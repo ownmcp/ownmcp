@@ -115,7 +115,6 @@ describe("the calls that change this device", () => {
           yield* Effect.result(client["client group"]({ id: "ghost", desktopControl: true }));
           yield* Effect.result(client["client grant"]({ grant, expectedRevision: "old", edit: noEdit }));
           yield* Effect.result(client["client connect"]({ client: "codex-cli" }));
-          yield* Effect.result(client["client connect"]({ client: "codex-cli", profile: "ghost" }));
           yield* Effect.result(client["client undo"]({ client: "codex-cli" }));
           return described((yield* client["activity device"]({})).attempts).map(({ action, target, outcome }) => [action, target, outcome]);
         }),
@@ -123,7 +122,6 @@ describe("the calls that change this device", () => {
     );
     expect(outcomes).toEqual([
       ["client undo", "codex-cli", { kind: "failed", error: "ClientRegistrationChanged" }],
-      ["client connect", "codex-cli", { kind: "failed", error: "InputInvalid" }],
       ["client connect", "codex-cli", { kind: "returned", state: "client_managed", reason: "no_qualified_operation" }],
       ["client grant", stdio("work"), { kind: "failed", error: "SettingsConflict" }],
       ["client group", "ghost", { kind: "failed", error: "InputInvalid" }],
@@ -175,7 +173,7 @@ describe("the calls that change this device", () => {
         }),
       { setup: configurator(Effect.as(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release)), applied), Effect.succeed(removed)) },
     );
-    expect(during).toEqual([{ by, action: "client connect", target: "codex-cli", profile: "default", outcome: { kind: "unknown" } }]);
+    expect(during).toEqual([{ by, action: "client connect", target: "codex-cli", profile: "codex-cli", outcome: { kind: "unknown" } }]);
   });
 
   test("do their work and answer when the record cannot be written", async () => {

@@ -64,7 +64,7 @@ await script(async () => {
     const installations = [path.join(base["HOME"] ?? "", ".local", "share"), path.join(base["HOME"] ?? "", "Library", "Application Support"), data].map((root) => path.join(root, "dev.ownmcp.desktop", "installation"));
     const stored = installations.flatMap((file) => (fs.existsSync(file) ? [fs.readFileSync(file, "utf8").trim()] : []));
     const seen = { command, args, stored };
-    return verdict(command === fs.realpathSync.native(stdio) && stored.length === 1 && JSON.stringify(args) === JSON.stringify(["--client-profile", "default", "--installation", stored[0]]), JSON.stringify(seen));
+    return verdict(command === fs.realpathSync.native(stdio) && stored.length === 1 && JSON.stringify(args) === JSON.stringify(["--client-profile", "codex-cli", "--installation", stored[0]]), JSON.stringify(seen));
   });
 
   for (const project of projects) {

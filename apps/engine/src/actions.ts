@@ -11,7 +11,7 @@ import { grantDenied } from "@ownmcp/core/grant";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
-import { ClientConfigurator, type Configurator } from "./clients/configurator.ts";
+import { ClientConfigurator, type Configurator, readersOf } from "./clients/configurator.ts";
 import { installedClients } from "./clients/detect.ts";
 import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
@@ -21,6 +21,7 @@ import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, sh
 import { showStatus } from "./status.ts";
 import { reclaimStorage, showStorage } from "./storage-actions.ts";
 import { ShellControl } from "./supervised.ts";
+import { system } from "./system.ts";
 import { type EngineTool, engineTool } from "./tools.ts";
 
 const describe = (name: string) => {
@@ -43,6 +44,11 @@ const definitionOf = (client: LocalDefinition["id"]) => {
   return definition === undefined
     ? Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No assistant program with local setup has this id." }, { origin: "caller", text: client }], paths: ["/client"] })
     : Effect.succeed(definition);
+};
+
+const profileOf = (client: LocalDefinition["id"]) => {
+  const definition = localClients.find(({ id }) => id === client);
+  return (definition === undefined ? undefined : readersOf(system, definition)[0]) ?? client;
 };
 
 const attemptedBy = Effect.gen(function* () {
@@ -121,15 +127,12 @@ const handlers = {
       (outcome) => ({ action: "client grant", target: request.grant.principal, outcome }),
     ),
   "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
-  "client connect": ({ client, profile: id = defaultProfile }) =>
+  "client connect": ({ client, profile: id = profileOf(client) }) =>
     recorded(
       configured((configurator) =>
         Effect.gen(function* () {
           const definition = yield* definitionOf(client);
-          const profiles = yield* Profiles;
-          if (Option.isNone(yield* profiles.find(id))) {
-            return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }], paths: ["/profile"] });
-          }
+          yield* (yield* Profiles).open(id);
           return yield* configurator.connect({ client: definition, profile: id });
         }),
       ),

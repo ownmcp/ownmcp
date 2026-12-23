@@ -1,4 +1,5 @@
 import { ClientProfile } from "@ownmcp/actions/registry";
+import { defaultProfile } from "@ownmcp/contracts/profile";
 import { DateTime, Effect, Schema, Stream } from "effect";
 import { Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -6,6 +7,7 @@ import { usedAgo } from "$lib/used.ts";
 import { engine } from "$lib/shell.ts";
 import { places } from "../catalog.ts";
 import { AppRoute } from "../routes.ts";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon } from "../ui/icon.ts";
 import { BotIcon, ChevronRightIcon } from "../ui/icons.ts";
 import { rereading } from "./reads.ts";
@@ -15,7 +17,16 @@ const AssistantsMessage = UiSchema.TaggedEnum({
   Failed: { failure: Schema.String, at: Schema.Number },
 });
 
-const list = Effect.scoped(Effect.flatMap(engine, (client) => Effect.map(client["client list"]({}), (answer) => answer.profiles)));
+const list = Effect.scoped(Effect.flatMap(engine, (client) => Effect.map(client["client list"]({}), (answer) => answer.profiles.filter((profile) => profile.id !== defaultProfile || profile.usedAt !== undefined))));
+
+const none = <Msg>(h: Html.H<Msg>) =>
+  Empty(h).children(
+    EmptyHeader(h).children(
+      EmptyMedia(h, { variant: "icon" }).children(Icon(h, BotIcon)),
+      EmptyTitle(h).children("No assistants yet"),
+      EmptyDescription(h).children("Assistants you connect show up here."),
+    ),
+  );
 
 export const lastUse = (profile: ClientProfile, now: number) => usedAgo(profile.usedAt === undefined ? undefined : DateTime.toDateUtc(profile.usedAt), new Date(now));
 
@@ -40,7 +51,9 @@ export const Assistants = Html.component({
     h.div.class("contents").children(
       model.profiles === null
         ? null
-        : h.ul.class("bg-background divide-border flex flex-col divide-y overflow-hidden rounded-[10px] border").children(
+        : model.profiles.length === 0
+          ? none(h)
+          : h.ul.class("bg-background divide-border flex flex-col divide-y overflow-hidden rounded-[10px] border").children(
             model.profiles.map((profile) =>
               h.li.key(profile.id).children(
                 h.a
