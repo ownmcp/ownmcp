@@ -97,7 +97,9 @@ export type BuiltServices = Effect.Effect<Context.Context<JournalServices>, unkn
 
 export type StartedMirror = { readonly _tag: "Started"; readonly handles: Handles; readonly storage: Storage; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
 
-export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string } | StartedMirror;
+export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly locked: boolean } | StartedMirror;
+
+const unavailableFor = (error: unknown): MirrorState => ({ _tag: "Unavailable", detail: described(error), locked: error instanceof StoreLocked });
 
 export class Mirror extends Context.Service<Mirror, { readonly current: Effect.Effect<MirrorState>; readonly ensure: Effect.Effect<StartedMirror, unknown> }>()("ownmcp/engine/Mirror") {}
 
@@ -180,11 +182,11 @@ export const layerMirror = (place: MirrorPlace, check?: FenceCheck, shared: Buil
         const scope = yield* Scope.fork(lifetime, "sequential");
         const exit = yield* Effect.exit(Scope.provide(started(place, shared, check), scope));
         if (Exit.isFailure(exit)) yield* Scope.close(scope, exit);
-        state = Exit.isSuccess(exit) ? exit.value : { _tag: "Unavailable", detail: described(Cause.squash(exit.cause)) };
+        state = Exit.isSuccess(exit) ? exit.value : unavailableFor(Cause.squash(exit.cause));
         return exit;
       });
       const present = yield* Effect.exit(hasFence(place.installation));
-      if (Exit.isFailure(present)) state = { _tag: "Unavailable", detail: described(Cause.squash(present.cause)) };
+      if (Exit.isFailure(present)) state = unavailableFor(Cause.squash(present.cause));
       else if (present.value) yield* start;
       const ensure = one.withPermits(1)(
         Effect.uninterruptible(

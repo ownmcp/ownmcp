@@ -11,7 +11,7 @@ import type { Journal } from "@ownmcp/core/journal";
 import { filled, MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { compileRecipe } from "@ownmcp/core/recipe";
-import { Credentials, layerHeld, storeStateOf } from "@ownmcp/mirror/credential";
+import { type CredentialRef, Credentials, layerHeld, ready, storeStateOf, unavailable } from "@ownmcp/mirror/credential";
 import { StoreLocked } from "@ownmcp/mirror/gate";
 import { search } from "@ownmcp/mirror/search";
 import { StoreRefused } from "@ownmcp/mirror/store";
@@ -33,7 +33,7 @@ import { DeviceJournal, DeviceStores, DispatchJournal, journalFile, SettingsFile
 import { accountsOf, layerNoAccounts, mirrorIn } from "./admission-seams.ts";
 import { regranted } from "./grants.ts";
 import { actingAs, layerProfiles, owner, Principal, Profiles } from "../src/profiles.ts";
-import { keyFile, markerBody, markerId, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
+import { fileCredentials, keyFile, markerBody, markerId, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
 import {
   cacheRow,
   callAction,
@@ -46,6 +46,7 @@ import {
   runDaemon,
   scriptedLease,
   seedAccounts,
+  shifted,
   sourceWith,
   storeRows,
   testEndpoint,
@@ -987,5 +988,126 @@ describe("a running engine creates the stores of its first account", () => {
       }),
     );
     expect(outcomes).toEqual(Array.from({ length: 2 }, () => ({ refused: true, tries: 2, open: 0, next: "done" })));
+  });
+
+  const lockable = async (root: string, options: Parameters<typeof platformAt>[1] = {}, beforeLookup: (ref: CredentialRef) => Promise<void> = async () => undefined) => {
+    await seedAccounts(root, ["a"]);
+    await built(platformAt(root), () => Effect.void);
+    const service = { locked: true, asked: 0 };
+    const keys = fileCredentials(root);
+    const fixture = platformAt(root, {
+      ...options,
+      unavailable: () => service.locked,
+      credentials: {
+        ...keys,
+        lookup: (ref) => Effect.andThen(Effect.promise(() => beforeLookup(ref)), keys.lookup(ref)),
+        keyring: Effect.delay(Effect.sync(() => (service.asked++, service.locked ? unavailable("ItemLocked") : ready)), "20 millis"),
+      },
+    });
+    return { service, fixture };
+  };
+
+  test("S20: an account answers the next call after its key service is unlocked, and a look at its state alone opens nothing", async () => {
+    const { service, fixture } = await lockable(installation());
+    const seen = await built(fixture, (context) =>
+      Effect.gen(function* () {
+        const ask = yield* asking(context);
+        const whileLocked = yield* ask;
+        service.locked = false;
+        const looked = { mirror: mirrorIn(context)._tag, journal: (yield* statusOf(context)).readiness, opens: fixture.opens(), asked: service.asked };
+        return { whileLocked, looked, unlocked: yield* ask };
+      }),
+    );
+    expect({ ...seen, keys: fixture.createdKeys() }).toEqual({ whileLocked: "StoreLocked", looked: { mirror: "Unavailable", journal: "locked", opens: 0, asked: 1 }, unlocked: { id: "a" }, keys: [] });
+  });
+
+  for (const store of ["dispatch", "settings"])
+    test(`S21: an account whose ${store} key alone was locked at the start answers the next call after it is unlocked`, async () => {
+      const root = installation();
+      await seedAccounts(root, ["a"]);
+      await built(platformAt(root), () => Effect.void);
+      let keyLocked = true;
+      const seen = await built(platformAt(root, { unavailable: (ref) => keyLocked && ref.account === store }), (context) =>
+        Effect.gen(function* () {
+          const ask = yield* asking(context);
+          const whileLocked = { mirror: mirrorIn(context)._tag, answer: yield* ask };
+          keyLocked = false;
+          return { whileLocked, unlocked: yield* ask };
+        }),
+      );
+      expect(seen).toEqual({ whileLocked: { mirror: "Started", answer: "StoreLocked" }, unlocked: { id: "a" } });
+    });
+
+  test("S22: ten calls at once on a locked key service ask it once and read no key", async () => {
+    const { service, fixture } = await lockable(installation());
+    const seen = await built(fixture, (context) =>
+      Effect.gen(function* () {
+        const ask = yield* asking(context);
+        const lookups = fixture.keyLookups();
+        const replies = yield* Effect.all(Array.from({ length: 10 }, () => ask), { concurrency: "unbounded" });
+        return { replies: [...new Set(replies)], lookups: fixture.keyLookups() - lookups };
+      }),
+    );
+    expect({ ...seen, asked: service.asked }).toEqual({ replies: ["StoreLocked"], lookups: 0, asked: 1 });
+  });
+
+  const closedFor: Readonly<Record<string, { readonly lost?: string; readonly options?: Parameters<typeof platformAt>[1] }>> = {
+    "the fence key is gone": { lost: "fence" },
+    "the journal key is gone": { lost: "dispatch" },
+    "the Unicode library is missing": { options: { unicode: unicodeMissing } },
+  };
+
+  for (const [why, { lost, options }] of Object.entries(closedFor))
+    test(`S23: a call while ${why} asks for no key`, async () => {
+      const root = installation();
+      const { service, fixture } = await lockable(root, options);
+      service.locked = false;
+      if (lost !== undefined) rmSync(keyFile(root, { purpose: "journal", account: lost, generation: "0" }));
+      const seen = await built(fixture, (context) =>
+        Effect.gen(function* () {
+          const lookups = fixture.keyLookups();
+          return { answer: yield* Effect.flatten(asking(context)), lookups: fixture.keyLookups() - lookups };
+        }),
+      );
+      expect({ ...seen, asked: service.asked, keys: fixture.createdKeys() }).toEqual({ answer: "StoreLocked", lookups: 0, asked: 0, keys: [] });
+    });
+
+  test("S26: a call that arrives while another one opens the stores waits for them", async () => {
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const { service, fixture } = await lockable(installation(), {}, async (ref) => {
+      if (service.locked || ref.account !== "settings") return;
+      reached.resolve();
+      await release.promise;
+    });
+    const seen = await built(fixture, (context) =>
+      Effect.gen(function* () {
+        const ask = yield* asking(context);
+        service.locked = false;
+        const first = yield* Effect.forkChild(ask);
+        yield* Effect.promise(() => reached.promise);
+        const journal = (yield* statusOf(context)).readiness;
+        const second = yield* Effect.forkChild(ask);
+        yield* Effect.sleep("50 millis");
+        release.resolve();
+        return { journal, answers: [yield* Fiber.join(first), yield* Fiber.join(second)] };
+      }),
+    );
+    expect(seen).toEqual({ journal: "ready", answers: [{ id: "a" }, { id: "a" }] });
+  });
+
+  test("S27: a call after the unlock answers although the system clock went back since the last try", async () => {
+    const { service, fixture } = await lockable(installation());
+    const { clock, at } = shifted();
+    const seen = await built(fixture, (context) =>
+      Effect.gen(function* () {
+        const ask = Effect.provideService(yield* asking(context), Clock.Clock, clock);
+        const before = yield* ask;
+        at(new Date(Date.now() - 3_600_000).toISOString());
+        service.locked = false;
+        return { before, after: yield* ask };
+      }),
+    );
+    expect(seen).toEqual({ before: "StoreLocked", after: { id: "a" } });
   });
 });
