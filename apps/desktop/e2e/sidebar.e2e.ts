@@ -455,6 +455,30 @@ test.describe("the edge", () => {
     await expect(opener).toBeFocused();
   });
 
+  for (const { way, close } of [
+    { way: "the shortcut", close: (page: Page) => page.keyboard.press("ControlOrMeta+b") },
+    { way: "a narrow window", close: (page: Page) => page.setViewportSize(narrow) },
+  ]) {
+    test(`${way} moves focus from a link to the opener when many frames pass before the sidebar closes`, async ({ page }) => {
+      const { link, opener } = shell(page);
+      await link.focus();
+      await page.evaluate(() => {
+        const draw = window.requestAnimationFrame.bind(window);
+        let early = 30;
+        window.requestAnimationFrame = (callback) => {
+          if (early === 0) return draw(callback);
+          early -= 1;
+          queueMicrotask(() => callback(performance.now()));
+          return 0;
+        };
+      });
+      await close(page);
+      await expect(opener).toHaveAttribute("aria-expanded", "false");
+      await settle(page);
+      await expect(opener).toBeFocused();
+    });
+  }
+
   test("the opener still closes the sidebar after a resize, and the closed sidebar has no edge", async ({ page }) => {
     const { opener, edge, sidebar } = shell(page);
     await edge.focus();
