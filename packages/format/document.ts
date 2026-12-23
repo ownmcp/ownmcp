@@ -2,12 +2,14 @@ import { CoreType, coreVersion, resemblingCoreTypes } from "@ownmcp/contracts/co
 import { pointerOf } from "@ownmcp/contracts/errors";
 import { JsonPointer, Result, Schema, SchemaIssue } from "effect";
 import { BrandColor, logoFile } from "./brand.ts";
+import { coreGaps } from "./conformance.ts";
 import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Role } from "./profile.ts";
 import { canonicalJson } from "./json.ts";
 import { caseRepeats, sameJson } from "./request.ts";
 import { hostileSlotValues, routeOf } from "./route.ts";
 import { compileSelector, type Projection, select } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
+import { checkStyleSheet, compileTemplate, ViewRejected } from "./view.ts";
 
 export const formatName = "ownmcp.recipe";
 export const formatVersion = 1;
@@ -417,6 +419,16 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     return Result.getOrUndefined(selector);
   };
 
+  const viewAt = <A>(path: Path, check: () => A): A | undefined => {
+    try {
+      return check();
+    } catch (error) {
+      if (!(error instanceof ViewRejected)) throw error;
+      refuse(path, error.message);
+      return undefined;
+    }
+  };
+
   const contractOf = contracts();
   const addressing = new Map<string, ReadonlySet<string>>();
   const entityKeys = new Map<string, number>();
@@ -442,7 +454,11 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       const field = rowField(at("text", String(position)), fragment);
       if (field !== undefined && !typesOf(field).includes("string")) refuse(at("text", String(position)), `the entity schema declares no string field at ${fragment}`);
     }
-    if (entity.core !== undefined) continue;
+    if (entity.core !== undefined) {
+      const gaps = imported === undefined ? [] : coreGaps(entity.schema, entity.core);
+      for (const { path, reason } of gaps) refuse(at("core"), `the schema differs from ${coreVersion} ${entity.core} at ${pointerOf(path)}: ${reason}`);
+      continue;
+    }
     for (const core of resemblingCoreTypes(Object.keys(fields))) {
       hints.push({ declaration: `entities.${name}`, pointer: pointerOf(at()), core, text: `The entity resembles ${coreVersion} ${core}. Map it with "core": "${core}" to share the type.` });
     }
@@ -744,7 +760,14 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
 
   for (const [name, view] of Object.entries(document.views ?? {})) {
     if (!Object.hasOwn(entities, name)) refuse(["views", name], `entities declares no ${name}`);
-    for (const [binding, fragment] of Object.entries(view.bindings ?? {})) selectorAt(["views", name, "bindings", binding], fragment);
+    const bindings = Object.entries(view.bindings ?? {});
+    const template = viewAt(["views", name, "html"], () => compileTemplate(view.html));
+    viewAt(["views", name, "css"], () => checkStyleSheet(view.css ?? ""));
+    for (const field of new Set(template?.fields)) if (!bindings.some(([binding]) => binding === field)) refuse(["views", name, "html"], `bindings declares no ${field} for {{ ${field} }}`);
+    for (const [binding, fragment] of bindings) {
+      selectorAt(["views", name, "bindings", binding], fragment);
+      if (template !== undefined && !template.fields.includes(binding)) refuse(["views", name, "bindings", binding], `the template holds no {{ ${binding} }}`);
+    }
   }
 
   const [first, ...rest] = refusals;

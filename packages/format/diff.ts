@@ -1,7 +1,7 @@
 import { Effect, JsonPatch, JsonPointer, JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
 import type { ReplayCase } from "./cases.ts";
 import { type CompiledOperation, type CompiledRecipe, rolesOf, signedOutMarkersOf, type Task } from "./document.ts";
-import { type Gap, type GapBudget, gapBudget, type Located, within } from "./inclusion.ts";
+import { eachValue, type Gap, type GapBudget, gapBudget, type Located, mapSchema, within } from "./inclusion.ts";
 import { continuationOf, runCase } from "./replay.ts";
 import { sameJson } from "./request.ts";
 import type { Json } from "./source.ts";
@@ -51,18 +51,7 @@ const isObject = (value: Json | undefined): value is JsonObject => typeof value 
 const own = (value: JsonObject, name: string): Json | undefined => (Object.hasOwn(value, name) ? value[name] : undefined);
 const definitionsReference = "#/$defs/";
 const toolPath = (tool: string) => `/tools/${JsonPointer.escapeToken(tool)}`;
-const eachValue = (value: Json, map: (item: Json) => Json): Json => (isObject(value) ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name, map(item)])) : value);
 const replaced = (value: Json, name: string, map: (item: Json) => Json): Json => (isObject(value) && Object.hasOwn(value, name) ? { ...value, [name]: map(value[name] ?? null) } : value);
-
-const mapSchema = (schema: Json, visit: (node: JsonObject) => JsonObject): Json => {
-  if (!isObject(schema)) return schema;
-  const inner = Object.fromEntries(
-    Object.entries(schema).map(([name, value]) =>
-      name === "properties" || name === "$defs" ? [name, eachValue(value, (item) => mapSchema(item, visit))] : name === "items" || name === "additionalProperties" ? [name, mapSchema(value, visit)] : [name, value],
-    ),
-  );
-  return visit(inner);
-};
 
 const byText = (left: Json, right: Json) => {
   const [first, second] = [JSON.stringify(left), JSON.stringify(right)];

@@ -60,7 +60,7 @@ export const coreTypes = Record.keys(core);
 
 export const CoreType = Schema.Literals(coreTypes);
 
-const signatures: { readonly [T in CoreType]: ReadonlyArray<string> } = {
+export const coreFields: { readonly [T in CoreType]: ReadonlyArray<string> } = {
   Person: ["id", "name"],
   Conversation: ["id", "participantIds"],
   Message: ["id", "sentAt", "text"],
@@ -70,5 +70,5 @@ const signatures: { readonly [T in CoreType]: ReadonlyArray<string> } = {
 
 export const resemblingCoreTypes = (names: Iterable<string>): ReadonlyArray<CoreType> => {
   const present = new Set(names);
-  return coreTypes.filter((type) => signatures[type].every((name) => present.has(name)));
+  return coreTypes.filter((type) => coreFields[type].every((name) => present.has(name)));
 };
