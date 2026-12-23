@@ -17,7 +17,7 @@ export const buildMarker = (target: Target, buildId: string) => `ownmcp-build:${
 export type Requirement = { readonly member: string; readonly mode?: "0755"; readonly sha256?: string };
 export type Required = Readonly<Record<Target, readonly Requirement[]>>;
 
-export const gstPlugin = { member: "usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so", sha256: "7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8" } as const;
+export const gstPlugin = { member: "usr/lib/ownmcp/gstreamer-1.0/libgsttauriasset.so", sha256: "7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8" } as const;
 
 export const required: Required = {
   "darwin-aarch64": [
@@ -48,9 +48,9 @@ export const required: Required = {
     { member: "usr/lib/ownmcp/ownmcp-sqlcipher.node" },
     { member: "usr/lib/ownmcp/libownmcp-icu.so" },
     { member: "usr/lib/ownmcp/icudt79l.dat" },
-    { member: "usr/lib/OwnMCP/repair.txt" },
+    { member: "usr/lib/ownmcp/repair.txt" },
     gstPlugin,
-    { member: "usr/share/applications/OwnMCP.desktop" },
+    { member: "usr/share/applications/ownmcp.desktop" },
     { member: "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png" },
     { member: "usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png" },
     { member: "usr/share/icons/hicolor/256x256@2/apps/ownmcp-desktop.png" },
