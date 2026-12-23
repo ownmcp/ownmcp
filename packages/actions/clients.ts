@@ -424,11 +424,13 @@ const Managed = { state: Schema.Literal("client_managed"), destination: Schema.S
 
 const Registered = { receipt: Schema.String, destination: Schema.String, readiness: Schema.Literal("unverified"), next: Schema.String };
 
+const Access = { profile: Schema.optionalKey(ProfileId), withoutAccess: Schema.optionalKey(ProfileId) };
+
 export const Connected = Schema.Union([
-  Schema.Struct({ state: Schema.Literal("applied"), ...Registered }),
-  Schema.Struct({ state: Schema.Literal("already_registered"), ...Registered }),
-  Schema.Struct({ state: Schema.Literal("already_configured"), destination: Schema.String }),
-  Schema.Struct(Managed),
+  Schema.Struct({ state: Schema.Literal("applied"), ...Registered, ...Access }),
+  Schema.Struct({ state: Schema.Literal("already_registered"), ...Registered, ...Access }),
+  Schema.Struct({ state: Schema.Literal("already_configured"), destination: Schema.String, ...Access }),
+  Schema.Struct({ ...Managed, ...Access }),
   Unresolved,
 ]);
 

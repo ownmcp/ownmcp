@@ -135,11 +135,6 @@ export const decodeDocument = (format: Format, text: string): Decoded => {
   return { _tag: "Decoded", entry: withoutDefaults(servers[alias]) };
 };
 
-export const argumentAfter = (entry: Json | undefined, flag: string) => {
-  const args = isObject(entry) && Array.isArray(entry["args"]) ? entry["args"] : [];
-  return args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
-};
-
 const canonical = (value: Json): Json => {
   if (Array.isArray(value)) return value.map(canonical);
   if (isObject(value)) return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key] ?? null)]));

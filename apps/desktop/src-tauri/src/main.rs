@@ -36,14 +36,15 @@ use tauri::menu::IconMenuItem;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, RunEvent, State, Webview, WebviewWindow, WindowEvent, Wry};
-use tauri_plugin_autostart::ManagerExt;
+use tauri::{App, AppHandle, Manager, RunEvent, State, Webview, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
+use tauri_plugin_autostart::{AutoLaunchManager, ManagerExt};
 use tauri_plugin_deep_link::DeepLinkExt;
 
 const ENGINE: &str = if cfg!(windows) { "ownmcp-engine.exe" } else { "ownmcp-engine" };
 const WINDOW: &str = "main";
 const BACKGROUND: &str = "--background";
 const FORWARD_DEADLINE: Duration = Duration::from_secs(5);
+const CANNOT_START: &str = "OwnMCP cannot start";
 
 struct LoginItem(AppHandle);
 
@@ -53,9 +54,17 @@ impl Autostart for LoginItem {
     }
 
     fn set(&self, enabled: bool) -> Result<(), String> {
-        let launch = self.0.autolaunch();
-        if enabled { launch.enable() } else { launch.disable() }.map_err(|error| error.to_string())
+        set_autostart(&self.0.autolaunch(), enabled)
     }
+}
+
+fn set_autostart(launch: &AutoLaunchManager, enabled: bool) -> Result<(), String> {
+    if enabled { launch.enable() } else { launch.disable() }.map_err(|error| {
+        if enabled {
+            let _ = launch.disable();
+        }
+        error.to_string()
+    })
 }
 
 #[derive(Default)]
@@ -782,6 +791,64 @@ fn without_bus_details(message: &str) -> String {
     message.split(": ").take(2).collect::<Vec<_>>().join(": ")
 }
 
+type SetUp = Result<(), Box<dyn std::error::Error>>;
+
+fn background() -> bool {
+    std::env::args().any(|argument| argument == BACKGROUND)
+}
+
+fn unowned(error: &std::io::Error, directory: &std::path::Path) -> String {
+    use std::io::ErrorKind::{PermissionDenied, QuotaExceeded, ReadOnlyFilesystem, StorageFull};
+    match error.kind() {
+        PermissionDenied | QuotaExceeded | ReadOnlyFilesystem | StorageFull => format!(
+            "OwnMCP cannot save files in {}. Allow writing to the folder or make space on your device, then open OwnMCP again.",
+            directory.display()
+        ),
+        _ => failed(error),
+    }
+}
+
+fn failed(error: &dyn std::fmt::Display) -> String {
+    format!("{}. Restart your device, then open OwnMCP again.", error.to_string().trim_end_matches('.'))
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" {
+    fn gtk_init_check(count: *mut libc::c_int, arguments: *mut *mut *mut libc::c_char) -> libc::c_int;
+    fn gtk_main_iteration() -> libc::c_int;
+}
+
+#[cfg(target_os = "linux")]
+fn has_display() -> bool {
+    unsafe { gtk_init_check(std::ptr::null_mut(), std::ptr::null_mut()) != 0 }
+}
+
+fn refuse(reason: &str) -> ! {
+    eprintln!("{CANNOT_START}: {reason}");
+    if background() {
+        leave(1)
+    }
+    let message = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title(CANNOT_START)
+        .set_description(reason);
+    #[cfg(target_os = "linux")]
+    {
+        std::thread::spawn(move || {
+            message.show();
+            leave(1)
+        });
+        loop {
+            unsafe { gtk_main_iteration() };
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        message.show();
+        leave(1)
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn keep_webkit_from_realtimekit() {
     const WITHOUT_REAL_TIME_THREADS: semver::Version = semver::Version::new(2, 54, 1);
@@ -794,9 +861,24 @@ fn keep_webkit_from_realtimekit() {
     }
 }
 
+fn or_refuse(set_up: impl FnOnce(&mut App) -> SetUp + Send + 'static) -> impl FnOnce(&mut App) -> SetUp + Send + 'static {
+    move |app| {
+        if let Err(error) = set_up(app) {
+            app.state::<Background>().0.store(true, Ordering::SeqCst);
+            refuse(&failed(&error))
+        }
+        Ok(())
+    }
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     keep_webkit_from_realtimekit();
+    #[cfg(target_os = "linux")]
+    if !has_display() {
+        eprintln!("{CANNOT_START}: OwnMCP needs a desktop to show its window. Sign in to your desktop, then open OwnMCP again.");
+        leave(1)
+    }
     let (answered, answer) = channel();
     let builder = tauri::Builder::default();
     #[cfg(feature = "webview-probe")]
@@ -811,9 +893,8 @@ fn main() {
                 .build(),
         )
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if let Err(error) = own(app) {
-                eprintln!("the desktop app cannot start: {error}");
-                leave(1)
+            if own(app).is_err() {
+                return;
             }
             if !args.iter().any(|argument| argument == BACKGROUND) {
                 receive(app, args.into_iter().skip(1));
@@ -823,7 +904,11 @@ fn main() {
             tauri::plugin::Builder::<Wry, ()>::new("owner")
                 .setup(move |app, _| {
                     drop(answered);
-                    Ok(own(app)?)
+                    if let Err(error) = own(app) {
+                        tauri_plugin_single_instance::destroy(app);
+                        refuse(&unowned(&error, &app.path().app_data_dir()?))
+                    }
+                    Ok(())
                 })
                 .build(),
         )
@@ -839,14 +924,17 @@ fn main() {
         .manage(Links::default())
         .manage(Shown::default())
         .manage(Bridge::default())
-        .manage(Background(AtomicBool::new(std::env::args().any(|argument| argument == BACKGROUND))))
+        .manage(Background(AtomicBool::new(background())))
         .invoke_handler(probed(admitting(with_commands!(handler))))
         .on_page_load(|webview, payload| {
             if webview.label() == WINDOW && payload.event() == PageLoadEvent::Started {
                 release(webview);
             }
         })
-        .setup(|app| {
+        .setup(or_refuse(|app| {
+            for window in &app.config().app.windows {
+                WebviewWindowBuilder::from_config(app.handle(), window)?.build()?;
+            }
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             app.manage(Presence::default());
@@ -870,7 +958,7 @@ fn main() {
             present(app.handle(), false);
             eprintln!("started");
             Ok(())
-        })
+        }))
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -884,7 +972,7 @@ fn main() {
             eprintln!("ForwardFailed: {}", without_bus_details(&message));
             leave(4)
         }
-        Err(error) => panic!("the desktop app cannot start: {error}"),
+        Err(error) => refuse(&failed(&error)),
     };
     app.run(|app, event| match event {
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
@@ -999,6 +1087,59 @@ mod tests {
             .collect();
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(modes, [0o700, 0o700, 0o700]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_login_item_that_a_full_disk_refuses_leaves_the_setting_off_and_no_file() {
+        use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+        const HOME: &str = "OWNMCP_TEST_LOGIN_HOME";
+        let name = "tests::a_login_item_that_a_full_disk_refuses_leaves_the_setting_off_and_no_file";
+        let Some(home) = std::env::var_os(HOME).map(std::path::PathBuf::from) else {
+            let home = std::env::temp_dir().join(format!("ownmcp-login-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(home.join(".config/autostart")).expect("a home directory");
+            let run = std::process::Command::new(std::env::current_exe().expect("this test program"))
+                .args(["--exact", name])
+                .env("HOME", &home)
+                .env(HOME, &home)
+                .output()
+                .expect("a run with its own home");
+            let _ = std::fs::remove_dir_all(&home);
+            assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
+            return;
+        };
+        let app = mock_builder()
+            .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+            .build(tauri::generate_context!(test = true))
+            .expect("the app builds");
+        let entry = home.join(".config/autostart").join(format!("{}.desktop", app.package_info().name));
+        std::os::unix::fs::symlink("/dev/full", &entry).expect("an entry on a full disk");
+        let launch = app.autolaunch();
+        let refused = crate::set_autostart(&launch, true).expect_err("a refusal");
+        let after = (launch.is_enabled().expect("the setting"), entry.symlink_metadata().is_ok());
+        let again = (crate::set_autostart(&launch, true), launch.is_enabled().expect("the setting"));
+        assert!(refused.contains("No space left on device"), "{refused}");
+        assert_eq!((after, again), ((false, false), (Ok(()), true)));
+    }
+
+    #[test]
+    fn a_folder_that_takes_no_file_names_itself_and_another_error_names_the_restart() {
+        use std::io::{Error, ErrorKind};
+        let folder = std::path::Path::new("/home/ada/OwnMCP");
+        let save = "OwnMCP cannot save files in /home/ada/OwnMCP. Allow writing to the folder or make space on your device, then open OwnMCP again.";
+        for kind in [
+            ErrorKind::ReadOnlyFilesystem,
+            ErrorKind::PermissionDenied,
+            ErrorKind::StorageFull,
+            ErrorKind::QuotaExceeded,
+        ] {
+            assert_eq!(crate::unowned(&Error::from(kind), folder), save, "{kind:?}");
+        }
+        assert_eq!(
+            crate::unowned(&Error::other("The lock is broken."), folder),
+            "The lock is broken. Restart your device, then open OwnMCP again."
+        );
     }
 
     #[test]

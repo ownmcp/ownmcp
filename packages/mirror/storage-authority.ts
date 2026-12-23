@@ -5,11 +5,16 @@ import { Array as Arr, Effect, Exit, Order, Schema, type Scope, Semaphore } from
 import { type SqlClient, SqlError } from "effect/sql";
 import { ExportIoFailed } from "./snapshot.ts";
 import { availableAt, isKnown } from "./storage.ts";
-import { exportDiagnosed, fileLimitOf } from "./storage-limit.ts";
+import { codedLimitOf, exportDiagnosed, fileLimitOf } from "./storage-limit.ts";
 
 export type StorageFull = Extract<CatalogError, { readonly _tag: "StorageFull" }>;
 
 export const storageFull = (store: string, limit: StorageFull["limit"]): StorageFull => ({ _tag: "StorageFull", store, limit });
+
+export const fullOf = (store: string, directory: string, cause: unknown): StorageFull | undefined => {
+  const limit = codedLimitOf(cause, directory);
+  return limit === undefined ? undefined : storageFull(store, limit);
+};
 
 export type PoolLimit = Exclude<StorageFull["limit"], "cannotGrow">;
 

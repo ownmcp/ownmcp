@@ -126,6 +126,7 @@
                           "InvalidConfig",
                           "ConfigUnreadable",
                           "ReadOnly",
+                          "NotSaved",
                           "InstalledCommandMissing",
                           "ClientRegistrationChanged",
                           "ClientRegistrationBusy"
@@ -253,6 +254,7 @@
                                 "InvalidConfig",
                                 "ConfigUnreadable",
                                 "ReadOnly",
+                                "NotSaved",
                                 "InstalledCommandMissing",
                                 "ClientRegistrationChanged",
                                 "ClientRegistrationBusy"

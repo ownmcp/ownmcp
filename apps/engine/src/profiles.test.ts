@@ -1,9 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
+import promises from "node:fs/promises";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Stream } from "effect";
 import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
+import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { Accounts } from "./admission.ts";
 import { accountsOf } from "../test/admission-seams.ts";
@@ -137,11 +139,83 @@ describe("grant storage", () => {
         fs.rmSync(file);
         fs.mkdirSync(path.join(file, "occupied"), { recursive: true });
         const unsaved = tagOf(yield* Effect.result(regranted(granted("work"))));
-        return { unknown, unsaved, held: yield* profiles.grant(stdio("work")) };
+        return { unknown, unsaved, held: yield* profiles.grant(stdio("work")), files: fs.readdirSync(path.dirname(file), { recursive: true }).map(String).toSorted() };
       }),
     );
-    expect(answers).toEqual({ unknown: "InputInvalid", unsaved: "OutcomeUnknown", held: closedGrant(stdio("work")) });
+    expect(answers).toEqual({ unknown: "InputInvalid", unsaved: "NotSaved", held: closedGrant(stdio("work")), files: ["profiles.json", path.join("profiles.json", "occupied")] });
   });
+
+  test("a new profile and the program it is chosen for are both in the file after one save, when every later save fails", async () => {
+    const file = storeWith(withoutGrants);
+    const { writeFile } = promises;
+    const failing = spyOn(promises, "writeFile").mockImplementation(() => Promise.reject(new Error("no more writes"))).mockImplementationOnce(writeFile);
+    try {
+      await opened(file, Effect.flatMap(Profiles, (profiles) => Effect.ignore(profiles.open("private", "codex-cli"))));
+    } finally {
+      failing.mockRestore();
+    }
+    const reloaded = await opened(file, Effect.flatMap(Profiles, (profiles) => Effect.all({ known: Effect.map(profiles.find("private"), Option.isSome), chosen: profiles.chosenFor("codex-cli") })));
+    expect(reloaded).toEqual({ known: true, chosen: "private" });
+  });
+
+  test("a save that is interrupted ends before the next one starts, so the file holds the rights in memory", async () => {
+    const file = storeWith(withoutGrants);
+    const { writeFile } = promises;
+    const [reached, release] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const slow = spyOn(promises, "writeFile").mockImplementationOnce(async (...args) => {
+      reached.resolve();
+      await release.promise;
+      await writeFile(...args);
+    });
+    try {
+      const held = await opened(
+        file,
+        Effect.gen(function* () {
+          const profiles = yield* Profiles;
+          const used = yield* Effect.forkChild(profiles.used("work", Option.none()), { startImmediately: true });
+          yield* Effect.promise(() => reached.promise);
+          const ended = yield* Effect.forkChild(Fiber.interrupt(used), { startImmediately: true });
+          const changed = yield* Effect.forkChild(profiles.setGroup("work", true), { startImmediately: true });
+          yield* Effect.raceFirst(Fiber.await(changed), Effect.sleep("200 millis"));
+          yield* Effect.sync(() => release.resolve());
+          yield* Fiber.await(changed);
+          yield* Fiber.await(ended);
+          yield* Effect.sleep("100 millis");
+          return (yield* profiles.all).find(({ id }) => id === "work")?.desktopControl;
+        }),
+      );
+      const saved = (JSON.parse(fs.readFileSync(file, "utf8")) as typeof withoutGrants).profiles.find(({ id }) => id === "work")?.desktopControl;
+      expect({ held, saved }).toEqual({ held: true, saved: true });
+    } finally {
+      slow.mockRestore();
+    }
+  });
+
+  test("a full disk refuses a change with StorageFull, keeps the held rights at the saved ones without a temporary file, and takes the change once there is room", () =>
+    onDisk("full-profiles", async (disk) => {
+      const file = path.join(disk.root, "profiles.json");
+      const before = JSON.stringify(withoutGrants);
+      fs.writeFileSync(file, before);
+      const seen = await opened(
+        file,
+        Effect.gen(function* () {
+          const profiles = yield* Profiles;
+          const held = Effect.map(profiles.all, (all) => all.find(({ id }) => id === "work")?.desktopControl);
+          yield* Effect.sync(() => disk.fill());
+          const refused = yield* Effect.flip(profiles.setGroup("work", true));
+          const full = { refused, held: yield* held, saved: fs.readFileSync(file, "utf8") === before, files: fs.readdirSync(disk.root) };
+          yield* Effect.sync(disk.free);
+          yield* profiles.setGroup("work", true);
+          return { full, held: yield* held };
+        }),
+      );
+      const after = await opened(file, Effect.flatMap(Profiles, ({ find }) => find("work")));
+      expect({ ...seen, after: Option.getOrUndefined(after)?.desktopControl }).toEqual({
+        full: { refused: { _tag: "StorageFull", store: "the client profiles", limit: "volume" }, held: false, saved: true, files: ["profiles.json"] },
+        held: true,
+        after: true,
+      });
+    }));
 
   test("the grant stream of a profile emits on a grant change and stays quiet on a change of its label", async () => {
     const file = storeWith(withoutGrants);

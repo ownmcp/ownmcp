@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { homedir } from "node:os";
 import { Clock, Duration, Effect, Exit, Fiber, Layer, type Scope } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
@@ -46,12 +47,12 @@ const started = (answer: Answer, run: Effect.Effect<unknown, EngineError, Transp
 const gaps = (times: readonly number[]) => [...new Set(times.slice(1).map((time, index) => time - (times[index] ?? 0)))];
 
 describe("the start of the stdio shim", () => {
-  test("starts the desktop app beside the engine with --background when no endpoint answers", async () => {
-    const spawned: { readonly command: string; readonly args: readonly unknown[] }[] = [];
+  test("starts the desktop app beside the engine with --background, outside the folder of its caller, when no endpoint answers", async () => {
+    const spawned: { readonly command: string; readonly args: readonly unknown[]; readonly cwd: string | undefined }[] = [];
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.andThen(
         Effect.sync(() => {
-          if (ChildProcess.isStandardCommand(command)) spawned.push({ command: command.command, args: command.args });
+          if (ChildProcess.isStandardCommand(command)) spawned.push({ command: command.command, args: command.args, cwd: command.options.cwd });
         }),
         Effect.die(new Error("The test starts no process.")),
       ),
@@ -61,7 +62,7 @@ describe("the start of the stdio shim", () => {
       DesktopApp.layer.pipe(Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(spawner))),
     );
     await Effect.runPromise(Effect.exit(Effect.scoped(reach(Effect.succeed(target)))).pipe(Effect.provide(services)));
-    expect(spawned).toEqual([{ command: desktopApp(process.execPath), args: ["--background"] }]);
+    expect(spawned).toEqual([{ command: desktopApp(process.execPath), args: ["--background"], cwd: homedir() }]);
   });
 
   test("connects to an endpoint that appears 9.9 s after its start, trying every 100 ms after it started the desktop app", async () => {
