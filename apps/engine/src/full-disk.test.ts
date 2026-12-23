@@ -251,6 +251,35 @@ test("a read whose disk gets full after its request counts once against the limi
     expect({ refused, later, restarted, sent: [first.site.requests(), next.site.requests()] }).toEqual({ refused: "StorageFull", later: ["answered", "RateLimited"], restarted: "RateLimited", sent: [["session", "session"], []] });
   }));
 
+const fullRegister = full("the account register");
+
+const receipt = { result: { duplicateOf: expect.any(String), outcome: "committed" } };
+
+describe("an engine that starts again on the disk that got full", () => {
+  test.each<readonly [string, "leaves" | "is recorded", unknown, Array<string | null>]>([
+    ["right after a message left", "leaves", unknown, ["sendMessage", "dispatched", "maybe_committed"]],
+    ["after its receipt was written", "is recorded", receipt, ["sendMessage", "settled", "committed"]],
+  ])("%s, sends nothing again, and answers what the journal knows once there is space", (_, moment, known, claim) =>
+    onDisk("full-restart", async (disk) => {
+      const first = await running(disk, ({ operation }) => {
+        if (moment === "leaves" && operation === "sendMessage") disk.fill();
+        return undefined;
+      });
+      const send = ({ ask }: typeof first) => ask("tool call", calls.write);
+      await send(first);
+      if (moment === "is recorded") disk.fill();
+      await first.stop();
+      disk.free();
+      disk.fill();
+      const next = await started(disk);
+      const refused = await send(next);
+      disk.free();
+      const later = await send(next);
+      await next.stop();
+      expect({ refused, later, claims: await next.claims(), messages: [first.site.mutations(), next.site.mutations()], requests: next.site.requests() }).toEqual({ refused: fullRegister, later: known, claims: [claim], messages: [1, 0], requests: [] });
+    }));
+});
+
 const fullList = full("the list of accounts");
 
 const overRegistry = async (root: string, options: Parameters<typeof platformAt>[1]) => {
@@ -264,6 +293,7 @@ const overRegistry = async (root: string, options: Parameters<typeof platformAt>
 const holder = `
 import { Database } from "bun:sqlite";
 const db = new Database(process.env.REGISTRY);
+if (process.env.ALONE === "yes") db.exec("PRAGMA locking_mode = EXCLUSIVE");
 db.exec("BEGIN IMMEDIATE");
 console.log("held");
 await Bun.stdin.text();
@@ -271,8 +301,8 @@ db.exec("ROLLBACK");
 db.close();
 `.replaceAll("\n", " ");
 
-const whileHeld = async <A>(root: string, use: () => Promise<A>) => {
-  const other = Bun.spawn([process.execPath, "-e", holder], { env: { ...process.env, REGISTRY: registryFile(root) }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+const whileHeld = async <A>(root: string, use: () => Promise<A>, alone = false) => {
+  const other = Bun.spawn([process.execPath, "-e", holder], { env: { ...process.env, REGISTRY: registryFile(root), ALONE: alone ? "yes" : "no" }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
   await other.stdout.getReader().read();
   try {
     return await use();
@@ -304,16 +334,16 @@ describe("an account on a full disk", () => {
       expect({ pause, paused, resume, resumed }).toEqual({ pause: [{ ...fullList, accountRuns: true }, ["active"], fullJournal, 0], paused: { account: named, state: "paused" }, resume: [fullList, ["paused"]], resumed: { account: named, state: "active" } });
     }));
 
-  test("a pause and a resume that another process keeps from the disk change nothing, and work once it is gone", async () => {
+  test("a pause and a resume that another process keeps from the disk change nothing, only the pause of a running account says that it runs, and both work once it is gone", async () => {
     const root = scratch("held-pause");
     const [named = ""] = await joinedIn(root, 1);
     const { ask, stop } = await overRegistry(root, {});
     const pause = await whileHeld(root, async () => [await ask("account pause", { account: named }), await statesIn(ask)]);
     const paused = await ask("account pause", { account: named });
-    const resume = await whileHeld(root, async () => [await ask("account resume", { account: named }), await statesIn(ask)]);
+    const resume = await whileHeld(root, async () => [await ask("account pause", { account: named }), await ask("account resume", { account: named }), await statesIn(ask)]);
     const resumed = await ask("account resume", { account: named });
     await stop();
-    expect({ pause, paused, resume, resumed }).toEqual({ pause: [{ _tag: "NotSaved", accountRuns: true }, ["active"]], paused: { account: named, state: "paused" }, resume: [{ _tag: "NotSaved" }, ["paused"]], resumed: { account: named, state: "active" } });
+    expect({ pause, paused, resume, resumed }).toEqual({ pause: [{ _tag: "NotSaved", accountRuns: true }, ["active"]], paused: { account: named, state: "paused" }, resume: [{ _tag: "NotSaved" }, { _tag: "NotSaved" }, ["paused"]], resumed: { account: named, state: "active" } });
   }, 120_000);
 
   const joining = (root: string, refusing: (refused: () => Promise<unknown>) => Promise<unknown>) =>
@@ -367,12 +397,41 @@ describe("an account on a full disk", () => {
     }));
 });
 
+test("a registry that failed at the start answers at once while another process holds it, and answers its accounts once it is gone", () =>
+  onDisk("held-later", async (disk) => {
+    const [named = ""] = await joinedIn(disk.root, 1);
+    disk.fill();
+    await inRegistry(disk.root, (registry) =>
+      Effect.promise(async () => {
+        const known = () => Effect.runPromise(Effect.match(registry.known, { onFailure: ({ _tag }) => _tag, onSuccess: (rows) => rows.map((row) => row.account) }));
+        disk.free();
+        const waits: Array<number> = [];
+        const held = await whileHeld(
+          disk.root,
+          async () => {
+            const answers = [];
+            for (let time = 0; time < 3; time += 1) {
+              const asked = performance.now();
+              answers.push(await known());
+              waits.push(performance.now() - asked);
+            }
+            return answers;
+          },
+          true,
+        );
+        expect({ held, after: await known() }).toEqual({ held: ["StoreRefused", "StoreRefused", "StoreRefused"], after: [named] });
+        expect(Math.min(...waits)).toBeLessThan(10_000);
+      }),
+    );
+  }), 60_000);
+
 const actions: ReadonlyArray<readonly [string, (named: string) => object, unknown]> = [
   ["account list", () => ({}), { accounts: [expect.objectContaining({ state: "active" })] }],
   ["account pause", (named) => ({ account: named }), expect.objectContaining({ state: "paused" })],
   ["tool call", (named) => ({ tool: "whoami", account: named, input: {} }), expect.objectContaining({ observation: expect.anything() })],
   ["limit show", (named) => ({ account: named }), expect.objectContaining({ limits: expect.any(Array) })],
   ["attempt list", (named) => ({ tool: "send_message", account: named }), { attempts: [] }],
+  ["attempt show", (named) => ({ tool: "send_message", account: named, intentId: "i-1" }), { state: "absent" }],
   ["catalog list", () => ({}), { tools: expect.any(Array) }],
   ["storage show", () => ({}), expect.objectContaining({ accounts: [expect.anything()] })],
 ];
@@ -450,7 +509,7 @@ describe("an unlock on a full disk", () => {
       await stop();
       expect({ whileLocked, refused, after, messages: site.mutations(), reads }).toEqual({
         whileLocked: { _tag: "StoreLocked" },
-        refused: [full("the account register"), full("the account register"), 0],
+        refused: [fullRegister, fullRegister, 0],
         after: sentOnce.later,
         messages: 1,
         reads: ["live", "mirror"].map((source) => expect.objectContaining({ observation: expect.objectContaining({ source }) })),
