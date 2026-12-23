@@ -117,6 +117,21 @@ describe("storage limit diagnosis", () => {
       expect(await readdir(directory)).toEqual([]);
     }));
 
+  test("a store that does not open in a folder that takes no change names no limit and fails nothing", () =>
+    scratch(async (directory) => {
+      const readOnly = (syscall: string) => () => {
+        throw Object.assign(new Error(`EROFS: read-only file system, ${syscall}`), { code: "EROFS", errno: -30, syscall });
+      };
+      const spies = [spyOn(fs, "writeFileSync").mockImplementation(readOnly("open")), spyOn(fs, "rmSync").mockImplementation(readOnly("unlink"))];
+      try {
+        const native = asSqlError(Object.assign(new Error("unable to open database file"), { code: 14, extendedCode: 14, errno: 14, osErrno: 30, operation: "verify" }));
+        const coded = Object.assign(new Error("unable to open database file"), { code: "SQLITE_CANTOPEN" });
+        expect([await Effect.runPromise(creationLimitOf(path.join(directory, "store.db"), native)), codedLimitOf(coded, directory)]).toEqual([undefined, undefined]);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+    }));
+
   test("I/O and integrity errors keep their own path and name no storage limit", () => {
     expect({
       io: limitOf(asSqlError(native(10, linuxEio)), ample, "linux"),

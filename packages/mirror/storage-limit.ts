@@ -92,7 +92,7 @@ const writeLimitIn = (directory: string) => {
   } catch (error) {
     return codedLimitOf(error, directory);
   } finally {
-    fs.rmSync(probe, { force: true });
+    if (fs.existsSync(probe)) fs.rmSync(probe, { force: true });
   }
 };
 
