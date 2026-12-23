@@ -410,6 +410,14 @@ export const Step = Schema.Struct({
 
 export type Step = typeof Step.Type;
 
+export const Registration = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("valid"), profile: ProfileId }),
+  Schema.Struct({ state: Schema.Literal("other_installation"), profile: ProfileId, step: Step }),
+  Schema.Struct({ state: Schema.Literals(["changed", "absent", "unknown"]) }),
+]);
+
+export type Registration = typeof Registration.Type;
+
 export const observedKinds = ["absent", "own_fingerprint", "foreign_entry"] as const;
 
 export type ObservedKind = (typeof observedKinds)[number];

@@ -1,9 +1,9 @@
-import { alias, type Connected, type FileOperation, type Launch, launchOf, type LocalClient, localClients, type ManagedReason, type ObservedKind, type Step, type System, type Undone } from "@ownmcp/actions/clients";
+import { alias, type Connected, type FileOperation, type Launch, launchOf, type LocalClient, localClients, type ManagedReason, type ObservedKind, type Registration, type Step, type System, type Undone } from "@ownmcp/actions/clients";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp/contracts/profile";
-import { Context, Effect, Option, Schema } from "effect";
+import { Context, Duration, Effect, Option, Schema } from "effect";
 import { argumentAfter, argumentsText, commandOf, decodeDocument, entryText, fingerprintOf } from "./document.ts";
-import { asideOf, generationAt, identityOf, inodeOf, isRefusal, moveAside, type Observed, observe, publishVacant, removeFile, stage, stageOf } from "./files.ts";
+import { asideOf, generationAt, identityOf, inodeOf, isRefusal, moveAside, type Contents, type Observed, observe, publishVacant, removeFile, sharedContents, stage, stageOf } from "./files.ts";
 import type { Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, type Surroundings } from "./places.ts";
 
@@ -18,10 +18,12 @@ export type Settings = {
   readonly command: string | undefined;
   readonly qualifies: (client: LocalClient, operation: FileOperation, destination: string) => Effect.Effect<boolean>;
   readonly reached?: (point: Point) => Effect.Effect<void>;
+  readonly contents?: (file: string) => Promise<Contents>;
 };
 
 export type Configurator = {
   readonly profileIn: (client: LocalClient) => Effect.Effect<string | undefined>;
+  readonly registration: (client: LocalClient, admits: (profile: string) => Effect.Effect<boolean>) => Effect.Effect<Registration>;
   readonly connect: (request: { readonly client: LocalClient; readonly profile: string; readonly ready?: Effect.Effect<void, CatalogError> }) => Effect.Effect<Connected, CatalogError>;
   readonly undo: (request: { readonly client: LocalClient }) => Effect.Effect<Undone, CatalogError>;
   readonly reconcile: Effect.Effect<void>;
@@ -34,6 +36,10 @@ type Entry = { readonly [name: string]: Schema.Json };
 type Intended = { readonly launch: Launch; readonly entry: Entry; readonly fingerprint: string };
 
 type Seen = { readonly _tag: "Absent"; readonly directory: boolean } | { readonly _tag: "File"; readonly fingerprint: string | undefined; readonly outdated: boolean; readonly generation: string };
+
+const registrationWithin = Duration.seconds(1);
+
+const unknownRegistration: Registration = { state: "unknown" };
 
 const sameDestination = (system: System, client: LocalClient) => (other: LocalClient) =>
   other.format.format === client.format.format && JSON.stringify(other.systems[system].destination) === JSON.stringify(client.systems[system].destination);
@@ -151,6 +157,31 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       const profile = argumentAfter(decoded.entry, "--client-profile") ?? (outdated ? defaultProfile : undefined);
       return isProfile(profile) ? profile : undefined;
     }).pipe(Effect.orElseSucceed(() => undefined));
+
+  const contentsIn = sharedContents(settings.contents);
+
+  const registration: Configurator["registration"] = (client, admits) =>
+    Effect.gen(function* () {
+      if (settings.command === undefined) return unknownRegistration;
+      const target = yield* targetOf(client, yield* journal.latestReceipt(osUser, readersOf(system, client), alias));
+      const contents = yield* contentsIn(target.path);
+      if (contents._tag === "Absent") return { state: "absent" as const };
+      if (contents._tag === "Unreadable") return unknownRegistration;
+      const decoded = decodeDocument(client.format, contents.text);
+      if (decoded._tag === "Invalid") return unknownRegistration;
+      if (decoded.entry === undefined) return { state: "absent" as const };
+      const named = argumentAfter(decoded.entry, "--client-profile");
+      if (isOutdated(decoded.entry)) {
+        const profile = isProfile(named) ? named : defaultProfile;
+        return { state: "other_installation" as const, profile, step: argumentsStep(client, yield* intended(client, profile)) };
+      }
+      if (!isProfile(named) || fingerprintOf(decoded.entry) !== (yield* intended(client, named)).fingerprint || !(yield* admits(named))) return { state: "changed" as const };
+      return { state: "valid" as const, profile: named };
+    }).pipe(
+      Effect.timeoutOption(registrationWithin),
+      Effect.map(Option.getOrElse(() => unknownRegistration)),
+      Effect.orElseSucceed(() => unknownRegistration),
+    );
 
   const connecting: Configurator["connect"] = ({ client, profile, ready = Effect.void }) =>
     Effect.gen(function* () {
@@ -275,5 +306,5 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const reconcile = Effect.flatMap(journal.open, (operations) => Effect.forEach(operations, (operation) => Effect.catchDefect(reconcileOne(operation), leftOpen(operation)), { discard: true }));
 
-  return { profileIn, connect, undo, reconcile };
+  return { profileIn, registration, connect, undo, reconcile };
 };
