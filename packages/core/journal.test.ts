@@ -793,6 +793,33 @@ describe("the attempt record", () => {
     );
   });
 
+  test("the accounts of an intent are those of its attempts in one scope, and an unsent attempt keeps its account through a new attempt, a refused one and one cut off", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const budget = budgetOf();
+          const task = writeOf({ intent: "i-1" });
+          const cut = { options: { at: (step: Step) => (step === "claim" ? Effect.die(new Error("cut at claim")) : Effect.void) } };
+          const accounts = (journal: Journal) => journal.accountsOf("profile-1", "i-1");
+          const release = (journal: Journal) => Effect.flatMap(journal.admit(budget, task), ({ claim }) => journal.release(claim.id, "sessionLost"));
+          const unsent = yield* withJournal(file, (journal) => Effect.andThen(release(journal), accounts(journal)), fresh);
+          const refused = yield* withJournal(file, (journal) => Effect.andThen(Effect.flip(journal.admit({ ...budget, dayLimit: 0 }, task)), accounts(journal)));
+          yield* withJournal(file, (journal) => Effect.exit(journal.admit(budget, task)), cut);
+          const cutOff = yield* withJournal(file, accounts);
+          const again = yield* withJournal(file, (journal) => Effect.andThen(release(journal), accounts(journal)));
+          const several = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* journal.admit(budget, { ...task, account: "account-c", scope: "profile-2" });
+              yield* journal.admit(budget, { ...task, account: "account-b" });
+              return [yield* accounts(journal), yield* journal.accountsOf("profile-2", "i-1"), yield* journal.accountsOf("profile-1", "i-2")];
+            }),
+          );
+          expect({ unsent, refused, cutOff, again, several }).toEqual({ unsent: ["account-a"], refused: ["account-a"], cutOff: ["account-a"], again: ["account-a"], several: [["account-a", "account-b"], ["account-c"], []] });
+        }),
+      ),
+    );
+  });
+
   test("an intent under another operation conflicts like changed content", async () => {
     await scratch((file) =>
       runAt(

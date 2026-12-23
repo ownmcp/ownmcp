@@ -10,6 +10,7 @@ import { Deferred, Effect, Fiber, Layer, Result, Schema, type Scope, Subscriptio
 import { type Enrolled, layerAccounts } from "./accounts.ts";
 import { platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
+import { DispatchJournal } from "./platform.ts";
 import { layerSettings } from "./settings.ts";
 import { layerNoAccounts } from "../test/admission-seams.ts";
 import { regranted } from "../test/grants.ts";
@@ -45,7 +46,7 @@ type Seen = Schema.Json | { readonly [key: string]: unknown };
 
 const seenOf = (result: Result.Result<Schema.Json, { readonly _tag: string }>): Seen => (Result.isSuccess(result) ? result.success : result.failure);
 
-const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string) => Effect.Effect<Executor, SessionUnavailable>) =>
+const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string) => Effect.Effect<Executor, SessionUnavailable>, journal: Layer.Layer<never> | Layer.Layer<DispatchJournal> = Layer.empty) =>
   Effect.gen(function* () {
     const root = installation();
     yield* Effect.promise(() => seedAccounts(root));
@@ -53,6 +54,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
     const source = sourceWith(accounts);
     const services = yield* Layer.build(
       layerPlatformDispatcher.pipe(
+        Layer.provide(journal),
         Layer.provideMerge(Layer.merge(layerAccounts, layerSettings)),
         Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(source, lease))),
         Layer.provide(Layer.succeed(Unicode)(unicode)),
@@ -69,9 +71,9 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
     return { call, grant, acquired, source };
   });
 
-const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) => {
+const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>, profiles: ReadonlyArray<string> = ["default"]) => {
   const root = installation();
-  writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
+  writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: profiles.map((id) => ({ id, desktopControl: true })) }));
   return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")).pipe(Layer.provide(layerNoAccounts)))));
 };
 
@@ -157,7 +159,7 @@ describe("the platform dispatch composition", () => {
     expect(seen).toEqual({ first: { id: "c-1-m2" }, changed: expect.objectContaining({ _tag: "InputInvalid", reason: "intentConflict" }), mutations: 1 });
   });
 
-  test("a write that could not leave from account a leaves from a with its first text after b is connected, and a repeat with other text or without an account sends nothing", async () => {
+  test("a write that could not leave from account a leaves from a with its first text after b is connected, and a repeat with other text sends nothing", async () => {
     const written: Array<readonly [string, string | undefined]> = [];
     const site = fixtureSite((request) => {
       if (request.operation === "sendMessage") written.push([request.account, request.body]);
@@ -171,17 +173,15 @@ describe("the platform dispatch composition", () => {
         const unsent = yield* call(profile, "send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
         failing = false;
         yield* SubscriptionRef.set(source, [enrolled("a"), enrolled("b")]);
-        const unnamed = yield* call(profile, "send_message", message("hi", { intentId: "i-1" }));
         const changed = yield* call(profile, "send_message", { ...message("changed", { intentId: "i-1" }), account: "a" });
         const before = written.length;
         const repeated = yield* call(profile, "send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
         const last = yield* call(profile, "send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
-        return { unsent, unnamed, changed, before, repeated, last };
+        return { unsent, changed, before, repeated, last };
       }),
     );
     expect({ ...seen, written }).toEqual({
       unsent: expect.objectContaining({ _tag: "SessionUnavailable" }),
-      unnamed: { _tag: "AccountRequired", choices: ["a", "b"] },
       changed: expect.objectContaining({ _tag: "InputInvalid", reason: "intentConflict" }),
       before: 0,
       repeated: { id: "c-1-m2" },
@@ -214,6 +214,162 @@ describe("the platform dispatch composition", () => {
       acquired: 0,
       mutations: 2,
     });
+  });
+});
+
+describe("a repeat with an intent id and without an account", () => {
+  const work = actingAs("work");
+  const intent = message("hi", { intentId: "i-1" });
+  const receipt = { duplicateOf: expect.any(String), outcome: "committed" };
+  const denied = { _tag: "GrantDenied" };
+  const refused = expect.objectContaining({ _tag: "SessionUnavailable" });
+
+  type First = "sent" | "unclear" | "unsent";
+
+  const attempted = (first: First, through: (executor: Executor) => Executor = (executor) => executor) =>
+    Effect.gen(function* () {
+      const written: Array<string> = [];
+      const site = fixtureSite((request) => {
+        if (request.operation !== "sendMessage") return undefined;
+        written.push(request.account);
+        return first === "unclear" ? json(202, { status: "accepted" }) : undefined;
+      });
+      const executor = through(site.executor);
+      const lost = { session: first === "unsent" };
+      const stage = yield* composed([enrolled("a")], (account) => (lost.session ? Effect.fail(new SessionUnavailable({ account })) : Effect.succeed(executor)));
+      yield* stage.grant(everyAccount);
+      yield* stage.call(profile, "send_message", intent);
+      const connect = (...accounts: ReadonlyArray<string>) => SubscriptionRef.set(stage.source, accounts.map((account) => enrolled(account)));
+      return { ...stage, written, lost, connect, repeat: stage.call(profile, "send_message", intent), named: stage.call(profile, "send_message", { ...intent, account: "a" }) };
+    });
+
+  const outcomes = async <A>(use: (first: First) => Promise<A>) => ({ sent: await use("sent"), unclear: await use("unclear"), unsent: await use("unsent") });
+
+  test("goes to the account of the first attempt while two accounts fit, also after that account was away", async () => {
+    const seen = await outcomes((first) =>
+      run(
+        Effect.gen(function* () {
+          const { connect, lost, repeat, written } = yield* attempted(first);
+          lost.session = false;
+          yield* connect("b");
+          yield* connect("a", "b");
+          return { answer: yield* repeat, written };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ sent: { answer: receipt, written: ["a"] }, unclear: { answer: { _tag: "OutcomeUnknown" }, written: ["a"] }, unsent: { answer: { id: "c-1-m2" }, written: ["a"] } });
+  });
+
+  test("gets the error of a call that names the first account while that account is gone or not allowed, and nothing leaves from the other one", async () => {
+    const without = (change: "gone" | "read only" | "no access") =>
+      outcomes((first) =>
+        run(
+          Effect.gen(function* () {
+            const { connect, grant, lost, named: naming, repeat, written } = yield* attempted(first);
+            lost.session = false;
+            const before = written.length;
+            yield* change === "gone" ? connect("b") : connect("a", "b");
+            if (change !== "gone") yield* grant(named({ a: change === "read only" ? "read" : "none", b: "readWrite" }));
+            return { repeat: yield* repeat, named: yield* naming, sent: written.length - before };
+          }),
+        ),
+      );
+    const same = { repeat: denied, named: denied, sent: 0 };
+    const each = { sent: same, unclear: same, unsent: same };
+    expect({ gone: await without("gone"), readOnly: await without("read only"), noAccess: await without("no access") }).toEqual({ gone: each, readOnly: each, noAccess: each });
+  });
+
+  test("stays with the first account when it fails there again", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { connect, lost, repeat, written } = yield* attempted("unsent");
+        yield* connect("a", "b");
+        const again = yield* repeat;
+        lost.session = false;
+        return { again, sent: yield* repeat, last: yield* repeat, written };
+      }),
+    );
+    expect(seen).toEqual({ again: refused, sent: { id: "c-1-m2" }, last: receipt, written: ["a"] });
+  });
+
+  test("asks for the account when the id has attempts on several, offers only those that the caller can use, and the chosen one has its own attempt", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, connect, repeat, written } = yield* attempted("sent");
+        yield* connect("a", "b", "c");
+        yield* call(profile, "send_message", { ...intent, account: "b" });
+        const both = yield* repeat;
+        yield* connect("b", "c");
+        const one = yield* repeat;
+        const chosen = yield* call(profile, "send_message", { ...intent, account: "b" });
+        yield* connect("c");
+        return { both, one, chosen, none: yield* repeat, written };
+      }),
+    );
+    expect(seen).toEqual({ both: { _tag: "AccountRequired", choices: ["a", "b"] }, one: { _tag: "AccountRequired", choices: ["b"] }, chosen: receipt, none: denied, written: ["a", "b"] });
+  });
+
+  test("counts only the attempts of its own profile", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, connect, grant, repeat, written } = yield* attempted("sent");
+        yield* grant({ ...everyAccount, principal: { entry: "stdio", profile: "work" } });
+        yield* connect("a", "b");
+        const several = yield* call(work, "send_message", intent);
+        yield* connect("b");
+        return { several, only: yield* call(work, "send_message", intent), first: yield* repeat, written };
+      }),
+      ["default", "work"],
+    );
+    expect(seen).toEqual({ several: { _tag: "AccountRequired", choices: ["a", "b"] }, only: { id: "c-1-m3" }, first: denied, written: ["a", "b"] });
+  });
+
+  test("two repeats at once send once from the first account while another account joins or takes its place", async () => {
+    const racing = (joined: ReadonlyArray<string>) =>
+      run(
+        Effect.gen(function* () {
+          const reached = yield* Deferred.make<void>();
+          const opened = yield* Deferred.make<void>();
+          const held = Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened));
+          const { call, connect, lost, written } = yield* attempted("unsent", (executor) => ({ ...executor, read: (request) => (request.operation === "liveConversation" ? Effect.andThen(held, executor.read(request)) : executor.read(request)) }));
+          lost.session = false;
+          const first = yield* Effect.forkChild(call(profile, "send_message", intent));
+          yield* Deferred.await(reached);
+          yield* connect(...joined);
+          const second = yield* Effect.forkChild(call(profile, "send_message", intent));
+          for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+          yield* Deferred.succeed(opened, undefined);
+          return { first: yield* Fiber.join(first), second: yield* Fiber.join(second), written };
+        }),
+      );
+    expect({ joins: await racing(["a", "b"]), replaces: await racing(["b"]) }).toEqual({
+      joins: { first: { id: "c-1-m2" }, second: receipt, written: ["a"] },
+      replaces: { first: denied, second: denied, written: [] },
+    });
+  });
+
+  test("a read, a write with a new id and a write without an id still take the only account that fits", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, connect } = yield* attempted("sent");
+        yield* connect("b");
+        return { read: yield* call(profile, "whoami", { intentId: "i-1" }), other: yield* call(profile, "send_message", message("new", { intentId: "i-2" })), none: yield* call(profile, "send_message", message("none")) };
+      }),
+    );
+    expect(seen).toEqual({ read: { id: "b" }, other: { id: "c-1-m3" }, none: { id: "c-1-m4" } });
+  });
+
+  test("a caller without access is denied while the journal is locked, and a caller with access learns that it is locked", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, grant } = yield* composed([enrolled("a"), enrolled("b")], () => Effect.succeed(fixtureSite().executor), Layer.succeed(DispatchJournal)({ use: () => Effect.fail({ _tag: "StoreLocked" }) }));
+        yield* grant(named({}));
+        const without = yield* call(profile, "send_message", intent);
+        yield* grant(everyAccount);
+        return { without, unnamed: yield* call(profile, "send_message", intent), named: yield* call(profile, "send_message", { ...intent, account: "a" }) };
+      }),
+    );
+    expect(seen).toEqual({ without: denied, unnamed: { _tag: "StoreLocked" }, named: { _tag: "StoreLocked" } });
   });
 });
 

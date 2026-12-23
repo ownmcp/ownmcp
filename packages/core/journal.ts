@@ -490,6 +490,9 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       ([row]) => Option.map(Option.fromNullishOr(row), ({ tool, attempt, settled_at }) => ({ tool, attempt: decodeAttempt(attempt), settledAt: settled_at })),
     );
 
+  const accountsOf = (scope: string, intent: string) =>
+    Effect.map(sql<{ readonly account: string }>`SELECT account FROM claim WHERE scope = ${scope} AND intent = ${intent} ORDER BY account`, (rows) => rows.map(({ account }) => account));
+
   const attemptsOf = (account: string, scope: string, tool: string, limit: number) =>
     Effect.map(
       sql<{ readonly id: string; readonly attempt: string }>`SELECT id, attempt FROM claim WHERE account = ${account} AND scope = ${scope} AND tool = ${tool} AND effect = 'write' ORDER BY created_at DESC, rowid DESC LIMIT ${limit}`,
@@ -687,7 +690,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       (rows) => rows.map(({ account, entity, epoch, open }) => ({ account, entity, epoch, open: open === 1 })),
     );
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, attemptsOf, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;
