@@ -91,6 +91,19 @@ describe("the state of the macOS packages on main", () => {
   });
 });
 
+describe("a third attempt of 10", () => {
+  const lost: Changed = { "negative macos-latest": "cancelled", "update drill macos-latest": "cancelled" };
+  const attempts = (third: Changed) => [green, commit("b", hour, run(2, { age: hour, jobs: lost }, { age: 40 * minute, jobs: lost }, { age: 20 * minute, jobs: third }))];
+
+  test("is clear when its jobs got no Mac", () => {
+    expect(seen(attempts(lost))).toEqual({ name: "clear", tested: "a" });
+  });
+
+  test("is red when its package job failed", () => {
+    expect(seen(attempts(red))).toEqual({ name: "red", commit: "b", tested: "a", since: ["b"] });
+  });
+});
+
 describe("a rerun of a red commit", () => {
   const first: Attempt = { age: 2 * hour, jobs: red };
   const rerun = (jobs?: Changed) => seen([green, commit("b", 2 * hour, run(2, first, { age: 30 * minute, ...(jobs ? { jobs } : {}) }))]);
@@ -218,6 +231,11 @@ describe("the report", () => {
     expect(state).toBe("untested");
     expect(JSON.stringify(written)).toContain("Merge a PR that changes an input of the macOS packages (`scripts/package-inputs.ts`) only when its own three macOS jobs are green.");
     expect(JSON.stringify(written)).not.toContain("Hold every PR");
+  });
+
+  test("writes nothing in a second run on the same state", async () => {
+    const [[, , { body }]] = (await reported([green, redCommit])).written as [[string, string, { readonly body: string }]];
+    expect((await reported([green, redCommit], [{ number: 7, title: issueTitle, body }])).written).toEqual([]);
   });
 
   test("updates the open issue once and then leaves it alone", async () => {

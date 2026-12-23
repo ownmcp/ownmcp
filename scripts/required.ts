@@ -6,7 +6,6 @@ export type Check = { readonly workflow: string; readonly shapes: readonly [Shap
 export const ci: Check = {
   workflow: ".github/workflows/ci.yml",
   shapes: [
-    ["platform ubuntu-latest", "platform macos-latest", "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"],
     ["check ubuntu-latest", "desktop ubuntu-latest", "platform macos-latest", "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"],
   ],
 };
