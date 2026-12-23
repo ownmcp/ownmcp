@@ -1,9 +1,11 @@
 import { Schema } from "effect";
-import { type Base, type Checked, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, launchOf, type LocalClient, type Place, protocolRevision, type Signal, type SignalKind, type System, systems, type Verdict, verdictOf } from "./clients.ts";
+import { type Base, type Checked, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, httpRouteOf, launchOf, type LocalClient, type Place, protocolRevision, qualifiedIn, type Signal, type SignalKind, type System, systems, type Verdict, verdictOf } from "./clients.ts";
 
 export const clientsDocumentFile = new URL("../../docs/clients.md", import.meta.url);
 
 export const evidenceFile = new URL("../../docs/clients/evidence.json", import.meta.url);
+
+export const qualifiedFile = new URL("./qualified.json", import.meta.url);
 
 export const readEvidence = async () => Schema.decodeUnknownSync(Evidence)(await Bun.file(evidenceFile).json());
 
@@ -35,9 +37,9 @@ const signalText = (system: System, signal: Signal) => {
   return `${signalNames[signal.kind]} ${where}, ${signal.checked === undefined ? "not checked" : checkedText(signal.checked)}`;
 };
 
-const example = launchOf("<ownmcp>", "<profile>");
+const example = launchOf("<ownmcp>", "<profile>", "<installation>");
 
-const exampleUrl = "<address>";
+const exampleUrl = httpRouteOf("<address>", "<installation>");
 
 const tomlValue = (value: unknown): string => (Array.isArray(value) ? `[${value.map(tomlValue).join(", ")}]` : JSON.stringify(value));
 
@@ -93,11 +95,11 @@ const evidenceLines = (client: { readonly id: string; readonly surface: string }
       : [
           "Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.",
           "",
-          "| Observed | Class | Build | System | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |",
-          "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+          "| Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |",
+          "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
           ...rows.map(
             (row: EvidenceRow) =>
-              `| ${row.observedOn} | ${row.class} | ${notRecorded(row.build)} | ${row.system === undefined ? "not recorded" : systemNames[row.system]} | ${row.surface ?? client.surface} | ${notRecorded(row.channel)} | ${notRecorded(row.route)} | ${notRecorded(row.tier)} | ${notRecorded(row.runtime)} | ${notRecorded(row.settings)} | ${recorded(row.observations)} | ${recorded(row.features)} |`,
+              `| ${row.observedOn} | ${row.run === undefined ? row.class : `[${row.class}](${row.run})`} | ${notRecorded(row.build)} | ${row.system === undefined ? "not recorded" : systemNames[row.system]} | ${notRecorded(row.filesystem)} | ${row.surface ?? client.surface} | ${notRecorded(row.channel)} | ${notRecorded(row.route)} | ${notRecorded(row.tier)} | ${notRecorded(row.runtime)} | ${notRecorded(row.settings)} | ${recorded(row.observations)} | ${recorded(row.features)} |`,
           ),
           "",
         ]),
@@ -133,11 +135,13 @@ export const renderClientsDocument = (evidence: Evidence) =>
   [
     "# Assistant programs",
     "",
-    "`bun packages/actions/clients-document.ts` writes this file from the definitions in `packages/actions/clients.ts` and the dated evidence in `docs/clients/evidence.json`. Edit either, then run it.",
+    "`bun packages/actions/clients-document.ts` writes this file and `packages/actions/qualified.json` from the definitions in `packages/actions/clients.ts` and the dated evidence in `docs/clients/evidence.json`. Edit either, then run it.",
     "",
     "`client detect` looks only at checked signals. A signal is checked on a system once the released program was installed there, was found by that signal, and was no longer found after its removal. A program is `found` when one checked signal is present, and `not found` when every signal of the program on that system is checked and absent. In every other case the answer is `unknown`. The command checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.",
     "",
-    "`<ownmcp>` stands for the absolute path of the installed `ownmcp` command, `<profile>` for a client profile id and `<address>` for the server address. No row below claims a connection result.",
+    "`<ownmcp>` stands for the absolute path of the installed `ownmcp` command, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.",
+    "",
+    "`client connect` creates a missing personal file only where an observed row records a passing `creation` for that program, its build as its version command reports it, the system and the filesystem, and `client undo` removes its own file only where one records a passing `removal`. Everywhere else both return the documented step for the user.",
     "",
     ...clients.flatMap((client) =>
       client.setup === "local"
@@ -148,4 +152,11 @@ export const renderClientsDocument = (evidence: Evidence) =>
     .join("\n")
     .replace(/\n+$/u, "\n");
 
-if (import.meta.main) await Bun.write(clientsDocumentFile, renderClientsDocument(await readEvidence()));
+export const renderQualified = (evidence: Evidence) => `${JSON.stringify(qualifiedIn(evidence), null, 2)}\n`;
+
+export const writeClientsDocuments = async (evidence: Evidence) => {
+  await Bun.write(clientsDocumentFile, renderClientsDocument(evidence));
+  await Bun.write(qualifiedFile, renderQualified(evidence));
+};
+
+if (import.meta.main) await writeClientsDocuments(await readEvidence());

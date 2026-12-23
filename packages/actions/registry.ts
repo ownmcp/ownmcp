@@ -7,7 +7,7 @@ import { LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleO
 import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
-import { Detected } from "./clients.ts";
+import { ConnectRequest, Connected, Detected, Undone, UndoRequest } from "./clients.ts";
 
 export type EffectClass = "read" | "write";
 
@@ -257,6 +257,28 @@ export const clientDetect = action("client detect", {
   error: CatalogError,
 });
 
+export const clientConnect = action("client connect", {
+  description:
+    "Registers ownmcp in the personal configuration of one assistant program on this device under the name ownmcp, with the installed command and a client profile. It creates a missing file only where a dated result qualifies that operation, keeps every other entry, and otherwise returns the documented step. A retry addresses the original file and returns its receipt.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  payload: ConnectRequest,
+  success: Connected,
+  error: CatalogError,
+});
+
+export const clientUndo = action("client undo", {
+  description:
+    "Removes the registration that client connect made for one assistant program, by its receipt, only while the entry still matches the receipt and only where a dated result qualifies the removal. Otherwise it returns the documented step and leaves the file as it is.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  payload: UndoRequest,
+  success: Undone,
+  error: CatalogError,
+});
+
 export const accountList = action("account list", {
   description: "Lists the accounts on this device: every account for the owner, and for a client the accounts its grant opens at read or read and write. Each account has its selector, label, integration and state: active, paused or signed out. The list is sorted by integration, then selector.",
   effect: "read",
@@ -415,7 +437,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, accountList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

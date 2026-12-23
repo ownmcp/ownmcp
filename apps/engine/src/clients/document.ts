@@ -1,0 +1,154 @@
+import { createHash } from "node:crypto";
+import type { Format } from "@ownmcp/actions/clients";
+import type { Schema } from "effect";
+
+type Json = Schema.Json;
+
+export type Invalid = "malformed" | "duplicate_key" | "unsupported_syntax";
+
+export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined } | { readonly _tag: "Invalid"; readonly reason: Invalid };
+
+const isObject = (value: unknown): value is { readonly [key: string]: Json } => typeof value === "object" && value !== null && !Array.isArray(value);
+
+const whitespace = /[\t\n\r ]/u;
+
+const duplicateIn = (text: string) => {
+  let at = 0;
+  const skip = () => {
+    while (at < text.length && whitespace.test(text.charAt(at))) at += 1;
+  };
+  const string = () => {
+    const start = at;
+    at += 1;
+    while (text.charAt(at) !== '"') at += text.charAt(at) === "\\" ? 2 : 1;
+    at += 1;
+    return String(JSON.parse(text.slice(start, at)));
+  };
+  const value = (): boolean => {
+    skip();
+    const head = text.charAt(at);
+    if (head === "{") {
+      at += 1;
+      const keys = new Set<string>();
+      skip();
+      if (text.charAt(at) === "}") {
+        at += 1;
+        return false;
+      }
+      for (;;) {
+        skip();
+        const key = string();
+        if (keys.has(key)) return true;
+        keys.add(key);
+        skip();
+        at += 1;
+        if (value()) return true;
+        skip();
+        const next = text.charAt(at);
+        at += 1;
+        if (next === "}") return false;
+      }
+    }
+    if (head === "[") {
+      at += 1;
+      skip();
+      if (text.charAt(at) === "]") {
+        at += 1;
+        return false;
+      }
+      for (;;) {
+        if (value()) return true;
+        skip();
+        const next = text.charAt(at);
+        at += 1;
+        if (next === "]") return false;
+      }
+    }
+    if (head === '"') {
+      string();
+      return false;
+    }
+    while (at < text.length && !/[\t\n\r ,\]}]/u.test(text.charAt(at))) at += 1;
+    return false;
+  };
+  return value();
+};
+
+const relaxed = (text: string) => {
+  let out = "";
+  let at = 0;
+  while (at < text.length) {
+    const head = text.charAt(at);
+    if (head === '"') {
+      const start = at;
+      at += 1;
+      while (at < text.length && text.charAt(at) !== '"') at += text.charAt(at) === "\\" ? 2 : 1;
+      at += 1;
+      out += text.slice(start, at);
+    } else if (text.startsWith("//", at)) {
+      while (at < text.length && text.charAt(at) !== "\n") at += 1;
+    } else if (text.startsWith("/*", at)) {
+      const end = text.indexOf("*/", at + 2);
+      at = end === -1 ? text.length : end + 2;
+    } else {
+      out += head;
+      at += 1;
+    }
+  }
+  return out.replace(/,(\s*[\]}])/gu, "$1");
+};
+
+const parsedJson = (text: string): { readonly ok: true; readonly value: unknown } | { readonly ok: false } => {
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false };
+  }
+};
+
+const decodeJson = (text: string): { readonly _tag: "Value"; readonly value: unknown } | { readonly _tag: "Invalid"; readonly reason: Invalid } => {
+  const strict = parsedJson(text);
+  if (!strict.ok) return { _tag: "Invalid", reason: parsedJson(relaxed(text)).ok ? "unsupported_syntax" : "malformed" };
+  return duplicateIn(text) ? { _tag: "Invalid", reason: "duplicate_key" } : { _tag: "Value", value: strict.value };
+};
+
+const decodeToml = (text: string): { readonly _tag: "Value"; readonly value: unknown } | { readonly _tag: "Invalid"; readonly reason: Invalid } => {
+  try {
+    return { _tag: "Value", value: Bun.TOML.parse(text) };
+  } catch (error) {
+    return { _tag: "Invalid", reason: error instanceof Error && error.message.includes("Cannot redefine") ? "duplicate_key" : "malformed" };
+  }
+};
+
+export const decodeDocument = (format: Format, text: string): Decoded => {
+  const decoded = format.format === "json" ? decodeJson(text) : decodeToml(text);
+  if (decoded._tag === "Invalid") return decoded;
+  if (!isObject(decoded.value)) return { _tag: "Invalid", reason: "malformed" };
+  const [table, alias] = format.key;
+  const servers = decoded.value[table];
+  if (servers === undefined) return { _tag: "Decoded", entry: undefined };
+  if (!isObject(servers)) return { _tag: "Invalid", reason: "malformed" };
+  return { _tag: "Decoded", entry: servers[alias] };
+};
+
+const canonical = (value: Json): Json => {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (isObject(value)) return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key] ?? null)]));
+  return value;
+};
+
+export const fingerprintOf = (entry: Json) => createHash("sha256").update(JSON.stringify(canonical(entry))).digest("hex");
+
+export const digestOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+const tomlString = (text: string) => JSON.stringify(text).replace(/\u007f/gu, "\\u007F");
+
+const tomlValue = (value: Json): string => (Array.isArray(value) ? `[${value.map(tomlValue).join(", ")}]` : typeof value === "string" ? tomlString(value) : JSON.stringify(value));
+
+export const entryText = (format: Format, entry: { readonly [name: string]: Json }) => {
+  const [table, alias] = format.key;
+  if (format.format === "json") return `${JSON.stringify({ [table]: { [alias]: entry } }, null, 2)}\n`;
+  return `[${table}.${alias}]\n${Object.entries(entry)
+    .map(([name, value]) => `${name} = ${tomlValue(value)}`)
+    .join("\n")}\n`;
+};

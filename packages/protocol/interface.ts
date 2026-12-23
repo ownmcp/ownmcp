@@ -1,15 +1,18 @@
-import { ProfileId } from "@ownmcp/contracts/profile";
+import { InstallationId, ProfileId } from "@ownmcp/contracts/profile";
 import { Effect, Schema } from "effect";
 
 export const Route = Schema.Literals(["mcp", "rpc"]);
 
 export type Route = typeof Route.Type;
 
-export const maxPrefaceBytes = 44;
+export const maxPrefaceBytes = 84;
 
 const lineFeed = 0x0a;
 
-export const preface = (route: Route, profile?: string): Uint8Array => new TextEncoder().encode(`${["ownmcp", route, ...(profile === undefined ? [] : [profile])].join(" ")}\n`);
+const installationMark = "installation=";
+
+export const preface = (route: Route, profile?: string, installation?: string): Uint8Array =>
+  new TextEncoder().encode(`${["ownmcp", route, ...(profile === undefined ? [] : [profile]), ...(installation === undefined ? [] : [`${installationMark}${installation}`])].join(" ")}\n`);
 
 export class PrefaceInvalid extends Schema.TaggedError<PrefaceInvalid>()("PrefaceInvalid", { reason: Schema.String }) {}
 
@@ -17,11 +20,19 @@ const isRoute = Schema.is(Route);
 
 const isProfile = Schema.is(ProfileId);
 
+const isInstallation = Schema.is(InstallationId);
+
 const routedOf = (line: Uint8Array) => {
-  const [word, route, profile, ...rest] = new TextDecoder().decode(line).split(" ");
-  if (word !== "ownmcp" || !isRoute(route) || rest.length > 0) return undefined;
-  if (profile === undefined) return { route, profile };
-  return route === "mcp" && isProfile(profile) ? { route, profile } : undefined;
+  const [word, route, ...rest] = new TextDecoder().decode(line).split(" ");
+  if (word !== "ownmcp" || !isRoute(route)) return undefined;
+  if (rest.length === 0) return { route, profile: undefined, installation: undefined };
+  const last = rest.at(-1) ?? "";
+  const installation = last.startsWith(installationMark) ? last.slice(installationMark.length) : undefined;
+  const [profile, ...others] = installation === undefined ? rest : rest.slice(0, -1);
+  if (route !== "mcp" || others.length > 0) return undefined;
+  if (profile !== undefined && !isProfile(profile)) return undefined;
+  if (installation !== undefined && !isInstallation(installation)) return undefined;
+  return { route, profile, installation };
 };
 
 const joined = (head: Uint8Array, tail: Uint8Array) => {
@@ -31,7 +42,7 @@ const joined = (head: Uint8Array, tail: Uint8Array) => {
   return bytes;
 };
 
-export type Routed = { readonly route: Route; readonly profile: string | undefined; readonly readable: ReadableStream<Uint8Array> };
+export type Routed = { readonly route: Route; readonly profile: string | undefined; readonly installation: string | undefined; readonly readable: ReadableStream<Uint8Array> };
 
 export const readPreface = (readable: ReadableStream<Uint8Array>): Effect.Effect<Routed, PrefaceInvalid> =>
   Effect.suspend(() => {

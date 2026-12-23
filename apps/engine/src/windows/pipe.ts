@@ -11,18 +11,18 @@ type Completion = { readonly ok: true; readonly bytes: number } | { readonly ok:
 const pollInterval = 5;
 const bufferSize = 64 * 1024;
 
-const wide = (text: string) => Buffer.from(`${text}\0`, "utf16le");
+export const wide = (text: string) => Buffer.from(`${text}\0`, "utf16le");
 
-const cell = (values: BigUint64Array) => values[0] ?? 0n;
+export const cell = (values: BigUint64Array) => values[0] ?? 0n;
 
-const readWide = (address: bigint) => {
+export const readWide = (address: bigint) => {
   const length = win32().lstrlenW(address);
   const text = new Uint16Array(length);
   win32().RtlMoveMemory(text, address, BigInt(length * 2));
   return new TextDecoder("utf-16le").decode(text);
 };
 
-const sidText = (sid: bigint) => {
+export const sidText = (sid: bigint) => {
   const api = win32();
   const text = new BigUint64Array(1);
   if (!api.ConvertSidToStringSidW(sid, text)) return undefined;

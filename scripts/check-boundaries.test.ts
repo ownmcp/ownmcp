@@ -910,6 +910,14 @@ describe("checkNamedDependencies", () => {
     ]);
   });
 
+  test("fails a builtin that the layer lists for one file in every other file", async () => {
+    const core = layerLine.layers["packages/core"]!;
+    const listed: Line = { ...layerLine, layers: { ...layerLine.layers, "packages/core": { ...core, fileBuiltins: { "bun:sqlite": ["packages/core/journal.ts"] } } } };
+    const load = 'import { Database } from "bun:sqlite";\nexport const open = () => new Database();\n';
+    expect(await layered({ "packages/core/journal.ts": load }, listed)).toEqual([]);
+    expect(await layered({ "packages/core/journal.ts": load, "packages/core/second.ts": load }, listed)).toEqual([{ kind: "import-unlisted", file: "packages/core/second.ts", specifier: "bun:sqlite" }]);
+  });
+
   test("fails a package below the line without lists and lists for a directory that is no such package", async () => {
     const { "packages/format": format, ...layers } = layerLine.layers;
     expect(await layered({}, { ...layerLine, layers: { ...layerLine.layers, "packages/gone": format! } })).toEqual([

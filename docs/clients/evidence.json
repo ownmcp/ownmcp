@@ -85,6 +85,66 @@
         }
       },
       "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "observedOn": "2026-12-09",
+      "build": "0.172.0",
+      "system": "linux",
+      "filesystem": "ext4",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "CODEX_HOME in a fresh home",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "the vacant config.toml published by link loaded"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "20 races produced one complete 0600 file each. At two SIGKILL cuts the target was absent until retry. After the link the complete target survived and retry returned EEXIST."
+        },
+        "firstMethod": {
+          "revision": "2025-06-18",
+          "detail": "initialize"
+        },
+        "fixtureRead": {
+          "outcome": "passed",
+          "detail": "mcpServer/tool/call returned the marker of each home"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "observedOn": "2026-12-09",
+      "build": "2.1.332",
+      "system": "linux",
+      "filesystem": "ext4",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "personal ~/.claude.json in a fresh home",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "both homes reported Scope: User config (available in all your projects)"
+        },
+        "attach": {
+          "outcome": "passed",
+          "revision": "2025-11-25",
+          "detail": "both homes sent initialize on this revision and reported Connected"
+        },
+        "firstMethod": {
+          "detail": "server/discover"
+        },
+        "list": {
+          "outcome": "passed",
+          "detail": "tools/list reached the fixture of each home"
+        }
+      },
+      "features": {}
     }
   ]
 }

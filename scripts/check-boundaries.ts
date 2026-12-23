@@ -76,6 +76,7 @@ type Version = `${number}.${number}.${number}` | `${number}.${number}.${number}-
 export type Layer = {
   readonly imports: Readonly<Record<string, Version | "workspace">>;
   readonly builtins: readonly string[];
+  readonly fileBuiltins?: Readonly<Record<string, readonly string[]>>;
   readonly transitive: Readonly<Record<string, Version>>;
   readonly types: Readonly<Record<string, Version>>;
   readonly build: Readonly<Record<string, { readonly pin: Version; readonly files: readonly string[] }>>;
@@ -103,6 +104,7 @@ export const line: Line = {
         "clockworktz/tzdb": "1.0.2",
       },
       builtins: ["bun:ffi", "node:crypto", "node:fs", "node:fs/promises", "node:module", "node:net", "node:os", "node:path"],
+      fileBuiltins: { "bun:sqlite": ["apps/engine/src/clients/journal.ts"] },
       transitive: { "@effect/platform-node-shared": "4.2.0", ws: "8.23.1" },
       types: { "@types/ws": "8.18.2", "@types/node": "26.6.11", "undici-types": "8.9.0" },
       build: {},
@@ -917,7 +919,7 @@ export const checkNamedDependencies = async (repository: string, { clients, laye
       const declared = typed?.packageId;
       if (declared !== undefined && layer.types[declared.name] !== undefined && layer.types[declared.name] === declared.version) return;
       if (isBuiltin(specifier)) {
-        if (!layer.builtins.includes(specifier)) violations.push({ kind: "import-unlisted", file, specifier });
+        if (!layer.builtins.includes(specifier) && layer.fileBuiltins?.[specifier]?.includes(file) !== true) violations.push({ kind: "import-unlisted", file, specifier });
         return;
       }
       const resolved = typeOnly ? typed?.resolvedFileName : resolvedFile(specifier, absolute);
