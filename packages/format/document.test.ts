@@ -11,6 +11,8 @@ const openSource = readFileSync(new URL("../../fixtures/site/open/recipe.json", 
 const writeTools = (...roles: ReadonlyArray<string>) => ["send_message", "post_message"].flatMap((tool) => roles.map((role) => `/tools/${tool}/task/${role}`));
 const encode = (text: string) => new TextEncoder().encode(text);
 
+const messageFields = { id: { type: "string", minLength: 1 }, text: { type: "string" }, sentAt: { type: "string" }, author: { type: "object", properties: { id: { type: "string" }, name: { type: ["string", "null"] } }, required: ["id", "name"] }, direction: { type: ["string", "null"] } };
+
 const editing = (base: Uint8Array) => (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) => {
   const document = JSON.parse(new TextDecoder().decode(base)) as Node;
   for (const [path, value] of edits) {
@@ -35,7 +37,35 @@ describe("validateRecipe", () => {
   });
 
   test("keeps the hint away from an entity mapped to core@1", () => {
-    expect(Result.getOrThrow(validateRecipe(edited([["entities", "message", "core"], "Message"]))).hints).toEqual([]);
+    const named = editing(encode(source.toString().replaceAll('"id": { "type": "string" }', '"id": { "type": "string", "minLength": 1 }')));
+    const mapped = named([["entities", "message", "core"], "Message"], [["entities", "message", "schema"], { type: "object", properties: messageFields, required: ["id", "sentAt", "text"] }]);
+    expect(Result.getOrThrow(validateRecipe(mapped)).hints).toEqual([]);
+  });
+
+  test("accepts an entity mapped to core@1 with further fields of its own, and refuses a missing, an optional and a differently typed core field", () => {
+    const mapped = (core: string, properties: Node, required: ReadonlyArray<string>) => {
+      const recipe = validateRecipe(edited([["entities", "mapped"], { core, key: "id", class: "cache", maxAge: 0, schema: { type: "object", properties: { id: { type: "string", minLength: 1 }, ...properties }, required } }]));
+      return Result.match(recipe, { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => [pointer, /at (\S+): /u.exec(reason)?.[1]]) });
+    };
+    const text = { type: "string" };
+    const at = (place: string) => ["/entities/mapped/core", place];
+    expect({
+      person: mapped("Person", { name: text, headline: text }, ["id", "name"]),
+      nameless: mapped("Person", { headline: text }, ["id"]),
+      optional: mapped("Person", { name: text }, ["id"]),
+      handle: mapped("Person", { name: text, handle: { type: "integer" } }, ["id", "name"]),
+      message: mapped("Message", { text, sentAt: text, direction: text }, ["id", "sentAt", "text"]),
+      numeric: mapped("Message", { text, sentAt: { type: "integer" } }, ["id", "sentAt", "text"]),
+      attached: mapped("Post", { text, publishedAt: text, attachments: { type: "array", items: { type: "object", properties: { id: { type: "string", minLength: 1 }, mediaType: text, preview: text }, required: ["id", "mediaType"] } } }, ["id", "publishedAt", "text"]),
+    }).toEqual({
+      person: [],
+      nameless: [at("/required")],
+      optional: [at("/required")],
+      handle: [at("/properties/handle/type")],
+      message: [],
+      numeric: [at("/properties/sentAt/type")],
+      attached: [],
+    });
   });
 
   test("accepts a recipe of 1,000,000 bytes and refuses a larger one by its size in bytes alone", () => {
@@ -122,6 +152,26 @@ describe("validateRecipe", () => {
       "/tools/whoami/task/operation",
       "/views/post",
     ]);
+  });
+
+  test("refuses script, an inline handler and a remote style in a view, a placeholder without a binding and a binding without a placeholder", () => {
+    const viewed = (view: Node) => pointersOf(edited([["views", "conversation"], view]));
+    const bindings = { title: "#/title" };
+    expect({
+      bound: viewed({ html: "<p>{{ title }}</p>", css: "p { color: var(--ink) }", bindings }),
+      script: viewed({ html: "<script>alert(1)</script>" }),
+      handler: viewed({ html: '<p onclick="alert(1)">{{ title }}</p>', bindings }),
+      remote: viewed({ html: "<p>{{ title }}</p>", css: "p { background: url(https://example.com/a.png) }", bindings }),
+      unbound: viewed({ html: "<p>{{ title }} {{ peer }}</p>", bindings }),
+      unread: viewed({ html: "<p>{{ title }}</p>", bindings: { ...bindings, peer: "#/peer" } }),
+    }).toEqual({
+      bound: [],
+      script: ["/views/conversation/html"],
+      handler: ["/views/conversation/html"],
+      remote: ["/views/conversation/css"],
+      unbound: ["/views/conversation/html"],
+      unread: ["/views/conversation/bindings/peer"],
+    });
   });
 
   test("refuses a role output read by a role that does not follow it, and a role with the wrong effect", () => {
