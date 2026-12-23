@@ -15,6 +15,7 @@ export type Tools = ReadonlyMap<string, PublishedTool>;
 export type Catalog = {
   readonly resources: readonly Resource[];
   readonly tools: Stream.Stream<Tools>;
+  readonly change: (change: { readonly added: readonly ToolDefinition[]; readonly removed: readonly string[] }) => Effect.Effect<void>;
   readonly add: (tool: ToolDefinition) => Effect.Effect<void>;
   readonly remove: (name: string) => Effect.Effect<void>;
 };
@@ -43,11 +44,16 @@ const published = (tool: ToolDefinition): readonly [string, PublishedTool] => {
 
 export const makeCatalog = Effect.fnUntraced(function* (contents: { readonly tools: readonly ToolDefinition[]; readonly resources: readonly Resource[] }) {
   const tools = yield* SubscriptionRef.make<Tools>(new Map(contents.tools.map(published)));
+  const change: Catalog["change"] = ({ added, removed }) => {
+    const gone = new Set(removed);
+    return SubscriptionRef.update(tools, (current) => new Map([...[...current].filter(([name]) => !gone.has(name)), ...added.map(published)]));
+  };
   const catalog: Catalog = {
     resources: contents.resources.map(({ uri, name, mimeType, text }) => ({ uri, name, mimeType, text })),
     tools: SubscriptionRef.changes(tools),
-    add: (tool) => SubscriptionRef.update(tools, (current) => new Map([...current, published(tool)])),
-    remove: (name) => SubscriptionRef.update(tools, (current) => new Map([...current].filter(([held]) => held !== name))),
+    change,
+    add: (tool) => change({ added: [tool], removed: [] }),
+    remove: (name) => change({ added: [], removed: [name] }),
   };
   return catalog;
 });

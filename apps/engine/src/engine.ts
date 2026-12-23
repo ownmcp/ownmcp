@@ -111,13 +111,15 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
       for (const { integration, reason } of refused) {
         if (reported.get(integration) === reason) continue;
         reported.set(integration, reason);
-        yield* Effect.logWarning(`The recipe of ${integration} does not compile: ${reason}. Its tools stay off.`);
+        yield* Effect.logWarning(`The recipe of ${integration} ${reason}. Its tools stay off.`);
       }
-      for (const definition of definitions) {
-        if (added.has(definition.name)) continue;
-        added.add(definition.name);
-        yield* held.add(yield* platformToolOf(definition));
-      }
+      const served = new Set(definitions.map(({ name }) => name));
+      const removed = [...added].filter((name) => !served.has(name));
+      const fresh = definitions.filter(({ name }) => !added.has(name));
+      if (removed.length === 0 && fresh.length === 0) return;
+      for (const name of removed) added.delete(name);
+      for (const { name } of fresh) added.add(name);
+      yield* held.change({ added: yield* Effect.forEach(fresh, platformToolOf), removed });
     });
     yield* addNew;
     yield* Effect.forkScoped(Stream.runForEach((yield* AccountSource).changes, () => addNew));
