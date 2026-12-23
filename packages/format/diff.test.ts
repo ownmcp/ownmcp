@@ -711,3 +711,121 @@ describe("the encoded projection of a native codec", () => {
     ]);
   });
 });
+
+describe("the identity request in the recipe diff", () => {
+  const transport = "http://127.0.0.1:8788";
+  const asked = (id: string) => (document: Node) => {
+    const properties = { who: { type: "string" }, name: { type: "string" } };
+    const request = {
+      query: [{ name: "who", value: "{who}" }],
+      headers: { "x-client": "1", "x-csrf-token": "{csrf}" },
+      body: { kind: "json", value: { view: "account", scope: "own" } },
+      slots: { who: { from: "input", field: "who" }, csrf: { from: "auth", value: "csrf" } },
+    };
+    Object.assign(at(document, "operations", id), { method: "POST", input: { type: "object", properties }, request });
+  };
+  const released = (document: Node) => {
+    asked("session")(document);
+    asked("transportSession")(document);
+    at(document, "operations").me = { ...structuredClone(at(document, "operations", "session")), path: "/me", subject: "#/me/id" };
+  };
+  const reported = (candidate: (document: Node) => void, before = released) => {
+    const { level, changes } = compare(before, candidate, none);
+    return { level, changes: changes.filter(({ direction, path }) => direction === "operation" || direction === "authority" || path.startsWith("/auth")).map(({ level, direction, path }) => `${level} ${direction} ${path}`) };
+  };
+  const major = (...paths: ReadonlyArray<string>) => ({ level: "major" as const, changes: paths.map((path) => `major operation ${path}`) });
+
+  test.each([
+    { probe: "session", derived: ["auth", "derived"], origin: "http://127.0.0.1:8787" },
+    { probe: "transportSession", derived: ["auth", "origins", transport, "derived"], origin: transport },
+  ])("requires one major for each changed part of the request of $probe", ({ probe, derived, origin }) => {
+    const request = (change: Node) => (document: Node) => void Object.assign(at(document, "operations", probe, "request"), change);
+    const place = `/operations/${probe}`;
+    const seen = [
+      (document: Node) => void (at(document, "operations", probe).method = "PUT"),
+      (document: Node) => void (at(document, "operations", probe).path = "/account"),
+      request({ query: [{ name: "user", value: "{who}" }] }),
+      request({ headers: { "x-client": "2", "x-csrf-token": "{csrf}" } }),
+      request({ body: { kind: "json", value: { scope: "own", view: "account" } } }),
+      request({ slots: { who: { from: "input", field: "name" }, csrf: { from: "auth", value: "csrf" } } }),
+      (document: Node) => void (at(document, ...derived, "csrf").transform = "raw"),
+      (document: Node) => void (at(document, "operations", probe).subject = "#/account/name"),
+    ].map((candidate) => reported(candidate));
+    expect(seen).toEqual([
+      major(`${place}/method`),
+      major(`${place}/path`),
+      major(`${place}/request/query`),
+      major(`${place}/request/headers`),
+      major(`${place}/request/body`),
+      major(`${place}/request/slots`),
+      major(`/${derived.map(JsonPointer.escapeToken).join("/")}`),
+      major(`${place}/subject`),
+    ]);
+    const { changes } = compare(released, (document) => void (at(document, "operations", probe).path = "/account"), none);
+    expect(changes.filter(({ direction }) => direction === "operation").map(({ reason }) => reason)).toEqual([`the candidate changes path in the request that asks ${origin} who is signed in`]);
+  });
+
+  test("compares the sign-in requests of both recipes when auth.probe names another operation or another origin", () => {
+    const moved = (subject: string) => (document: Node) => {
+      at(document, "auth").probe = "me";
+      at(document, "operations", "me").subject = subject;
+    };
+    const exchanged = (document: Node) => {
+      const auth = at(document, "auth");
+      Object.assign(auth, { probe: "transportSession", origins: { "http://127.0.0.1:8787": { probe: "session", derived: auth.derived } } });
+    };
+    expect([reported(moved("#/me/id")), reported(moved("#/me/name")), reported(exchanged)]).toEqual([
+      major("/operations/me/path", "/operations/me/subject"),
+      major("/operations/me/subject", "/operations/me/path"),
+      major("/operations/transportSession/origin"),
+    ]);
+  });
+
+  test("reports neither another name of the same request, nor what the request does not send, nor an anonymous recipe", () => {
+    const renamed = (document: Node) => {
+      at(document, "operations").account = structuredClone(at(document, "operations", "session"));
+      at(document, "auth").probe = "account";
+    };
+    const beside = (document: Node) => {
+      Object.assign(at(document, "operations", "session"), { class: "message", weight: 3, route: "send", projection: { id: "#/account/key" } });
+      at(document, "operations", "session", "output", "schema").title = "Account";
+    };
+    const open = JSON.parse(readFileSync(new URL("../../fixtures/site/open/recipe.json", import.meta.url), "utf8")) as Node;
+    const elsewhere = structuredClone(open);
+    at(elsewhere, "operations", "status").path = "/health";
+    expect([reported(renamed).changes, reported(beside).changes, diffRecipes(compiled(open), compiled(elsewhere)).changes.map(shown)]).toEqual([
+      ["minor operation /operations/account"],
+      [],
+      [{ level: "patch", direction: "document", path: "/operations/status/path" }],
+    ]);
+  });
+
+  test("reports the origin of a sign-in operation that moves once", () => {
+    const open = JSON.parse(readFileSync(new URL("../../fixtures/site/open/recipe.json", import.meta.url), "utf8")) as Node;
+    at(open, "auth").kind = "browserSession";
+    at(open, "operations", "status").subject = "#/status";
+    const moved = structuredClone(open);
+    at(moved, "operations", "status").origin = "http://127.0.0.1:8799";
+    const { changes } = diffRecipes(compiled(open), compiled(moved));
+    expect(changes.filter(({ path }) => path.startsWith("/operations/")).map(shown)).toEqual([{ level: "major", direction: "authority", path: "/operations/status" }]);
+  });
+});
+
+test("requires a major for two aliases of one field that change places, beside a removed and an added alias", () => {
+  const aliased = (aliases: Node) => (document: Node) => void (at(document, "tools", "send_message").aliases = aliases);
+  const seen = (before: Node, after: Node) => compare(aliased(before), aliased(after), none).changes.filter(({ path }) => path.includes("/aliases/")).map(({ level, direction, path, reason }) => ({ level, direction, path, reason }));
+  const place = "/tools/send_message/aliases";
+  expect([
+    seen({ thread: "conversation", chat: "conversation", note: "text" }, { chat: "conversation", body: "text", thread: "conversation" }),
+    seen({ thread: "conversation", chat: "conversation" }, { thread: "conversation", chat: "conversation", room: "conversation" }),
+    seen({ thread: "conversation", chat: "conversation" }, { thread: "conversation" }),
+  ]).toEqual([
+    [
+      { level: "major", direction: "input", path: `${place}/note`, reason: "the candidate no longer reads the argument note as text" },
+      { level: "minor", direction: "input", path: `${place}/body`, reason: "the candidate reads the argument body as text" },
+      { level: "major", direction: "input", path: `${place}/thread`, reason: "the candidate publishes the argument conversation as thread instead of chat" },
+    ],
+    [{ level: "minor", direction: "input", path: `${place}/room`, reason: "the candidate reads the argument room as conversation" }],
+    [{ level: "major", direction: "input", path: `${place}/chat`, reason: "the candidate no longer reads the argument chat as conversation" }],
+  ]);
+});
