@@ -136,11 +136,11 @@ class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
         const last = unclear ? yield* ask(submission) : first;
         if (Result.isSuccess(last)) return last.success ?? failure;
         failed(submission, unclear);
-        const kept = heldSubmission(key, account, fields);
+        const kept = heldSubmission(key, account, fields, input);
         return unclear && kept !== null && kept.state !== "refused" ? repeatable("unknown") : failure;
       });
     return Effect.gen(function* () {
-      const held = heldSubmission(key, account, fields);
+      const held = heldSubmission(key, account, fields, input);
       const refused = held?.state === "refused";
       const retry = held === null || again ? Effect.succeed(null) : send(resubmitted(held));
       const known = refused ? null : yield* retry;

@@ -1,5 +1,6 @@
-import type { GrantSave, Principal } from "@ownmcp/contracts/grant";
+import type { AccountList, GrantSave, Principal } from "@ownmcp/contracts/grant";
 import { Effect } from "effect";
+import { confirmAccounts } from "$lib/drafts.ts";
 import { engine } from "$lib/shell.ts";
 import { AppRoute } from "../routes.ts";
 
@@ -14,8 +15,12 @@ export const readAccess = (principal: Principal) => Effect.scoped(Effect.flatMap
 
 export const saveGrant = (payload: GrantSave) => Effect.scoped(Effect.flatMap(engine, (client) => client["client grant"](payload)));
 
-export const listKnownAccounts = Effect.scoped(Effect.flatMap(engine, (client) => Effect.map(client["account list"]({}), ({ accounts }) => accounts)));
+const connectedOf = (accounts: AccountList["accounts"]) => accounts.filter(({ state }) => state !== "disconnected");
 
-export const listAccounts = Effect.map(listKnownAccounts, (accounts) => accounts.filter(({ state }) => state !== "disconnected"));
+export const listKnownAccounts = Effect.scoped(Effect.flatMap(engine, (client) => Effect.map(client["account list"]({}), ({ accounts }) => accounts))).pipe(
+  Effect.tap((accounts) => Effect.sync(() => confirmAccounts(new Set(connectedOf(accounts).map(({ selector }) => selector))))),
+);
+
+export const listAccounts = Effect.map(listKnownAccounts, connectedOf);
 
 export const readOffering = (integration: string) => Effect.scoped(Effect.flatMap(engine, (client) => client["integration actions"]({ integration })));

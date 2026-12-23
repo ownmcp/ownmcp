@@ -924,3 +924,273 @@ test("the selector is locked when the person comes back while the engine is away
   await selector(page).click();
   await expect(page.getByRole("option")).toHaveText(["alex-morgan", "alex-morgan-consulting"]);
 });
+
+const reload = async (page: Page) => {
+  await page.reload();
+  await expect(page.locator("[data-location]")).toBeVisible();
+  await grantDesktop(page, both);
+};
+
+const restart = async (page: Page) => {
+  await reload(page);
+  await running(page);
+};
+
+const onDisk = (page: Page) => page.evaluate(() => JSON.stringify(Object.entries(localStorage)));
+
+const intentOf = async (page: Page) => {
+  const [first] = await calls(page);
+  expect(first?.intentId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+  return first?.intentId ?? "";
+};
+
+const loseWrite = async (page: Page) => {
+  await openSend(page);
+  await settling(page, lost);
+  await run(page).click();
+  await expect(alert(page)).toHaveText(lookFirst);
+  expect(await writes(page)).toHaveLength(1);
+  return intentOf(page);
+};
+
+for (const { ending, settled, sentence, asked } of [
+  { ending: "without an answer", settled: lost, sentence: lookFirst, asked: 2 },
+  { ending: "that arrived with an unreadable answer", settled: committed, sentence: arrived, asked: 1 },
+]) {
+  test(`a change ${ending} keeps its account when the app opens again, and Run asks about it and sends nothing`, async ({ page }) => {
+    await openSend(page);
+    await settling(page, settled);
+    await run(page).click();
+    await expect(alert(page)).toHaveText(sentence);
+    expect(await writes(page)).toHaveLength(1);
+    const intentId = await intentOf(page);
+    await restart(page);
+    await expect(selector(page)).toHaveText("alex-morgan");
+    await run(page).click();
+    await expect(alert(page)).toHaveText(sentence);
+    expect(await calls(page)).toEqual(Array.from({ length: asked }, () => ({ tool: "send_message", account: "alex-morgan", intentId })));
+    expect(await writes(page)).toEqual([]);
+  });
+}
+
+for (const { moment, failing } of [
+  { moment: "after the engine took the change", failing: null },
+  { moment: "before the engine took the change", failing: { _tag: "OutcomeUnknown" } },
+] as const) {
+  test(`a change is sent once when the app ends during Run, ${moment}`, async ({ page }) => {
+    await openSend(page);
+    await page.evaluate((failing) => {
+      window.ownmcpShell.failing = failing;
+    }, failing);
+    await hold(page);
+    await run(page).click();
+    await called(page, 1);
+    const intentId = await intentOf(page);
+    const before = await writes(page);
+    await restart(page);
+    await expect(selector(page)).toHaveText("alex-morgan");
+    await run(page).click();
+    await expect(failing === null ? alert(page) : result(page)).toContainText(failing === null ? arrived : '"c-1-m2"');
+    expect(await calls(page)).toEqual([{ tool: "send_message", account: "alex-morgan", intentId }]);
+    expect([...before, ...(await writes(page))]).toEqual([{ account: "alex-morgan", intentId }]);
+  });
+}
+
+test("a change with a result leaves nothing behind, and the next one after the app opens again is a new one", async ({ page }) => {
+  await openSend(page);
+  await run(page).click();
+  await expect(result(page)).toBeVisible();
+  const intentId = await intentOf(page);
+  expect(await onDisk(page)).not.toContain(intentId);
+  await restart(page);
+  await choose(page, "alex-morgan");
+  await run(page).click();
+  await expect(result(page)).toBeVisible();
+  expect(await intentOf(page)).not.toBe(intentId);
+});
+
+test("a refused change asks for its account when the app opens again, and keeps its intent id on that account", async ({ page }) => {
+  await openSend(page);
+  await refuse(page, "SignedOut");
+  await run(page).click();
+  await expect(alert(page)).toContainText("Your account is signed out right now.");
+  const intentId = await intentOf(page);
+  await restart(page);
+  await choose(page, "alex-morgan");
+  await run(page).click();
+  await expect(result(page)).toBeVisible();
+  expect(await intentOf(page)).toBe(intentId);
+  expect(await onDisk(page)).not.toContain(intentId);
+});
+
+test("a change without an answer is still known after 29 days and gone after 31", async ({ page }) => {
+  const sentAt = Date.now();
+  const intentId = await loseWrite(page);
+  const passed = (days: number) => page.clock.setFixedTime(sentAt + days * 24 * 60 * 60 * 1000);
+  await passed(29);
+  await restart(page);
+  await expect(selector(page)).toHaveText("alex-morgan");
+  await passed(31);
+  await reload(page);
+  expect(await onDisk(page)).not.toContain(intentId);
+  await running(page);
+  await expect(selector(page)).toHaveText("Choose an account");
+});
+
+test("nothing on the disk has the text of a message, a field or its value while a change is open, refused or answered", async ({ page }) => {
+  const fields = { conversation: "Dana Whitfield & Søn", text: "Lunch at 12:30?" };
+  await page.goto(`/tool/linkedin/send_message?${new URLSearchParams(fields)}`);
+  await grantDesktop(page, both);
+  await running(page);
+  await choose(page, "alex-morgan");
+  const secrets = [...Object.keys(fields), ...Object.values(fields), "Dana", "Lunch"].flatMap((text) => [text, encodeURIComponent(text)]);
+  const shows = async () => {
+    const disk = await onDisk(page);
+    expect(secrets.filter((secret) => disk.includes(secret))).toEqual([]);
+    return disk;
+  };
+  await settling(page, lost);
+  await hold(page);
+  await run(page).click();
+  await called(page, 1);
+  const intentId = await intentOf(page);
+  expect(await shows()).toContain(intentId);
+  await page.evaluate(() => window.ownmcpShell.release());
+  await expect(alert(page)).toHaveText(lookFirst);
+  expect(await shows()).toContain(intentId);
+  await refuse(page, "SignedOut");
+  await doAgain(page).click();
+  await expect(alert(page)).toContainText("Your account is signed out right now.");
+  expect(await shows()).not.toContain(intentId);
+  await refuse(page, null);
+  await settling(page, null);
+  await run(page).click();
+  await expect(result(page)).toBeVisible();
+  await shows();
+});
+
+for (const { kept, broken } of [
+  { kept: "is cut off", broken: "[{" },
+  { kept: "has another shape", broken: '{"writes":[]}' },
+  { kept: "has writes of another version", broken: '[null,3,"open",{"digest":1},{"version":2}]' },
+]) {
+  test(`the app opens and runs a tool when what it kept ${kept}`, async ({ page }) => {
+    const intentId = await loseWrite(page);
+    expect(await onDisk(page)).toContain(intentId);
+    await page.evaluate((broken) => {
+      for (const key of Object.keys(localStorage)) localStorage.setItem(key, broken);
+    }, broken);
+    await restart(page);
+    await choose(page, "alex-morgan");
+    await run(page).click();
+    await expect(result(page)).toBeVisible();
+  });
+}
+
+test("a change without an answer keeps its intent id while the app is open when nothing can be kept", async ({ page }) => {
+  await page.addInitScript(() => {
+    const refuse = () => {
+      throw new DOMException("The store is closed.", "SecurityError");
+    };
+    Object.defineProperty(window, "localStorage", { value: { getItem: refuse, setItem: refuse, removeItem: refuse } });
+  });
+  const intentId = await loseWrite(page);
+  await settling(page, null);
+  await run(page).click();
+  await called(page, 4);
+  await expect(alert(page)).toHaveText(lookFirst);
+  expect(await writes(page)).toEqual([{ account: "alex-morgan", intentId }]);
+});
+
+const endings = {
+  disconnected: (page: Page) =>
+    page.evaluate(() => {
+      const { access } = window.ownmcpShell;
+      window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan" ? { ...held, state: "disconnected" as const } : held)) };
+    }),
+  removed: (page: Page) => connect(page, { "alex-morgan-consulting": "alex-morgan-consulting" }),
+};
+
+for (const [ending, end] of Object.entries(endings)) {
+  test(`a change without an answer leaves the disk once its account is ${ending} while the app is open`, async ({ page }) => {
+    const intentId = await loseWrite(page);
+    expect(await onDisk(page)).toContain(intentId);
+    await end(page);
+    await refocus(page);
+    await expect.poll(() => onDisk(page)).not.toContain(intentId);
+  });
+
+  test(`a change without an answer is gone when the app opens again after its account was ${ending}, and the other account is shown`, async ({ page }) => {
+    const intentId = await loseWrite(page);
+    await reload(page);
+    await end(page);
+    await running(page);
+    await expect(selector(page)).toHaveText("alex-morgan-consulting");
+    await expect(run(page)).toBeEnabled();
+    expect(await onDisk(page)).not.toContain(intentId);
+  });
+}
+
+const standing = (state: "paused" | "signedOut") => async (page: Page) => {
+  await page.evaluate((state) => {
+    const { access } = window.ownmcpShell;
+    window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => ({ ...held, state })) };
+  }, state);
+  await running(page);
+  await expect(selector(page)).toHaveText("alex-morgan");
+};
+
+for (const { while: state, meet } of [
+  {
+    while: "the accounts cannot be read",
+    meet: async (page: Page) => {
+      await page.evaluate(() => {
+        window.ownmcpShell.accountsFailing = { _tag: "StoreRefused" };
+      });
+      await running(page);
+      await expect(alert(page)).toContainText("This tool could not be loaded.");
+    },
+  },
+  {
+    while: "the engine still starts",
+    meet: async (page: Page) => {
+      await expect(page.getByText("Starting OwnMCP", { exact: true })).toBeVisible();
+    },
+  },
+  { while: "its account is paused", meet: standing("paused") },
+  { while: "its account is signed out", meet: standing("signedOut") },
+]) {
+  test(`a change without an answer stays known when the app opens while ${state}`, async ({ page }) => {
+    const intentId = await loseWrite(page);
+    await reload(page);
+    await meet(page);
+    expect(await onDisk(page)).toContain(intentId);
+    await restart(page);
+    await expect(selector(page)).toHaveText("alex-morgan");
+    await run(page).click();
+    await expect(alert(page)).toHaveText(lookFirst);
+    expect(await intentOf(page)).toBe(intentId);
+    expect(await writes(page)).toEqual([]);
+  });
+}
+
+test('a change whose tool takes another input after an update of the app is not sent by Run, and "Do this again" sends it', async ({ page }) => {
+  const intentId = await loseWrite(page);
+  await reload(page);
+  await page.evaluate(() => {
+    window.ownmcpShell.tools = window.ownmcpShell.tools.map((tool) =>
+      tool.name === "send_message" ? { ...tool, input: { type: "object", properties: { conversation: { type: "array", items: { type: "string" } }, text: { type: "string" } }, additionalProperties: false } } : tool,
+    );
+  });
+  await running(page);
+  await expect(selector(page)).toHaveText("alex-morgan");
+  await run(page).click();
+  await expect(alert(page)).toHaveText(lookFirst);
+  expect(await intentOf(page)).toBe(intentId);
+  expect(await writes(page)).toEqual([]);
+  await doAgain(page).click();
+  await expect(result(page)).toBeVisible();
+  const [again, ...more] = await writes(page);
+  expect(again?.intentId).not.toBe(intentId);
+  expect(more).toEqual([]);
+});
