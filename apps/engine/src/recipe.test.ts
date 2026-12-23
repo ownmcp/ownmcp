@@ -230,6 +230,78 @@ describe("ownmcp-engine cli recipe", () => {
     expect({ exitCode: broken.exitCode, stdout: broken.stdout, file: broken.stderr.startsWith("icon.svg: ") }).toEqual({ exitCode: 1, stdout: "", file: true });
   });
 
+  const canonical = (value: unknown): string => {
+    if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+    if (typeof value !== "object" || value === null) return JSON.stringify(value);
+    return `{${Object.entries(value)
+      .toSorted(([left], [right]) => (left < right ? -1 : 1))
+      .map(([name, item]) => `${JSON.stringify(name)}:${canonical(item)}`)
+      .join(",")}}`;
+  };
+  const sha256 = (value: unknown) => new Bun.CryptoHasher("sha256").update(canonical(value)).digest("hex");
+
+  const evidenceBeside = async (directory: string, reviewBy: string, change: (entries: Array<Node>) => void = () => {}) => {
+    const { cases } = JSON.parse(await readFile(path.join(directory, "cases.json"), "utf8")) as { cases: Array<{ tool: string; id: string; expect: Node; then?: Array<{ expect: Node }> }> };
+    const entries = cases.map((replayCase): Node => ({
+      id: `ev-${replayCase.tool}-${replayCase.id}`,
+      suite: "cases.json",
+      case: `${replayCase.tool}/${replayCase.id}`,
+      caseSha256: sha256(replayCase),
+      expectation: { basis: "the behaviour of the fixture site", sha256: sha256([replayCase.expect, ...(replayCase.then ?? []).map(({ expect }) => expect)]) },
+      integrationRevision: "1",
+      transformationRevision: "none",
+      maintainer: "ownmcp",
+      source: { class: "publication", reference: "fixtures/site" },
+      assertions: [{ provider: "fixture", surface: "HTTP", sourceRevision: "1", field: "the recorded reply", readAt: "2026-12-01T00:00:00Z", reviewBy }],
+    }));
+    change(entries);
+    const folder = await mkdtemp(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-evidence-"));
+    cleanups.push(() => rm(folder, { recursive: true, force: true }));
+    const file = path.join(folder, "evidence.json");
+    await writeFile(file, JSON.stringify({ format: "ownmcp.evidence", version: 1, entries }));
+    return file;
+  };
+
+  test("evidence reports a past review and a case without an entry, and fails for them with --require-current alone", async () => {
+    const directory = await recipeDirectory();
+    const past = await evidenceBeside(directory, "2026-12-02T00:00:00Z");
+    const partial = await evidenceBeside(directory, "2999-01-01T00:00:00Z", (entries) => void entries.shift());
+    const complete = await evidenceBeside(directory, "2999-01-01T00:00:00Z");
+    const seen = await Promise.all([past, partial, complete].flatMap((file) => [[], ["--require-current"]].map((flags) => engine(["evidence", directory, "--entries", file, ...flags]))));
+    const expired = "0 current, 44 expired, 0 failed, 0 cases without an entry";
+    const uncovered = "43 current, 0 expired, 0 failed, 1 cases without an entry";
+    const current = "44 current, 0 expired, 0 failed, 0 cases without an entry";
+    expect(seen.map(({ exitCode, stdout }) => [exitCode, stdout.trim().split("\n").at(-1)])).toEqual([
+      [0, expired],
+      [1, expired],
+      [0, uncovered],
+      [1, uncovered],
+      [0, current],
+      [0, current],
+    ]);
+  });
+
+  test("evidence fails an entry whose case has changed, names the new digest, and refuses a file that it cannot read as entries", async () => {
+    const released = await recipeDirectory();
+    const file = await evidenceBeside(released, "2999-01-01T00:00:00Z");
+    const changed = await recipeDirectory(edited(({ cases }) => cases.filter(({ id }) => id === "signed-in").forEach(({ exchanges }) => exchanges.forEach(({ reply }) => Object.assign(reply as Node, { headers: { "x-served-by": "b" } })))));
+    const machine = await engine(["evidence", changed, "--entries", file, "--json"]);
+    const { error } = JSON.parse(machine.stdout) as { error: { _tag: string; failed: number; entries: Array<{ case: string; state: string; reasons: Array<string> }> } };
+    const { cases } = JSON.parse(await readFile(path.join(changed, "cases.json"), "utf8")) as { cases: Array<{ id: string }> };
+    const missing = await engine(["evidence", released, "--entries", path.join(released, "none.json"), "--json"]);
+    expect({
+      exitCode: machine.exitCode,
+      tag: error._tag,
+      failed: error.entries.filter(({ state }) => state === "failed").map(({ case: name, reasons }) => [name, reasons]),
+      missing: [missing.exitCode, (JSON.parse(missing.stdout) as { error: { _tag: string } }).error._tag],
+    }).toEqual({
+      exitCode: 1,
+      tag: "ClaimsFailed",
+      failed: [["whoami/signed-in", [`the case has the SHA-256 ${sha256(cases.find(({ id }) => id === "signed-in"))}`]]],
+      missing: [1, "RecipeRefused"],
+    });
+  });
+
   test("leaves exit code 2 for a command without its directory", async () => {
     expect((await engine(["validate"])).exitCode).toBe(2);
   });
