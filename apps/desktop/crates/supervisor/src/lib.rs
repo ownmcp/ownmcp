@@ -1,6 +1,7 @@
 mod decisions;
 mod endpoint;
 mod engine_supervisor;
+mod log;
 mod record;
 mod tree;
 
