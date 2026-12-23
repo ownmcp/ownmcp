@@ -10,7 +10,7 @@ import { type Connected, type LocalDefinition, localClients, type Undone } from 
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
 import { accountEffective, pauseAccount, resumeAccount } from "./account-actions.ts";
-import { Installed } from "./accounts.ts";
+import { inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
@@ -18,7 +18,7 @@ import { ClientConfigurator, type Configurator, readersOf } from "./clients/conf
 import { installedClients } from "./clients/detect.ts";
 import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
-import { fencedFor } from "./policy.ts";
+import { fencedOverKnown } from "./policy.ts";
 import { type ActionCaller, actionCaller, desktop, owner, Principal, Profiles } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
@@ -133,10 +133,9 @@ const handlers = {
   "client grant": (request) =>
     recorded(
       Effect.gen(function* () {
-        yield* (yield* Installed).known;
         const profiles = yield* Profiles;
-        const inventory = Effect.all({ resources: (yield* Accounts).current, tools: (yield* PlatformTools).current });
-        return yield* profiles.save(request, inventory).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: ["/grant/principal/profile"], ...error } : error)));
+        const current = Effect.provideContext(inventory, yield* Effect.context<Accounts | PlatformTools>());
+        return yield* profiles.save(request, current).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: ["/grant/principal/profile"], ...error } : error)));
       }),
       endedOrFailed(() => ({ kind: "saved" as const })),
       (outcome) => ({ action: "client grant", target: request.grant.principal, outcome }),
@@ -168,12 +167,12 @@ const handlers = {
   "integration actions": showIntegrationActions,
   "attempt show": (request) =>
     Effect.gen(function* () {
-      const fenced = yield* fencedFor(yield* Principal);
+      const fenced = yield* fencedOverKnown(yield* Principal);
       return yield* readAttempt(fenced, request, yield* WriteJournal);
     }),
   "attempt list": ({ tool, account, limit }) =>
     Effect.gen(function* () {
-      const fenced = yield* fencedFor(yield* Principal);
+      const fenced = yield* fencedOverKnown(yield* Principal);
       return { attempts: yield* listAttempts(fenced, { tool, account, limit: limit ?? 20 }, yield* WriteJournal) };
     }),
   "tool call": (request) => Principal.use((caller) => runTool(caller, request)),
