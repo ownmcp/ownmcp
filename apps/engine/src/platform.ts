@@ -7,7 +7,7 @@ import { type Journal, makeJournal, type StoredAttempt } from "@ownmcp/core/jour
 import { MirrorAnswers, rowFenceOf } from "@ownmcp/core/mirror-answers";
 import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { CarrierUnavailable } from "@ownmcp/mirror/carrier";
-import { type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
+import { Credentials, type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
 import type { FenceCheck, Verdict } from "@ownmcp/mirror/mirror";
 import { storageFull } from "@ownmcp/mirror/storage-authority";
 import { creationLimitOf, diagnosed } from "@ownmcp/mirror/storage-limit";
@@ -265,9 +265,6 @@ export const layerPlatform = (place: MirrorPlace) =>
       });
       const answersOr = <A, E, R>(use: (made: ReturnType<typeof makeAnswers>) => Effect.Effect<A, E, R>, otherwise: Effect.Effect<A, E, R>) =>
         Effect.flatMap(running, Option.match({ onNone: () => otherwise, onSome: ({ answers }) => use(answers) }));
-      const dispatching: DispatchJournal["Service"] = {
-        use: (work) => Effect.flatMap(running, Option.match({ onNone: () => Effect.fail(storeLocked), onSome: ({ decorated }) => device.use((opened) => work(decorated(opened))) })),
-      };
       const one = yield* Semaphore.make(1);
       let whole = initial._tag === "Started" && status.readiness === "ready";
       const started = Effect.gen(function* () {
@@ -291,6 +288,28 @@ export const layerPlatform = (place: MirrorPlace) =>
             return Effect.catch(made, refusedAs(mirrorStore(account), file));
           }),
         admit: (account, generation) => alone(({ handles }) => Effect.mapError(handles.admit(account, generation), () => storeLocked)),
+      };
+      const locked = Effect.gen(function* () {
+        const state = yield* mirror.current;
+        if (state._tag === "Unavailable") return state.locked;
+        return (yield* device.status).readiness === "locked" || (yield* settings.device.status).readiness === "locked";
+      });
+      const [shared, renewed] = yield* Effect.cachedInvalidateWithTTL(
+        Effect.ignore(
+          Effect.gen(function* () {
+            const { keyring } = Context.get(yield* services, Credentials);
+            if ((yield* keyring)._tag === "Ready") yield* stores.ensure;
+          }),
+        ),
+        0,
+      );
+      const resumed = Effect.andThen(shared, renewed);
+      const dispatching: DispatchJournal["Service"] = {
+        use: (work) =>
+          Effect.andThen(
+            Effect.flatMap(locked, (closed) => (closed ? resumed : Effect.void)),
+            Effect.flatMap(running, Option.match({ onNone: () => Effect.fail(storeLocked), onSome: ({ decorated }) => device.use((opened) => work(decorated(opened))) })),
+          ),
       };
       return Context.make(Mirror, mirror).pipe(
         Context.add(DeviceStores, stores),
