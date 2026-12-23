@@ -2,5 +2,14 @@
 <meta charset="utf-8" />
 <title>coherence</title>
 <link rel="icon" href="data:," />
+<script>
+  let loggedAtLoadRanPageCode = false;
+  const loggedAtLoad = new Error("");
+  Error.prepareStackTrace = (error) => {
+    if (error === loggedAtLoad) loggedAtLoadRanPageCode = true;
+    return "";
+  };
+  console.log(loggedAtLoad);
+</script>
 <script src="/values.js"></script>
 <script src="/page.js"></script>

@@ -101,7 +101,10 @@ const collect = async () => {
     "screen size": [screen.width, screen.height],
     "available screen size": [screen.availWidth, screen.availHeight],
     "device pixel ratio": devicePixelRatio,
+    "an error logged at load runs Error.prepareStackTrace": loggedAtLoadRanPageCode,
     "console runs Error.prepareStackTrace": consoleRunsPageCode(),
+    "history length": history.length,
+    "do not track": navigator.doNotTrack,
   };
   const contexts = { page: await valuesHere(), "dedicated worker": await inWorker(), "service worker": await inServiceWorker(), "cross-origin iframe": await inFrame(frameOrigin) };
   const { vendor, renderer } = webgl();
@@ -125,7 +128,7 @@ const collect = async () => {
 };
 
 addEventListener("load", async () => {
-  await fetch("/go");
+  await fetch("/go", { cache: "no-store" });
   const report = await collect().catch((error) => ({ failed: String(error) }));
   await fetch("/report", { method: "POST", body: JSON.stringify(report) });
 });

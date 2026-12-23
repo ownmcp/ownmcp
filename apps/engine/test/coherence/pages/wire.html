@@ -12,7 +12,7 @@
     return { navigation, "fetch GET": get, "fetch POST": post };
   };
   addEventListener("load", async () => {
-    await fetch(`${collector}/go`);
+    await fetch(`${collector}/go`, { cache: "no-store" });
     const report = await collect().catch((error) => ({ failed: String(error) }));
     await fetch(`${collector}/report`, { method: "POST", body: JSON.stringify(report) });
   });

@@ -62,7 +62,8 @@ jobs:
           shell=$(jq -r .shell "$RUNNER_TEMP/coherence-tools/tools.json")
           printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile coherence-headless-shell "%s" flags=(unconfined) {\n  userns,\n}\n' "$shell" | sudo tee /etc/apparmor.d/coherence-headless-shell
           sudo apparmor_parser -r /etc/apparmor.d/coherence-headless-shell
-      - name: Compare the read tab with an ordinary Chrome
+      - name: Compare the tabs of the engine with an ordinary Chrome
+        id: compare
         timeout-minutes: 20
         env:
           COHERENCE_TOOLS: ${{ runner.temp }}/coherence-tools
@@ -72,7 +73,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: bash .github/chrome-stable.sh unchanged
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.compare.outputs.clean == 'true' }}
         with:
           name: coherence-${{ runner.os }}
           path: ${{ runner.temp }}/coherence
