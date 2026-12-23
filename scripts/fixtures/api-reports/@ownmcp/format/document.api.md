@@ -124,10 +124,13 @@ export const Operation: Schema.Struct<{
     readonly path: Schema.String;
     readonly input: Schema.Codec<Schema.Json, Schema.Json, never, never>;
     readonly request: Schema.optionalKey<Schema.Struct<{
-        readonly query: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly query: Schema.optionalKey<Schema.$Array<Schema.Union<readonly [Schema.Struct<{
             readonly name: Schema.NonEmptyString;
             readonly value: Schema.String;
-        }>>>;
+        }>, Schema.Struct<{
+            readonly name: Schema.NonEmptyString;
+            readonly tuple: Schema.$Record<Schema.String, Schema.String>;
+        }>]>>>;
         readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
         readonly body: Schema.optionalKey<Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"json">;
@@ -267,10 +270,13 @@ export const RecipeDocument: Schema.Struct<{
         readonly path: Schema.String;
         readonly input: Schema.Codec<Schema.Json, Schema.Json, never, never>;
         readonly request: Schema.optionalKey<Schema.Struct<{
-            readonly query: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly query: Schema.optionalKey<Schema.$Array<Schema.Union<readonly [Schema.Struct<{
                 readonly name: Schema.NonEmptyString;
                 readonly value: Schema.String;
-            }>>>;
+            }>, Schema.Struct<{
+                readonly name: Schema.NonEmptyString;
+                readonly tuple: Schema.$Record<Schema.String, Schema.String>;
+            }>]>>>;
             readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
             readonly body: Schema.optionalKey<Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
                 readonly kind: Schema.Literal<"json">;

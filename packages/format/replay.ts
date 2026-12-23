@@ -3,7 +3,7 @@ import { type Binding, type Call, type Coverage, type ErrorClass, type Exchange,
 import { type CompiledOperation, type CompiledRecipe, type Operand, type Paging, redirectErrorOf, type RoleName, rolesOf, statusErrorOf, translateInput } from "./document.ts";
 import { advance, type PageBinding, pageOf, type Sequence } from "./evidence.ts";
 import { isObject, type JsonObject, toolInputOf } from "./input.ts";
-import { buildRequest, type ConcreteRequest, matches, sameJson } from "./request.ts";
+import { buildRequest, type ConcreteRequest, matches, sameJson, withValues } from "./request.ts";
 import { type Body, compileSelector, evaluate, readBody, select } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
 
@@ -152,11 +152,7 @@ export interface PagePosition {
   readonly values?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
 }
 
-const appendPosition = (request: Pick<ConcreteRequest, "url">, position: PagePosition | undefined) => {
-  const url = new URL(request.url);
-  for (const { name, value } of position?.values ?? []) url.searchParams.append(name, value);
-  return url;
-};
+const appendPosition = (request: Pick<ConcreteRequest, "url">, position: PagePosition | undefined) => withValues(request.url, position?.values ?? []);
 
 const readPosition = (operation: string, continuation: string | undefined, paging: ContinuedPaging, binding: PageBinding, input: Json): Result.Result<PagePosition | undefined, "InputInvalid" | "CursorExpired"> => {
   const cursor = cursorOf(operation, continuation);

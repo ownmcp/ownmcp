@@ -478,6 +478,19 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["auth", "origins", transport, "probe"], "sendMessage"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe", "/operations/sendMessage/request/slots/subject", "/operations/sendMessage/subject", "/operations/sendMessage/condition"]);
   });
 
+  test("accept a tuple of slots and literals in a query, and refuse one with an undeclared slot, a cookie, a bracket in a name or a value beside it", () => {
+    const queried = (entry: Node) => withMechanisms([["operations", "sendMessage", "request", "query"], [entry]]);
+    const place = "/operations/sendMessage/request/query/0";
+    const refused = (entry: Node) => queried(entry).some((pointer) => pointer.startsWith(place));
+    expect({
+      declared: queried({ name: "variables", tuple: { mailbox: "urn:{conversation}", count: "20" } }),
+      undeclared: queried({ name: "variables", tuple: { mailbox: "{mailbox}" } }),
+      cookie: queried({ name: "variables", tuple: { token: "{csrf}" } }),
+      bracket: refused({ name: "variables", tuple: { "a)": "1" } }),
+      both: refused({ name: "variables", value: "1", tuple: {} }),
+    }).toEqual({ declared: [], undeclared: [`${place}/tuple/mailbox`], cookie: [`${place}/tuple/token`], bracket: true, both: true });
+  });
+
   test("qualify the subject by a request condition or a reply pointer, and require it at each probe", () => {
     expect(withMechanisms([["operations", "readConversation", "subject"], "account"])).toEqual(["/operations/readConversation/subject"]);
     expect(withMechanisms([["operations", "session", "subject"], undefined])).toEqual(["/operations/session/subject"]);

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { storeRows } from "../platform-engine.ts";
-import { composed, composedBehindFront, field, heldOnce, pausedCalls, recipeWithAuth, rewritten } from "./harness.ts";
+import { composed, composedBehindFront, field, heldOnce, pausedCalls, recipeWithAuth, recipeWithQuery, rewritten } from "./harness.ts";
 
 const composes = (expression: string) => expression.includes("/api/compose") && expression.includes('"send":true');
 
@@ -185,6 +185,15 @@ describe("the origin rules of a signed-in account through its Chrome", () => {
       same: { error: "OutcomeUnknown", sends: undefined, next: ["SessionChanged", "c-2", "c-2"] },
       other: { error: "OutcomeUnknown", sends: undefined, next: ["OriginDenied", "c-2", "c-2"] },
     });
+  }, 120_000);
+
+  test("a query tuple of a read reaches the site with raw brackets, colons and commas around its escaped values", async () => {
+    const recipe = recipeWithQuery("getConversation", [
+      { name: "variables", tuple: { key: "urn:site:(a,{id})", count: "20" } },
+      { name: "queryId", value: "conversation.1" },
+    ]);
+    const seen = await composedBehindFront({ recipe }, async ({ call }, front) => ({ title: field((await call("get_conversation", { id: "c-1" })).result, "title"), requests: front.requests() }));
+    expect(seen).toEqual({ title: "Pat and Ada", requests: ["GET /api/conversations/c-1?variables=(key:urn%3Asite%3A%28a%2Cc-1%29,count:20)&queryId=conversation.1"] });
   }, 120_000);
 
   test("a service worker that answers the page of the tab does not answer a read, which reaches the site", async () => {

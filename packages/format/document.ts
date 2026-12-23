@@ -65,8 +65,10 @@ const RequestBody = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("form"), fields: Schema.Record(Schema.String, Schema.String) }),
 ]).pipe(Schema.toTaggedUnion("kind"));
 
+const QueryEntry = Schema.Union([Schema.Struct({ name: Schema.NonEmptyString, value: Schema.String }), Schema.Struct({ name: Schema.NonEmptyString, tuple: Schema.Record(Name, Schema.String) })]);
+
 const Request = Schema.Struct({
-  query: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, value: Schema.String }))),
+  query: Schema.optionalKey(Schema.Array(QueryEntry)),
   headers: Schema.optionalKey(Schema.Record(HeaderName, Schema.String)),
   body: Schema.optionalKey(RequestBody),
   slots: Schema.optionalKey(Schema.Record(Name, Slot)),
@@ -514,7 +516,10 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       else if (isObject(value)) for (const [name, item] of Object.entries(value)) placeJson([...path, name], item);
     };
     place(at("path"), operation.path, false, true);
-    (operation.request?.query ?? []).forEach(({ value }, index) => place(at("request", "query", index, "value"), value, false, true));
+    (operation.request?.query ?? []).forEach((entry, index) => {
+      if ("value" in entry) place(at("request", "query", index, "value"), entry.value, false, true);
+      else for (const [name, template] of Object.entries(entry.tuple)) place(at("request", "query", index, "tuple", name), template, false, true);
+    });
     for (const [name, template] of Object.entries(operation.request?.headers ?? {})) place(at("request", "headers", name), template, true);
     for (const { name, reason } of caseRepeats(operation.request?.headers)) refuse(at("request", "headers", name), reason);
     const body = operation.request?.body;

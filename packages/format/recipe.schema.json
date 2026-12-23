@@ -67,21 +67,48 @@
                     "query": {
                       "type": "array",
                       "items": {
-                        "type": "object",
-                        "properties": {
-                          "name": {
-                            "type": "string",
-                            "minLength": 1
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "value"
+                            ],
+                            "additionalProperties": false
                           },
-                          "value": {
-                            "type": "string"
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "tuple": {
+                                "type": "object",
+                                "patternProperties": {
+                                  "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                                    "type": "string"
+                                  }
+                                },
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "tuple"
+                            ],
+                            "additionalProperties": false
                           }
-                        },
-                        "required": [
-                          "name",
-                          "value"
-                        ],
-                        "additionalProperties": false
+                        ]
                       }
                     },
                     "headers": {
