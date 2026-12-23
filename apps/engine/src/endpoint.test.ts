@@ -124,6 +124,29 @@ describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", ()
     }).toEqual({ doctor: [0, true, false], shim: [0, true], group: 0, stored: true });
   });
 
+  const slowLoginManager = async (delay: number, ...slow: readonly string[]) => {
+    const listen = path.join(scratch("slow-login-manager"), "bus.sock");
+    const bus = Bun.spawn([process.execPath, path.join(import.meta.dir, "..", "test", "slow-login-manager.ts"), listen, String(delay), ...slow], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+    children.push(bus);
+    await bus.stdout.getReader().read();
+    return runtimeEndpoint(loginRuntimeDirectory(`unix:path=${listen}`));
+  };
+
+  test("waits for a login manager that answers each of its two requests after 2.5 s", async () => {
+    const slow = await slowLoginManager(2_500, "GetUser", "RuntimePath");
+    const started = performance.now();
+    const found = await Effect.runPromise(slow);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(5_000);
+    expect(await Effect.runPromise(endpointOn.linux)).toEqual(found);
+  });
+
+  test.each([
+    ["the sign-in to the bus and the user", ["Hello", "GetUser"], /^GetUser\(\d+\) failed with /],
+    ["the user and the runtime directory", ["GetUser", "RuntimePath"], /^reading the RuntimePath of user \d+ failed with /],
+  ])("ends a lookup after 8 s in total when %s take 6 s each", async (_, slow, reason) => {
+    expect(outcome(await Effect.runPromiseExit(await slowLoginManager(6_000, ...slow)))).toEqual([expect.objectContaining({ _tag: "EndpointUnavailable", reason: expect.stringMatching(reason) })]);
+  });
+
   test("reports the login manager unavailable behind an unreachable system bus", async () => {
     expect(outcome(await Effect.runPromiseExit(runtimeEndpoint(loginRuntimeDirectory("unix:path=/nonexistent/system_bus_socket"))))).toEqual([
       expect.objectContaining({ _tag: "EndpointUnavailable", reason: expect.stringContaining("the system bus at unix:path=/nonexistent/system_bus_socket is unavailable") }),

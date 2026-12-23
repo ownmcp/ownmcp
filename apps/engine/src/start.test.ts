@@ -69,13 +69,13 @@ describe("the start of the stdio shim", () => {
     expect({ outcome: seen.outcome, at: seen.at, launches: seen.launches, gaps: gaps(seen.attempts.slice(1)) }).toEqual({ outcome: "connected", at: 9_900, launches: 1, gaps: [100] });
   });
 
-  test("counts a discovery of 3 s against its 10 s and returns DesktopAppNotRunning at 10 s while no endpoint appears", async () => {
-    const seen = await started(() => Effect.succeed("absent"), Effect.scoped(reach(Effect.delay(Effect.succeed(target), "3 seconds"))));
+  test("starts its 10 s after a discovery of 5 s and returns DesktopAppNotRunning at 15 s while no endpoint appears", async () => {
+    const seen = await started(() => Effect.succeed("absent"), Effect.scoped(reach(Effect.delay(Effect.succeed(target), "5 seconds"))));
     expect({ outcome: seen.outcome, at: seen.at, first: seen.attempts[0], last: seen.attempts.at(-1), launches: seen.launches }).toEqual({
       outcome: "DesktopAppNotRunning",
-      at: 10_000,
-      first: 3_000,
-      last: 9_900,
+      at: 15_000,
+      first: 5_000,
+      last: 14_900,
       launches: 1,
     });
   });
@@ -176,26 +176,7 @@ const timed = async (run: Effect.Effect<unknown, { readonly _tag: string }, Tran
   return { failed: Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail" ? exit.cause.reasons[0].error._tag : "other", order: trace.order(), ...seen };
 };
 
-const blocking = Effect.sync(() => {
-  trace.hold(200);
-  return target;
-});
-
 describe("the start window on the live clock", () => {
-  test("ends at its bound when a discovery holds the thread for a third of it", async () => {
-    const seen = await timed(reach(blocking, bound));
-    expect({ failed: seen.failed, order: seen.order, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", order: inBound, launches: 1 });
-  });
-
-  test("tries no endpoint and starts no desktop app after a discovery that outlasts it", async () => {
-    const outlasting = Effect.sync(() => {
-      trace.hold(700);
-      return target;
-    });
-    const seen = await timed(reach(outlasting, bound));
-    expect({ failed: seen.failed, attempts: seen.attempts, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", attempts: 0, launches: 0 });
-  });
-
   test("starts no desktop app after a check of a selected client profile that outlasts it", async () => {
     const outlasting = () => {
       trace.hold(700);
@@ -214,7 +195,7 @@ describe("the start window on the live clock", () => {
     expect({ failed: seen.failed, order: seen.order, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", order: inBound, launches: 1 });
   });
 
-  test("ends at its bound when a discovery holds the thread for a third of it and the engine never answers the check of a selected client profile", async () => {
-    expect(await timed(start(blocking, "work", bound), () => duplex)).toEqual({ failed: "DesktopAppNotRunning", order: inBound, attempts: 1, launches: 0 });
+  test("ends at its bound when the engine never answers the check of a selected client profile", async () => {
+    expect(await timed(start(Effect.succeed(target), "work", bound), () => duplex)).toEqual({ failed: "DesktopAppNotRunning", order: ["window armed", "window ended"], attempts: 1, launches: 0 });
   });
 });

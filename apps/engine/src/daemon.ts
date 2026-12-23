@@ -13,7 +13,7 @@ import { scheduleMigrations } from "@ownmcp/core/schedule-store";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
-import { makeEraser } from "@ownmcp/mirror/erase";
+import { ClassErasers, makeEraser } from "@ownmcp/mirror/erase";
 import { lockOf, StoreLocked } from "@ownmcp/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
@@ -130,11 +130,12 @@ const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Stor
   Effect.gen(function* () {
     const { directoryOf, fileOf } = mirrorLayout(installation);
     const removeCredential = removedWith(yield* Credentials);
+    const classes = yield* ClassErasers;
     for (const account of new Set((yield* fence.pending).map((row) => row.account))) {
       const pending = Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
-      yield* Effect.exit(makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential }).recovered);
+      yield* Effect.exit(makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, classes }).recovered);
     }
-    yield* Effect.exit(makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf, fileOf, growth, removeCredential }).recovered);
+    yield* Effect.exit(makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf, fileOf, growth, removeCredential: (ref) => Effect.orDie(removeCredential(ref)) }).recovered);
     yield* Effect.exit(storage.recovered);
     return [...new Set([...(yield* fence.pending), ...(yield* fence.rotations)].map((row) => row.account))];
   });

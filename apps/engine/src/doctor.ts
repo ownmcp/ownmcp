@@ -59,23 +59,22 @@ const statusOf = (target: Endpoint) =>
 const lookupFailed = new EndpointUnavailable({ endpoint: "the engine endpoint", reason: "the lookup failed" });
 
 export const observe = <E extends { readonly _tag: string }, R, F, Q>(resolved: Effect.Effect<Endpoint, E, R>, read: (target: Endpoint) => Effect.Effect<unknown, F, Q>, bound: Duration.Duration = deadline) =>
-  Effect.raceFirst(
-    Effect.as(Effect.sleep(bound), silent),
-    Effect.gen(function* () {
-      const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(bound);
-      const late = Effect.map(Clock.monotonicTimeNanos, (now) => now >= end);
-      const found = yield* Effect.result(Effect.catchDefect(resolved, () => Effect.fail(lookupFailed)));
-      if (yield* late) return silent;
-      if (found._tag === "Failure") return { engine: isRefusal(found.failure) ? "refused" : "unknown", cause: found.failure._tag } satisfies Observation;
-      const observed = yield* read(found.success).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(Reply)),
-        Effect.map((reply): Observation => ({ engine: "answering", release: reply.version })),
-        Effect.catchIf(isRefusal, (error) => Effect.succeed<Observation>({ engine: "refused", cause: error._tag })),
-        Effect.orElseSucceed(() => silent),
-      );
-      return (yield* late) ? silent : observed;
-    }),
-  );
+  Effect.flatMap(Effect.result(Effect.catchDefect(resolved, () => Effect.fail(lookupFailed))), (found): Effect.Effect<Observation, never, Q> => {
+    if (found._tag === "Failure") return Effect.succeed({ engine: isRefusal(found.failure) ? "refused" : "unknown", cause: found.failure._tag });
+    return Effect.raceFirst(
+      Effect.as(Effect.sleep(bound), silent),
+      Effect.gen(function* () {
+        const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(bound);
+        const observed = yield* read(found.success).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(Reply)),
+          Effect.map((reply): Observation => ({ engine: "answering", release: reply.version })),
+          Effect.catchIf(isRefusal, (error) => Effect.succeed<Observation>({ engine: "refused", cause: error._tag })),
+          Effect.orElseSucceed(() => silent),
+        );
+        return (yield* Clock.monotonicTimeNanos) >= end ? silent : observed;
+      }),
+    );
+  });
 
 export const supportOf = (observation: Observation, platform: string = process.platform) =>
   decodeSupport({

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, w
 import path from "node:path";
 import { Carrier, layerInstalled as carrierInstalled } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, found, keyFor, type Lookup, missing, ready, removal, unavailable } from "@ownmcp/mirror/credential";
-import { makeEraser, ownedParts } from "@ownmcp/mirror/erase";
+import { type ClassOutcome, makeEraser, ownedParts } from "@ownmcp/mirror/erase";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type HandleKey, type Handles, type HolderOf, type Lifetime, type LifetimeEvent, makeHandles } from "@ownmcp/mirror/lifetime";
 import { makeMirror, mirrorMigrations, type Observation } from "@ownmcp/mirror/mirror";
@@ -686,6 +686,8 @@ const restartStep = (root: string, variant: Variant) =>
     }),
   );
 
+const removedBy = (outcomes: ReadonlyArray<ClassOutcome>) => outcomes.reduce((total, outcome) => total + (outcome._tag === "Erased" ? outcome.removed : 0), 0);
+
 const eraseStep = (root: string, variant: Variant, halt: Halt | undefined, retry: boolean) =>
   persistent(root, variant, (handles, fence, vault) =>
     Effect.gen(function* () {
@@ -704,10 +706,10 @@ const eraseStep = (root: string, variant: Variant, halt: Halt | undefined, retry
           }),
         ...(halt === "after-intent" ? { afterIntent: () => halted(halt) } : {}),
       });
-      const recovered = retry ? yield* eraser.recovered : [];
-      const requested = yield* eraser.erase("a", "g1", ownedParts);
+      const recovered = retry ? (yield* eraser.recovered).map(removedBy) : [];
+      const receipt = retry ? yield* fence.erasure("a", "g1") : undefined;
+      const requested = removedBy(yield* eraser.erase("a", ownedParts));
       const b = yield* marker(handles, "b", "g1");
-      const receipt = yield* fence.erasure("a", "g1");
       yield* emit({
         name: "lifecycle",
         step: retry ? "erase-retry" : "erase",

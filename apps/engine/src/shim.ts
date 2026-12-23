@@ -29,16 +29,16 @@ const connected = (target: Endpoint) =>
 const within = <A, E, R>(work: Effect.Effect<A, E, R>, window: Duration.Duration) => Effect.raceFirst(Effect.andThen(Effect.sleep(window), notRunning), work);
 
 export const reach = <E, R, F = never, Q = never>(resolved: Effect.Effect<Endpoint, E, R>, window: Duration.Duration = startWindow, check?: (target: Endpoint) => Effect.Effect<void, F, Q>) =>
-  within(
-    Effect.gen(function* () {
-      const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(window);
-      const inWindow = Effect.flatMap(Clock.monotonicTimeNanos, (now) => (now < end ? Effect.void : notRunning()));
-      const target = yield* resolved;
-      yield* inWindow;
-      if (check !== undefined) yield* Effect.andThen(check(target), inWindow);
-      return yield* connected(target);
-    }),
-    window,
+  Effect.flatMap(resolved, (target) =>
+    within(
+      Effect.gen(function* () {
+        const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(window);
+        if (check !== undefined) yield* check(target);
+        if ((yield* Clock.monotonicTimeNanos) >= end) return yield* notRunning();
+        return yield* connected(target);
+      }),
+      window,
+    ),
   );
 
 const isListed = Schema.is(Schema.Struct({ profiles: Schema.Array(Schema.Struct({ id: Schema.String })) }));
