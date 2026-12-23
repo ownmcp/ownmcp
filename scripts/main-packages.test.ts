@@ -226,10 +226,10 @@ describe("the report", () => {
     expect(JSON.stringify((await reported([green, redCommit])).written)).toContain("Hold every PR that changes an input of the macOS packages (`scripts/package-inputs.ts`), except the fix.");
   });
 
-  test("lets a PR that changes an input merge on its own macOS jobs while main is untested", async () => {
+  test("lets a PR that changes an input merge on the macOS jobs of its train while main is untested", async () => {
     const { state, written } = await reported([green, commit("b".repeat(40), 4 * hour, run(2, { age: 4 * hour, jobs: all("cancelled") }))]);
     expect(state).toBe("untested");
-    expect(JSON.stringify(written)).toContain("Merge a PR that changes an input of the macOS packages (`scripts/package-inputs.ts`) only when its own two macOS package jobs are green.");
+    expect(JSON.stringify(written)).toContain("Merge a PR that changes an input of the macOS packages (`scripts/package-inputs.ts`) only when the two macOS package jobs of its train are green.");
     expect(JSON.stringify(written)).not.toContain("Hold every PR");
   });
 

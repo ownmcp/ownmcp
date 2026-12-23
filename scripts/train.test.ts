@@ -1,0 +1,281 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { $ } from "bun";
+import { field, type Get } from "./github.ts";
+import type { Verdict } from "./required.ts";
+import { build, type Depot, land, type Text } from "./train.ts";
+import { membersOf, treeOf } from "./train-merges.ts";
+
+const repo = "ownmcp/ownmcp";
+const day = "2026-12-23";
+type Pull = { number: number; head: string; branch: string; repository: string; base: string; state: string; draft: boolean; merged: boolean };
+type Files = Readonly<Record<string, string>>;
+
+const green: Verdict = { state: "success", summary: "green" };
+const lines = (changes: Readonly<Record<number, string>> = {}) => Array.from({ length: 40 }, (_, index) => `${changes[index + 1] ?? `line ${index + 1}`}\n`).join("");
+
+const world = async (root: string) => {
+  const [work, remote, folder] = ["work", "remote", "folder"].map((name) => join(root, name)) as [string, string, string];
+  const git = async (cwd: string, ...args: readonly string[]) => (await $`git ${args}`.cwd(cwd).quiet().text()).trim();
+  for (const [path, ...flags] of [[work], [remote, "--bare"], [folder, "--bare"]] as const) {
+    await $`git init -q -b main ${flags} ${path}`;
+    for (const [key, value] of [["user.name", "test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"], ["core.autocrlf", "false"], ["uploadpack.allowAnySHA1InWant", "true"]] as const) await git(path, "config", key, value);
+  }
+  const commit = async (files: Files) => {
+    for (const [name, text] of Object.entries(files)) await Bun.write(join(work, name), text);
+    await git(work, "add", "-A");
+    await git(work, "commit", "-q", "-m", Object.keys(files).join(" "));
+    return git(work, "rev-parse", "HEAD");
+  };
+  const pulls = new Map<number, Pull>();
+  const push = async (branch: string, from: string, files: Files) => {
+    await git(work, "checkout", "-q", "-B", branch, from);
+    const head = await commit(files);
+    await git(work, "push", "-q", "-f", remote, branch);
+    return head;
+  };
+  const open = async (number: number, branch: string, from: string, files: Files) => {
+    const head = await push(branch, from, files);
+    pulls.set(number, { number, head, branch, repository: repo, base: "main", state: "open", draft: false, merged: false });
+    return head;
+  };
+  await commit({ "shared.txt": lines() });
+  await git(work, "push", "-q", remote, "main");
+
+  const verdicts = new Map<string, Verdict>();
+  const redChecks = new Set<string>();
+  const unposted = new Set<string>();
+  const written: { readonly number: number; readonly subject: unknown; readonly body: unknown }[] = [];
+  const printed: string[] = [];
+  let changeLanding: Files | undefined;
+
+  const get: Get = async (url) => {
+    const number = Number(/^repos\/ownmcp\/ownmcp\/pulls\/(\d+)$/u.exec(url)?.[1]);
+    const pull = pulls.get(number);
+    if (pull) return { body: { number, state: pull.state, draft: pull.draft, merged: pull.merged, head: { sha: pull.head, ref: pull.branch, repo: { full_name: pull.repository } }, base: { ref: pull.base } }, next: undefined };
+    const [, sha, name] = /^repos\/ownmcp\/ownmcp\/commits\/([0-9a-f]{40})\/check-runs\?check_name=(\w+)&filter=latest&per_page=100$/u.exec(url) ?? [];
+    if (sha !== undefined) return { body: { check_runs: (redChecks.has(`${name} ${sha}`) ? ["success", "failure"] : ["cancelled", "success"]).map((conclusion, id) => ({ id, name, conclusion })) }, next: undefined };
+    const status = /^repos\/ownmcp\/ownmcp\/commits\/([0-9a-f]{40})\/status\?per_page=100$/u.exec(url)?.[1];
+    if (status !== undefined) {
+      const { state, summary } = verdicts.get(status) ?? green;
+      return { body: { state: "pending", statuses: [{ context: "other", state: "pending" }, ...(unposted.has(status) ? [] : [{ context: "required", state, description: summary }])] }, next: undefined };
+    }
+    const landed = /^repos\/ownmcp\/ownmcp\/git\/commits\/([0-9a-f]{40})$/u.exec(url)?.[1];
+    if (landed !== undefined) return { body: { sha: landed, tree: { sha: await treeOf(remote, landed) } }, next: undefined };
+    throw new Error(`unexpected request ${url}`);
+  };
+  const post = async (_: string, body: unknown) => {
+    const [number, branch] = [440, String(field(body, "head"))];
+    pulls.set(number, { number, head: await git(remote, "rev-parse", branch), branch, repository: repo, base: String(field(body, "base")), state: "open", draft: field(body, "draft") === true, merged: false });
+    return { number };
+  };
+  const patch = async (url: string, body: unknown) => Object.assign(pulls.get(Number(url.split("/").at(-1))) ?? {}, body);
+  const put = async (url: string, body: unknown) => {
+    const pull = pulls.get(Number(/^repos\/ownmcp\/ownmcp\/pulls\/(\d+)\/merge$/u.exec(url)?.[1]));
+    if (pull === undefined || pull.head !== field(body, "sha") || field(body, "merge_method") !== "squash") throw new Error("GitHub answered 409.");
+    const main = await git(remote, "rev-parse", "main");
+    let tree = await git(remote, "merge-tree", "--write-tree", main, pull.head);
+    if (changeLanding) {
+      await push("changed", main, changeLanding);
+      tree = await treeOf(remote, "changed");
+    }
+    const sha = await git(remote, "commit-tree", tree, "-p", main, "-m", String(field(body, "commit_title")), "-m", String(field(body, "commit_message")));
+    await git(remote, "update-ref", "refs/heads/main", sha);
+    Object.assign(pull, { state: "closed", merged: true });
+    written.push({ number: pull.number, subject: field(body, "commit_title"), body: field(body, "commit_message") });
+    return { sha, merged: true };
+  };
+  const judge = async (head: string) => verdicts.get(head) ?? green;
+  const depot: Depot = { get, post, patch, put, repo, base: "main", remote, folder, own: judge, tested: judge, print: (line) => printed.push(line) };
+  return { git, remote, folder, open, push, pulls, verdicts, redChecks, unposted, written, printed, depot, main: () => git(remote, "rev-parse", "main"), branches: async () => (await git(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/train")).split("\n").filter(Boolean), change: (files: Files) => (changeLanding = files) };
+};
+
+const text = (number: number): Text => ({ number, subject: `feat(engine): Land member ${number} (#${number})`, body: `I checked the text of ${number}.` });
+
+let root = "";
+let state: Awaited<ReturnType<typeof world>>;
+let [first, second] = ["", ""];
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "train-test-"));
+  state = await world(root);
+  first = await state.open(1, "feat/first", "main", { "shared.txt": lines({ 3: "first" }), "first.txt": "first\n" });
+  second = await state.open(2, "feat/second", "main", { "shared.txt": lines({ 30: "second" }) });
+});
+
+afterEach(() => rm(root, { recursive: true, force: true }));
+
+const fork = async (files: Files) => {
+  second = await state.open(2, "feat/second", "main", files);
+  Object.assign(state.pulls.get(2) ?? {}, { repository: "fork/ownmcp" });
+};
+
+const both = () => [{ number: 1, head: first }, { number: 2, head: second }];
+
+describe("building a train", () => {
+  test("opens a draft that holds a merge of each head in order", async () => {
+    expect(await build(state.depot, both(), day)).toBe(440);
+    expect(await state.branches()).toEqual([`train/${day}-1`]);
+    expect(await membersOf(state.remote, "main", `train/${day}-1`)).toEqual([first, second]);
+    expect(state.pulls.get(440)?.draft).toBe(true);
+  });
+
+  test("takes its branch back when GitHub opens no pull request", async () => {
+    await expect(build({ ...state.depot, post: () => Promise.reject(new Error("GitHub answered 502.")) }, both(), day)).rejects.toThrow("502");
+    expect(await state.branches()).toEqual([]);
+  });
+
+  test("takes a fork that changes no workflow", async () => {
+    await fork({ "second.txt": "second\n" });
+    await build(state.depot, both(), day);
+    expect(await membersOf(state.remote, "main", `train/${day}-1`)).toEqual([first, second]);
+  });
+
+  test("takes the next free number of the day", async () => {
+    await build(state.depot, both(), day);
+    await build(state.depot, both(), day);
+    expect(await state.branches()).toEqual([`train/${day}-1`, `train/${day}-2`]);
+  });
+
+  test("leaves out a head that conflicts, also one that conflicts only after the squash of its parent", async () => {
+    const rival = await state.open(3, "feat/rival", "main", { "shared.txt": lines({ 3: "rival" }) });
+    const child = await state.open(4, "feat/child", first, { "first.txt": "first and child\n" });
+    await build(state.depot, [...both(), { number: 3, head: rival }, { number: 4, head: child }], day);
+    expect(await membersOf(state.remote, "main", `train/${day}-1`)).toEqual([first, second]);
+    expect(state.printed.slice(0, 2)).toEqual([3, 4].map((number) => `#${number} is left out: it does not land cleanly or changes nothing.`));
+  });
+
+  test.each<[string, () => readonly [string, Files]]>([
+    ["makes the same change as a member", () => ["main", { "shared.txt": lines({ 3: "first" }), "first.txt": "first\n" }]],
+    ["takes back a change of its parent, which a squash would keep", () => [first, { "shared.txt": lines(), "child.txt": "child\n" }]],
+  ])("leaves out a head that %s", async (_, change) => {
+    const head = await state.open(3, "feat/third", ...change());
+    await build(state.depot, [...both(), { number: 3, head }], day);
+    expect(await membersOf(state.remote, "main", `train/${day}-1`)).toEqual([first, second]);
+  });
+
+  test.each<[string, () => unknown, string]>([
+    ["has a new head", () => state.open(2, "feat/second", "feat/second", { "second.txt": "more\n" }), "#2 has the head"],
+    ["is closed", () => Object.assign(state.pulls.get(2) ?? {}, { state: "closed" }), "#2 is not open."],
+    ["is a draft", () => Object.assign(state.pulls.get(2) ?? {}, { draft: true }), "#2 is a draft."],
+    ["goes into another branch", () => Object.assign(state.pulls.get(2) ?? {}, { base: "feat/first" }), "#2 goes into feat/first."],
+    ["is red on its own", () => state.verdicts.set(second, { state: "failure", summary: "check ubuntu-latest ended with failure." }), "#2: check ubuntu-latest ended with failure."],
+    ["still runs", () => state.verdicts.set(second, { state: "pending", summary: "ci runs." }), "#2: ci runs."],
+    ["has a red attribution", () => state.redChecks.add(`attribution ${second}`), "#2: attribution is not green."],
+    ["has a red changelog", () => state.redChecks.add(`changelog ${second}`), "#2: changelog is not green."],
+    ["changes a workflow from a fork", () => fork({ ".github/workflows/ci.yml": "jobs: {}\n" }), "#2 is from a fork and changes a workflow."],
+  ])("changes nothing when a pull request %s", async (_, spoil, message) => {
+    await spoil();
+    await expect(build(state.depot, both(), day)).rejects.toThrow(message);
+    expect(await state.branches()).toEqual([]);
+  });
+
+  test("refuses more than five pull requests, none and the same one twice", async () => {
+    const six = Array.from({ length: 6 }, (_, index) => ({ number: index + 1, head: first }));
+    for (const goes of [six, [], [...both(), { number: 1, head: first }]]) await expect(build(state.depot, goes, day)).rejects.toThrow("Name 1 to 5 different pull requests.");
+  });
+});
+
+describe("landing a train", () => {
+  const landBoth = () => land(state.depot, 440, [text(2), text(1)]);
+
+  test("squashes each member in the order of the train with its own text and ends on the tree of the train", async () => {
+    await build(state.depot, both(), day);
+    const tree = await treeOf(state.remote, `train/${day}-1`);
+    await landBoth();
+    expect(state.written).toEqual([1, 2].map(text).map(({ number, subject, body }) => ({ number, subject, body })));
+    expect(await treeOf(state.remote, "main")).toBe(tree);
+    expect(state.pulls.get(440)?.state).toBe("closed");
+    expect(await state.branches()).toEqual([]);
+    expect(state.printed.filter((line) => /^#[12] [0-9a-f]{40} tree [0-9a-f]{40} \d{4}-/u.test(line))).toHaveLength(2);
+  });
+
+  test.each<[string, () => unknown, string]>([
+    ["a member has a new head", () => state.open(1, "feat/first", "feat/first", { "first.txt": "again\n" }), "no named pull request has this head"],
+    ["a member is closed", () => Object.assign(state.pulls.get(2) ?? {}, { state: "closed" }), "#2 is not open."],
+    ["a member is a draft", () => Object.assign(state.pulls.get(2) ?? {}, { draft: true }), "#2 is a draft."],
+    ["a member waits for a green train", () => state.verdicts.set(second, { state: "pending", summary: "Train #440: ci runs." }), "#2: required is pending: Train #440: ci runs."],
+    ["GitHub holds no status of a member yet", () => state.unposted.add(second), "#2: required has no status yet."],
+    ["the train itself is red and its members are green by another train", () => state.verdicts.set(state.pulls.get(440)?.head ?? "", { state: "failure", summary: "platform macos-latest ended with failure." }), "#440: platform macos-latest ended with failure."],
+    ["a member has a red attribution", () => state.redChecks.add(`attribution ${second}`), "#2: attribution is not green."],
+    ["main holds the change of a member already", () => state.push("main", "main", { "shared.txt": lines({ 30: "second" }) }), "#2 does not land cleanly on"],
+    ["main got a change that conflicts", () => state.push("main", "main", { "shared.txt": lines({ 30: "main" }) }), "#440 conflicts with main"],
+    ["somebody pushed a commit to the train", async () => Object.assign(state.pulls.get(440) ?? {}, { head: await state.push(`train/${day}-1`, state.pulls.get(440)?.head ?? "", { "repair.txt": "repair\n" }) }), "#440 is not made of clean merges alone."],
+    ["the train is closed", () => Object.assign(state.pulls.get(440) ?? {}, { state: "closed" }), "#440 is no open train into main."],
+  ])("merges nothing when %s", async (_, spoil, message) => {
+    await build(state.depot, both(), day);
+    await state.git(join(root, "work"), "fetch", "-q", state.remote, `train/${day}-1`);
+    await spoil();
+    await expect(landBoth()).rejects.toThrow(message);
+    expect(state.written).toEqual([]);
+  });
+
+  test.each<[string, readonly Text[], string]>([
+    ["a member has no text", [text(1)], "no named pull request has this head"],
+    ["a subject lacks its number", [text(1), { ...text(2), subject: "feat(engine): Land member" }], "#2 needs a subject"],
+    ["a body is empty", [text(1), { ...text(2), body: "\n" }], "#2 needs a subject"],
+  ])("merges nothing when %s", async (_, texts, message) => {
+    await build(state.depot, both(), day);
+    await expect(land(state.depot, 440, texts)).rejects.toThrow(message);
+    expect(state.written).toEqual([]);
+  });
+
+  test("goes on after a landing that stopped halfway", async () => {
+    await build(state.depot, both(), day);
+    const tree = await treeOf(state.remote, `train/${day}-1`);
+    const { put } = state.depot;
+    let merges = 0;
+    await expect(land({ ...state.depot, put: (url, body) => (++merges === 2 ? Promise.reject(new Error("GitHub answered 405.")) : put(url, body)) }, 440, [text(1), text(2)])).rejects.toThrow("405");
+    expect(state.written.map(({ number }) => number)).toEqual([1]);
+    await landBoth();
+    expect(state.written.map(({ number }) => number)).toEqual([1, 2]);
+    expect(await treeOf(state.remote, "main")).toBe(tree);
+  });
+
+  test("lands on a main that moved without a conflict and names both trees", async () => {
+    await build(state.depot, both(), day);
+    const tested = await treeOf(state.remote, `train/${day}-1`);
+    await state.push("main", "main", { "other.txt": "other\n" });
+    const expected = await state.git(state.remote, "merge-tree", "--write-tree", "main", `train/${day}-1`);
+    await landBoth();
+    expect(await treeOf(state.remote, "main")).toBe(expected);
+    expect(state.printed).toContain(`main moved: the landing gives the tree ${expected}, and the train was tested with ${tested}.`);
+  });
+
+  test("names one tree only when main did not move", async () => {
+    await build(state.depot, both(), day);
+    await landBoth();
+    expect(state.printed.filter((line) => line.startsWith("main moved"))).toEqual([]);
+  });
+
+  test("merges nothing when main took back a change that a member holds too", async () => {
+    const before = await state.main();
+    await state.push("main", "main", { "shared.txt": lines({ 15: "both" }) });
+    first = await state.open(1, "feat/first", before, { "shared.txt": lines({ 3: "first", 15: "both" }) });
+    await build(state.depot, both(), day);
+    await state.push("main", "main", { "shared.txt": lines() });
+    await expect(landBoth()).rejects.toThrow("does not give the tree");
+    expect(state.written).toEqual([]);
+  });
+
+  test("cleans up in a second run when GitHub kept the branch", async () => {
+    await build(state.depot, both(), day);
+    await state.git(state.remote, "config", "receive.denyDeletes", "true");
+    await expect(landBoth()).rejects.toThrow();
+    await state.git(state.remote, "config", "receive.denyDeletes", "false");
+    await landBoth();
+    expect(state.written).toHaveLength(2);
+    expect(state.pulls.get(440)?.state).toBe("closed");
+    expect(await state.branches()).toEqual([]);
+  });
+
+  test("stops after the first member when GitHub lands another tree", async () => {
+    await build(state.depot, both(), day);
+    state.change({ "surprise.txt": "surprise\n" });
+    await expect(landBoth()).rejects.toThrow("Stop: #1 landed on");
+    expect(state.written.map(({ number }) => number)).toEqual([1]);
+    expect(state.pulls.get(440)?.state).toBe("open");
+  });
+});
