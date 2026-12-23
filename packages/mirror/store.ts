@@ -253,13 +253,15 @@ const changedBy = (directory: string): ReadonlyArray<string> => (existsSync(dire
 
 const sidesOf = (file: string) => [`${file}-wal`, `${file}-shm`, `${file}-journal`];
 
+export const partialFiles = (file: string) => [`${file}.partial`, ...sidesOf(`${file}.partial`)];
+
 const removed = (files: ReadonlyArray<string>) => {
   for (const file of files) rmSync(file, { force: true });
 };
 
 export const create = ({ path: file, ...options }: Omit<StoreOptions, "generation" | "journal">) => {
   const partial = `${file}.partial`;
-  const cleared = () => removed([partial, ...sidesOf(partial)]);
+  const cleared = () => removed(partialFiles(file));
   return Effect.acquireUseRelease(
     attempt("create", () => {
       const changed = changedBy(path.dirname(file));
