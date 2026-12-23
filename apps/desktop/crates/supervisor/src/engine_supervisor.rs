@@ -68,7 +68,7 @@ impl Timing {
         restart_delay: Duration::from_millis(500),
         burst_limit: 5,
         burst_window: Duration::from_secs(120),
-        stop_within: Duration::from_secs(10),
+        stop_within: Duration::from_secs(20),
     };
 }
 
