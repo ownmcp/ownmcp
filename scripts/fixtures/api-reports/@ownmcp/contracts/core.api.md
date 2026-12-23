@@ -85,6 +85,11 @@ export const core: {
 };
 
 // @public (undocumented)
+export const coreFields: {
+    readonly [T in CoreType]: ReadonlyArray<string>;
+};
+
+// @public (undocumented)
 export type CoreType = keyof typeof core;
 
 // @public (undocumented)
