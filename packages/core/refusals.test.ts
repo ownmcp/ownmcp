@@ -69,7 +69,7 @@ describe("a journal or executor refusal as the caller sees it", () => {
   test("a lost reply and a maybe committed outcome tell the caller to check the outcome first", () => {
     const unknown = {
       meta: { class: "OutcomeUnknown", code: "outcome_unknown", nextAction: { kind: "check_outcome" } },
-      headline: "OutcomeUnknown (outcome_unknown): No readable reply arrived, so the outcome of the call is unknown.",
+      headline: "OutcomeUnknown (outcome_unknown): The call may have taken effect, but its result is not available.",
     } as const;
     expect({ lost: observed(catalogErrorOf(new ReplyLost({ operation: "message.send" }))), maybe: observed(outcomeErrorOf("maybe_committed")) }).toEqual({ lost: unknown, maybe: unknown });
   });

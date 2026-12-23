@@ -538,7 +538,7 @@ describe("the platform tools of a client profile", () => {
     release.resolve();
     const reply = await sent;
     await reduced;
-    expect({ whileHeld, afterRelease: returned, reply: errorClassOf(reply), mutations: site.mutations() }).toEqual({ whileHeld: false, afterRelease: true, reply: "GrantDenied", mutations: 1 });
+    expect({ whileHeld, afterRelease: returned, reply: errorClassOf(reply), mutations: site.mutations() }).toEqual({ whileHeld: false, afterRelease: true, reply: "OutcomeUnknown", mutations: 1 });
   });
 
   const principal: Grant["principal"] = { entry: "stdio", profile: "default" };
