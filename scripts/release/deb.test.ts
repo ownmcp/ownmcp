@@ -11,7 +11,7 @@ Version References:
     0x0d696914 0x00 07 GLIBC_2.4
 `;
 
-const desktopEntry = "[Desktop Entry]\nExec=ownmcp-desktop %U\nMimeType=x-scheme-handler/ownmcp\n";
+const desktopEntry = "[Desktop Entry]\nCategories=Utility;\nExec=ownmcp-desktop %U\nName=OwnMCP\nMimeType=x-scheme-handler/ownmcp\n";
 
 const sound: Inventory = {
   control: new Map<string, string>([...Object.entries(expectedControl), ["Depends", expectedDepends.join(", ")]]),
@@ -25,15 +25,15 @@ const built = new Map([
   ["usr/bin/ownmcp-stdio", "6f5e60dcdbb74966303dd93bf2f66b2a3d7d6f27a9fa25a9153da6dc0e60b82d"],
   ["usr/bin/ownmcp", "b966e3e4c4a03333aa992efbb04ce9178044f1b6a23f97a646c1dd09a9aa017b"],
   ["usr/bin/ownmcp-engine", "484e3da367d2ce6eba42e36ffb95654ef9d06a3a6d9de8a60386a130974c6dd3"],
-  ["usr/share/applications/OwnMCP.desktop", "c743d422d282be7890ce714b5a48306abc49da1b94d6f0b986cd9756e717e8c6"],
+  ["usr/share/applications/ownmcp.desktop", "c743d422d282be7890ce714b5a48306abc49da1b94d6f0b986cd9756e717e8c6"],
   ["usr/share/icons/hicolor/256x256@2/apps/ownmcp-desktop.png", "4732cea6c47fbbd14a46f345790c61f512aaa9390a1c86f3218fa2944b209226"],
   ["usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png", "1b2d4e8e6211439cbe69b0348faa8789889a74f07a715ecd4d60b68409b79058"],
   ["usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png", "900a31ed604d9feadf727cbaa438eaf5f7fd0e5ab80af0a30c9de9d8fd66298d"],
   ["usr/lib/ownmcp/libownmcp-icu.so", "b6163b188bc1edef1c63bbb455d48690e97934f9c45e1fcce808b4aa30ace3a8"],
   ["usr/lib/ownmcp/icudt79l.dat", "208a8392975e81a351fd9e3759f7a2c7a5659c97ef258c7a7435e2d9c31a61ce"],
   ["usr/lib/ownmcp/ownmcp-sqlcipher.node", "636cd2b50b2ff5cea472c46550211120c5ae54f466b021c71eb9ad6c6cfcc2e5"],
-  ["usr/lib/OwnMCP/repair.txt", "cdc993bd0df33de022ddeef6a612f3e1f02e4506d0ea2cf7eef63e93888e8fd8"],
-  ["usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so", "7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8"],
+  ["usr/lib/ownmcp/repair.txt", "cdc993bd0df33de022ddeef6a612f3e1f02e4506d0ea2cf7eef63e93888e8fd8"],
+  ["usr/lib/ownmcp/gstreamer-1.0/libgsttauriasset.so", "7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8"],
 ]);
 
 describe("the DEB inventory", () => {
@@ -47,7 +47,7 @@ describe("the DEB inventory", () => {
 
   test("names a missing repair.txt, a plugin with other bytes, an extra dependency and a binary above the glibc floor", () => {
     const files = new Map(sound.files);
-    files.delete("usr/lib/OwnMCP/repair.txt");
+    files.delete("usr/lib/ownmcp/repair.txt");
     files.set(gstPlugin.file, "f".repeat(64));
     const problems = inventoryProblems({
       ...sound,
@@ -57,14 +57,23 @@ describe("the DEB inventory", () => {
     });
     expect(problems).toEqual([
       `Depends lists ${JSON.stringify([...expectedDepends, "libfoo1"])}, expected ${JSON.stringify(expectedDepends)}`,
-      "usr/lib/OwnMCP/repair.txt is missing",
+      "usr/lib/ownmcp/repair.txt is missing",
       `${gstPlugin.file} has SHA-256 ${"f".repeat(64)}, and the bundler pins ${gstPlugin.sha256}`,
       `usr/bin/ownmcp-engine needs GLIBC_2.42, above the floor ${floor.glibc}`,
     ]);
   });
 
   test("names a desktop entry that starts the command line instead of the desktop app", () => {
-    expect(inventoryProblems({ ...sound, desktopEntry: "[Desktop Entry]\nExec=ownmcp %U\nMimeType=x-scheme-handler/ownmcp\n" })).toEqual(["the desktop entry starts no ownmcp-desktop with %U"]);
+    expect(inventoryProblems({ ...sound, desktopEntry: "[Desktop Entry]\nCategories=Utility;\nExec=ownmcp %U\nName=OwnMCP\nMimeType=x-scheme-handler/ownmcp\n" })).toEqual(["the desktop entry starts no ownmcp-desktop with %U"]);
+  });
+
+  test("names a package that hides under another name, without a description and outside its menu", () => {
+    expect(inventoryProblems({ ...sound, control: new Map([...sound.control, ["Package", "own-mcp"], ["Description", "(none)"]]), desktopEntry: "[Desktop Entry]\nCategories=\nExec=ownmcp-desktop %U\nName=ownmcp\nMimeType=x-scheme-handler/ownmcp\n" })).toEqual([
+      'control Package is "own-mcp", expected "ownmcp"',
+      `control Description is "(none)", expected ${JSON.stringify(expectedControl.Description)}`,
+      "the desktop entry is not named OwnMCP",
+      "the desktop entry is outside the category Utility",
+    ]);
   });
 
   test("names a package that leaves out the tray library", () => {

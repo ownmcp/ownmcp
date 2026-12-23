@@ -9,7 +9,7 @@
     "externalBin": ["binaries/ownmcp-engine"],
     "resources": { "../target/ownmcp-repair/repair.txt": "repair.txt" },
     "macOS": { "signingIdentity": "-", "hardenedRuntime": false },
-    "linux": { "deb": { "desktopTemplate": "linux/main.desktop", "depends": ["libayatana-appindicator3-1", "xvfb", "xauth", "openbox"] } },
+    "linux": { "deb": { "desktopTemplate": "linux/main.desktop", "postRemoveScript": "linux/postrm", "depends": ["libayatana-appindicator3-1", "xvfb", "xauth", "openbox"] } },
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
       "nsis": {

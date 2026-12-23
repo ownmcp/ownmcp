@@ -304,13 +304,13 @@ export const linuxTree = (options: Payloads = {}): Tree =>
     ["usr/lib/ownmcp/libownmcp-icu.so", file(synthetic("linux icu library"), 0o755)],
     ["usr/lib/ownmcp/icudt79l.dat", file(synthetic("linux icu data"))],
     [gstPlugin.member, file(synthetic("linux gstreamer plugin"))],
-    ["usr/lib/OwnMCP/repair.txt", file(synthetic("linux repair text"))],
-    ["usr/share/applications/OwnMCP.desktop", file(synthetic("linux desktop entry"))],
+    ["usr/lib/ownmcp/repair.txt", file(synthetic("linux repair text"))],
+    ["usr/share/applications/ownmcp.desktop", file(synthetic("linux desktop entry"))],
     ["usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png", file(synthetic("linux icon 32"))],
     ["usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png", file(synthetic("linux icon 128"))],
     ["usr/share/icons/hicolor/256x256@2/apps/ownmcp-desktop.png", file(synthetic("linux icon 256"))],
-    ["usr/lib/OwnMCP/bridge.lock.json", file(options.lock ?? lockFixture)],
-    ["usr/lib/OwnMCP/mappings/whatsapp.mjs", file(mappingFixture)],
+    ["usr/lib/ownmcp/bridge.lock.json", file(options.lock ?? lockFixture)],
+    ["usr/lib/ownmcp/mappings/whatsapp.mjs", file(mappingFixture)],
   ]);
 
 const syntheticPlugin = linuxTree().get(gstPlugin.member);
@@ -487,7 +487,7 @@ export const stage = (options: Options = {}): Staging => {
   const debVersion = options.debVersion === undefined ? version : options.debVersion;
   const control =
     options.debControl ??
-    ["Package: own-mcp", ...(debVersion === null ? [] : [`Version: ${debVersion}`]), `Architecture: ${options.debArchitecture ?? "amd64"}`, "Maintainer: ownmcp", "Description: (none)", " (none)", ""].join("\n");
+    ["Package: ownmcp", ...(debVersion === null ? [] : [`Version: ${debVersion}`]), `Architecture: ${options.debArchitecture ?? "amd64"}`, "Maintainer: ownmcp", "Description: (none)", " (none)", ""].join("\n");
   const linux = linuxTree(payloads);
   options.linux?.(linux);
   const data = join(
@@ -571,9 +571,9 @@ export const stage = (options: Options = {}): Staging => {
       {
         target: "linux-x86_64",
         buildId: ids["linux-x86_64"],
-        identity: "own-mcp",
+        identity: "ownmcp",
         inventory: inventory(linuxTree(), true, new Set([gstPlugin.member])),
-        binding: bound("usr/lib/OwnMCP/"),
+        binding: bound("usr/lib/ownmcp/"),
         artifacts: [artifact("deb", `OwnMCP_${version}_amd64.deb`, deb)],
       },
     ],
