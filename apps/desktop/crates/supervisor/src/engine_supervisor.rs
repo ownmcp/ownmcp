@@ -1,9 +1,9 @@
 use crate::decisions::{Beat, Crashes, Heartbeat};
+use crate::log;
 use crate::record::{RECORD_BYTES, records};
 use crate::tree::Tree;
 use ownmcp_control::{Autostart, answer};
 use std::ffi::OsString;
-use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
@@ -62,12 +62,12 @@ pub struct Timing {
 
 impl Timing {
     pub const PRODUCT: Timing = Timing {
-        ready_within: Duration::from_secs(5),
+        ready_within: Duration::from_secs(20),
         ping_every: Duration::from_secs(1),
         hang_after: Duration::from_secs(15),
         restart_delay: Duration::from_millis(500),
         burst_limit: 5,
-        burst_window: Duration::from_secs(60),
+        burst_window: Duration::from_secs(120),
         stop_within: Duration::from_secs(10),
     };
 }
@@ -351,23 +351,20 @@ impl Worker {
         }
     }
 
-    fn command(&self) -> std::io::Result<Command> {
+    fn command(&self) -> Command {
         let mut command = Command::new(&self.engine.program);
         command.args(&self.engine.args).envs(self.engine.envs.iter().map(|(key, value)| (key, value)));
         for variable in REMOVED_VARIABLES {
             command.env_remove(variable);
         }
-        let stderr = match &self.engine.log {
-            Some(path) => Stdio::from(File::options().create(true).append(true).open(path)?),
-            None => Stdio::null(),
-        };
+        let stderr = self.engine.log.as_deref().map_or_else(Stdio::null, log::appended);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(stderr);
-        Ok(command)
+        command
     }
 
     fn spawn(&mut self) -> std::io::Result<Running> {
         let ready_by = Instant::now() + self.timing.ready_within;
-        let mut tree = Tree::spawn(&mut self.command()?)?;
+        let mut tree = Tree::spawn(&mut self.command())?;
         self.generation += 1;
         let generation = self.generation;
         if let Some(stdout) = tree.stdout() {
@@ -430,11 +427,14 @@ impl Worker {
 
     fn supervise(&self, running: &mut Running) -> End {
         let mut ready = false;
-        let mut heartbeat = Heartbeat::new(self.timing.ping_every, self.timing.hang_after, Instant::now());
+        let mut heartbeat = Heartbeat::new(self.timing.ping_every, self.timing.hang_after);
         loop {
             match self.rx.recv_timeout(TICK.min(self.timing.ping_every)) {
                 Ok(Msg::Line(generation, line)) if generation == running.generation => match self.read(running, ready, &line, &mut heartbeat) {
-                    Read::Ready => ready = true,
+                    Read::Ready => {
+                        ready = true;
+                        heartbeat.ready(Instant::now());
+                    }
                     Read::Late | Read::Stalled => return End::Hung,
                     Read::Other => {}
                 },
@@ -463,7 +463,12 @@ impl Worker {
             match heartbeat.beat(now) {
                 Beat::Ping if !Self::write(running, "ping".into()) => return End::Hung,
                 Beat::Hung => return End::Hung,
-                Beat::Ping | Beat::Quiet => {}
+                Beat::Ping => {
+                    if let Some(path) = &self.engine.log {
+                        log::limit(path);
+                    }
+                }
+                Beat::Quiet => {}
             }
         }
     }
@@ -788,8 +793,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn lines_of_an_earlier_generation_neither_publish_running_nor_answer_the_heartbeat() {
-        use super::{End, Engine, Phase, Status, Timing, Worker};
+    fn lines_of_an_earlier_generation_neither_publish_an_endpoint_nor_answer_the_heartbeat() {
+        use super::{End, Engine, Status, Timing, Worker};
         use ownmcp_control::Autostart;
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
@@ -807,8 +812,8 @@ mod tests {
             }
         }
 
-        let phases = Arc::new(Mutex::new(Vec::new()));
-        let record = phases.clone();
+        let endpoints = Arc::new(Mutex::new(Vec::new()));
+        let record = endpoints.clone();
         let hang_after = Duration::from_millis(500);
         let timing = Timing {
             ready_within: Duration::from_secs(10),
@@ -826,14 +831,14 @@ mod tests {
             engine,
             timing,
             Arc::new(Off),
-            Arc::new(move |status: &Status| record.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(status.phase)),
+            Arc::new(move |status: &Status| record.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend(status.endpoint.clone())),
         );
         worker.generation = 6;
         let mut running = worker.spawn().expect("the engine starts");
         let earlier = running.generation - 1;
         assert_eq!(earlier, 6);
-        for line in ["ready /earlier", "pong"] {
-            worker.tx.send(Msg::Line(earlier, line.into())).expect("the queue takes the line");
+        for (generation, line) in [(earlier, "ready /earlier"), (running.generation, "ready /current"), (earlier, "pong")] {
+            worker.tx.send(Msg::Line(generation, line.into())).expect("the queue takes the line");
         }
         let (tx, done, sent) = (worker.tx.clone(), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::new())));
         let (stop, sends) = (done.clone(), sent.clone());
@@ -864,10 +869,10 @@ mod tests {
             .map(|pair| pair[1].saturating_duration_since(pair[0]))
             .max()
             .unwrap_or_default();
-        let phases = phases.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let endpoints = endpoints.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         assert!(widest < hang_after, "the earlier pongs left a gap of {widest:?}");
         assert!(matches!(end, End::Hung) && ended < Duration::from_secs(2), "ended after {ended:?}");
-        assert!(!phases.contains(&Phase::Running), "phases {phases:?}");
+        assert_eq!(*endpoints, ["/current"]);
     }
 
     #[test]

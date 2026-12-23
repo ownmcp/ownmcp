@@ -55,11 +55,22 @@ fn supervise(mode: &str, state: &Path, envs: &[(&str, &str)]) -> Supervisor {
 }
 
 fn supervise_with(mode: &str, state: &Path, envs: &[(&str, &str)], timing: Timing, listener: Arc<dyn Fn(&Status) + Send + Sync>) -> Supervisor {
+    supervise_logged(mode, state, envs, timing, listener, None)
+}
+
+fn supervise_logged(
+    mode: &str,
+    state: &Path,
+    envs: &[(&str, &str)],
+    timing: Timing,
+    listener: Arc<dyn Fn(&Status) + Send + Sync>,
+    log: Option<PathBuf>,
+) -> Supervisor {
     let engine = Engine {
         program: PathBuf::from(env!("CARGO_BIN_EXE_fixture-engine")),
         args: vec![mode.into(), state.into()],
         envs: envs.iter().map(|(key, value)| ((*key).into(), (*value).into())).collect(),
-        log: None,
+        log,
     };
     Supervisor::start(engine, timing, Arc::new(Off), listener).expect("the supervisor starts")
 }
@@ -221,6 +232,23 @@ fn an_engine_that_stops_answering_is_ended_and_started_once_more() {
     assert_ne!(next.engine, Some(first));
     assert!(gone_within(first, WITHIN), "the silent engine {first} still runs");
     supervisor.shutdown();
+}
+
+#[test]
+fn an_engine_that_answers_no_ping_until_it_is_ready_stays_past_the_ping_limit() {
+    let state = scratch("blocked");
+    let timing = Timing {
+        ready_within: WITHIN,
+        hang_after: Duration::from_millis(500),
+        ..UNPARKED
+    };
+    let supervisor = supervise_with("late", &state.0, &[], timing, Arc::new(|_: &Status| {}));
+    let started = supervisor.wait_until(WITHIN, |status| status.engine.is_some()).expect("an engine starts");
+    std::thread::sleep(timing.hang_after * 3);
+    std::fs::write(state.0.join("go"), "").expect("the engine may get ready");
+    let ready = running(&supervisor);
+    supervisor.shutdown();
+    assert_eq!((ready.engine, ready.spawns), (started.engine, 1));
 }
 
 #[test]
@@ -783,4 +811,141 @@ fn a_restart_for_a_running_or_paused_engine_is_refused() {
     drop(paused);
     running(&supervisor);
     assert!(matches!(supervisor.shutdown(), Retirement::Retired(Some(_))));
+}
+
+const LOG_BYTES: usize = 5_000_000;
+
+const PATIENT: Timing = Timing {
+    ready_within: WITHIN,
+    hang_after: WITHIN,
+    stop_within: WITHIN,
+    ..UNPARKED
+};
+
+fn supervise_with_log(mode: &str, state: &Path) -> Supervisor {
+    supervise_logged(mode, state, &[], PATIENT, Arc::new(|_: &Status| {}), Some(state.join("engine.log")))
+}
+
+fn text(state: &Path, name: &str) -> String {
+    String::from_utf8(std::fs::read(state.join(name)).unwrap_or_default()).expect("a log in UTF-8")
+}
+
+fn logs(state: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(state)
+        .expect("the scratch directory")
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.contains("log"))
+        .collect();
+    names.sort();
+    names
+}
+
+fn over_the_limit(last: &str) -> String {
+    format!("{}{last}\n", "an old line\n".repeat(LOG_BYTES / 12 + 1))
+}
+
+#[test]
+fn a_log_over_the_limit_moves_at_the_next_start_and_replaces_the_older_one() {
+    let state = scratch("log-moves");
+    for last in ["the end of the first", "the end of the second"] {
+        std::fs::write(state.0.join("engine.log"), over_the_limit(last)).expect("a log over the limit");
+        let supervisor = supervise_with_log("normal", &state.0);
+        running(&supervisor);
+        supervisor.shutdown();
+        let old = text(&state.0, "engine.old.log");
+        assert!(
+            old.ends_with(&format!("an old line\n{last}\n")),
+            "the older log ends with {:?}",
+            &old[old.len().saturating_sub(60)..]
+        );
+        assert_eq!(old.len(), LOG_BYTES);
+        assert_eq!(text(&state.0, "engine.log").lines().collect::<Vec<_>>(), ["the fixture starts"]);
+        assert_eq!(logs(&state.0), ["engine.log", "engine.old.log"]);
+    }
+}
+
+#[test]
+fn a_log_under_the_limit_stays_and_grows() {
+    let state = scratch("log-stays");
+    std::fs::write(state.0.join("engine.log"), "an old line\n").expect("a log under the limit");
+    let supervisor = supervise_with_log("normal", &state.0);
+    running(&supervisor);
+    supervisor.shutdown();
+    assert_eq!(text(&state.0, "engine.log").lines().collect::<Vec<_>>(), ["an old line", "the fixture starts"]);
+    assert_eq!(logs(&state.0), ["engine.log"]);
+}
+
+fn gaps(log: &str) -> usize {
+    let numbers: Vec<u64> = log
+        .lines()
+        .filter_map(|line| line.strip_prefix("line ").filter(|number| number.len() == 90)?.parse().ok())
+        .collect();
+    assert!(!numbers.is_empty(), "the log has no numbered line");
+    numbers.windows(2).filter(|pair| pair[1] != pair[0] + 1).count()
+}
+
+#[test]
+fn a_running_engine_writes_on_while_its_log_is_cut() {
+    let state = scratch("log-cut");
+    let supervisor = supervise_with_log("chatter", &state.0);
+    let engine = running(&supervisor).engine;
+    let (log, deadline) = (state.0.join("engine.log"), Instant::now() + WITHIN);
+    let (mut cuts, mut before) = (0, 0);
+    while cuts < 3 || before == 0 {
+        let bytes = log.metadata().map_or(0, |metadata| metadata.len());
+        cuts += u32::from(bytes < before);
+        before = bytes;
+        assert!(
+            Instant::now() < deadline,
+            "the log was cut {cuts} times within {WITHIN:?} and has {bytes} bytes"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let status = supervisor.status();
+    let retired = supervisor.shutdown();
+    let (new, old) = (text(&state.0, "engine.log"), text(&state.0, "engine.old.log"));
+    assert_eq!((status.phase, status.engine, status.spawns), (Phase::Running, engine, 1));
+    assert_eq!(retired, Retirement::Retired(engine));
+    assert!(!new.contains('\0') && !old.contains('\0'), "a cut left zeros in a log");
+    assert!(new.lines().last() == Some("the fixture ends"), "the log ends with {:?}", new.lines().last());
+    assert_eq!((gaps(&new), gaps(&old)), (0, 0));
+    assert_eq!((logs(&state.0), old.len()), (vec!["engine.log".into(), "engine.old.log".into()], LOG_BYTES));
+}
+
+#[cfg(unix)]
+fn refused(old: &Path) -> std::fs::Metadata {
+    std::fs::create_dir(old)
+        .and_then(|()| old.metadata())
+        .expect("a folder in the place of the older log")
+}
+
+#[cfg(windows)]
+fn refused(old: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::File::options()
+        .create_new(true)
+        .write(true)
+        .share_mode(0)
+        .open(old)
+        .expect("a held older log")
+}
+
+#[test]
+fn a_log_whose_copy_is_refused_is_cut_all_the_same_and_the_engine_answers() {
+    let state = scratch("log-refused");
+    let _refused = refused(&state.0.join("engine.old.log"));
+    std::fs::write(state.0.join("engine.log"), over_the_limit("the end")).expect("a log over the limit");
+    let supervisor = supervise_with_log("normal", &state.0);
+    let engine = running(&supervisor).engine;
+    assert_eq!(supervisor.shutdown(), Retirement::Retired(engine));
+    assert_eq!(text(&state.0, "engine.log").lines().collect::<Vec<_>>(), ["the fixture starts"]);
+}
+
+#[test]
+fn an_engine_whose_log_cannot_be_opened_starts_all_the_same() {
+    let state = scratch("log-folder");
+    std::fs::create_dir(state.0.join("engine.log")).expect("a folder in the place of the log");
+    let supervisor = supervise_with_log("normal", &state.0);
+    running(&supervisor);
+    supervisor.shutdown();
 }
