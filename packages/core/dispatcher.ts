@@ -1,7 +1,7 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import type { Attribution, Observation, RowAttribution } from "@ownmcp/contracts/result";
-import { Clock, DateTime, Deferred, Duration, Effect, Layer, Option, Result, Schema } from "effect";
+import { Cause, Clock, DateTime, Deferred, Duration, Effect, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { SqlError } from "effect/sql";
 import {
@@ -427,8 +427,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
     const verified = (tool: string, effect: Access): Effect.Effect<void, ToolResultError> =>
       Effect.mapError(session.authorities((current) => checked(current, tool, effect)), (error) => (error._tag === "Expired" ? storeLocked : grantDenied));
 
-    const withheld = (claim: string | undefined, refusal: ToolResultError): Effect.Effect<never, ToolResultError> =>
-      claim === undefined ? Effect.fail(refusal) : Effect.flatMap(Effect.orElseSucceed(journal.find(claim), () => undefined), (found) => Effect.fail(provedUnchanged(found) ? refusal : outcomeUnknown));
+    const withheld = (claim: string | undefined, refused: Effect.Effect<never, ToolResultError>) =>
+      claim === undefined ? refused : Effect.flatMap(Effect.orElseSucceed(journal.find(claim), () => undefined), (found) => (provedUnchanged(found) ? refused : Effect.fail(outcomeUnknown)));
 
     const fenced = <A, E, R>(tool: string, effect: Access, work: (notAfter: number) => Effect.Effect<A, E, R>) =>
       session.authorities((current, notAfter) => Effect.andThen(checked(current, tool, effect), work(notAfter))).pipe(Effect.catchTag("GrantDenied", () => Effect.fail(new Withdrawn())));
@@ -712,9 +712,10 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const running = Effect.suspend(() => {
           let claim: string | undefined;
           const answering = isWrite(binding) ? write(tool, binding, input, (id) => void (claim = id)) : read(tool, binding, input);
-          return Effect.flatMap(Effect.result(answering), (result) =>
+          const answer = Effect.catchDefect(answering, (defect) => Effect.tapError(withheld(claim, Effect.die(defect)), () => Effect.logError(Cause.die(defect))));
+          return Effect.flatMap(Effect.result(answer), (result) =>
             Effect.andThen(
-              Effect.catch(verified(tool, effect), (refusal) => withheld(claim, refusal)),
+              Effect.catch(verified(tool, effect), (refusal) => withheld(claim, Effect.fail(refusal))),
               Effect.fromResult(result),
             ),
           );

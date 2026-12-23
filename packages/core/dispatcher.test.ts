@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
-import { Clock, Deferred, Duration, Effect, Fiber, Layer, Logger, Option, Result, Schema, type Scope } from "effect";
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
 import { SqlError } from "effect/sql";
@@ -1794,6 +1794,25 @@ describe("a marker commit that fails and a committed value outside the output", 
     const claims: Array<[ClaimState, Outcome]> = [["settled", "committed"]];
     const arrived = (outcome: "result" | typeof unknownOutcome) => ({ outcome, repeat: { duplicateOf: expect.any(String), outcome: "committed" }, mutations: 1, claims });
     expect(observed).toEqual({ bytes: arrived("result"), byteAbove: arrived(unknownOutcome), rows: arrived("result"), rowAbove: arrived(unknownOutcome) });
+  });
+
+  test("a write that arrived and whose settlement cannot be stored is unknown to the caller and leaves one error in the log, and a defect before the send stays a defect", async () => {
+    const locked = new SqlError.SqlError({ reason: SqlError.classifySqliteError(new Error("database is locked"), { message: "database is locked", operation: "execute" }) });
+    const run = (broken: Partial<Journal>) => {
+      const logged: Array<string> = [];
+      return fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          const call = callOf(yield* dispatcherOf({ ...journal, ...broken }, origin.executor));
+          const exit = yield* Effect.exit(call("message_send", { text: "hello", intentId: "intent-1" }));
+          return { outcome: Exit.isSuccess(exit) ? exit.value : Cause.hasDies(exit.cause) ? "defect" : "interrupted", logged, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+        }).pipe(Effect.provide(Logger.layer([Logger.make(({ logLevel }) => void logged.push(logLevel))]))),
+      );
+    };
+    expect({ settlement: await run({ settle: () => Effect.fail(locked) }), beforeSend: await run({ spend: () => Effect.fail(locked) }) }).toEqual({
+      settlement: { outcome: unknownOutcome, logged: ["Error"], mutations: 1, claims: [["dispatched", null]] },
+      beforeSend: { outcome: "defect", logged: [], mutations: 0, claims: [["claimed", null]] },
+    });
   });
 
   test("a write that commits with a value outside its output is unknown to the caller, and its attempt reads committed with its receipt and no value", async () => {
