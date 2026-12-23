@@ -4,11 +4,11 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { Duration, Effect, Exit, Result } from "effect";
+import { Duration, Effect, Exit, Result, Scope } from "effect";
 import { locate } from "../locator.ts";
 import { processTable } from "../processes.ts";
 import type { Layout } from "../profile.ts";
-import { generation } from "../supervisor.ts";
+import { generation, stopSteps } from "../supervisor.ts";
 import { foreground } from "./foreground.ts";
 import { alive, holders, run, withData } from "./support.ts";
 
@@ -462,6 +462,42 @@ describe("the installed Google Chrome Stable", () => {
       expect(observed).toEqual({ answer: { _tag: "NoAnswer", method: "Target.createTarget" }, pages: 1 });
     });
   }, 120_000);
+
+  test.skipIf(process.platform === "win32")("a cookie set just before Chrome hangs for 8 s is there after the stop ends Chrome at step 2 and Chrome starts again", async () => {
+    await withData(async (_data, layout) => {
+      const cookie = { name: "signed-in", value: crypto.randomUUID(), domain: "example.test", path: "/" };
+      const ended = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const outer = yield* Effect.scope;
+            const opened = yield* Effect.scoped(
+              Effect.gen(function* () {
+                const started = yield* generation({ executable, layout, admission: Effect.void, steps: { ...stopSteps, terminate: Duration.seconds(60) } });
+                yield* started.call("Target.createTarget", { url: "about:blank", background: true });
+                yield* preferencesWritten(layout);
+                yield* started.call("Storage.setCookies", { cookies: [{ ...cookie, expires: Date.now() / 1000 + 86_400 }] });
+                const resume = yield* Scope.provide(stopped(started.pid), outer);
+                yield* Effect.forkIn(Effect.andThen(Effect.sleep(Duration.seconds(8)), resume), outer);
+                return started;
+              }),
+            );
+            return yield* opened.stopped;
+          }),
+        ),
+      );
+      const kept = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const started = yield* generation({ executable, layout, admission: Effect.void });
+            const { cookies } = (yield* started.call("Storage.getCookies")) as { readonly cookies: ReadonlyArray<{ readonly name: string; readonly value: string }> };
+            return cookies.filter(({ name }) => name === cookie.name).map(({ value }) => value);
+          }),
+        ),
+      );
+      console.log(`stop of a held Chrome: ${JSON.stringify({ ...ended, kept: kept.length })}`);
+      expect({ step: ended.step, resolved: ended.resolved, kept }).toEqual({ step: 2, resolved: true, kept: [cookie.value] });
+    });
+  }, 180_000);
 
   test("a reply frame over the budget fails the generation, and no process of the profile remains", async () => {
     await withData(async (_data, layout) => {

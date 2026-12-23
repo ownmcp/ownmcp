@@ -68,7 +68,8 @@ const pipeHandles = async (argument: string): Promise<Transport> => {
 const mode = process.env["STAND_IN_MODE"] ?? path.basename(process.execPath, ".exe").replace(/^chrome-/, "");
 const handles = process.argv.find((argument) => argument.startsWith("--remote-debugging-io-pipes="));
 const self = handles === undefined ? [process.execPath, import.meta.path] : [process.execPath];
-const obedient = mode === "obedient" || mode === "lingering";
+const obedient = mode === "obedient" || mode === "lingering" || mode === "leaves-zombie";
+const zombieLeftInGroup = "my $browser = shift; fork or exit; setpgrp 0, 0; select undef, undef, undef, 0.05 while getppid == $browser; sleep 15";
 
 if (process.argv.includes("--stand-in-helper")) {
   const parent = process.ppid;
@@ -88,7 +89,8 @@ if (process.argv.includes("--stand-in-helper")) {
 } else {
   const transport = handles === undefined ? fileDescriptors() : await pipeHandles(handles);
   const [program = process.execPath, ...rest] = [...self, "--stand-in-helper", ...process.argv.slice(2).filter((argument) => argument !== handles)];
-  if (mode === "lingering") spawn(program, rest, { detached: true, stdio: "ignore", env: process.env }).unref();
+  if (mode === "leaves-zombie") Bun.spawn(["perl", "-e", zombieLeftInGroup, String(process.pid), ...rest], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
+  else if (mode === "lingering") spawn(program, rest, { detached: true, stdio: "ignore", env: process.env }).unref();
   else if (mode !== "closes-requests") Bun.spawn([program, ...rest], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: process.env }).unref();
   const reply = (message: unknown) => transport.write(`${JSON.stringify(message)}\0`);
   let held = "";

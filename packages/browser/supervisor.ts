@@ -43,11 +43,14 @@ export type Options<E> = {
   readonly firstAnswer?: Duration.Duration;
   readonly inFlight?: number;
   readonly table?: Effect.Effect<ReadonlyArray<Row>, SetupFailed>;
+  readonly steps?: StopSteps;
 };
 
 export const inFlightLimit = 1024;
 
 export const stopSteps = { close: Duration.seconds(5), terminate: Duration.seconds(5), settle: Duration.seconds(25) } as const;
+
+export type StopSteps = { readonly [S in keyof typeof stopSteps]: Duration.Duration };
 
 const Reply = Schema.Struct({
   id: Schema.Number,
@@ -82,7 +85,7 @@ const waitFor = (holds: Effect.Effect<boolean>, deadline: number, since: number)
     }
   });
 
-export const stopBrowser = (launched: Launched, released: Effect.Effect<boolean>, steps: { readonly [S in keyof typeof stopSteps]: Duration.Duration } = stopSteps) =>
+export const stopBrowser = (launched: Launched, released: Effect.Effect<boolean>, steps: StopSteps = stopSteps) =>
   Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;
     const after = (duration: Duration.Duration) => Effect.map(Clock.currentTimeMillis, (now) => now + Duration.toMillis(duration));
@@ -255,7 +258,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
     yield* writeRecord(layout, { pid: launched.pid, created, profile: layout.profile });
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
-        const result = yield* stopBrowser(launched, profileReleased(layout));
+        const result = yield* stopBrowser(launched, profileReleased(layout), options.steps);
         yield* Deferred.succeed(stopped, result);
         if (result.resolved) yield* removeRecord(layout);
       }),

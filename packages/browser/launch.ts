@@ -42,12 +42,14 @@ const requestPipe = (drain: (frames: Stream.Stream<Uint8Array>) => Effect.Effect
     };
   });
 
-const signalGroup = (pid: number, signal: NodeJS.Signals) =>
+const nothingToSignal = (error: unknown) => error instanceof Error && "code" in error && (error.code === "ESRCH" || error.code === "EPERM");
+
+const signalled = (target: number, signal: NodeJS.Signals) =>
   Effect.sync(() => {
     try {
-      process.kill(-pid, signal);
+      process.kill(target, signal);
     } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+      if (!nothingToSignal(error)) throw error;
     }
   });
 
@@ -81,8 +83,8 @@ const posix = (executable: string, args: ReadonlyArray<string>, environment: Rea
       closePipes: requests.end,
       alive: Effect.orElseSucceed(handle.isRunning, () => false),
       members: groupMembers(pid),
-      terminate: signalGroup(pid, "SIGTERM"),
-      kill: signalGroup(pid, "SIGKILL"),
+      terminate: signalled(pid, "SIGTERM"),
+      kill: signalled(-pid, "SIGKILL"),
     };
     return launched;
   });
