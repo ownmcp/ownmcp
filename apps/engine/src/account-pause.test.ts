@@ -4,13 +4,11 @@ import path from "node:path";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { AccountList, type Grant, type Level } from "@ownmcp/contracts/grant";
 import type { Executor } from "@ownmcp/core/executor";
-import { Effect, Layer, Option, Result, Schema, Stream } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { scratch } from "../test/harness.ts";
-import { actionOver, callAction, enrolled, errorClassOf, fixtureLogo, fixtureRecipes, fixtureSite, integration, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../test/platform-engine.ts";
-import { freshSelector, layerAccountRegistry, layerRegistered, registryFile } from "./account-registry.ts";
-import { AccountRegistry, AccountSource, type Enrolled, Recipes } from "./accounts.ts";
-import { AccountLease } from "./dispatch.ts";
-import type { Enrolment } from "./engine.ts";
+import { actionOver, callAction, errorClassOf, fixtureSite, integration, mcpAt, platformAt, runDaemon, scriptedLease, testEndpoint } from "../test/platform-engine.ts";
+import { enrolmentIn, inRegistry, joinedIn } from "../test/registered.ts";
+import { freshSelector, registryFile } from "./account-registry.ts";
 
 const decodeList = Schema.decodeUnknownSync(AccountList);
 
@@ -21,25 +19,6 @@ const closers: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const close of closers.splice(0).reverse()) await close();
 });
-
-const inRegistry = <A, E>(root: string, use: (registry: AccountRegistry) => Effect.Effect<A, E>) => Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(AccountRegistry, use), layerAccountRegistry(root))));
-
-const bound = (rows: ReadonlyArray<Enrolled>) => rows.map(({ account, paused }) => enrolled(account, paused));
-
-const signedIn = Layer.effect(AccountSource)(
-  Effect.map(AccountSource, (source) => AccountSource.of({ ...source, device: "device-1", current: Effect.map(source.current, bound), changes: Stream.map(source.changes, bound) })),
-).pipe(Layer.provide(layerRegistered));
-
-const recipes = Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.some(fixtureLogo) });
-
-const enrolmentIn = (root: string, lease: AccountLease["Service"]): Enrolment => Layer.mergeAll(signedIn, recipes, Layer.succeed(AccountLease)(lease)).pipe(Layer.provideMerge(layerAccountRegistry(root)));
-
-const joinedIn = async (root: string, count: number) => {
-  const accounts = Array.from({ length: count }, freshSelector);
-  await inRegistry(root, (registry) => Effect.forEach(accounts, (account) => registry.enrol(account, integration, "several")));
-  await seedAccounts(root, accounts);
-  return accounts;
-};
 
 const startedAt = async (root: string, acquire: Parameters<typeof scriptedLease>[0]) => {
   const target = testEndpoint(scratch("pause-endpoint"));

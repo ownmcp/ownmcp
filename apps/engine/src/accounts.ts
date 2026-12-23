@@ -14,6 +14,8 @@ export type Known = { readonly account: string; readonly integration: string; re
 
 export type Registered = { readonly account: string; readonly integration: string; readonly number: number; readonly placement: string; readonly held: Account | undefined };
 
+export type Unsaved = Extract<CatalogError, { readonly _tag: "StorageFull" | "NotSaved" }>;
+
 export type AccountLimit = "one" | "several";
 
 export type Publication =
@@ -26,8 +28,8 @@ export type Absent = { readonly _tag: "Absent" };
 export type AccountRegistry = {
   readonly known: Effect.Effect<ReadonlyArray<Registered>, CatalogError>;
   readonly changes: Stream.Stream<ReadonlyArray<Registered>>;
-  readonly enrol: (account: string, integration: string, limit: AccountLimit) => Effect.Effect<Publication>;
-  readonly connect: (account: string, connection: number, limit: AccountLimit) => Effect.Effect<Publication>;
+  readonly enrol: (account: string, integration: string, limit: AccountLimit) => Effect.Effect<Publication, Unsaved>;
+  readonly connect: (account: string, connection: number, limit: AccountLimit) => Effect.Effect<Publication, Unsaved>;
   readonly apply: (account: string, event: Exclude<AccountEvent, { readonly _tag: "Connect" }>) => Effect.Effect<Step | Absent, CatalogError>;
 };
 
@@ -71,6 +73,8 @@ export type Integration = { readonly recipe: CompiledRecipe; readonly logo: stri
 export type Installed = { readonly known: AccountSource["Service"]["known"]; readonly integrationOf: (integration: string) => Option.Option<Integration> };
 
 export const Installed = Context.Reference<Installed>("ownmcp/engine/Installed", { defaultValue: () => ({ known: Effect.succeed([]), integrationOf: () => Option.none() }) });
+
+export const accountsRead = Effect.flatMap(Installed, ({ known }) => known);
 
 export const layerNoRecipes = Layer.succeed(Recipes)({ of: () => Option.none(), logoOf: () => Option.none() });
 

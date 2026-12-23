@@ -6,6 +6,7 @@ import { Effect, Option } from "effect";
 import { Accounts } from "./admission.ts";
 import { listAccounts } from "./catalog-actions.ts";
 import { Mirror, type MirrorState } from "./daemon.ts";
+import { DeviceStores } from "./platform.ts";
 import { Principal, Profiles, stdio } from "./profiles.ts";
 
 const storeLocked: CatalogError = { _tag: "StoreLocked" };
@@ -14,7 +15,12 @@ const notReported = { apparent: { unknown: "notReported" }, allocated: { unknown
 
 const absent: MirrorState = { _tag: "Absent" };
 
-const mirrorState = Effect.flatMap(Effect.serviceOption(Mirror), Option.match({ onNone: () => Effect.succeed(absent), onSome: ({ current }) => current }));
+const reopened = Effect.flatMap(Effect.serviceOption(DeviceStores), Option.match({ onNone: () => Effect.void, onSome: (stores) => stores.reopened }));
+
+const mirrorState = Effect.andThen(
+  reopened,
+  Effect.flatMap(Effect.serviceOption(Mirror), Option.match({ onNone: () => Effect.succeed(absent), onSome: ({ current }) => current })),
+);
 
 const managedBy = (profiles: Profiles, accounts: Accounts["Service"], profile: string) =>
   Effect.gen(function* () {

@@ -3,6 +3,7 @@ import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
 import { type Authorities, grantDenied, listed } from "@ownmcp/core/grant";
 import { isJournaled, outputOf, type ToolDefinition } from "@ownmcp/core/tool";
 import { Effect, Option, Schema } from "effect";
+import { accountsRead } from "./accounts.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
 import type { Caller } from "./profiles.ts";
@@ -47,7 +48,7 @@ export const runTool = (caller: Caller, { tool, account, input, intentId, fresh 
     if (nested !== undefined) return yield* Effect.fail(nestedControl(nested));
     const platform = yield* PlatformDispatcher;
     const definition = yield* platform.definitionOf(tool);
-    if (Option.isNone(definition)) return yield* Effect.fail(grantDenied);
+    if (Option.isNone(definition)) return yield* Effect.andThen(accountsRead, Effect.fail(grantDenied));
     if (isJournaled(definition.value) && intentId === undefined) return yield* Effect.fail(intentRequired);
     yield* toolInputOf(definition.value, input);
     const controls = { ...(intentId === undefined ? {} : { intentId }), ...(fresh === undefined ? {} : { fresh }) };
@@ -60,6 +61,7 @@ const shownIn = (current: Authorities) => ("grant" in current ? listed(current.g
 
 const visibleTo = (caller: Caller) =>
   Effect.gen(function* () {
+    yield* accountsRead;
     const fenced = yield* fencedFor(caller);
     return yield* fenced((current) => Effect.succeed(shownIn(current))).pipe(Effect.catchTag("Expired", () => Effect.fail(storeLocked)));
   });

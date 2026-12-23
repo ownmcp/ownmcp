@@ -97,9 +97,9 @@ export type BuiltServices = Effect.Effect<Context.Context<JournalServices>, unkn
 
 export type StartedMirror = { readonly _tag: "Started"; readonly handles: Handles; readonly storage: Storage; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
 
-export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly locked: boolean } | StartedMirror;
+export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly cause: unknown } | StartedMirror;
 
-const unavailableFor = (error: unknown): MirrorState => ({ _tag: "Unavailable", detail: described(error), locked: error instanceof StoreLocked });
+const unavailableFor = (error: unknown): MirrorState => ({ _tag: "Unavailable", detail: described(error), cause: error });
 
 export class Mirror extends Context.Service<Mirror, { readonly current: Effect.Effect<MirrorState>; readonly ensure: Effect.Effect<StartedMirror, unknown> }>()("ownmcp/engine/Mirror") {}
 

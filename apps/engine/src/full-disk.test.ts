@@ -1,9 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionReply, SessionRequest } from "@ownmcp/core/executor";
+import { unavailable, ready } from "@ownmcp/mirror/credential";
 import { Effect, Result } from "effect";
 import { type Disk, onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
+import { fileCredentials } from "../test/mirror-start.ts";
 import { actionOver, enrolled, enrolmentOf, errorClassOf, fixtureSite, grantOver, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../test/platform-engine.ts";
+import { enrolmentIn, inRegistry, joinedIn } from "../test/registered.ts";
+import { freshSelector, layerAccountRegistry, registryFile } from "./account-registry.ts";
+import { AccountRegistry } from "./accounts.ts";
 import { mirrorLayout } from "./daemon.ts";
 import { journalFile } from "./platform.ts";
 
@@ -16,6 +21,13 @@ const fullJournal = full("the device journal");
 const unknown = { _tag: "OutcomeUnknown" };
 
 type Moment = readonly [file: "journal" | "mirror", statement: string, time: number];
+
+const askingAt =
+  (target: Parameters<typeof actionOver>[0]) =>
+  async (name: string, input: unknown): Promise<unknown> => {
+    const answer = await actionOver(target, name, input);
+    return Result.isSuccess(answer) ? answer.success : answer.failure;
+  };
 
 const running = async (disk: Disk, special?: (request: SessionRequest) => SessionReply | undefined) => {
   await seedAccounts(disk.root, [account]);
@@ -30,11 +42,7 @@ const running = async (disk: Disk, special?: (request: SessionRequest) => Sessio
   const target = testEndpoint(scratch("full-endpoint"));
   const engine = runDaemon(platformAt(disk.root, { carrier: disk.carrier, executed }).place, target, undefined, enrolmentOf(sourceWith([enrolled(account)]), scriptedLease(() => Effect.succeed(site.executor)).lease));
   await engine.announced;
-  const ask = async (name: string, input: unknown): Promise<unknown> => {
-    const answer = await actionOver(target, name, input);
-    return Result.isSuccess(answer) ? answer.success : answer.failure;
-  };
-  return { target, site, ask, stop: engine.stop, fillAt: (moment: Moment) => void (filling = { moment, seen: 0 }), claims: () => withJournal(disk.root, "retained", (journal) => Effect.map(journal.claims, (rows) => rows.map(({ operation, state, outcome }) => [operation, state, outcome]))) };
+  return { target, site, ask: askingAt(target), stop: engine.stop, fillAt: (moment: Moment) => void (filling = { moment, seen: 0 }), claims: () => withJournal(disk.root, "retained", (journal) => Effect.map(journal.claims, (rows) => rows.map(({ operation, state, outcome }) => [operation, state, outcome]))) };
 };
 
 const transaction = "BEGIN IMMEDIATE";
@@ -149,5 +157,192 @@ describe("a change of the settings on a full disk", () => {
       const after = await ask(action, request);
       await stop();
       expect({ refused, whileFull, after, sent: site.requests() }).toEqual({ refused: full("the settings store"), whileFull: before, after: expect.objectContaining({ status: "applied" }), sent: [] });
+    }));
+});
+
+const fullList = full("the list of accounts");
+
+const overRegistry = async (root: string, options: Parameters<typeof platformAt>[1]) => {
+  const site = fixtureSite();
+  const target = testEndpoint(scratch("full-accounts-endpoint"));
+  const engine = runDaemon(platformAt(root, options).place, target, undefined, enrolmentIn(root, scriptedLease(() => Effect.succeed(site.executor)).lease));
+  await engine.announced;
+  return { target, site, ask: askingAt(target), stop: engine.stop };
+};
+
+const holder = `
+import { Database } from "bun:sqlite";
+const db = new Database(process.env.REGISTRY);
+db.exec("BEGIN IMMEDIATE");
+console.log("held");
+await Bun.stdin.text();
+db.exec("ROLLBACK");
+db.close();
+`.replaceAll("\n", " ");
+
+const whileHeld = async <A>(root: string, use: () => Promise<A>) => {
+  const other = Bun.spawn([process.execPath, "-e", holder], { env: { ...process.env, REGISTRY: registryFile(root) }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  await other.stdout.getReader().read();
+  try {
+    return await use();
+  } finally {
+    void other.stdin.end();
+    await other.exited;
+  }
+};
+
+const statesIn = async (ask: ReturnType<typeof askingAt>) => {
+  const listed = await ask("account list", {});
+  return typeof listed === "object" && listed !== null && "accounts" in listed && Array.isArray(listed.accounts) ? listed.accounts.map(({ state }) => state) : listed;
+};
+
+describe("an account on a full disk", () => {
+  test("a pause that cannot be saved says that the account still runs, a resume says only that the disk is full, and both work once there is space", () =>
+    onDisk("full-pause", async (disk) => {
+      const [named = ""] = await joinedIn(disk.root, 1);
+      const { site, ask, stop } = await overRegistry(disk.root, { carrier: disk.carrier });
+      disk.fill();
+      const pause = [await ask("account pause", { account: named }), await statesIn(ask), await ask("tool call", { tool: "whoami", account: named, input: {} }), site.requests().length];
+      disk.free();
+      const paused = await ask("account pause", { account: named });
+      disk.fill();
+      const resume = [await ask("account resume", { account: named }), await statesIn(ask)];
+      disk.free();
+      const resumed = await ask("account resume", { account: named });
+      await stop();
+      expect({ pause, paused, resume, resumed }).toEqual({ pause: [{ ...fullList, accountRuns: true }, ["active"], fullJournal, 0], paused: { account: named, state: "paused" }, resume: [fullList, ["paused"]], resumed: { account: named, state: "active" } });
+    }));
+
+  test("a pause and a resume that another process keeps from the disk change nothing, and work once it is gone", async () => {
+    const root = scratch("held-pause");
+    const [named = ""] = await joinedIn(root, 1);
+    const { ask, stop } = await overRegistry(root, {});
+    const pause = await whileHeld(root, async () => [await ask("account pause", { account: named }), await statesIn(ask)]);
+    const paused = await ask("account pause", { account: named });
+    const resume = await whileHeld(root, async () => [await ask("account resume", { account: named }), await statesIn(ask)]);
+    const resumed = await ask("account resume", { account: named });
+    await stop();
+    expect({ pause, paused, resume, resumed }).toEqual({ pause: [{ _tag: "NotSaved", accountRuns: true }, ["active"]], paused: { account: named, state: "paused" }, resume: [{ _tag: "NotSaved" }, ["paused"]], resumed: { account: named, state: "active" } });
+  }, 120_000);
+
+  const joining = (root: string, refusing: (refused: () => Promise<unknown>) => Promise<unknown>) =>
+    inRegistry(root, (registry) =>
+      Effect.promise(async () => {
+        const [first, second] = [freshSelector(), freshSelector()];
+        const joined = (named: string) => Effect.runPromise(Effect.catch(registry.enrol(named, "site", "several"), Effect.succeed));
+        const rows = async () => (await Effect.runPromise(registry.known)).map((row) => row.account);
+        await joined(first);
+        const refused = await refusing(() => joined(second));
+        const kept = (await rows()).length;
+        const done = await joined(second);
+        return { refused, kept, done: done._tag, rows: (await rows()).length };
+      }),
+    );
+
+  test("a new account on a full disk is not saved, and joins once there is space", () =>
+    onDisk("full-join", async (disk) => {
+      const seen = await joining(disk.root, async (join) => {
+        disk.fill();
+        const refused = await join();
+        disk.free();
+        return refused;
+      });
+      expect(seen).toEqual({ refused: fullList, kept: 1, done: "Done", rows: 2 });
+    }));
+
+  test("a new account that another process keeps from the disk is not saved, and joins once it is gone", async () => {
+    const root = scratch("held-join");
+    expect(await joining(root, (join) => whileHeld(root, join))).toEqual({ refused: { _tag: "NotSaved" }, kept: 1, done: "Done", rows: 2 });
+  }, 120_000);
+
+  test("a registry that a full disk keeps from its first start holds no account, and takes one once there is space", () =>
+    onDisk("full-first", async (disk) => {
+      disk.fill();
+      const seen = await Effect.runPromise(
+        Effect.scoped(
+          Effect.provide(
+            Effect.gen(function* () {
+              const registry = yield* AccountRegistry;
+              const join = Effect.catch(registry.enrol(freshSelector(), "site", "one"), Effect.succeed);
+              const refused = [yield* Effect.flip(registry.known), yield* join];
+              disk.free();
+              return { refused, before: yield* registry.known, joined: (yield* join)._tag, after: (yield* registry.known).length };
+            }),
+            layerAccountRegistry(disk.root),
+          ),
+        ),
+      );
+      expect(seen).toEqual({ refused: [fullList, fullList], before: [], joined: "Done", after: 1 });
+    }));
+});
+
+const actions: ReadonlyArray<readonly [string, (named: string) => object, unknown]> = [
+  ["account list", () => ({}), { accounts: [expect.objectContaining({ state: "active" })] }],
+  ["account pause", (named) => ({ account: named }), expect.objectContaining({ state: "paused" })],
+  ["tool call", (named) => ({ tool: "whoami", account: named, input: {} }), expect.objectContaining({ observation: expect.anything() })],
+  ["limit show", (named) => ({ account: named }), expect.objectContaining({ limits: expect.any(Array) })],
+  ["attempt list", (named) => ({ tool: "send_message", account: named }), { attempts: [] }],
+  ["catalog list", () => ({}), { tools: expect.any(Array) }],
+  ["storage show", () => ({}), expect.objectContaining({ accounts: [expect.anything()] })],
+];
+
+describe("an engine that starts on a full disk", () => {
+  test.each(actions)("answers StorageFull to %s, and the same action works in the same run once there is space", (action, input, right) =>
+    onDisk("full-engine", async (disk) => {
+      const [named = ""] = await joinedIn(disk.root, 1);
+      disk.fill();
+      const { site, ask, stop } = await overRegistry(disk.root, { carrier: disk.carrier });
+      const refused = await ask(action, input(named));
+      const sent = site.requests().length;
+      disk.free();
+      const after = await ask(action, input(named));
+      await stop();
+      expect({ refused, sent, after }).toEqual({ refused: expect.objectContaining({ _tag: "StorageFull", limit: "volume" }), sent: 0, after: right });
+    }));
+
+  test("lists the tools of its accounts to an assistant again once there is space", () =>
+    onDisk("full-listed", async (disk) => {
+      const [named = ""] = await joinedIn(disk.root, 1);
+      const before = await overRegistry(disk.root, { carrier: disk.carrier });
+      await grantOver(before.target, { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] }, [named]);
+      await before.stop();
+      disk.fill();
+      const { target, ask, stop } = await overRegistry(disk.root, { carrier: disk.carrier });
+      const client = await mcpAt(target, "default");
+      const whileFull = await client.listed();
+      disk.free();
+      await ask("account list", {});
+      while (!(await client.listed()).includes("whoami")) await Bun.sleep(20);
+      const answer = await client.called("whoami", { account: named });
+      client.close();
+      await stop();
+      expect({ whileFull: whileFull.includes("whoami"), answer: answer.result?.["structuredContent"] }).toEqual({ whileFull: false, answer: { id: named } });
+    }));
+});
+
+describe("an unlock on a full disk", () => {
+  test("answers StorageFull with no request, and the next call works once there is space", () =>
+    onDisk("full-unlock", async (disk) => {
+      const [named = ""] = await joinedIn(disk.root, 1);
+      let locked = true;
+      const credentials = { ...fileCredentials(disk.root), keyring: Effect.sync(() => (locked ? unavailable("ItemLocked") : ready)) };
+      const { site, ask, stop } = await overRegistry(disk.root, { carrier: disk.carrier, credentials, unavailable: () => locked });
+      const send = () => ask("tool call", { tool: "send_message", account: named, input: { conversation: "c-1", text: "hi" }, intentId: "i-1" });
+      const whileLocked = await send();
+      disk.fill();
+      locked = false;
+      const refused = [await send(), await ask("limit show", { account: named }), site.requests().length];
+      disk.free();
+      const after = [await send(), await send()];
+      const read = () => ask("tool call", { tool: "get_conversation", account: named, input: { id: "c-1" } });
+      const reads = [await read(), await read()];
+      await stop();
+      expect({ whileLocked, refused, after, messages: site.mutations(), reads }).toEqual({
+        whileLocked: { _tag: "StoreLocked" },
+        refused: [full("the account register"), full("the account register"), 0],
+        after: sentOnce.later,
+        messages: 1,
+        reads: ["live", "mirror"].map((source) => expect.objectContaining({ observation: expect.objectContaining({ source }) })),
+      });
     }));
 });

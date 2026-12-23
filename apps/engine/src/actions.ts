@@ -10,7 +10,7 @@ import { type Connected, type LocalDefinition, localClients, type Undone } from 
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
 import { accountEffective, pauseAccount, resumeAccount } from "./account-actions.ts";
-import { Installed } from "./accounts.ts";
+import { accountsRead, Installed } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
@@ -127,7 +127,7 @@ const handlers = {
   "client grant": (request) =>
     recorded(
       Effect.gen(function* () {
-        yield* (yield* Installed).known;
+        yield* accountsRead;
         const profiles = yield* Profiles;
         const inventory = Effect.all({ resources: (yield* Accounts).current, tools: (yield* PlatformTools).current });
         return yield* profiles.save(request, inventory).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: ["/grant/principal/profile"], ...error } : error)));
@@ -165,11 +165,13 @@ const handlers = {
   "integration actions": showIntegrationActions,
   "attempt show": (request) =>
     Effect.gen(function* () {
+      yield* accountsRead;
       const fenced = yield* fencedFor(yield* Principal);
       return yield* readAttempt(fenced, request, yield* WriteJournal);
     }),
   "attempt list": ({ tool, account, limit }) =>
     Effect.gen(function* () {
+      yield* accountsRead;
       const fenced = yield* fencedFor(yield* Principal);
       return { attempts: yield* listAttempts(fenced, { tool, account, limit: limit ?? 20 }, yield* WriteJournal) };
     }),

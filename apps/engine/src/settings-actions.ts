@@ -6,6 +6,7 @@ import { type Actor, localOwner, type Off } from "@ownmcp/core/schedule-store";
 import { dataVersion, offsetAt, offsetChanges, supportedRange, type TimeOutOfRange, type TimeZone } from "@ownmcp/core/time";
 import { Clock, DateTime, Effect, Option, Result } from "effect";
 import type { SqlError } from "effect/sql";
+import { accountsRead } from "./accounts.ts";
 import { Accounts } from "./admission.ts";
 import { Principal, Profiles, stdio } from "./profiles.ts";
 import { SettingsStores, type Stores } from "./settings.ts";
@@ -31,7 +32,11 @@ export const authorizedAmong = <E>(resources: Effect.Effect<ReadonlyArray<Resour
     return client;
   });
 
-const authorized = (account: string) => Effect.flatMap(Accounts, ({ current }) => authorizedAmong(current, account));
+const authorized = (account: string) =>
+  Effect.gen(function* () {
+    yield* accountsRead;
+    return yield* authorizedAmong((yield* Accounts).current, account);
+  });
 
 const settled = <A>(change: Effect.Effect<A, CatalogError | SqlError.SqlError>) => Effect.catchTag(change, "SqlError", (error) => Effect.die(error));
 

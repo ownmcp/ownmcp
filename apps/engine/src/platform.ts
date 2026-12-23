@@ -8,6 +8,7 @@ import { MirrorAnswers, rowFenceOf } from "@ownmcp/core/mirror-answers";
 import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { Credentials, type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
+import { StoreLocked as KeyLocked } from "@ownmcp/mirror/gate";
 import type { FenceCheck, Verdict } from "@ownmcp/mirror/mirror";
 import { type StorageFull, storageFull } from "@ownmcp/mirror/storage-authority";
 import { creationLimitOf, diagnosed } from "@ownmcp/mirror/storage-limit";
@@ -49,6 +50,7 @@ export class DeviceStores extends Context.Service<
   DeviceStores,
   {
     readonly ensure: Effect.Effect<void, CatalogError>;
+    readonly reopened: Effect.Effect<void, StorageFull>;
     readonly create: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly admit: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
   }
@@ -169,6 +171,11 @@ const catalogOf = (store: string, file: string, error: unknown): Effect.Effect<C
   return Effect.map(creationLimitOf(file, error), (limit) => (limit === undefined ? storeLocked : storageFull(store, limit)));
 };
 
+const opensLater = (file: string, cause: unknown) => {
+  if (cause === undefined) return Effect.succeed(false);
+  return cause instanceof KeyLocked || isStorageFull(cause) ? Effect.succeed(true) : Effect.map(creationLimitOf(file, cause), (limit) => limit !== undefined);
+};
+
 const refusedAs = (store: string, file: string) => (error: unknown) => Effect.flatMap(catalogOf(store, file, error), Effect.fail);
 
 const sayingFull = (store: string, file: string) => {
@@ -200,8 +207,13 @@ const deviceAt = <S>(opener: Opener<S>, file: string, services: Services) =>
     return { device, settle, ensure };
   });
 
-const lookup = <A>(device: Device, absent: A, read: (journal: Journal) => Effect.Effect<A, LookupFailure>) =>
-  Effect.flatMap(device.status, ({ readiness }) => (readiness === "absent" ? Effect.succeed(absent) : device.use(read)));
+const lookupIn =
+  (device: Device, reopened: Effect.Effect<void, StorageFull>) =>
+  <A>(absent: A, read: (journal: Journal) => Effect.Effect<A, LookupFailure>) =>
+    Effect.andThen(
+      reopened,
+      Effect.flatMap(device.status, ({ readiness }) => (readiness === "absent" ? Effect.succeed(absent) : device.use(read))),
+    );
 
 const recorded = <A extends { readonly attempt: StoredAttempt }>(row: Option.Option<A>) =>
   Option.match(row, {
@@ -209,17 +221,20 @@ const recorded = <A extends { readonly attempt: StoredAttempt }>(row: Option.Opt
     onSome: ({ attempt, ...rest }) => Effect.map(recordOf(Option.some(attempt)), Option.map((record) => ({ ...rest, record }))),
   });
 
-const adapterOf = (device: Device): WriteJournal["Service"] => ({
-  find: (authority, intentId) =>
-    lookup(device, Option.none(), (journal) =>
-      Effect.flatMap(
-        Effect.mapError(journal.attemptByIntent(authority.account, scopeOf(authority.principal), intentId), () => outcomeUnknown),
-        recorded,
+const adapterOf = (device: Device, reopened: Effect.Effect<void, StorageFull>): WriteJournal["Service"] => {
+  const lookup = lookupIn(device, reopened);
+  return {
+    find: (authority, intentId) =>
+      lookup(Option.none(), (journal) =>
+        Effect.flatMap(
+          Effect.mapError(journal.attemptByIntent(authority.account, scopeOf(authority.principal), intentId), () => outcomeUnknown),
+          recorded,
+        ),
       ),
-    ),
-  resolve: (scope, attemptId) => lookup(device, Option.none(), (journal) => Effect.flatMap(Effect.mapError(journal.attemptInScope(scope, attemptId), () => outcomeUnknown), recorded)),
-  list: (authority, limit) => lookup(device, [], (journal) => Effect.mapError(journal.attemptsOf(authority.account, scopeOf(authority.principal), authority.tool, limit), () => outcomeUnknown)),
-});
+    resolve: (scope, attemptId) => lookup(Option.none(), (journal) => Effect.flatMap(Effect.mapError(journal.attemptInScope(scope, attemptId), () => outcomeUnknown), recorded)),
+    list: (authority, limit) => lookup([], (journal) => Effect.mapError(journal.attemptsOf(authority.account, scopeOf(authority.principal), authority.tool, limit), () => outcomeUnknown)),
+  };
+};
 
 const fencesOf =
   (device: Device): FenceCheck =>
@@ -286,8 +301,24 @@ export const layerPlatform = (place: MirrorPlace) =>
         return state;
       });
       const alone = <A>(work: (state: StartedMirror) => Effect.Effect<A, CatalogError>) => one.withPermits(1)(Effect.uninterruptible(Effect.flatMap(started, work)));
+      const ensure = alone(() => Effect.void);
+      const closed = Effect.gen(function* () {
+        const state = yield* mirror.current;
+        if (state._tag === "Unavailable") return yield* opensLater(fence, state.cause);
+        const journalWaits = yield* opensLater(journalFile(place.installation), (yield* device.status).cause);
+        return journalWaits || (yield* opensLater(settingsFile(place.installation), (yield* settings.device.status).cause));
+      });
+      const [shared, renewed] = yield* Effect.cachedInvalidateWithTTL(
+        Effect.gen(function* () {
+          const { keyring } = Context.get(yield* services, Credentials);
+          if ((yield* keyring)._tag === "Ready") yield* ensure;
+        }).pipe(Effect.catch((error) => (isStorageFull(error) ? Effect.fail(error) : Effect.void))),
+        0,
+      );
+      const reopened = Effect.flatMap(closed, (again) => (again ? Effect.ensuring(shared, renewed) : Effect.void));
       const stores: DeviceStores["Service"] = {
-        ensure: alone(() => Effect.void),
+        ensure,
+        reopened,
         create: (account, generation) =>
           alone(() => {
             const file = fileOf(account, generation);
@@ -297,35 +328,20 @@ export const layerPlatform = (place: MirrorPlace) =>
           }),
         admit: (account, generation) => alone(({ handles }) => Effect.mapError(handles.admit(account, generation), () => storeLocked)),
       };
-      const locked = Effect.gen(function* () {
-        const state = yield* mirror.current;
-        if (state._tag === "Unavailable") return state.locked;
-        return (yield* device.status).readiness === "locked" || (yield* settings.device.status).readiness === "locked";
-      });
-      const [shared, renewed] = yield* Effect.cachedInvalidateWithTTL(
-        Effect.ignore(
-          Effect.gen(function* () {
-            const { keyring } = Context.get(yield* services, Credentials);
-            if ((yield* keyring)._tag === "Ready") yield* stores.ensure;
-          }),
-        ),
-        0,
-      );
-      const resumed = Effect.andThen(shared, renewed);
       const dispatching: DispatchJournal["Service"] = {
         use: (work) =>
           Effect.andThen(
-            Effect.flatMap(locked, (closed) => (closed ? resumed : Effect.void)),
+            reopened,
             Effect.flatMap(running, Option.match({ onNone: () => Effect.fail(storeLocked), onSome: ({ decorated }) => device.use((opened) => work(decorated(opened))) })),
           ).pipe(sayingFull(journalStore, journalFile(place.installation))),
       };
-      const configuring: SettingsFile["Service"] = { status: settings.device.status, use: (work) => settings.device.use(work).pipe(sayingFull(settingsStore, settingsFile(place.installation))) };
+      const configuring: SettingsFile["Service"] = { status: settings.device.status, use: (work) => Effect.andThen(reopened, settings.device.use(work)).pipe(sayingFull(settingsStore, settingsFile(place.installation))) };
       return Context.make(Mirror, mirror).pipe(
         Context.add(DeviceStores, stores),
         Context.add(DeviceJournal, device),
         Context.add(SettingsFile, configuring),
         Context.add(DispatchJournal, dispatching),
-        Context.add(WriteJournal, adapterOf(device)),
+        Context.add(WriteJournal, adapterOf(device, reopened)),
         Context.add(MirrorAnswers, {
           get: (account, entity, key) => answersOr(({ answers }) => answers.get(account, entity, key), unfilled.get(account, entity, key)),
           update: (account, entity, key, next) => answersOr(({ answers }) => answers.update(account, entity, key, next), unfilled.update(account, entity, key, next)),
