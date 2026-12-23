@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>coherence wire</title>
+<link rel="icon" href="data:," />
+<script>
+  const navigation = /*DATA*/;
+  const collector = "COLLECTOR";
+  const captured = async (options) => (await fetch("/api/all", options)).json();
+  const collect = async () => {
+    const get = await captured();
+    const post = await captured({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ probe: "wire" }) });
+    return { navigation, "fetch GET": get, "fetch POST": post };
+  };
+  addEventListener("load", async () => {
+    await fetch(`${collector}/go`);
+    const report = await collect().catch((error) => ({ failed: String(error) }));
+    await fetch(`${collector}/report`, { method: "POST", body: JSON.stringify(report) });
+  });
+</script>
