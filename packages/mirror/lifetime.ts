@@ -232,14 +232,20 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
         return yield* new StoreLocked({ cause: keyring.cause });
       });
 
+    const unerased = (account: string) =>
+      Effect.flatMap(Effect.orDie(fence.pending), (rows) => {
+        const intent = rows.find((row) => row.account === account);
+        return intent === undefined ? Effect.void : Effect.fail(new StoreErased({ account, generation: intent.generation }));
+      });
+
     const connectHeld = (account: string, generation?: string) =>
       Effect.gen(function* () {
         const state = states.get(account);
-        if (state === undefined) return;
+        if (state === undefined) return yield* unerased(account);
         if (closing) return yield* new StoreRetired({ account, reason: "Shutdown" });
         const target = generation ?? state.generation;
         if (state._tag === "Open" && target === state.generation) return;
-        if ((yield* Effect.orDie(fence.erasure(account, target))) !== undefined) return yield* new StoreErased({ account, generation: target });
+        yield* unerased(account);
         yield* retireHeld(account, "Disconnected");
         const now = states.get(account);
         if (now?._tag !== "Retired") return;
@@ -255,7 +261,15 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
 
     type Reopen = (generation: string) => Effect.Effect<void, StoreRetired | StoreErased>;
 
-    const exclusive = <A, E2, R2>(account: string, work: (release: Effect.Effect<void>, reopen: Reopen, settle: Reopen) => Effect.Effect<A, E2, R2>) =>
+    type Renew = (from: string, to: string) => Effect.Effect<void>;
+
+    const renewed = (account: string) => (from: string, to: string) =>
+      Effect.sync(() => {
+        const state = states.get(account);
+        if (state?._tag === "Retired" && state.generation === from) states.set(account, { ...state, generation: to });
+      });
+
+    const exclusive = <A, E2, R2>(account: string, work: (release: Effect.Effect<void>, reopen: Reopen, settle: Reopen, renew: Renew) => Effect.Effect<A, E2, R2>) =>
       permit(account).withPermits(1)(
         Effect.suspend((): Effect.Effect<A, E2 | StoreRetired, R2> =>
           closing
@@ -264,6 +278,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
                 retireHeld(account, "Disconnected", true),
                 (generation) => fencedConnect(account, generation),
                 (generation) => connectHeld(account, generation),
+                renewed(account),
               ),
         ),
       );

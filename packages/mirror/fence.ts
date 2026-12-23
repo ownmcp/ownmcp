@@ -15,9 +15,7 @@ export const fenceMigrations = {
   }),
 } satisfies Migrations;
 
-export const Erasable = Schema.Literals(["store", "wal", "shm", "migrationCopy", "selector", "stagedSelector", "credential"]);
-export type Erasable = typeof Erasable.Type;
-const Selection = Schema.fromJsonString(Schema.Array(Erasable));
+const Selection = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeSelection = Schema.decodeUnknownSync(Selection);
 const encodeSelection = Schema.encodeSync(Selection);
 
@@ -28,7 +26,7 @@ const decodeLifetime = Schema.decodeUnknownSync(LifetimeRow);
 export interface Erasure {
   readonly account: string;
   readonly generation: string;
-  readonly selection: ReadonlyArray<Erasable>;
+  readonly selection: ReadonlyArray<string>;
   readonly removed: number | null;
 }
 
@@ -67,18 +65,28 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
     rows.map(erasureOf),
   );
 
-  const intended = (account: string, generation: string, selection: ReadonlyArray<Erasable>) =>
+  const erasing = (account: string) => Effect.map(pending, (rows) => rows.some((row) => row.account === account));
+
+  const intended = (account: string, generation: string, selection: ReadonlyArray<string>) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const known = yield* erasure(account, generation);
-        if (known !== undefined) return known;
-        yield* sql`INSERT INTO erasure (account, generation, selection, removed) VALUES (${account}, ${generation}, ${encodeSelection(selection)}, NULL)`;
-        yield* sql`UPDATE lifetime SET state = 'fenced' WHERE account = ${account} AND generation = ${generation}`;
-        return { account, generation, selection, removed: null } satisfies Erasure;
+        const wanted = [...new Set([...(known?.removed === null ? known.selection : []), ...selection])];
+        yield* sql`INSERT INTO erasure (account, generation, selection, removed) VALUES (${account}, ${generation}, ${encodeSelection(wanted)}, NULL) ON CONFLICT (account, generation) DO UPDATE SET selection = excluded.selection, removed = NULL`;
+        yield* sql`INSERT INTO lifetime (account, generation, epoch, state) VALUES (${account}, ${generation}, 1, 'fenced') ON CONFLICT (account) DO UPDATE SET state = 'fenced'`;
+        return { account, generation, selection: wanted, removed: null } satisfies Erasure;
       }),
     );
 
-  const erased = (account: string, generation: string, removed: number) => Effect.asVoid(sql`UPDATE erasure SET removed = ${removed} WHERE account = ${account} AND generation = ${generation} AND removed IS NULL`);
+  const erased = (account: string, generation: string, removed: number, next: string) =>
+    Effect.asVoid(
+      sql.withTransaction(
+        Effect.andThen(
+          sql`UPDATE erasure SET removed = ${removed} WHERE account = ${account} AND generation = ${generation} AND removed IS NULL`,
+          sql`UPDATE lifetime SET generation = ${next} WHERE account = ${account} AND generation = ${generation}`,
+        ),
+      ),
+    );
 
   const rotating = (account: string, source: string, target: string) => Effect.asVoid(sql`INSERT INTO rotation (account, source, target) VALUES (${account}, ${source}, ${target})`);
 
@@ -86,7 +94,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const rotated = (account: string) => Effect.asVoid(sql`DELETE FROM rotation WHERE account = ${account}`);
 
-  return { lifetimes, registered, fenced, opened, received, receipts, erasure, pending, intended, erased, rotating, rotations, rotated };
+  return { lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasing, intended, erased, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;

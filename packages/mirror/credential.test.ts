@@ -207,10 +207,9 @@ describe("the layer per system", () => {
     expect(loads).toEqual({ linux: 1, win32: 0 });
   });
 
-  test("darwin removes no key and reports BLOCKED-MAC-CARRIER, and a removal through it dies locked instead of reading removed", async () => {
+  test("darwin removes no key and reports BLOCKED-MAC-CARRIER, and a removal through it fails locked instead of reading removed", async () => {
     const removed = await Effect.runPromise(Effect.flatMap(Credentials, (credentials) => credentials.remove(refOf("a"))).pipe(Effect.provide(layerFor("darwin"))));
-    const through = await Effect.runPromise(Effect.exit(Effect.flatMap(Credentials, (credentials) => removedWith(credentials)(refOf("a")))).pipe(Effect.provide(layerFor("darwin"))));
-    const died = Exit.isFailure(through) ? Cause.squash(through.cause) : through.value;
-    expect({ removed, through: died instanceof StoreLocked ? died.cause : died }).toEqual({ removed: unavailable("BLOCKED-MAC-CARRIER"), through: "BLOCKED-MAC-CARRIER" });
+    const through = await Effect.runPromise(Effect.flip(Effect.flatMap(Credentials, (credentials) => removedWith(credentials)(refOf("a")))).pipe(Effect.provide(layerFor("darwin"))));
+    expect({ removed, through: through.cause }).toEqual({ removed: unavailable("BLOCKED-MAC-CARRIER"), through: "BLOCKED-MAC-CARRIER" });
   });
 });

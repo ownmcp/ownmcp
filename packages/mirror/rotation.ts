@@ -3,7 +3,7 @@ import path from "node:path";
 import { Effect, Exit, Redacted, Schema } from "effect";
 import { type CredentialRef, Credentials, keyFor } from "./credential.ts";
 import type { Fence } from "./fence.ts";
-import type { Handles, StoreErased, StoreRetired } from "./lifetime.ts";
+import { type Handles, StoreErased, type StoreRetired } from "./lifetime.ts";
 import { copyFiles } from "./migrate.ts";
 import type { Growth } from "./storage-authority.ts";
 import { digestOf, engineOf, exported, searchChecked } from "./snapshot.ts";
@@ -129,9 +129,13 @@ export const makeRotator = (options: RotationOptions) => {
       yield* at("published", account);
     });
 
+  const erased = (account: string, source: string) =>
+    Effect.orDie(Effect.map(Effect.all([fence.erasing(account), fence.lifetimes]), ([erasing, rows]) => erasing || !rows.some((row) => row.account === account && row.generation === source)));
+
   const rotate = (account: string, source: string, target: string) =>
     handles.exclusive(account, (release, _reopen, settle) =>
       Effect.gen(function* () {
+        if (yield* erased(account, source)) return yield* new StoreErased({ account, generation: source });
         yield* release;
         yield* Effect.orDie(fence.rotating(account, source, target));
         const outcome = yield* Effect.exit(Effect.scoped(steps(account, source, target)));

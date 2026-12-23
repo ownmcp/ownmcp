@@ -130,7 +130,7 @@ const interrupted = Effect.gen(function* () {
   const removeCredential = removedWith(yield* Credentials);
   if (step === "rotate") {
     const growth = yield* volumeGrowth([root]);
-    const rotator = makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf: layout.directoryOf, fileOf: layout.fileOf, growth, removeCredential, at: (at: RotationStep) => (at === halt ? killed : Effect.void) });
+    const rotator = makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf: layout.directoryOf, fileOf: layout.fileOf, growth, removeCredential: (ref) => Effect.orDie(removeCredential(ref)), at: (at: RotationStep) => (at === halt ? killed : Effect.void) });
     yield* rotator.rotate(account, "g1", "g2");
   }
   if (step === "reclaim") {
@@ -150,7 +150,7 @@ const interrupted = Effect.gen(function* () {
   }
   if (step === "erase") {
     const eraser = makeEraser({ handles, fence, storeOf: layout.fileOf, directoryOf: layout.directoryOf, removeCredential, afterIntent: () => killed });
-    yield* eraser.erase(account, "g1", ownedParts);
+    yield* eraser.erase(account, ownedParts);
   }
 });
 
