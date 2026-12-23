@@ -1632,7 +1632,7 @@ describe("the executor lease", () => {
               const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "k1" }));
               yield* pause.reached;
               const second = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "k1" }));
-              yield* Effect.yieldNow;
+              for (let turn = 0; turn < 200; turn += 1) yield* Effect.yieldNow;
               yield* pause.open;
               return { first: yield* Fiber.join(first), second: yield* Fiber.join(second), mutations: origin.mutations() };
             }),
