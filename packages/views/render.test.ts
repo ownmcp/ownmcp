@@ -31,7 +31,7 @@ describe("the endpoint's rendering of bound fields", () => {
   });
 
   test("applies the language and the direction independently", () => {
-    const result = { structuredContent: { a: { text: "x", lang: "de", dir: "down" }, b: { text: "y", lang: "?", dir: "rtl" } } };
+    const result = { _meta: { "ownmcp/card": { a: { text: "x", lang: "de", dir: "down" }, b: { text: "y", lang: "?", dir: "rtl" } } } };
     expect(rendered(result, "a", "b")).toMatchObject({ a: { lang: "de", dir: "auto" }, b: { lang: "", dir: "rtl" } });
   });
 

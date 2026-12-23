@@ -175,6 +175,16 @@ export const compileTemplate = (template: string): CompiledTemplate => {
   const fields: string[] = [];
   const open: string[] = [];
   let index = 0;
+  const following = (mark: string) => {
+    let found = -1;
+    return () => {
+      if (found < index) found = template.indexOf(mark, index);
+      if (found < 0) found = template.length;
+      return found;
+    };
+  };
+  const tagAt = following("<");
+  const bindingAt = following("{{");
   const textUntil = (end: number) => {
     const text = template.slice(index, end);
     if (text.includes("}}")) reject("binding", `"}}" closes no binding`);
@@ -182,10 +192,8 @@ export const compileTemplate = (template: string): CompiledTemplate => {
     index = end;
   };
   while (index < template.length) {
-    const nextTag = template.indexOf("<", index);
-    const nextBinding = template.indexOf("{{", index);
-    const next = Math.min(nextTag < 0 ? template.length : nextTag, nextBinding < 0 ? template.length : nextBinding);
-    textUntil(next);
+    const nextBinding = bindingAt();
+    textUntil(Math.min(tagAt(), nextBinding));
     if (index >= template.length) break;
     if (index === nextBinding) {
       unescapedBinding.lastIndex = index;
@@ -256,7 +264,7 @@ export const checkStyleSheet = (css: string) => {
     if (name === "import") reject("css-remote", "@import loads a remote style sheet");
     if (!cssAtRules.has(name)) reject("css-at-rule", `@${rule} is outside the allowlist`);
   }
-  for (const [, call = ""] of css.matchAll(/([a-z_-][a-z0-9_-]*)\(/gi)) {
+  for (const [, call = ""] of css.matchAll(/(?<![a-z0-9_-])[0-9]*([a-z_-][a-z0-9_-]*)\(/gi)) {
     const name = call.toLowerCase();
     if (cssRemoteFunctions.has(name)) reject("css-remote", `${call}() names an address`);
     if (!cssFunctions.has(name)) reject("css-function", `${call}() is outside the allowlist`);

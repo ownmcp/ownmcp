@@ -199,7 +199,7 @@ describe("attempt show", () => {
     const observed = await Effect.runPromise(
       Effect.gen(function* () {
         const tools = yield* actionTools;
-        const toolbox = yield* makeToolbox({ tools, resources: [] });
+        const toolbox = yield* makeToolbox({ tools });
         const call = (account: string) =>
           Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account, intentId: "k1" } }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
         const profiles = yield* Profiles;
@@ -252,7 +252,7 @@ describe("attempt show", () => {
     };
     const observed = await Effect.runPromise(
       Effect.gen(function* () {
-        const toolbox = yield* makeToolbox({ tools: yield* actionTools, resources: [] });
+        const toolbox = yield* makeToolbox({ tools: yield* actionTools });
         const show = Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { attemptId: "h1" } }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
         const profiles = yield* Profiles;
         yield* regranted(grantOf("default", "readWrite"));
@@ -316,7 +316,7 @@ describe("attempt show", () => {
     for (const profile of profiles) rpc.push(await served(file, actingAs(profile), seams, (client) => Effect.map(Effect.result(client["attempt show"](read)), outcome)));
     const mcp = await Effect.runPromise(
       Effect.gen(function* () {
-        const toolbox = yield* makeToolbox({ tools: yield* actionTools, resources: [] });
+        const toolbox = yield* makeToolbox({ tools: yield* actionTools });
         return yield* Effect.forEach(profiles, (profile) => Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: read }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs(profile)))), outcome));
       }).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provideMerge(seams)))),
     );
@@ -341,7 +341,7 @@ describe("attempt show", () => {
     );
     const observed = await Effect.runPromise(
       Effect.gen(function* () {
-        const toolbox = yield* makeToolbox({ tools: yield* actionTools, resources: [] });
+        const toolbox = yield* makeToolbox({ tools: yield* actionTools });
         yield* regranted(grantOf("default", "readWrite"));
         const answer = yield* Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account: "a1", intentId: "k1" } }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
         return { answer, lookups };

@@ -259,6 +259,6 @@
     "accountPerDay": 2000
   },
   "views": {
-    "conversation": { "html": "<p data-bind=\"title\"></p>", "bindings": { "title": "#/title" } }
+    "conversation": { "html": "<p>{{ heading }}</p>", "bindings": { "heading": "#/title" } }
   }
 }

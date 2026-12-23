@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 
 const serve = async (duplex: Duplex) => {
-  const { catalog, dispatcher } = await Effect.runPromise(makeToolbox({ tools: [statusTool], resources: [] }));
+  const { catalog, dispatcher } = await Effect.runPromise(makeToolbox({ tools: [statusTool] }));
   const front: Front = { identity: { name: "test", version: "1.0.0" }, catalog, dispatcher: { dispatch: (call) => Effect.provideService(dispatcher.dispatch(call), Principal, actingAs("default")) } };
   const fiber = Effect.runFork(serveConnection(front, openSession(duplex, grace).streams));
   running.push(fiber);

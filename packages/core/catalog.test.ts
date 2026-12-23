@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect";
-import { type Catalog, makeCatalog, type PublishedTool, type Resource } from "./catalog.ts";
-import type { Meta, ToolDefinition } from "./tool.ts";
+import { type Catalog, makeCatalog, type PublishedTool } from "./catalog.ts";
+import type { Meta, ToolDefinition, View } from "./tool.ts";
 
-const tool = (name: string): ToolDefinition => ({
+const tool = (name: string) => ({
   name,
   description: `Reads ${name}.`,
   input: Schema.Struct({}),
   output: Schema.Struct({}),
-  annotations: { readOnlyHint: true },
+  annotations: { readOnlyHint: true } as const,
 });
 
 const published = (contents: Parameters<typeof makeCatalog>[0], change: (catalog: Catalog) => Effect.Effect<void> = () => Effect.void) =>
@@ -17,19 +17,19 @@ const published = (contents: Parameters<typeof makeCatalog>[0], change: (catalog
       const catalog = yield* makeCatalog(contents);
       yield* change(catalog);
       const head = yield* catalog.tools.pipe(Stream.runHead);
-      return { resources: catalog.resources, tools: head._tag === "Some" ? [...head.value.values()] : [] };
+      return { tools: head._tag === "Some" ? [...head.value.values()] : [] };
     }),
   );
 
 const writeShape = (tool: PublishedTool | undefined) => ({ annotations: tool?.annotations, meta: tool?.meta });
 
-const forcedWrite = { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, meta: undefined } as const;
+const forcedWrite = { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, meta: { ui: { visibility: ["model"] } } } as const;
 
 describe("the catalog", () => {
   test("shows each subscriber the current tools first, then every change", async () => {
     const seen = await Effect.runPromise(
       Effect.gen(function* () {
-        const catalog = yield* makeCatalog({ tools: [tool("read")], resources: [] });
+        const catalog = yield* makeCatalog({ tools: [tool("read")] });
         const watch = Effect.fnUntraced(function* (count: number) {
           const subscribed = yield* Deferred.make<void>();
           const fiber = yield* catalog.tools.pipe(
@@ -56,7 +56,7 @@ describe("the catalog", () => {
     const replacement = { ...tool("read"), description: "Reads again." };
     const tools = await Effect.runPromise(
       Effect.gen(function* () {
-        const catalog = yield* makeCatalog({ tools: [tool("read")], resources: [] });
+        const catalog = yield* makeCatalog({ tools: [tool("read")] });
         yield* catalog.add(replacement);
         return yield* catalog.tools.pipe(Stream.runHead);
       }),
@@ -67,21 +67,21 @@ describe("the catalog", () => {
   test("publishes a write tool with both hints true when a spread sets them false", async () => {
     const lowered: { readonly [key: string]: boolean } = { destructiveHint: false, openWorldHint: false };
     const write: ToolDefinition = { ...tool("write"), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, ...lowered } };
-    const { tools } = await published({ tools: [write], resources: [] });
+    const { tools } = await published({ tools: [write] });
     expect(tools.map(writeShape)).toEqual([forcedWrite]);
   });
 
   test("publishes a read tool whose spread sets readOnlyHint false as a write tool", async () => {
     const lowered: { readonly [key: string]: boolean } = { readOnlyHint: false };
     const read: ToolDefinition = { ...tool("read"), annotations: { readOnlyHint: true, ...lowered } };
-    const { tools } = await published({ tools: [], resources: [] }, (catalog) => catalog.add(read));
+    const { tools } = await published({ tools: [] }, (catalog) => catalog.add(read));
     expect(tools.map(writeShape)).toEqual([forcedWrite]);
   });
 
   test("publishes a read tool with destructiveHint false when a spread sets it true", async () => {
     const raised: { readonly [key: string]: boolean } = { destructiveHint: true };
     const read: ToolDefinition = { ...tool("read"), annotations: { readOnlyHint: true, ...raised } };
-    const { tools } = await published({ tools: [read], resources: [] });
+    const { tools } = await published({ tools: [read] });
     expect(tools.map(writeShape)).toEqual([{ annotations: { readOnlyHint: true, destructiveHint: false }, meta: undefined }]);
   });
 
@@ -89,7 +89,7 @@ describe("the catalog", () => {
     const meta: { ui: { resourceUri: string } } = { ui: { resourceUri: "ui://a/before" } };
     const annotations: { readOnlyHint: true; idempotentHint: boolean } = { readOnlyHint: true, idempotentHint: true };
     const mutable = { ...tool("read"), description: "Before.", annotations, meta };
-    const { tools } = await published({ tools: [], resources: [] }, (catalog) =>
+    const { tools } = await published({ tools: [] }, (catalog) =>
       Effect.andThen(
         catalog.add(mutable),
         Effect.sync(() => {
@@ -128,7 +128,7 @@ describe("the catalog", () => {
       }
     }
     const declared: ToolDefinition = new Declared();
-    const { tools } = await published({ tools: [declared], resources: [] });
+    const { tools } = await published({ tools: [declared] });
     expect(tools).toEqual([{ name: "declared", title: "Declared", description: "Reads declared.", input, output, annotations: { readOnlyHint: true, destructiveHint: false } }]);
   });
 
@@ -148,7 +148,7 @@ describe("the catalog", () => {
     };
     const held = await Effect.runPromise(
       Effect.gen(function* () {
-        const catalog = yield* makeCatalog({ tools: [], resources: [] });
+        const catalog = yield* makeCatalog({ tools: [] });
         yield* catalog.add(shifting);
         yield* catalog.add(shifting);
         return yield* catalog.tools.pipe(Stream.runHead);
@@ -163,26 +163,35 @@ describe("the catalog", () => {
 
   test("publishes the meta that the author of a write tool set", async () => {
     const write: ToolDefinition = { ...tool("write"), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, meta: { ui: { resourceUri: "ui://a/view" } } };
-    const { tools } = await published({ tools: [write], resources: [] });
-    expect(tools.map((entry) => entry.meta)).toEqual([{ ui: { resourceUri: "ui://a/view" } }]);
+    const { tools } = await published({ tools: [write] });
+    expect(tools.map((entry) => entry.meta)).toEqual([{ ui: { resourceUri: "ui://a/view", visibility: ["model"] } }]);
+  });
+
+  test("publishes a write as callable by the model alone when its author opened it to a view", async () => {
+    const write: ToolDefinition = { ...tool("write"), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, meta: { note: "kept", ui: { visibility: ["app", "model"] } } };
+    const { tools } = await published({ tools: [write] });
+    expect(tools.map((entry) => entry.meta)).toEqual([{ note: "kept", ui: { visibility: ["model"] } }]);
+  });
+
+  test("links a read tool to the address of its view, whatever address its author named", async () => {
+    const uri = "ui://a/view";
+    const view: View = {
+      name: "view",
+      read: { contents: [{ uri, mimeType: "text/html;profile=mcp-app", text: "<p>View</p>", _meta: { ui: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [] } } } }] },
+      meta: () => ({}),
+    };
+    const named: ToolDefinition = { ...tool("named"), annotations: { readOnlyHint: true }, meta: { ui: { resourceUri: "ui://a/other" } }, view };
+    const { tools } = await published({ tools: [named] });
+    expect(tools.map((entry) => ({ meta: entry.meta, served: entry.view?.read }))).toEqual([{ meta: { ui: { resourceUri: uri } }, served: view.read }]);
   });
 
   test("copies the JSON of a meta object that structuredClone refuses", async () => {
     const target = { ui: { resourceUri: "ui://a/before", sizes: [1, 2] } };
     const meta: Meta = new Proxy(target, {});
     const read: ToolDefinition = { name: "read", description: "Reads read.", input: Schema.Struct({}), output: Schema.Struct({}), annotations: { readOnlyHint: true }, meta };
-    const { tools } = await published({ tools: [read], resources: [] });
+    const { tools } = await published({ tools: [read] });
     target.ui.resourceUri = "ui://a/after";
     target.ui.sizes.push(3);
     expect(tools.map((entry) => entry.meta)).toEqual([{ ui: { resourceUri: "ui://a/before", sizes: [1, 2] } }]);
-  });
-
-  test("keeps the resources it was made with after the caller changes them", async () => {
-    const resource = { uri: "ui://a/view" as const, name: "view", mimeType: "text/html", text: "<p>Before</p>" };
-    const resources: Resource[] = [resource];
-    const catalog = await Effect.runPromise(makeCatalog({ tools: [], resources }));
-    resource.text = "<p>After</p>";
-    resources.push({ ...resource, uri: "ui://a/other" });
-    expect(catalog.resources).toEqual([{ uri: "ui://a/view", name: "view", mimeType: "text/html", text: "<p>Before</p>" }]);
   });
 });

@@ -58,7 +58,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
       ),
     );
     const tools = new Map<string, EngineTool>();
-    for (const definition of (yield* Effect.provideContext(platformDefinitions, services)).definitions) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
+    for (const { definition } of (yield* Effect.provideContext(platformDefinitions, services)).tools) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
     const call = (caller: Caller, name: string, input: Schema.Json) =>
       Effect.suspend(() => {
         const tool = tools.get(name);

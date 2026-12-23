@@ -1,4 +1,5 @@
 import { isolateDirection, isolateLanguage } from "@ownmcp/format/view";
+import { cardMeta } from "./card.ts";
 import { isStyleKey } from "./style.ts";
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -18,7 +19,7 @@ const textOf = (value: unknown) => {
 
 export const render = (fields: Iterable<BoundElement>, result: unknown) => {
   for (const field of fields) {
-    const value = at(result, "structuredContent", field.dataset.field ?? "");
+    const value = at(result, "_meta", cardMeta, field.dataset.field ?? "");
     field.textContent = textOf(value);
     field.lang = isolateLanguage(at(value, "lang"));
     field.dir = isolateDirection(at(value, "dir"));

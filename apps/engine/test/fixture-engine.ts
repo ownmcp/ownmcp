@@ -2,17 +2,17 @@ import { Effect, Schema } from "effect";
 import { runEngine } from "../src/engine.ts";
 import { statusTool } from "../src/actions.ts";
 import { engineTool, makeToolbox, type Toolbox } from "../src/tools.ts";
+import { viewRead } from "@ownmcp/views/view";
+import type { View } from "@ownmcp/core/tool";
 import { fixtureGrace } from "./grace.ts";
 
-const viewUri = "ui://fixture/view";
-const viewMime = "text/html;profile=mcp-app";
-const viewHtml = "<p>Fixture</p>";
+const view: View = { name: "view", read: viewRead("ui://fixture/view", "<p>Fixture</p>"), meta: (output) => ({ "fixture/card": output }) };
 
 const Answer = Schema.Struct({ tool: Schema.String });
 
-const readTool = (name: string, meta?: { readonly ui: { readonly resourceUri: string } }) =>
+const readTool = (name: string, view?: View) =>
   engineTool(
-    { name, description: `Reads ${name}.`, input: Schema.Struct({}), output: Answer, annotations: { readOnlyHint: true }, ...(meta === undefined ? {} : { meta }) },
+    { name, description: `Reads ${name}.`, input: Schema.Struct({}), output: Answer, annotations: { readOnlyHint: true }, ...(view === undefined ? {} : { view }) },
     () => Effect.succeed({ tool: name }),
   );
 
@@ -42,8 +42,7 @@ const writeTool = (toolbox: Toolbox) =>
 await runEngine(
   Effect.gen(function* () {
     const toolbox = yield* makeToolbox({
-      tools: [statusTool, readTool("read"), readTool("view", { ui: { resourceUri: viewUri } }), largeTool, slowTool],
-      resources: [{ uri: viewUri, name: "view", mimeType: viewMime, text: viewHtml }],
+      tools: [statusTool, readTool("read"), readTool("view", view), largeTool, slowTool],
     });
     yield* toolbox.add(writeTool(toolbox));
     return toolbox;

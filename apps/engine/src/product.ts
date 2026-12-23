@@ -5,4 +5,4 @@ import { makeToolbox } from "./tools.ts";
 
 export const productToolNames = [...actions.requests.values()].filter((rpc) => mcpOf(rpc) !== "none").map(mcpNameOf);
 
-export const productToolbox = Effect.flatMap(actionTools, (tools) => makeToolbox({ tools, resources: [] }));
+export const productToolbox = Effect.flatMap(actionTools, (tools) => makeToolbox({ tools }));

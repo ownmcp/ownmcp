@@ -1,5 +1,5 @@
 import type { Schema } from "effect";
-import type { JsonObject, ToolDefinition } from "./tool.ts";
+import type { JsonObject, ToolDefinition, View } from "./tool.ts";
 
 type Holds<T extends true> = T;
 type Accepted<T> = [T] extends [ToolDefinition] ? true : false;
@@ -20,6 +20,8 @@ export type AWriteToolWithTheHintsIsAccepted = Holds<Accepted<Write<WriteHints &
 export type AWriteToolWithoutDestructiveHintIsRefused = Holds<Refused<Write<Omit<WriteHints, "destructiveHint">>>>;
 export type AWriteToolWithoutOpenWorldHintIsRefused = Holds<Refused<Write<Omit<WriteHints, "openWorldHint">>>>;
 export type AWriteToolThatIsNotDestructiveIsRefused = Holds<Refused<Write<Omit<WriteHints, "destructiveHint"> & { readonly destructiveHint: false }>>>;
+export type AReadToolWithAViewIsAccepted = Holds<Accepted<Described & { readonly annotations: { readonly readOnlyHint: true }; readonly view: View }>>;
+export type AWriteToolWithAViewIsRefused = Holds<Refused<Write<WriteHints> & { readonly view: View }>>;
 export type AToolWithoutAnnotationsIsRefused = Holds<Refused<Described>>;
 export type AReadToolWithoutMetaIsAccepted = Holds<Accepted<Described & { readonly annotations: { readonly readOnlyHint: true } }>>;
 export type AToolWithAStructInputAndOutputIsAccepted = Holds<Accepted<Read<Shaped, Shaped>>>;
