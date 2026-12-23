@@ -1228,6 +1228,10 @@
               "next": {
                 "type": "string"
               },
+              "profile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
               "withoutAccess": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
@@ -1266,6 +1270,10 @@
               "next": {
                 "type": "string"
               },
+              "profile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
               "withoutAccess": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
@@ -1291,6 +1299,10 @@
               },
               "destination": {
                 "type": "string"
+              },
+              "profile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
               },
               "withoutAccess": {
                 "type": "string",
@@ -1357,6 +1369,10 @@
                   "after"
                 ],
                 "additionalProperties": false
+              },
+              "profile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
               },
               "withoutAccess": {
                 "type": "string",
