@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import path from "node:path";
 import { type ClientProfile as Profile, ClientProfile } from "@ownmcp/actions/registry";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import { defaultProfile } from "@ownmcp/contracts/profile";
+import { defaultProfile, ProfileId } from "@ownmcp/contracts/profile";
 import { type Entry, Grant, type GrantAccess, type GrantSave, type Level, type Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import { type CurrentTool, grantDenied, idOf, type Resource, resourceLevel } from "@ownmcp/core/grant";
+import { fullOf } from "@ownmcp/mirror/storage-authority";
 import { Context, Data, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
 import { Accounts } from "./admission.ts";
 import { AuthorityGate, makeGate } from "./gate.ts";
@@ -14,7 +16,8 @@ export type Profiles = {
   readonly all: Effect.Effect<readonly Profile[]>;
   readonly find: (id: string) => Effect.Effect<Option.Option<Profile>>;
   readonly changes: (id: string) => Stream.Stream<Profile>;
-  readonly open: (id: string) => Effect.Effect<void, CatalogError>;
+  readonly chosenFor: (program: string) => Effect.Effect<string>;
+  readonly open: (id: string, program: string) => Effect.Effect<void, CatalogError>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
   readonly grant: (principal: GrantPrincipal) => Effect.Effect<Grant>;
@@ -25,13 +28,15 @@ export type Profiles = {
 
 export type Inventory = { readonly resources: ReadonlyArray<Resource>; readonly tools: ReadonlyArray<CurrentTool> };
 
-type Held = { readonly profiles: readonly Profile[]; readonly grants: readonly Grant[]; readonly lost?: true };
+type Held = { readonly profiles: readonly Profile[]; readonly grants: readonly Grant[]; readonly lost?: true; readonly chosen?: { readonly [program: string]: string } };
 
 export const stdio = (profile: string): GrantPrincipal => ({ entry: "stdio", profile });
 
 export const closedGrant = (principal: GrantPrincipal): Grant => ({ principal, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [] });
 
 export const freshGrant = (principal: GrantPrincipal): Grant => ({ principal, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] });
+
+export const opensNothing = ({ selection, entries }: Grant) => (selection.kind === "namedAccounts" || selection.defaultLevel === "none") && entries.every(({ level }) => level === "none");
 
 const keyOf = (principal: GrantPrincipal) => (principal.entry === "desktop" ? "desktop" : `stdio:${principal.profile}`);
 
@@ -59,6 +64,12 @@ const initial = opened({ profiles: [], grants: [] }, defaultProfile);
 
 const closed = opened({ profiles: [], grants: [], lost: true }, defaultProfile);
 
+const chosenIn = ({ chosen }: Held, program: string) => chosen?.[program] ?? program;
+
+const hasProfile = ({ profiles }: Held, id: string) => profiles.some((profile) => profile.id === id);
+
+const chosenBy = (state: Held, id: string, program: string): Held => ({ ...(hasProfile(state, id) ? state : opened(state, id)), chosen: { ...state.chosen, [program]: id } });
+
 const Legacy = Schema.Struct({
   principal: Grant.fields.principal,
   selection: Grant.fields.selection,
@@ -68,7 +79,7 @@ const Legacy = Schema.Struct({
 
 type Legacy = typeof Legacy.Type;
 
-const storedOf = <S extends Schema.Top>(grant: S) => Schema.fromJsonString(Schema.Struct({ profiles: Schema.Array(ClientProfile), grants: Schema.optionalKey(Schema.Array(grant)), lost: Schema.optionalKey(Schema.Literal(true)) }));
+const storedOf = <S extends Schema.Top>(grant: S) => Schema.fromJsonString(Schema.Struct({ profiles: Schema.Array(ClientProfile), grants: Schema.optionalKey(Schema.Array(grant)), lost: Schema.optionalKey(Schema.Literal(true)), chosen: Schema.optionalKey(Schema.Record(Schema.String, ProfileId)) }));
 
 const decodeStored = Schema.decodeUnknownEffect(storedOf(Schema.Union([Grant, Legacy])));
 
@@ -185,7 +196,7 @@ const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", de
 
 const twoEntries: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "A grant holds one entry for each account or connection." }], paths: ["/grant/entries"] };
 
-const unsaved: CatalogError = { _tag: "OutcomeUnknown" };
+const unsaved: CatalogError = { _tag: "NotSaved" };
 
 export type ActionCaller = { readonly _tag: "Owner" } | { readonly _tag: "Profile"; readonly profile: string };
 
@@ -203,16 +214,18 @@ const isActionCaller = (caller: Caller): caller is ActionCaller => caller._tag =
 
 export const actionCaller = Principal.use((caller: Caller) => (isActionCaller(caller) ? Effect.succeed(caller) : Effect.fail(grantDenied)));
 
-const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) => Effect.Effect<void, unknown>, gate: AuthorityGate): Profiles => {
+const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) => Effect.Effect<void, CatalogError>, gate: AuthorityGate): Profiles => {
   const find = (id: string) => Effect.map(SubscriptionRef.get(held), ({ profiles }) => Option.fromNullishOr(profiles.find((profile) => profile.id === id)));
   const grantOf = (state: Held, principal: GrantPrincipal) => state.grants.find((grant) => holds(grant, principal));
   const admits = (state: Held, principal: GrantPrincipal) => principal.entry === "desktop" || state.profiles.some((profile) => profile.id === principal.profile);
   const commit = <A>(id: string, update: (state: Held) => Effect.Effect<readonly [A, Held] | undefined, CatalogError>) =>
-    SubscriptionRef.modifyEffect(held, (state) =>
-      Effect.flatMap(update(state), (updated) => {
-        if (updated === undefined) return Effect.fail(unknownProfile(id));
-        return Effect.as(Effect.mapError(save(updated[1]), () => unsaved), updated);
-      }),
+    Effect.uninterruptible(
+      SubscriptionRef.modifyEffect(held, (state) =>
+        Effect.flatMap(update(state), (updated) => {
+          if (updated === undefined) return Effect.fail(unknownProfile(id));
+          return Effect.as(save(updated[1]), updated);
+        }),
+      ),
     );
   const idOfPrincipal = (principal: GrantPrincipal) => (principal.entry === "desktop" ? "desktop" : principal.profile);
   const change = (id: string, update: (profile: Profile) => Profile) =>
@@ -231,8 +244,11 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
         Stream.filter((profile): profile is Profile => profile !== undefined),
         Stream.changesWith((before, after) => before.desktopControl === after.desktopControl),
       ),
-    open: (id) =>
-      Effect.flatMap(find(id), (present) => (Option.isSome(present) ? Effect.void : commit(id, (state) => Effect.succeed([undefined, state.profiles.some((profile) => profile.id === id) ? state : opened(state, id)] as const)))),
+    chosenFor: (program) => Effect.map(SubscriptionRef.get(held), (state) => chosenIn(state, program)),
+    open: (id, program) =>
+      Effect.flatMap(SubscriptionRef.get(held), (state) =>
+        hasProfile(state, id) && chosenIn(state, program) === id ? Effect.void : commit(id, (current) => Effect.succeed([undefined, chosenBy(current, id, program)] as const)),
+      ),
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
     used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, ...Option.match(label, { onNone: () => ({}), onSome: (named) => ({ label: named }) }), usedAt })))),
     grant: (principal) => Effect.map(SubscriptionRef.get(held), (state) => grantOf(state, principal) ?? closedGrant(principal)),
@@ -290,7 +306,10 @@ const loaded = (file: string, inventory: Effect.Effect<ReadonlyArray<Resource>>)
     ),
   );
 
-const saved = (file: string) => (state: Held) => Effect.flatMap(encodeStored(state), (text) => replaceFile(file, text));
+const saved = (file: string) => (state: Held) =>
+  Effect.mapError(encodeStored(state), () => unsaved).pipe(
+    Effect.flatMap((text) => Effect.mapError(replaceFile(file, text), ({ cause }) => fullOf("the client profiles", path.dirname(file), cause) ?? unsaved)),
+  );
 
 export const layerProfiles = (file: string) =>
   Layer.effectContext(

@@ -2,13 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { type FileOperation, type LocalClient, qualifiedBuilds, type QualifiedOperation, type Signal, type System, unknownFilesystem } from "@ownmcp/actions/clients";
 import { qualifiedOperations } from "@ownmcp/actions/qualified";
-import { Cause, Duration, Effect, Layer, Option } from "effect";
+import { Cause, Duration, Effect, Exit, Layer, Option, Scope, SynchronizedRef } from "effect";
 import { stdioBeside } from "../status.ts";
 import { system } from "../system.ts";
 import { currentUserSid } from "../windows/pipe.ts";
-import { ClientConfigurator, makeConfigurator, type Settings } from "./configurator.ts";
+import { ClientConfigurator, type Configurator, makeConfigurator, type Settings } from "./configurator.ts";
 import { isExecutable, placesOf } from "./detect.ts";
-import { installationIn } from "./installation.ts";
+import { installationIn, refused } from "./installation.ts";
 import { openJournal } from "./journal.ts";
 import { type Surroundings, surroundingsOf } from "./places.ts";
 
@@ -84,23 +84,39 @@ const reasonOf = (cause: Cause.Cause<unknown>) => {
   return error instanceof Error ? error.name : "unknown";
 };
 
+const openIn = (directory: string) =>
+  Effect.gen(function* () {
+    const installation = yield* installationIn(directory);
+    const osUser = osUserOf(system);
+    const journal = yield* openJournal(journalIn(directory), osUser);
+    const surroundings = surroundingsOf(system, process.env);
+    const configurator = makeConfigurator({
+      journal,
+      system,
+      surroundings,
+      osUser,
+      installation,
+      command: stdioBeside(process.execPath),
+      qualifies: qualifiedBy(qualifiedOperations, system, buildsOf(system, surroundings)),
+    });
+    yield* configurator.reconcile;
+    return configurator;
+  });
+
 export const layerClientConfigurator = (directory: string) =>
   Layer.effect(ClientConfigurator)(
     Effect.gen(function* () {
-      const installation = yield* installationIn(directory);
-      const osUser = osUserOf(system);
-      const journal = yield* openJournal(journalIn(directory), osUser);
-      const surroundings = surroundingsOf(system, process.env);
-      const configurator = makeConfigurator({
-        journal,
-        system,
-        surroundings,
-        osUser,
-        installation,
-        command: stdioBeside(process.execPath),
-        qualifies: qualifiedBy(qualifiedOperations, system, buildsOf(system, surroundings)),
+      const lifetime = yield* Effect.scope;
+      const held = yield* SynchronizedRef.make(Option.none<Configurator>());
+      const attempt = Effect.gen(function* () {
+        const scope = yield* Scope.fork(lifetime);
+        return yield* openIn(directory).pipe(
+          Scope.provide(scope),
+          Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
+        );
       });
-      yield* configurator.reconcile;
-      return Option.some(configurator);
-    }).pipe(Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.as(Effect.logWarning(`client configurator unavailable: ${reasonOf(cause)}`), Option.none())))),
+      const configurator = SynchronizedRef.modifyEffect(held, (present) => Effect.map(Option.isSome(present) ? Effect.succeed(present.value) : attempt, (opened) => [opened, Option.some(opened)] as const));
+      yield* Effect.catchCause(configurator, (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning(`client configurator unavailable: ${reasonOf(cause)}`)));
+      return Effect.catchDefect(configurator, () => Effect.fail(refused));
+    }),
   );

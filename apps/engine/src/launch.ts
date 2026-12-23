@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import path from "node:path";
 import { Context, Effect, Layer, type Scope } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -13,7 +14,7 @@ export class DesktopApp extends Context.Service<DesktopApp, { readonly start: Ef
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const shell = desktopApp(process.execPath);
-      const command = ChildProcess.make(shell, ["--background"], { detached: true, windowsHide: false, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      const command = ChildProcess.make(shell, ["--background"], { cwd: homedir(), detached: true, windowsHide: false, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
       return {
         start: Effect.logInfo("starting the desktop app").pipe(
           Effect.andThen(spawner.spawn(command)),

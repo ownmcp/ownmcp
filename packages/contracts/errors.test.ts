@@ -55,6 +55,7 @@ describe("the error catalog", () => {
       InvalidConfig: "invalid_config",
       ConfigUnreadable: "config_unreadable",
       ReadOnly: "read_only",
+      NotSaved: "not_saved",
       InstalledCommandMissing: "installed_command_missing",
       ClientRegistrationChanged: "client_registration_changed",
       ClientRegistrationBusy: "client_registration_busy",
@@ -72,6 +73,7 @@ describe("the mapping to tool results", () => {
     [{ _tag: "OutsideSchedule", reason: "noRule" }, { kind: "ask_the_user" }],
     [{ _tag: "UpstreamChanged" }, { kind: "repair_integration" }],
     [{ _tag: "OutcomeUnknown" }, { kind: "check_outcome" }],
+    [{ _tag: "NotSaved" }, { kind: "call_again" }],
     [{ _tag: "AccountPaused" }, { kind: "ask_the_user" }],
   ])("maps %o to its code and next action", (error, nextAction) => {
     expect(toToolResult(error)).toMatchObject({
@@ -200,7 +202,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(43 * 43);
+    expect(pairs).toHaveLength(44 * 44);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning")

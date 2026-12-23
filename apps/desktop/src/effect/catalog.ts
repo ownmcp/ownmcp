@@ -184,6 +184,7 @@ const texts: Texts = {
   InvalidConfig: () => "OwnMCP cannot read your assistant's settings file, so it left the file unchanged. Fix the mistake in the file.",
   ConfigUnreadable: () => "OwnMCP cannot open your assistant's settings file. Check that you are allowed to open the file yourself.",
   ReadOnly: () => "OwnMCP cannot save in the folder holding your assistant's settings file. Allow changes in that folder so OwnMCP can save.",
+  NotSaved: (_, { again }) => `Nothing changed. Check if another program, such as a virus scanner, has OwnMCP's files open. ${again}`,
   InstalledCommandMissing: () => "This copy of OwnMCP is not installed. Install OwnMCP before you try this again.",
   ClientRegistrationChanged: () => "Someone edited the OwnMCP entry in your assistant's settings, so OwnMCP left it alone. Check that entry in your assistant's settings.",
   ClientRegistrationBusy: (_, { again }) => `OwnMCP is already changing this connection. ${again}`,

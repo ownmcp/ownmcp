@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { constants } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
@@ -80,6 +81,24 @@ const ioLimitOf = (cause: unknown, depth = 0): Limit | undefined => {
   if ("code" in cause && typeof cause.code === "string") return fileLimitOf(cause.code);
   const inner = "reason" in cause ? cause.reason : "cause" in cause ? cause.cause : undefined;
   return ioLimitOf(inner, depth + 1);
+};
+
+const writeLimitIn = (directory: string) => {
+  const probe = path.join(directory, `.${crypto.randomUUID()}`);
+  try {
+    fs.writeFileSync(probe, new Uint8Array(4096));
+    return undefined;
+  } catch (error) {
+    return codedLimitOf(error, directory);
+  } finally {
+    fs.rmSync(probe, { force: true });
+  }
+};
+
+export const codedLimitOf = (cause: unknown, directory: string): Limit | undefined => {
+  if (!(cause instanceof Error && "code" in cause && typeof cause.code === "string")) return undefined;
+  if (cause.code === "SQLITE_FULL") return "volume";
+  return /^SQLITE_(IOERR|CANTOPEN)/.test(cause.code) ? writeLimitIn(directory) : fileLimitOf(cause.code);
 };
 
 export const ceilingOf = (sql: SqlClient.SqlClient) =>

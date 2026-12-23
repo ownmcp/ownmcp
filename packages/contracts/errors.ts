@@ -83,6 +83,7 @@ export const CatalogError = Schema.Union([
     InvalidConfig: { reason: Schema.Literals(["malformed", "duplicate_key", "unsupported_syntax"]) },
     ConfigUnreadable: {},
     ReadOnly: {},
+    NotSaved: {},
     InstalledCommandMissing: {},
     ClientRegistrationChanged: { receipt: Schema.String },
     ClientRegistrationBusy: { operation: Schema.String },
@@ -202,6 +203,7 @@ export const catalog = {
   InvalidConfig: { code: "invalid_config", summary: "The configuration file of this program cannot be read as its format, so ownmcp leaves it untouched.", details: (error) => engineText(configReasons[error.reason]), next: askTheUser },
   ConfigUnreadable: { code: "config_unreadable", summary: "The configuration file of this program cannot be read.", next: askTheUser },
   ReadOnly: { code: "read_only", summary: "The folder of this program's configuration file refuses new files.", next: askTheUser },
+  NotSaved: { code: "not_saved", summary: "Your device did not let OwnMCP save this, so nothing changed. Check if another program, such as a virus scanner, has OwnMCP's files open.", next: callAgain },
   InstalledCommandMissing: { code: "installed_command_missing", summary: "This engine runs outside an installed copy, so no client entry can name its command.", next: askTheUser },
   ClientRegistrationChanged: {
     code: "client_registration_changed",
