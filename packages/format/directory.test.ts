@@ -17,7 +17,7 @@ const edited = (text: string, edit: (document: { [name: string]: unknown }) => v
   return JSON.stringify(document);
 };
 
-const entry = (type: FileSystem.File.Type): FileSystem.File.Info => ({
+const entry = (type: FileSystem.File.Type, size: number): FileSystem.File.Info => ({
   type,
   mtime: Option.none(),
   atime: Option.none(),
@@ -29,26 +29,35 @@ const entry = (type: FileSystem.File.Type): FileSystem.File.Info => ({
   uid: Option.none(),
   gid: Option.none(),
   rdev: Option.none(),
-  size: ByteSize.bytes(0),
+  size: ByteSize.bytes(size),
   blksize: Option.none(),
   blocks: Option.none(),
 });
 
-const checked = (files: Files, directories: ReadonlyArray<string> = []) =>
-  Effect.runPromise(
+const checked = (files: Files, directories: ReadonlyArray<string> = [], links: ReadonlyArray<string> = []) => {
+  const opened: string[] = [];
+  const nameOf = (path: string) => path.slice("/recipe/".length);
+  const bytesOf = (path: string) => new TextEncoder().encode(files[nameOf(path)] ?? "");
+  return Effect.runPromise(
     checkDirectory("/recipe").pipe(
       Effect.provide(
         Layer.merge(
           FileSystem.layerNoop({
             readDirectory: () => Effect.succeed([...Object.keys(files), ...directories]),
-            stat: (path) => Effect.succeed(entry(directories.includes(path.slice("/recipe/".length)) ? "Directory" : "File")),
-            readFile: (path) => Effect.succeed(new TextEncoder().encode(files[path.slice("/recipe/".length)] ?? "")),
+            stat: (path) => Effect.succeed(entry(directories.includes(nameOf(path)) ? "Directory" : "File", bytesOf(path).length)),
+            readLink: (path) => (links.includes(nameOf(path)) ? Effect.succeed("/elsewhere") : FileSystem.makeNoop({}).readLink(path)),
+            readFile: (path) => {
+              opened.push(nameOf(path));
+              return Effect.succeed(bytesOf(path));
+            },
           }),
           Path.layer,
         ),
       ),
+      Effect.map((result) => ({ ...result, opened })),
     ),
   );
+};
 
 const refusalsOf = async (files: Files) => (await checked(files)).refusals.map(({ file, pointer }) => ({ file, pointer }));
 
@@ -81,6 +90,30 @@ describe("checkDirectory", () => {
     expect(await refused(complete, "README.md")).toEqual([{ file: "README.md", regular: true }]);
     const { "recipe.json": _recipe, ...withoutRecipe } = complete;
     expect(await refused(withoutRecipe, "recipe.json")).toEqual([{ file: "recipe.json", regular: true }]);
+  });
+
+  test("accepts each file at its limit and refuses one byte more, once and without opening the file", async () => {
+    const limits = { "icon.svg": 8192, "recipe.json": 1_000_000, "cases.json": 4_000_000 };
+    const filled = (extra: number) => Object.fromEntries(Object.entries(limits).map(([name, limit]) => [name, (complete[name] ?? "").padEnd(limit + extra)]));
+    const outcome = async (files: Files) => {
+      const { refusals, opened } = await checked(files);
+      return { refusals: refusals.map(({ file, reason }) => ({ file, reason })), opened };
+    };
+    expect(await outcome({ ...filled(0), "README.md": " ".repeat(4_000_001) })).toEqual({ refusals: [], opened: Object.keys(limits) });
+    for (const [name, limit] of Object.entries(limits)) {
+      expect(await outcome({ ...complete, [name]: filled(1)[name] ?? "" })).toEqual({
+        refusals: [{ file: name, reason: `the file has ${limit + 1} bytes, above the limit of ${limit} bytes` }],
+        opened: Object.keys(limits).filter((other) => other !== name),
+      });
+    }
+  });
+
+  test("refuses a symbolic link once and without opening it", async () => {
+    const { refusals, opened } = await checked(complete, [], ["cases.json"]);
+    expect({ refusals: refusals.map(({ file, reason }) => ({ file, reason })), opened }).toEqual({
+      refusals: [{ file: "cases.json", reason: "a recipe directory holds this name as a regular file" }],
+      opened: ["icon.svg", "recipe.json"],
+    });
   });
 
   test("refuses another kind and an unsupported format version by their fields", async () => {

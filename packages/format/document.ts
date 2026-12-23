@@ -753,7 +753,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
 
 const decodeDocument = Schema.decodeUnknownResult(RecipeDocument);
 
-const recipeSizeLimit = 1_000_000;
+export const recipeSizeLimit = 1_000_000;
 
 export const validateRecipe = (bytes: Uint8Array): Result.Result<CompiledRecipe, Refusals> => {
   if (bytes.byteLength > recipeSizeLimit) return Result.fail([refusalAt([], `the recipe has ${bytes.byteLength} bytes, above the limit of ${recipeSizeLimit} bytes`)]);

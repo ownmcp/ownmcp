@@ -168,6 +168,9 @@ export const recipeFile = "recipe.json";
 // @public (undocumented)
 export const requiredFiles: ReadonlyArray<string>;
 
+// @public (undocumented)
+export const sizeRefusal: (file: string, size: bigint, limit: number) => FileRefusal | undefined;
+
 // (No @packageDocumentation comment for this package)
 
 ```
