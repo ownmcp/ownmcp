@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { type BoundElement, render, themer } from "./render.ts";
+import { type BoundElement, render, type Size, sizer, textWithoutCard, themer } from "./render.ts";
 
 const profile: unknown = await Bun.file(path.join(import.meta.dir, "synthetic", "profile.json")).json();
 
@@ -37,6 +37,43 @@ describe("the endpoint's rendering of bound fields", () => {
 
   test("renders a number as text and an absent field as empty text", () => {
     expect(rendered(profile, "connections", "missing")).toMatchObject({ connections: { textContent: "512" }, missing: { textContent: "" } });
+  });
+});
+
+describe("the endpoint's text of a result without a card", () => {
+  test("joins the text blocks and leaves markup and other blocks as they are", () => {
+    const result = { content: [{ type: "text", text: "Denied <b>now</b>" }, { type: "image", data: "aGk=", text: "no" }, { type: "text", text: "Ask the user" }] };
+    expect(textWithoutCard(result)).toBe("Denied <b>now</b>\nAsk the user");
+  });
+
+  test("gives no text for a result with a card, also an empty one, and empty text for a result without any", () => {
+    const content = [{ type: "text", text: "{}" }];
+    expect([textWithoutCard({ content, _meta: { "ownmcp/card": { a: "x" } } }), textWithoutCard({ content, _meta: { "ownmcp/card": {} } }), textWithoutCard({ _meta: {} }), textWithoutCard(undefined)]).toEqual([undefined, undefined, "", ""]);
+  });
+});
+
+describe("the endpoint's size reports", () => {
+  test("sends whole pixels once per change of the height or the width", () => {
+    const sent: Array<Size> = [];
+    const report = sizer((size) => sent.push(size));
+    for (const [width, height] of [[480, 51.2], [480, 51.9], [480, 90], [320, 90], [320, 90]] as const) report({ width, height });
+    expect(sent).toEqual([
+      { width: 480, height: 52 },
+      { width: 480, height: 90 },
+      { width: 320, height: 90 },
+    ]);
+  });
+
+  test("leaves out a growth that the host caused, and sends a new width, a smaller height and a later growth", () => {
+    const sent: Array<Size> = [];
+    const report = sizer((size) => sent.push(size));
+    for (const [width, height, grownByHost] of [[480, 100, false], [480, 116, true], [480, 90, true], [320, 140, true], [320, 200, false]] as const) report({ width, height }, grownByHost);
+    expect(sent).toEqual([
+      { width: 480, height: 100 },
+      { width: 480, height: 90 },
+      { width: 320, height: 140 },
+      { width: 320, height: 200 },
+    ]);
   });
 });
 
