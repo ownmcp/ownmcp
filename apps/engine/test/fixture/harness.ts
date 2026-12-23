@@ -227,11 +227,16 @@ const engineProcessAt = async (root: string, accounts: ReadonlyArray<string>) =>
 
 const recipeText = readFileSync(path.join(import.meta.dir, "..", "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8");
 
-export const changedRecipe = (change: (tools: Schema.JsonObject) => Schema.JsonObject): CompiledRecipe => {
+const recipeWith = (part: "auth" | "tools", change: (held: Schema.JsonObject) => Schema.JsonObject): CompiledRecipe => {
   const document: unknown = JSON.parse(recipeText);
-  if (!isObject(document) || !isObject(document["tools"])) throw new Error("The recipe holds no tools.");
-  return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify({ ...document, tools: change(document["tools"]) }))));
+  const held = field(document, part);
+  if (!isObject(document) || !isObject(held)) throw new Error(`The recipe holds no ${part}.`);
+  return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify({ ...document, [part]: change(held) }))));
 };
+
+export const changedRecipe = (change: (tools: Schema.JsonObject) => Schema.JsonObject) => recipeWith("tools", change);
+
+export const recipeWithAuth = (added: Schema.JsonObject) => recipeWith("auth", (auth) => ({ ...auth, ...added }));
 
 type Started = { readonly accounts: ReadonlyArray<string>; readonly clock: Clock.Clock | undefined; readonly intercept: Intercept | undefined; readonly stores: FixtureOptions | undefined; readonly home: string | undefined; readonly recipe?: CompiledRecipe | undefined };
 
@@ -279,9 +284,10 @@ export interface Options {
   readonly killable?: boolean;
   readonly entries?: boolean;
   readonly stores?: FixtureOptions;
+  readonly recipe?: CompiledRecipe;
 }
 
-const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, intercept, stores, killable = false, entries = false }: Options, stopSite: () => Promise<void>) => {
+const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, intercept, stores, killable = false, entries = false, recipe }: Options, stopSite: () => Promise<void>) => {
   await seedAccounts(root, accounts);
   writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [...entryProfiles, "second"].map((id) => ({ id, desktopControl: false })) }));
   const home = entries ? path.join(root, "home") : undefined;
@@ -294,7 +300,7 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
     if (home === undefined) throw new Error("The engine has no entries for a child process.");
     return childEnvironment(home);
   };
-  let running = killable ? await engineProcessAt(root, accounts) : await engineAt(root, { accounts, clock, intercept, stores, home });
+  let running = killable ? await engineProcessAt(root, accounts) : await engineAt(root, { accounts, clock, intercept, stores, home, recipe });
   const limited = async (key: "class" | "route" | "day", name: string | null, limit: number) => {
     const account = "a";
     const { limits } = Schema.decodeUnknownSync(LimitRows)(await callAction(running.target, "limit show", { account }));
@@ -376,11 +382,11 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
       },
       limited,
       limitReads: (limit: number) => limited("class", "read", limit),
-      restart: async (order = accounts, { recipe, stopped }: { readonly recipe?: CompiledRecipe; readonly stopped?: () => Promise<unknown> } = {}) => {
+      restart: async (order = accounts, { recipe: next = recipe, stopped }: { readonly recipe?: CompiledRecipe; readonly stopped?: () => Promise<unknown> } = {}) => {
         await disconnect();
         await running.stop();
         await stopped?.();
-        running = await engineAt(root, { accounts: order, clock, intercept, stores, home, recipe });
+        running = await engineAt(root, { accounts: order, clock, intercept, stores, home, recipe: next });
       },
     },
     stop: async () => {
