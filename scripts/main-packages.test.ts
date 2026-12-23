@@ -22,7 +22,7 @@ const run = (id: number, ...attempts: readonly Attempt[]): Run => ({
 });
 const commit = (sha: string, age: number, ...runs: readonly Run[]): Commit => ({ sha, landed: now - age, runs });
 const all = (conclusion: Conclusion): Changed => Object.fromEntries(packageJobs.map((name) => [name, conclusion]));
-const red: Changed = { "package macos-latest": "failure", "negative macos-latest": "skipped" };
+const red: Changed = { "package macos-latest": "failure" };
 const seen = (commits: readonly Commit[], at = now) => {
   const state = decide(commits, at);
   return state.name === "clear" ? { name: state.name, tested: state.tested } : { name: state.name, commit: state.commit.sha, tested: state.tested, since: state.since.map(({ sha }) => sha) };
@@ -30,7 +30,7 @@ const seen = (commits: readonly Commit[], at = now) => {
 const green = commit("a", 9 * hour, run(1, { age: 9 * hour }));
 
 describe("the state of the macOS packages on main", () => {
-  test("is clear when the three jobs of the newest commit succeeded", () => {
+  test("is clear when the two jobs of the newest commit succeeded", () => {
     expect(seen([green])).toEqual({ name: "clear", tested: "a" });
   });
 
@@ -59,7 +59,7 @@ describe("the state of the macOS packages on main", () => {
   });
 
   test("counts a job that only the first attempt ran", () => {
-    const retried = run(2, { age: 4 * hour, jobs: { "update drill macos-latest": "cancelled" } }, { age: 3 * hour, jobs: { "package macos-latest": undefined, "negative macos-latest": undefined } });
+    const retried = run(2, { age: 4 * hour, jobs: { "update drill macos-latest": "cancelled" } }, { age: 3 * hour, jobs: { "package macos-latest": undefined } });
     expect(seen([green, commit("b", 4 * hour, retried)])).toEqual({ name: "clear", tested: "b" });
   });
 
@@ -86,13 +86,13 @@ describe("the state of the macOS packages on main", () => {
   });
 
   test("is untested when no attempt got a runner, as in run 50014494921", () => {
-    const lost: Changed = { "package macos-latest": undefined, "negative macos-latest": undefined, "update drill macos-latest": "cancelled" };
+    const lost: Changed = { "package macos-latest": undefined, "update drill macos-latest": "cancelled" };
     expect(seen([commit("27b20f67", 6 * hour, run(50014494921, { age: 6 * hour, jobs: lost }, { age: 5 * hour, jobs: lost }, { age: hour, jobs: lost }))])).toEqual({ name: "untested", commit: "27b20f67", tested: undefined, since: ["27b20f67"] });
   });
 });
 
 describe("a third attempt of 10", () => {
-  const lost: Changed = { "negative macos-latest": "cancelled", "update drill macos-latest": "cancelled" };
+  const lost: Changed = { "update drill macos-latest": "cancelled" };
   const attempts = (third: Changed) => [green, commit("b", hour, run(2, { age: hour, jobs: lost }, { age: 40 * minute, jobs: lost }, { age: 20 * minute, jobs: third }))];
 
   test("is clear when its jobs got no Mac", () => {
@@ -115,8 +115,8 @@ describe("a rerun of a red commit", () => {
   test.each([
     ["waits or is in progress", all(null)],
     ["is cancelled", all("cancelled")],
-    ["passes the failed job and is not done", { "negative macos-latest": null }],
-    ["passes the failed job and loses the runner of the next", { "negative macos-latest": "cancelled" }],
+    ["passes the failed job and is not done", { "update drill macos-latest": null }],
+    ["passes the failed job and loses the runner of the next", { "update drill macos-latest": "cancelled" }],
   ])("leaves the failure when it %s", (_, jobs) => {
     expect(rerun(jobs)).toEqual({ name: "red", commit: "b", tested: "a", since: ["b"] });
   });
@@ -145,10 +145,10 @@ describe("two runs on one commit", () => {
   });
 
   test("clear only the failures of the jobs that a rerun of failed jobs started again", () => {
-    const failedNegative: Changed = { "negative macos-latest": "failure" };
-    const copied = (run: Run): Run => ({ ...run, jobsOfEveryAttempt: run.jobsOfEveryAttempt.map((job) => (job.attempt === 2 && job.name !== "negative macos-latest" ? { ...job, started: now - 5 * hour, ended: now - 5 * hour + 10 * minute } : job)) });
-    const retried = copied(run(2, { age: 5 * hour, jobs: failedNegative }, { age: hour }));
-    expect(seen([commit("b", 5 * hour, retried, run(3, { age: 3 * hour, jobs: failedNegative }))])).toEqual({ name: "clear", tested: "b" });
+    const failedDrill: Changed = { "update drill macos-latest": "failure" };
+    const copied = (run: Run): Run => ({ ...run, jobsOfEveryAttempt: run.jobsOfEveryAttempt.map((job) => (job.attempt === 2 && job.name !== "update drill macos-latest" ? { ...job, started: now - 5 * hour, ended: now - 5 * hour + 10 * minute } : job)) });
+    const retried = copied(run(2, { age: 5 * hour, jobs: failedDrill }, { age: hour }));
+    expect(seen([commit("b", 5 * hour, retried, run(3, { age: 3 * hour, jobs: failedDrill }))])).toEqual({ name: "clear", tested: "b" });
     expect(seen([commit("b", 5 * hour, retried, run(3, { age: 3 * hour, jobs: red }))])).toMatchObject({ name: "red", commit: "b" });
   });
 
@@ -229,7 +229,7 @@ describe("the report", () => {
   test("lets a PR that changes an input merge on its own macOS jobs while main is untested", async () => {
     const { state, written } = await reported([green, commit("b".repeat(40), 4 * hour, run(2, { age: 4 * hour, jobs: all("cancelled") }))]);
     expect(state).toBe("untested");
-    expect(JSON.stringify(written)).toContain("Merge a PR that changes an input of the macOS packages (`scripts/package-inputs.ts`) only when its own three macOS jobs are green.");
+    expect(JSON.stringify(written)).toContain("Merge a PR that changes an input of the macOS packages (`scripts/package-inputs.ts`) only when its own two macOS package jobs are green.");
     expect(JSON.stringify(written)).not.toContain("Hold every PR");
   });
 

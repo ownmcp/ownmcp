@@ -1,6 +1,6 @@
 import { client, field, type Get, GitHubError, pages, type Post, workflowText } from "./github.ts";
 
-export const packageJobs = ["package macos-latest", "negative macos-latest", "update drill macos-latest"] as const;
+export const packageJobs = ["package macos-latest", "update drill macos-latest"] as const;
 export const untestedAfter = 3 * 60 * 60 * 1000;
 
 type PackageJob = (typeof packageJobs)[number];
@@ -121,7 +121,7 @@ export const issueBody = (state: Exclude<State, { readonly name: "clear" }>, rep
   const heading =
     state.name === "red"
       ? [`**Red** since ${link(state.commit.sha)}.`, "", ...state.failures.map(({ name, run }) => `- \`${name}\` failed: ${run.url}`)]
-      : [`**Untested** since ${link(state.commit.sha)}. More than 3 hours have passed without a full result of the three macOS jobs.`, "", ...state.commit.runs.map(({ url }) => `- ${url}`)];
+      : [`**Untested** since ${link(state.commit.sha)}. More than 3 hours have passed without a full result of the two macOS package jobs.`, "", ...state.commit.runs.map(({ url }) => `- ${url}`)];
   return [
     ...heading,
     "",
@@ -133,7 +133,7 @@ export const issueBody = (state: Exclude<State, { readonly name: "clear" }>, rep
     "",
     state.name === "red"
       ? "Hold every PR that changes an input of the macOS packages (`scripts/package-inputs.ts`), except the fix."
-      : "Merge a PR that changes an input of the macOS packages (`scripts/package-inputs.ts`) only when its own three macOS jobs are green.",
+      : "Merge a PR that changes an input of the macOS packages (`scripts/package-inputs.ts`) only when its own two macOS package jobs are green.",
     "",
     "Full run on the newest commit:",
     "",
