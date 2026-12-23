@@ -2,7 +2,7 @@ name: required
 
 on:
   workflow_run:
-    workflows: [ci, dependency review]
+    workflows: [ci, dependency review, release]
     types: [requested, in_progress, completed]
 
 permissions: {}
@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   head:
     name: ci head
-    if: (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.head_branch == github.event.repository.default_branch) && (github.event.action != 'in_progress' || github.event.workflow_run.run_attempt > 1)
+    if: (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.head_branch == github.event.repository.default_branch) && (github.event.action != 'in_progress' || github.event.workflow_run.run_attempt > 1) && (github.event.workflow_run.name != 'release' || startsWith(github.event.workflow_run.head_branch, 'train/'))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
@@ -32,27 +32,51 @@ jobs:
     needs: head
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      members: ${{ steps.verdict.outputs.members }}
     concurrency:
       group: required-${{ needs.head.outputs.sha }}
       cancel-in-progress: false
       queue: max
-    permissions:
+    permissions: &verdict-permissions
       actions: read
       checks: read
       contents: read
+      pull-requests: read
       statuses: write
-    steps:
+    steps: &verdict-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
             scripts/github.ts
             scripts/required.ts
+            scripts/train-merges.ts
           sparse-checkout-cone-mode: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
-      - name: Report the latest verdict of ci and dependency review on the head commit
+      - name: Report the latest verdict on the head commit
+        id: verdict
         env:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/required.ts
+
+  members:
+    name: required verdict of a train member
+    needs: required
+    if: needs.required.outputs.members != '' && needs.required.outputs.members != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        member: ${{ fromJSON(needs.required.outputs.members) }}
+    concurrency:
+      group: required-${{ matrix.member }}
+      cancel-in-progress: false
+      queue: max
+    permissions: *verdict-permissions
+    env:
+      MEMBER: ${{ matrix.member }}
+    steps: *verdict-steps
