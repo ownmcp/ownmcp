@@ -12,7 +12,8 @@ import { Command } from "effect/cli";
 import type { Executor } from "@ownmcp/core/executor";
 import { preface } from "@ownmcp/protocol/interface";
 import { Cause, Console, Effect, Exit, Result, Schema, SubscriptionRef } from "effect";
-import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
+import { type Environment, isolatedEnvironment, requestLines, run, scratch } from "../test/harness.ts";
+import { installationAt, stdioIn } from "../test/stdio-arguments.ts";
 import { actionOver, callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, integration, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../test/platform-engine.ts";
 import type { Enrolled } from "./accounts.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
@@ -105,10 +106,10 @@ const daemonWith = async (env: Environment, profiles: readonly ClientProfile[]) 
   return daemon(env);
 };
 
-const answerTo = async (target: Endpoint, profile: string, request: object) => {
+const answerTo = async ({ target, store }: { readonly target: Endpoint; readonly store: string }, profile: string, request: object) => {
   const duplex = await within(Effect.runPromise(dial(target).pipe(Effect.provide(Transport.layer))));
   closers.push(async () => duplex.destroy());
-  await duplex.write(preface("mcp", profile));
+  await duplex.write(preface("mcp", profile, installationAt(path.dirname(store))));
   await duplex.write(new TextEncoder().encode(`${JSON.stringify(request)}\n`));
   const reader = duplex.readable.getReader();
   const decoder = new TextDecoder();
@@ -128,7 +129,7 @@ const cli = async (env: Environment, args: readonly string[], stdin?: string) =>
 };
 
 const tapped = async (env: Environment, name: string, profile: readonly string[] = []) => {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [entry, "stdio", ...profile], env, stderr: "pipe" });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [entry, ...stdioIn(env), ...profile], env, stderr: "pipe" });
   const client = new Client({ name, version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   closers.push(() => client.close());
   const arrived: string[] = [];
@@ -260,13 +261,10 @@ describe("client profiles", () => {
     expect(idsOf((await within(client.callTool({ name: "ownmcp_client_list", arguments: {} }))).structuredContent)).toEqual(["local-user"]);
   });
 
-  test("the shim opens a session for a second registered profile and ends with exit code 8 for an unknown one", async () => {
+  test("the shim opens a session for a second registered profile", async () => {
     const env = environment();
     await daemonWith(env, [{ id: "default", desktopControl: true }, { id: "work", desktopControl: false }]);
-    const second = await listed(await mcp(env, "second-assistant", ["--client-profile", "work"]));
-    const shim = Bun.spawn([process.execPath, entry, "stdio", "--client-profile", "nobody"], { env, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
-    children.push(shim);
-    expect({ second, unknown: await within(shim.exited) }).toEqual({ second: everyProfile, unknown: 8 });
+    expect(await listed(await mcp(env, "second-assistant", ["--client-profile", "work"]))).toEqual(everyProfile);
   });
 
   test("a refused profile, action or flag names the field of the input it came from", async () => {
@@ -313,20 +311,19 @@ describe("client profiles", () => {
     expect({ listed: (await listed(client)).includes("ownmcp_client_group"), call: call.includes("ownmcp_client_group"), profiles: (await cli(env, ["client", "list"])).output.profiles.map(({ desktopControl }: { readonly desktopControl: boolean }) => desktopControl) }).toEqual({ listed: false, call: true, profiles: [true] });
   });
 
-  test("an unknown profile ends the shim before the session and gets no tool on a raw connection, and a profile outside the grammar fails before the connection", async () => {
+  test("an unknown profile gets the advice to connect again and no tool, through the shim and on a raw connection, and a profile outside the grammar fails before the connection", async () => {
     const env = environment();
-    const { target } = await daemon(env);
-    const run = async (profile: string) => {
-      const shim = Bun.spawn([process.execPath, entry, "stdio", "--client-profile", profile], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-      children.push(shim);
-      const [written, stderr, exitCode] = await within(Promise.all([new Response(shim.stdout).text(), new Response(shim.stderr).text(), shim.exited]));
-      return { written, refusal: stderr.includes("No client profile is named nobody on this device."), exitCode };
+    const engine = await daemon(env);
+    const shimmed = async (profile: string) => {
+      const { stdout, exitCode } = await run([process.execPath, entry, ...stdioIn(env, profile)], { env, stdin: requestLines(["server/discover"], ["initialize"], ["tools/list"]) });
+      return { answers: stdout.split("\n").flatMap((line) => (line === "" ? [] : [JSON.parse(line)])), exitCode };
     };
-    const raw = await answerTo(target, "nobody", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
-    expect({ unknown: await run("nobody"), grammar: await run("Claude"), raw, profiles: (await cli(env, ["client", "list"])).output }).toEqual({
-      unknown: { written: "", refusal: true, exitCode: 8 },
-      grammar: { written: "", refusal: false, exitCode: 2 },
-      raw: { jsonrpc: "2.0", id: 1, error: { code: -32602, message: "No client profile is named nobody on this device." } },
+    const refused = (id: number) => ({ jsonrpc: "2.0", id, error: { code: -32602, message: "No client profile is named nobody on this device. Run ownmcp client connect for this assistant again." } });
+    const raw = await answerTo(engine, "nobody", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+    expect({ unknown: await shimmed("nobody"), grammar: await shimmed("Claude"), raw, profiles: (await cli(env, ["client", "list"])).output }).toEqual({
+      unknown: { answers: [{ jsonrpc: "2.0", id: 1, error: { code: -32601, message: "Method not found" } }, refused(2), refused(3)], exitCode: 0 },
+      grammar: { answers: [], exitCode: 2 },
+      raw: refused(1),
       profiles: { profiles: [{ id: "default", desktopControl: true }] },
     });
   });
@@ -347,14 +344,14 @@ describe("client profiles", () => {
 
   test("a request without a client name updates the time of use and keeps the label a client reported before", async () => {
     const env = environment();
-    const { target } = await daemon(env);
+    const engine = await daemon(env);
     const profileNow = async () => (await cli(env, ["client", "list"])).output.profiles[0];
-    await answerTo(target, "default", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+    await answerTo(engine, "default", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
     const unnamed = await profileNow();
     const client = await mcp(env, "labelled-assistant");
     await listed(client);
     const named = await profileNow();
-    await answerTo(target, "default", { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    await answerTo(engine, "default", { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
     const later = await profileNow();
     expect({ unnamed: [unnamed.label, typeof unnamed.usedAt], kept: later.label, moved: later.usedAt >= named.usedAt }).toEqual({ unnamed: [undefined, "string"], kept: "labelled-assistant", moved: true });
   });

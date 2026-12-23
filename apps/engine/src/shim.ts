@@ -1,10 +1,8 @@
-import { actions } from "@ownmcp/actions/registry";
 import { preface } from "@ownmcp/protocol/interface";
 import { Clock, Duration, Effect, Schedule, Schema } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
-import { ClientProfileUnknown, DesktopAppNotRunning, EndpointAbsent, EndpointUnavailable, OutputUnread } from "./errors.ts";
+import { DesktopAppNotRunning, EndpointAbsent, EndpointUnavailable, OutputUnread } from "./errors.ts";
 import { DesktopApp } from "./launch.ts";
-import { callerOver } from "./rpc.ts";
 import { type Duplex, endMarker, paced, type Sleep, sleepOn } from "./session.ts";
 import { dial } from "./transport.ts";
 import { stdoutPipe } from "./windows/pipe.ts";
@@ -19,44 +17,26 @@ export type Reached = { readonly target: Endpoint; readonly duplex: Duplex };
 
 const notRunning = () => Effect.fail(new DesktopAppNotRunning());
 
-const connected = (target: Endpoint) =>
+const connected = (target: Endpoint, inWindow: Effect.Effect<void, DesktopAppNotRunning>) =>
   dial(target).pipe(
-    Effect.catchIf(isAbsent, () => Effect.andThen(DesktopApp.use((app) => app.start), Effect.retry(dial(target), { while: isAbsent, schedule: absentRetry }))),
+    Effect.catchIf(isAbsent, () => Effect.andThen(Effect.andThen(inWindow, DesktopApp.use((app) => app.start)), Effect.retry(dial(target), { while: isAbsent, schedule: absentRetry }))),
     Effect.catchIf(isAbsent, notRunning),
     Effect.map((duplex): Reached => ({ target, duplex })),
   );
 
 const within = <A, E, R>(work: Effect.Effect<A, E, R>, window: Duration.Duration) => Effect.raceFirst(Effect.andThen(Effect.sleep(window), notRunning), work);
 
-export const reach = <E, R, F = never, Q = never>(resolved: Effect.Effect<Endpoint, E, R>, window: Duration.Duration = startWindow, check?: (target: Endpoint) => Effect.Effect<void, F, Q>) =>
+export const reach = <E, R>(resolved: Effect.Effect<Endpoint, E, R>, window: Duration.Duration = startWindow) =>
   within(
     Effect.gen(function* () {
       const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(window);
       const inWindow = Effect.flatMap(Clock.monotonicTimeNanos, (now) => (now < end ? Effect.void : notRunning()));
       const target = yield* resolved;
       yield* inWindow;
-      if (check !== undefined) yield* Effect.andThen(check(target), inWindow);
-      return yield* connected(target);
+      return yield* connected(target, inWindow);
     }),
     window,
   );
-
-const isListed = Schema.is(Schema.Struct({ profiles: Schema.Array(Schema.Struct({ id: Schema.String })) }));
-
-export const knownProfile = (profile: string) => (target: Endpoint) =>
-  Effect.scoped(
-    Effect.flatMap(Effect.acquireRelease(dial(target), (opened) => Effect.sync(opened.destroy)), (duplex) =>
-      Effect.orElseSucceed(
-        Effect.flatMap(callerOver(duplex, actions), (call) => call("client list", {})),
-        () => undefined,
-      ),
-    ),
-  ).pipe(
-    Effect.catchIf(isAbsent, () => Effect.succeed(undefined)),
-    Effect.flatMap((listed) => (isListed(listed) && !listed.profiles.some(({ id }) => id === profile) ? Effect.fail(new ClientProfileUnknown({ profile })) : Effect.void)),
-  );
-
-export const start = <E, R>(resolved: Effect.Effect<Endpoint, E, R>, profile?: string, window?: Duration.Duration) => reach(resolved, window, profile === undefined ? undefined : knownProfile(profile));
 
 type Write = (bytes: Uint8Array) => Promise<void>;
 
@@ -90,7 +70,7 @@ export const forwardOutput = async (readable: ReadableStream<Uint8Array>, write:
 };
 
 export const stdio = Effect.fnUntraced(function* (grace: number, profile?: string, installation?: string) {
-  const { target, duplex } = yield* Effect.acquireRelease(start(endpoint, profile), (reached) => Effect.sync(reached.duplex.destroy));
+  const { target, duplex } = yield* Effect.acquireRelease(reach(endpoint), (reached) => Effect.sync(reached.duplex.destroy));
   forwardInput(duplex, profile, installation).catch(() => undefined);
   const sleep = sleepOn(yield* Effect.context<never>());
   const forwarded = yield* Effect.promise(() => forwardOutput(duplex.readable, stdout(), grace, sleep));

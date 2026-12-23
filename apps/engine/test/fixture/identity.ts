@@ -14,6 +14,7 @@ import { Accounts } from "../../src/admission.ts";
 import { Candidates } from "../../src/candidates.ts";
 import { listAccounts } from "../../src/catalog-actions.ts";
 import { AccountLease, PlatformDispatcher, type SignInReport } from "../../src/dispatch.ts";
+import { installationIn } from "../../src/clients/installation.ts";
 import { platformOf } from "../../src/engine.ts";
 import type { SignIn } from "../../src/lease.ts";
 import { DeviceStores } from "../../src/platform.ts";
@@ -53,7 +54,7 @@ const engineAt = (root: string, { accounts = [], signIn = () => Effect.void, rec
     const site = yield* FixtureSite;
     const watch = watching();
     const source = sourceWith(accounts);
-    const context = yield* Layer.build(platformOf(platformAt(root).place, chromeEnrolment(root, source, watch.instrument, recipes, signIn, table).enrolment));
+    const context = yield* Layer.build(platformOf(platformAt(root).place, installationIn(root), chromeEnrolment(root, source, watch.instrument, recipes, signIn, table).enrolment));
     const lease = Context.get(context, AccountLease);
     const candidates = Context.get(context, Candidates);
     const openStores = Effect.orDie(Context.get(context, DeviceStores).ensure);

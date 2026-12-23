@@ -27,6 +27,7 @@ import {
   verdict,
   within,
 } from "./harness.ts";
+import { stdioIn } from "./stdio-arguments.ts";
 
 await script(async () => {
   const work = scratch("boundary");
@@ -141,7 +142,7 @@ await script(async () => {
     const directory = plantedDirectory();
     const inEmpty = await status(env, empty);
     const inPlanted = await status(env, directory);
-    const raw = await run([engine, "stdio"], { env, cwd: directory, stdin: discover });
+    const raw = await run([engine, ...stdioIn(env)], { env, cwd: directory, stdin: discover });
     await daemon.stop();
     const markerSeen = `${raw.stdout}${raw.stderr}`.includes("planted-marker");
     return verdict(

@@ -6,7 +6,7 @@ import { socketIn } from "./endpoint.ts";
 import { EndpointForeign, EndpointUnavailable, type EngineError, PipeBusy } from "./errors.ts";
 import { DesktopApp, desktopApp } from "./launch.ts";
 import type { Duplex } from "./session.ts";
-import { knownProfile, reach, start } from "./shim.ts";
+import { reach } from "./shim.ts";
 import { Transport } from "./transport.ts";
 import { inBound, windowTrace } from "../test/window.ts";
 
@@ -125,38 +125,6 @@ describe("the start of the stdio shim", () => {
   });
 });
 
-describe("the profile check of an explicit stdio launch", () => {
-  test("starts no desktop app and passes on after one attempt while no engine listens", async () => {
-    let attempts = 0;
-    let launches = 0;
-    const exit = await Effect.runPromise(
-      Effect.exit(knownProfile("work")(target)).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.succeed(Transport)({ attempt: () =>
-              Effect.sync(() => {
-                attempts += 1;
-                return "absent" as const;
-              }), listen: () => Effect.die(new Error("The check opens no listener.")) }),
-            Layer.succeed(DesktopApp)({ start: Effect.sync(() => void (launches += 1)) }),
-          ),
-        ),
-      ),
-    );
-    expect({ passed: Exit.isSuccess(exit), attempts, launches }).toEqual({ passed: true, attempts: 1, launches: 0 });
-  });
-
-  test("ends a continuously busy pipe at 2 s with EndpointUnavailable and starts no desktop app", async () => {
-    const seen = await started(() => Effect.fail(new PipeBusy({ endpoint: target.path, reason: "CreateFileW failed with error 231" })), knownProfile("work")(target));
-    expect({ outcome: seen.outcome, at: seen.at, launches: seen.launches }).toEqual({ outcome: "EndpointUnavailable", at: 2_000, launches: 0 });
-  });
-
-  test("ends at the first attempt with EndpointForeign on an endpoint of another user", async () => {
-    const seen = await started(() => Effect.fail(new EndpointForeign({ endpoint: target.path })), knownProfile("work")(target));
-    expect(seen).toEqual({ outcome: "EndpointForeign", at: 0, attempts: [0], launches: 0 });
-  });
-});
-
 const liveServices = (first: () => Duplex | "absent", seen: { attempts: number; launches: number }) =>
   Layer.mergeAll(
     Layer.succeed(Transport)({
@@ -196,25 +164,21 @@ describe("the start window on the live clock", () => {
     expect({ failed: seen.failed, attempts: seen.attempts, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", attempts: 0, launches: 0 });
   });
 
-  test("starts no desktop app after a check of a selected client profile that outlasts it", async () => {
+  test("starts no desktop app after a first attempt that outlasts it", async () => {
     const outlasting = () => {
       trace.hold(700);
       return "absent" as const;
     };
-    const seen = await timed(start(Effect.succeed(target), "work", bound), outlasting);
+    const seen = await timed(reach(Effect.succeed(target), bound), outlasting);
     expect({ failed: seen.failed, attempts: seen.attempts, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", attempts: 1, launches: 0 });
   });
 
-  test("ends at its bound when the check of a selected client profile holds the thread for a third of it", async () => {
+  test("ends at its bound when the first attempt holds the thread for a third of it", async () => {
     const held = () => {
       trace.hold(200);
       return "absent" as const;
     };
-    const seen = await timed(start(Effect.succeed(target), "work", bound), held);
+    const seen = await timed(reach(Effect.succeed(target), bound), held);
     expect({ failed: seen.failed, order: seen.order, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", order: inBound, launches: 1 });
-  });
-
-  test("ends at its bound when a discovery holds the thread for a third of it and the engine never answers the check of a selected client profile", async () => {
-    expect(await timed(start(blocking, "work", bound), () => duplex)).toEqual({ failed: "DesktopAppNotRunning", order: inBound, attempts: 1, launches: 0 });
   });
 });

@@ -173,6 +173,7 @@ const texts: Texts = {
   SettingsConflict: (_, { again }) => `Your settings changed somewhere else, so check the current state first. ${again}`,
   SettingHistoryUnavailable: () => "There is no earlier value to go back to. You can set the value you want yourself.",
   DesktopAppNotRunning: () => "A part of OwnMCP is not running right now. Quit OwnMCP and open it again.",
+  InstallationUnavailable: () => "This assistant is set up for another installation of OwnMCP. Connect the assistant to OwnMCP again.",
   DeviceOffline: (_, { again }) => `Your device does not answer, so check that it is on and online. ${again}`,
   RecordingOff: () => "Recording is turned off, and this action needs it. This action works again once recording is on.",
   CaptureUnavailable: (_, { again }) => `OwnMCP cannot record this action right now. ${again}`,

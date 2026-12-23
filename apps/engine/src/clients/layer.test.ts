@@ -13,6 +13,7 @@ import { layerActionsFor } from "../actions.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner } from "../profiles.ts";
 import { system } from "../system.ts";
 import { ClientConfigurator } from "./configurator.ts";
+import { installationIn } from "./installation.ts";
 import { openJournal } from "./journal.ts";
 import { journalIn, layerClientConfigurator, osUserOf } from "./layer.ts";
 
@@ -29,7 +30,7 @@ const startIn = async (directory: string) => {
     Effect.scoped(
       Effect.gen(function* () {
         return yield* ClientConfigurator;
-      }).pipe(Effect.provide(layerClientConfigurator(directory))),
+      }).pipe(Effect.provide(layerClientConfigurator(directory, installationIn(directory)))),
     ).pipe(Effect.provide(logger)),
   );
   return { available: Option.isSome(configurator), logs };

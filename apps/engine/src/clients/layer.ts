@@ -2,13 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { type FileOperation, type LocalClient, qualifiedBuilds, type QualifiedOperation, type Signal, type System, unknownFilesystem } from "@ownmcp/actions/clients";
 import { qualifiedOperations } from "@ownmcp/actions/qualified";
+import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Cause, Duration, Effect, Layer, Option } from "effect";
 import { stdioBeside } from "../status.ts";
 import { system } from "../system.ts";
 import { currentUserSid } from "../windows/pipe.ts";
 import { ClientConfigurator, makeConfigurator, type Settings } from "./configurator.ts";
 import { isExecutable, placesOf } from "./detect.ts";
-import { installationIn } from "./installation.ts";
 import { openJournal } from "./journal.ts";
 import { type Surroundings, surroundingsOf } from "./places.ts";
 
@@ -84,10 +84,10 @@ const reasonOf = (cause: Cause.Cause<unknown>) => {
   return error instanceof Error ? error.name : "unknown";
 };
 
-export const layerClientConfigurator = (directory: string) =>
+export const layerClientConfigurator = (directory: string, own: Effect.Effect<string, CatalogError>) =>
   Layer.effect(ClientConfigurator)(
     Effect.gen(function* () {
-      const installation = yield* installationIn(directory);
+      const installation = yield* own;
       const osUser = osUserOf(system);
       const journal = yield* openJournal(journalIn(directory), osUser);
       const surroundings = surroundingsOf(system, process.env);

@@ -14,6 +14,7 @@ import { Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { Effect, Exit, Fiber, Layer, Logger } from "effect";
 import { layerNoPlatform, mirrorIn } from "../test/admission-seams.ts";
 import { countedCarrier, fileCredentials, hasKey, journalServicesAt, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
+import { own } from "../test/own-installation.ts";
 import { layerActions } from "./actions.ts";
 import { daemonWith, layerMirror, type MirrorPlace, type MirrorState, openFence } from "./daemon.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
@@ -98,7 +99,7 @@ const running = async (place: MirrorPlace, classes: ReadonlyArray<ClassEraser> =
   const engine = Effect.scoped(
     Effect.gen(function* () {
       const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => undefined });
-      yield* daemonWith(makeToolbox({ tools: [] }), target, Effect.void, layerActions.pipe(Layer.provideMerge(layerNoPlatform), Layer.provideMerge(stores))).pipe(
+      yield* daemonWith(makeToolbox({ tools: [] }), own, target, Effect.void, layerActions.pipe(Layer.provideMerge(layerNoPlatform), Layer.provideMerge(stores))).pipe(
         Effect.provideService(SupervisorChannel, channel),
         Effect.provideService(ShellControl, shell),
         Effect.provideService(ClassErasers, classes),

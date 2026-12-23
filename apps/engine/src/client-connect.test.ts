@@ -5,7 +5,7 @@ import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import { Effect, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { configuratorIn, definition, destinationIn, prepareDirectory, type Root, rootIn } from "../test/configurator-fixture.ts";
+import { configuratorIn, definition, destinationIn, installationOf, prepareDirectory, type Root, rootIn } from "../test/configurator-fixture.ts";
 import { noEdit } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
 import { layerActionsFor } from "./actions.ts";
@@ -121,6 +121,38 @@ describe("client connect", () => {
         ["default", true],
         ["work", false],
       ],
+      kept: true,
+    });
+  });
+
+  test.each([
+    ["that names a profile", ["--client-profile", "work", "--installation", "abcdefghijklmnopqrstuvwxyz"], undefined, "work"],
+    ["that joins the profile to its flag", ["--client-profile=work", "--installation=abcdefghijklmnopqrstuvwxyz"], undefined, "work"],
+    ["that names a profile and no installation", ["--client-profile", "work"], undefined, "work"],
+    ["that names no profile", [], undefined, "default"],
+    ["when the caller names another profile", ["--client-profile", "work"], "other", "other"],
+  ])("replaces an entry of another installation %s, with the restricted profile as it was", async (_, args, profile, carried) => {
+    const where = rootIn("client-connect-outdated");
+    prepareDirectory(where, definition("grok-build"));
+    const file = destinationIn(where, definition("grok-build"));
+    const outdated = JSON.stringify({ mcpServers: { ownmcp: { command: where.command, args } } });
+    fs.writeFileSync(file, outdated);
+    fs.writeFileSync(
+      path.join(where.data, "profiles.json"),
+      JSON.stringify({ profiles: ["default", "work"].map((id) => ({ id, desktopControl: false })), grants: ["default", "work"].map((id) => closedGrant(stdio(id))) }),
+    );
+    const seen = await onDevice(where, (client) =>
+      Effect.gen(function* () {
+        const { state, ...answer } = yield* client["client connect"]({ client: "grok-build", ...(profile === undefined ? {} : { profile }) });
+        return { state, reason: "reason" in answer ? answer.reason : undefined, entry: "step" in answer ? answer.step.entry : undefined, profiles: yield* listed(client), grant: (yield* grantOf(client, carried)).grant };
+      }),
+    );
+    expect({ ...seen, entry: JSON.parse(seen.entry ?? "{}"), kept: fs.readFileSync(file, "utf8") === outdated }).toEqual({
+      state: "client_managed",
+      reason: "replacement",
+      entry: { mcpServers: { ownmcp: { command: where.command, args: ["--client-profile", carried, "--installation", installationOf(where)] } } },
+      profiles: [["default", false], ["work", false], ...(carried === "other" ? [["other", true]] : [])],
+      grant: carried === "other" ? freshGrant(stdio("other")) : closedGrant(stdio(carried)),
       kept: true,
     });
   });

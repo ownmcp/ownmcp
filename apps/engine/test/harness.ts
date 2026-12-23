@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { build, engineEntry, executable } from "../build.ts";
 import { scratchDirectories } from "./scratch-directories.ts";
+import { stdioIn } from "./stdio-arguments.ts";
 
 export type Outcome = { readonly result: "pass" | "fail" | "open"; readonly observed: string };
 
@@ -251,7 +252,7 @@ export type Era = { readonly name: string; readonly connect: (launch: Launch) =>
 
 const clientInfo = { name: "ownmcp-e2e", version: "1.0.0" };
 
-const parameters = (launch: Launch) => ({ command: launch.command, args: [...(launch.args ?? ["stdio"])], env: launch.env, stderr: "pipe" as const, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) });
+const parameters = (launch: Launch) => ({ command: launch.command, args: [...(launch.args ?? stdioIn(launch.env))], env: launch.env, stderr: "pipe" as const, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) });
 
 export const july: Era = {
   name: "@modelcontextprotocol/client 2.4.0 pinned to 2026-07-28",

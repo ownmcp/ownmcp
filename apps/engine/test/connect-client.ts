@@ -31,6 +31,8 @@ import { scratch } from "./harness.ts";
 
 const posix = system !== "win32";
 
+const otherId = "abcdefghijklmnopqrstuvwxyz";
+
 type Observation = "configuration" | "creation" | "removal";
 
 const results = new Map<string, Map<Observation, boolean>>();
@@ -163,6 +165,11 @@ describe("the outcomes of a connect", () => {
     { name: "an equal entry with a variable in its env yields NameInUse", client: "claude-code", before: (where, client) => foreign(where, client, { ...expectedEntry(where, client), env: { DEBUG: "1" } }), expected: "NameInUse" },
     { name: "a different entry at the alias yields NameInUse", client: "grok-build", before: (where, client) => foreign(where, client, { command: "/usr/bin/other", args: ["serve"] }), expected: "NameInUse" },
     { name: "a different TOML table at the alias yields NameInUse", client: "codex-cli", before: (where, client) => foreign(where, client, { command: "/usr/bin/other", args: ["serve"] }), expected: "NameInUse" },
+    { name: "an entry of this command for another installation yields the documented replacement", client: "claude-desktop", before: (where, client) => foreign(where, client, { command: where.command, args: ["--client-profile", "work", "--installation", otherId] }), expected: "client_managed replacement" },
+    { name: "a TOML entry of this command without an installation yields the documented replacement", client: "codex-cli", before: (where, client) => foreign(where, client, { command: where.command, args: [] }), expected: "client_managed replacement" },
+    { name: "an entry of this command for another installation with a variable in its env yields the documented replacement", client: "claude-code", before: (where, client) => foreign(where, client, { command: where.command, args: ["--installation", otherId], env: { DEBUG: "1" } }), expected: "client_managed replacement" },
+    { name: "an entry of another command for another installation yields NameInUse", client: "grok-build", before: (where, client) => foreign(where, client, { command: "/usr/bin/other", args: ["--client-profile", "work", "--installation", otherId] }), expected: "NameInUse" },
+    { name: "an entry that joins this installation to its flag yields NameInUse", client: "grok-build", before: (where, client) => foreign(where, client, { command: where.command, args: ["--client-profile=default", `--installation=${installationOf(where)}`] }), expected: "NameInUse" },
     { name: "a vacant alias in an existing file yields the documented step", client: "claude-code", before: () => '{\n  "projects": {},\n  "mcpServers": { "other": { "command": "x" } }\n}\n', expected: "client_managed existing_file" },
     { name: "a malformed JSON file yields InvalidConfig", client: "claude-desktop", before: () => '{ "mcpServers": ', expected: "InvalidConfig malformed" },
     { name: "a JSON key that decodes twice yields InvalidConfig", client: "grok-build", before: () => '{ "mcpServers": {}, "mcp\\u0053ervers": {} }', expected: "InvalidConfig duplicate_key" },
@@ -459,6 +466,27 @@ describe("receipts and retries", () => {
     expect({ state: stateOf(retried), fresh: field(retried, "receipt") !== field(first, "receipt"), bytes: bytesOf(file) }).toEqual({ state: "applied", fresh: true, bytes });
   });
 
+  test("an entry for another installation that takes the place of the registered one yields the documented replacement, and the registered one again counts as registered", async () => {
+    const where = rootIn("outcome-restored");
+    const client = definition("claude-desktop");
+    prepareDirectory(where, client);
+    const file = destinationIn(where, client);
+    const applied = await connectIn(where, "claude-desktop");
+    const registered = bytesOf(file) ?? "";
+    const old = registered.replace(installationOf(where), otherId);
+    write(file, old);
+    const replaced = await connectIn(where, "claude-desktop");
+    const kept = bytesOf(file) === old;
+    write(file, registered);
+    const again = await connectIn(where, "claude-desktop");
+    expect({ replaced: [stateOf(replaced), field(replaced, "reason")], entry: Reflect.get(Object(field(replaced, "step")), "entry"), kept, again: [stateOf(again), field(again, "receipt")] }).toEqual({
+      replaced: ["client_managed", "replacement"],
+      entry: registered,
+      kept: true,
+      again: ["already_registered", field(applied, "receipt")],
+    });
+  });
+
   const racing = async (label: string, winner: (where: Root, client: LocalClient) => string) => {
     const where = rootIn(label);
     const client = definition("claude-code");
@@ -484,6 +512,16 @@ describe("receipts and retries", () => {
   test("a different foreign winner of the publication keeps its bytes and yields NameInUse", async () => {
     expect(await racing("race-other", () => JSON.stringify({ mcpServers: { ownmcp: { command: "/usr/bin/other" } } }))).toEqual({
       outcome: "NameInUse",
+      receipt: undefined,
+      bytes: true,
+      leftovers: [],
+      undo: ["client_managed", "shared_file", undefined],
+    });
+  });
+
+  test("a winner of the publication for another installation keeps its bytes and yields the documented replacement", async () => {
+    expect(await racing("race-outdated", (where) => JSON.stringify({ mcpServers: { ownmcp: { command: where.command, args: ["--installation", otherId] } } }))).toEqual({
+      outcome: "client_managed",
       receipt: undefined,
       bytes: true,
       leftovers: [],
@@ -799,7 +837,7 @@ describe("the receipt journal", () => {
 });
 
 describe("prior and foreign entries across a fresh setup", () => {
-  test("a fresh installation on the same roots keeps the prior registration, the foreign entries and the prior receipts, and reports the occupied name", async () => {
+  test("a fresh installation on the same roots keeps the prior registration, the foreign entries and the prior receipts, and shows the entry that replaces the prior one", async () => {
     const prior = rootIn("fresh-prior");
     const client = definition("claude-desktop");
     prepareDirectory(prior, client);
@@ -818,7 +856,7 @@ describe("prior and foreign entries across a fresh setup", () => {
       prior: bytesOf(destinationIn(prior, client)) === priorBytes,
       foreign: bytesOf(foreignFile),
       receipt: receipt?.state,
-    }).toEqual({ ids: true, outcomes: ["NameInUse", ["client_managed", "existing_file"]], prior: true, foreign: foreignText, receipt: "applied" });
+    }).toEqual({ ids: true, outcomes: [["client_managed", "replacement"], ["client_managed", "existing_file"]], prior: true, foreign: foreignText, receipt: "applied" });
   });
 });
 

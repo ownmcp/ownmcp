@@ -25,6 +25,7 @@ import {
   verdict,
   within,
 } from "./harness.ts";
+import { stdioIn } from "./stdio-arguments.ts";
 
 await script(async () => {
   const work = scratch("skeleton");
@@ -102,7 +103,7 @@ await script(async () => {
     const env = isolatedEnvironment();
     onFinish(() => stopStartedDaemons(env));
     const before = new Set(listed(shellRecords));
-    const shim = await run([bundledEngine, "stdio"], { env, stdin: requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]), timeoutMs: 15_000 });
+    const shim = await run([bundledEngine, ...stdioIn(env)], { env, stdin: requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]), timeoutMs: 15_000 });
     const shells = listed(shellRecords).filter((record) => !before.has(record)).map(Number);
     const afterExit = shells.filter(running);
     await stopStartedDaemons(env);
@@ -115,7 +116,7 @@ await script(async () => {
   await row("a client that writes server/discover and one tools/call, then ends its input, reads the call's result", async () => {
     const env = isolatedEnvironment();
     const daemon = await startDaemon(engine, env);
-    const shim = await run([engine, "stdio"], { env, stdin: requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]), timeoutMs: 10_000 });
+    const shim = await run([engine, ...stdioIn(env)], { env, stdin: requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]), timeoutMs: 10_000 });
     await daemon.stop();
     const answer = shim.stdout
       .split("\n")
@@ -193,7 +194,7 @@ await script(async () => {
     fs.renameSync(shell, renamed);
     try {
       const env = isolatedEnvironment();
-      const shim = await run([bundledEngine, "stdio"], { env, stdin: "", timeoutMs: 15_000 });
+      const shim = await run([bundledEngine, ...stdioIn(env)], { env, stdin: "", timeoutMs: 15_000 });
       const stderr = shim.stderr.trim();
       const client = await within(
         july.connect({ command: bundledEngine, env }).then(
