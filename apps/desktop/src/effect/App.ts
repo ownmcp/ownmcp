@@ -1,5 +1,5 @@
 import { Effect, Option, Queue, Schema, Stream } from "effect";
-import { Command, Component, Head, Router, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Head, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlHead } from "effect/ui/html";
 import { type Delivery, followLinks, pace } from "$lib/links.ts";
 import { mac } from "$lib/platform.ts";
@@ -62,6 +62,13 @@ export const sidebarWidth = { initial: 288, min: 208, max: 384 } as const;
 const clampWidth = (width: number) => Math.min(sidebarWidth.max, Math.max(sidebarWidth.min, Math.round(width)));
 
 const Heading = Html.ref("App.heading", "h1");
+
+const FocusUnlessHeld = Mount.make("ownmcp/FocusUnlessHeld", {}, (heading: HTMLElement) =>
+  Effect.sync(() => {
+    if (document.activeElement === null || document.activeElement === document.body) heading.focus();
+    return Component.noop;
+  }),
+);
 
 class SaveView extends Command.Service<SaveView>()("ownmcp/SaveView", {
   args: { location: Schema.String, sidebar: Schema.Boolean, apps: SavedView.fields.apps, width: Schema.Number },
@@ -215,7 +222,7 @@ export const App = Html.component({
       signedOut: 0,
       device: "",
     };
-    const opened = $.set(model).run(HtmlCommand.focus(Heading, () => AppMessage.Focused()));
+    const opened = $.set(model);
     return strays(model.route, model.location) ? opened.run(home) : opened;
   },
   update: ($, message) => {
@@ -343,7 +350,7 @@ export const App = Html.component({
                       Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-3.5 shrink-0" }),
                     )
                   : null,
-                h.h1.ref(Heading).class(cn("min-w-0 truncate text-sm outline-none", nested ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
+                h.h1.ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", nested ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
               ),
               Separator(h),
               h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location, "data-visit": String(model.visit), "data-arrivals": String(model.arrivals) }).children(
