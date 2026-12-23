@@ -6,7 +6,7 @@ import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { type Executor, SessionUnavailable } from "@ownmcp/core/executor";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Deferred, Effect, Fiber, Layer, Result, Schema, type Scope, SubscriptionRef } from "effect";
+import { Deferred, Effect, Fiber, Layer, Option, Result, Scheduler, Schema, type Scope, SubscriptionRef } from "effect";
 import { AccountSource, type Enrolled, layerAccounts } from "./accounts.ts";
 import { platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
@@ -190,6 +190,35 @@ describe("the platform dispatch composition", () => {
 
 const signedInAs = (subject: string, connection: number): Enrolled => ({ ...enrolled("a"), connection, bindings: enrolled("a").bindings.map(({ origin }) => ({ origin, subject })) });
 
+const haltedAt = (step: number) => {
+  const inner = new Scheduler.MixedScheduler();
+  const reached = Promise.withResolvers<void>();
+  const resumed = Promise.withResolvers<void>();
+  let steps = 0;
+  let halting = false;
+  const scheduler: Scheduler.Scheduler = {
+    executionMode: "async",
+    shouldYield: () => {
+      steps += 1;
+      halting = steps === step;
+      return halting;
+    },
+    makeDispatcher: () => {
+      const dispatcher = inner.makeDispatcher();
+      return {
+        flush: () => dispatcher.flush(),
+        scheduleTask: (task, priority) => {
+          if (!halting) return dispatcher.scheduleTask(task, priority);
+          halting = false;
+          reached.resolve();
+          void resumed.promise.then(() => dispatcher.scheduleTask(task, priority));
+        },
+      };
+    },
+  };
+  return { scheduler, steps: () => steps, reached: reached.promise, resume: () => resumed.resolve() };
+};
+
 describe("a kept session of an account", () => {
   test("takes no call that read the account before a new sign-in: the call is sent with the new one", async () => {
     const site = fixtureSite();
@@ -216,6 +245,51 @@ describe("a kept session of an account", () => {
       }),
     );
     expect(observed).toEqual({ next: expect.objectContaining({ id: "c-2" }), late: expect.objectContaining({ id: "c-1" }) });
+  });
+
+  test("answers a call that a new sign-in overtakes at any step before it begins in its session, and sends its message once", async () => {
+    const site = fixtureSite();
+    const whole = haltedAt(0);
+    let leasedAt = 0;
+    const leased = Effect.sync(() => {
+      leasedAt ||= whole.steps();
+      return site.executor;
+    });
+    const answers = await run(
+      Effect.gen(function* () {
+        const connections = { a: 1, b: 1 };
+        const signedIn = () => [{ ...enrolled("a"), connection: connections.a }, { ...enrolled("b"), connection: connections.b }];
+        const { call, grant, source } = yield* composed(signedIn(), () => leased);
+        yield* grant(everyAccount);
+        yield* Effect.all([call(profile, "whoami", { account: "a" }), call(profile, "whoami", { account: "b" })]);
+        const sending = (account: string, text: string, { scheduler }: ReturnType<typeof haltedAt>) => Effect.provideService(call(profile, "send_message", { account, ...message(text) }), Scheduler.Scheduler, scheduler);
+        yield* sending("a", "whole", whole);
+        const seen = [];
+        let [overtaken, begun] = [0, leasedAt];
+        for (let turn = 0; begun - overtaken > 1; turn += 1) {
+          const step = Math.floor((overtaken + begun) / 2);
+          const account = turn % 2 === 0 ? "b" : "a";
+          const halted = haltedAt(step);
+          const sent = site.mutations();
+          const late = yield* Effect.forkChild(sending(account, `step ${step}`, halted));
+          yield* Effect.promise(() => halted.reached);
+          connections[account] += 1;
+          yield* SubscriptionRef.set(source, signedIn());
+          const next = yield* Effect.forkChild(call(profile, "whoami", { account }));
+          const passed = Option.isSome(yield* Effect.timeoutOption(Fiber.join(next), 200));
+          halted.resume();
+          const answer = yield* Fiber.join(late);
+          yield* Fiber.join(next);
+          if (passed) {
+            overtaken = step;
+            seen.push({ answer, sent: site.mutations() - sent });
+          } else begun = step;
+        }
+        return seen;
+      }),
+    );
+    expect(answers.length).toBeGreaterThan(0);
+    for (const answer of answers) expect(answer).toEqual({ answer: { id: expect.any(String) }, sent: 1 });
   });
 
   test("gives nothing to a caller that lost its rights, before and after a new sign-in, and sends nothing", async () => {
