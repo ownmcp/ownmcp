@@ -3,13 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { accountList, actions, integrationActions, wholeWrite } from "@ownmcp/actions/registry";
 import type { Grant, IntegrationActions } from "@ownmcp/contracts/grant";
+import type { ToolDefinition } from "@ownmcp/core/tool";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
-import { Effect, Layer, Option, Result, Schema } from "effect";
+import { Cause, Effect, Exit, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";
 import { Installed, type Known } from "./accounts.ts";
 import { layerActionsFor } from "./actions.ts";
+import { runTool } from "./catalog-projection.ts";
+import { PlatformDispatcher } from "./dispatch.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner } from "./profiles.ts";
 import { ShellControl } from "./supervised.ts";
 
@@ -165,5 +168,24 @@ describe("settings show for one account", () => {
     const entry = (account: string, level: "none" | "read") => ({ kind: "account" as const, account, integration: "site", level, exceptions: [] });
     const named: Grant = { principal: { entry: "stdio", profile: "work" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [entry("s-b", "read"), entry("s-d", "none")] };
     expect(await effective(actingAs("work"), [named], ["s-b", "s-d", "o-1", "gone"])).toEqual(["account_paused", "GrantDenied", "GrantDenied", "GrantDenied"]);
+  });
+});
+
+describe("tool call", () => {
+  const described = { name: "tool", description: "Calls the site.", input: Schema.Struct({}), output: Schema.Struct({ id: Schema.String }) };
+  const write: ToolDefinition = { ...described, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, journaled: true };
+  const read: ToolDefinition = { ...described, annotations: { readOnlyHint: true } };
+
+  const called = (definition: ToolDefinition, attemptId?: string) =>
+    Effect.runPromiseExit(
+      runTool(owner, { tool: "tool", input: {}, intentId: "k1" }).pipe(
+        Effect.provideService(PlatformDispatcher, { definitionOf: () => Effect.succeedSome(definition), call: () => Effect.succeed({ value: { message: "m-1" }, ...(attemptId === undefined ? {} : { attemptId }) }) }),
+      ),
+    );
+
+  test("answers a write whose result does not fit its schema with OutcomeUnknown, and ends such a read as a defect", async () => {
+    const [written, seen] = [await called(write, "h1"), await called(read)];
+    expect(written).toEqual(Exit.fail({ _tag: "OutcomeUnknown" }));
+    expect(Exit.isFailure(seen) && Cause.hasDies(seen.cause)).toBe(true);
   });
 });

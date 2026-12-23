@@ -34,6 +34,7 @@ export type Toolbox = {
   readonly catalog: Catalog;
   readonly dispatcher: { readonly dispatch: (call: ToolCall) => Effect.Effect<Dispatched, ToolResultError, Principal> };
   readonly add: (tool: EngineTool) => Effect.Effect<void>;
+  readonly change: (change: { readonly added: ReadonlyArray<EngineTool>; readonly removed: ReadonlyArray<string> }) => Effect.Effect<void>;
   readonly desktopControl: (name: string) => boolean;
   readonly provider: (name: string) => boolean;
 };
@@ -43,22 +44,26 @@ export const makeToolbox = Effect.fnUntraced(function* (contents: { readonly too
   const handlers = new Map(contents.tools.map((tool) => [tool.definition.name, tool.run]));
   const controlled = new Set(contents.tools.filter((tool) => tool.desktopControl).map((tool) => tool.definition.name));
   const providers = new Set(contents.tools.filter((tool) => tool.provider).map((tool) => tool.definition.name));
-  const toolbox: Toolbox = {
-    catalog,
-    dispatcher: {
-      dispatch: ({ tool, input }) => handlers.get(tool)?.(input) ?? Effect.die(new Error(`The engine holds no handler for the tool ${tool}.`)),
-    },
-    add: (tool) =>
-      Effect.andThen(
-        Effect.sync(() => {
+  const change: Toolbox["change"] = ({ added, removed }) =>
+    Effect.andThen(
+      Effect.sync(() => {
+        for (const tool of added) {
           handlers.set(tool.definition.name, tool.run);
           if (tool.desktopControl) controlled.add(tool.definition.name);
           else controlled.delete(tool.definition.name);
           if (tool.provider) providers.add(tool.definition.name);
           else providers.delete(tool.definition.name);
-        }),
-        catalog.add(tool.definition),
-      ),
+        }
+      }),
+      catalog.change({ added: added.map(({ definition }) => definition), removed }),
+    );
+  const toolbox: Toolbox = {
+    catalog,
+    dispatcher: {
+      dispatch: ({ tool, input }) => handlers.get(tool)?.(input) ?? Effect.die(new Error(`The engine holds no handler for the tool ${tool}.`)),
+    },
+    change,
+    add: (tool) => change({ added: [tool], removed: [] }),
     desktopControl: (name) => controlled.has(name),
     provider: (name) => providers.has(name),
   };

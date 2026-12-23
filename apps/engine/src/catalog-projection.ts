@@ -1,5 +1,6 @@
 import type { Input } from "@ownmcp/actions/registry";
 import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
+import type { Dispatched } from "@ownmcp/core/dispatcher";
 import { type Authorities, grantDenied, listed } from "@ownmcp/core/grant";
 import { isJournaled, outputOf, type ToolDefinition } from "@ownmcp/core/tool";
 import { Effect, Option, Schema } from "effect";
@@ -36,9 +37,15 @@ const toolInputOf = (definition: ToolDefinition, input: Schema.JsonObject) =>
     }),
   );
 
-const fittedOutput = (definition: ToolDefinition, value: Schema.Json) =>
+const outcomeUnknown: CatalogError = { _tag: "OutcomeUnknown" };
+
+const fittedOutput = (definition: ToolDefinition, { value, attemptId }: Dispatched) =>
   Schema.decodeUnknownEffect(Schema.toCodecJson(outputOf(definition)), { onExcessProperty: "error" })(value).pipe(
-    Effect.catch(() => Effect.die(new Error(`The tool ${definition.name} returned a value outside its output schema.`))),
+    Effect.orDie,
+    Effect.catchDefect(() => {
+      const defect = new Error(`The tool ${definition.name} returned a value outside its output schema.`);
+      return definition.annotations.readOnlyHint && attemptId === undefined ? Effect.die(defect) : Effect.andThen(Effect.logError(defect.message), Effect.fail(outcomeUnknown));
+    }),
   );
 
 export const runTool = (caller: Caller, { tool, account, input, intentId, fresh }: Input<"tool call">) =>
@@ -51,8 +58,9 @@ export const runTool = (caller: Caller, { tool, account, input, intentId, fresh 
     if (isJournaled(definition.value) && intentId === undefined) return yield* Effect.fail(intentRequired);
     yield* toolInputOf(definition.value, input);
     const controls = { ...(intentId === undefined ? {} : { intentId }), ...(fresh === undefined ? {} : { fresh }) };
-    const { value, attemptId, observation } = yield* platform.call({ tool, ...(account === undefined ? {} : { account }), input, controls }, caller);
-    yield* fittedOutput(definition.value, value);
+    const dispatched = yield* platform.call({ tool, ...(account === undefined ? {} : { account }), input, controls }, caller);
+    yield* fittedOutput(definition.value, dispatched);
+    const { value, attemptId, observation } = dispatched;
     return { result: value, ...(attemptId === undefined ? {} : { attemptId }), ...(observation === undefined ? {} : { observation }) };
   });
 

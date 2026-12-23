@@ -66,8 +66,10 @@ const attemptMeta = "ownmcp/attempt";
 
 const observationMeta = "ownmcp/observation";
 
+const attemptOf = (attemptId: string | undefined) => (attemptId === undefined ? {} : { [attemptMeta]: { attemptId } });
+
 const succeeded = (output: Schema.Json, { attemptId, observation }: Omit<Dispatched, "value">) => {
-  const meta = { ...(attemptId === undefined ? {} : { [attemptMeta]: { attemptId } }), ...(observation === undefined ? {} : { [observationMeta]: observation }) };
+  const meta = { ...attemptOf(attemptId), ...(observation === undefined ? {} : { [observationMeta]: observation }) };
   return new McpSchema.CallToolResult({
     content: [{ type: "text", text: JSON.stringify(output) }],
     structuredContent: output,
@@ -75,9 +77,10 @@ const succeeded = (output: Schema.Json, { attemptId, observation }: Omit<Dispatc
   });
 };
 
-const failed = (error: ToolResultError) => {
-  const { content, ...result } = toToolResult(error);
-  return new McpSchema.CallToolResult({ ...result, content: [...content] });
+const failed = (error: ToolResultError, attemptId?: string) => {
+  const { content, _meta, ...result } = toToolResult(error);
+  const named = attemptId === undefined ? [] : [{ type: "text" as const, text: `Attempt id: ${attemptId}` }];
+  return new McpSchema.CallToolResult({ ...result, content: [...content, ...named], _meta: { ..._meta, ...attemptOf(attemptId) } });
 };
 
 type Report = (error: Error) => Effect.Effect<void>;
@@ -93,12 +96,18 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
     const encode = Schema.encodeEffect(json);
     const outputJson = Schema.toCodecJson(output);
     const fits = Schema.decodeUnknownEffect(outputJson, { onExcessProperty: "error" });
-    const fitted = (value: Schema.Json) =>
+    const unfit = (reason: string, attemptId: string | undefined) => {
+      const defect = `The tool ${name} returned a value outside its output schema`;
+      return Effect.andThen(
+        report(new Error(`${defect}: ${reason}`)),
+        annotations.readOnlyHint && attemptId === undefined ? Effect.die(new Error(`${defect}.`)) : Effect.succeed(failed({ _tag: "OutcomeUnknown" }, attemptId)),
+      );
+    };
+    const answered = ({ value, ...meta }: Dispatched) =>
       fits(value).pipe(
-        Effect.as(value),
-        Effect.catch((issue) =>
-          Effect.andThen(report(new Error(`The tool ${name} returned a value outside its output schema: ${issue.message}`)), Effect.die(new Error(`The tool ${name} returned a value outside its output schema.`))),
-        ),
+        Effect.map(() => succeeded(value, meta)),
+        Effect.catchDefect((defect) => Effect.fail(toError(defect))),
+        Effect.catch((error) => unfit(error.message, meta.attemptId)),
       );
     return {
       tool: new McpSchema.Tool({
@@ -127,8 +136,7 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
                 ),
             });
         return call.pipe(
-          Effect.flatMap(({ value, ...meta }) => Effect.map(fitted(value), (output) => succeeded(output, meta))),
-          Effect.catch((error) => Effect.succeed(failed(error))),
+          Effect.matchEffect({ onFailure: (error) => Effect.succeed(failed(error)), onSuccess: answered }),
         );
       },
     };

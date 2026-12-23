@@ -141,7 +141,7 @@ type Listing = {
     readonly _meta?: object | undefined;
   }[];
 };
-type CallResult = { readonly isError?: boolean | undefined; readonly content: readonly object[]; readonly structuredContent?: unknown; readonly _meta?: unknown };
+type CallResult = { readonly isError?: boolean | undefined; readonly content: readonly object[]; readonly structuredContent?: unknown; readonly _meta?: Readonly<Record<string, unknown>> | undefined };
 
 type Connected = {
   readonly wire: Wire;
@@ -550,6 +550,26 @@ describe("the results of a tool registered from the catalog", () => {
       failure: { error: { code: -32603 } },
       errors: [expect.stringMatching(/^The tool stray returned a value outside its output schema: /)],
     });
+  });
+
+  test("answer a write outside the output schema as OutcomeUnknown with its attempt, also when the schema throws or the tool is listed as a read", async () => {
+    const throwing = Schema.Struct({ tool: Schema.String.pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform((): string => { throw new Error("The schema throws."); }), encode: SchemaGetter.passthrough() })) });
+    const catalog = await Effect.runPromise(makeCatalog({ tools: [writeTool, { ...writeTool, name: "throwing", output: throwing }, localTool, readTool("listed_as_read")], resources: [] }));
+    const dispatcher: Dispatcher = { dispatch: ({ tool }) => Effect.succeed({ value: tool === "throwing" ? { tool } : { count: 1 }, ...(tool === "local" ? {} : { attemptId: `h-${tool}` }) }) };
+    const errors: string[] = [];
+    const connected = await open(catalog, dispatcher, (error) => void errors.push(error.message));
+    const answered = async (name: string, args: Record<string, unknown>) => {
+      const { isError, content, structuredContent, _meta } = await connected.callTool(name, args);
+      return { isError, class: _meta?.[errorMeta], attempt: _meta?.["ownmcp/attempt"], named: JSON.stringify(content).includes(`Attempt id: h-${name}`), structuredContent };
+    };
+    const unknown = { isError: true, class: { class: "OutcomeUnknown", code: "outcome_unknown", nextAction: { kind: "check_outcome" } }, structuredContent: undefined };
+    expect([await answered("write", { value: "hello" }), await answered("throwing", { value: "hello" }), await answered("local", { value: "hello" }), await answered("listed_as_read", {})]).toEqual([
+      { ...unknown, attempt: { attemptId: "h-write" }, named: true },
+      { ...unknown, attempt: { attemptId: "h-throwing" }, named: true },
+      { ...unknown, attempt: undefined, named: false },
+      { ...unknown, attempt: { attemptId: "h-listed_as_read" }, named: true },
+    ]);
+    expect(errors.map((error) => error.split(":")[0])).toEqual(["write", "throwing", "local", "listed_as_read"].map((name) => `The tool ${name} returned a value outside its output schema`));
   });
 
   test("return a transformed field of the output in its encoded form", async () => {
