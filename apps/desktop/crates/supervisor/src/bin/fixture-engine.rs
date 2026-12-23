@@ -161,6 +161,14 @@ fn main() {
     }
     record(&state);
     eprintln!("the fixture starts");
+    if mode == "late" {
+        while !state.join("go").exists() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    if mode == "slow" {
+        std::thread::sleep(Duration::from_secs(1));
+    }
     if mode != "unready" {
         say(&format!("ready {}", state.join("engine.sock").display()));
     }

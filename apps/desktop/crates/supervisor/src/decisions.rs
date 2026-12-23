@@ -43,26 +43,30 @@ pub enum Beat {
 pub struct Heartbeat {
     every: Duration,
     hang_after: Duration,
-    answered: Instant,
+    answered: Option<Instant>,
     pinged: Option<Instant>,
 }
 
 impl Heartbeat {
-    pub fn new(every: Duration, hang_after: Duration, now: Instant) -> Heartbeat {
+    pub fn new(every: Duration, hang_after: Duration) -> Heartbeat {
         Heartbeat {
             every,
             hang_after,
-            answered: now,
+            answered: None,
             pinged: None,
         }
     }
 
+    pub fn ready(&mut self, now: Instant) {
+        self.answered = Some(now);
+    }
+
     pub fn answer(&mut self, now: Instant) {
-        self.answered = now;
+        self.answered = self.answered.map(|_| now);
     }
 
     pub fn beat(&mut self, now: Instant) -> Beat {
-        if now.duration_since(self.answered) >= self.hang_after {
+        if self.answered.is_some_and(|answered| now.duration_since(answered) >= self.hang_after) {
             return Beat::Hung;
         }
         if self.pinged.is_some_and(|pinged| now.duration_since(pinged) < self.every) {
@@ -93,27 +97,37 @@ mod tests {
 
     #[test]
     fn five_crashes_inside_the_window_park_the_engine() {
-        assert_eq!(parks(&[0, 10, 20, 30, 40]), [false, false, false, false, true]);
+        assert_eq!(parks(&[0, 20, 40, 60, 80]), [false, false, false, false, true]);
     }
 
     #[test]
     fn five_crashes_spread_over_more_than_the_window_do_not_park() {
-        assert_eq!(parks(&[20, 40, 60, 80, 100]), [false; 5]);
+        assert_eq!(parks(&[20, 60, 100, 140, 180]), [false; 5]);
     }
 
     #[test]
     fn a_crash_exactly_one_window_old_still_counts() {
-        assert_eq!(parks(&[0, 15, 30, 45, 60]), [false, false, false, false, true]);
+        assert_eq!(parks(&[0, 30, 60, 90, 120]), [false, false, false, false, true]);
     }
 
     #[test]
     fn a_crash_just_over_one_window_old_no_longer_counts() {
         let start = Instant::now();
         let mut crashes = Crashes::new(PRODUCT.burst_window, PRODUCT.burst_limit);
-        let parked: Vec<bool> = [0, 15_000, 30_000, 45_000, 60_001]
+        let parked: Vec<bool> = [0, 30_000, 60_000, 90_000, 120_001]
             .map(|millis| crashes.record(start + Duration::from_millis(millis)))
             .into();
         assert_eq!(parked, [false; 5]);
+    }
+
+    #[test]
+    fn five_starts_that_never_get_ready_park_the_engine() {
+        let start = Instant::now();
+        let mut crashes = Crashes::new(PRODUCT.burst_window, PRODUCT.burst_limit);
+        let parked: Vec<bool> = (1..=5)
+            .map(|failed| crashes.record(start + (PRODUCT.ready_within + PRODUCT.restart_delay) * failed))
+            .collect();
+        assert_eq!(parked, [false, false, false, false, true]);
     }
 
     #[test]
@@ -130,7 +144,8 @@ mod tests {
     #[test]
     fn the_engine_is_pinged_once_per_interval_and_hangs_after_the_bound_without_an_answer() {
         let start = Instant::now();
-        let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after, start);
+        let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after);
+        heartbeat.ready(start);
         let beats: Vec<Beat> = [0, 500, 1000, 1500, 14_999, 15_000]
             .map(|millis| heartbeat.beat(start + Duration::from_millis(millis)))
             .into();
@@ -138,9 +153,23 @@ mod tests {
     }
 
     #[test]
+    fn the_hang_bound_starts_when_the_engine_is_ready() {
+        let start = Instant::now();
+        let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after);
+        heartbeat.answer(at(start, 1));
+        let starting = heartbeat.beat(at(start, 18));
+        heartbeat.ready(at(start, 18));
+        assert_eq!(
+            [starting, heartbeat.beat(at(start, 32)), heartbeat.beat(at(start, 33))],
+            [Beat::Ping, Beat::Ping, Beat::Hung]
+        );
+    }
+
+    #[test]
     fn an_answer_moves_the_hang_bound() {
         let start = Instant::now();
-        let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after, start);
+        let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after);
+        heartbeat.ready(start);
         heartbeat.answer(at(start, 10));
         assert_eq!([heartbeat.beat(at(start, 24)), heartbeat.beat(at(start, 25))], [Beat::Ping, Beat::Hung]);
     }

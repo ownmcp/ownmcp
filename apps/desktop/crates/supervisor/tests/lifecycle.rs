@@ -235,6 +235,23 @@ fn an_engine_that_stops_answering_is_ended_and_started_once_more() {
 }
 
 #[test]
+fn an_engine_that_answers_no_ping_until_it_is_ready_stays_past_the_ping_limit() {
+    let state = scratch("blocked");
+    let timing = Timing {
+        ready_within: WITHIN,
+        hang_after: Duration::from_millis(500),
+        ..UNPARKED
+    };
+    let supervisor = supervise_with("late", &state.0, &[], timing, Arc::new(|_: &Status| {}));
+    let started = supervisor.wait_until(WITHIN, |status| status.engine.is_some()).expect("an engine starts");
+    std::thread::sleep(timing.hang_after * 3);
+    std::fs::write(state.0.join("go"), "").expect("the engine may get ready");
+    let ready = running(&supervisor);
+    supervisor.shutdown();
+    assert_eq!((ready.engine, ready.spawns), (started.engine, 1));
+}
+
+#[test]
 fn shutdown_ends_the_engine_and_the_processes_it_started() {
     let state = scratch("tree");
     let supervisor = supervise("family", &state.0, &[]);
