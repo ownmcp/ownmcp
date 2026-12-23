@@ -52,6 +52,18 @@ export const read = (file: string) => (fs.existsSync(file) ? fs.readFileSync(fil
 
 const absolute = (value: string | undefined) => (value !== undefined && path.isAbsolute(value) ? value : undefined);
 
+export const processCount = async (file: string) => {
+  const name = path.basename(file);
+  const found = process.platform === "win32" ? await run(["tasklist.exe", "/FI", `IMAGENAME eq ${name}`, "/FO", "CSV", "/NH"]) : await run(["pgrep", "-x", name]);
+  return found.stdout.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("INFO:")).length;
+};
+
+export const endAll = async (file: string) => {
+  const name = path.basename(file);
+  await (process.platform === "win32" ? run(["taskkill.exe", "/F", "/T", "/IM", name]) : run(["pkill", "-KILL", "-x", name]));
+  await until(async () => (await processCount(file)) === 0, 15_000, `The end of every ${name}`);
+};
+
 export const shown = (ran: Ran) => `exit ${ran.exitCode}, stderr ${JSON.stringify(ran.stderr.trim().slice(-400))}`;
 
 const linux = async (bundle: string): Promise<Target> => {

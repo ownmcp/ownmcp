@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, statSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, renameSync, rmSync, statSync } from "node:fs";
+import path from "node:path";
 import type { Carrier as Native, Connection as Handle, Statement as Prepared, Value } from "@ownmcp/sqlcipher";
 import { Effect, Layer, Predicate, Schema, Semaphore, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
@@ -147,7 +148,7 @@ const acquired = (carrier: Native, options: StoreOptions, key: Uint8Array) =>
     ({ close }) => Effect.sync(close),
   );
 
-const initialized = ({ values }: Opened, identity: string) =>
+const initialized = ({ values, inTransaction }: Opened, identity: string) =>
   attempt("initialize", () => {
     values("BEGIN IMMEDIATE");
     try {
@@ -157,7 +158,7 @@ const initialized = ({ values }: Opened, identity: string) =>
       values(`CREATE TABLE ${migrationsTable} (migration_id integer PRIMARY KEY NOT NULL, created_at datetime NOT NULL DEFAULT current_timestamp, name VARCHAR(255) NOT NULL)`);
       values("COMMIT");
     } catch (cause) {
-      values("ROLLBACK");
+      if (inTransaction()) values("ROLLBACK");
       throw cause;
     }
   });
@@ -237,5 +238,47 @@ export const opened = (options: StoreOptions) =>
   });
 
 export const open = (options: StoreOptions) => Effect.tap(opened(options), (client) => migrated(client, options.migrations, options.atRebuild));
+
+export const syncedDirectory = (directory: string) => {
+  if (process.platform === "win32") return;
+  const handle = openSync(directory, "r");
+  try {
+    fsyncSync(handle);
+  } finally {
+    closeSync(handle);
+  }
+};
+
+const changedBy = (directory: string): ReadonlyArray<string> => (existsSync(directory) || path.dirname(directory) === directory ? [directory] : [directory, ...changedBy(path.dirname(directory))]);
+
+const sidesOf = (file: string) => [`${file}-wal`, `${file}-shm`, `${file}-journal`];
+
+const removed = (files: ReadonlyArray<string>) => {
+  for (const file of files) rmSync(file, { force: true });
+};
+
+export const create = ({ path: file, ...options }: Omit<StoreOptions, "generation" | "journal">) => {
+  const partial = `${file}.partial`;
+  const cleared = () => removed([partial, ...sidesOf(partial)]);
+  return Effect.acquireUseRelease(
+    attempt("create", () => {
+      const changed = changedBy(path.dirname(file));
+      mkdirSync(path.dirname(file), { recursive: true });
+      cleared();
+      return changed;
+    }),
+    (changed) =>
+      Effect.gen(function* () {
+        if (!absent(file)) return yield* refused("StoreExists", "the path already holds a file");
+        yield* Effect.scoped(open({ ...options, path: partial, generation: "fresh", journal: "delete" }));
+        yield* attempt("create", () => {
+          removed(sidesOf(file));
+          renameSync(partial, file);
+          for (const directory of changed) syncedDirectory(directory);
+        });
+      }),
+    () => Effect.ignore(attempt("create", cleared)),
+  );
+};
 
 export const layer = (options: StoreOptions) => Layer.effect(SqlClient.SqlClient)(open(options)).pipe(Layer.provide(Reactivity.layer));

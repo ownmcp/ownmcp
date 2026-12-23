@@ -1,7 +1,7 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import type { Attribution, Observation, RowAttribution } from "@ownmcp/contracts/result";
-import { Clock, DateTime, Deferred, Duration, Effect, Layer, Option, Result, Schema } from "effect";
+import { Cause, Clock, DateTime, Deferred, Duration, Effect, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { SqlError } from "effect/sql";
 import {
@@ -190,10 +190,9 @@ const storeLocked: ToolResultError = { _tag: "StoreLocked" };
 const toolErrorOf = (failure: Failure): ToolResultError => {
   if (failure._tag === "Withdrawn") return grantDenied;
   if (failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return storeLocked;
-  if (failure._tag === "NotDispatchable") return { _tag: "OutcomeUnknown" };
+  if (failure._tag === "NotDispatchable" || failure._tag === "CommittedUnreadable") return { _tag: "OutcomeUnknown" };
   if (failure._tag === "OutsideSchedule") return failure;
   if (failure._tag === "Rejected") return { _tag: failure.error };
-  if (failure._tag === "CommittedUnreadable") return { _tag: "UpstreamChanged" };
   return failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure);
 };
 
@@ -226,8 +225,9 @@ const listedIn = (value: Json) => {
   return items !== undefined && Array.isArray(items) ? items.length : 0;
 };
 
-const fitted = (value: Json, declared: ReadBinding["rows"] = () => []): Effect.Effect<Json, ToolResultError> =>
-  Math.max(listedIn(value), declared(value).length) > ceilings.rows || bytesOf(JSON.stringify(value)) > ceilings.resultBytes ? Effect.fail(resultTooLarge) : Effect.succeed(value);
+export const tooLarge = (value: Json, declaredRows = 0) => Math.max(listedIn(value), declaredRows) > ceilings.rows || bytesOf(JSON.stringify(value)) > ceilings.resultBytes;
+
+const fitted = (value: Json, declared: ReadBinding["rows"] = () => []): Effect.Effect<Json, ToolResultError> => (tooLarge(value, declared(value).length) ? Effect.fail(resultTooLarge) : Effect.succeed(value));
 
 export const cooldownUntil = (reply: SessionReply) =>
   Effect.map(Clock.currentTimeMillis, (receipt) => {
@@ -340,6 +340,8 @@ const leaseLost = (failure: LeaseFailure): ToolResultError => (failure._tag === 
 const receiptOf = (claim: Claim | undefined): Effect.Effect<Dispatched, ToolResultError> =>
   claim === undefined || claim.outcome === null || claim.outcome === "maybe_committed" ? Effect.fail(outcomeUnknown) : Effect.succeed({ value: { duplicateOf: claim.id, outcome: claim.outcome } satisfies Receipt });
 
+const provedUnchanged = (claim: Claim | undefined) => claim !== undefined && (claim.state === "claimed" || claim.outcome === "not_sent" || claim.outcome === "rejected");
+
 export const makeDispatcher = <Tools extends ToolDefinition>(
   journal: Journal,
   settings: Settings,
@@ -424,6 +426,9 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
 
     const verified = (tool: string, effect: Access): Effect.Effect<void, ToolResultError> =>
       Effect.mapError(session.authorities((current) => checked(current, tool, effect)), (error) => (error._tag === "Expired" ? storeLocked : grantDenied));
+
+    const withheld = (claim: string | undefined, refused: Effect.Effect<never, ToolResultError>) =>
+      claim === undefined ? refused : Effect.flatMap(Effect.orElseSucceed(journal.find(claim), () => undefined), (found) => (provedUnchanged(found) ? refused : Effect.fail(outcomeUnknown)));
 
     const fenced = <A, E, R>(tool: string, effect: Access, work: (notAfter: number) => Effect.Effect<A, E, R>) =>
       session.authorities((current, notAfter) => Effect.andThen(checked(current, tool, effect), work(notAfter))).pipe(Effect.catchTag("GrantDenied", () => Effect.fail(new Withdrawn())));
@@ -591,7 +596,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
             return yield* Effect.fail(outcomeUnknown);
           }
           yield* settled(claim, withSpent({ outcome: "committed", value: ran.success }, spent()), "succeeded");
-          return { value: yield* fitted(ran.success), attemptId: claim };
+          return { value: yield* Effect.mapError(fitted(ran.success), () => outcomeUnknown), attemptId: claim };
         }
         const failure = ran.failure;
         if (!marker.set) {
@@ -602,6 +607,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         }
         if (failure._tag === "CommittedUnreadable") {
           yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
+          yield* Effect.logWarning(`The integration cannot read the reply to ${failure.operation} of the tool ${tool}, so it needs a repair.`);
           return yield* Effect.fail(toolErrorOf(failure));
         }
         if (failure._tag === "ProofFailed") {
@@ -650,7 +656,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         return yield* receiptOf(claim);
       });
 
-    const write = (tool: string, binding: WriteBinding, input: Json) =>
+    const write = (tool: string, binding: WriteBinding, input: Json, admittedAs: (claim: string) => void) =>
       Effect.gen(function* () {
         const split = splitControls(input);
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
@@ -679,6 +685,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         );
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         const { _tag, claim } = admitted.success;
+        admittedAs(claim.id);
         const running = held.get(claim.id);
         if (running !== undefined) {
           yield* Deferred.await(running);
@@ -702,14 +709,18 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const binding = bound.get(tool);
         if (binding === undefined) return Effect.die(new Error(`The dispatcher holds no binding for the tool ${tool}.`));
         const effect = isWrite(binding) ? "write" : "read";
-        const running = isWrite(binding) ? write(tool, binding, input) : read(tool, binding, input);
-        return Effect.provideContext(
-          Effect.andThen(
-            verified(tool, effect),
-            Effect.flatMap(Effect.result(running), (result) => Effect.andThen(verified(tool, effect), Effect.fromResult(result))),
-          ),
-          context,
-        );
+        const running = Effect.suspend(() => {
+          let claim: string | undefined;
+          const answering = isWrite(binding) ? write(tool, binding, input, (id) => void (claim = id)) : read(tool, binding, input);
+          const answer = Effect.catchDefect(answering, (defect) => Effect.tapError(withheld(claim, Effect.die(defect)), () => Effect.logError(Cause.die(defect))));
+          return Effect.flatMap(Effect.result(answer), (result) =>
+            Effect.andThen(
+              Effect.catch(verified(tool, effect), (refusal) => withheld(claim, Effect.fail(refusal))),
+              Effect.fromResult(result),
+            ),
+          );
+        });
+        return Effect.provideContext(Effect.andThen(verified(tool, effect), running), context);
       },
     };
     return dispatcher;

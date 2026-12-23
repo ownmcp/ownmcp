@@ -38,6 +38,7 @@ const advapi = dlopen("advapi32.dll", {
 }).symbols;
 
 const user = dlopen("user32.dll", {
+  AllowSetForegroundWindow: { args: [T.u32], returns: T.i32 },
   CloseDesktop: { args: [T.u64], returns: T.i32 },
   CreateDesktopW: { args: [T.ptr, T.ptr, T.ptr, T.u32, T.u32, T.ptr], returns: T.u64 },
 }).symbols;
@@ -197,6 +198,8 @@ const makeJob = () => {
   }
   return job;
 };
+
+export const allowForeground = (pid: number) => user.AllowSetForegroundWindow(pid) !== 0;
 
 const makeDesktop = () => {
   const name = wide(`ownmcp-${crypto.randomUUID()}`);

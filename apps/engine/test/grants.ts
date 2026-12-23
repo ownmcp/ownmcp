@@ -7,6 +7,6 @@ export const noEdit: GrantEdit = { accepted: [], removed: [] };
 export const regranted = (grant: Grant) =>
   Effect.flatMap(Profiles, (profiles) =>
     Effect.flatMap(profiles.access(grant.principal), ({ revision }) =>
-      profiles.save({ grant, expectedRevision: revision, edit: noEdit }, Effect.succeed({ resources: [], tools: grant.known.map((name) => ({ name, effect: "read" as const, integration: "" })) })),
+      profiles.save({ grant, expectedRevision: revision, edit: noEdit }, Effect.succeed({ resources: grant.entries, tools: grant.known.map((name) => ({ name, effect: "read" as const, integration: "" })) })),
     ),
   );

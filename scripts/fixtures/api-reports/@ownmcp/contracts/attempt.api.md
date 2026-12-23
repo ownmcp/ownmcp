@@ -86,6 +86,7 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
     readonly state: Schema.Literal<"maybe_committed">;
     readonly retry: Schema.Literal<"check_first">;
 }>, Schema.Struct<{
+    readonly valueTooLarge: Schema.optionalKey<Schema.Literal<true>>;
     readonly settledAt: Schema.DateTimeUtcFromString;
     readonly principal: Schema.Union<readonly [Schema.Struct<{
         readonly entry: Schema.Literal<"owner">;

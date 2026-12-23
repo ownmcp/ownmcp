@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "no
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { client, field, type Get, GitHubError, readEvent, workflowText } from "./github.ts";
+import { inRepository, isTrain, type Members, readMembers } from "./train-merges.ts";
 
 export const repository = "ownmcp/ownmcp";
 export const fragmentRoot = "changelog.d";
@@ -87,7 +88,7 @@ const fragmentPackage = (file: string): PackageName | undefined => {
   return root === fragmentRoot && name !== undefined && isPackageName(name) ? name : undefined;
 };
 
-export const check = ({ number, title, files, head, bumped = new Set() }: { readonly number: number; readonly title: string; readonly files: readonly Change[]; readonly head: Snapshot; readonly bumped?: ReadonlySet<PackageName> }): readonly string[] => {
+export const check = ({ number, title, files, head, bumped = new Set(), members = new Set() }: { readonly number: number; readonly title: string; readonly files: readonly Change[]; readonly head: Snapshot; readonly bumped?: ReadonlySet<PackageName>; readonly members?: ReadonlySet<number> }): readonly string[] => {
   const errors: string[] = [];
   const surviving = files.filter((file) => file.status !== "D");
   for (const file of surviving) {
@@ -96,7 +97,7 @@ export const check = ({ number, title, files, head, bumped = new Set() }: { read
     const error = fragmentPathError(file.path, head.get(file.path));
     const added = parseFragmentName(path.posix.basename(file.path));
     if (error) errors.push(error);
-    else if (file.status === "A" && added?.number !== number) errors.push(`${file.path}: name the fragment for this pull request, ${number}.`);
+    else if (file.status === "A" && added?.number !== number && !members.has(added?.number ?? 0)) errors.push(`${file.path}: name the fragment for this pull request, ${number}.`);
   }
   for (const file of files) {
     const name = fragmentPackage(file.path);
@@ -278,12 +279,12 @@ const bumps = (base: Snapshot, after: Snapshot): ReadonlyMap<PackageName, string
     }),
   );
 
-export type Pull = { readonly number: number; readonly title: string; readonly files: readonly Change[]; readonly base: Snapshot; readonly after: Snapshot };
+export type Pull = { readonly number: number; readonly title: string; readonly files: readonly Change[]; readonly base: Snapshot; readonly after: Snapshot; readonly members?: ReadonlySet<number> };
 
-export const evaluate = ({ number, title, files, base, after }: Pull): { readonly errors: readonly string[]; readonly needed: readonly string[] } => {
+export const evaluate = ({ number, title, files, base, after, members = new Set() }: Pull): { readonly errors: readonly string[]; readonly needed: readonly string[] } => {
   const bumped = bumps(base, after);
   const errors = [
-    ...check({ number, title, files, head: after, bumped: new Set(bumped.keys()) }),
+    ...check({ number, title, files, head: after, bumped: new Set(bumped.keys()), members }),
     ...[...bumped].flatMap(([name, version]) =>
       foldErrors({ name, version, inventory: inventoryOf(base, name), pending: fragmentFiles(after, name).map((file) => path.posix.basename(file)), changelog: after.get(packages[name].changelog)?.text ?? "" }),
     ),
@@ -385,15 +386,27 @@ export const loadPull = async ({ get, repo, number, head, wait = Bun.sleep }: { 
   return { number, title, files, base, after: await snapshotOf(get, repo, after, texts), main, merge };
 };
 
+export const membersOnTrain = async ({ get, repo, pull, files, members }: { readonly get: Get; readonly repo: string; readonly pull: unknown; readonly files: readonly Change[]; readonly members: Members }): Promise<ReadonlySet<number>> => {
+  const from = field(pull, "head");
+  const train = shaOf(from);
+  if (typeof train !== "string" || !isTrain(repo, field(from, "ref"), field(field(from, "repo"), "full_name"))) return new Set();
+  const held: readonly unknown[] = (await members(train)) ?? [];
+  const added = files.flatMap(({ path: file, status }) => (status === "A" && file.startsWith(`${fragmentRoot}/`) ? (parseFragmentName(path.posix.basename(file))?.number ?? []) : []));
+  const heads = await Promise.all([...new Set(added)].map(async (number) => ({ number, head: shaOf(field((await get(`repos/${repo}/pulls/${number}`)).body, "head")) })));
+  return new Set(heads.filter(({ head }) => held.includes(head)).map(({ number }) => number));
+};
+
 const checkCommand = async () => {
-  const { GH_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: root = "https://api.github.com" } = process.env;
+  const { GH_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: root = "https://api.github.com", GITHUB_SERVER_URL: server = "https://github.com" } = process.env;
   if (!token || !repo) throw new ChangelogError("Set GH_TOKEN and GITHUB_REPOSITORY, as a pull_request_target run does.");
   const pull = field(readEvent(), "pull_request");
   const number = field(pull, "number");
   const head = shaOf(field(pull, "head"));
   if (typeof number !== "number" || typeof head !== "string") throw new ChangelogError("The event holds no pull request number and head.");
-  const loaded = await loadPull({ get: client(token, root).get, repo, number, head });
-  const { errors, needed } = evaluate(loaded);
+  const { get } = client(token, root);
+  const loaded = await loadPull({ get, repo, number, head });
+  const members = await inRepository((folder) => membersOnTrain({ get, repo, pull, files: loaded.files, members: readMembers(folder, `${server}/${repo}`, "main") }));
+  const { errors, needed } = evaluate({ ...loaded, members });
   for (const error of errors) console.error(`::error::${workflowText(error)}`);
   if (errors.length) process.exit(1);
   console.log(`changelog ok on the test merge ${loaded.merge} of ${head} into ${loaded.main}: ${needed.length ? needed.join(", ") : "no fragment needed"}`);
