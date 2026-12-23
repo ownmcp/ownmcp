@@ -7,7 +7,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlClient, SqlError } from "effect/sql";
 import { Carrier } from "./carrier.ts";
 import { availableAt, isKnown } from "./storage.ts";
-import { codedLimitOf, diagnosed, exportLimitOf, limitOf } from "./storage-limit.ts";
+import { codedLimitOf, creationLimitOf, diagnosed, exportLimitOf, limitOf } from "./storage-limit.ts";
 import { open } from "./store.ts";
 import { mirrorAcquire } from "./lifetime.ts";
 import { makeLog, observation, outcome, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
@@ -98,6 +98,21 @@ describe("storage limit diagnosis", () => {
         expect([...seen, coded("SQLITE_IOERR_WRITE"), coded("SQLITE_CANTOPEN")]).toEqual(["volume", "volume", "quota", undefined, undefined, undefined, undefined, "quota", "quota"]);
       } finally {
         atQuota.mockRestore();
+      }
+      expect(await readdir(directory)).toEqual([]);
+    }));
+
+  test("a store that does not open names the volume when its folder takes no file, and no limit when it takes one or is missing", () =>
+    scratch(async (directory) => {
+      const closed = (folder: string) => Effect.runPromise(creationLimitOf(path.join(folder, "store.db"), asSqlError(Object.assign(new Error("unable to open database file"), { code: 14, extendedCode: 14, errno: 14, osErrno: 2, operation: "verify" }))));
+      const withRoom = [await closed(directory), await closed(path.join(directory, "missing"))];
+      const noEntry = spyOn(fs, "writeFileSync").mockImplementation(() => {
+        throw Object.assign(new Error("ENOSPC: no space left on device, open"), { code: "ENOSPC", errno: -28, syscall: "open" });
+      });
+      try {
+        expect([...withRoom, await closed(directory)]).toEqual([undefined, undefined, "volume"]);
+      } finally {
+        noEntry.mockRestore();
       }
       expect(await readdir(directory)).toEqual([]);
     }));

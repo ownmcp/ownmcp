@@ -384,6 +384,26 @@ describe("an engine that starts on a full disk", () => {
       expect({ refused, sent, after }).toEqual({ refused: expect.objectContaining({ _tag: "StorageFull", limit: "volume" }), sent: 0, after: right });
     }));
 
+  test("with no entry left names the full disk to every action, and each works in the same run once there is space", () =>
+    onDisk("full-entries", async (disk) => {
+      const [named = ""] = await joinedIn(disk.root, 1);
+      await (await overRegistry(disk.root, { carrier: disk.carrier })).stop();
+      disk.fill("SQLITE_CANTOPEN");
+      const { site, ask, stop } = await overRegistry(disk.root, { carrier: disk.carrier });
+      const opening = actions.filter(([action]) => action !== "account pause").toReversed();
+      const all = async () => {
+        const answers = [];
+        for (const [action, input] of opening) answers.push(await ask(action, input(named)));
+        return answers;
+      };
+      const refused = await all();
+      const sent = site.requests().length;
+      disk.free();
+      const after = await all();
+      await stop();
+      expect({ refused, sent, after }).toEqual({ refused: opening.map(() => expect.objectContaining({ _tag: "StorageFull", limit: "volume" })), sent: 0, after: opening.map(([, , right]) => right) });
+    }));
+
   test("lists the tools of its accounts to an assistant again once there is space", () =>
     onDisk("full-listed", async (disk) => {
       const [named = ""] = await joinedIn(disk.root, 1);
@@ -405,7 +425,7 @@ describe("an engine that starts on a full disk", () => {
 });
 
 describe("an unlock on a full disk", () => {
-  test("answers StorageFull with no request, and the next call works once there is space", () =>
+  test.each([["byte", undefined], ["entry", "SQLITE_CANTOPEN"]] as const)("with no %s left answers StorageFull with no request, and the next call works once there is space", (_, refusal) =>
     onDisk("full-unlock", async (disk) => {
       const [named = ""] = await joinedIn(disk.root, 1);
       let locked = true;
@@ -413,7 +433,7 @@ describe("an unlock on a full disk", () => {
       const { site, ask, stop } = await overRegistry(disk.root, { carrier: disk.carrier, credentials, unavailable: () => locked });
       const send = () => ask("tool call", { tool: "send_message", account: named, input: { conversation: "c-1", text: "hi" }, intentId: "i-1" });
       const whileLocked = await send();
-      disk.fill();
+      disk.fill(refusal);
       locked = false;
       const refused = [await send(), await ask("limit show", { account: named }), site.requests().length];
       disk.free();

@@ -87,8 +87,10 @@ type Native = Carrier["Service"];
 
 type Connection = Parameters<Native["close"]>[0];
 
-const refused = (code: number, extended: number, message: string, operation: string) =>
-  Object.assign(new Error(message), { code, extendedCode: extended, errno: extended, osErrno: process.platform === "win32" ? 112 : 28, operation });
+const refused = (code: number, extended: number, message: string, operation: string, osErrno = process.platform === "win32" ? 112 : 28) =>
+  Object.assign(new Error(message), { code, extendedCode: extended, errno: extended, osErrno, operation });
+
+const noEntries = (refusal: Refusal | undefined) => refusal === "entries" || refusal === "SQLITE_CANTOPEN";
 
 const refusingCarrier = (full: () => Refusal | undefined, writing: () => void): Native => {
   const statements = new Map<unknown, { readonly connection: Connection; readonly text: string }>();
@@ -102,6 +104,7 @@ const refusingCarrier = (full: () => Refusal | undefined, writing: () => void): 
     }
   };
   const opening = (open: Native["create"]): Native["create"] => (file, key) => {
+    if (noEntries(full())) throw refused(14, 14, "unable to open database file", "verify", 2);
     if (full() !== undefined) throw refused(10, 4874, "disk I/O error", "verify");
     return open(file, key);
   };
@@ -113,7 +116,7 @@ const refusingCarrier = (full: () => Refusal | undefined, writing: () => void): 
     const writes = text === "COMMIT" ? begun.get(connection) !== changes(connection) : !nativeCarrier.inTransaction(connection) && /^(INSERT|UPDATE|DELETE)/u.test(text);
     if (!writes) return;
     writing();
-    if (full() !== undefined) throw refused(13, 13, "database or disk is full", "step");
+    if (full() !== undefined && !noEntries(full())) throw refused(13, 13, "database or disk is full", "step");
   };
   return {
     ...nativeCarrier,
@@ -140,7 +143,7 @@ const untilFull = (grow: (step: number) => void) => {
 
 const filled = (folder: string, refusal: Refusal) => {
   fs.mkdirSync(folder);
-  if (refusal === "entries" || refusal === "SQLITE_CANTOPEN") return untilFull((step) => fs.closeSync(fs.openSync(path.join(folder, `${step}`), "w")));
+  if (noEntries(refusal)) return untilFull((step) => fs.closeSync(fs.openSync(path.join(folder, `${step}`), "w")));
   const filler = fs.openSync(path.join(folder, "bytes"), "w");
   try {
     untilFull(() => fs.writeSync(filler, new Uint8Array(4096)));

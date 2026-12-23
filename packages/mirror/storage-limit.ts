@@ -23,6 +23,7 @@ export interface Evidence {
 const sqliteError = 1;
 const sqliteFull = 13;
 const sqliteIoErr = 10;
+const sqliteCantOpen = 14;
 export const defaultMaxPageCount = 4_294_967_294;
 
 interface Errnos {
@@ -115,8 +116,10 @@ const evidenceAt = (sql: SqlClient.SqlClient, file: string, host: Host) =>
 
 export const diagnosed = (sql: SqlClient.SqlClient, file: string, cause: unknown, host: Host = nodeHost) => Effect.map(evidenceAt(sql, file, host), (evidence) => limitOf(cause, evidence));
 
+export const cannotOpen = (cause: unknown) => nativeOf(cause)?.code === sqliteCantOpen;
+
 export const creationLimitOf = (file: string, cause: unknown, host: Host = nodeHost) =>
-  Effect.map(availableAt(path.dirname(file), host), ({ available }) => limitOf(cause, { ceiling: undefined, available }) ?? ioLimitOf(cause));
+  Effect.map(availableAt(path.dirname(file), host), ({ available }) => limitOf(cause, { ceiling: undefined, available }) ?? (cannotOpen(cause) ? writeLimitIn(path.dirname(file)) : ioLimitOf(cause)));
 
 const fullMessage = "database or disk is full";
 

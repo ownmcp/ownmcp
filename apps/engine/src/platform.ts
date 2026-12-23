@@ -11,7 +11,7 @@ import { Credentials, type StoreState, storeStateOf } from "@ownmcp/mirror/crede
 import { StoreLocked as KeyLocked } from "@ownmcp/mirror/gate";
 import type { FenceCheck, Verdict } from "@ownmcp/mirror/mirror";
 import { type StorageFull, storageFull } from "@ownmcp/mirror/storage-authority";
-import { creationLimitOf, diagnosed } from "@ownmcp/mirror/storage-limit";
+import { cannotOpen, creationLimitOf, diagnosed } from "@ownmcp/mirror/storage-limit";
 import { mirrorStore, StoreRefused } from "@ownmcp/mirror/store";
 import { UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope, Semaphore } from "effect";
@@ -173,7 +173,7 @@ const catalogOf = (store: string, file: string, error: unknown): Effect.Effect<C
 
 const opensLater = (file: string, cause: unknown) => {
   if (cause === undefined) return Effect.succeed(false);
-  return cause instanceof KeyLocked || isStorageFull(cause) ? Effect.succeed(true) : Effect.map(creationLimitOf(file, cause), (limit) => limit !== undefined);
+  return cause instanceof KeyLocked || isStorageFull(cause) || cannotOpen(cause) ? Effect.succeed(true) : Effect.map(creationLimitOf(file, cause), (limit) => limit !== undefined);
 };
 
 const refusedAs = (store: string, file: string) => (error: unknown) => Effect.flatMap(catalogOf(store, file, error), Effect.fail);
