@@ -394,6 +394,17 @@ jobs:
           echo '{"private":true,"type":"module"}' > package.json
           npm install --ignore-scripts --no-audit --no-fund @signalapp/sqlcipher@4.1.0 better-sqlite3-multiple-ciphers@13.2.0
           node cross-open-controls.mjs "$RUNNER_TEMP/cross-open/ours.db" signal.db sqlcipher4.db sqlite3mc.db
+      - name: Download the released Claude Code and Codex
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir -p "$RUNNER_TEMP/assistants"
+          cd "$RUNNER_TEMP/assistants"
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund @anthropic-ai/claude-code@2.1.333 @openai/codex@0.179.0
+      - name: Connect the released Claude Code and Codex to the installed package
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        timeout-minutes: 10
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun apps/engine/test/installed-assistants.ts apps/desktop/target/release/bundle "$RUNNER_TEMP/assistants/node_modules"
 
   package_windows:
     name: package windows-latest
