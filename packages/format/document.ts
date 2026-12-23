@@ -7,7 +7,7 @@ import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Ro
 import { canonicalJson } from "./json.ts";
 import { caseRepeats, sameJson } from "./request.ts";
 import { hostileSlotValues, routeOf } from "./route.ts";
-import { compileSelector, type Projection, select } from "./selector.ts";
+import { bodyOf, compileSelector, type Field, type Projection, select } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
 import { checkStyleSheet, compileTemplate, ViewRejected } from "./view.ts";
 
@@ -82,6 +82,16 @@ export const Paging = Schema.Union([
 ]).pipe(Schema.toTaggedUnion("kind"));
 export type Paging = typeof Paging.Type;
 
+type ListProjection = {
+  readonly each: string;
+  readonly fields: { readonly [name: string]: string | ListProjection };
+};
+const ListProjection: Schema.Codec<ListProjection> = Schema.Struct({
+  each: Schema.String,
+  fields: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.suspend((): Schema.Codec<ListProjection> => ListProjection)])),
+}).annotate({ identifier: "ListProjection" });
+const isListProjection = Schema.is(ListProjection);
+
 export const Operation = Schema.Struct({
   origin: Schema.String,
   method: Schema.Literals(["GET", "POST", "PUT", "PATCH", "DELETE"]),
@@ -89,7 +99,7 @@ export const Operation = Schema.Struct({
   input: Schema.Json,
   request: Schema.optionalKey(Request),
   paging: Schema.optionalKey(Paging),
-  projection: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)]),
+  projection: Schema.Union([Schema.String, ListProjection, Schema.Record(Schema.String, Schema.Union([Schema.String, ListProjection]))]),
   output: Schema.Struct({ schema: Schema.Json, entity: Schema.optionalKey(Name) }),
   effect: Schema.Literals(["read", "write"]),
   class: Name,
@@ -256,7 +266,7 @@ export interface Authorship {
 }
 
 export const authorshipOf = (entity: Entity, row: Json, subject: string | undefined): Authorship => {
-  const body = { value: row, duplicates: new Set<string>(), lossy: new Set<string>() };
+  const body = bodyOf(row);
   const valueAt = (fragment: string | undefined) => {
     const selector = fragment === undefined ? undefined : isFound(compileSelector(fragment));
     return selector === undefined ? undefined : isFound(select(body, selector));
@@ -550,19 +560,33 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     if (anonymous && operation.effect === "write") refuse(at("effect"), "every operation of an anonymous recipe is a read");
 
     const projection = ((): Projection | undefined => {
-      if (typeof operation.projection === "string") {
-        const selector = selectorAt(at("projection"), operation.projection);
+      const definitions = definitionsOf(operation.output.schema);
+      const fieldsAt = (path: Path, sources: ListProjection["fields"], schema: Json | undefined): ReadonlyArray<Field> => {
+        const record = resolved(schema, definitions);
+        const [declared, required] = [propertiesOf(record), requiredOf(record)];
+        const fields = Object.entries(sources).flatMap(([name, source]): ReadonlyArray<Field> => {
+          const place = [...path, name];
+          if (!Object.hasOwn(declared, name)) refuse(place, `the output schema declares no field ${name}`);
+          const value = typeof source === "string" ? { selector: selectorAt(place, source) } : listAt(place, source, own(declared, name));
+          return value?.selector === undefined ? [] : [{ ...value, selector: value.selector, name, required: required.includes(name) }];
+        });
+        for (const name of required) if (!Object.hasOwn(sources, name)) refuse(path, `the projection selects no value for the required field ${name}`);
+        return fields;
+      };
+      const listAt = (path: Path, { each, fields }: ListProjection, schema: Json | undefined) => {
+        const list = resolved(schema, definitions);
+        if (isObject(list) && typesOf(list).includes("array")) return { selector: selectorAt([...path, "each"], each), each: fieldsAt([...path, "fields"], fields, list["items"]) };
+        if (list !== undefined) refuse(path, "the output schema declares no array for this list");
+        return undefined;
+      };
+      const { projection: declaration, output: { schema } } = operation;
+      if (typeof declaration === "string") {
+        const selector = selectorAt(at("projection"), declaration);
         return selector && { _tag: "whole", selector };
       }
-      const declared = propertiesOf(operation.output.schema);
-      const required = requiredOf(operation.output.schema);
-      const fields = Object.entries(operation.projection).flatMap(([name, fragment]) => {
-        if (!Object.hasOwn(declared, name)) refuse(at("projection", name), `the output schema declares no field ${name}`);
-        const selector = selectorAt(at("projection", name), fragment);
-        return selector ? [{ name, selector, required: required.includes(name) }] : [];
-      });
-      for (const name of required) if (!Object.hasOwn(operation.projection, name)) refuse(at("projection"), `the projection selects no value for the required field ${name}`);
-      return { _tag: "fields", fields };
+      if (!isListProjection(declaration)) return { _tag: "fields", fields: fieldsAt(at("projection"), declaration, schema) };
+      const list = listAt(at("projection"), declaration, schema);
+      return list?.selector && { _tag: "each", selector: list.selector, each: list.each };
     })();
 
     const limit = own(document.limits.classes, operation.class);

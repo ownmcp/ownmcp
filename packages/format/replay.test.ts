@@ -541,6 +541,23 @@ describe("runCase with the format mechanisms", () => {
     expect({ attempts: verdict.attempts, calls: calls(verdict) }).toEqual({ attempts: 1, calls: [{ error: "OutcomeUnknown" }] });
   });
 
+  test("returns the declared fields of each row of a page, and UpstreamChanged for a row without a required one", async () => {
+    const listed = compiled((document) => {
+      declareMechanisms(document);
+      at(document, "operations", "listMessages", "output", "schema", "items", "properties").authors = { type: "array", items: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } };
+      at(document, "operations", "listMessages").projection = { each: "#/messages", fields: { id: "#/id", text: "#/body/text", authors: { each: "#/authors", fields: { name: "#/profile/name" } } } };
+    });
+    const page = (messages: ReadonlyArray<Node>, expected: Node): Node => ({ id: "messages", tool: "list_messages", input: { conversation: "c1" }, expect: expected, exchanges: [exchange("/api/conversations/c1/messages", { messages })] });
+    const verdicts = [
+      await replayed(page([{ id: "m1", body: { text: "a", draft: "b" }, authors: [{ profile: { name: "Ada" }, phone: "2" }], phone: "1" }, { id: "m2" }], { result: { items: [{ id: "m1", text: "a", authors: [{ name: "Ada" }] }, { id: "m2" }] } }), listed),
+      await replayed(page([{ id: "m1" }, { body: { text: "a" } }], { error: "UpstreamChanged" }), listed),
+    ];
+    expect(verdicts.map(summary)).toEqual([
+      { passed: true, attempts: 1, claims: 1, failures: [] },
+      { passed: true, attempts: 1, claims: 1, failures: [] },
+    ]);
+  });
+
   describe("a next link", () => {
     const bound = (values: ReadonlyArray<Node>, input: Node = { conversation: "c1" }, generation = 0) => continuationOf("listMessages", JSON.stringify({ account: "", device: "", generation, input, values }));
     const first = (next: string | undefined, input: Node = { conversation: "c1" }, extra: Node = {}): Node => ({

@@ -6,7 +6,7 @@ import { canonicalJson } from "@ownmcp/format/json";
 import type { AuthorSchema } from "@ownmcp/format/profile";
 import { pageCodec } from "@ownmcp/format/replay";
 import { buildRequest } from "@ownmcp/format/request";
-import { type Body, compileSelector, evaluate, readBody, select } from "@ownmcp/format/selector";
+import { type Body, bodyOf, compileSelector, evaluate, readBody, select } from "@ownmcp/format/selector";
 import type { Json } from "@ownmcp/format/source";
 import { toolSchemasOf } from "@ownmcp/format/tool-schema";
 import { type SummaryFailure, summarizeTool, type ToolSummary } from "@ownmcp/format/summary";
@@ -73,7 +73,7 @@ const selected = (body: Body | undefined, fragment: string): Json | undefined =>
 
 const declaredText = (entity: Entity) => (row: Json) =>
   (entity.text ?? []).flatMap((fragment) => {
-    const value = selected({ value: row, duplicates: new Set(), lossy: new Set() }, fragment);
+    const value = selected(bodyOf(row), fragment);
     return typeof value === "string" ? [value] : [];
   }).join("\n");
 
@@ -318,7 +318,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const { output, rows = [] } = operation.declaration;
     const sources = [
       ...(listed && output.entity !== undefined ? attributed(output.entity, (items) => items) : []),
-      ...rows.flatMap(({ pointer, entity }) => attributed(entity, (value) => selected({ value, duplicates: new Set(), lossy: new Set() }, pointer))),
+      ...rows.flatMap(({ pointer, entity }) => attributed(entity, (value) => selected(bodyOf(value), pointer))),
     ];
     return sources.length === 0 ? undefined : (output: Json) => sources.flatMap((source) => source(output));
   };

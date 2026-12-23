@@ -410,6 +410,48 @@ describe("validateRecipe", () => {
     expect(pointersOf(edited([["operations", "listConversations", "paging", "next"], "#/%"]))).toEqual(["/operations/listConversations/paging/next"]);
   });
 
+  test("accepts a list as the whole projection and below a field, and refuses each part the output schema does not declare", () => {
+    const listed = (projection: unknown) => pointersOf(edited([["operations", "listConversations", "projection"], projection]));
+    const message = { type: "object", properties: { id: { type: "string" }, authors: { $ref: "#/$defs/Authors" } }, required: ["id", "authors"] };
+    const schema = { $defs: { Author: { type: "object", properties: { name: { type: "string" } }, required: ["name"] }, Authors: { type: "array", items: { $ref: "#/$defs/Author" } } }, type: "object", properties: { id: { type: "string" }, messages: { type: "array", items: message } }, required: ["id"] };
+    const nested = (id: unknown, authors: unknown) => pointersOf(edited([["operations", "findConversation", "output", "schema"], schema], [["operations", "findConversation", "projection"], { id, messages: { each: "#/messages", fields: { id: "#/id", authors } } }]));
+    const [whole, field] = ["/operations/listConversations/projection", "/operations/findConversation/projection"];
+    expect({
+      whole: listed({ each: "#/items", fields: { id: "#/id", title: "#/title" } }),
+      undeclared: listed({ each: "#/items", fields: { id: "#/id", title: "#/title", secret: "#/secret" } }),
+      unselected: listed({ each: "#/items", fields: { id: "#/id" } }),
+      selectors: listed({ each: "/items", fields: { id: "#/id", title: "title" } }),
+      nested: nested("#/id", { each: "#/authors", fields: { name: "#/name" } }),
+      nestedField: nested("#/id", { each: "#/authors", fields: { name: "#/name", mail: "#/mail" } }),
+      noArray: nested({ each: "#/id", fields: {} }, "#/authors"),
+    }).toEqual({
+      whole: [],
+      undeclared: [`${whole}/fields/secret`],
+      unselected: [`${whole}/fields`],
+      selectors: [`${whole}/each`, `${whole}/fields/title`],
+      nested: [],
+      nestedField: [`${field}/messages/fields/authors/fields/mail`],
+      noArray: [`${field}/id`],
+    });
+  });
+
+  test("reads an object that names the output fields each and fields as a map of fields", () => {
+    const text = { type: "string" };
+    const mapped = (projection: unknown, fields: unknown, further: Node = {}) =>
+      Result.map(
+        validateRecipe(edited([["operations", "findConversation", "output", "schema"], { type: "object", properties: { each: text, fields, ...further }, required: ["each", "fields"] }], [["operations", "findConversation", "projection"], projection], [["operations", "readConversation", "request", "slots", "id", "field"], "each"])),
+        ({ operations }) => {
+          const compiled = operations.get("findConversation")?.projection;
+          return compiled?._tag === "fields" ? compiled.fields.map(({ name }) => name) : compiled?._tag;
+        },
+      );
+    const list = { type: "array", items: { type: "object", properties: { id: text }, required: ["id"] } };
+    expect(mapped({ each: "#/a", fields: "#/b" }, text)).toEqual(Result.succeed(["each", "fields"]));
+    expect(mapped({ each: "#/a", fields: { each: "#/b", fields: { id: "#/id" } } }, list)).toEqual(Result.succeed(["each", "fields"]));
+    expect(mapped({ each: "#/a", fields: { each: "#/b", fields: { id: "#/id" } }, id: "#/id" }, list, { id: text })).toEqual(Result.succeed(["each", "fields", "id"]));
+    expect(pointersOf(edited([["operations", "listConversations", "projection"], { each: "#/items", fields: { id: "#/id", title: "#/title" }, limit: "#/limit" }]))).not.toEqual([]);
+  });
+
   test("projects to a JSON Schema document through the encoded side", () => {
     const projected = Schema.toJsonSchemaDocument(Schema.toEncoded(RecipeDocument));
     expect(JSON.stringify(projected)).toContain(JSON.stringify("^#[0-9A-Fa-f]{6}$"));

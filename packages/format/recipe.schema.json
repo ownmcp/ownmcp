@@ -6,6 +6,32 @@
       "type": "string",
       "pattern": "^#[0-9A-Fa-f]{6}$"
     },
+    "ListProjection": {
+      "type": "object",
+      "properties": {
+        "each": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/ListProjection"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "each",
+        "fields"
+      ],
+      "additionalProperties": false
+    },
     "RecipeDocument": {
       "type": "object",
       "properties": {
@@ -397,9 +423,19 @@
                       "type": "string"
                     },
                     {
+                      "$ref": "#/$defs/ListProjection"
+                    },
+                    {
                       "type": "object",
                       "additionalProperties": {
-                        "type": "string"
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "$ref": "#/$defs/ListProjection"
+                          }
+                        ]
                       }
                     }
                   ]

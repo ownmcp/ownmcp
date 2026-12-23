@@ -291,6 +291,14 @@ describe("diffRecipes", () => {
     ]);
   });
 
+  test("compares a list by its results: a patch for the same fields, a major for another source of one field", () => {
+    const listed = (fields: Node) => (document: Node) => void (at(document, "operations", "listConversations").projection = { each: "#/items", fields });
+    const outcome = ({ level, changes }: RecipeDiff) => ({ level, callers: changes.filter(({ direction }) => direction === "caller").map(({ path, witness }) => ({ path, witness })) });
+    const same = { id: "#/id", title: "#/title" };
+    expect(outcome(compare(unchanged, listed(same)))).toEqual({ level: "patch", callers: [] });
+    expect(outcome(compare(listed(same), listed({ id: "#/id", title: "#/id" })))).toEqual({ level: "major", callers: listCases.map((witness) => ({ path: "/tools/list_conversations", witness })) });
+  });
+
   test("requires a major when an optional input field is removed, because the tool input is closed", () => {
     const unread = (document: Node) => {
       const list = at(document, "operations", "listConversations");

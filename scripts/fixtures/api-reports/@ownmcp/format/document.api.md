@@ -172,7 +172,7 @@ export const Operation: Schema.Struct<{
         readonly next: Schema.String;
         readonly values: Schema.NonEmptyArray<Schema.NonEmptyString>;
     }>]>>;
-    readonly projection: Schema.Union<readonly [Schema.String, Schema.$Record<Schema.String, Schema.String>]>;
+    readonly projection: Schema.Union<readonly [Schema.String, Schema.Codec<ListProjection, ListProjection, never, never>, Schema.$Record<Schema.String, Schema.Union<readonly [Schema.String, Schema.Codec<ListProjection, ListProjection, never, never>]>>]>;
     readonly output: Schema.Struct<{
         readonly schema: Schema.Codec<Schema.Json, Schema.Json, never, never>;
         readonly entity: Schema.optionalKey<Schema.String>;
@@ -318,7 +318,7 @@ export const RecipeDocument: Schema.Struct<{
             readonly next: Schema.String;
             readonly values: Schema.NonEmptyArray<Schema.NonEmptyString>;
         }>]>>;
-        readonly projection: Schema.Union<readonly [Schema.String, Schema.$Record<Schema.String, Schema.String>]>;
+        readonly projection: Schema.Union<readonly [Schema.String, Schema.Codec<ListProjection, ListProjection, never, never>, Schema.$Record<Schema.String, Schema.Union<readonly [Schema.String, Schema.Codec<ListProjection, ListProjection, never, never>]>>]>;
         readonly output: Schema.Struct<{
             readonly schema: Schema.Codec<Schema.Json, Schema.Json, never, never>;
             readonly entity: Schema.optionalKey<Schema.String>;
