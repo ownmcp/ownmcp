@@ -112,7 +112,7 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
     Flag.withDescription(enveloped ? "Reads the tool input as JSON from a file, or from standard input with -." : "Reads the whole input as JSON from a file, or from standard input with -."),
     Flag.optional,
   );
-  const intentFlag = Flag.String("intent-id").pipe(Flag.withDescription("Names the intent of this write: a retry with the same id and input after a lost reply sends nothing new."));
+  const intentFlag = Flag.String("intent-id").pipe(Flag.withDescription("Names the intent of this write: a retry with the same id and input sends only if no earlier attempt could have reached the site."));
   const fieldFlags = Object.fromEntries(fields.map(([name]) => [name, Flag.String(name).pipe(Flag.optional)]));
   const payloadOf = (input: Option.Option<string>, intentId: Option.Option<string>, flagged: ReadonlyArray<readonly [string, Scalar, string]>) =>
     Effect.gen(function* () {
