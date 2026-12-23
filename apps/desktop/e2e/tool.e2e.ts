@@ -32,6 +32,14 @@ const requested = (page: Page) => page.evaluate(() => [...new Set(window.ownmcpS
 
 const run = (page: Page) => page.getByRole("button", { name: "Run" });
 
+const selector = (page: Page) => page.getByRole("combobox", { name: "Account" });
+
+const choose = async (page: Page, name: string) => {
+  await expect(selector(page)).toHaveText("Choose an account");
+  await selector(page).click();
+  await page.getByRole("option", { name, exact: true }).click();
+};
+
 const chip = (page: Page, name: string) => page.locator("[data-slot=account-chip]").getByText(name, { exact: true }).locator("xpath=..");
 
 test("Run shows the result with the desktop grant open, and at none names the tool and account and links to App access for that account", async ({ page }) => {
@@ -66,6 +74,7 @@ test("Run on a tool the desktop grant hides says that the app cannot use it and 
   await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
   await grantDesktop(page, { "alex-morgan": "readWrite" }, ["send_message"]);
   await running(page);
+  await choose(page, "alex-morgan");
   await run(page).click();
   await expect(page.getByRole("alert")).toHaveText(unlisted);
 });
@@ -74,6 +83,7 @@ test("a retry of a submission keeps its intent id and account, and the next subm
   await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
   await grantDesktop(page, { "alex-morgan": "readWrite" });
   await running(page);
+  await choose(page, "alex-morgan");
   await expect(page.getByRole("combobox", { name: "Account" })).toHaveText("alex-morgan");
   await page.evaluate(() => {
     window.ownmcpShell.failing = { _tag: "OutcomeUnknown" };
@@ -122,6 +132,7 @@ test("a retry after a reread drops the account of the submission sends that acco
   await grantDesktop(page, { "alex-morgan": "readWrite", "alex-morgan-consulting": "readWrite" });
   await running(page);
   const account = page.getByRole("combobox", { name: "Account" });
+  await choose(page, "alex-morgan");
   await expect(account).toHaveText("alex-morgan");
   await lose(page);
   await run(page).click();
@@ -159,10 +170,11 @@ test("a retry after the user leaves and reopens the tool view sends the account 
 
 const sent = (page: Page) => page.evaluate(() => window.ownmcpShell.calls.map(({ tool, account, input, intentId }) => ({ tool, account, input, intentId })));
 
-const reopen = async (page: Page) => {
+const reopen = async (page: Page, account?: string) => {
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
   await page.goBack();
+  if (account !== undefined) await choose(page, account);
   await expect(run(page)).toBeEnabled();
 };
 
@@ -170,6 +182,7 @@ test("a retry while the grant hides the tool and after it lists the tool again s
   await page.goto("/tool/linkedin/send_message?text=hi&conversation=c-1");
   await grantDesktop(page, { "alex-morgan": "readWrite" });
   await running(page);
+  await choose(page, "alex-morgan");
   await expect(page.getByRole("combobox", { name: "Account" })).toHaveText("alex-morgan");
   await lose(page);
   await run(page).click();
@@ -194,11 +207,12 @@ test("a write first pressed while the grant hides the tool takes an intent id on
   await page.goto("/tool/linkedin/send_message?text=hi&conversation=c-1");
   await grantDesktop(page, { "alex-morgan": "readWrite" }, ["send_message"]);
   await running(page);
+  await choose(page, "alex-morgan");
   await expect(run(page)).toBeEnabled();
   await run(page).click();
   await expect(page.getByRole("alert")).toHaveText(unlisted);
   await grantDesktop(page, { "alex-morgan": "readWrite" });
-  await reopen(page);
+  await reopen(page, "alex-morgan");
   await run(page).click();
   await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
   const [hidden, listed] = await sent(page);
@@ -210,6 +224,7 @@ test("a write with an unknown outcome keeps its intent id while another write of
   await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
   await grantDesktop(page, { "alex-morgan": "readWrite" });
   await running(page);
+  await choose(page, "alex-morgan");
   const text = page.getByRole("textbox", { name: "text", exact: true });
   await lose(page);
   await run(page).click();
@@ -227,4 +242,168 @@ test("a write with an unknown outcome keeps its intent id while another write of
   expect(other?.input).toEqual({ conversation: "c-1", text: "bye" });
   expect(other?.intentId).not.toBe(lost?.intentId);
   expect(retried).toEqual(lost);
+});
+
+const both = { "alex-morgan": "readWrite", "alex-morgan-consulting": "readWrite" } as const;
+
+const connect = (page: Page, labels: Readonly<Record<string, string>>) =>
+  page.evaluate((labels) => {
+    window.ownmcpShell.access = {
+      ...window.ownmcpShell.access,
+      accounts: Object.entries(labels).map(([selector, label]) => ({ selector, label, integration: "linkedin", state: "active" as const })),
+    };
+  }, labels);
+
+const refocus = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
+const reason = "Choose an account to run this tool.";
+
+test("a write with two accounts asks for one, and each try to run without it leads to the closed selector and sends nothing", async ({ page }) => {
+  await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
+  await grantDesktop(page, both);
+  await expect(selector(page)).toHaveText("");
+  await expect(page.getByText(reason)).toHaveCount(0);
+  await running(page);
+  await expect(selector(page)).toHaveText("Choose an account");
+  await expect(page.getByText(reason)).toBeVisible();
+  await expect(run(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(run(page)).toHaveAccessibleDescription(reason);
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  const text = page.getByRole("textbox", { name: "text", exact: true });
+  const tries = [
+    () => page.keyboard.press("Enter"),
+    ...["Enter", "Space"].map((key) => async () => {
+      await run(page).focus();
+      await expect(run(page)).toBeFocused();
+      await page.keyboard.press(key);
+    }),
+    () => run(page).click({ force: true }),
+  ];
+  for (const tryToRun of tries) {
+    await text.focus();
+    await tryToRun();
+    await expect(selector(page)).toBeFocused();
+    await expect(selector(page)).toHaveAttribute("aria-expanded", "false");
+  }
+  expect(await calls(page)).toEqual([]);
+  await choose(page, "alex-morgan-consulting");
+  await expect(page.getByText(reason)).toHaveCount(0);
+  await expect(run(page)).toHaveAccessibleDescription("");
+  await text.fill("");
+  await text.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("missing or unusable values: text");
+  await expect(text).toBeFocused();
+  await text.fill("hi");
+  await text.press("Enter");
+  await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
+  expect((await calls(page)).map(({ account }) => account)).toEqual(["alex-morgan-consulting"]);
+});
+
+test("a page that asked for an account picks none when one of the two goes away", async ({ page }) => {
+  await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
+  await grantDesktop(page, both);
+  await running(page);
+  await expect(selector(page)).toHaveText("Choose an account");
+  await connect(page, { "alex-morgan-consulting": "Alex Consulting" });
+  await refocus(page);
+  await selector(page).click();
+  await expect(page.getByRole("option")).toHaveText(["Alex Consulting"]);
+  await page.keyboard.press("Escape");
+  await expect(selector(page)).toHaveText("Choose an account");
+  await expect(run(page)).toHaveAccessibleDescription(reason);
+});
+
+test("a chosen account stays through a failed write, a finished one, a focus reread and a 60 s reread", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
+  await grantDesktop(page, both);
+  await running(page);
+  await choose(page, "alex-morgan-consulting");
+  await lose(page);
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText(lookFirst);
+  await connect(page, { "alex-morgan": "Alex Morgan", "alex-morgan-consulting": "Alex Consulting" });
+  await refocus(page);
+  await expect(selector(page)).toHaveText("Alex Consulting");
+  await retry(page);
+  await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
+  await connect(page, { "alex-morgan": "Alex Morgan", "alex-morgan-consulting": "Morgan Consulting" });
+  await page.clock.fastForward("01:00");
+  await expect(selector(page)).toHaveText("Morgan Consulting");
+  await expect(run(page)).toBeEnabled();
+});
+
+const two = { "alex-morgan": "Alex Morgan", "alex-morgan-consulting": "Alex Consulting" };
+
+const openOnOnlyAccount = async (page: Page, hidden: ReadonlyArray<string> = []) => {
+  await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
+  await grantDesktop(page, both, hidden);
+  await connect(page, { "alex-morgan-consulting": "Alex Consulting" });
+  await running(page);
+  await expect(selector(page)).toHaveText("Alex Consulting");
+  await expect(run(page)).toBeEnabled();
+};
+
+test("a write that starts on the only account asks once a second one is connected", async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await connect(page, two);
+  await refocus(page);
+  await expect(selector(page)).toHaveText("Choose an account");
+  await page.getByRole("textbox", { name: "text", exact: true }).press("Enter");
+  await expect(selector(page)).toBeFocused();
+  expect(await calls(page)).toEqual([]);
+});
+
+test("Run on the only account sends nothing and asks when a second one was connected since the last reread", async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await connect(page, two);
+  await page.getByRole("textbox", { name: "text", exact: true }).press("Enter");
+  await expect(selector(page)).toHaveText("Choose an account");
+  await expect(run(page)).toHaveAccessibleDescription(reason);
+  expect(await calls(page)).toEqual([]);
+});
+
+test("Run on the only account sends nothing when the account list cannot be read, and the next Run that sends clears the error", async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await page.evaluate(() => {
+    window.ownmcpShell.accountsFailing = { _tag: "OutcomeUnknown" };
+  });
+  const text = page.getByRole("textbox", { name: "text", exact: true });
+  await text.press("Enter");
+  await expect(page.getByRole("alert")).toHaveText("This tool could not be loaded. OwnMCP got no answer. This page loads again every minute and when you return to the window. Quit and reopen OwnMCP if this keeps happening.");
+  await expect(run(page)).toBeEnabled();
+  expect(await calls(page)).toEqual([]);
+  await page.evaluate(() => {
+    window.ownmcpShell.accountsFailing = null;
+  });
+  await text.press("Enter");
+  await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(await calls(page)).toHaveLength(1);
+});
+
+test("a lost write on the only account keeps it for its own fields alone once a second one is connected", async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await lose(page);
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText(lookFirst);
+  await connect(page, two);
+  await refocus(page);
+  const text = page.getByRole("textbox", { name: "text", exact: true });
+  await text.fill("bye");
+  await expect(selector(page)).toHaveText("Choose an account");
+  await text.fill("hi");
+  await expect(selector(page)).toHaveText("Alex Consulting");
+  const { lost, retried } = await retry(page);
+  expect(retried).toEqual(lost);
+});
+
+test("a refused run of a hidden tool on the only account does not choose it for the next write", async ({ page }) => {
+  await openOnOnlyAccount(page, ["send_message"]);
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText(unlisted);
+  await grantDesktop(page, both);
+  await connect(page, two);
+  await refocus(page);
+  await expect(selector(page)).toHaveText("Choose an account");
 });

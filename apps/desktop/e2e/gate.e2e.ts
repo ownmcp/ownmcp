@@ -628,12 +628,13 @@ const unknownOutcome = 'This tool did not finish running. OwnMCP did not get an 
 
 const intent = /^[A-Za-z0-9_-]{1,128}$/;
 
-test("a link to an open write with its fields in another order retries the write with its intent id after a visit to Settings", async ({ page }) => {
+test("a link to an open write with its fields in another order retries the write with its intent id after a visit to Settings, and then asks for the next account", async ({ page }) => {
   await listenForLinks(page);
   await load(page, "/settings");
   await page.evaluate((state) => window.ownmcpShell.phase(state), running);
   await grantSend(page);
   await deliver(page, ...sendLink("conversation=c-1&text=hi"));
+  await pick(page, "alex-morgan");
   await losing(page, true);
   await press(page, 1);
   await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
@@ -645,14 +646,17 @@ test("a link to an open write with its fields in another order retries the write
   const [first, retried] = await sentCalls(page);
   expect(first?.intentId).toMatch(intent);
   expect(retried).toEqual(first);
+  await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
+  await expect(account(page)).toHaveText("Choose an account");
 });
 
-test("a second link to the open tool applies its fields, retries the open write when only the order differs and starts a new one for a changed value", async ({ page }) => {
+test("a second link to the open tool applies its fields, retries the open write when only the order differs and asks for the account of a changed one", async ({ page }) => {
   await listenForLinks(page);
   await load(page, "/settings");
   await page.evaluate((state) => window.ownmcpShell.phase(state), running);
   await grantSend(page);
   await deliver(page, ...sendLink("conversation=c-1&text=hi"));
+  await pick(page, "alex-morgan");
   await losing(page, true);
   await press(page, 1);
   await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
@@ -663,6 +667,11 @@ test("a second link to the open tool applies its fields, retries the open write 
   await deliver(page, ...sendLink("conversation=c-1&text=bye"));
   await expect(page.getByRole("textbox", { name: "text", exact: true })).toHaveValue("bye");
   await losing(page, false);
+  await expect(account(page)).toHaveText("Choose an account");
+  await page.getByRole("textbox", { name: "text", exact: true }).press("Enter");
+  await expect(account(page)).toBeFocused();
+  expect(await sentCalls(page)).toHaveLength(2);
+  await pick(page, "alex-morgan");
   await press(page, 3);
   await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
   expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1, 2, 3]);
@@ -678,7 +687,7 @@ const both = ["alex-morgan", "alex-morgan-consulting"];
 const account = (page: Page) => page.getByRole("combobox", { name: "Account" });
 
 const pick = async (page: Page, name: string) => {
-  await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Run" })).not.toHaveAttribute("disabled");
   await account(page).click();
   await page.getByRole("option", { name, exact: true }).click();
   await expect(account(page)).toHaveText(name);
@@ -715,7 +724,7 @@ test("a link back to an open write after another write of the tool succeeds open
   expect(retried).toEqual(lost);
 });
 
-test("a reopened tool takes the account of the latest open write of the form it shows, else of the latest open write of the tool", async ({ page }) => {
+test("a reopened tool takes the account of the latest open write of the form it shows, and asks for one when that form has none", async ({ page }) => {
   await listenForLinks(page);
   await load(page, "/settings");
   await page.evaluate((state) => window.ownmcpShell.phase(state), running);
@@ -733,7 +742,7 @@ test("a reopened tool takes the account of the latest open write of the form it 
   await reopen(page, "conversation=c-1&text=hi");
   await expect(account(page)).toHaveText("alex-morgan-consulting");
   await reopen(page, "conversation=c-1&text=bye");
-  await expect(account(page)).toHaveText("alex-morgan-consulting");
+  await expect(account(page)).toHaveText("Choose an account");
   await pick(page, "alex-morgan");
   await press(page, 4);
   await reopen(page, "conversation=c-1&text=hi");

@@ -32,8 +32,7 @@ export const submissionFor = (tool: string, account: string, fields: Inputs, inp
 
 export const openAccount = (tool: string, fields: Inputs) => {
   const form = formOf(fields);
-  const open = [...unresolved.values()].filter((submission) => submission.tool === tool).reverse();
-  return (open.find((submission) => submission.form === form) ?? open[0])?.account ?? null;
+  return [...unresolved.values()].filter((submission) => submission.tool === tool && submission.form === form).at(-1)?.account ?? null;
 };
 
 export const answered = (submission: Submission) => {
