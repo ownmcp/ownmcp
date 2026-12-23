@@ -112,10 +112,10 @@ describe("ChromeSupervisor with a stand-in browser", () => {
     });
   }, 40_000);
 
-  test("a browser and its helper that ignore Browser.close and the closed pipe are ended by step 2 after 5 s", async () => {
+  test("a browser that ignores Browser.close and the closed pipe is ended by step 2 after 5 s, and its helper that outlives it is ended too", async () => {
     await withData(async (data, layout) => {
       const stopped = await stopsOf(standInExecutable(data, "ignores-close"), layout);
-      expect({ ...shape(stopped), afterFirstStep: (stopped.leaderMs ?? 0) >= 5000, left: await holders(layout) }).toEqual({ step: 2, helpersKilled: false, zero: true, afterFirstStep: true, left: [] });
+      expect({ ...shape(stopped), afterFirstStep: (stopped.leaderMs ?? 0) >= 5000, left: await holders(layout) }).toEqual({ step: 2, helpersKilled: process.platform !== "win32", zero: true, afterFirstStep: true, left: [] });
     });
   }, 60_000);
 
@@ -133,7 +133,14 @@ describe("ChromeSupervisor with a stand-in browser", () => {
     });
   }, 40_000);
 
-  posixOnly("a browser that ignores SIGTERM is ended by step 3", async () => {
+  posixOnly("the stop ends when only a zombie is left in the process group and a helper outside it holds the profile for 15 s after the browser exits", async () => {
+    await withData(async (data, layout) => {
+      const stopped = await stopsOf(standInExecutable(data, "leaves-zombie"), layout);
+      expect({ helpersKilled: stopped.helpersKilled, resolved: stopped.resolved, left: await holders(layout) }).toEqual({ helpersKilled: true, resolved: true, left: [] });
+    });
+  }, 60_000);
+
+  posixOnly("a browser and its helper that ignore SIGTERM are ended by step 3", async () => {
     await withData(async (data, layout) => {
       const stopped = await stopsOf(standInExecutable(data, "ignores-terminate"), layout);
       expect({ ...shape(stopped), left: await holders(layout) }).toEqual({ step: 3, helpersKilled: false, zero: true, left: [] });
