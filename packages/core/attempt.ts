@@ -1,6 +1,7 @@
 import type { AttemptRecord, AttemptRequest, AttemptState, AttemptWriter } from "@ownmcp/contracts/attempt";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { DateTime, Effect, Option, Result } from "effect";
+import { tooLarge } from "./dispatcher.ts";
 import { type Authorities, type Authority, authorize, type Call, desktopScope, type Fenced, grantDenied, type GrantDenied, idOf, isWrite, ownerScope, type Scope, scopeOf, type Unlisted } from "./grant.ts";
 import type { ListedAttempt, StoredAttempt } from "./journal.ts";
 
@@ -37,7 +38,9 @@ export const writerOf = (scope: Scope): AttemptWriter => {
 const stateOf = (scope: Scope, { record, settledAt }: Found): Result.Result<AttemptState, LookupFailure> => {
   const principal = writerOf(scope);
   if (record.state === "pending") return Result.succeed({ ...record, principal });
-  return settledAt === null ? Result.fail(outcomeUnknown) : Result.succeed({ ...record, principal, settledAt: DateTime.makeUnsafe(settledAt) });
+  if (settledAt === null) return Result.fail(outcomeUnknown);
+  const stated = { principal, settledAt: DateTime.makeUnsafe(settledAt) };
+  return Result.succeed(record.state === "committed" && tooLarge(record.value) ? { ...record, ...stated, value: null, valueTooLarge: true } : { ...record, ...stated });
 };
 
 export type { Authorities };

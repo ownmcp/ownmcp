@@ -225,8 +225,9 @@ const listedIn = (value: Json) => {
   return items !== undefined && Array.isArray(items) ? items.length : 0;
 };
 
-const fitted = (value: Json, declared: ReadBinding["rows"] = () => []): Effect.Effect<Json, ToolResultError> =>
-  Math.max(listedIn(value), declared(value).length) > ceilings.rows || bytesOf(JSON.stringify(value)) > ceilings.resultBytes ? Effect.fail(resultTooLarge) : Effect.succeed(value);
+export const tooLarge = (value: Json, declaredRows = 0) => Math.max(listedIn(value), declaredRows) > ceilings.rows || bytesOf(JSON.stringify(value)) > ceilings.resultBytes;
+
+const fitted = (value: Json, declared: ReadBinding["rows"] = () => []): Effect.Effect<Json, ToolResultError> => (tooLarge(value, declared(value).length) ? Effect.fail(resultTooLarge) : Effect.succeed(value));
 
 export const cooldownUntil = (reply: SessionReply) =>
   Effect.map(Clock.currentTimeMillis, (receipt) => {
