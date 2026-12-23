@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { accountLayout } from "@ownmcp/browser/profile";
+import { undeletable } from "../../../packages/browser/test/support.ts";
 
 const main = path.join(import.meta.dir, "main.ts");
 const identifier = "dev.ownmcp.desktop";
@@ -112,6 +114,36 @@ describe("ownmcp-engine doctor --reset", () => {
       await rm(home, { recursive: true, force: true });
     }
   }, 60_000);
+
+  test.skipIf(process.getuid?.() === 0)("a file that cannot be deleted leaves the reset incomplete, the output names the profile and the next step, and a second reset finishes", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "ownmcp-doctor-reset-"));
+    try {
+      const { env, data } = placed(home);
+      const [a, b, legacy] = [accountLayout(data, "a").profile, accountLayout(data, "b").profile, path.join(data, "profile")];
+      for (const profile of [a, b, legacy]) write(profile, { "Default/Network/Cookies": "session canary" });
+      const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => (value === undefined || key === "XDG_DATA_HOME" ? [] : [[key, value]])));
+      const reset = async () => {
+        const child = Bun.spawn([process.execPath, main, "doctor", "--reset=browser-profile"], { env: { ...inherited, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+        const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
+        return { exitCode, stdout: stdout.split("\n").filter(Boolean).slice(3).map((line) => line.replace(/fully deleted \([A-Z]+\)/, "fully deleted (CODE)")), stderr, left: [a, b, legacy].map((profile) => existsSync(profile)) };
+      };
+      const release = await undeletable(path.join(b, "Default", "Network", "Cookies"));
+      try {
+        expect(await reset()).toEqual({
+          exitCode: 1,
+          stdout: [`incomplete: the profile ${b} is not fully deleted (CODE). Some sign-ins may already be deleted. Close every program that uses the profile and check that you are allowed to delete it, then run the reset again.`],
+          stderr: "",
+          left: [false, true, true],
+        });
+      } finally {
+        await release();
+      }
+      expect(await reset()).toEqual({ exitCode: 0, stdout: ["cleared: every sign-in held in the listed profiles"], stderr: "", left: [false, false, false] });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   test("an engine that holds the engine fence but answers no status call leaves the reset pending, and the profile stays", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "ownmcp-doctor-reset-"));
     try {

@@ -123,7 +123,16 @@ const browserProfile = Effect.scoped(Effect.gen(function* () {
     yield* Console.log("pending: the engine is running or stopping. Quit OwnMCP, then run the reset again.");
     return yield* new ResetPending();
   }
-  const reset = yield* Effect.orDie(resetProfiles(layouts));
+  const reset = yield* resetProfiles(layouts).pipe(
+    Effect.catch((failure) =>
+      failure.profile === undefined
+        ? Effect.die(failure)
+        : Effect.andThen(
+            Console.log(`incomplete: the profile ${failure.profile} is not fully deleted (${failure.detail}). Some sign-ins may already be deleted. Close every program that uses the profile and check that you are allowed to delete it, then run the reset again.`),
+            Effect.fail(new ResetPending()),
+          ),
+    ),
+  );
   if (reset._tag === "Pending") {
     yield* Console.log(`pending: a process still holds the profile ${reset.profile}. Quit OwnMCP and every Chrome on it, then run the reset again.`);
     return yield* new ResetPending();

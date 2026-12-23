@@ -14,7 +14,7 @@ export class NoAnswer extends Schema.TaggedError<NoAnswer>()("NoAnswer", { metho
 
 export class Refused extends Schema.TaggedError<Refused>()("Refused", { method: Schema.String, detail: Schema.String }) {}
 
-export class SetupFailed extends Schema.TaggedError<SetupFailed>()("SetupFailed", { setup: Schema.String, detail: Schema.String }) {}
+export class SetupFailed extends Schema.TaggedError<SetupFailed>()("SetupFailed", { setup: Schema.String, detail: Schema.String, profile: Schema.optionalKey(Schema.String) }) {}
 
 export class ProfileHeld extends Schema.TaggedError<ProfileHeld>()("ProfileHeld", {
   profile: Schema.String,

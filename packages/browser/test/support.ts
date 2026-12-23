@@ -55,6 +55,22 @@ export const alive = (pid: number) => {
 
 export const longRunning = (args: ReadonlyArray<string>) => Bun.spawn([process.execPath, path.join(import.meta.dir, "idle.ts"), ...args], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
 
+export const undeletable = async (file: string) => {
+  if (process.platform !== "win32") {
+    chmodSync(path.dirname(file), 0o500);
+    return async () => chmodSync(path.dirname(file), 0o700);
+  }
+  const script = "$ErrorActionPreference = 'Stop'; $held = [IO.File]::Open($env:HELD_FILE, 'Open', 'Read', 'None'); 'open'; Start-Sleep 60";
+  const holder = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", script], { env: { ...process.env, HELD_FILE: file }, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const { value } = await holder.stdout.getReader().read();
+  const line = new TextDecoder().decode(value).trim();
+  if (line !== "open") throw new Error(`${file} is not held open: ${line}`);
+  return async () => {
+    holder.kill();
+    await holder.exited;
+  };
+};
+
 export const withEnvironment = async <A>(values: Readonly<Record<string, string>>, use: () => Promise<A>) => {
   const before = Object.keys(values).map((name) => [name, process.env[name]] as const);
   Object.assign(process.env, values);
