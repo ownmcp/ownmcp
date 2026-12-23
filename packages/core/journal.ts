@@ -402,6 +402,11 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       return row;
     });
 
+  const unsentAsIs = encodeAttempt({ state: "not_sent", retry: "as_is" });
+
+  const detached = (claim: string) =>
+    Effect.map(sql`UPDATE claim SET intent = NULL, repeat_of = NULL WHERE id = ${claim} AND state = 'released' AND attempt = ${unsentAsIs} RETURNING id`, (rows) => rows.length > 0);
+
   const cooling = (account: string, origin: string, now: number) =>
     Effect.gen(function* () {
       const [row] = yield* sql<{ readonly until: number }>`SELECT until FROM cooldown WHERE account = ${account} AND origin = ${origin} AND until > ${now}`;
@@ -415,7 +420,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         const { account, origin } = admission;
         if (admission.effect === "write") {
           const found = yield* matching(admission, now);
-          if (found !== undefined) return resolved(found);
+          if (found !== undefined && !(yield* detached(found.id))) return resolved(found);
         }
         yield* opened(now);
         yield* cooling(account, origin, now);
