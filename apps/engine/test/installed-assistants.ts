@@ -34,6 +34,7 @@ await script(async () => {
   onFinish(async () => {
     await target.remove();
   });
+  const unrelated = scratch("unrelated");
   onFinish(async () => {
     await endAll(target.shell);
     await endAll(target.engine);
@@ -47,7 +48,7 @@ await script(async () => {
     "codex-cli": ["node", path.resolve(modules, "@openai", "codex", "bin", "codex.js")],
   };
   const added = async (client: keyof typeof programs) => {
-    const connected = await run([target.command, "client", "connect", "--client", client, "--json"], { env: inherited, cwd: scratch("unrelated"), timeoutMs: 30_000 });
+    const connected = await run([target.command, "client", "connect", "--client", client, "--json"], { env: inherited, cwd: unrelated, timeoutMs: 30_000 });
     if (connected.exitCode !== 0) throw new Error(`client connect failed: ${shown(connected)}`);
     const [, ...args] = givenBy(connected.stdout).add;
     const ran = await run([...programs[client], ...args], { env, timeoutMs: 60_000 });
