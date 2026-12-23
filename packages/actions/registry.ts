@@ -206,7 +206,7 @@ export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.option
 export type ClientProfile = typeof ClientProfile.Type;
 
 export const clientList = action("client list", {
-  description: "Lists the client profiles of this device, each with its label, its last use and its desktop-control switch.",
+  description: "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use and its desktop-control switch.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",

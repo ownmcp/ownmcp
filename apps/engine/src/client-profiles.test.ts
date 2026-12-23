@@ -6,7 +6,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { type Grant, GrantAccess, type GrantSave, type Level } from "@ownmcp/contracts/grant";
 import { type CurrentTool, listed as listedFor } from "@ownmcp/core/grant";
 import { actionCommands } from "@ownmcp/actions/cli";
-import { actions } from "@ownmcp/actions/registry";
+import { actions, type ClientProfile } from "@ownmcp/actions/registry";
 import { BunServices } from "@effect/platform-bun";
 import { Command } from "effect/cli";
 import type { Executor } from "@ownmcp/core/executor";
@@ -96,6 +96,15 @@ const daemon = async (env: Environment) => {
   };
 };
 
+const daemonWith = async (env: Environment, profiles: readonly ClientProfile[]) => {
+  const first = await daemon(env);
+  await cli(env, ["client", "list"]);
+  await first.stop();
+  fs.mkdirSync(path.dirname(first.store), { recursive: true });
+  fs.writeFileSync(first.store, JSON.stringify({ profiles }));
+  return daemon(env);
+};
+
 const answerTo = async (target: Endpoint, profile: string, request: object) => {
   const duplex = await within(Effect.runPromise(dial(target).pipe(Effect.provide(Transport.layer))));
   closers.push(async () => duplex.destroy());
@@ -151,6 +160,8 @@ const eventually = async <A>(read: () => Promise<A>, wanted: A) => {
   }
   return seen;
 };
+
+const idsOf = (output: unknown) => (output as { readonly profiles: readonly ClientProfile[] }).profiles.map(({ id }) => id);
 
 const everyProfile = ["ownmcp_attempt_list", "ownmcp_attempt_show"];
 
@@ -219,12 +230,7 @@ describe("client profiles", () => {
 
   test("a command-line call acts as the owner and reads any profile, and an MCP call acts as its own profile", async () => {
     const env = environment();
-    const first = await daemon(env);
-    await cli(env, ["client", "list"]);
-    await first.stop();
-    fs.mkdirSync(path.dirname(first.store), { recursive: true });
-    fs.writeFileSync(first.store, JSON.stringify({ profiles: [{ id: "default", desktopControl: true }, { id: "work", desktopControl: false }] }));
-    await daemon(env);
+    await daemonWith(env, [{ id: "default", desktopControl: true }, { id: "work", desktopControl: false }]);
     const client = await mcp(env, "acting-assistant");
     const work = { effectiveFor: { _tag: "group", profile: "work" } };
     const viaCli = (await cli(env, ["settings", "show", "--input", "-"], JSON.stringify(work))).output;
@@ -233,6 +239,34 @@ describe("client profiles", () => {
       viaCli: { autostart: false, effective: { state: "blocked", source: "group_off" } },
       viaMcp: { isError: true, ownProfileOnly: true },
     });
+  });
+
+  test("an assistant reads its own profile alone from client list, and the owner on the command line reads every profile", async () => {
+    const env = environment();
+    await daemonWith(env, [{ id: "default", desktopControl: true }, { id: "work", label: "Work app", desktopControl: false }]);
+    const client = await mcp(env, "listing-assistant");
+    const answer = await within(client.callTool({ name: "ownmcp_client_list", arguments: {} }));
+    expect({ own: idsOf(answer.structuredContent), text: ["work", "Work app"].filter((name) => JSON.stringify(answer).includes(name)), owner: idsOf((await cli(env, ["client", "list"])).output) }).toEqual({
+      own: ["default"],
+      text: [],
+      owner: ["default", "work"],
+    });
+  });
+
+  test("an assistant whose profile is named local-user reads its own profile alone from client list", async () => {
+    const env = environment();
+    await daemonWith(env, [{ id: "default", desktopControl: true }, { id: "local-user", desktopControl: true }]);
+    const client = await mcp(env, "named-assistant", ["--client-profile", "local-user"]);
+    expect(idsOf((await within(client.callTool({ name: "ownmcp_client_list", arguments: {} }))).structuredContent)).toEqual(["local-user"]);
+  });
+
+  test("the shim opens a session for a second registered profile and ends with exit code 8 for an unknown one", async () => {
+    const env = environment();
+    await daemonWith(env, [{ id: "default", desktopControl: true }, { id: "work", desktopControl: false }]);
+    const second = await listed(await mcp(env, "second-assistant", ["--client-profile", "work"]));
+    const shim = Bun.spawn([process.execPath, entry, "stdio", "--client-profile", "nobody"], { env, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+    children.push(shim);
+    expect({ second, unknown: await within(shim.exited) }).toEqual({ second: everyProfile, unknown: 8 });
   });
 
   test("a refused profile, action or flag names the field of the input it came from", async () => {
