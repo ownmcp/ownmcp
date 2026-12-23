@@ -1314,6 +1314,21 @@ describe("the sign-in window of an account", () => {
     return { close, signedIn };
   };
 
+  test("a sign-in without expiry in the window of a that is open when the engine stops lasts after the restart, and no page of that window loads again", async () => {
+    const observed = await using([enrolled("a")], async (engine, site) => {
+      const { signedIn } = await windowInReadChrome(engine, site);
+      if (readsBeside) await continueWhereLeft(signedIn.generation);
+      await oldPageIn(site, signedIn);
+      const next = await restarted(engine, async (successor) => {
+        const read = await readUnseen(successor);
+        await Bun.sleep(2_000);
+        return { read, unexplained: unexplainedPages(successor.watch.watched(), []) };
+      });
+      return { next, stopped: engine.watch.watched().every(({ stopped }) => stopped), loads: await requestsAt(site, "status") };
+    });
+    expect(observed).toEqual({ next: { read: { answer: { id: "a" }, windows: [] }, unexplained: [] }, stopped: true, loads: 1 });
+  }, 120_000);
+
   const closedPage = async (closing: { readonly generation: Watched; readonly page: string }) => {
     await Effect.runPromise(closing.generation.chrome.call("Target.closeTarget", { targetId: closing.page }));
     await settles(async () => !(await stillOpen(closing)), "The end of the page");

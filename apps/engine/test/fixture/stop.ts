@@ -168,6 +168,36 @@ describe("the stop of an engine while a sign-in window opens", () => {
     expect(await opening(temporary(), (method, params) => method === "Target.createTarget" && Reflect.get(params, "background") !== true)).toEqual({ window: true, startedSince: 0, resolved: true, left: [] });
   }, 120_000);
 
+  test("after it opened asks a Chrome that hangs for nothing before it ends that Chrome, and leaves none", async () => {
+    const root = temporary();
+    const observed = await onSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const asked: Array<string> = [];
+        let recording = false;
+        const engine = yield* engineOn(root, [account], (_, chrome) =>
+          Effect.as(
+            Effect.addFinalizer(() => Effect.sync(() => (recording = false))),
+            {
+              ...chrome,
+              call: (method, ...rest) => {
+                if (recording) asked.push(method);
+                return chrome.call(method, ...rest);
+              },
+            },
+          ),
+        );
+        yield* engine.lease.window(account.account, site.origin);
+        const running = engine.chromes.at(-1)?.chrome.pid ?? 0;
+        yield* Effect.asVoid(suspended(running));
+        recording = true;
+        yield* engine.stop;
+        return { asked, resolved: (yield* stepsOf(engine.chromes)).every(Boolean), left: yield* processesOf(root, [account]) };
+      }),
+    );
+    expect(observed).toEqual({ asked: [], resolved: true, left: [] });
+  }, 120_000);
+
   test.skipIf(process.platform === "darwin")("while the Chrome that writes the startup setting runs starts no Chrome for the window and leaves none", async () => {
     expect(await opening(temporary(), (method, params) => method === "Target.createTarget" && Reflect.get(params, "url") === "chrome://settings/")).toEqual({ window: true, startedSince: 0, resolved: true, left: [] });
   }, 120_000);

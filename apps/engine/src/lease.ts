@@ -266,6 +266,8 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const candidates = yield* Candidates;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const lifetime = yield* Scope.fork(yield* Effect.scope, "parallel");
+      const stopping = yield* Deferred.make<void>();
+      yield* Effect.addFinalizer(() => Deferred.succeed(stopping, undefined));
       const accountScopes = new Map<string, Scope.Scope>();
       const chromes = new Map<string, Deferred.Deferred<Chrome, LeaseFailure>>();
       const live = new Map<string, Generation>();
@@ -430,7 +432,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             yield* Scope.addFinalizer(
               held,
               Effect.gen(function* () {
-                const closed = read === undefined || (yield* closedPages(read.generation));
+                const closed = read === undefined || (yield* Effect.raceFirst(Effect.as(Deferred.await(stopping), false), closedPages(read.generation)));
                 windows.delete(account);
                 if (read !== undefined && (!closed || live.get(account) !== read.generation)) yield* read.end;
                 yield* Deferred.succeed(ended, reason ?? "chromeEnded");
