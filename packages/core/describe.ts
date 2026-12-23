@@ -2,7 +2,7 @@ import { isJournaled, type ToolDefinition } from "./tool.ts";
 
 export const writeControls = [
   "Every write takes two optional controls.",
-  "intentId names one intent: after a lost reply, call again with the same intentId and the same input, and the device returns the original attempt without sending the write again.",
+  "intentId names one intent: a retry with the same intentId and input sends only if no earlier attempt could have reached the site.",
   "repeatOf takes the claim id of an earlier write with the same input and sends that content again on purpose.",
   "A call with both intentId and repeatOf is refused.",
 ].join(" ");
