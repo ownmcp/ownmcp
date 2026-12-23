@@ -645,8 +645,8 @@ describe("the platform tools of a client profile", () => {
       return Result.isFailure(answer) ? answer.failure : "saved";
     };
     const answers = [await refused([entryOf("a", "read"), entryOf("a", "readWrite")]), await refused([onConnection, { ...onConnection, level: "readWrite" }])];
-    const refusal = { _tag: "InputInvalid", paths: ["/grant/entries"] };
-    expect({ answers, access: await accessAt(target), file: fs.readFileSync(file, "utf8") }).toMatchObject({ answers: [refusal, refusal], access: saved, file: before });
+    const refusal = () => ({ _tag: "InputInvalid", paths: ["/grant/entries"] });
+    expect({ answers, access: await accessAt(target), file: fs.readFileSync(file, "utf8") }).toMatchObject({ answers: [refusal(), refusal()], access: saved, file: before });
   });
 
   const removing = async (label: string, defaults: { readonly before: Level; readonly after: Level }) => {

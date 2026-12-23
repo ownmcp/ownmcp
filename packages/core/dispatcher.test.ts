@@ -938,9 +938,9 @@ describe("the dispatcher over the journal and the session executor", () => {
         return { early, open, late, sent: origin.sent().length };
       }),
     );
-    const closed = { error: { class: "OutsideSchedule", nextAction: { kind: "wait_until", until: "2026-12-10T10:00:00.000Z" } } };
+    const closed = () => ({ error: { class: "OutsideSchedule", nextAction: { kind: "wait_until", until: "2026-12-10T10:00:00.000Z" } } });
     expect(observed).toMatchObject({
-      early: { write: closed, read: closed, sent: 0, spent: { class: 0, route: 0, day: 0 }, history: [], claims: [] },
+      early: { write: closed(), read: closed(), sent: 0, spent: { class: 0, route: 0, day: 0 }, history: [], claims: [] },
       open: { result: { text: "sent" } },
       late: { duplicate: { result: { outcome: "committed" } }, other: { error: { class: "OutsideSchedule", nextAction: { kind: "wait_until", until: "2026-12-17T10:00:00.000Z" } } } },
       sent: 3,
