@@ -3,12 +3,12 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { accountLayout } from "@ownmcp/browser/profile";
 import { accountConnect, accountList, actions, wholeWrite } from "@ownmcp/actions/registry";
-import type { AccountConnectRequest } from "@ownmcp/contracts/connect";
+import type { AccountConnectRequest, ConnectPhase } from "@ownmcp/contracts/connect";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Context, Effect, Exit, Fiber, Layer, Logger, Result, Schema, Scope } from "effect";
+import { Context, Effect, Exit, Layer, Logger, Result, Schema, Scope } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, enrolmentWith, type Reply, scriptedBrowser, type ScriptedBrowser, stableChrome } from "../test/connect-engine.ts";
+import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, enrolmentWith, heldClock, type Reply, scriptedBrowser, type ScriptedBrowser, stableChrome } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { scratch } from "../test/harness.ts";
 import { keyFile } from "../test/mirror-start.ts";
@@ -16,18 +16,23 @@ import { actionOver, callAction, fixtureRecipe, integration, openIntegration, pl
 import { answerOf, assistantAt, closeAll, decodeAttempts, gate, grantedIn, inRegistry, until } from "../test/registered-accounts.ts";
 import { foldersIn, inFenceFile, keysIn, signedInAs, storesIn } from "../test/saved-accounts.ts";
 import { freshSelector } from "./account-registry.ts";
+import { AccountTurns } from "./account-turns.ts";
 import type { AccountRegistry } from "./accounts.ts";
 import { layerActionsFor } from "./actions.ts";
-import { Connects } from "./connect.ts";
+import { Connects, type ConnectTarget } from "./connect.ts";
 import type { SignInReport } from "./dispatch.ts";
 import { platformOf } from "./engine.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { actingAs, layerProfiles } from "./profiles.ts";
+import { SavedAccounts } from "./saved-accounts.ts";
 
 const engines: Array<ConnectEngine> = [];
 
+const closers: Array<() => Promise<unknown>> = [];
+
 afterEach(async () => {
   await closeAll();
+  for (const close of closers.splice(0).reverse()) await close();
   for (const engine of engines.splice(0).reverse()) await engine.stop();
 });
 
@@ -46,6 +51,36 @@ const worldOf = async (label: string, options?: ConnectOptions) => {
 const withAnn = async (label: string, options?: ConnectOptions) => {
   const world = await worldOf(label, options);
   return { ...world, account: await connectedAs(world.engine, world.browser, "ann", "Work") };
+};
+
+const savedOf = async (root: string, account: string) => ({ row: await rowOf(root, account), identity: inFenceFile(root, "SELECT * FROM identity"), folders: foldersIn(root), signedIn: signedInAs(root, folderOf(root, account)) });
+
+const twoDisconnected = async (label: string) => {
+  const { root, engine, browser, account } = await withAnn(label);
+  await callAction(engine.target, "account disconnect", { account });
+  const other = await connectedAs(engine, browser, "bob");
+  await callAction(engine.target, "account disconnect", { account: other });
+  await engine.stop();
+  for (const each of [account, other]) signedOut(root, each);
+  return { root, browser, accounts: [account, other] as const };
+};
+
+const directly = async (root: string, browser: ScriptedBrowser) => {
+  const scope = Scope.makeUnsafe();
+  const context = await Effect.runPromise(Scope.provide(Layer.build(platformOf(platformAt(root).place, enrolmentWith(browser, [stableChrome])).pipe(Layer.provide(Logger.layer([])))), scope));
+  const connects = Context.get(context, Connects);
+  let closing: Promise<void> | undefined;
+  const close = () => (closing ??= Effect.runPromise(Scope.close(scope, Exit.void)));
+  closers.push(close);
+  return {
+    close,
+    turns: Context.get(context, AccountTurns),
+    saved: Context.get(context, SavedAccounts),
+    start: async (target: ConnectTarget) => (await Effect.runPromise(connects.start(target))).attempt,
+    follow: (attempt: string, known?: ConnectPhase) => Effect.runPromise(connects.follow(attempt, known)),
+    ended: (account: string) => Effect.runPromise(connects.ended(account)),
+    repairs: (account: string) => Effect.runPromise(connects.repairs(account)),
+  };
 };
 
 const signedOut = (root: string, account: string) => rmSync(accountLayout(root, folderOf(root, account)).root, { recursive: true, force: true });
@@ -153,13 +188,16 @@ describe("a person who adds an account", () => {
   test("who is connected already by then learns the limit, and no folder, store, key or row of the attempt is left", async () => {
     const { root, engine, browser, account } = await withAnn("already");
     await callAction(engine.target, "account disconnect", { account });
-    const adding = await engine.start({ integration });
-    await engine.waits(adding);
-    const back = stateOf(await engine.ends(await engine.start({ account })));
+    await engine.stop();
+    const { start, follow, saved } = await directly(root, browser);
+    const adding = await start({ integration });
+    await until(async () => (await follow(adding)).state === "waiting");
+    const back = await Effect.runPromise(saved.confirm(account, 2, "one"));
     browser.signsIn("ann");
     browser.closes();
-    const refused = await engine.ends(adding);
-    expect({ back, refused, left: await leaves(root, [account], account) }).toEqual({ back: "connected", refused: { error: "AccountLimitReached" }, left: { folders: [account], stores: [account], keys: [account], rows: [0, 0] } });
+    let refused: unknown;
+    await until(async () => (refused = await follow(adding).then(({ state }) => state, (error: unknown) => error)) !== "checking");
+    expect({ back: back._tag, refused, left: await leaves(root, [account], account) }).toEqual({ back: "Connected", refused: expect.objectContaining({ _tag: "AccountLimitReached" }), left: { folders: [account], stores: [account], keys: [account], rows: [0, 0] } });
   });
 
   test("again after a disconnect gets the account back with its first label, and its new sign-in", async () => {
@@ -397,16 +435,16 @@ describe("a person who repairs an account", () => {
 
   test("while the account is disconnected gets a cancel by the engine, in the check and in the window, and nothing is written", async () => {
     const { root, engine, browser, account } = await withAnn("disconnected");
-    const asking = gate();
-    browser.script.asking = asking;
+    const answered = gate();
+    browser.script.answered = answered;
     const checked = await engine.start({ account });
-    await asking.reached;
+    await answered.reached;
     await callAction(engine.target, "account disconnect", { account });
     const left = await rowOf(root, account);
-    asking.open();
+    answered.open();
     const inCheck = await engine.ends(checked);
     const afterCheck = await rowOf(root, account);
-    browser.script.asking = undefined;
+    browser.script.answered = undefined;
     await engine.ends(await engine.start({ account }));
     signedOut(root, account);
     const waiting = await engine.start({ account });
@@ -517,26 +555,41 @@ describe("a sign-in and its engine", () => {
   });
 
   test("ends beside every other one, so a window that closes slowly keeps no follow of another attempt open", async () => {
-    const { root, engine, browser, account } = await withAnn("stop-beside");
-    await callAction(engine.target, "account disconnect", { account });
-    await engine.stop();
-    signedOut(root, account);
-    const scope = Scope.makeUnsafe();
-    const layer = platformOf(platformAt(root).place, enrolmentWith(browser, [stableChrome])).pipe(Layer.provide(Logger.layer([])));
-    const { start, follow } = Context.get(await Effect.runPromise(Scope.provide(Layer.build(layer), scope)), Connects);
+    const { root, browser, accounts } = await twoDisconnected("stop-beside");
+    const { start, follow, close } = await directly(root, browser);
     const attempts: Array<string> = [];
-    for (const target of [{ integration }, { account }]) attempts.push((await Effect.runPromise(start(target))).attempt);
-    for (const attempt of attempts) await until(async () => (await Effect.runPromise(follow(attempt))).state === "waiting");
+    for (const account of accounts) attempts.push(await start({ account }));
+    for (const attempt of attempts) await until(async () => (await follow(attempt)).state === "waiting");
     const closing = gate();
     browser.script.closing = closing;
-    const following = Promise.all(attempts.map((attempt) => Effect.runPromise(follow(attempt, "waiting"))));
+    const following = Promise.all(attempts.map((attempt) => follow(attempt, "waiting")));
     await Bun.sleep(100);
-    const stopping = Effect.runFork(Scope.close(scope, Exit.void));
+    const stopping = close();
     const ends = await within(following, 1_000);
     const held = browser.openWindows();
     closing.open();
-    await Effect.runPromise(Fiber.join(stopping));
+    await stopping;
     expect({ ends, held, open: browser.openWindows() }).toEqual({ ends: attempts.map((attempt) => ({ state: "cancelled", attempt, by: "engine" })), held: 2, open: 0 });
+  });
+
+  test("ends at once with an engine that stops during the check, and what is saved stays", async () => {
+    const { root, browser, account, engine } = await withAnn("stop-check");
+    await engine.stop();
+    browser.script.report = { _tag: "SignedOut" };
+    const { start, follow, close } = await directly(root, browser);
+    const attempt = await start({ account });
+    await until(async () => (await follow(attempt)).state === "waiting");
+    const before = await savedOf(root, account);
+    const asking = gate();
+    browser.script.asking = asking;
+    browser.closes();
+    await asking.reached;
+    const following = follow(attempt, "checking");
+    await Bun.sleep(100);
+    const stopping = close();
+    const end = await within(following, 1_000);
+    await stopping;
+    expect({ end, after: await savedOf(root, account), signedIn: before.signedIn }).toEqual({ end: { state: "cancelled", attempt, by: "engine" }, after: before, signedIn: "ann" });
   });
 
   test("tells each caller of a change at once, whatever another caller has learned before", async () => {
@@ -568,6 +621,293 @@ describe("a sign-in and its engine", () => {
   });
 });
 
+describe("an add and a repair of one site", () => {
+  const joined = async (order: "add first" | "repair first") => {
+    const world = await withAnn(order.replace(" ", "-"));
+    const { root, engine, browser, account } = world;
+    await callAction(engine.target, "account disconnect", { account });
+    signedOut(root, account);
+    const targets = order === "add first" ? [{ integration, label: "Another" }, { account }] as const : [{ account }, { integration, label: "Another" }] as const;
+    const windows = browser.windows.length;
+    const first = await engine.start(targets[0]);
+    await engine.waits(first);
+    return { ...world, first, later: targets[1], opened: () => browser.windows.length - windows };
+  };
+
+  test.each(["add first", "repair first"] as const)("are one attempt with one window while the account is disconnected, and its only browser folder is the saved one: %s", async (order) => {
+    const { root, engine, browser, account, first, later, opened } = await joined(order);
+    const answered = gate();
+    browser.script.answered = answered;
+    browser.signsIn("ann");
+    browser.closes();
+    await answered.reached;
+    const second = await engine.start(later);
+    answered.open();
+    const ended = await engine.ends(second);
+    const folder = folderOf(root, account);
+    expect({ same: second === first, ended, windows: opened(), left: await leaves(root, [folder], account), signedIn: signedInAs(root, folder), list: await engine.list() }).toEqual({
+      same: true,
+      ended: { state: "connected", attempt: first, account },
+      windows: 1,
+      left: { folders: [folder], stores: [account], keys: [account], rows: [0, 0] },
+      signedIn: "ann",
+      list: { accounts: [{ selector: account, label: "Work", integration, executionPlacement: "device", state: "active" }] },
+    });
+  });
+
+  test("end for both callers when one of them cancels", async () => {
+    const { engine, first, later } = await joined("add first");
+    const second = await engine.start(later);
+    const following = engine.follow(first, "waiting");
+    await Bun.sleep(100);
+    await engine.cancel(second);
+    expect(await within(following, 1_000)).toEqual({ state: "cancelled", attempt: first, by: "caller" });
+  });
+
+  test("do not overlap when the repair was cancelled: the window of the add waits until the former one has closed", async () => {
+    const { engine, browser, first, later, opened } = await joined("repair first");
+    const closing = gate();
+    browser.script.closing = closing;
+    await engine.cancel(first);
+    const second = await engine.start(later);
+    await closing.reached;
+    await Bun.sleep(200);
+    const during = [stateOf(await engine.follow(second)), opened()];
+    closing.open();
+    expect({ during, reached: stateOf(await engine.waits(second)), windows: opened() }).toEqual({ during: ["opening", 1], reached: "waiting", windows: 2 });
+  });
+
+  test("do not join while the account is connected: the add learns the limit", async () => {
+    const { root, engine, account } = await withAnn("limit-repair");
+    signedOut(root, account);
+    const repair = await engine.start({ account });
+    await engine.waits(repair);
+    expect({ add: await engine.send({ integration }), repair: stateOf(await engine.follow(repair)) }).toEqual({ add: { error: "AccountLimitReached" }, repair: "waiting" });
+  });
+
+  test("leave two disconnected accounts apart: each repair has its own attempt and window", async () => {
+    const { root, browser, accounts } = await twoDisconnected("apart");
+    const engine = await startedOn(root, browser);
+    const windows = browser.windows.length;
+    const attempts = [await engine.start({ account: accounts[0] }), await engine.start({ account: accounts[1] })];
+    for (const attempt of attempts) await engine.waits(attempt);
+    expect({ apart: new Set(attempts).size, windows: browser.windows.slice(windows).map(({ key }) => key) }).toEqual({ apart: 2, windows: [...accounts] });
+  });
+
+  test("open no window for a disconnected account while another one of the site is connected", async () => {
+    const { root, browser, accounts } = await twoDisconnected("limit-return");
+    const engine = await startedOn(root, browser);
+    await connectedAs(engine, browser, "bob");
+    const windows = browser.windows.length;
+    expect({ refused: await engine.send({ account: accounts[0] }), windows: browser.windows.length - windows }).toEqual({ refused: { error: "AccountLimitReached" }, windows: 0 });
+  });
+});
+
+describe("the time of a sign-in", () => {
+  const slow = async (label: string) => {
+    const { clock, pass } = heldClock();
+    const world = await withAnn(label, { clock });
+    signedOut(world.root, world.account);
+    return { ...world, pass };
+  };
+
+  const checking = async (label: string) => {
+    const world = await slow(label);
+    const attempt = await world.engine.start({ account: world.account });
+    await world.engine.waits(attempt);
+    const asking = gate();
+    world.browser.script.asking = asking;
+    world.browser.signsIn("ann");
+    world.browser.closes();
+    await asking.reached;
+    return { ...world, attempt, asking };
+  };
+
+  test("lets the site answer 40 seconds after the window", async () => {
+    const { engine, pass, attempt, asking } = await checking("slow-answer");
+    await pass(40);
+    const during = stateOf(await engine.follow(attempt));
+    asking.open();
+    expect({ during, ended: stateOf(await engine.ends(attempt)) }).toEqual({ during: "checking", ended: "connected" });
+  });
+
+  test("ends 60 seconds after the window with the connection as the reason", async () => {
+    const { engine, pass, attempt } = await checking("no-answer");
+    await pass(58);
+    const during = stateOf(await engine.follow(attempt));
+    await pass(3);
+    expect({ during, ended: stateOf(await engine.follow(attempt)) }).toEqual({ during: "checking", ended: "NetworkUnavailable" });
+  });
+
+  test("opens the window of a repair after 15 seconds without an answer, or after the first try that fails", async () => {
+    const { engine, browser, account, pass } = await slow("look");
+    const asking = gate();
+    browser.script.asking = asking;
+    const asked = browser.asked.length;
+    const silent = await engine.start({ account });
+    await asking.reached;
+    await pass(13);
+    const during = stateOf(await engine.follow(silent));
+    await pass(3);
+    const opened = stateOf(await engine.waits(silent));
+    const once = browser.asked.length - asked;
+    browser.script.asking = undefined;
+    await engine.cancel(silent);
+    browser.script.report = "no answer";
+    const failing = await engine.start({ account });
+    const later = stateOf(await engine.waits(failing));
+    expect({ during, opened, once, later, asks: browser.asked.length - asked - once }).toEqual({ during: "opening", opened: "waiting", once: 1, later: "waiting", asks: 1 });
+  });
+
+  test("ends when the window has not opened after 90 seconds, and the window does not open later", async () => {
+    const { engine, browser, account, pass } = await slow("no-window");
+    const opening = gate();
+    browser.script.opening = opening;
+    const windows = browser.windows.length;
+    const attempt = await engine.start({ account });
+    await opening.reached;
+    await pass(88);
+    const during = stateOf(await engine.follow(attempt));
+    await pass(3);
+    const ended = stateOf(await engine.follow(attempt));
+    opening.open();
+    await Bun.sleep(100);
+    expect({ during, ended, windows: browser.windows.length - windows }).toEqual({ during: "opening", ended: "SessionUnavailable", windows: 0 });
+  });
+});
+
+describe("a person who cancels during the check", () => {
+  test("gets the answer at once, and nothing of an add is left", async () => {
+    const { root, engine, browser } = await worldOf("cancel-check-add");
+    const attempt = await engine.start({ integration });
+    await engine.waits(attempt);
+    const asking = gate();
+    browser.script.asking = asking;
+    browser.signsIn("ann");
+    browser.closes();
+    await asking.reached;
+    const answer = await within(engine.cancel(attempt), 1_000);
+    const left = await leaves(root, [], undefined);
+    expect({ answer, left, retired: browser.retired }).toEqual({ answer: { state: "cancelled", attempt, by: "caller" }, left: { folders: [], stores: [], keys: [], rows: [0, 0] }, retired: [attempt] });
+  });
+
+  test("gets the answer at once, and a repair leaves everything that is saved", async () => {
+    const { root, engine, browser, account } = await withAnn("cancel-check-repair");
+    browser.script.report = { _tag: "SignedOut" };
+    const attempt = await engine.start({ account });
+    await engine.waits(attempt);
+    const before = await savedOf(root, account);
+    const asking = gate();
+    browser.script.asking = asking;
+    browser.closes();
+    await asking.reached;
+    const answer = await within(engine.cancel(attempt), 1_000);
+    expect({ answer, after: await savedOf(root, account), signedIn: before.signedIn }).toEqual({ answer: { state: "cancelled", attempt, by: "caller" }, after: before, signedIn: "ann" });
+  });
+});
+
+describe("a repair of an account that is disconnected", () => {
+  test("ends as cancelled by the engine when the account goes during the check and the site then gives no answer", async () => {
+    const { root, engine, browser, account } = await withAnn("gone-check");
+    signedOut(root, account);
+    const attempt = await engine.start({ account });
+    await engine.waits(attempt);
+    const asking = gate();
+    browser.script.asking = asking;
+    browser.closes();
+    await asking.reached;
+    browser.script.report = "no answer";
+    await callAction(engine.target, "account disconnect", { account });
+    asking.open();
+    expect(await engine.ends(attempt)).toEqual({ state: "cancelled", attempt, by: "engine" });
+  });
+
+  test("leaves no Chrome open when nobody signs in", async () => {
+    const { root, engine, browser, account } = await withAnn("gone-chrome");
+    await callAction(engine.target, "account disconnect", { account });
+    signedOut(root, account);
+    const attempt = await engine.start({ account });
+    await engine.waits(attempt);
+    const rests = browser.rested.length;
+    browser.closes();
+    const ended = stateOf(await engine.ends(attempt));
+    expect({ ended, rested: await until(async () => browser.rested.slice(rests).includes(account)) }).toEqual({ ended: "cancelled", rested: true });
+  });
+});
+
+describe("the end of a repair for another part of the engine", () => {
+  test("answers a follow at once and returns after the window has closed, and a repair of another account runs on", async () => {
+    const { root, browser, accounts } = await twoDisconnected("ended");
+    const { start, follow, ended, repairs } = await directly(root, browser);
+    const [account, other] = accounts;
+    const [attempt, beside] = [await start({ account }), await start({ account: other })];
+    for (const each of [attempt, beside]) await until(async () => (await follow(each)).state === "waiting");
+    const closing = gate();
+    browser.script.closing = closing;
+    const following = follow(attempt, "waiting");
+    let returned = false;
+    const ending = ended(account).then(() => (returned = true));
+    const end = await within(following, 1_000);
+    await closing.reached;
+    await Bun.sleep(100);
+    const during = { returned, repairs: await repairs(account) };
+    closing.open();
+    await ending;
+    const joined = await within(ended(freshSelector()), 1_000);
+    expect({ end, during, after: await repairs(account), windows: browser.openWindows(), beside: [(await follow(beside)).state, await repairs(other)], joined }).toEqual({
+      end: { state: "cancelled", attempt, by: "engine" },
+      during: { returned: false, repairs: true },
+      after: false,
+      windows: 1,
+      beside: ["waiting", true],
+      joined: undefined,
+    });
+  });
+
+  test("waits for a repair that is being saved, and that repair connects", async () => {
+    const { root, engine, browser, account } = await withAnn("ended-saving");
+    await engine.stop();
+    const { start, follow, ended, repairs, turns } = await directly(root, browser);
+    const answered = gate();
+    browser.script.answered = answered;
+    const attempt = await start({ account });
+    await answered.reached;
+    const turn = gate();
+    const holding = Effect.runPromise(turns.inTurn(account, turn.wait));
+    await turn.reached;
+    answered.open();
+    await until(async () => (await follow(attempt)).state === "checking");
+    let returned = false;
+    const ending = ended(account).then(() => (returned = true));
+    await Bun.sleep(100);
+    const during = { returned, repairs: await repairs(account) };
+    turn.open();
+    await Promise.all([ending, holding]);
+    expect({ during, end: await follow(attempt), after: await repairs(account) }).toEqual({ during: { returned: false, repairs: true }, end: { state: "connected", attempt, account }, after: false });
+  });
+});
+
+describe("a disk that is full", () => {
+  test("ends an add with the space as the reason, and no reply names the folder of the attempt", async () => {
+    const folders = new Set<string>();
+    const root = scratch("connect-full");
+    const browser = scriptedBrowser(root);
+    const { fence, root: stores } = mirrorLayout(root);
+    const engine = await startedOn(root, browser, {
+      fixture: {
+        executed: (file, statement) => {
+          if (!file.startsWith(stores) || file.startsWith(fence) || !statement.startsWith("CREATE TABLE ownmcp_store")) return;
+          folders.add(path.basename(path.dirname(file)));
+          throw Object.assign(new Error("database or disk is full"), { code: 13, osErrno: process.platform === "win32" ? 112 : 28 });
+        },
+      },
+    });
+    const ended = stateOf(await engine.ends(await engine.start({ integration })));
+    const texts = [...engine.replies, ...engine.logs, JSON.stringify(await callAction(engine.target, "activity device", {}))];
+    expect({ ended, folders: folders.size, named: [...folders].filter((folder) => texts.some((text) => text.includes(folder))) }).toEqual({ ended: "StorageFull", folders: 1, named: [] });
+  });
+});
+
 const everyForm: ReadonlyArray<AccountConnectRequest> = [{ integration }, { form: "start", account: "a" }, ...(["follow", "present", "cancel"] as const).map((form) => ({ form, attempt: Bun.randomUUIDv7() }))];
 
 const connected = Effect.gen(function* () {
@@ -582,7 +922,7 @@ describe("an assistant", () => {
     const used: Array<string> = [];
     const attempt = Bun.randomUUIDv7();
     const using = (form: string) => () => Effect.sync(() => (used.push(form), { state: "checking" as const, attempt }));
-    const connects = Layer.succeed(Connects)({ start: using("start"), follow: using("follow"), present: using("present"), cancel: using("cancel"), running: Effect.succeed([{ attempt, integration, state: "waiting" }]) });
+    const connects = Layer.succeed(Connects)({ start: using("start"), follow: using("follow"), present: using("present"), cancel: using("cancel"), running: Effect.succeed([{ attempt, integration, state: "waiting" }]), ended: () => Effect.void, repairs: () => Effect.succeed(false) });
     const profiles = layerProfiles(path.join(scratch("connect-assistant"), "profiles.json"));
     const seen = await Effect.gen(function* () {
       const client = yield* connected;

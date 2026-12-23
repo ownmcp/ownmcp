@@ -40,6 +40,8 @@ const storeLocked = Effect.fail<CatalogError>({ _tag: "StoreLocked" });
 
 const firstGeneration = "g1";
 
+const withoutFolder = (error: CatalogError): CatalogError => (error._tag === "StorageFull" ? { ...error, store: "the mirror of a new account" } : error);
+
 type Moved = { readonly _tag: "Moved" };
 
 const moved: Moved = { _tag: "Moved" };
@@ -196,7 +198,7 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
             yield* stores.ensure;
             const attempt = Bun.randomUUIDv7();
             const folder = freshSelector();
-            const written = Effect.andThen(fence.use((held) => held.proposed(attempt, folder, firstGeneration)), stores.create(folder, firstGeneration));
+            const written = Effect.andThen(fence.use((held) => held.proposed(attempt, folder, firstGeneration)), Effect.mapError(stores.create(folder, firstGeneration), withoutFolder));
             yield* Effect.onError(written, () => Effect.ignore(abandon(attempt)));
             return { attempt, account: folder, integration, bindings: [], folder } satisfies Prepared;
           }),

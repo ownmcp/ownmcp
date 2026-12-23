@@ -357,7 +357,7 @@ export const catalog: {
     };
     readonly AccountIdentityUnverified: {
         readonly code: "identity_unverified";
-        readonly summary: "The site did not tell who is signed in, so this sign-in connected no account.";
+        readonly summary: "OwnMCP could not match this sign-in to an account, so it connected none.";
         readonly next: () => NextAction;
     };
     readonly AccountLimitReached: {

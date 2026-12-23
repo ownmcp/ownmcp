@@ -232,7 +232,7 @@ export const catalog = {
     next: checkOutcome,
   },
   AccountIdentityMismatch: { code: "account_mismatch", summary: "Another person signed in during the repair of this account, and that sign-in is removed.", next: askTheUser },
-  AccountIdentityUnverified: { code: "identity_unverified", summary: "The site did not tell who is signed in, so this sign-in connected no account.", next: askTheUser },
+  AccountIdentityUnverified: { code: "identity_unverified", summary: "OwnMCP could not match this sign-in to an account, so it connected none.", next: askTheUser },
   AccountLimitReached: { code: "account_limit_reached", summary: "This version connects one account per site, and one is connected.", next: askTheUser },
   BrowserMissing: { code: "browser_missing", summary: "No usable Google Chrome is on this device.", details: (error) => engineText(browserReasons[error.reason]), next: askTheUser },
   ReceiptUnavailable: { code: "receipt_unavailable", summary: "No sign-in of this id is running, and its result is no longer kept.", next: askTheUser },

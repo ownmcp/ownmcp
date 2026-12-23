@@ -6,7 +6,7 @@ import { type AccountConnectRequest, AccountConnectState, type ConnectPhase } fr
 import { AccountList } from "@ownmcp/contracts/grant";
 import { type Executor, SessionChanged, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { type Clock, Deferred, Effect, Layer, Option, Result, Schema } from "effect";
+import { Clock, Deferred, Duration, Effect, Layer, Option, Result, Schema } from "effect";
 import { layerRegistered } from "../src/account-registry.ts";
 import { AccountSource, Recipes } from "../src/accounts.ts";
 import { Candidates } from "../src/candidates.ts";
@@ -39,7 +39,8 @@ export const scriptedBrowser = (root: string) => {
   const retired: Array<string> = [];
   const rested: Array<string> = [];
   const open = new Map<string, Shown | undefined>();
-  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; report?: SignInReport | "no answer" | undefined } = {};
+  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; report?: SignInReport | "no answer" | undefined } = {};
+  const leaving = new Map<string, Deferred.Deferred<void, SessionUnavailable>>();
   const through = (held: Gate | undefined) => held?.wait ?? Effect.void;
   const lease = Layer.effect(AccountLease)(
     Effect.gen(function* () {
@@ -68,10 +69,13 @@ export const scriptedBrowser = (root: string) => {
         Effect.gen(function* () {
           const { folder } = yield* knownAs(key);
           asked.push(key);
-          yield* through(script.asking);
+          const gone = yield* Deferred.make<void, SessionUnavailable>();
+          leaving.set(key, gone);
+          yield* Effect.raceFirst(through(script.asking), Deferred.await(gone));
           if (script.report === "no answer") return yield* new SessionUnavailable({ account: key });
           const subject = signedInAs(root, folder);
           const report: SignInReport = script.report ?? (subject === undefined ? { _tag: "SignedOut" } : { _tag: "Subject", subject });
+          yield* through(script.answered);
           return new Map(origins.map((origin) => [origin, report]));
         });
       const executorOf = (account: string): Executor => {
@@ -100,6 +104,8 @@ export const scriptedBrowser = (root: string) => {
           Effect.sync(() => {
             retired.push(key);
             open.get(key)?.end("scopeClosed");
+            const gone = leaving.get(key);
+            if (gone !== undefined) Deferred.doneUnsafe(gone, Effect.fail(new SessionUnavailable({ account: key })));
           }),
       };
     }),
@@ -124,6 +130,36 @@ export const scriptedBrowser = (root: string) => {
 };
 
 export type ScriptedBrowser = ReturnType<typeof scriptedBrowser>;
+
+export const heldClock = () => {
+  const real = Clock.Clock.defaultValue();
+  const sleeping = new Set<{ readonly until: number; readonly wake: () => void }>();
+  let offset = 0;
+  const millis = () => real.currentTimeMillisUnsafe() + offset;
+  const nanos = () => real.currentTimeNanosUnsafe() + BigInt(offset) * 1_000_000n;
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: millis,
+    currentTimeMillis: Effect.sync(millis),
+    currentTimeNanosUnsafe: nanos,
+    currentTimeNanos: Effect.sync(nanos),
+    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: Effect.sync(() => real.monotonicTimeNanosUnsafe()),
+    sleep: (duration) => {
+      if (Duration.toMillis(duration) < 10_000) return real.sleep(duration);
+      return Effect.callback<void>((resume) => {
+        const sleeper = { until: millis() + Duration.toMillis(duration), wake: () => resume(Effect.void) };
+        sleeping.add(sleeper);
+        return Effect.sync(() => void sleeping.delete(sleeper));
+      });
+    },
+  };
+  const pass = async (seconds: number) => {
+    offset += seconds * 1_000;
+    for (const sleeper of [...sleeping]) if (sleeper.until <= millis()) sleeper.wake();
+    await Bun.sleep(100);
+  };
+  return { clock, pass };
+};
 
 export type Reply = AccountConnectState | { readonly error: string; readonly reason?: string | undefined; readonly paths?: ReadonlyArray<string> | undefined };
 
