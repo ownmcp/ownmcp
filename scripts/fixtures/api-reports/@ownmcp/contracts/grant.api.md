@@ -7,6 +7,15 @@
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const AccountChange: Schema.Struct<{
+    readonly account: Schema.String;
+    readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "unsupported"]>;
+}>;
+
+// @public (undocumented)
+export type AccountChange = typeof AccountChange.Type;
+
+// @public (undocumented)
 export const AccountList: Schema.Struct<{
     readonly accounts: Schema.$Array<Schema.Struct<{
         readonly selector: Schema.String;

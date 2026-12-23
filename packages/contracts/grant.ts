@@ -56,6 +56,10 @@ export const AccountState = Schema.Literals(["active", "paused", "signedOut", "d
 
 export type AccountState = typeof AccountState.Type;
 
+export const AccountChange = Schema.Struct({ account: Schema.String, state: AccountState });
+
+export type AccountChange = typeof AccountChange.Type;
+
 export const AccountList = Schema.Struct({ accounts: Schema.Array(Schema.Struct({ selector: Schema.String, label: Schema.String, integration: Schema.String, executionPlacement: Schema.String, state: AccountState })) });
 
 export type AccountList = typeof AccountList.Type;

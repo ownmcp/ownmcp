@@ -11,6 +11,7 @@ import { scratch } from "../test/harness.ts";
 import { Installed, type Known } from "./accounts.ts";
 import { layerActionsFor } from "./actions.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner } from "./profiles.ts";
+import { ShellControl } from "./supervised.ts";
 
 type Node = { [name: string]: unknown };
 
@@ -136,5 +137,33 @@ describe("account list", () => {
     const entry = (account: string, level: "none" | "read") => ({ kind: "account" as const, account, integration: "site", level, exceptions: [] });
     const named: Grant = { principal: { entry: "stdio", profile: "work" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [entry("s-b", "none"), entry("s-a", "read")] };
     expect(await listed(actingAs("work"), [named])).toStrictEqual({ accounts: [{ selector: "s-a", label: "Fixture site 3", integration: "site", executionPlacement: "device", state: "disconnected" }] });
+  });
+});
+
+const shell: ShellControl = { present: true, autostart: Effect.succeed(false), setAutostart: Effect.succeed };
+
+const effective = (caller: ActionCaller, grants: ReadonlyArray<Grant>, selected: ReadonlyArray<string>) =>
+  served(caller, grants, Layer.merge(installed([...accounts, { account: "s-d", integration: "site", number: 11, placement: "device", state: "signedOut" }], { site: plain }), Layer.succeed(ShellControl)(shell)), (client) =>
+    Effect.forEach(selected, (account) =>
+      Effect.map(
+        Effect.result(client["settings show"]({ effectiveFor: { _tag: "account", account } })),
+        (result) => {
+          if (Result.isFailure(result)) return "paths" in result.failure ? [result.failure._tag, result.failure.paths] : result.failure._tag;
+          const shown = result.success.effective;
+          return shown?.state === "blocked" ? shown.source : shown?.state;
+        },
+      ),
+    ),
+  );
+
+describe("settings show for one account", () => {
+  test("says for each state of an account whether its site tools are available, and why not", async () => {
+    expect(await effective(owner, [], ["o-1", "s-b", "s-d", "s-a", "s-c", "gone"])).toEqual(["available", "account_paused", "signed_out", "account_disconnected", "account_unsupported", ["InputInvalid", ["/effectiveFor/account"]]]);
+  });
+
+  test("answers a client for the accounts of its grant alone, an account outside it like an absent one", async () => {
+    const entry = (account: string, level: "none" | "read") => ({ kind: "account" as const, account, integration: "site", level, exceptions: [] });
+    const named: Grant = { principal: { entry: "stdio", profile: "work" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [entry("s-b", "read"), entry("s-d", "none")] };
+    expect(await effective(actingAs("work"), [named], ["s-b", "s-d", "o-1", "gone"])).toEqual(["account_paused", "GrantDenied", "GrantDenied", "GrantDenied"]);
   });
 });

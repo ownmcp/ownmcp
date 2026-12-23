@@ -1,13 +1,15 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
+import type { AccountChange } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountList, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { type Connected, type LocalDefinition, localClients, type Undone } from "@ownmcp/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
+import { accountEffective, pauseAccount, resumeAccount } from "./account-actions.ts";
 import { Installed } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
@@ -61,6 +63,24 @@ const managedOf = ({ state, reason }: Extract<Connected | Undone, { readonly sta
 
 const distinct = (ids: ReadonlyArray<string>) => new Set(ids).size;
 
+const groupEffective = (selected: string | undefined) =>
+  Effect.gen(function* () {
+    const principal = yield* Principal;
+    if (principal._tag === "Profile" && selected !== undefined && selected !== principal.profile) {
+      return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "An MCP client reads the group of its own profile only." }], paths: ["/effectiveFor/profile"] });
+    }
+    const given = principal._tag === "Owner" && selected !== undefined;
+    const id = principal._tag === "Profile" ? principal.profile : (selected ?? defaultProfile);
+    const profiles = yield* Profiles;
+    const profile = yield* profiles.find(id);
+    if (Option.isNone(profile)) {
+      return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }], paths: given ? ["/effectiveFor/profile"] : [] });
+    }
+    return profile.value.desktopControl ? { state: "available" as const } : { state: "blocked" as const, source: "group_off" as const };
+  });
+
+const changedAccount = endedOrFailed(({ state }: AccountChange) => ({ kind: "returned" as const, state }));
+
 type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };
 
 const handlers = {
@@ -71,18 +91,7 @@ const handlers = {
       const shell = yield* ShellControl;
       const autostart = yield* shell.autostart;
       if (effectiveFor === undefined) return { autostart };
-      const principal = yield* Principal;
-      if (principal._tag === "Profile" && effectiveFor.profile !== undefined && effectiveFor.profile !== principal.profile) {
-        return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "An MCP client reads the group of its own profile only." }], paths: ["/effectiveFor/profile"] });
-      }
-      const given = principal._tag === "Owner" && effectiveFor.profile !== undefined;
-      const id = principal._tag === "Profile" ? principal.profile : (effectiveFor.profile ?? defaultProfile);
-      const profiles = yield* Profiles;
-      const profile = yield* profiles.find(id);
-      if (Option.isNone(profile)) {
-        return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }], paths: given ? ["/effectiveFor/profile"] : [] });
-      }
-      return { autostart, effective: profile.value.desktopControl ? { state: "available" as const } : { state: "blocked" as const, source: "group_off" as const } };
+      return { autostart, effective: yield* effectiveFor._tag === "group" ? groupEffective(effectiveFor.profile) : accountEffective(effectiveFor.account) };
     }),
   "settings set": ({ autostart }) =>
     Effect.gen(function* () {
@@ -145,6 +154,8 @@ const handlers = {
       (outcome) => ({ action: "client undo", target: client, outcome }),
     ),
   "account list": () => listAccounts,
+  "account pause": ({ account }) => recorded(pauseAccount(account), changedAccount, (outcome) => ({ action: "account pause", target: account, outcome })),
+  "account resume": ({ account }) => recorded(resumeAccount(account), changedAccount, (outcome) => ({ action: "account resume", target: account, outcome })),
   "integration actions": showIntegrationActions,
   "attempt show": (request) =>
     Effect.gen(function* () {
@@ -236,6 +247,8 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "client connect": toolOf(clientConnect, (request) => Effect.provideContext(handlers["client connect"](request), services)),
   "client undo": toolOf(clientUndo, handlers["client undo"]),
   "account list": toolOf(accountList, handlers["account list"]),
+  "account pause": toolOf(accountPause, handlers["account pause"]),
+  "account resume": toolOf(accountResume, handlers["account resume"]),
   "integration actions": toolOf(integrationActions, handlers["integration actions"]),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
   "attempt list": toolOf(attemptList, (request) => Effect.provideContext(handlers["attempt list"](request), services)),

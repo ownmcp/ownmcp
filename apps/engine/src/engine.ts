@@ -10,6 +10,7 @@ import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option
 import { Reactivity } from "effect/reactivity";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { layerAccountRegistry, layerRegistered } from "./account-registry.ts";
+import { layerAccountTurns } from "./account-turns.ts";
 import { AccountSource, layerAccounts, layerNoRecipes, Recipes } from "./accounts.ts";
 import { layerActions, platformToolOf } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
@@ -97,7 +98,7 @@ const fencedAt = (data: string, wait: Duration.Duration) =>
 export type Enrolment = Layer.Layer<AccountSource | Recipes | AccountLease>;
 
 const registered = (data: string): Enrolment =>
-  layerChromeLease(data).pipe(Layer.provideMerge(Layer.merge(layerRegistered, layerNoRecipes)), Layer.provide(Layer.merge(layerAccountRegistry(data), BunServices.layer)));
+  layerChromeLease(data).pipe(Layer.provideMerge(Layer.merge(layerRegistered, layerNoRecipes)), Layer.provideMerge(layerAccountRegistry(data)), Layer.provide(BunServices.layer));
 
 const withPlatformTools = (toolbox: ProductToolbox) =>
   Effect.gen(function* () {
@@ -126,7 +127,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
 const platformOf = (place: MirrorPlace, enrolment: Enrolment) =>
   Layer.merge(layerActions, layerPlatformDispatcher).pipe(
     Layer.provideMerge(Layer.merge(layerProfiles(path.join(place.installation, "profiles.json")), layerDeviceActivity(path.join(place.installation, "activity.json")))),
-    Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSettings, layerClientConfigurator(place.installation))),
+    Layer.provideMerge(Layer.mergeAll(layerAccounts, layerAccountTurns, layerSettings, layerClientConfigurator(place.installation))),
     Layer.provideMerge(Layer.merge(enrolment, layerPlatform(place))),
   );
 

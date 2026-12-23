@@ -8,22 +8,22 @@ export type Account = Connected | Disconnected;
 
 export type AccountEvent = { readonly _tag: "Pause" | "Resume" | "Disconnect" } | { readonly _tag: "Connect" | "SignedOutSeen" | "SignedInSeen"; readonly connection: number };
 
-export type Step = { readonly _tag: "Moved"; readonly account: Account } | { readonly _tag: "Unchanged" } | { readonly _tag: "Refused"; readonly reason: "disconnected" } | { readonly _tag: "Stale" };
+export type Step = { readonly _tag: "Moved"; readonly account: Account } | { readonly _tag: "Unchanged"; readonly account: Account } | { readonly _tag: "Refused"; readonly reason: "disconnected" } | { readonly _tag: "Stale" };
 
-const unchanged: Step = { _tag: "Unchanged" };
+const unchanged = (account: Account): Step => ({ _tag: "Unchanged", account });
 
 const stale: Step = { _tag: "Stale" };
 
 const moved = (account: Account): Step => ({ _tag: "Moved", account });
 
-const seen = (account: Connected, signedOut: boolean) => (account.signedOut === signedOut ? unchanged : moved({ ...account, signedOut }));
+const seen = (account: Connected, signedOut: boolean) => (account.signedOut === signedOut ? unchanged(account) : moved({ ...account, signedOut }));
 
 const whileConnected = (account: Connected, event: AccountEvent): Step => {
   switch (event._tag) {
     case "Pause":
-      return account._tag === "Paused" ? unchanged : moved({ ...account, _tag: "Paused" });
+      return account._tag === "Paused" ? unchanged(account) : moved({ ...account, _tag: "Paused" });
     case "Resume":
-      return account._tag === "Active" ? unchanged : moved({ ...account, _tag: "Active" });
+      return account._tag === "Active" ? unchanged(account) : moved({ ...account, _tag: "Active" });
     case "Disconnect":
       return moved({ _tag: "Disconnected", connection: account.connection + 1 });
     case "Connect":
@@ -35,15 +35,15 @@ const whileConnected = (account: Connected, event: AccountEvent): Step => {
   }
 };
 
-const whileDisconnected = ({ connection }: Disconnected, event: AccountEvent): Step => {
+const whileDisconnected = (account: Disconnected, event: AccountEvent): Step => {
   switch (event._tag) {
     case "Pause":
     case "Resume":
       return { _tag: "Refused", reason: "disconnected" };
     case "Disconnect":
-      return unchanged;
+      return unchanged(account);
     case "Connect":
-      return moved({ _tag: "Active", connection: connection + 1, signedOut: false });
+      return moved({ _tag: "Active", connection: account.connection + 1, signedOut: false });
     case "SignedOutSeen":
     case "SignedInSeen":
       return stale;

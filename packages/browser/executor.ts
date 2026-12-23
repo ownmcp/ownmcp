@@ -1,5 +1,6 @@
 import { ceilings, cooldownUntil } from "@ownmcp/core/dispatcher";
 import {
+  type AccountPaused,
   CeilingReached,
   type DecodeFailure,
   type ExecutorFailure,
@@ -242,13 +243,15 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         return proves(binding.identity, proof) ? reply : yield* changed;
       }).pipe(Effect.scoped, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
 
-    const proved = (context: string) =>
-      observed
+    const proved = (context: string, unpaused: Effect.Effect<void, AccountPaused>) => {
+      const proving = Effect.andThen(unpaused, exchanged(context));
+      return observed
         ? Effect.flatMap(
-            Effect.uninterruptibleMask((restore) => Effect.andThen(restore(Semaphore.take(oneProof, 1)), Effect.forkDetach(Effect.ensuring(exchanged(context), Semaphore.release(oneProof, 1))))),
+            Effect.uninterruptibleMask((restore) => Effect.andThen(restore(Semaphore.take(oneProof, 1)), Effect.forkDetach(Effect.ensuring(proving, Semaphore.release(oneProof, 1))))),
             Fiber.join,
           )
-        : exchanged(context);
+        : proving;
+    };
 
     const cookieFailure = (name: string, header: string, url: string, operation: string) =>
       Effect.flatMap(Effect.mapError(session.send("Network.getCookies", { urls: [url] }), lost(account)), ({ cookies }) =>
@@ -260,11 +263,12 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         if (!qualified(binding.identity, request, send, effect)) return yield* new UpstreamChanged({ operation: request.operation });
         if (request.account !== account) return yield* changed;
         const context = yield* authority(request.operation);
-        const proof = yield* proved(context);
+        const { unpaused = Effect.void } = request;
+        const proof = yield* proved(context, unpaused);
         const outcome: PageOutcome =
           send && effect === "read" && sameRequest(request, probe)
             ? { kind: "reply", ...proof }
-            : yield* inPage(pageRequestOf(request, binding.origin, ceiling, timeLimit, send), request.operation, context, send && effect === "write");
+            : yield* Effect.andThen(unpaused, inPage(pageRequestOf(request, binding.origin, ceiling, timeLimit, send), request.operation, context, send && effect === "write"));
         switch (outcome.kind) {
           case "originDenied":
             return yield* new OriginDenied({ operation: request.operation });

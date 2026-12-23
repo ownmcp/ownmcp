@@ -3,8 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type ToolResultError } from "@ownmcp/contracts/errors";
-import { ceilings, makeDispatcher, settingsOf, type WriteBinding } from "@ownmcp/core/dispatcher";
-import { type ExecutorFailure, fixedLease, ExecutorLease, type ProbeRole, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
+import { ceilings, makeDispatcher, settingsOf, type WhileOpen, type WriteBinding } from "@ownmcp/core/dispatcher";
+import { AccountPaused, type ExecutorFailure, fixedLease, ExecutorLease, type ProbeRole, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
 import type { WriteTool } from "@ownmcp/core/tool";
 import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
@@ -22,7 +22,9 @@ const origin = "http://127.0.0.1:8787";
 
 type Moved = { readonly moved: { readonly to: string; readonly from?: string; readonly session?: string } };
 
-type Answer = PageOutcome | Moved | "pipeLost" | "evaluationLost" | "stalled";
+type Held = { readonly until: Effect.Effect<void>; readonly then: PageOutcome };
+
+type Answer = PageOutcome | Moved | Held | "pipeLost" | "evaluationLost" | "stalled";
 
 const fetched: ReadonlySet<string> = new Set(["reply", "redirected", "failed", "timeout", "ceiling"]);
 
@@ -43,6 +45,7 @@ const doubled = (answers: ReadonlyArray<Answer>) =>
       if (answer === "pipeLost") return Effect.fail(new NoAnswer({ method: "Runtime.evaluate" }));
       if (answer === "evaluationLost") return Effect.succeed({ result: {}, exceptionDetails: { text: "lost" } });
       if (answer === "stalled") return Effect.andThen(Deferred.succeed(stalled, undefined), Effect.never);
+      if ("until" in answer) return Effect.andThen(Deferred.succeed(stalled, undefined), Effect.as(answer.until, { result: { value: answer.then } }));
       if ("moved" in answer) {
         fetches += 1;
         const { to, from = request.url, session = "s" } = answer.moved;
@@ -252,33 +255,42 @@ const sendBinding: WriteBinding = {
 
 const beforeWrite: ReadonlyArray<Answer> = [signedInA, signedInA, signedInA, reply(200, { account: "a", token: "t-1" }), signedInA, { kind: "ready" }];
 
-const written = (proofInWrite: Answer, proof: ProbeRole = probeAt(origin), repeated = false) =>
+const written = (proofInWrite: Answer, proof: ProbeRole = probeAt(origin), repeated = false, pausedAfter = Number.POSITIVE_INFINITY, resumed?: { readonly intents: ReadonlyArray<string>; readonly answers: ReadonlyArray<Answer> }) =>
   Effect.gen(function* () {
+    let resumes = false;
     const directory = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(path.join(tmpdir(), "ownmcp-proof-"))),
       (made) => Effect.promise(() => rm(made, { recursive: true, force: true })),
     );
-    const double = yield* doubled([...beforeWrite, proofInWrite]);
+    const double = yield* doubled([...beforeWrite, proofInWrite, ...(resumed?.answers ?? [])]);
     const executor = yield* boundOn(double.generation, proof);
+    const whileOpen: WhileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.suspend((): Effect.Effect<A, E | AccountPaused, R> => (!resumes && double.sent.length >= pausedAfter ? Effect.fail(new AccountPaused({ account })) : work));
     return yield* withJournal(
       path.join(directory, "journal.sqlite"),
       (journal) =>
         Effect.gen(function* () {
-          const dispatcher = yield* makeDispatcher<typeof send>(journal, settingsOf(limitsOf(), always), { message_send: sendBinding }, session).pipe(
+          const dispatcher = yield* makeDispatcher<typeof send>(journal, settingsOf(limitsOf(), always), { message_send: sendBinding }, { ...session, whileOpen }).pipe(
             Effect.provideService(ExecutorLease, fixedLease(executor)),
             Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
           );
-          const call = Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool: "message_send", input: { text: "hello" } }), ({ value }) => value)), (result): Schema.Json | ToolResultError =>
-            Result.isSuccess(result) ? result.success : result.failure,
-          );
+          const calling = (intentId?: string) =>
+            Effect.map(
+              Effect.result(Effect.map(dispatcher.dispatch({ tool: "message_send", input: { text: "hello", ...(intentId === undefined ? {} : { intentId }) } }), ({ value }) => value)),
+              (result): Schema.Json | ToolResultError => (Result.isSuccess(result) ? result.success : result.failure),
+            );
+          const call = calling(resumed?.intents[0]);
           const pending = yield* Effect.forkChild(call);
           if (proofInWrite === "stalled") yield* Effect.andThen(double.stalled, TestClock.adjust(ceilings.timeMs + 1));
           const first = yield* Fiber.join(pending);
           const again = repeated ? yield* call : undefined;
-          const claims = (yield* Effect.orDie(journal.claims)).map(({ state, outcome }) => [state, outcome]);
+          resumes = true;
+          const later = yield* Effect.forEach(resumed?.intents ?? [], (intentId) => Effect.andThen(TestClock.adjust(1), calling(intentId)));
+          const entries = yield* Effect.orDie(journal.claims);
+          const claims = entries.map(({ state, outcome }) => [state, outcome]);
+          const attempts = yield* Effect.forEach(entries, ({ id }) => Effect.map(Effect.orDie(journal.attemptOf(id)), Option.getOrUndefined));
           const history = (yield* Effect.orDie(journal.extract(session.account))).map(({ result }) => result);
           const mutations = double.sent.filter((sent) => sent.url.endsWith("/messages") && sent.send).length;
-          return { first, again, claims, history, mutations };
+          return { first, again, later, claims, attempts, history, mutations };
         }),
       { generation: "fresh" },
     );
@@ -317,6 +329,42 @@ describe("the probe redirect observed through network events", () => {
   });
 });
 
+describe("a pause of the account inside the executor", () => {
+  const pausable = () => {
+    let paused = false;
+    return {
+      unpaused: Effect.suspend(() => (paused ? Effect.fail(new AccountPaused({ account })) : Effect.void)),
+      pause: Effect.sync(() => {
+        paused = true;
+      }),
+    };
+  };
+
+  const pausedInProof = (proof: ProbeRole, waiting: number) =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { unpaused, pause } = pausable();
+      const double = yield* doubled([{ until: Deferred.await(release), then: signedInA }]);
+      const executor = yield* boundOn(double.generation, proof);
+      const reading = Effect.map(Effect.exit(executor.read({ ...conversation, unpaused })), (exit) => (Exit.isSuccess(exit) ? "sent" : Option.getOrUndefined(Exit.findErrorOption(exit))?._tag));
+      const first = yield* Effect.forkChild(reading);
+      yield* double.stalled;
+      const others = yield* Effect.forEach(Array.from({ length: waiting }), () => Effect.forkChild(reading));
+      for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+      yield* pause;
+      yield* Deferred.succeed(release, undefined);
+      const outcomes = yield* Effect.forEach([first, ...others], Fiber.join);
+      return { outcomes, evaluations: double.sent.length };
+    }).pipe(Effect.runPromise);
+
+  test("a pause during the proof of a read sends no operation request, and the reads that wait for their proof send none at all", async () => {
+    expect({ alone: await pausedInProof(probeAt(origin), 0), queued: await pausedInProof(probeAt(origin, located), 3) }).toEqual({
+      alone: { outcomes: ["AccountPaused"], evaluations: 1 },
+      queued: { outcomes: ["AccountPaused", "AccountPaused", "AccountPaused", "AccountPaused"], evaluations: 1 },
+    });
+  });
+});
+
 describe("the dispatcher over the proof exchange", () => {
   test("a write whose proof is redirected or throttled after the dispatch marker settles as rejected with no mutation, and a throttled one is refused locally on the next call", async () => {
     const redirect = await written({ kind: "redirected" });
@@ -325,9 +373,9 @@ describe("the dispatcher over the proof exchange", () => {
     const until: ToolResultError = { _tag: "Cooldown", until: DateTime.makeUnsafe(start + 2_000), untilOrigin: "provider" };
     const fallback: ToolResultError = { _tag: "Cooldown", until: DateTime.makeUnsafe(start + 60_000), untilOrigin: "provider" };
     const redirected: ToolResultError = { _tag: "Redirected" };
-    expect({ redirect: { first: redirect.first, claims: redirect.claims, mutations: redirect.mutations }, cooldown, declared: { first: declared.first, claims: declared.claims, mutations: declared.mutations } }).toEqual({
+    expect({ redirect: { first: redirect.first, claims: redirect.claims, mutations: redirect.mutations }, cooldown: { ...cooldown, attempts: cooldown.attempts.length, later: cooldown.later.length }, declared: { first: declared.first, claims: declared.claims, mutations: declared.mutations } }).toEqual({
       redirect: { first: redirected, claims: [["settled", "rejected"]], mutations: 0 },
-      cooldown: { first: until, again: until, claims: [["settled", "rejected"]], history: ["cooldown"], mutations: 0 },
+      cooldown: { first: until, again: until, claims: [["settled", "rejected"]], attempts: 1, later: 0, history: ["cooldown"], mutations: 0 },
       declared: { first: fallback, claims: [["settled", "rejected"]], mutations: 0 },
     });
   });
@@ -336,6 +384,16 @@ describe("the dispatcher over the proof exchange", () => {
     const held = await written({ moved: { to: challenge } }, probeAt(origin, located));
     const checkpoint: ToolResultError = { _tag: "AccountCheckpoint" };
     expect({ first: held.first, claims: held.claims, mutations: held.mutations }).toEqual({ first: checkpoint, claims: [["settled", "rejected"]], mutations: 0 });
+  });
+
+  test("a write whose account is paused during the proof after the dispatch marker sends nothing, and after the resume its intent id answers that it was rejected while a new one sends once", async () => {
+    const refused: ToolResultError = { _tag: "AccountPaused" };
+    const alone = await written(signedInA, probeAt(origin), false, beforeWrite.length + 1);
+    const resumed = await written(signedInA, probeAt(origin), false, beforeWrite.length + 1, { intents: ["intent-1", "intent-2"], answers: [...beforeWrite, signedInA, reply(201, {})] });
+    expect({ alone, resumed: { first: resumed.first, later: resumed.later, claims: resumed.claims, mutations: resumed.mutations } }).toEqual({
+      alone: { first: refused, again: undefined, later: [], claims: [["settled", "rejected"]], attempts: [{ state: "rejected", retry: "as_is" }], history: ["sessionLost"], mutations: 0 },
+      resumed: { first: refused, later: [{ duplicateOf: expect.any(String), outcome: "rejected" }, { status: 201 }], claims: [["settled", "rejected"], ["settled", "committed"]], mutations: 1 },
+    });
   });
 
   test("a proof that outlasts the time ceiling inside the write leaves the outcome unknown with no mutation", async () => {

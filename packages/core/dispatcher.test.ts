@@ -8,7 +8,7 @@ import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
 import { SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
-import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session, settingsOf, type WriteBinding } from "./dispatcher.ts";
+import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session, settingsOf, type WhileOpen, type WriteBinding } from "./dispatcher.ts";
 import { AccountPaused, CommittedUnreadable, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
@@ -105,7 +105,7 @@ const dispatcherOf = (
       conversation_list: listBinding(allowances.list ?? { invocation: 4, roles: { "conversation.list": 1, "conversation.read": 3 } }),
       conversation_read: readBinding(allowances.read ?? { invocation: 1, roles: { "conversation.read": 1 } }),
     },
-    { account: bound.account, scope: bound.scope, authorities: bound.authorities },
+    bound,
   ).pipe(Effect.provideService(ExecutorLease, lease), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
 
 const callOf =
@@ -1424,22 +1424,34 @@ const leasedStage = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage & 
     ),
   );
 
-describe("the executor lease", () => {
-  test("D13: a stored answer returns while the lease refuses a paused account, and a forced live read fails AccountPaused", async () => {
+const pausedAt = (pauseAt: (sent: Sent) => boolean, answer: (sent: Sent) => Answer = site()) => {
+  let paused = false;
+  const pause = Effect.sync(() => {
+    paused = true;
+  });
+  const whileOpen: WhileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.suspend((): Effect.Effect<A, E | AccountPaused, R> => (paused ? Effect.fail(new AccountPaused({ account: session.account })) : work));
+  return {
+    pause,
+    bound: { ...session, whileOpen },
+    answer: (sent: Sent) => {
+      const reply = answer(sent);
+      if (pauseAt(sent)) paused = true;
+      return reply;
+    },
+  };
+};
+
+const accountPaused = { error: { class: "AccountPaused", code: "account_paused", nextAction: { kind: "ask_the_user" } } };
+
+describe("a pause of the account during a dispatch", () => {
+  test("D13: a paused account answers no read, neither from a stored answer nor from the site, and leaves no claim", async () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
         const origin = makeOrigin(site());
+        const lease = leasing(origin.executor);
         const readAt = yield* Clock.currentTimeMillis;
-        let stored = true;
-        let acquired = 0;
-        const answers = MirrorAnswers.of({ get: () => Effect.sync(() => (stored ? Option.some({ body: { id: "stored" }, readAt, epoch: 0, attribution: { author: null } }) : Option.none())), update: () => Effect.void });
-        const paused = {
-          acquire: () =>
-            Effect.suspend(() => {
-              acquired += 1;
-              return Effect.fail(new AccountPaused({ account: session.account }));
-            }),
-        };
+        const answers = MirrorAnswers.of({ get: () => Effect.succeed(Option.some({ body: { id: "stored" }, readAt, epoch: 0, attribution: { author: null } })), update: () => Effect.void });
+        const { bound, pause } = pausedAt(() => false);
         const dispatcher = yield* makeDispatcher<Tools>(
           journal,
           settingsOf(limitsOf(), always),
@@ -1447,25 +1459,127 @@ describe("the executor lease", () => {
             message_send: writeBinding,
             conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) } },
           },
-          session,
-        ).pipe(Effect.provideService(ExecutorLease, paused), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
-        const answered = yield* callOf(dispatcher)("conversation_read", {});
-        const before = acquired;
-        stored = false;
-        const live = yield* callOf(dispatcher)("conversation_read", {});
-        return { answered, before, live, acquired, sent: origin.sent().length, claims: yield* claimsOf(journal) };
+          bound,
+        ).pipe(Effect.provideService(ExecutorLease, lease.service), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+        const open = yield* callOf(dispatcher)("conversation_read", {});
+        yield* pause;
+        const stored = yield* callOf(dispatcher)("conversation_read", {});
+        const live = yield* callOf(dispatcher)("conversation_read", { fresh: true });
+        return { open, stored, live, acquired: lease.acquired(), sent: origin.sent().length, claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toEqual({ open: { result: { id: "stored" } }, stored: accountPaused, live: accountPaused, acquired: 0, sent: 0, claims: [] });
+  });
+
+  test("a pause in the reply of the token read stops the write before its preparation, and one in the preparation stops it before its marker", async () => {
+    const written = (at: "token" | "preparation") =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const { answer, bound, pause } = pausedAt(({ request }) => at === "token" && request.operation === "csrf.token");
+          const origin = makeOrigin(answer);
+          let prepared = 0;
+          const executor: Executor = {
+            ...origin.executor,
+            prepare: () =>
+              Effect.andThen(
+                Effect.sync(() => {
+                  prepared += 1;
+                }),
+                pause,
+              ),
+          };
+          const outcome = yield* callOf(yield* dispatcherOf(journal, executor, {}, bound))("message_send", { text: "hello", intentId: "intent-1" });
+          return { outcome, prepared, operations: origin.sent().map(({ request }) => request.operation), mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+        }),
+      );
+    const stopped = (prepared: number): Awaited<ReturnType<typeof written>> => ({ outcome: accountPaused, prepared, operations: ["conversation.live", "csrf.token"], mutations: 0, claims: [["released", "not_sent"]] });
+    expect([await written("token"), await written("preparation")]).toEqual([stopped(0), stopped(1)]);
+  });
+
+  test("a pause in the reply of the first request of a read sends none of the others and counts the one", async () => {
+    const { answer, bound } = pausedAt(({ request }) => request.operation === "conversation.list");
+    const observed = await staged(
+      answer,
+      ({ call, origin, journal }) =>
+        Effect.gen(function* () {
+          const outcome = yield* call("conversation_list", {});
+          return { outcome, operations: origin.sent().map(({ request }) => request.operation), claims: yield* claimsOf(journal) };
+        }),
+      {},
+      bound,
+    );
+    expect(observed).toEqual({ outcome: accountPaused, operations: ["conversation.list"], claims: [["settled", "rejected"]] });
+  });
+
+  test("a new write on a paused account names the pause, not the limit that is used up", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const { bound, pause } = pausedAt(() => false);
+        const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, bound, limitsOf({ classLimit: 0 })));
+        const open = yield* call("message_send", { text: "hello" });
+        yield* pause;
+        return { open, paused: yield* call("message_send", { text: "hello" }), sent: origin.sent().length };
+      }),
+    );
+    expect(observed).toMatchObject({ open: { error: { class: "RateLimited" } }, paused: accountPaused, sent: 0 });
+  });
+
+  test("a pause after the admission starts no browser and releases the claim", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const lease = leasing(origin.executor);
+        const { bound, pause } = pausedAt(() => false);
+        const store: Journal = { ...journal, admit: (...args) => Effect.tap(journal.admit(...args), () => pause) };
+        const call = callOf(yield* dispatcherOf(store, origin.executor, {}, bound, limitsOf(), always, lease.service));
+        return { outcome: yield* call("conversation_read", {}), acquired: lease.acquired(), sent: origin.sent().length, claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toEqual({ outcome: accountPaused, acquired: 0, sent: 0, claims: [["released", "not_sent"]] });
+  });
+
+  test.each([
+    ["its result and its receipt", undefined, { result: { text: "sent" } }, (id: string) => ({ result: { duplicateOf: id, outcome: "committed" } }), ["settled", "committed"]],
+    ["its unknown outcome after a lost reply", "lost", unknownOutcome, () => unknownOutcome, ["dispatched", "maybe_committed"]],
+  ] as const)("a pause between the marker of a write and its reply leaves the write %s, and a new write ends as not sent and uses up nothing", async (_, reply, outcome, again, claim) => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site(({ effect }) => (effect === "write" ? reply : undefined)));
+        const { bound, pause } = pausedAt(() => false);
+        const atSite = yield* pausing(origin.executor, "message.send");
+        const lease = leasing(atSite.executor);
+        const call = callOf(yield* dispatcherOf(journal, atSite.executor, {}, bound, limitsOf(), always, lease.service));
+        const writing = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "intent-1" }));
+        yield* atSite.reached;
+        yield* pause;
+        yield* advance(1);
+        const before = (yield* ledger(journal, sends)).spent;
+        const others = [yield* call("message_send", { text: "bye", intentId: "intent-2" }), yield* call("conversation_read", {})];
+        const after = (yield* ledger(journal, sends)).spent;
+        yield* atSite.open;
+        const first = yield* Fiber.join(writing);
+        const repeated = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+        const [written, refused] = yield* Effect.orDie(journal.claims);
+        const attempt = Option.getOrUndefined(yield* Effect.orDie(journal.attemptOf(refused?.id ?? "")));
+        return { first, others, repeated, id: written?.id ?? "", attempt, used: JSON.stringify(after) === JSON.stringify(before) ? "nothing" : { before, after }, acquired: lease.acquired(), operations: origin.sent().map(({ request }) => request.operation), claims: yield* claimsOf(journal) };
       }),
     );
     expect(observed).toEqual({
-      answered: { result: { id: "stored" } },
-      before: 0,
-      live: { error: { class: "AccountPaused", code: "account_paused", nextAction: { kind: "ask_the_user" } } },
+      first: outcome,
+      others: [accountPaused, accountPaused],
+      repeated: again(observed.id),
+      id: observed.id,
+      attempt: { state: "not_sent", retry: "as_is" },
+      used: "nothing",
       acquired: 1,
-      sent: 0,
-      claims: [["released", "not_sent"]],
+      operations: ["conversation.live", "csrf.token", "message.send"],
+      claims: [[...claim], ["released", "not_sent"]],
     });
   });
+});
 
+describe("the executor lease", () => {
   test("a duplicate and a recorded unknown answer while the lease fails on use, with no acquisition and no request", async () => {
     const observed = await leasedStage(
       site(({ request }) => (request.operation === "message.send" && request.body?.includes("lost") === true ? "lost" : undefined)),

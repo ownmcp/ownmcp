@@ -1,7 +1,7 @@
 import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contracts/attempt";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
-import { AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
 import { ActivityList, ActivityPage, LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
@@ -178,12 +178,18 @@ export const statusShow = action("status show", {
   error: CatalogError,
 });
 
-const EffectiveFor = Schema.Union([Schema.Struct({ _tag: Schema.Literal("group"), profile: Schema.optionalKey(ProfileId) })]);
+const EffectiveFor = Schema.Union([
+  Schema.Struct({ _tag: Schema.Literal("group"), profile: Schema.optionalKey(ProfileId) }),
+  Schema.Struct({ _tag: Schema.Literal("account"), account: Schema.String }),
+]);
 
-const Effective = Schema.Union([Schema.Struct({ state: Schema.Literal("available") }), Schema.Struct({ state: Schema.Literal("blocked"), source: Schema.Literal("group_off") })]);
+const Effective = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("available") }),
+  Schema.Struct({ state: Schema.Literal("blocked"), source: Schema.Literals(["group_off", "account_paused", "signed_out", "account_disconnected", "account_unsupported"]) }),
+]);
 
 export const settingsShow = action("settings show", {
-  description: "Returns the settings of the desktop app. With effectiveFor it also says whether a client's desktop-control group is available or blocked, and why.",
+  description: "Returns the settings of the desktop app. With effectiveFor it also says whether a client's desktop-control group, or the site tools of one account, are available or blocked, and why. The answer costs no request and no budget.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -287,6 +293,29 @@ export const accountList = action("account list", {
   mcp: "desktopControl",
   payload: Schema.Struct({}),
   success: AccountList,
+  error: CatalogError,
+});
+
+const AccountRequest = Schema.Struct({ account: Schema.String.check(Schema.isMaxCodePoints(12)) });
+
+export const accountPause = action("account pause", {
+  description:
+    "Pauses one account and returns it with its state. Until account resume no tool of its site runs on it, and a call ends with the error AccountPaused. A repeated write still returns its receipt. The account keeps its place in every list, its grants and its stored data, and its limits and working times can still change. Requests that are already at the site end first, within 60 seconds.",
+  effect: "write",
+  audience: "owner",
+  mcp: "desktopControl",
+  payload: AccountRequest,
+  success: AccountChange,
+  error: CatalogError,
+});
+
+export const accountResume = action("account resume", {
+  description: "Ends the pause of one account and returns it with its state: active, or signedOut when the account has no usable sign-in.",
+  effect: "write",
+  audience: "owner",
+  mcp: "desktopControl",
+  payload: AccountRequest,
+  success: AccountChange,
   error: CatalogError,
 });
 
@@ -431,7 +460,7 @@ export const activityList = action("activity list", {
 
 export const activityDevice = action("activity device", {
   description:
-    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo and storage reclaim. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
+    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo, account pause, account resume and storage reclaim. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -460,7 +489,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, activityDevice, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, activityDevice, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

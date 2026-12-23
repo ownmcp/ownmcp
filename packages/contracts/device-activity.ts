@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Principal } from "./grant.ts";
+import { AccountState, Principal } from "./grant.ts";
 
 export const faceHeader = "ownmcp-face";
 
@@ -56,6 +56,13 @@ export const ConnectAttempt = Schema.Struct({
 
 export const UndoAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("client undo"), target: Schema.String, outcome: ended(stateOf(["removed", "already_absent", "unresolved"])) });
 
+const accountAttempt = <const Action extends string>(action: Action) =>
+  Schema.Struct({ ...attemptFields, action: Schema.Literal(action), target: Schema.String, outcome: ended(Schema.Struct({ ...returned, state: AccountState })) });
+
+export const PauseAttempt = accountAttempt("account pause");
+
+export const ResumeAttempt = accountAttempt("account resume");
+
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const ReclaimAttempt = Schema.Struct({
@@ -68,7 +75,7 @@ export const ReclaimAttempt = Schema.Struct({
 
 export type AutostartAttempt = typeof AutostartAttempt.Type;
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, ReclaimAttempt]);
+export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, ReclaimAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
 

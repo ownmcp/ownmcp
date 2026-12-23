@@ -20,6 +20,7 @@ export interface SessionRequest {
   readonly cookieHeaders?: Readonly<Record<string, CookieHeader>>;
   readonly subject?: SubjectCheck;
   readonly notAfter?: number;
+  readonly unpaused?: Effect.Effect<void, AccountPaused>;
 }
 
 export interface SessionReply {
@@ -44,7 +45,9 @@ export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { opera
 
 export class ProofFailed extends Schema.TaggedError<ProofFailed>()("ProofFailed", { failure: Schema.Union([Throttled, Rejected, Redirected, UpstreamChanged]) }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
+export class AccountPaused extends Schema.TaggedError<AccountPaused>()("AccountPaused", { account: Schema.String }) {}
+
+export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
 
 export interface Executor {
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
@@ -53,8 +56,6 @@ export interface Executor {
 }
 
 export class SessionExecutor extends Context.Service<SessionExecutor, Executor>()("ownmcp/core/SessionExecutor") {}
-
-export class AccountPaused extends Schema.TaggedError<AccountPaused>()("AccountPaused", { account: Schema.String }) {}
 
 export type LeaseFailure = SessionChanged | SessionUnavailable | AccountPaused;
 
