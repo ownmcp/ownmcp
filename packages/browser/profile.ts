@@ -116,7 +116,35 @@ const endProcesses = (system: NodeJS.Platform, recorded: Recorded, rows: Readonl
         for (const row of rows) yield* kill(row.pid, row.created);
       });
 
-const holdingNow = (system: NodeJS.Platform, layout: Layout, table: ProcessTable = processTable(system)) => Effect.map(table, (rows) => holdersOf(system, rows, layout.profile));
+export const LockHolders = Context.Reference<(file: string) => Effect.Effect<ReadonlyArray<number>, unknown>>("ownmcp/browser/LockHolders", {
+  defaultValue: () => (file) => Effect.tryPromise(async () => (await import("./windows.ts")).holdersOfFile(file)),
+});
+
+const heldOnlyBy = (layout: Layout, pids: ReadonlyArray<number>) =>
+  Effect.flatMap(LockHolders, (holdersOfLock) =>
+    Effect.match(holdersOfLock(path.join(layout.profile, "lockfile")), { onFailure: () => false, onSuccess: (holders) => holders.every((pid) => pids.includes(pid)) }),
+  );
+
+const lockTakenWithin = Duration.seconds(10);
+
+const fileTimeOf = (millis: number) => (BigInt(millis) + 11_644_473_600_000n) * 10_000n;
+
+const mayTakeLock = (rows: ReadonlyArray<Row>, unreadable: ReadonlyArray<Row>, now: number) => {
+  const chromes = new Set(rows.filter((row) => /chrome/i.test(row.name ?? "")).map((row) => row.pid));
+  const youngSince = fileTimeOf(now - Duration.toMillis(lockTakenWithin));
+  return unreadable.some((row) => (row.parent === undefined || !chromes.has(row.parent)) && (row.created === undefined || BigInt(row.created) > youngSince));
+};
+
+const holdingIn = (system: NodeJS.Platform, rows: ReadonlyArray<Row>, layout: Layout) =>
+  Effect.gen(function* () {
+    const listed = holdersOf(system, rows, layout.profile);
+    if (system !== "win32" || listed.unreadable.length === 0) return listed;
+    if (mayTakeLock(rows, listed.unreadable, yield* Clock.currentTimeMillis)) return listed;
+    const readable = listed.holders.map((row) => row.pid);
+    return (yield* heldOnlyBy(layout, readable)) ? { ...listed, unreadable: [] } : listed;
+  });
+
+const holdingNow = (system: NodeJS.Platform, layout: Layout, table: ProcessTable = processTable(system)) => Effect.flatMap(table, (rows) => holdingIn(system, rows, layout));
 
 export type ProcessTable = Effect.Effect<ReadonlyArray<Row>, SetupFailed>;
 
@@ -131,7 +159,8 @@ const settledBy = (system: NodeJS.Platform, layouts: ReadonlyArray<Layout>, tabl
     if (Option.isNone(first)) return yield* unlisted;
     let rows = first.value;
     for (;;) {
-      if (layouts.every((layout) => holdersOf(system, rows, layout.profile).unreadable.length === 0)) return rows;
+      const unsettled = yield* Effect.filter(layouts, (layout) => Effect.map(holdingIn(system, rows, layout), ({ unreadable }) => unreadable.length > 0));
+      if (unsettled.length === 0) return rows;
       const remaining = settled - (yield* Clock.currentTimeMillis);
       if (remaining <= 0) return rows;
       const next = yield* listedBy(Effect.andThen(Effect.sleep(Duration.millis(Math.min(100, remaining))), table), settled);
@@ -143,15 +172,9 @@ const settledBy = (system: NodeJS.Platform, layouts: ReadonlyArray<Layout>, tabl
 export const settledRows = (system: NodeJS.Platform, layouts: ReadonlyArray<Layout>, within: Duration.Duration, table: ProcessTable = processTable(system)) =>
   Effect.flatMap(Clock.currentTimeMillis, (now) => settledBy(system, layouts, table, now + Duration.toMillis(within), now + Duration.toMillis(within)));
 
-const lockHolders = (layout: Layout) =>
-  Effect.flatMap(
-    Effect.promise(() => import("./windows.ts")),
-    ({ holdersOfFile }) => Effect.try(() => holdersOfFile(path.join(layout.profile, "lockfile"))),
-  );
-
 export const profileReleased = (layout: Layout, system: NodeJS.Platform = process.platform) =>
   system === "win32"
-    ? Effect.match(lockHolders(layout), { onFailure: () => false, onSuccess: (holders) => holders.length === 0 })
+    ? heldOnlyBy(layout, [])
     : Effect.match(holdingNow(system, layout), { onFailure: () => false, onSuccess: ({ holders, unreadable }) => holders.length === 0 && unreadable.length === 0 });
 
 export const clearLeftovers = (
@@ -168,7 +191,7 @@ export const clearLeftovers = (
     const endBy = Math.min(started + Duration.toMillis(ending), deadline);
     const recorded = Option.getOrUndefined(yield* readRecord(layout));
     const rows = yield* settledBy(system, [layout], table, Math.min(started + Duration.toMillis(settle), endBy), endBy);
-    const { holders, unreadable } = holdersOf(system, rows, layout.profile);
+    const { holders, unreadable } = yield* holdingIn(system, rows, layout);
     if (unreadable.length > 0) return yield* new ProfileHeld({ profile: layout.profile, reason: "unverifiable" });
     const ours = holders.filter(recordedBy(system, recorded, rows, holders));
     if (ours.length < holders.length) return yield* new ProfileHeld({ profile: layout.profile, reason: "foreign" });
@@ -194,7 +217,7 @@ export const resetProfiles = (layouts: ReadonlyArray<Layout>, system: NodeJS.Pla
   Effect.gen(function* () {
     const rows = yield* settledRows(system, layouts, settleWithin, table);
     for (const layout of layouts) {
-      const { holders, unreadable } = holdersOf(system, rows, layout.profile);
+      const { holders, unreadable } = yield* holdingIn(system, rows, layout);
       if (holders.length > 0 || unreadable.length > 0) return { _tag: "Pending", profile: layout.profile } satisfies Reset;
     }
     for (const layout of layouts) {
