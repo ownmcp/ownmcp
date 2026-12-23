@@ -39,6 +39,26 @@ test("a sidebar link moves focus to the heading of the page it opens", async ({ 
   await expect(page.getByRole("heading", { level: 1, name: "Assistants" })).toBeFocused();
 });
 
+test("the opening page leaves focus on the button a person has already reached, and Enter presses it", async ({ page }) => {
+  await page.addInitScript(() => {
+    const insertBefore = Node.prototype.insertBefore;
+    Node.prototype.insertBefore = function <T extends Node>(this: Node, node: T, before: Node | null) {
+      const inserted = insertBefore.call(this, node, before);
+      const opener = document.querySelector<HTMLElement>('[data-sidebar="trigger"]');
+      if (opener !== null) {
+        Node.prototype.insertBefore = insertBefore;
+        opener.focus();
+      }
+      return inserted as T;
+    };
+  });
+  await page.goto("/settings");
+  const opener = page.getByRole("button", { name: "Sidebar" });
+  await expect(opener).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(opener).toHaveAttribute("aria-expanded", "false");
+});
+
 test("the link of the open page moves focus back to its heading", async ({ page }) => {
   await page.goto("/settings");
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeFocused();
