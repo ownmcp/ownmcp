@@ -120,7 +120,7 @@ export const line: Line = {
       ...none,
       imports: { ...workspace("contracts", "format"), ...effect("", "crypto", "sql"), canonicalize: "5.1.0", clockworktz: "1.0.2", "clockworktz/tzdb": "1.0.2" },
     },
-    "packages/format": { ...none, imports: { ...workspace("contracts"), ...effect("") } },
+    "packages/format": { ...none, imports: { ...workspace("contracts"), ...effect("", "crypto") } },
     "packages/front": { ...none, imports: { ...workspace("contracts", "core"), ...effect("", "ai") } },
     "packages/icu": { ...none, imports: {}, builtins: ["bun:ffi", "node:crypto", "node:fs", "node:fs/promises", "node:os", "node:path", "node:zlib"] },
     "packages/mirror": {

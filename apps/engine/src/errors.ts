@@ -83,6 +83,11 @@ export class RecipeRefused extends Schema.TaggedError<RecipeRefused>()("RecipeRe
   override readonly [Runtime.errorReported] = false;
 }
 
+export class ClaimsFailed extends Schema.TaggedError<ClaimsFailed>()("ClaimsFailed", { failed: Schema.Number }) {
+  override readonly [Runtime.errorExitCode] = 1;
+  override readonly [Runtime.errorReported] = false;
+}
+
 export class CasesFailed extends Schema.TaggedError<CasesFailed>()("CasesFailed", { failed: Schema.Number }) {
   override readonly [Runtime.errorExitCode] = 1;
   override readonly [Runtime.errorReported] = false;
