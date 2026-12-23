@@ -96,6 +96,12 @@ const pathsOfMacosSteps = async (): Promise<readonly string[]> => {
   return [...new Set(named)].flatMap((path) => tracked.filter((file) => file === path || (path.includes("/") && file.startsWith(`${path}/`))));
 };
 
+test("no job of the release workflow takes Bun from a cache", async () => {
+  const steps = Object.values((await releaseJobs()) ?? {}).flatMap((job) => field(job, "steps")).filter((step) => String(field(step, "uses")).startsWith("oven-sh/setup-bun@"));
+  expect(steps.length).toBeGreaterThan(0);
+  expect(steps.filter((step) => field(field(step, "with"), "no-cache") !== true)).toEqual([]);
+});
+
 describe("a merge that changes an input of the macOS packages", () => {
   test.each([
     ["the shell", { "apps/desktop/src-tauri/src/main.rs": "fn main() { }\n" }],

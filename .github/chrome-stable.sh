@@ -65,13 +65,14 @@ case "$RUNNER_OS" in
   Linux)
     chrome=/opt/google/chrome/chrome
     version() { "$chrome" --version | sed -n 's/^Google Chrome //p'; }
+    packages=(xterm)
     if [ ! -x "$chrome" ] || ! version | grep -Eq "$current"; then
       package=$(mktemp --suffix=.deb)
       chmod 644 "$package"
-      curl -fsSL --retry 3 -o "$package" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-      sudo apt-get install -y "$package"
+      curl -fsSL --retry 2 --max-time 120 -o "$package" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+      packages+=("$package")
     fi
-    sudo apt-get install -y --no-install-recommends xterm
+    bun "$(dirname "$0")/../scripts/apt-get.ts" install --no-install-recommends "${packages[@]}"
     ;;
   Windows)
     chrome="$(cygpath -u "$PROGRAMFILES")/Google/Chrome/Application/chrome.exe"

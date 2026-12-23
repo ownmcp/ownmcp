@@ -19,7 +19,7 @@ case "$1" in
     ;;
   install)
     mkdir -p "$archives/partial"
-    sudo apt-get install -y --no-install-recommends "${apt[@]}" "${packages[@]}"
+    bun "$(dirname "$0")/../scripts/apt-get.ts" install --no-install-recommends "${apt[@]}" "${packages[@]}"
     sudo apt-get "${apt[@]}" autoclean
     ;;
   *) echo "::error::There is no action $1." && exit 1 ;;

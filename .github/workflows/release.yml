@@ -39,6 +39,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_PIN }}
+          no-cache: true
       - name: Decide whether the merge changes an input of the macOS packages
         id: classify
         env:
@@ -95,6 +96,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_PIN }}
+          no-cache: true
       - name: Compare the installed Bun with the pin
         run: |
           installed=$(bun --version)
@@ -104,7 +106,7 @@ jobs:
           fi
       - name: Install the system libraries of the WebView
         if: runner.os == 'Linux'
-        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus xdg-utils libglib2.0-bin desktop-file-utils
+        run: bun scripts/apt-sources.ts && bun scripts/apt-get.ts update && bun scripts/apt-get.ts install --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus xdg-utils libglib2.0-bin desktop-file-utils
       - name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
       - run: bun install --frozen-lockfile --ignore-scripts
@@ -339,6 +341,9 @@ jobs:
             apps/desktop/target/release/bundle/deb/*.deb
           if-no-files-found: error
           retention-days: 7
+      - name: Download the dependencies of the positive DEB
+        if: runner.os == 'Linux'
+        run: bun scripts/apt-get.ts download --no-install-recommends "$PWD"/apps/desktop/target/release/bundle/deb/*.deb
       - name: Run the installed store matrix on the positive package
         timeout-minutes: 15
         run: bun apps/engine/test/installed-store.ts positive apps/desktop/target/release/bundle packages/sqlcipher/build/*/build-record.json "$RUNNER_TEMP/cross-open"
@@ -353,7 +358,7 @@ jobs:
         run: bun apps/engine/test/installed-search.ts apps/desktop/target/release/bundle packages/mirror/test/search-corpus.json packages/icu/build/*-*/build-record.json
       - name: Install the Secret Service for the installed lifecycle
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-1-0
+        run: bun scripts/apt-get.ts install --no-install-recommends gnome-keyring libsecret-1-0
       - name: Check mirror handle lifetimes on the installed engine
         timeout-minutes: 30
         run: ${{ runner.os == 'Linux' && 'dbus-run-session --' || '' }} bun apps/engine/test/installed-lifecycle.ts apps/desktop/target/release/bundle
@@ -414,6 +419,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_PIN }}
+          no-cache: true
       - run: bun install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -422,7 +428,7 @@ jobs:
       - name: Download the dependencies of the DEB
         if: runner.os == 'Linux'
         timeout-minutes: 15
-        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends --download-only "$RUNNER_TEMP"/negative/deb/*.deb
+        run: bun scripts/apt-sources.ts && bun scripts/apt-get.ts update && bun scripts/apt-get.ts download --no-install-recommends "$RUNNER_TEMP"/negative/deb/*.deb
       - name: Install the negative package on a fresh runner and check that the store refuses typed
         timeout-minutes: 10
         run: bun apps/engine/test/installed-store.ts negative "$RUNNER_TEMP/negative"
@@ -460,6 +466,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_PIN }}
+          no-cache: true
       - name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
       - run: bun install --frozen-lockfile --ignore-scripts
