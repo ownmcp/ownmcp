@@ -20,6 +20,7 @@ export type Target = {
   readonly release: Release;
   readonly install: () => Promise<Ran>;
   readonly remove: () => Promise<Ran>;
+  readonly update?: () => Promise<Ran>;
   readonly thorough?: Removal;
   readonly setup?: string;
   readonly control?: Control;
@@ -83,6 +84,7 @@ const linux = async (bundle: string): Promise<Target> => {
     release: "linux-x86_64",
     install: () => run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", deb], { timeoutMs: long }),
     remove: () => run(["sudo", "apt-get", "remove", "-y", name], { timeoutMs: long }),
+    update: () => run(["sudo", "dpkg", "-i", deb], { timeoutMs: long }),
     thorough: { label: "apt-get purge", remove: () => run(["sudo", "apt-get", "purge", "-y", name], { timeoutMs: long }) },
     control,
     shell: "/usr/bin/ownmcp-desktop",
