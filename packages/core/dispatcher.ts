@@ -344,12 +344,11 @@ const receiptOf = (claim: Claim | undefined): Effect.Effect<Dispatched, ToolResu
 
 const provedUnchanged = (claim: Claim | undefined) => claim !== undefined && (claim.state === "claimed" || claim.outcome === "not_sent" || claim.outcome === "rejected");
 
-export const makeDispatcher = <Tools extends ToolDefinition>(
-  journal: Journal,
-  settings: Settings,
-  bindings: NoInfer<Bindings<Tools>> & { readonly [tool: string]: Binding | undefined },
-  session: Session,
-) =>
+type BoundTools<Tools extends ToolDefinition> = NoInfer<Bindings<Tools>> & { readonly [tool: string]: Binding | undefined };
+
+export type DispatcherOf = <Tools extends ToolDefinition>(bindings: BoundTools<Tools>) => Dispatcher;
+
+export const makeSession = (journal: Journal, settings: Settings, session: Session) =>
   Effect.gen(function* () {
     const zones = yield* Zones;
     const keyOf = (keys: Keys) => JSON.stringify([keys.class, keys.route]);
@@ -712,11 +711,9 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         );
       });
 
-    const bound: ReadonlyMap<string, Binding | undefined> = new Map(Object.entries(bindings));
-
-    const dispatcher: Dispatcher = {
+    const dispatcherOf: DispatcherOf = (bindings) => ({
       dispatch: ({ tool, input }) => {
-        const binding = bound.get(tool);
+        const binding: Binding | undefined = Object.hasOwn(bindings, tool) ? bindings[tool] : undefined;
         if (binding === undefined) return Effect.die(new Error(`The dispatcher holds no binding for the tool ${tool}.`));
         const effect = isWrite(binding) ? "write" : "read";
         const running = Effect.suspend(() => {
@@ -732,6 +729,9 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         });
         return Effect.provideContext(Effect.andThen(verified(tool, effect), isWrite(binding) ? running : Effect.andThen(unpaused, running)), context);
       },
-    };
-    return dispatcher;
+    });
+    return dispatcherOf;
   });
+
+export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, settings: Settings, bindings: BoundTools<Tools>, session: Session) =>
+  Effect.map(makeSession(journal, settings, session), (dispatcherOf) => dispatcherOf<Tools>(bindings));

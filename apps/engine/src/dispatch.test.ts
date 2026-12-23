@@ -278,13 +278,18 @@ const mixedAccount = (account: string, paused = false): Enrolled => ({ ...enroll
 
 const mixedGrant: Grant = { ...everyAccount, entries: [{ kind: "account", account: "a", integration, level: "readWrite", exceptions: [] }, { kind: "account", account: "b", integration: "mixed", level: "readWrite", exceptions: [] }] };
 
-const servedMixed = async (mixed: CompiledRecipe, accounts: ReadonlyArray<Enrolled> = [enrolled("a"), mixedAccount("b")]) => {
+const servedMixed = async (mixed: CompiledRecipe, accounts: ReadonlyArray<Enrolled> = [enrolled("a"), mixedAccount("b")], answered: (operation: string) => Effect.Effect<void> = () => Effect.void) => {
   const site = fixtureSite();
+  const executor: Executor = {
+    ...site.executor,
+    read: (request) => Effect.tap(site.executor.read(request), () => answered(request.operation)),
+    write: (request) => Effect.tap(site.executor.write(request), () => answered(request.operation)),
+  };
   const root = installation();
   await seedAccounts(root);
   const recipes = new Map([[integration, fixtureRecipe], ["mixed", mixed]]);
   const source = sourceWith(accounts);
-  const { lease } = scriptedLease(() => Effect.succeed(site.executor));
+  const { lease } = scriptedLease(() => Effect.succeed(executor));
   const target = testEndpoint(installation());
   const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(source, lease, recipes));
   await Promise.race([daemon.announced, daemon.exit.then((exit) => Promise.reject(new Error(`The daemon stopped at start: ${String(exit)}`)))]);
@@ -420,7 +425,7 @@ describe("a recipe with a tool name that another integration holds", () => {
     });
   });
 
-  test("tells an open client once when an integration loses its last account, and once when the account returns", async () => {
+  test("tells an open client once when an integration loses its last account, once when the account returns, and once when its recipe is replaced", async () => {
     const engine = await servedMixed(recipeOf("mixed", "none"));
     const held = async () => (await engine.client.listed()).filter((name) => name.startsWith("mixed_")).length;
     engine.client.listen();
@@ -434,8 +439,9 @@ describe("a recipe with a tool name that another integration holds", () => {
     };
     const lost = await noticesOf(() => engine.enrol([enrolled("a")]), 0);
     const returned = await noticesOf(() => engine.enrol([enrolled("a"), mixedAccount("b")]), all);
+    const replaced = await noticesOf(() => engine.replace(recipeOf("mixed", "ReceiptRenamed"), false), all);
     await engine.stop();
-    expect({ several: all > 1, lost, returned }).toEqual({ several: true, lost: { tools: 0, notices: 1 }, returned: { tools: all, notices: 1 } });
+    expect({ several: all > 1, lost, returned, replaced }).toEqual({ several: true, lost: { tools: 0, notices: 1 }, returned: { tools: all, notices: 1 }, replaced: { tools: all, notices: 1 } });
   });
 
   test("does not take the name over in the running engine when the first integration loses its account", async () => {
@@ -473,4 +479,67 @@ test("a write whose result does not fit the listed schema reaches the site once,
     mutations: engine.site.mutations(),
     logged: engine.logs.filter((line) => line.includes("The tool mixed_send_message returned a value outside its output schema")).length,
   }).toEqual({ sent: "OutcomeUnknown", named: true, shown: expect.objectContaining({ state: "committed", value: { message: "c-1-m2" } }), mutations: 1, logged: 1 });
+});
+
+describe("a recipe that is replaced while a write runs", () => {
+  const sending = async (heldOperation: string) => {
+    const reached = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    let answers = 0;
+    const answered = (operation: string) =>
+      Effect.suspend(() => {
+        if (operation !== heldOperation) return Effect.void;
+        answers += 1;
+        if (answers > 1) return Effect.void;
+        reached.resolve();
+        return Effect.promise(() => released.promise);
+      });
+    const engine = await servedMixed(recipeOf("mixed", "none"), undefined, answered);
+    const send = async (intentId: string, text: string) => (await engine.client.called("mixed_send_message", { account: "b", ...message(text, { intentId }) })).result?.["structuredContent"];
+    const replaced = async (variant: Variant, field: string) => {
+      await engine.replace(recipeOf("mixed", variant), false);
+      const listed = async () => JSON.stringify((await engine.client.tools()).find(({ name }) => name === "mixed_send_message")?.["outputSchema"] ?? null);
+      for (const deadline = Date.now() + 5_000; !(await listed()).includes(`"${field}"`); await Bun.sleep(10)) if (Date.now() > deadline) throw new Error(`MCP does not list a result with ${field}.`);
+    };
+    const first = send("k1", "first");
+    await reached.promise;
+    return { engine, send, replaced, first, release: () => released.resolve() };
+  };
+
+  test("the write ends on the recipe it started with, and a new call runs the new recipe meanwhile", async () => {
+    const { engine, send, replaced, first, release } = await sending("sendMessage");
+    await replaced("ReceiptRenamed", "message");
+    const meanwhile = await send("k2", "second");
+    release();
+    const ended = await first;
+    await engine.stop();
+    expect({ meanwhile, ended, mutations: engine.site.mutations() }).toEqual({ meanwhile: { message: "c-1-m3" }, ended: { id: "c-1-m2" }, mutations: 2 });
+  });
+
+  test("a repeat of its intent id under the new recipe sends nothing and gets the outcome of the first", async () => {
+    const { engine, send, replaced, first, release } = await sending("composeToken");
+    await replaced("ReceiptRenamed", "message");
+    const repeat = send("k1", "first");
+    const other = await send("k2", "second");
+    release();
+    const ended = await first;
+    const repeated = await repeat;
+    await engine.stop();
+    expect({ other, ended, repeated, mutations: engine.site.mutations() }).toEqual({ other: { message: "c-1-m2" }, ended: { id: "c-1-m3" }, repeated: { duplicateOf: expect.any(String), outcome: "committed" }, mutations: 2 });
+  });
+
+  test("a second replacement leaves the first write running, and each call runs the recipe of its start", async () => {
+    const { engine, send, replaced, first, release } = await sending("sendMessage");
+    let running = true;
+    void first.then(() => (running = false));
+    await replaced("ReceiptRenamed", "message");
+    const second = await send("k2", "second");
+    await replaced("none", "id");
+    const third = await send("k3", "third");
+    const stillRunning = running;
+    release();
+    const ended = await first;
+    await engine.stop();
+    expect({ second, third, stillRunning, ended, mutations: engine.site.mutations() }).toEqual({ second: { message: "c-1-m3" }, third: { id: "c-1-m4" }, stillRunning: true, ended: { id: "c-1-m2" }, mutations: 3 });
+  });
 });

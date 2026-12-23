@@ -1,6 +1,6 @@
 import { type Controls, readControlProperties } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
-import { type Binding, type Dispatched, type Dispatcher, layerDispatch, makeDispatcher, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
+import { type Binding, type Dispatched, type DispatcherOf, layerDispatch, makeSession, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
 import { ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
@@ -56,6 +56,8 @@ const compiled = (recipe: CompiledRecipe, account: string, device: string, subje
     onFailure: (failure) => Effect.die(new Error(`The recipe of ${recipe.document.id} does not compile: ${failure._tag}.`)),
   });
 
+type ToolBindings = { readonly [tool: string]: Binding };
+
 const boundFor = (enrolled: Enrolled, recipe: CompiledRecipe, device: string) =>
   Effect.gen(function* () {
     const subjectOf = (origin: string) => enrolled.bindings.find((binding) => binding.origin === origin)?.subject;
@@ -93,30 +95,39 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
     const turns = yield* AccountTurns;
     const lifetime = yield* Effect.scope;
     const policy = yield* Effect.context<Effect.Services<ReturnType<typeof fencedFor>>>();
-    const dispatchers = new Map<string, Deferred.Deferred<Dispatcher>>();
+    const sessions = new Map<string, Deferred.Deferred<DispatcherOf>>();
+    const compiledFor = new WeakMap<CompiledRecipe, Map<string, ToolBindings>>();
 
     const pausedNow = (account: string) => Effect.map(source.current, (enrolled) => enrolled.some((held) => held.account === account && held.paused));
 
-    const built = (enrolled: Enrolled, recipe: CompiledRecipe, scope: CallerScope, fenced: Fenced, journal: Journal) =>
+    const bindingsOf = (enrolled: Enrolled, recipe: CompiledRecipe) =>
       Effect.gen(function* () {
-        const bindings = yield* boundFor(enrolled, recipe, source.device);
-        const settings: Settings = (use) => stores.permitted(enrolled.account, Effect.flatMap(Effect.mapError(stores.snapshot(enrolled.account), () => new SettingsUnavailable()), use));
-        return yield* makeDispatcher<never>(journal, settings, bindings, { account: enrolled.account, scope, authorities: fenced, whileOpen: turns.whileOpen(enrolled.account, pausedNow(enrolled.account)) }).pipe(
-          Effect.provideService(ExecutorLease, leases.leaseOf(enrolled.account)),
-          Effect.provideService(MirrorAnswers, answers),
-          Effect.provideService(MirrorPages, pages),
-          Effect.provide(layerDispatch),
-          Effect.orDie,
-          Scope.provide(lifetime),
-        );
+        const kept = compiledFor.get(recipe) ?? new Map<string, ToolBindings>();
+        compiledFor.set(recipe, kept);
+        const key = JSON.stringify([enrolled.account, enrolled.bindings]);
+        const bindings = kept.get(key) ?? (yield* boundFor(enrolled, recipe, source.device));
+        kept.set(key, bindings);
+        return bindings;
       });
 
-    const dispatcherOf = (key: string, build: Effect.Effect<Dispatcher>) =>
+    const opened = (account: string, scope: CallerScope, fenced: Fenced, journal: Journal) => {
+      const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(stores.snapshot(account), () => new SettingsUnavailable()), use));
+      return makeSession(journal, settings, { account, scope, authorities: fenced, whileOpen: turns.whileOpen(account, pausedNow(account)) }).pipe(
+        Effect.provideService(ExecutorLease, leases.leaseOf(account)),
+        Effect.provideService(MirrorAnswers, answers),
+        Effect.provideService(MirrorPages, pages),
+        Effect.provide(layerDispatch),
+        Effect.orDie,
+        Scope.provide(lifetime),
+      );
+    };
+
+    const sessionOf = (key: string, build: Effect.Effect<DispatcherOf>) =>
       Effect.suspend(() => {
-        const known = dispatchers.get(key);
+        const known = sessions.get(key);
         if (known !== undefined) return Deferred.await(known);
-        const made = Deferred.makeUnsafe<Dispatcher>();
-        dispatchers.set(key, made);
+        const made = Deferred.makeUnsafe<DispatcherOf>();
+        sessions.set(key, made);
         return Effect.andThen(Effect.uninterruptible(Effect.flatMap(Effect.exit(build), (exit) => Deferred.done(made, exit))), Deferred.await(made));
       });
 
@@ -138,8 +149,9 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         return yield* journals.use((journal) =>
           Effect.gen(function* () {
             const { enrolled, recipe } = yield* enrolledFor(chosen, tool);
-            const dispatcher = yield* dispatcherOf(JSON.stringify([chosen, scope, principal.success]), built(enrolled, recipe, scope, fenced, journal));
-            return yield* dispatcher.dispatch({ tool, input: { ...input, ...controls } });
+            const bindings = yield* bindingsOf(enrolled, recipe);
+            const dispatcherOf = yield* sessionOf(JSON.stringify([chosen, scope, principal.success]), opened(chosen, scope, fenced, journal));
+            return yield* dispatcherOf<never>(bindings).dispatch({ tool, input: { ...input, ...controls } });
           }),
         );
       });
