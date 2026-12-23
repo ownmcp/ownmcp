@@ -13,6 +13,7 @@ const places = {
   Tool: Route.make("/tool/:integration/:name", { params: { integration: Schema.String, name: Schema.String } }),
   Settings: Route.make("/settings"),
   Access: Route.make("/settings/access"),
+  Storage: Route.make("/settings/storage"),
   AccessIntegration: Route.make("/settings/access/:integration", { params: { integration: Schema.String } }),
   Apps: Route.make("/apps"),
   OpenApp: Route.make("/app/:id", { params: { id: Schema.String } }),

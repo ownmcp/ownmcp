@@ -8,6 +8,7 @@ import { readings } from "$lib/setting.ts";
 import { engine, enginePhases, engineStates, restartEngine } from "$lib/shell.ts";
 import { desktopCopy } from "../access/copy.ts";
 import { AppRoute } from "../routes.ts";
+import { storageCopy } from "../storage.ts";
 import { Button } from "../ui/button.ts";
 import { Icon } from "../ui/icon.ts";
 import { ChevronRightIcon, RotateCwIcon } from "../ui/icons.ts";
@@ -76,6 +77,15 @@ const toRestart = (restart: Restart): typeof RestartState.Type => ({
 
 const row = <Msg>(h: Html.H<Msg>) => h.div.class("flex h-14 items-center gap-3 px-4");
 
+const linkRow = <Msg>(h: Html.H<Msg>, { href, title, subtitle }: { readonly href: string; readonly title: string; readonly subtitle: string }) =>
+  h.a.class("flex h-14 items-center gap-3 px-4").attr("href", href).children(
+    h.div.class("flex min-w-0 grow flex-col").children(
+      h.p.class("truncate text-sm leading-5 font-medium").children(title),
+      h.p.class("text-muted-foreground truncate text-xs leading-4").children(subtitle),
+    ),
+    Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-4 shrink-0" }),
+  );
+
 export const SettingsNoDeps = Html.component({
   name: "Settings",
   model: Schema.Struct({
@@ -129,13 +139,8 @@ export const SettingsNoDeps = Html.component({
               onToggle: ({ checked }) => SettingsMessage.ToggledAutostart({ wanted: checked }),
             }).attr("id", "autostart"),
           ),
-          h.a.class("flex h-14 items-center gap-3 px-4").attr("href", AppRoute.Access.href()).children(
-            h.div.class("flex min-w-0 grow flex-col").children(
-              h.p.class("truncate text-sm leading-5 font-medium").children(desktopCopy.title),
-              h.p.class("text-muted-foreground truncate text-xs leading-4").children(desktopCopy.subtitle),
-            ),
-            Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-4 shrink-0" }),
-          ),
+          linkRow(h, { href: AppRoute.Access.href(), title: desktopCopy.title, subtitle: desktopCopy.subtitle }),
+          linkRow(h, { href: AppRoute.Storage.href(), title: storageCopy.title, subtitle: storageCopy.subtitle }),
           recovery !== undefined
             ? row(h).children(
                 h.div.class("flex min-w-0 grow flex-col").children(

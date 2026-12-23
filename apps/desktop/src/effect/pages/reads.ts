@@ -17,4 +17,8 @@ export const inTurn = <A>(effect: Effect.Effect<A, CatalogError>): Effect.Effect
 
 export const rereading = <A>(read: Effect.Effect<A, CatalogError>) => Stream.mapEffect(rereads(enginePhases), () => inTurn(read));
 
-export const inTurnResult = <A>(effect: Effect.Effect<A, CatalogError>) => turn.withPermit(Effect.result(effect));
+export const takingTurn = <A, E, R>(effect: Effect.Effect<A, E, R>) => turn.withPermit(effect);
+
+export const inTurnResult = <A>(effect: Effect.Effect<A, CatalogError>) => takingTurn(Effect.result(effect));
+
+export const rereadingResult = <A>(read: Effect.Effect<A, CatalogError>) => Stream.mapEffect(rereads(enginePhases), () => inTurnResult(read));

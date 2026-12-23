@@ -1,6 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Grant, Principal } from "@ownmcp/contracts/grant";
+import type { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { checkGrant, listed } from "@ownmcp/core/grant";
 import { Result } from "effect";
 import type { Link } from "../src/lib/links.ts";
@@ -26,11 +27,16 @@ type Installed = { readonly name: string; readonly integration: string; readonly
 
 type CatalogCall = { readonly tool: string; readonly account: string; readonly input: { readonly [key: string]: Json }; readonly intentId?: string };
 
+type Kept = "remaining" | ReclaimReceipt["skipped"][number]["reason"];
+
+type Stored = { readonly shown: StorageShown | null; readonly unread: CatalogError | null; readonly keeps: Readonly<Record<string, Kept>>; readonly refusals: Readonly<Record<string, CatalogError>> };
+
 export type MockedShell = {
   answering: boolean;
   holding: readonly string[];
   links: readonly Link[];
   access: Access;
+  storage: Stored;
   tools: readonly Installed[];
   results: Readonly<Record<string, Json>>;
   failing: CatalogError | null;
@@ -38,6 +44,7 @@ export type MockedShell = {
   readonly saves: unknown[];
   readonly requests: string[];
   readonly calls: CatalogCall[];
+  readonly reclaims: StorageReclaim[];
   readonly phase: (state: EngineState) => void;
   readonly listeners: () => number;
   readonly restarts: () => readonly number[];
@@ -111,6 +118,43 @@ const called = (payload: unknown): unknown => {
   return { result: window.ownmcpShell.results[payload.tool] ?? {} };
 };
 
+const isReclaim = (payload: unknown): payload is StorageReclaim => typeof payload === "object" && payload !== null && "selections" in payload && Array.isArray(payload.selections);
+
+const mixedDestinations: CatalogError = {
+  _tag: "InputInvalid",
+  details: [{ origin: "core", text: "The selections lie on more than one destination. Reclaim the selections of one destination per call." }],
+  paths: ["/selections"],
+};
+
+const notReported = { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } as const;
+
+const shownStorage = (): StorageShown => {
+  const { access, storage } = window.ownmcpShell;
+  return storage.shown ?? { destinations: [], selections: [], accounts: access.accounts.map(({ selector }) => ({ selector, ...notReported })), other: notReported };
+};
+
+const reclaimed = (payload: unknown): ReclaimReceipt | { readonly refused: CatalogError } | undefined => {
+  if (!isReclaim(payload)) return undefined;
+  const { storage, reclaims } = window.ownmcpShell;
+  const shown = shownStorage();
+  reclaims.push(payload);
+  const [destination = null, ...others] = new Set(shown.selections.filter(({ id }) => payload.selections.includes(id)).map((selection) => selection.destination));
+  if (others.length > 0) return { refused: mixedDestinations };
+  const refused = destination === null ? undefined : storage.refusals[destination];
+  if (refused !== undefined) return { refused };
+  const completed = payload.selections.filter((id) => storage.keeps[id] === undefined);
+  window.ownmcpShell.storage = { ...storage, shown: { ...shown, selections: shown.selections.filter(({ id }) => !completed.includes(id)) } };
+  return {
+    completed,
+    remaining: payload.selections.filter((id) => storage.keeps[id] === "remaining"),
+    skipped: payload.selections.flatMap((id) => {
+      const reason = storage.keeps[id];
+      return reason === undefined || reason === "remaining" ? [] : [{ id, reason }];
+    }),
+    capacity: { destination, available: 250_000_000_000 },
+  };
+};
+
 let revisions = 1;
 let attempts = 0;
 
@@ -125,6 +169,12 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return { tools: desktopView().shown };
     case "catalog call":
       return called(payload);
+    case "storage show": {
+      const { unread } = window.ownmcpShell.storage;
+      return unread === null ? shownStorage() : { refused: unread };
+    }
+    case "storage reclaim":
+      return reclaimed(payload);
     case "account list":
       return { accounts: access.accounts };
     case "integration actions": {
@@ -231,11 +281,13 @@ window.ownmcpShell = {
     },
     send_message: { id: "c-1-m2" },
   },
+  storage: { shown: null, unread: null, keeps: {}, refusals: {} },
   failing: null,
   refusing: null,
   saves: [],
   requests: [],
   calls: [],
+  reclaims: [],
   phase: (state) => {
     snapshot = state;
     for (const listener of phases.values()) listener.onmessage(state);
