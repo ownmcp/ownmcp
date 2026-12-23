@@ -97,7 +97,7 @@ export const readTab = async (reader: Reader, tab: Opened, fault: Fault = {}): P
   const lease = layerChromeLease(root, undefined, undefined, instrument).pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.succeed(AccountSource)({ device: "coherence", current: Effect.succeed([enrolled]), changes: Stream.make([enrolled]) }),
+        Layer.succeed(AccountSource)({ device: "coherence", known: Effect.succeed([]), current: Effect.succeed([enrolled]), changes: Stream.make([enrolled]) }),
         Layer.succeed(Recipes)({ of: () => Option.some(recipe), logoOf: () => Option.none() }),
         spawnerWith([...tab.arguments, ...(fault.arguments ?? [])], fault.executable, (executable, args) => (browser = { name: reader, layer: tab.layer, executable, arguments: args })),
       ),
