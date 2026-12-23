@@ -39,6 +39,18 @@ const itemsOf = (schema: JsonObject): Json => own(schema, "items") ?? true;
 const annotations = new Set(["title", "description", "examples", "default"]);
 const open = (schema: Json): Json => (isObject(schema) && Object.keys(schema).every((name) => annotations.has(name)) ? true : schema);
 
+export const eachValue = (value: Json, map: (item: Json) => Json): Json => (isObject(value) ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name, map(item)])) : value);
+
+export const mapSchema = (schema: Json, visit: (node: JsonObject) => JsonObject): Json => {
+  if (!isObject(schema)) return schema;
+  const inner = Object.fromEntries(
+    Object.entries(schema).map(([name, value]) =>
+      name === "properties" || name === "$defs" ? [name, eachValue(value, (item) => mapSchema(item, visit))] : name === "items" || name === "additionalProperties" ? [name, mapSchema(value, visit)] : [name, value],
+    ),
+  );
+  return visit(inner);
+};
+
 export const witnessBudget = 4096;
 
 export interface GapBudget {
@@ -59,7 +71,7 @@ const spareName = (taken: (name: string) => boolean, index = -1): string => {
 
 const targetOf = (reference: string, definitions: JsonObject): Json => own(definitions, JsonPointer.unescapeToken(reference.slice("#/$defs/".length))) ?? false;
 
-const resolve = (schema: Json, definitions: JsonObject): Json => {
+export const resolve = (schema: Json, definitions: JsonObject): Json => {
   const reference = isObject(schema) ? own(schema, "$ref") : undefined;
   return typeof reference === "string" ? resolve(targetOf(reference, definitions), definitions) : schema;
 };
