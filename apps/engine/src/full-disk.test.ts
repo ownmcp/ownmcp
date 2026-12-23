@@ -544,7 +544,7 @@ test("a registry that failed at the start answers at once while another process 
           true,
         );
         expect({ held, after: await known() }).toEqual({ held: ["StoreRefused", "StoreRefused", "StoreRefused"], after: [named] });
-        expect(Math.min(...waits)).toBeLessThan(10_000);
+        expect(Math.max(...waits)).toBeLessThan(2_000);
       }),
     );
   }), 60_000);
