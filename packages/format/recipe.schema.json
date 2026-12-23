@@ -1371,6 +1371,36 @@
                       }
                     ]
                   }
+                },
+                "signedOut": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "location": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "location"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "location": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "location"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [

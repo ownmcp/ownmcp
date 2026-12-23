@@ -530,6 +530,18 @@ describe("diffRecipes", () => {
       ].map(classified),
     ).toEqual([major, major, major, major, major, { level: "none", changes: [] } as const]);
   });
+
+  test("requires a major for an added, changed or removed signed-out marker, and none for the same markers", () => {
+    const marked = (location: string) => (document: Node) => void (at(document, "auth").signedOut = [{ location }]);
+    const major = { level: "major", changes: [{ level: "major", direction: "document", path: "/auth/signedOut", reason: "the candidate changes the redirect targets that settle a probe as SignedOut" }] } as const;
+    const removed = (document: Node) => void delete at(document, "auth")["signedOut"];
+    expect([compare(unchanged, marked("/login"), none), compare(marked("/login"), marked("/uas/login"), none), compare(marked("/login"), removed, none), compare(marked("/login"), unchanged, none)].map(classified)).toEqual([
+      major,
+      major,
+      major,
+      { level: "none", changes: [] } as const,
+    ]);
+  });
 });
 
 describe("the account kind in the recipe diff", () => {

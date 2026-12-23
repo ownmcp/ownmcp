@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { storeRows } from "../platform-engine.ts";
-import { composed, composedBehindFront, field, heldOnce, pausedCalls, rewritten } from "./harness.ts";
+import { composed, composedBehindFront, field, heldOnce, pausedCalls, recipeWithAuth, rewritten } from "./harness.ts";
 
 const composes = (expression: string) => expression.includes("/api/compose") && expression.includes('"send":true');
 
@@ -256,5 +256,47 @@ describe("the origin rules of a signed-in account through its Chrome", () => {
       effects: 1,
       outcomes: ["maybe_committed", "maybe_committed"],
     });
+  }, 120_000);
+});
+
+describe("a site that turns away a signed-in account", () => {
+  test("a call whose probe is redirected to the declared security check or login page gives AccountCheckpoint or SignedOut and sends no read, and the next call reads the site in the same Chrome", async () => {
+    const recipe = recipeWithAuth({ checkpoint: [{ location: "/checkpoint/challenge" }], signedOut: [{ location: "/login" }] });
+    const seen = await composedBehindFront({ recipe }, async ({ call, chromeStarts }, front) => {
+      const read = async () => {
+        const before = front.requests().length;
+        const { error, meta, result } = await call("get_conversation", { id: "c-1", fresh: true });
+        return { answer: error ?? field(result, "title"), next: field(field(meta, "nextAction"), "kind"), requests: front.requests().slice(before) };
+      };
+      const redirectedTo = (location: string) => front.during({ matches: (method, url) => method === "GET" && url.pathname === "/session", answer: () => new Response(null, { status: 302, headers: { location } }) }, read);
+      return { checkpoint: await redirectedTo("/checkpoint/challenge/token-7"), passed: await read(), login: await redirectedTo("/login"), again: await read(), starts: chromeStarts() };
+    });
+    const answered = { answer: "Pat and Ada", next: undefined, requests: ["GET /api/conversations/c-1"] };
+    expect(seen).toEqual({
+      checkpoint: { answer: "AccountCheckpoint", next: "ask_the_user", requests: [] },
+      passed: answered,
+      login: { answer: "SignedOut", next: "sign_in_again", requests: [] },
+      again: answered,
+      starts: 1,
+    });
+  }, 120_000);
+
+  test("a read answered 999 gives RequestDenied after one request, and the next read reaches the site", async () => {
+    const recipe = recipeWithAuth({ errors: [{ status: 401, error: "SignedOut" }, { status: 429, error: "Cooldown" }, { status: 999, error: "RequestDenied" }] });
+    const denying = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: (socket) => void socket.end("HTTP/1.1 999 Request denied\r\ncontent-length: 0\r\nconnection: close\r\n\r\n") } });
+    try {
+      const seen = await composedBehindFront({ recipe }, async ({ call }, front) => {
+        const read = async () => {
+          const { error, meta, result } = await call("get_conversation", { id: "c-1" });
+          return [error ?? field(result, "title"), field(field(meta, "nextAction"), "kind")];
+        };
+        const denied = await front.during({ matches: (_, url) => url.pathname === "/api/conversations/c-1", answer: () => fetch(`http://127.0.0.1:${denying.port}/`) }, read);
+        const requests = front.requests().length;
+        return { denied, requests, next: await read(), after: front.requests().length };
+      });
+      expect(seen).toEqual({ denied: ["RequestDenied", "ask_the_user"], requests: 1, next: ["Pat and Ada", undefined], after: 2 });
+    } finally {
+      denying.stop(true);
+    }
   }, 120_000);
 });

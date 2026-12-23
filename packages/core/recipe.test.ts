@@ -690,6 +690,17 @@ describe("a probe redirect to a declared location", () => {
     });
   });
 
+  test("is SignedOut through the probe role at a declared login path, and the role asks for the redirect target", async () => {
+    const signedOut = validated({ ...source, auth: { ...source.auth, signedOut: [{ location: "/login" }] } });
+    const observed = {
+      login: await decoded(signedOut, { redirect: "/login?next=1" }),
+      checkpoint: await decoded(signedOut, { redirect: "/checkpoint/challenge" }),
+      foreign: await decoded(signedOut, { redirect: "http://127.0.0.1:8788/login" }),
+      observes: Object.values(Result.getOrThrow(compileRecipe(signedOut, context)).probes).map((role) => role.observesRedirect),
+    };
+    expect(observed).toEqual({ login: "SignedOut", checkpoint: "Redirected", foreign: "Redirected", observes: [true, true] });
+  });
+
   test("settles a recorded probe read as AccountCheckpoint through the core replay, and another read redirected there stays Redirected", async () => {
     const tools = Result.getOrThrow(compileRecipe(located, context));
     const page = caseOf("list_conversations", "first-page");
