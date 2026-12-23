@@ -199,6 +199,10 @@ const textOf = <T extends Tag>(error: Member<T>, place: Place, shown: ReadonlyAr
 
 export const failureText = (error: CatalogError, place: Place, shown: ReadonlyArray<string> = []) => [place.failed, textOf(error, place, shown)].filter((part) => part !== "").join(" ");
 
+const unclear: ReadonlySet<Tag> = new Set(["OutcomeUnknown", "UpstreamChanged", "Redirected", "ResultTooLarge"]);
+
+export const mayHaveArrived = (error: CatalogError) => unclear.has(error._tag);
+
 export const missingText = "OwnMCP cannot use this tool right now. It may not be allowed, or it is no longer installed.";
 
 export const missingTool = (error: CatalogError) => error._tag === "InputInvalid" && error.paths?.includes("/tool") === true;

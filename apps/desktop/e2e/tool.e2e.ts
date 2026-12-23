@@ -398,6 +398,41 @@ test("a lost write on the only account keeps it for its own fields alone once a 
   expect(retried).toEqual(lost);
 });
 
+const refuse = (page: Page, tag: "AccountPaused" | "SignedOut" | null) =>
+  page.evaluate((tag) => {
+    window.ownmcpShell.failing = tag === null ? null : { _tag: tag };
+  }, tag);
+
+test("a refused write on the only account does not keep it once a second one is connected", async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await refuse(page, "SignedOut");
+  await run(page).click();
+  await expect(page.getByRole("alert")).toContainText("Your account is signed out right now.");
+  await refuse(page, null);
+  await connect(page, two);
+  await refocus(page);
+  await expect(selector(page)).toHaveText("Choose an account");
+  await page.getByRole("textbox", { name: "text", exact: true }).press("Enter");
+  await expect(selector(page)).toBeFocused();
+  expect(await calls(page)).toHaveLength(1);
+});
+
+test("a refused write asks for its account again after the user leaves the page, and keeps its intent id on that account", async ({ page }) => {
+  await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
+  await grantDesktop(page, both);
+  await running(page);
+  await choose(page, "alex-morgan-consulting");
+  await refuse(page, "AccountPaused");
+  await run(page).click();
+  await expect(page.getByRole("alert")).toContainText("Your account is paused right now.");
+  await refuse(page, null);
+  await reopen(page, "alex-morgan-consulting");
+  await run(page).click();
+  await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
+  const [refused, sent] = await calls(page);
+  expect(sent).toEqual(refused);
+});
+
 test("a refused run of a hidden tool on the only account does not choose it for the next write", async ({ page }) => {
   await openOnOnlyAccount(page, ["send_message"]);
   await run(page).click();

@@ -3,11 +3,11 @@ import { AccountList } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { answered, draftOf, keepDraft, openAccount, submissionFor } from "$lib/drafts.ts";
+import { answered, draftOf, failed, keepDraft, openAccount, submissionFor } from "$lib/drafts.ts";
 import { engine } from "$lib/shell.ts";
 import { desktop, integrationHref, listAccounts } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
-import { CatalogTool, failureText, fieldNames, inputFor, listCatalog, missingText, missingTool, places } from "../catalog.ts";
+import { CatalogTool, failureText, fieldNames, inputFor, listCatalog, mayHaveArrived, missingText, missingTool, places } from "../catalog.ts";
 import { PlayIcon } from "../icons.ts";
 import { AppRoute } from "../routes.ts";
 import { Button } from "../ui/button.ts";
@@ -93,7 +93,10 @@ class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
         ),
       );
       const outcome = yield* inTurnResult(call);
-      if (Result.isFailure(outcome)) return ToolMessage.Ran({ result: null, failure: failureOf(outcome.failure, { tool, integration, account: submission.account, label, fields, effect }) });
+      if (Result.isFailure(outcome)) {
+        yield* Effect.sync(() => failed(submission, mayHaveArrived(outcome.failure)));
+        return ToolMessage.Ran({ result: null, failure: failureOf(outcome.failure, { tool, integration, account: submission.account, label, fields, effect }) });
+      }
       yield* Effect.sync(() => answered(submission));
       return ToolMessage.Ran({ result: JSON.stringify(outcome.success.result, null, 2), failure: null });
     }),
