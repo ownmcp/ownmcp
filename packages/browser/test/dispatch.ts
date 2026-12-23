@@ -366,6 +366,6 @@ describe("the current authority around a write in Chrome", () => {
         );
       }),
     );
-    expect(observed).toEqual({ pendingWhileHeld: true, result: { error: { _tag: "GrantDenied" } }, effects: 1, returned: true, later: { error: { _tag: "GrantDenied" } }, laterRequests: 0 });
+    expect(observed).toEqual({ pendingWhileHeld: true, result: { error: { _tag: "OutcomeUnknown" } }, effects: 1, returned: true, later: { error: { _tag: "GrantDenied" } }, laterRequests: 0 });
   }, 60_000);
 });

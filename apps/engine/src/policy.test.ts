@@ -306,7 +306,7 @@ describe("the policy of a caller", () => {
           return { inProof, inReply, log: events.map(([label]) => label), mutations: origin.mutations(), outcome: yield* Fiber.join(running) };
         }),
     );
-    expect(observed).toEqual({ inProof: true, inReply: true, log: ["proof", "message.send", "reply", "setter"], mutations: 1, outcome: { error: "GrantDenied" } });
+    expect(observed).toEqual({ inProof: true, inReply: true, log: ["proof", "message.send", "reply", "setter"], mutations: 1, outcome: { error: "OutcomeUnknown" } });
   });
 });
 
@@ -322,7 +322,7 @@ describe("the bound on a setter's wait", () => {
         return { samples, claims: yield* claimsOf(journal), outcome: yield* Fiber.join(running) };
       }),
     );
-    expect(observed).toEqual({ samples: atTheLoss, claims: [["dispatched", "maybe_committed"]], outcome: { error: "GrantDenied" } });
+    expect(observed).toEqual({ samples: atTheLoss, claims: [["dispatched", "maybe_committed"]], outcome: { error: "OutcomeUnknown" } });
   });
 
   test("D14b: a marker step delayed by 30 ms is taken from the write, so the setter returns 60,001 ms after the region's entry", async () => {
@@ -423,7 +423,7 @@ describe("the bound on a setter's wait", () => {
         [60_001, 60_000],
       ] satisfies ReadonlyArray<readonly [number, number | null]>,
       claims: [["settled", "committed"]],
-      outcome: { error: "GrantDenied" },
+      outcome: { error: "OutcomeUnknown" },
     });
   });
 

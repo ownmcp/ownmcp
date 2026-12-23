@@ -340,6 +340,8 @@ const leaseLost = (failure: LeaseFailure): ToolResultError => (failure._tag === 
 const receiptOf = (claim: Claim | undefined): Effect.Effect<Dispatched, ToolResultError> =>
   claim === undefined || claim.outcome === null || claim.outcome === "maybe_committed" ? Effect.fail(outcomeUnknown) : Effect.succeed({ value: { duplicateOf: claim.id, outcome: claim.outcome } satisfies Receipt });
 
+const provedUnchanged = (claim: Claim | undefined) => claim !== undefined && (claim.state === "claimed" || claim.outcome === "not_sent" || claim.outcome === "rejected");
+
 export const makeDispatcher = <Tools extends ToolDefinition>(
   journal: Journal,
   settings: Settings,
@@ -424,6 +426,9 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
 
     const verified = (tool: string, effect: Access): Effect.Effect<void, ToolResultError> =>
       Effect.mapError(session.authorities((current) => checked(current, tool, effect)), (error) => (error._tag === "Expired" ? storeLocked : grantDenied));
+
+    const withheld = (claim: string | undefined, refusal: ToolResultError): Effect.Effect<never, ToolResultError> =>
+      claim === undefined ? Effect.fail(refusal) : Effect.flatMap(Effect.orElseSucceed(journal.find(claim), () => undefined), (found) => Effect.fail(provedUnchanged(found) ? refusal : outcomeUnknown));
 
     const fenced = <A, E, R>(tool: string, effect: Access, work: (notAfter: number) => Effect.Effect<A, E, R>) =>
       session.authorities((current, notAfter) => Effect.andThen(checked(current, tool, effect), work(notAfter))).pipe(Effect.catchTag("GrantDenied", () => Effect.fail(new Withdrawn())));
@@ -650,7 +655,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         return yield* receiptOf(claim);
       });
 
-    const write = (tool: string, binding: WriteBinding, input: Json) =>
+    const write = (tool: string, binding: WriteBinding, input: Json, admittedAs: (claim: string) => void) =>
       Effect.gen(function* () {
         const split = splitControls(input);
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
@@ -679,6 +684,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         );
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         const { _tag, claim } = admitted.success;
+        admittedAs(claim.id);
         const running = held.get(claim.id);
         if (running !== undefined) {
           yield* Deferred.await(running);
@@ -702,14 +708,17 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const binding = bound.get(tool);
         if (binding === undefined) return Effect.die(new Error(`The dispatcher holds no binding for the tool ${tool}.`));
         const effect = isWrite(binding) ? "write" : "read";
-        const running = isWrite(binding) ? write(tool, binding, input) : read(tool, binding, input);
-        return Effect.provideContext(
-          Effect.andThen(
-            verified(tool, effect),
-            Effect.flatMap(Effect.result(running), (result) => Effect.andThen(verified(tool, effect), Effect.fromResult(result))),
-          ),
-          context,
-        );
+        const running = Effect.suspend(() => {
+          let claim: string | undefined;
+          const answering = isWrite(binding) ? write(tool, binding, input, (id) => void (claim = id)) : read(tool, binding, input);
+          return Effect.flatMap(Effect.result(answering), (result) =>
+            Effect.andThen(
+              Effect.catch(verified(tool, effect), (refusal) => withheld(claim, refusal)),
+              Effect.fromResult(result),
+            ),
+          );
+        });
+        return Effect.provideContext(Effect.andThen(verified(tool, effect), running), context);
       },
     };
     return dispatcher;

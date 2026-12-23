@@ -6,15 +6,16 @@ import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
 import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
+import { SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
-import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session, settingsOf } from "./dispatcher.ts";
-import { AccountPaused, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, OriginDenied, ProofFailed, Redirected, Rejected, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
+import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session, settingsOf, type WriteBinding } from "./dispatcher.ts";
+import { AccountPaused, CommittedUnreadable, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
 import { open } from "../mirror/store.ts";
-import { type Admission, type Budgets, historySpan, type Journal, journalMigrations, makeJournal } from "./journal.ts";
+import { type Admission, type Budgets, type ClaimState, historySpan, type Journal, journalMigrations, makeJournal, type Outcome } from "./journal.ts";
 import { always, fencedBy, fixture, granted, jsonRole, keys, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones, type Schedule } from "./schedule.ts";
@@ -111,6 +112,13 @@ const callOf =
   (dispatcher: Dispatcher) =>
   (tool: Tools["name"], input: Json): Effect.Effect<Called> =>
     Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool, input }), ({ value }) => value)), (result) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta] }));
+
+const sending = (journal: Journal, executor: Executor, decode: WriteBinding["task"]["write"]["decode"], bound: Session = session) =>
+  makeDispatcher<typeof send>(journal, settingsOf(limitsOf(), always), { message_send: { ...writeBinding, task: { ...writeBinding.task, write: { ...writeBinding.task.write, decode } } } }, bound).pipe(
+    Effect.map((dispatcher) => (input: Json) => callOf(dispatcher)("message_send", input)),
+    Effect.provideService(ExecutorLease, fixedLease(executor)),
+    Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
+  );
 
 const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Effect.Effect<A, E>, allowances: Allowances = {}, bound: Session = session) =>
   scratch((file) =>
@@ -279,7 +287,7 @@ describe("the current authority at the four points of a dispatch", () => {
     expect(observed).toEqual({ outcome: denied, operations: ["conversation.live", "csrf.token"], mutations: 0, claims: [["released", "not_sent"]] });
   });
 
-  test("D3: a grant revoked in the reply of the write keeps the settlement and withholds the result", async () => {
+  test("D3: a grant revoked in the reply of the write keeps the settlement, withholds the result and answers that the outcome is unknown", async () => {
     const { answer, bound } = revoking(({ effect }) => effect === "write");
     const observed = await staged(
       answer,
@@ -291,7 +299,7 @@ describe("the current authority at the four points of a dispatch", () => {
       {},
       bound,
     );
-    expect(observed).toEqual({ outcome: denied, mutations: 1, claims: [["settled", "committed"]] });
+    expect(observed).toEqual({ outcome: unknownOutcome, mutations: 1, claims: [["settled", "committed"]] });
   });
 
   test("D4: the owner writes in the owner scope with no grant", async () => {
@@ -422,7 +430,7 @@ describe("the current authority at the four points of a dispatch", () => {
     expect(observed).toEqual({ original: { result: { text: "sent" } }, retry: { result: { duplicateOf: observed.id, outcome: "committed" } }, id: observed.id, mutations: 1 });
   });
 
-  test("D11: a duplicate held on the running original is refused with it when the grant is revoked while it waits", async () => {
+  test("D11: a duplicate held on the running original is unknown with it when the grant is revoked while it waits", async () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
         const origin = makeOrigin(site());
@@ -443,10 +451,10 @@ describe("the current authority at the four points of a dispatch", () => {
         return { original: yield* Fiber.join(first), retry: yield* Fiber.join(retry), mutations: origin.mutations(), claims: yield* claimsOf(journal) };
       }),
     );
-    expect(observed).toEqual({ original: denied, retry: denied, mutations: 1, claims: [["settled", "committed"]] });
+    expect(observed).toEqual({ original: unknownOutcome, retry: unknownOutcome, mutations: 1, claims: [["settled", "committed"]] });
   });
 
-  test("D12: a lost reply of a write whose grant was revoked meanwhile is refused and leaves the claim uncertain", async () => {
+  test("D12: a lost reply of a write whose grant was revoked meanwhile is unknown and leaves the claim uncertain", async () => {
     const { answer, bound } = revoking(
       ({ effect }) => effect === "write",
       site(({ effect }) => (effect === "write" ? "lost" : undefined)),
@@ -461,7 +469,7 @@ describe("the current authority at the four points of a dispatch", () => {
       {},
       bound,
     );
-    expect(observed).toEqual({ outcome: denied, mutations: 1, claims: [["dispatched", "maybe_committed"]] });
+    expect(observed).toEqual({ outcome: unknownOutcome, mutations: 1, claims: [["dispatched", "maybe_committed"]] });
   });
 
   test("D15: the write carries a send deadline 60,000 ms after the entry of its marker region, and the reads and the preparation carry none", async () => {
@@ -499,6 +507,91 @@ describe("the current authority at the four points of a dispatch", () => {
       ],
       entered: start + 5_000,
     });
+  });
+
+  test("D16: a grant revoked in the reply of a write is answered as unknown while the change may be on the site, and as refused once the journal holds its rejection", async () => {
+    const operation = "message.send";
+    const text = "x".repeat(ceilings.resultBytes);
+    const decoded: ReadonlyArray<readonly [string, WriteBinding["task"]["write"]["decode"]]> = [
+      ["unreadable commit", () => Effect.fail(new CommittedUnreadable({ operation }))],
+      ["result too large", () => Effect.succeed({ text })],
+      ["redirect", () => Effect.fail(new Redirected({ operation }))],
+      ["throttled without proof", () => Effect.fail(new Throttled({ operation, until: start + 1_000, zeroEffect: false }))],
+      ["throttled with zero effect", () => Effect.fail(new Throttled({ operation, until: start + 1_000, zeroEffect: true }))],
+      ["rejected", () => Effect.fail(new Rejected({ operation, error: "RequestDenied" }))],
+      ["session changed", () => Effect.fail(new SessionChanged({ account: session.account }))],
+    ];
+    const run = (decode: WriteBinding["task"]["write"]["decode"]) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const { answer, bound } = revoking(({ effect }) => effect === "write");
+          const outcome = yield* (yield* sending(journal, makeOrigin(answer).executor, decode, bound))({ text: "hello" });
+          return { outcome, claims: yield* claimsOf(journal) };
+        }),
+      );
+    const observed = Object.fromEntries(await Promise.all(decoded.map(async ([name, decode]) => [name, await run(decode)] as const)));
+    const held = (outcome: Called, state: ClaimState, kept: Outcome) => ({ outcome, claims: [[state, kept]] });
+    const committed = held(unknownOutcome, "settled", "committed");
+    const uncertain = held(unknownOutcome, "dispatched", "maybe_committed");
+    const rejected = held(denied, "settled", "rejected");
+    expect(observed).toEqual({ "unreadable commit": committed, "result too large": committed, redirect: uncertain, "throttled without proof": uncertain, "throttled with zero effect": rejected, rejected, "session changed": rejected });
+  });
+
+  test("D17: a duplicate that waited for an original cut off after its send is unknown when the grant is revoked, and refused when the original was cut off before", async () => {
+    const run = (operation: string) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const { answer, bound, revoke } = revoking(() => false);
+          const paused = yield* pausing(makeOrigin(answer).executor, operation, true);
+          const call = callOf(yield* dispatcherOf(journal, paused.executor, {}, bound));
+          const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "intent-1" }));
+          yield* paused.reached;
+          const retry = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "intent-1" }));
+          for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+          yield* revoke;
+          yield* Fiber.interrupt(first);
+          return { retry: yield* Fiber.join(retry), claims: yield* claimsOf(journal) };
+        }),
+      );
+    expect({ sent: await run("message.send"), unsent: await run("csrf.token") }).toEqual({ sent: { retry: unknownOutcome, claims: [["dispatched", null]] }, unsent: { retry: denied, claims: [["claimed", null]] } });
+  });
+
+  test("D18: a last check that runs out of time is unknown after a write that arrived, and StoreLocked after an unsent write or a read", async () => {
+    const run = (tool: Tools["name"], operation: string) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          let stuck = false;
+          const reached = yield* Deferred.make<void>();
+          const origin = makeOrigin(
+            site(({ request }) => {
+              if (request.operation === operation) stuck = true;
+              return operation === "conversation.live" ? ok("c2") : undefined;
+            }),
+          );
+          const authorities = fencedBy(Effect.suspend(() => (stuck ? Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) : Effect.succeed(granted))));
+          const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, { ...session, authorities }));
+          const running = yield* Effect.forkChild(call(tool, tool === "message_send" ? { text: "hello" } : {}));
+          yield* Deferred.await(reached);
+          for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+          yield* advance(ceilings.timeMs + 1);
+          return yield* Fiber.join(running);
+        }),
+      );
+    const locked = { error: { class: "StoreLocked", code: "store_locked", nextAction: { kind: "ask_the_user" } } };
+    expect({ arrived: await run("message_send", "message.send"), unsent: await run("message_send", "conversation.live"), read: await run("conversation_read", "conversation.read") }).toEqual({ arrived: unknownOutcome, unsent: locked, read: locked });
+  });
+
+  test("D19: a grant revoked in the reply of a write is answered as unknown when the journal cannot be read at that moment", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const { answer, bound } = revoking(({ effect }) => effect === "write");
+        const closed = new SqlError.SqlError({ reason: SqlError.classifySqliteError(new Error("The database connection is not open"), { message: "The database connection is not open", operation: "execute" }) });
+        const store: Journal = { ...journal, find: () => Effect.fail(closed) };
+        const outcome = yield* callOf(yield* dispatcherOf(store, makeOrigin(answer).executor, {}, bound))("message_send", { text: "hello" });
+        return { outcome, claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toEqual({ outcome: unknownOutcome, claims: [["settled", "committed"]] });
   });
 });
 
@@ -1654,6 +1747,29 @@ describe("a marker commit that fails and a committed value outside the output", 
           ),
         ),
       ).then((observed) => expect(observed).toEqual({ outcome: unknownOutcome, mutations: 0, claims: [[state, outcome]] })));
+
+  test("a write whose grant is revoked at its marker commit is refused when the commit rolled back and unknown when it ran, with no mutation either way", async () => {
+    const run = (failure: CommitFailure) =>
+      scratch((file) =>
+        runAt(
+          switchedJournal(file, (journal, arm) =>
+            Effect.gen(function* () {
+              const { answer, bound, revoke } = revoking(() => false);
+              const origin = makeOrigin(answer);
+              const store: Journal = { ...journal, handoff: (...args) => Effect.andThen(revoke, journal.handoff(...args)) };
+              const call = callOf(yield* dispatcherOf(store, origin.executor, {}, bound));
+              arm(failure);
+              const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+              return { outcome, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+            }),
+          ),
+        ),
+      );
+    expect({ before: await run("before"), after: await run("after") }).toEqual({
+      before: { outcome: denied, mutations: 0, claims: [["released", "not_sent"]] },
+      after: { outcome: unknownOutcome, mutations: 0, claims: [["dispatched", null]] },
+    });
+  });
 
   test("a write that commits with a value outside its output is unknown to the caller, and its attempt reads committed with its receipt and no value", async () => {
     const observed = await scratch((file) =>
