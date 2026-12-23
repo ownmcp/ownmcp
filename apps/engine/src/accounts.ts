@@ -9,7 +9,7 @@ import { makeOffered, Offered } from "./offered.ts";
 
 export type Binding = { readonly origin: string; readonly subject: string | undefined };
 
-export type Enrolled = { readonly account: string; readonly integration: string; readonly paused: boolean; readonly bindings: ReadonlyArray<Binding> };
+export type Enrolled = { readonly account: string; readonly integration: string; readonly connection: number; readonly paused: boolean; readonly bindings: ReadonlyArray<Binding>; readonly folder: string | undefined };
 
 export type Known = { readonly account: string; readonly integration: string; readonly number: number; readonly placement: string; readonly state: AccountState };
 

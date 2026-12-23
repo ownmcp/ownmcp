@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     "./display": "./display.ts",
+    "./errors": "./errors.ts",
     "./executor": "./executor.ts",
     "./locator": "./locator.ts",
     "./processes": "./processes.ts",

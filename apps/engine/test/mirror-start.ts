@@ -3,13 +3,15 @@ import path from "node:path";
 import { dataFile, libraryFile } from "@ownmcp/icu/build";
 import { Carrier, carrierAt } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, found, keyFor, layerFor, missing, ready, removal } from "@ownmcp/mirror/credential";
+import type { Fence } from "@ownmcp/mirror/fence";
 import { makeMirror, mirrorMigrations, type Observation } from "@ownmcp/mirror/mirror";
 import { open } from "@ownmcp/mirror/store";
 import { Unicode, unicodeAt } from "@ownmcp/mirror/unicode";
 import { Effect, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
-import { type MirrorPlace, mirrorLayout, storesFor } from "../src/daemon.ts";
+import { type MirrorPlace, storesFor } from "../src/daemon.ts";
+import { mirrorLayout } from "../src/mirror-layout.ts";
 
 type Native = Carrier["Service"];
 
@@ -79,6 +81,21 @@ export const placeAt = (root: string, options: { readonly carrier?: Native; read
   journalServices: journalServicesAt(root, options.carrier, options.hold),
   unicode: Layer.succeed(Unicode)(unicode),
 });
+
+export const joined = (fence: Fence, account: string, folder = account) =>
+  Effect.gen(function* () {
+    const attempt = Bun.randomUUIDv7();
+    yield* fence.proposed(attempt, account, "g1");
+    yield* fence.claimed(attempt, { scope: { recipe: "seed", origin: "https://seed.example", selector: "/id" }, subject: account, bindings: [] }, []);
+    yield* fence.finished(attempt);
+    if (folder === account) return;
+    const next = Bun.randomUUIDv7();
+    yield* fence.proposed(next, folder, "g1");
+    yield* fence.rejoined(next, account, 1);
+    const removal = yield* fence.finished(next);
+    const row = removal === undefined ? undefined : yield* fence.removable(removal.folder);
+    if (row !== undefined) yield* fence.removed(row);
+  });
 
 export const migrationCopy = (root: string, account: string) => `${mirrorLayout(root).fileOf(account, "g1")}.migration`;
 

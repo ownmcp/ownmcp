@@ -1,0 +1,212 @@
+import { accountLayout, type ProcessTable } from "@ownmcp/browser/profile";
+import { processTable } from "@ownmcp/browser/processes";
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { Fence, Person, Removal } from "@ownmcp/mirror/fence";
+import { Cause, Context, Effect, Exit, Layer } from "effect";
+import { freshSelector } from "./account-registry.ts";
+import { AccountTurns } from "./account-turns.ts";
+import { type AccountLimit, AccountRegistry, type Publication, type Registered } from "./accounts.ts";
+import { removed } from "./browser-folder.ts";
+import type { Candidate } from "./candidates.ts";
+import { described, Mirror } from "./daemon.ts";
+import { AccountLease } from "./dispatch.ts";
+import { DeviceStores, FenceStore } from "./platform.ts";
+import { happened, isConnected, ruledOn } from "./publication-rule.ts";
+
+export type Prepared = Candidate & { readonly attempt: string };
+
+type Connected = { readonly _tag: "Connected"; readonly account: string; readonly connection: number };
+
+type Refused = { readonly _tag: "Refused"; readonly reason: Extract<Publication, { readonly _tag: "Void" }>["reason"] };
+
+export type Confirmed = Connected | Refused;
+
+export type Published = Confirmed | { readonly _tag: "AlreadyConnected"; readonly account: string } | { readonly _tag: "Ended" };
+
+export class SavedAccounts extends Context.Service<
+  SavedAccounts,
+  {
+    readonly prepare: (integration: string) => Effect.Effect<Prepared, CatalogError>;
+    readonly publish: (prepared: Prepared, person: Person, limit: AccountLimit) => Effect.Effect<Published, CatalogError>;
+    readonly confirm: (account: string, connection: number, limit: AccountLimit) => Effect.Effect<Confirmed, CatalogError>;
+    readonly abandon: (attempt: string) => Effect.Effect<void, CatalogError>;
+    readonly inSettledTurn: <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | CatalogError, R>;
+  }
+>()("ownmcp/engine/SavedAccounts") {}
+
+const storeRefused = Effect.fail<CatalogError>({ _tag: "StoreRefused" });
+
+const storeLocked = Effect.fail<CatalogError>({ _tag: "StoreLocked" });
+
+const firstGeneration = "g1";
+
+type Moved = { readonly _tag: "Moved" };
+
+const moved: Moved = { _tag: "Moved" };
+
+type Left = (removal: Removal | undefined) => void;
+
+type Committed = Connected | Refused | { readonly _tag: "Unpublished" };
+
+const holderOf = (fence: Fence, rows: ReadonlyArray<Registered>, person: Person) =>
+  Effect.gen(function* () {
+    const accounts = yield* fence.accountsOf(person);
+    const open = yield* fence.candidates;
+    const known = accounts.find((account) => rows.some((row) => row.account === account));
+    return { holder: known ?? accounts.find((account) => open.some((row) => row.account === account)), accounts };
+  });
+
+export const layerSavedAccounts = (installation: string, table: ProcessTable = processTable()) =>
+  Layer.effect(SavedAccounts)(
+    Effect.gen(function* () {
+      yield* AccountLease;
+      const registry = yield* AccountRegistry;
+      const turns = yield* AccountTurns;
+      const fence = yield* FenceStore;
+      const stores = yield* DeviceStores;
+      const mirror = yield* Mirror;
+
+      const logged = <A, E>(what: string, work: Effect.Effect<A, E>) =>
+        Effect.tap(Effect.exit(work), (exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.logWarning(`${what}: ${described(Cause.squash(exit.cause))}.`)));
+
+      const cleared = (folder: string) =>
+        logged(
+          "The files of an ended sign-in stay until a later start",
+          Effect.gen(function* () {
+            const row = yield* fence.use((held) => held.removable(folder));
+            if (row === undefined) return;
+            yield* removed(accountLayout(installation, row.folder), table);
+            yield* stores.remove(row);
+            yield* fence.use((held) => held.removed(row));
+          }),
+        );
+
+      const clearing = <A, E, R>(work: (left: Left) => Effect.Effect<A, E, R>) =>
+        Effect.suspend(() => {
+          const folders: Array<string> = [];
+          const left: Left = (removal) => void (removal === undefined || folders.push(removal.folder));
+          return Effect.ensuring(work(left), Effect.suspend(() => Effect.forEach(folders, cleared, { discard: true })));
+        });
+
+      const inTurn = <A, E>(account: string, work: (left: Left) => Effect.Effect<A, E>) => clearing((left) => turns.inTurn(account, Effect.uninterruptible(work(left))));
+
+      const inGeneration = (account: string, use: (generation: string) => Effect.Effect<void, CatalogError>) =>
+        Effect.flatMap(fence.use((held) => held.lifetimes), (lifetimes) => {
+          const lifetime = lifetimes.find((held) => held.account === account);
+          return lifetime === undefined ? storeRefused : use(lifetime.generation);
+        });
+
+      const unchanging = (account: string) => Effect.flatMap(fence.use((held) => held.unsettled), (changing) => (changing.has(account) ? storeLocked : Effect.void));
+
+      const created = (account: string) => inGeneration(account, (generation) => stores.create(account, generation));
+
+      const opened = (account: string) => inGeneration(account, (generation) => stores.connect(account, generation));
+
+      const settled = (account: string, left: Left) =>
+        Effect.gen(function* () {
+          if ((yield* mirror.current)._tag === "Absent") return;
+          const row = (yield* fence.use((held) => held.candidates)).find((held) => held.account === account);
+          if (row === undefined || row.number === null) return;
+          const rows = yield* registry.known;
+          const published = happened(rows, account, row.number);
+          if (published === undefined) return yield* storeRefused;
+          if (published && rows.some((held) => held.account === account && isConnected(held))) yield* opened(account);
+          left(yield* fence.use((held) => ruledOn(held, rows, row)));
+        });
+
+      const committed = (account: string, number: number, answer: Publication): Effect.Effect<Committed, CatalogError> => {
+        switch (answer._tag) {
+          case "Done":
+            return Effect.succeed({ _tag: "Connected", account, connection: answer.connection });
+          case "Void":
+            return Effect.succeed({ _tag: "Refused", reason: answer.reason });
+          case "Unclear":
+            return Effect.flatMap(registry.known, (rows): Effect.Effect<Committed, CatalogError> => {
+              const row = rows.find((held) => held.account === account);
+              if (row === undefined) return Effect.succeed({ _tag: "Unpublished" });
+              if (row.held === undefined) return storeRefused;
+              return Effect.succeed(happened(rows, account, number) ? { _tag: "Connected", account, connection: row.held.connection } : { _tag: "Unpublished" });
+            });
+        }
+      };
+
+      const withdrawn = (attempt: string, left: Left) => logged("The end of a sign-in could not be stored", Effect.tap(fence.use((held) => held.withdrawn(attempt)), (removal) => Effect.sync(() => left(removal))));
+
+      const attempted = (prepared: Prepared, person: Person, limit: AccountLimit, account: string, left: Left): Effect.Effect<Published | Moved, CatalogError> =>
+        Effect.gen(function* () {
+          const { attempt, folder, integration } = prepared;
+          yield* settled(account, left);
+          const rows = yield* registry.known;
+          const { holder, accounts } = yield* fence.use((held) => holderOf(held, rows, person));
+          if ((holder ?? folder) !== account) return moved;
+          const row = rows.find((held) => held.account === account);
+          if (row !== undefined && isConnected(row)) return { _tag: "AlreadyConnected", account };
+          if (row !== undefined && row.held === undefined) return { _tag: "Refused", reason: "absent" };
+          const number = row?.held?.connection ?? 0;
+          yield* unchanging(account);
+          if (row !== undefined) yield* created(account);
+          const announced = yield* Effect.onError(fence.use((held) => (row === undefined ? held.claimed(attempt, person, accounts) : held.rejoined(attempt, account, number))), () => withdrawn(attempt, left));
+          if (announced === "taken") return moved;
+          if (announced === "ended") return { _tag: "Ended" };
+          const answer = yield* committed(account, number, yield* row === undefined ? registry.enrol(account, integration, limit) : registry.connect(account, number, limit));
+          if (answer._tag !== "Connected") {
+            yield* withdrawn(attempt, left);
+            return answer._tag === "Unpublished" ? yield* storeRefused : answer;
+          }
+          yield* opened(account);
+          yield* logged("The end of a sign-in could not be stored", Effect.tap(fence.use((held) => held.finished(attempt)), (removal) => Effect.sync(() => left(removal))));
+          return answer;
+        });
+
+      const publish = (prepared: Prepared, person: Person, limit: AccountLimit): Effect.Effect<Published, CatalogError> =>
+        Effect.gen(function* () {
+          for (;;) {
+            const rows = yield* registry.known;
+            const { holder } = yield* fence.use((held) => holderOf(held, rows, person));
+            const account = holder ?? prepared.folder;
+            const answer = yield* inTurn(account, (left) => attempted(prepared, person, limit, account, left));
+            if (answer._tag !== "Moved") return answer;
+          }
+        });
+
+      const confirm = (account: string, connection: number, limit: AccountLimit) =>
+        inTurn(account, (left) =>
+          Effect.gen(function* () {
+            yield* settled(account, left);
+            yield* unchanging(account);
+            const row = (yield* registry.known).find((held) => held.account === account);
+            if (row?.held?._tag === "Disconnected" && row.held.connection === connection) yield* created(account);
+            const answer = yield* committed(account, connection, yield* registry.connect(account, connection, limit));
+            if (answer._tag === "Unpublished") return yield* storeRefused;
+            if (answer._tag === "Connected") yield* opened(account);
+            return answer;
+          }),
+        );
+
+      const inSettledTurn = <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => clearing((left) => turns.inTurn(account, Effect.andThen(Effect.uninterruptible(settled(account, left)), work)));
+
+      const abandon = (attempt: string) => clearing((left) => Effect.uninterruptible(Effect.map(fence.use((held) => held.abandoned(attempt)), left)));
+
+      const prepare = (integration: string) =>
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            yield* registry.known;
+            yield* stores.ensure;
+            const attempt = Bun.randomUUIDv7();
+            const folder = freshSelector();
+            const written = Effect.andThen(fence.use((held) => held.proposed(attempt, folder, firstGeneration)), stores.create(folder, firstGeneration));
+            yield* Effect.onError(written, () => Effect.ignore(abandon(attempt)));
+            return { attempt, account: folder, integration, bindings: [], folder } satisfies Prepared;
+          }),
+        );
+
+      const swept = Effect.gen(function* () {
+        yield* fence.opened;
+        yield* registry.known;
+        for (const { folder } of yield* fence.use((held) => held.removals)) yield* cleared(folder);
+      });
+      yield* Effect.forkScoped(Effect.ignore(swept));
+
+      return { prepare, publish, confirm, abandon, inSettledTurn };
+    }),
+  );
