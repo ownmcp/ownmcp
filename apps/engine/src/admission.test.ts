@@ -20,7 +20,7 @@ const run = <A, E>(program: Effect.Effect<A, E>) => Effect.runPromise(Effect.pro
 
 describe("platform admission", () => {
   test("local management actions keep running for a profile whose grant covers no account", async () => {
-    const shell = { autostart: Effect.succeed(false), setAutostart: (enabled: boolean) => Effect.succeed(enabled) };
+    const shell = { present: true, autostart: Effect.succeed(false), setAutostart: (enabled: boolean) => Effect.succeed(enabled) };
     const tools = await Effect.runPromise(Effect.provide(actionTools, layerNoPlatform));
     const local = (name: string) => {
       const tool = tools.find((held) => held.definition.name === name);

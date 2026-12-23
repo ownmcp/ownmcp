@@ -8497,6 +8497,174 @@
         }
       }
     },
+    "activity device": {
+      "effect": "read",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "attempts": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "owner"
+                              ]
+                            },
+                            "face": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "interface",
+                                    "command"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "face"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "assistant"
+                              ]
+                            },
+                            "profile": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "profile"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "settings set"
+                      ]
+                    },
+                    "target": {
+                      "type": "string",
+                      "enum": [
+                        "autostart"
+                      ]
+                    },
+                    "wanted": {
+                      "type": "boolean"
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "observed"
+                              ]
+                            },
+                            "value": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "refused"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "by",
+                    "action",
+                    "target",
+                    "wanted",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "attempts"
+        ],
+        "additionalProperties": false
+      }
+    },
     "storage show": {
       "effect": "read",
       "mcp": "desktopControl",
@@ -9156,13 +9324,5 @@
         }
       }
     }
-  },
-  "breaking": {
-    "base": "sha256:323182feb10e8896213164910a9695170ba71c3eadf156155f146ce92ff5e217",
-    "candidate": "sha256:56141a6baa8f011e0802ddec3af6694e8fee570d1aa19601bc3059734300f135",
-    "names": [
-      "schedule set",
-      "schedule off"
-    ]
   }
 }

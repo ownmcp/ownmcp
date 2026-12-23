@@ -15,6 +15,7 @@ import type { AdmissionServices } from "./admission.ts";
 import { layerClientConfigurator } from "./clients/layer.ts";
 import { callEngine } from "./cli.ts";
 import { daemonWith, type MirrorPlace, storesFor } from "./daemon.ts";
+import { layerDeviceActivity } from "./device-activity.ts";
 import { AccountLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { dataDirectory, type Endpoint } from "./endpoint.ts";
 import { probeCarrier, probeStore } from "./probe-store.ts";
@@ -122,7 +123,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
 
 const platformOf = (place: MirrorPlace, enrolment: Enrolment) =>
   Layer.merge(layerActions, layerPlatformDispatcher).pipe(
-    Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json"))),
+    Layer.provideMerge(Layer.merge(layerProfiles(path.join(place.installation, "profiles.json")), layerDeviceActivity(path.join(place.installation, "activity.json")))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSettings, layerClientConfigurator(place.installation))),
     Layer.provideMerge(Layer.merge(enrolment, layerPlatform(place))),
   );

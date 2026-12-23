@@ -8,6 +8,7 @@
     "./attempt": "./attempt.ts",
     "./core": "./core.ts",
     "./controls": "./controls.ts",
+    "./device-activity": "./device-activity.ts",
     "./errors": "./errors.ts",
     "./grant": "./grant.ts",
     "./labeled-line": "./labeled-line.ts",

@@ -1,0 +1,140 @@
+import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import type { AttemptedBy } from "@ownmcp/contracts/device-activity";
+import { actions, wholeWrite } from "@ownmcp/actions/registry";
+import { Deferred, Effect, Fiber, Layer, Logger, Result } from "effect";
+import { RpcClient, RpcServer } from "effect/rpc";
+import { layerNoPlatform } from "../test/admission-seams.ts";
+import { scratch } from "../test/harness.ts";
+import { actionTools, layerActionsFor } from "./actions.ts";
+import { attemptsPerCaller, DeviceActivity, layerDeviceActivity } from "./device-activity.ts";
+import { type ActionCaller, actingAs, owner } from "./profiles.ts";
+
+const command: AttemptedBy = { kind: "owner", face: "command" };
+
+const assistant = (profile: string): AttemptedBy => ({ kind: "assistant", profile });
+
+const fresh = () => path.join(scratch("device-activity"), "activity.json");
+
+const opened = <A, E>(file: string, use: (activity: DeviceActivity) => Effect.Effect<A, E>) => {
+  const warnings: unknown[] = [];
+  const logger = Logger.layer([Logger.make(({ message }) => void warnings.push(message))]);
+  return Effect.runPromise(Effect.flatMap(DeviceActivity, use).pipe(Effect.provide(layerDeviceActivity(file).pipe(Layer.provideMerge(logger))))).then((value) => ({ value, warnings: warnings.length }));
+};
+
+const shown = (activity: DeviceActivity) => Effect.map(activity.attempts, (attempts) => attempts.map(({ by, wanted, outcome }) => ({ by, wanted, outcome })));
+
+const observed = (value: boolean) => ({ kind: "observed" as const, value });
+
+describe("the record of device changes", () => {
+  test("keeps every attempt across a restart, newest first by its start, in a file for the user alone", async () => {
+    const file = fresh();
+    const before = await opened(file, (activity) =>
+      Effect.gen(function* () {
+        const answer = yield* Deferred.make<boolean>();
+        const slow = yield* Effect.forkChild(activity.autostart(command, true, Deferred.await(answer)), { startImmediately: true });
+        while ((yield* activity.attempts).length === 0) yield* Effect.sleep("5 millis");
+        yield* activity.autostart(assistant("work"), false, Effect.succeed(false));
+        yield* Deferred.succeed(answer, true);
+        yield* Fiber.join(slow);
+        return yield* activity.attempts;
+      }),
+    );
+    const after = await opened(file, (activity) => activity.attempts);
+    expect({ after, order: before.value.map(({ by, outcome }) => [by, outcome]), ids: new Set(before.value.map(({ id }) => id)).size, mode: process.platform === "win32" ? 0o600 : fs.statSync(file).mode & 0o777 }).toEqual({
+      after: before,
+      order: [
+        [assistant("work"), observed(false)],
+        [command, observed(true)],
+      ],
+      ids: 2,
+      mode: 0o600,
+    });
+  });
+
+  test("keeps the newest attempts of each caller, so an assistant that switches in a loop pushes out its own ones alone", async () => {
+    const { value } = await opened(fresh(), (activity) =>
+      Effect.gen(function* () {
+        yield* activity.autostart(command, true, Effect.succeed(true));
+        yield* activity.autostart(assistant("other"), true, Effect.succeed(true));
+        for (const wanted of [true, ...Array.from({ length: attemptsPerCaller }, () => false)]) yield* activity.autostart(assistant("loop"), wanted, Effect.succeed(wanted));
+        return yield* shown(activity);
+      }),
+    );
+    const loop = value.filter(({ by }) => by.kind === "assistant" && by.profile === "loop");
+    expect({ loop: [loop.length, loop.some(({ wanted }) => wanted)], rest: value.slice(attemptsPerCaller).map(({ by }) => by) }).toEqual({ loop: [100, false], rest: [assistant("other"), command] });
+  });
+
+  test("a record that cannot be written changes the setting, answers the caller and warns", async () => {
+    const folder = path.join(scratch("device-activity"), "folder");
+    const asked: boolean[] = [];
+    const change = Effect.sync(() => {
+      asked.push(false);
+      return false;
+    });
+    const { value, warnings } = await opened(path.join(folder, "activity.json"), (activity) => {
+      fs.writeFileSync(folder, "");
+      return Effect.all({ answer: activity.autostart(command, false, change), attempts: shown(activity) });
+    });
+    expect({ value, asked, warnings }).toEqual({ value: { answer: false, attempts: [{ by: command, wanted: false, outcome: observed(false) }] }, asked: [false], warnings: 2 });
+  });
+
+  test("holds each of many attempts at the same time, in memory and in the file", async () => {
+    const file = fresh();
+    const before = await opened(file, (activity) =>
+      Effect.andThen(Effect.all(Array.from({ length: 40 }, (_, index) => activity.autostart(command, index % 2 === 0, Effect.succeed(true))), { concurrency: "unbounded" }), activity.attempts),
+    );
+    const after = await opened(file, (activity) => activity.attempts);
+    expect({ after, length: before.value.length, warnings: before.warnings }).toEqual({ after: before, length: 40, warnings: 0 });
+  });
+
+  test.skipIf(process.platform === "win32")("a write of the record that hangs delays the setting by its deadline alone, in the call that waits for it and in the next one", async () => {
+    const file = fresh();
+    const { value, warnings } = await opened(file, (activity) =>
+      Effect.gen(function* () {
+        const staged = `${file}.${process.pid}.tmp`;
+        Bun.spawnSync(["mkfifo", staged]);
+        const asked: boolean[] = [];
+        const set = (wanted: boolean) => Effect.uninterruptible(activity.autostart(command, wanted, Effect.sync(() => (asked.push(wanted), wanted))));
+        const calls = yield* Effect.forkChild(Effect.all([set(true), set(false)]));
+        yield* Effect.sleep("6 seconds");
+        const during = [...asked];
+        yield* Effect.promise(() => fs.promises.readFile(staged));
+        yield* Fiber.join(calls);
+        return during;
+      }),
+    );
+    expect({ value, warned: warnings > 0 }).toEqual({ value: [true, false], warned: true });
+  });
+
+  test("a damaged record starts empty with one warning, and the next attempt is kept", async () => {
+    const file = fresh();
+    fs.writeFileSync(file, '{"attempts":[{"id":');
+    const first = await opened(file, (activity) => Effect.tap(activity.attempts, () => activity.autostart(command, true, Effect.succeed(true))));
+    const second = await opened(file, shown);
+    expect({ first, second }).toEqual({ first: { value: [], warnings: 1 }, second: { value: [{ by: command, wanted: true, outcome: observed(true) }], warnings: 0 } });
+  });
+});
+
+const connected = Effect.gen(function* () {
+  const onRequest = yield* wholeWrite(actions);
+  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
+  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
+  return client;
+});
+
+const listedAs = (principal: ActionCaller) =>
+  Effect.runPromise(
+    Effect.scoped(Effect.flatMap(connected, (client) => Effect.result(client["activity device"]({})))).pipe(Effect.provide(layerActionsFor(principal).pipe(Layer.provide(Layer.merge(layerNoPlatform, layerDeviceActivity(fresh())))))),
+  );
+
+test("activity device answers the owner, refuses a profile with GrantDenied, and is no MCP tool", async () => {
+  const [mine, theirs] = await Promise.all([listedAs(owner), listedAs(actingAs("default"))]);
+  const tools = await Effect.runPromise(Effect.provide(actionTools, layerNoPlatform));
+  expect({ mine: Result.getOrThrow(mine), theirs: Result.isFailure(theirs) ? theirs.failure._tag : "answered", listed: tools.map((tool) => tool.definition.name).filter((name) => name.startsWith("ownmcp_activity_")) }).toEqual({
+    mine: { attempts: [] },
+    theirs: "GrantDenied",
+    listed: ["ownmcp_activity_list"],
+  });
+});

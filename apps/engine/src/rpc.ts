@@ -1,11 +1,13 @@
 import { connect, connectCaller } from "@ownmcp/actions/client";
 import { type ActionServices, actions, type Declared, revisionReadOf, wholeWrite } from "@ownmcp/actions/registry";
+import { Face, faceHeader } from "@ownmcp/contracts/device-activity";
 import { CatalogError, invalidInputFor } from "@ownmcp/contracts/errors";
 import { preface } from "@ownmcp/protocol/interface";
-import { Context, Deferred, Effect, Layer, Schema, Stream } from "effect";
+import { Context, Deferred, Effect, Layer, Option, Schema, Stream } from "effect";
 import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import { NetAddress } from "effect/net";
 import { Socket, SocketServer } from "effect/socket";
+import { CallerFace } from "./device-activity.ts";
 import type { Endpoint } from "./endpoint.ts";
 import type { Duplex } from "./session.ts";
 import { dial } from "./transport.ts";
@@ -51,6 +53,10 @@ const strict = { onExcessProperty: "error" } as const;
 
 const isCatalogError = Schema.is(CatalogError);
 
+const decodeFace = Schema.decodeUnknownOption(Face);
+
+const faceOf = (headers: Readonly<Record<string, string>>) => Option.getOrNull(decodeFace(headers[faceHeader]));
+
 const decodeObject = Schema.decodeUnknownEffect(Schema.JsonObject);
 
 const onWire = (rpc: Declared) => Rpc.make(rpc._tag, { payload: Schema.Any, success: rpc.successSchema, error: rpc.errorSchema }).annotateMerge(rpc.annotations);
@@ -66,7 +72,7 @@ const decodingHandlers = <Rpcs extends Declared>(group: RpcGroup.RpcGroup<Rpcs>)
         const decoded = (payload: unknown, options: Parameters<typeof handle>[1]) =>
           Effect.flatMap(Effect.mapError(Effect.andThen(decodeObject(payload), decode), refused), (input) => {
             const result = handle(input as Rpc.Payload<Rpcs>, options);
-            return Stream.isStream(result) ? Effect.die(new Error(`The action ${rpc._tag} streams, and the engine serves no stream.`)) : Effect.catch(result, (error) => (isCatalogError(error) ? Effect.fail(error) : Effect.die(error)));
+            return Stream.isStream(result) ? Effect.die(new Error(`The action ${rpc._tag} streams, and the engine serves no stream.`)) : Effect.provideService(Effect.catch(result, (error) => (isCatalogError(error) ? Effect.fail(error) : Effect.die(error))), CallerFace, faceOf(options.headers));
           });
         return [rpc._tag, decoded] as const;
       }),
@@ -93,18 +99,18 @@ export const RpcSurface = Context.Reference<(duplex: Duplex) => Effect.Effect<vo
 
 const opened = (cause: unknown) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) });
 
-export const connectRpc = (target: Endpoint) =>
+export const connectRpc = (target: Endpoint, face?: Face) =>
   Effect.gen(function* () {
     const connection = Effect.acquireRelease(dial(target), (duplex) => Effect.sync(duplex.destroy)).pipe(
       Effect.mapError(opened),
       Effect.tap((duplex) => Effect.tryPromise({ try: () => duplex.write(preface("rpc")), catch: opened })),
       Effect.map(streamsOf),
     );
-    return yield* connect(yield* Socket.fromTransformStream(connection));
+    return yield* connect(yield* Socket.fromTransformStream(connection), { face });
   });
 
-export const callerOver = <Rpcs extends Declared>(duplex: Duplex, group: RpcGroup.RpcGroup<Rpcs>) =>
+export const callerOver = <Rpcs extends Declared>(duplex: Duplex, group: RpcGroup.RpcGroup<Rpcs>, face?: Face) =>
   Effect.flatMap(
     Socket.fromTransformStream(Effect.as(Effect.tryPromise({ try: () => duplex.write(preface("rpc")), catch: opened }), streamsOf(duplex))),
-    (socket) => connectCaller(group)(socket),
+    (socket) => connectCaller(group)(socket, { face }),
   );

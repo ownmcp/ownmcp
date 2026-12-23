@@ -1,7 +1,7 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountList, type ActionName, actions, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountList, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
@@ -13,6 +13,7 @@ import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
 import { ClientConfigurator, type Configurator } from "./clients/configurator.ts";
 import { installedClients } from "./clients/detect.ts";
+import { CallerFace, DeviceActivity } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
 import { type ActionCaller, actionCaller, desktop, owner, Principal, Profiles } from "./profiles.ts";
@@ -44,6 +45,11 @@ const definitionOf = (client: LocalDefinition["id"]) => {
     : Effect.succeed(definition);
 };
 
+const attemptedBy = Effect.gen(function* () {
+  const principal = yield* Principal;
+  return principal._tag === "Owner" ? { kind: "owner" as const, face: yield* CallerFace } : { kind: "assistant" as const, profile: principal.profile };
+});
+
 type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };
 
 const handlers = {
@@ -70,7 +76,10 @@ const handlers = {
   "settings set": ({ autostart }) =>
     Effect.gen(function* () {
       const shell = yield* ShellControl;
-      return { autostart: yield* shell.setAutostart(autostart) };
+      const change = shell.setAutostart(autostart);
+      if (!shell.present) return { autostart: yield* change };
+      const activity = yield* DeviceActivity;
+      return { autostart: yield* activity.autostart(yield* attemptedBy, autostart, change) };
     }),
   "client list": () =>
     Effect.gen(function* () {
@@ -130,6 +139,13 @@ const handlers = {
   "limit show": showLimit,
   "limit set": setLimit,
   "activity list": listActivity,
+  "activity device": () =>
+    Effect.gen(function* () {
+      const principal = yield* Principal;
+      if (principal._tag !== "Owner") return yield* Effect.fail(grantDenied);
+      const activity = yield* DeviceActivity;
+      return { attempts: yield* activity.attempts };
+    }),
   "storage show": () => showStorage,
   "storage reclaim": reclaimStorage,
 } satisfies Handlers;
@@ -201,6 +217,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "limit show": toolOf(limitShow, (request) => Effect.provideContext(handlers["limit show"](request), services)),
   "limit set": toolOf(limitSet, (request) => Effect.provideContext(handlers["limit set"](request), services)),
   "activity list": toolOf(activityList, (request) => Effect.provideContext(handlers["activity list"](request), services)),
+  "activity device": toolOf(activityDevice, handlers["activity device"]),
   "storage show": toolOf(storageShow, () => Effect.provideContext(handlers["storage show"](), services)),
   "storage reclaim": toolOf(storageReclaim, (request) => Effect.provideContext(handlers["storage reclaim"](request), services)),
 });

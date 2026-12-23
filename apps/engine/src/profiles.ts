@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
-import path from "node:path";
 import { type ClientProfile as Profile, ClientProfile } from "@ownmcp/actions/registry";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
@@ -9,6 +8,7 @@ import { type CurrentTool, grantDenied, idOf, type Resource } from "@ownmcp/core
 import { Context, Data, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
 import { Accounts } from "./admission.ts";
 import { AuthorityGate, makeGate } from "./gate.ts";
+import { isAbsent, replaceFile } from "./staged-file.ts";
 
 export type Profiles = {
   readonly all: Effect.Effect<readonly Profile[]>;
@@ -238,10 +238,8 @@ export const Profiles = Context.Reference<Profiles>("ownmcp/engine/Profiles", {
 
 class StoreUnread extends Data.TaggedError("StoreUnread")<{ readonly absent: boolean }> {}
 
-const absent = (cause: unknown) => cause instanceof Error && "code" in cause && cause.code === "ENOENT";
-
 const loaded = (file: string, inventory: Effect.Effect<ReadonlyArray<Resource>>) =>
-  Effect.tryPromise({ try: () => fs.readFile(file, "utf8"), catch: (cause) => new StoreUnread({ absent: absent(cause) }) }).pipe(
+  Effect.tryPromise({ try: () => fs.readFile(file, "utf8"), catch: (cause) => new StoreUnread({ absent: isAbsent(cause) }) }).pipe(
     Effect.flatMap((text) => Effect.mapError(decodeStored(text), () => new StoreUnread({ absent: false }))),
     Effect.flatMap(({ profiles, grants = [] }) => {
       const legacy = grants.some(isLegacy);
@@ -260,15 +258,7 @@ const loaded = (file: string, inventory: Effect.Effect<ReadonlyArray<Resource>>)
     ),
   );
 
-const saved = (file: string) => (state: Held) =>
-  Effect.flatMap(encodeStored(state), (text) =>
-    Effect.tryPromise(async () => {
-      const staged = `${file}.${process.pid}.tmp`;
-      await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      await fs.writeFile(staged, text, { mode: 0o600 });
-      await fs.rename(staged, file);
-    }),
-  );
+const saved = (file: string) => (state: Held) => Effect.flatMap(encodeStored(state), (text) => replaceFile(file, text));
 
 export const layerProfiles = (file: string) =>
   Layer.effectContext(

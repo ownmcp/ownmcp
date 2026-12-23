@@ -104,6 +104,7 @@ describe("the audience of each action", () => {
       "limit show": desktop,
       "limit set": desktop,
       "activity list": desktop,
+      "activity device": owner,
       "storage show": desktop,
       "storage reclaim": desktop,
     });

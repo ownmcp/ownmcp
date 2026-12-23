@@ -54,5 +54,5 @@ const withoutOwnerRun = ({ "tool call": _ownerRun, ...client }: Client): Engine 
 
 export const engine = Effect.flatMap(
   Effect.mapError(engineStreams, () => unopened),
-  (streams) => Effect.flatMap(Socket.fromTransformStream(Effect.succeed(streams)), (socket) => Effect.map(connect(socket), withoutOwnerRun)),
+  (streams) => Effect.flatMap(Socket.fromTransformStream(Effect.succeed(streams)), (socket) => Effect.map(connect(socket, { face: "interface" }), withoutOwnerRun)),
 );
