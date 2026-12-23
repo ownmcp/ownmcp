@@ -1,5 +1,4 @@
 import type { Page } from "@playwright/test";
-import { catalog } from "@ownmcp/contracts/errors";
 import { expect, running, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 import { both, device, drive, inUse, megabytes, prepare, selectionId, stored, temporary, unreadable } from "./storage.ts";
@@ -168,10 +167,10 @@ test.describe("Clear", () => {
     await expect(clear).toBeEnabled();
   });
 
-  test("a refused call shows the summary of its error, and the button stays usable", async ({ page }) => {
+  test("a refused call says why, and the button stays usable", async ({ page }) => {
     const { status, clear, total } = await open(page, { shown: stored({ ...both, selections: temporary }), refusals: { [device]: { _tag: "GrantDenied" } } });
     await clear.click();
-    await expect(status).toHaveText(catalog.GrantDenied.summary);
+    await expect(status).toHaveText('Clearing temporary files did not finish. OwnMCP itself is not allowed to do this. You can change this in Settings on the "App access" page.');
     await expect(total).toHaveText("OwnMCP uses 352 MB on this device.");
     await expect(clear).toBeEnabled();
     await page.evaluate(() => {
@@ -212,8 +211,8 @@ test.describe("Clear", () => {
 
 test.describe("a page that cannot be read", () => {
   for (const [name, error, text] of [
-    ["a locked store", { _tag: "StoreLocked" }, "OwnMCP could not open your data when it started. To try again, quit OwnMCP and open it again."],
-    ["another error", { _tag: "CarrierUnavailable" }, catalog.CarrierUnavailable.summary],
+    ["a locked store", { _tag: "StoreLocked" }, "OwnMCP cannot open your data. Quit OwnMCP and open it again."],
+    ["another error", { _tag: "CarrierUnavailable" }, "A part of OwnMCP is missing. Install OwnMCP again on your device."],
   ] as const) {
     test(`${name} shows its text in place of the sizes`, async ({ page }) => {
       const { unread, accounts, others, total } = await open(page, { shown: stored(both), unread: error });
@@ -261,7 +260,7 @@ test.describe("the engine", () => {
     await phase(page, "stopped");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(view(page).unread).toBeVisible();
-    await expect(page.getByText(catalog.OutcomeUnknown.summary, { exact: true })).toBeVisible();
+    await expect(page.getByText("OwnMCP got no answer. This page loads again every minute and when you return to the window. Quit and reopen OwnMCP if this keeps happening.", { exact: true })).toBeVisible();
   });
 
   for (const next of ["stopped", "restarting"]) {

@@ -65,10 +65,10 @@ test("a read the engine never answers leaves the Assistants list readable", asyn
   await expect(page.getByRole("link", { name: /Claude Desktop/ })).toContainText("Not used yet");
 });
 
-test("an unknown assistant shows the engine's failure", async ({ page }) => {
+test("an unknown assistant says that it is no longer on the device", async ({ page }) => {
   await page.goto("/assistant/nobody");
   await running(page);
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveText("This assistant or what it can use did not load. This assistant is no longer on your device. You can choose another assistant in Assistants.");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Assistant");
 });
 
@@ -358,7 +358,7 @@ test("a refused Save reads the grant again, keeps the draft on it and saves agai
   });
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("status")).toHaveText("alex-morgan-consulting changed outside this page.");
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveText('Saving your access changes did not finish. OwnMCP did not get an answer. Your changes may already be saved. If "Save" is still there, saving again is safe.');
   await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Read and write");
   await expect(newAccounts(page)).toHaveText("No access");
   await page.evaluate(() => {

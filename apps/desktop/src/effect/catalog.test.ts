@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { Result, Schema } from "effect";
-import { type CatalogTool, fits, inputFor, listedIn } from "./catalog.ts";
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import { DateTime, Result, Schema } from "effect";
+import { type CatalogTool, failureText, fits, inputFor, listedIn, places } from "./catalog.ts";
 
 const listConversations: CatalogTool = {
   name: "list_conversations",
@@ -58,6 +59,48 @@ describe("the input of a press", () => {
 
   test("refuses a press without a required field and names its path", () => {
     const refused = inputFor(sendMessage, [["conversation", "c-1"]]);
-    expect(Result.isFailure(refused) && refused.failure._tag === "InputInvalid" ? refused.failure.paths : undefined).toEqual(["/text"]);
+    expect(Result.isFailure(refused) && refused.failure._tag === "InputInvalid" ? refused.failure.paths : undefined).toEqual(["/input/text"]);
+  });
+});
+
+describe("the text of an error", () => {
+  const first = "Check there before selecting \"Run\" again, because a second run can send it twice.";
+
+  test.each<CatalogError>([{ _tag: "OutcomeUnknown" }, { _tag: "UpstreamChanged" }, { _tag: "Redirected" }, { _tag: "ResultTooLarge" }])("$_tag after a write asks to look at the site first, and after a read it does not", (error) => {
+    expect(failureText(error, places.runWrite)).toEndWith(first);
+    expect(failureText(error, places.runWrite)).not.toContain(places.runWrite.again);
+    expect(failureText(error, places.runRead)).not.toContain(first);
+  });
+
+  test("an answer that was too big does not ask for the same run again", () => {
+    expect(failureText({ _tag: "ResultTooLarge" }, places.runRead)).not.toContain(places.runRead.again);
+  });
+
+  test("names the shown fields that the tool refused, and no other part of the refusal", () => {
+    const paths = ["/input/text", "/input/tag~1name/0", "/input/hidden"];
+    const refused: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "Expected a string" }, { origin: "caller", text: "acct-7" }], paths };
+    expect(failureText(refused, places.runRead, ["conversation", "text", "tag/name"])).toBe('This tool did not finish running. Check what you entered for missing or unusable values: text, tag/name. You can select "Run" to try again.');
+    expect(failureText({ ...refused, paths: ["/input"] }, places.runRead, ["text"])).toBe('This tool did not finish running. OwnMCP could not use what you entered or asked for. You can select "Run" to try again.');
+  });
+
+  test("leaves out the ids, paths and names that come with an error", () => {
+    const errors: ReadonlyArray<CatalogError> = [
+      { _tag: "AccountRequired", choices: ["hidden"] },
+      { _tag: "ClientRegistrationChanged", receipt: "hidden" },
+      { _tag: "ClientRegistrationBusy", operation: "hidden" },
+      { _tag: "StorageFull", store: "hidden", limit: "volume" },
+      { _tag: "SettingRefused", setting: "hidden" },
+      { _tag: "UpstreamChanged", derived: "hidden" },
+      { _tag: "InputInvalid", details: [{ origin: "core", text: "hidden" }] },
+    ];
+    expect(errors.map((error) => failureText(error, places.runWrite)).filter((text) => text.includes("hidden"))).toEqual([]);
+  });
+
+  test("gives the time of the next try, with the day unless it is today", () => {
+    const wait = (at: Date) => failureText({ _tag: "Cooldown", until: DateTime.fromDateUnsafe(at), untilOrigin: "provider" }, places.runRead);
+    const today = new Date();
+    today.setHours(23, 59, 0, 0);
+    expect(wait(today)).toEndWith("You can try this again at 23:59.");
+    expect(wait(new Date(2099, 11, 24, 14, 5))).toEndWith("You can try this again at 14:05 on 24 Dec.");
   });
 });

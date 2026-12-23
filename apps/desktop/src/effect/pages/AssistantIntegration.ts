@@ -1,5 +1,5 @@
 import { ClientProfile } from "@ownmcp/actions/registry";
-import { catalog, CatalogError } from "@ownmcp/contracts/errors";
+import { CatalogError } from "@ownmcp/contracts/errors";
 import { GrantAccess, GrantSave, type IntegrationAction, Principal } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
@@ -10,6 +10,7 @@ import { desktopCopy } from "../access/copy.ts";
 import { type Account, type Action, cycle, type Draft, dirty, keyOf, levelLine, mixedReason, payload, saveNote, start, stateOf } from "../access/draft.ts";
 import { accessReads, accountsOf, Changed, changedLine, DraftModel, labelOf, type Listed, received, save, Snapshot } from "../access/reads.ts";
 import { collectiveState, type Group, type SectionLevel, sectionLevel, sectionsOf, setSection } from "../access/sections.ts";
+import { failureText, places } from "../catalog.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { Checkbox } from "../ui/checkbox.ts";
@@ -18,7 +19,7 @@ import { LockIcon, SearchIcon, XIcon } from "../ui/icons.ts";
 import { Input } from "../ui/input.ts";
 import { Select } from "../ui/select.ts";
 import { cn } from "../ui/utils.ts";
-import { nameOf, profileOf } from "./Assistant.ts";
+import { accessPlace, nameOf, profileOf } from "./Assistant.ts";
 import { rereading } from "./reads.ts";
 
 const Side = Schema.Literals(["read", "write"]);
@@ -141,7 +142,7 @@ export const AssistantIntegrationNoDeps = Html.component({
         return holder($.model.profile) !== null && (access === null || label(access) !== label(next)) ? evolved.emit(named($.model.profile, next)) : evolved;
       },
       AccessFailed: ({ error }) => {
-        const evolved = $.evolve({ accessFailure: catalog[error._tag].summary });
+        const evolved = $.evolve({ accessFailure: failureText(error, accessPlace($.props.principal)) });
         return holder($.model.profile) !== null && access === null ? evolved.emit(named($.model.profile, access)) : evolved;
       },
       PickedAccount: ({ key, checked }) =>
@@ -160,7 +161,7 @@ export const AssistantIntegrationNoDeps = Html.component({
       Saved: ({ access: saved }) =>
         access === null ? $.evolve({ saving: false }) : $.evolve({ saving: false, accessFailure: null, access: { ...access, draft: start(saved.grant, saved.revision, access.draft.checked), changed: [] } }),
       SaveRefused: ({ error, snapshot }) =>
-        $.evolve({ saving: false, accessFailure: error._tag === "SettingsConflict" ? null : catalog[error._tag].summary, access: snapshot === null ? access : refreshed(snapshot) }),
+        $.evolve({ saving: false, accessFailure: error._tag === "SettingsConflict" ? null : failureText(error, places.saveAccess), access: snapshot === null ? access : refreshed(snapshot) }),
     });
   },
   subscriptions: ({ props: { principal } }) => [
@@ -168,7 +169,7 @@ export const AssistantIntegrationNoDeps = Html.component({
       ? [
           Subscription.make(
             `profile ${principal.profile}`,
-            rereading(profileOf(principal.profile)).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.Failed(read) : IntegrationMessage.Read({ profile: read.answer })))),
+            rereading(profileOf(principal.profile), places.assistant).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.Failed(read) : IntegrationMessage.Read({ profile: read.answer })))),
           ),
         ]
       : []),

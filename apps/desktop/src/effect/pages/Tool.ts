@@ -7,8 +7,9 @@ import { answered, draftOf, keepDraft, openAccount, submissionFor } from "$lib/d
 import { engine } from "$lib/shell.ts";
 import { desktop, integrationHref, listAccounts } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
-import { CatalogTool, failureText, fieldNames, inputFor, listCatalog } from "../catalog.ts";
+import { CatalogTool, failureText, fieldNames, inputFor, listCatalog, missingText, missingTool, places } from "../catalog.ts";
 import { PlayIcon } from "../icons.ts";
+import { AppRoute } from "../routes.ts";
 import { Button } from "../ui/button.ts";
 import { Icon } from "../ui/icon.ts";
 import { Input } from "../ui/input.ts";
@@ -28,13 +29,17 @@ const Accounts = AccountList.fields.accounts;
 
 const Failure = Schema.TaggedUnion({
   Text: { text: Schema.String },
-  Denied: { tool: Schema.String, integration: Schema.String, account: Schema.String },
+  Denied: { tool: Schema.String, integration: Schema.String, account: Schema.String, label: Schema.String },
+  Missing: {},
 });
 
-type Run = { readonly tool: string; readonly integration: string; readonly account: string };
+type Run = { readonly tool: string; readonly integration: string; readonly account: string; readonly label: string; readonly fields: typeof Inputs.Type; readonly effect: CatalogTool["effect"] | null };
 
-const failureOf = (error: CatalogError, run: Run): typeof Failure.Type =>
-  error._tag === "GrantDenied" ? { _tag: "Denied", ...run } : { _tag: "Text", text: failureText(error) };
+const failureOf = (error: CatalogError, { tool, integration, account, label, fields, effect }: Run): typeof Failure.Type => {
+  if (error._tag === "GrantDenied") return { _tag: "Denied", tool, integration, account, label };
+  if (missingTool(error)) return { _tag: "Missing" };
+  return { _tag: "Text", text: failureText(error, effect === "read" ? places.runRead : places.runWrite, fields.map(([key]) => key)) };
+};
 
 const ToolMessage = UiSchema.TaggedEnum({
   Edited: { index: Schema.Number, value: Schema.String },
@@ -54,19 +59,19 @@ class KeepDraft extends Command.Service<KeepDraft>()("ownmcp/KeepDraft", {
 }
 
 class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
-  args: { key: Schema.String, tool: Schema.String, integration: Schema.String, account: Schema.String, fields: Inputs, input: Schema.JsonObject, write: Schema.Boolean },
+  args: { key: Schema.String, tool: Schema.String, integration: Schema.String, account: Schema.String, label: Schema.String, fields: Inputs, input: Schema.JsonObject, effect: Schema.NullOr(CatalogTool.fields.effect) },
   success: ToolMessage,
 }) {
-  static readonly layer = this.toLayer(({ key, tool, integration, account, fields, input, write }) =>
+  static readonly layer = this.toLayer(({ key, tool, integration, account, label, fields, input, effect }) =>
     Effect.gen(function* () {
-      const submission = yield* Effect.sync(() => submissionFor(key, account, fields, input, () => (write ? crypto.randomUUID() : undefined)));
+      const submission = yield* Effect.sync(() => submissionFor(key, account, fields, input, () => (effect === "write" ? crypto.randomUUID() : undefined)));
       const call = Effect.scoped(
         Effect.flatMap(engine, (client) =>
           client["catalog call"]({ tool, account: submission.account, input: submission.input, ...(submission.intentId === undefined ? {} : { intentId: submission.intentId }) }),
         ),
       );
       const outcome = yield* inTurnResult(call);
-      if (Result.isFailure(outcome)) return ToolMessage.Ran({ result: null, failure: failureOf(outcome.failure, { tool, integration, account: submission.account }) });
+      if (Result.isFailure(outcome)) return ToolMessage.Ran({ result: null, failure: failureOf(outcome.failure, { tool, integration, account: submission.account, label, fields, effect }) });
       yield* Effect.sync(() => answered(submission));
       return ToolMessage.Ran({ result: JSON.stringify(outcome.success.result, null, 2), failure: null });
     }),
@@ -126,10 +131,17 @@ export const ToolNoDeps = Html.component({
       Submitted: () => {
         const { account, tool, running, read } = $.model;
         if (running || !read || account === null) return $;
-        const fields = $.model.fields.map(({ key, value }) => [key, value] as const);
-        return Result.match(inputFor(tool, fields), {
-          onFailure: (error) => $.evolve({ result: null, failure: failureOf(error, { tool: $.props.name, integration: $.props.integration, account }) }),
-          onSuccess: (input) => $.evolve({ running: true }).run(RunTool.make({ key: submissionKey($.props), tool: $.props.name, integration: $.props.integration, account, fields, input, write: tool?.effect === "write" })),
+        const run: Run = {
+          tool: $.props.name,
+          integration: $.props.integration,
+          account,
+          label: $.model.accounts.find(({ selector }) => selector === account)?.label ?? "this account",
+          fields: $.model.fields.map(({ key, value }) => [key, value] as const),
+          effect: tool?.effect ?? null,
+        };
+        return Result.match(inputFor(tool, run.fields), {
+          onFailure: (error) => $.evolve({ result: null, failure: failureOf(error, run) }),
+          onSuccess: (input) => $.evolve({ running: true }).run(RunTool.make({ key: submissionKey($.props), ...run, input })),
         });
       },
       Ran: ({ result, failure }) => $.evolve({ running: false, result, failure }),
@@ -137,7 +149,7 @@ export const ToolNoDeps = Html.component({
   subscriptions: ({ props }) => [
     Subscription.make(
       `catalog ${props.location}`,
-      rereading(Effect.all({ tools: listCatalog, accounts: listAccounts })).pipe(Stream.map((read) => ("failure" in read ? ToolMessage.Failed(read) : ToolMessage.Read(read.answer)))),
+      rereading(Effect.all({ tools: listCatalog, accounts: listAccounts }), places.openTool).pipe(Stream.map((read) => ("failure" in read ? ToolMessage.Failed(read) : ToolMessage.Read(read.answer)))),
     ),
   ],
   view: (h, model) => {
@@ -146,8 +158,9 @@ export const ToolNoDeps = Html.component({
         ? h.p.attr("role", "alert").class("text-destructive min-w-0 grow text-sm").children(
             ...Failure.match(model.failure, {
               Text: ({ text }) => [text],
-              Denied: ({ tool, integration, account }) => [
-                `${desktopCopy.denied(tool, account)} `,
+              Missing: () => [`${missingText} `, h.a.class("whitespace-nowrap underline underline-offset-4").attr("href", AppRoute.Access.href()).children(`Check ${desktopCopy.title}`)],
+              Denied: ({ tool, integration, account, label }) => [
+                `${desktopCopy.denied(tool, label)} `,
                 h.a.class("whitespace-nowrap underline underline-offset-4").attr("href", integrationHref(desktop, { slug: integration, selector: account })).children(desktopCopy.change),
               ],
             }),

@@ -31,7 +31,7 @@ describe("the Open at login setting in Settings", () => {
     });
   });
 
-  test("shows the catalog's message for a read that failed while the engine was ready", async () => {
-    expect(await seen(["running"], [{ _tag: "OutcomeUnknown" }])).toEqual({ readings: [{ failure: "No readable reply arrived, so the outcome of the call is unknown." }], reads: 1 });
+  test("passes on the error of a read that failed while the engine was ready", async () => {
+    expect(await seen(["running"], [{ _tag: "OutcomeUnknown" }])).toEqual({ readings: [{ failure: { _tag: "OutcomeUnknown" } }], reads: 1 });
   });
 });

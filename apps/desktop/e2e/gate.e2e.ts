@@ -624,7 +624,7 @@ const press = async (page: Page, count: number) => {
 
 const sentCalls = (page: Page) => page.evaluate(() => window.ownmcpShell.calls.map(({ account, input, intentId }) => ({ account, input, intentId })));
 
-const unknownOutcome = "No readable reply arrived, so the outcome of the call is unknown.";
+const unknownOutcome = 'This tool did not finish running. OwnMCP did not get an answer. Your change may have arrived on the site. Check there before selecting "Run" again, because a second run can send it twice.';
 
 const intent = /^[A-Za-z0-9_-]{1,128}$/;
 

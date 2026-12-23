@@ -1,5 +1,5 @@
 import { ClientProfile } from "@ownmcp/actions/registry";
-import { catalog, CatalogError } from "@ownmcp/contracts/errors";
+import { CatalogError } from "@ownmcp/contracts/errors";
 import { GrantAccess, GrantSave, Level, Principal } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
@@ -9,6 +9,7 @@ import { integrationHref } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
 import { dirty, levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
 import { accessReads, accountRows, accountsOf, Changed, changedLine, DraftModel, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
+import { failureText, places } from "../catalog.ts";
 import { Logo } from "../logo.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
@@ -45,7 +46,7 @@ export const profileOf = (id: string) =>
       Effect.flatMap(client["client list"]({}), ({ profiles }) => {
         const found = profiles.find((held) => held.id === id);
         return found === undefined
-          ? Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }] })
+          ? Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }], paths: ["/principal/profile"] })
           : Effect.succeed(found);
       }),
     ),
@@ -57,7 +58,7 @@ class GroupClient extends Command.Service<GroupClient>()("ownmcp/GroupClient", {
   args: { id: Schema.String, desktopControl: Schema.Boolean },
   success: AssistantMessage,
 }) {
-  static readonly layer = this.toLayer((payload) => Effect.map(inTurn(Effect.scoped(Effect.flatMap(engine, (client) => client["client group"](payload)))), grouped));
+  static readonly layer = this.toLayer((payload) => Effect.map(inTurn(Effect.scoped(Effect.flatMap(engine, (client) => client["client group"](payload))), places.control), grouped));
 }
 
 class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
@@ -75,6 +76,8 @@ class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
     }),
   );
 }
+
+export const accessPlace = (principal: Principal) => (principal.entry === "desktop" ? places.appAccess : places.assistant);
 
 export const nameOf = (profile: ClientProfile) => profile.label ?? profile.id;
 
@@ -112,7 +115,7 @@ export const AssistantNoDeps = Html.component({
       Grouped: ({ profile, failure, at }) =>
         profile === null ? $.evolve({ failure, pending: false, now: at }) : $.evolve({ profile, failure: null, pending: false, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
       AccessRead: ({ snapshot }) => $.evolve({ access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered }, accessFailure: null }),
-      AccessFailed: ({ error }) => $.evolve({ accessFailure: catalog[error._tag].summary }),
+      AccessFailed: ({ error }) => $.evolve({ accessFailure: failureText(error, accessPlace($.props.principal)) }),
       ChangedMenu: ({ open }) => $.evolve({ menuOpen: open }),
       PickedNewAccounts: ({ level }) =>
         access === null || level === newAccountsLevel(access.draft.grant)
@@ -127,7 +130,7 @@ export const AssistantNoDeps = Html.component({
       SaveRefused: ({ error, snapshot }) =>
         $.evolve({
           saving: false,
-          accessFailure: error._tag === "SettingsConflict" ? null : catalog[error._tag].summary,
+          accessFailure: error._tag === "SettingsConflict" ? null : failureText(error, places.saveAccess),
           access: snapshot === null ? access : { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered },
         }),
     });
@@ -137,7 +140,7 @@ export const AssistantNoDeps = Html.component({
       ? [
           Subscription.make(
             `profile ${principal.profile}`,
-            rereading(profileOf(principal.profile)).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.Read({ profile: read.answer, at: read.at })))),
+            rereading(profileOf(principal.profile), places.assistant).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.Read({ profile: read.answer, at: read.at })))),
           ),
         ]
       : []),
