@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { type Grant, GrantAccess, type GrantSave, type Level } from "@ownmcp/contracts/grant";
 import { type CurrentTool, listed as listedFor } from "@ownmcp/core/grant";
 import { actionCommands } from "@ownmcp/actions/cli";
@@ -13,6 +15,7 @@ import type { Executor } from "@ownmcp/core/executor";
 import { preface } from "@ownmcp/protocol/interface";
 import { Cause, Console, Effect, Exit, Result, Schema, SubscriptionRef } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
+import { forget, hear, heard, heardSoFar, within } from "../test/process-errors.ts";
 import { actionOver, callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, integration, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../test/platform-engine.ts";
 import type { Enrolled } from "./accounts.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
@@ -24,8 +27,6 @@ import { currentUserSid } from "./windows/pipe.ts";
 
 const entry = path.join(import.meta.dir, "main.ts");
 
-const within = <A>(promise: Promise<A>, ms = 30_000) => Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`No answer within ${ms} ms.`)))]);
-
 const children: Bun.Subprocess[] = [];
 const closers: (() => Promise<void>)[] = [];
 
@@ -35,6 +36,7 @@ afterEach(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await child.exited;
   }
+  forget();
 });
 
 const endpointAt = (where: string): Endpoint => (process.platform === "win32" ? { kind: "pipe", path: where, owner: currentUserSid() } : socketIn(path.dirname(where)));
@@ -50,6 +52,7 @@ const environment = (): Environment => ({ ...isolatedEnvironment(), LOCALAPPDATA
 const daemon = async (env: Environment) => {
   const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
+  void hear("engine", child.stderr);
   const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
   let held = "";
   const next = async () => {
@@ -66,7 +69,7 @@ const daemon = async (env: Environment) => {
     }
   };
   const ready = await within(next());
-  if (ready === undefined || !ready.startsWith("ready ")) throw new Error(`The engine announced ${ready}.`);
+  if (ready === undefined || !ready.startsWith("ready ")) throw new Error(`The engine announced ${ready}.\n${await heard()}`);
   const writes: unknown[] = [];
   const reply = async (frame: object) => {
     void child.stdin.write(`${JSON.stringify(frame)}\n`);
@@ -123,12 +126,14 @@ const answerTo = async (target: Endpoint, profile: string, request: object) => {
 
 const cli = async (env: Environment, args: readonly string[], stdin?: string) => {
   const child = Bun.spawn([process.execPath, entry, "cli", ...args, "--json"], { env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
+  void hear("command", child.stderr);
   const [stdout, exitCode] = await within(Promise.all([new Response(child.stdout).text(), child.exited]));
   return { exitCode, output: stdout.trim() === "" ? undefined : JSON.parse(stdout) };
 };
 
 const tapped = async (env: Environment, name: string, profile: readonly string[] = []) => {
   const transport = new StdioClientTransport({ command: process.execPath, args: [entry, "stdio", ...profile], env, stderr: "pipe" });
+  if (transport.stderr instanceof Readable) void hear("shim", transport.stderr);
   const client = new Client({ name, version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   closers.push(() => client.close());
   const arrived: string[] = [];
@@ -202,7 +207,7 @@ describe("client profiles", () => {
     const call = await within(active.callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } }).then((result) => JSON.stringify(result), (error: unknown) => String(error)));
     const deadline = Date.now() + 10_000;
     while (!idle.arrived.includes("notifications/tools/list_changed") && Date.now() < deadline) await Bun.sleep(20);
-    expect({ off: off.exitCode, call: call.includes("ownmcp_settings_set"), writes: engine.writes, changed: idle.arrived.includes("notifications/tools/list_changed"), sentWhileIdle: idle.sent() - sentBefore }).toEqual({
+    expect({ off: off.exitCode, call: call.includes("ownmcp_settings_set"), writes: engine.writes, changed: idle.arrived.includes("notifications/tools/list_changed"), sentWhileIdle: idle.sent() - sentBefore }, `${call}\n${heardSoFar()}`).toEqual({
       off: 0,
       call: true,
       writes: [],
@@ -532,11 +537,14 @@ describe("the platform tools of a client profile", () => {
     await granted("readWrite");
     const sent = client.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-1" });
     await entered.promise;
+    const grantChanges = async () => Schema.decodeUnknownSync(Schema.toType(DeviceAttempts))(await callAction(target, "activity device", {})).attempts.filter(({ action }) => action === "client grant").length;
+    const before = await grantChanges();
     let returned = false;
     const reduced = granted("read").then(() => {
       returned = true;
     });
-    await Bun.sleep(500);
+    while ((await grantChanges()) === before) await Bun.sleep(20);
+    await callAction(target, "client group", { id: "default", desktopControl: true });
     const whileHeld = returned;
     release.resolve();
     const reply = await sent;
