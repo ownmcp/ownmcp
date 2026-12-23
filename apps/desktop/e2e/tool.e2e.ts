@@ -1102,34 +1102,53 @@ test("a change without an answer keeps its intent id while the app is open when 
   expect(await writes(page)).toEqual([{ account: "alex-morgan", intentId }]);
 });
 
-const endings = {
-  disconnected: (page: Page) =>
-    page.evaluate(() => {
-      const { access } = window.ownmcpShell;
-      window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan" ? { ...held, state: "disconnected" as const } : held)) };
-    }),
-  removed: (page: Page) => connect(page, { "alex-morgan-consulting": "alex-morgan-consulting" }),
+const remove = (page: Page) => connect(page, { "alex-morgan-consulting": "alex-morgan-consulting" });
+
+test("a change without an answer leaves the disk once its account is removed while the app is open", async ({ page }) => {
+  const intentId = await loseWrite(page);
+  expect(await onDisk(page)).toContain(intentId);
+  await remove(page);
+  await refocus(page);
+  await expect.poll(() => onDisk(page)).not.toContain(intentId);
+});
+
+test("a change without an answer is gone when the app opens again after its account was removed, and the other account is shown", async ({ page }) => {
+  const intentId = await loseWrite(page);
+  await reload(page);
+  await remove(page);
+  await running(page);
+  await expect(selector(page)).toHaveText("alex-morgan-consulting");
+  await expect(run(page)).toBeEnabled();
+  expect(await onDisk(page)).not.toContain(intentId);
+});
+
+const disconnect = (page: Page) =>
+  page.evaluate(() => {
+    const { access } = window.ownmcpShell;
+    window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan" ? { ...held, state: "disconnected" as const } : held)) };
+  });
+
+const asksAgain = async (page: Page, intentId: string) => {
+  await restart(page);
+  await expect(selector(page)).toHaveText("alex-morgan");
+  await run(page).click();
+  await expect(alert(page)).toHaveText(lookFirst);
+  expect(await intentOf(page)).toBe(intentId);
+  expect(await writes(page)).toEqual([]);
 };
 
-for (const [ending, end] of Object.entries(endings)) {
-  test(`a change without an answer leaves the disk once its account is ${ending} while the app is open`, async ({ page }) => {
-    const intentId = await loseWrite(page);
-    expect(await onDisk(page)).toContain(intentId);
-    await end(page);
-    await refocus(page);
-    await expect.poll(() => onDisk(page)).not.toContain(intentId);
-  });
+const accountReads = (page: Page) => page.evaluate(() => window.ownmcpShell.requests.filter((sent) => sent === "account list").length);
 
-  test(`a change without an answer is gone when the app opens again after its account was ${ending}, and the other account is shown`, async ({ page }) => {
-    const intentId = await loseWrite(page);
-    await reload(page);
-    await end(page);
-    await running(page);
-    await expect(selector(page)).toHaveText("alex-morgan-consulting");
-    await expect(run(page)).toBeEnabled();
-    expect(await onDisk(page)).not.toContain(intentId);
-  });
-}
+test("a change without an answer is known again after its account was disconnected while the app was open and is connected again", async ({ page }) => {
+  const intentId = await loseWrite(page);
+  await disconnect(page);
+  const before = await accountReads(page);
+  await refocus(page);
+  await expect.poll(() => accountReads(page)).toBeGreaterThan(before);
+  await settle(page);
+  expect(await onDisk(page)).toContain(intentId);
+  await asksAgain(page, intentId);
+});
 
 const standing = (state: "paused" | "signedOut") => async (page: Page) => {
   await page.evaluate((state) => {
@@ -1157,6 +1176,15 @@ for (const { while: state, meet } of [
       await expect(page.getByText("Starting OwnMCP", { exact: true })).toBeVisible();
     },
   },
+  {
+    while: "its account is disconnected, and the app then shows the other account",
+    meet: async (page: Page) => {
+      await disconnect(page);
+      await running(page);
+      await expect(selector(page)).toHaveText("alex-morgan-consulting");
+      await expect(run(page)).toBeEnabled();
+    },
+  },
   { while: "its account is paused", meet: standing("paused") },
   { while: "its account is signed out", meet: standing("signedOut") },
 ]) {
@@ -1165,12 +1193,7 @@ for (const { while: state, meet } of [
     await reload(page);
     await meet(page);
     expect(await onDisk(page)).toContain(intentId);
-    await restart(page);
-    await expect(selector(page)).toHaveText("alex-morgan");
-    await run(page).click();
-    await expect(alert(page)).toHaveText(lookFirst);
-    expect(await intentOf(page)).toBe(intentId);
-    expect(await writes(page)).toEqual([]);
+    await asksAgain(page, intentId);
   });
 }
 

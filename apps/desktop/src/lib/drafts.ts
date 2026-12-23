@@ -31,21 +31,23 @@ const unresolved = new Map<string, Submission>();
 
 let earlier = loadSubmissions();
 
-let connected: ReadonlySet<string> | null = null;
+type Known = { readonly listed: ReadonlySet<string>; readonly connected: ReadonlySet<string> };
+
+let known: Known | null = null;
 
 const persist = () =>
   saveSubmissions([
     ...earlier,
     ...[...unresolved.values()].flatMap(({ tool, form, account, intentId, state, at }): ReadonlyArray<Stored> =>
-      intentId === undefined || connected?.has(account) === false ? [] : [{ digest: digestOf(intentId, { tool, form }), account, intentId, state, at }],
+      intentId === undefined || known?.listed.has(account) === false ? [] : [{ digest: digestOf(intentId, { tool, form }), account, intentId, state, at }],
     ),
   ]);
 
 persist();
 
-export const confirmAccounts = (accounts: ReadonlySet<string>) => {
-  connected = accounts;
-  earlier = earlier.filter(({ account }) => accounts.has(account));
+export const confirmAccounts = (accounts: Known) => {
+  known = accounts;
+  earlier = earlier.filter(({ account }) => accounts.listed.has(account));
   persist();
 };
 
@@ -84,8 +86,9 @@ export const resubmitted = (held: Submission): Submission => ({ ...held, state: 
 export const openAccount = (tool: string, fields: Inputs) => {
   const form = formOf(fields);
   const held = [...unresolved.values()].findLast((submission) => submission.tool === tool && submission.form === form && submission.state !== "refused");
-  if (held !== undefined || connected === null) return held?.account ?? null;
-  return earlier.findLast((stored) => stored.state !== "refused" && names(stored, { tool, form, account: stored.account }))?.account ?? null;
+  if (held !== undefined || known === null) return held?.account ?? null;
+  const { connected } = known;
+  return earlier.findLast((stored) => stored.state !== "refused" && connected.has(stored.account) && names(stored, { tool, form, account: stored.account }))?.account ?? null;
 };
 
 export const failed = (submission: Submission, unclear: boolean) => {

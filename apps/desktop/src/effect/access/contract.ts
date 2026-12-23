@@ -17,8 +17,10 @@ export const saveGrant = (payload: GrantSave) => Effect.scoped(Effect.flatMap(en
 
 const connectedOf = (accounts: AccountList["accounts"]) => accounts.filter(({ state }) => state !== "disconnected");
 
+const selectorsOf = (accounts: AccountList["accounts"]) => new Set(accounts.map(({ selector }) => selector));
+
 export const listKnownAccounts = Effect.scoped(Effect.flatMap(engine, (client) => Effect.map(client["account list"]({}), ({ accounts }) => accounts))).pipe(
-  Effect.tap((accounts) => Effect.sync(() => confirmAccounts(new Set(connectedOf(accounts).map(({ selector }) => selector))))),
+  Effect.tap((accounts) => Effect.sync(() => confirmAccounts({ listed: selectorsOf(accounts), connected: selectorsOf(connectedOf(accounts)) }))),
 );
 
 export const listAccounts = Effect.map(listKnownAccounts, connectedOf);
