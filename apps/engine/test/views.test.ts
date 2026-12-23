@@ -214,7 +214,7 @@ describe("the views of a recipe through the engine", () => {
     expect({ first: links[0], served: links.slice(1, 3).map((uri) => typeof uri), distinct: links[1] !== links[2], last: links[3] }).toEqual({ first: undefined, served: ["string", "string"], distinct: true, last: undefined });
   });
 
-  test("a read that a new recipe turns into a write is listed as a write in the running engine", async () => {
+  test("a read that a new recipe turns into a write is listed and sent as a write in the running engine, also for a client that called the read", async () => {
     const engine = await engineWith(compiled({ ...withoutViews, tools: { ...document.tools, send_message: document.tools.whoami } }));
     const client = await engine.connected("default");
     const marked = async () => {
@@ -222,9 +222,17 @@ describe("the views of a recipe through the engine", () => {
       return { readOnly: at(tool, "annotations", "readOnlyHint"), visibility: at(tool, "_meta", "ui", "visibility") };
     };
     const before = await marked();
+    await client.called("send_message", { account: "a" });
     await engine.replace(viewless);
     for (const started = performance.now(); (await marked()).readOnly !== false; await Bun.sleep(10)) if (performance.now() - started > 10_000) throw new Error("The tool stayed a read for 10 s.");
-    expect({ before, after: await marked() }).toEqual({ before: { readOnly: true, visibility: undefined }, after: { readOnly: false, visibility: ["model"] } });
+    const sent = await client.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "k1" });
+    expect({ before, after: await marked(), sent: sent.result?.["structuredContent"], attempt: typeof at(sent, "result", "_meta", "ownmcp/attempt", "attemptId"), requests: engine.requests() }).toEqual({
+      before: { readOnly: true, visibility: undefined },
+      after: { readOnly: false, visibility: ["model"] },
+      sent: { id: "c-1-m2" },
+      attempt: "string",
+      requests: ["session", "liveConversation", "composeToken", "sendMessage"],
+    });
   });
 
   test("a view at the exact limit is served in one message within the relay's bound, and one byte more leaves the tool without a link, with one warning and its text", async () => {
