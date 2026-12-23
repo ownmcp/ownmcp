@@ -261,6 +261,11 @@ export const authorshipOf = (entity: Entity, row: Json, subject: string | undefi
   return { direction, author, name: typeof name === "string" ? name : null, isSelf };
 };
 
+export const statusErrorOf = ({ auth }: RecipeDocument, status: number) => {
+  const mapped = (auth.errors ?? []).find((entry) => entry.status === status)?.error;
+  return status === 429 || mapped === "RateLimited" ? "Cooldown" : mapped;
+};
+
 export const normalizeOrigin = (origin: string): string | undefined => {
   if (!URL.canParse(origin)) return undefined;
   const url = new URL(origin);

@@ -1,6 +1,6 @@
 import { Effect, Ref, Result, Schema } from "effect";
 import { type Binding, type Call, type Coverage, type ErrorClass, type Exchange, Generation, type RecordedReply, type ReplayCase, type WriteState } from "./cases.ts";
-import { type CompiledOperation, type CompiledRecipe, type Operand, type Paging, type RoleName, rolesOf, translateInput } from "./document.ts";
+import { type CompiledOperation, type CompiledRecipe, type Operand, type Paging, type RoleName, rolesOf, statusErrorOf, translateInput } from "./document.ts";
 import { advance, type PageBinding, pageOf, type Sequence } from "./evidence.ts";
 import { isObject, type JsonObject, toolInputOf } from "./input.ts";
 import { buildRequest, type ConcreteRequest, matches, sameJson } from "./request.ts";
@@ -242,6 +242,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
       const decideWrite = (operation: CompiledOperation, reply: RecordedReply | undefined, roles: ReadonlyMap<RoleName, Json>): WriteDecision => {
         const { condition, outcomes } = operation.declaration;
         if (reply === undefined) return { write: "maybe_committed", error: "OutcomeUnknown" };
+        if (reply.status >= 300 && reply.status < 400) return { write: "maybe_committed", error: "Redirected" };
         if (reply.status === condition?.mismatch) return { write: "rejected", error: "SessionChanged" };
         const body = readBody(textOf(reply));
         const matched = (outcomes ?? []).filter(({ status, equal = {} }) => {
@@ -258,7 +259,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         const [only] = settled;
         if (settled.size !== 1 || only === undefined || only === "unknown") return { write: "maybe_committed", error: "OutcomeUnknown" };
         if (only === "committed") return { write: "committed" };
-        return { write: "rejected", error: (document.auth.errors ?? []).find(({ status }) => status === reply.status)?.error ?? "UpstreamChanged" };
+        return { write: "rejected", error: statusErrorOf(document, reply.status) ?? "UpstreamChanged" };
       };
 
       const checkRepeat = (id: string, operation: CompiledOperation, repeat: RecordedReply, roles: ReadonlyMap<RoleName, Json>) => {
@@ -328,10 +329,10 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const text = textOf(reply);
           const body = readBody(text);
           if (decision === undefined) {
-            if (probes.has(id) && checkpointed(url, reply, text, body)) return yield* refused("AccountCheckpoint");
+            if (reply.status !== 429 && probes.has(id) && checkpointed(url, reply, text, body)) return yield* refused("AccountCheckpoint");
             if (reply.status >= 300 && reply.status < 400) return yield* refused("Redirected");
-            const mapped = (document.auth.errors ?? []).find(({ status }) => status === reply.status);
-            if (mapped !== undefined) return yield* refused(mapped.error);
+            const mapped = statusErrorOf(document, reply.status);
+            if (mapped !== undefined) return yield* refused(mapped);
             if (reply.status < 200 || reply.status >= 300) return yield* refused("UpstreamChanged");
             if (declaration.subject !== undefined && selected(body, declaration.subject) !== binding.subject) return yield* refused("SessionChanged");
           }

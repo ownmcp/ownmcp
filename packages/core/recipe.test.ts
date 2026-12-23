@@ -191,11 +191,11 @@ const definitionOf = (tools: CompiledTools, name: string): ToolDefinition => {
   return definition;
 };
 
-const coreCalls = (replayCase: ReplayCase) =>
+const coreCalls = (replayCase: ReplayCase, source = recipe) =>
   inJournal((journal) =>
     Effect.gen(function* () {
       const origin = recorded(replayCase);
-      const tools = Result.getOrThrow(compileRecipe(recipe, contextOf(replayCase)));
+      const tools = Result.getOrThrow(compileRecipe(source, contextOf(replayCase)));
       const definition = definitionOf(tools, replayCase.tool);
       const recording = recordingPages();
       const dispatcher = yield* dispatcherOf(journal, origin.executor, tools, recording.pages);
@@ -243,6 +243,34 @@ describe("the core replay of the fixture site recipe", () => {
       exchanges: replayCase.exchanges.length,
       strays: [],
     });
+  });
+
+  test.each([
+    ["no error", []],
+    ["RateLimited", [{ status: 429, error: "RateLimited" }]],
+    ["Cooldown", [{ status: 429, error: "Cooldown" }]],
+    ["RequestDenied", [{ status: 429, error: "RequestDenied" }]],
+  ])("a 429 that the recipe maps to %s gives Cooldown for a read and for a rejected write, in the format replay and through the compiled bindings", async (_, errors) => {
+    const mapping = validated({ ...source, auth: { ...source.auth, errors } });
+    const answered = async (replayCase: ReplayCase) => {
+      const [format, core] = [await Effect.runPromise(runCase(mapping, replayCase)), await coreCalls(replayCase, mapping)];
+      return { format: JSON.parse(JSON.stringify(format.calls)), core: JSON.parse(JSON.stringify(core.calls)) };
+    };
+    const [read, write] = [await answered(withReply(caseOf("get_conversation", "found"), 0, { status: 429 })), await answered(caseOf("send_message", "rate-limited"))];
+    const outcome = { _tag: "error", error: "Cooldown" };
+    expect({ read, write }).toEqual({
+      read: { format: [{ outcome }], core: [{ outcome }] },
+      write: { format: [{ outcome, write: "rejected" }], core: [{ outcome, write: "rejected" }] },
+    });
+  });
+
+  test("a session reply with the text of a checkpoint gives AccountCheckpoint, and Cooldown with the status 429, in the format replay and through the compiled bindings", async () => {
+    const answered = async (status: number) => {
+      const replayCase = withReply(caseOf("whoami", "signed-in"), 0, { status, text: "Verify it is you" });
+      const calls = [(await Effect.runPromise(runCase(checkpointed, replayCase))).calls, (await coreCalls(replayCase, checkpointed)).calls];
+      return calls.flat().map(({ outcome }) => (outcome._tag === "error" ? outcome.error : outcome.value));
+    };
+    expect({ denied: await answered(403), limited: await answered(429) }).toEqual({ denied: ["AccountCheckpoint", "AccountCheckpoint"], limited: ["Cooldown", "Cooldown"] });
   });
 
   test("each recorded case gives the caller's own expectation through the compiled bindings", async () => {

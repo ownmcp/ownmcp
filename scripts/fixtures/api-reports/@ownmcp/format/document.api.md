@@ -502,6 +502,9 @@ export type RoleName = typeof RoleName.Type;
 export const rolesOf: (task: Task) => ReadonlyArray<readonly [RoleName, string]>;
 
 // @public (undocumented)
+export const statusErrorOf: (input: RecipeDocument, status: number) => "SignedOut" | "UpstreamChanged" | "RequestDenied" | "Cooldown" | undefined;
+
+// @public (undocumented)
 export const Task: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
     readonly kind: Schema.Literal<"single">;
     readonly operation: Schema.String;

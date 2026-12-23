@@ -1,6 +1,6 @@
 import { pointerOf, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { Attribution, RowAttribution } from "@ownmcp/contracts/result";
-import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity, type Operand, type Refusals, type RoleName, rolesOf, type Tool, translateInput } from "@ownmcp/format/document";
+import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity, type Operand, type Refusals, type RoleName, rolesOf, statusErrorOf, type Tool, translateInput } from "@ownmcp/format/document";
 import { pageOf } from "@ownmcp/format/evidence";
 import { canonicalJson } from "@ownmcp/format/json";
 import type { AuthorSchema } from "@ownmcp/format/profile";
@@ -163,13 +163,11 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
 
   const unchanged = (operation: CompiledOperation) => new UpstreamChanged({ operation: operation.id });
 
-  const errorOf = (status: number) => (document.auth.errors ?? []).find((entry) => entry.status === status)?.error ?? (status === 429 ? "Cooldown" : undefined);
-
   const throttled = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean) =>
     Effect.flatMap(cooldownUntil(reply), (until) => Effect.fail(new Throttled({ operation: operation.id, until, zeroEffect })));
 
   const mappedError = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean): Effect.Effect<never, DecodeFailure | Throttled> | undefined => {
-    const mapped = errorOf(reply.status);
+    const mapped = statusErrorOf(document, reply.status);
     if (mapped === undefined) return undefined;
     if (mapped === "SignedOut") return Effect.fail(new Rejected({ operation: operation.id, error: "SignedOut" }));
     if (mapped === "RequestDenied") return Effect.fail(new Rejected({ operation: operation.id, error: "RequestDenied" }));
@@ -247,8 +245,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       const outcomes = new Set(matched.map(({ outcome }) => outcome));
       const [only] = outcomes;
       if (outcomes.size !== 1 || only === undefined || only === "unknown") {
-        const mapped = errorOf(reply.status);
-        return yield* mapped === "Cooldown" || mapped === "RateLimited" ? throttled(operation, reply, false) : Effect.fail(unchanged(operation));
+        return yield* statusErrorOf(document, reply.status) === "Cooldown" ? throttled(operation, reply, false) : Effect.fail(unchanged(operation));
       }
       if (only === "zeroEffect") return yield* mappedError(operation, reply, true) ?? Effect.fail(new Rejected({ operation: operation.id, error: "UpstreamChanged" }));
       return yield* Effect.mapError(projected(operation, reply), () => new CommittedUnreadable({ operation: operation.id }));
