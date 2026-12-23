@@ -1,13 +1,15 @@
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
 const WAIT: Duration = Duration::from_secs(90);
+static ONE_SHELL: Mutex<()> = Mutex::new(());
 
 struct Shell {
     child: Child,
@@ -59,19 +61,18 @@ impl Shell {
     }
 }
 
-fn home() -> PathBuf {
+fn home(name: &str) -> PathBuf {
     let base = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
-    let home = base.join(format!("ownmcp-runtime-{}", std::process::id()));
+    let home = base.join(format!("ownmcp-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
     home
 }
 
-fn command(args: &[&str]) -> Command {
-    let home = home();
-    let mut command = Command::new(SHELL);
+fn command(program: &Path, home: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(program);
     command
         .args(args)
-        .env("HOME", &home)
+        .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))
         .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
         .env("XDG_CONFIG_HOME", home.join("config"))
@@ -81,8 +82,8 @@ fn command(args: &[&str]) -> Command {
     command
 }
 
-fn start(args: &[&str]) -> Shell {
-    let mut child = command(args)
+fn start(mut command: Command) -> Shell {
+    let mut child = command
         .stderr(Stdio::piped())
         .spawn()
         .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
@@ -103,7 +104,7 @@ fn start(args: &[&str]) -> Shell {
 }
 
 fn second(args: &[&str]) -> ExitStatus {
-    let mut child = command(args)
+    let mut child = command(Path::new(SHELL), &home("runtime"), args)
         .stderr(Stdio::null())
         .spawn()
         .unwrap_or_else(|error| panic!("the second instance does not start: {error}"));
@@ -130,7 +131,8 @@ fn retired(lines: &[String]) -> Vec<&str> {
 
 #[test]
 fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_what_rendered() {
-    let first = start(&["ownmcp://integration/github"]);
+    let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let first = start(command(Path::new(SHELL), &home("runtime"), &["ownmcp://integration/github"]));
     assert_eq!(first.next_within(COLD_START), "started");
     assert!(second(&["ownmcp://integration/linear"]).success());
     assert_eq!(first.until_shown(None), ["retired 1", "retired 2", "shown /integration/linear"]);
@@ -190,4 +192,80 @@ fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_wh
         .filter(|line| ["ownmcp://", "tag=", "query="].iter().any(|part| line.contains(part)))
         .collect();
     assert!(exposed.is_empty(), "the log holds a link or an input value: {exposed:?}");
+}
+
+#[cfg(target_os = "linux")]
+fn engine_listing_send_message(home: &Path) -> PathBuf {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    fn answer(stream: UnixStream) -> std::io::Result<()> {
+        let mut replies = stream.try_clone()?;
+        for line in BufReader::new(stream).lines() {
+            let request: serde_json::Value = serde_json::from_str(&line?).unwrap_or_default();
+            let reply = match (request["_tag"].as_str(), request["tag"].as_str()) {
+                (Some("Ping"), _) => serde_json::json!({ "_tag": "Pong" }),
+                (Some("Request"), Some("catalog list")) => {
+                    let text = serde_json::json!({ "type": "string" });
+                    let tool = serde_json::json!({
+                        "name": "send_message",
+                        "integration": "linkedin",
+                        "description": "Sends a message.",
+                        "effect": "write",
+                        "input": { "type": "object", "properties": { "conversation": text, "text": text } },
+                    });
+                    serde_json::json!({ "_tag": "Exit", "requestId": request["id"], "exit": { "_tag": "Success", "value": { "tools": [tool] } } })
+                }
+                _ => continue,
+            };
+            writeln!(replies, "{reply}")?;
+        }
+        Ok(())
+    }
+
+    let endpoint = home.join("engine.sock");
+    let listener = UnixListener::bind(&endpoint).unwrap_or_else(|error| panic!("the test cannot serve {}: {error}", endpoint.display()));
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            std::thread::spawn(move || answer(stream));
+        }
+    });
+
+    let installed = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runtime-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&installed);
+    std::fs::create_dir_all(&installed).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", installed.display()));
+    let shell = installed.join("ownmcp");
+    std::fs::hard_link(SHELL, &shell).unwrap_or_else(|error| panic!("the test cannot link {}: {error}", shell.display()));
+    let engine = installed.join("ownmcp-engine");
+    let script = format!("#!/bin/sh\necho 'ready {}'\nwhile read -r line; do echo pong; done\n", endpoint.display());
+    std::fs::write(&engine, script)
+        .and_then(|()| std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o700)))
+        .unwrap_or_else(|error| panic!("the test cannot write {}: {error}", engine.display()));
+    shell
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_to_a_listed_tool_shows_its_page_and_leaves_its_values_out_of_the_log() {
+    let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = home("values");
+    let program = engine_listing_send_message(&home);
+    let link = "ownmcp://tool/linkedin/send_message?conversation=c-1&text=lunch-at-noon";
+    let mut shell = start(command(&program, &home, &[link]));
+    assert_eq!(shell.next_within(COLD_START), "started");
+    shell.until_shown(Some("/tool/linkedin/send_message"));
+    let _ = shell.child.kill();
+    let _ = shell.child.wait();
+    let mut seen = shell.seen.take();
+    while let Ok(line) = shell.lines.recv_timeout(WAIT) {
+        seen.push(line);
+    }
+    let _ = std::fs::remove_dir_all(program.parent().unwrap_or(&program));
+    let _ = std::fs::remove_dir_all(&home);
+    let exposed: Vec<&String> = seen
+        .iter()
+        .filter(|line| ["conversation", "c-1", "lunch-at-noon"].iter().any(|part| line.contains(part)))
+        .collect();
+    assert!(exposed.is_empty(), "the log holds a value of the link: {exposed:?} in {seen:?}");
 }

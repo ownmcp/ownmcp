@@ -356,6 +356,14 @@ fn links_applied(subscription: u64, number: u64, queue: State<'_, Links>) {
     queue.applied(subscription, number);
 }
 
+fn without_link_values(destination: &str) -> &str {
+    #[cfg(feature = "webview-probe")]
+    if ["probe ", "gate "].iter().any(|report| destination.starts_with(report)) {
+        return destination;
+    }
+    destination.split(['?', '#']).next().unwrap_or_default()
+}
+
 #[tauri::command]
 fn shown(destination: String, app: AppHandle) {
     if let Some(window) = app.get_webview_window(WINDOW) {
@@ -364,7 +372,7 @@ fn shown(destination: String, app: AppHandle) {
         if !app.state::<Background>().0.load(Ordering::SeqCst) {
             present(&app, true);
         }
-        eprintln!("shown {destination}{early}");
+        eprintln!("shown {}{early}", without_link_values(&destination));
     }
 }
 
@@ -770,6 +778,10 @@ fn bound(answered: Receiver<()>) {
     }
 }
 
+fn without_bus_details(message: &str) -> String {
+    message.split(": ").take(2).collect::<Vec<_>>().join(": ")
+}
+
 #[cfg(target_os = "linux")]
 fn keep_webkit_from_realtimekit() {
     const WITHOUT_REAL_TIME_THREADS: semver::Version = semver::Version::new(2, 54, 1);
@@ -869,7 +881,7 @@ fn main() {
     let app = match app {
         Ok(app) => app,
         Err(tauri::Error::PluginInitialization(plugin, message)) if plugin == "single-instance" => {
-            eprintln!("ForwardFailed: {message}");
+            eprintln!("ForwardFailed: {}", without_bus_details(&message));
             leave(4)
         }
         Err(error) => panic!("the desktop app cannot start: {error}"),
@@ -1025,6 +1037,14 @@ mod tests {
         assert!(matches!(kept, Err(crate::Claim::Held)), "the claim before the engine retired was {kept:?}");
         assert!(freed.is_ok(), "the claim after a retired engine was {freed:?}");
         assert_eq!((owned, released), (Ok(()), true));
+    }
+
+    #[test]
+    fn a_forward_that_the_bus_denies_names_its_error_without_the_link() {
+        let message = r#"failed to forward arguments to the running instance: org.freedesktop.DBus.Error.AccessDenied: Rejected send message, 2 matched rules; type="method_call", sender=":1.5" (uid=1000 pid=2985068 comm="ownmcp ownmcp://tool/x/send?text=lunch-at-noon" label="unconfined") interface="org.SingleInstance.DBus" member="ExecuteCallback" error name="(unset)" requested_reply="0" destination="dev.ownmcp.desktop.SingleInstance" (uid=1000 pid=2983746 comm="dbus-test-tool black-hole --name=dev.ownmcp.deskto" label="unconfined")"#;
+        let logged = crate::without_bus_details(message);
+        assert!(logged.contains("org.freedesktop.DBus.Error.AccessDenied"), "{logged}");
+        assert!(!logged.contains("lunch-at-noon"), "{logged}");
     }
 
     #[test]
