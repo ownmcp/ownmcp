@@ -67,15 +67,17 @@ describe("the record of device changes", () => {
   });
 
   test("a record that cannot be written changes the setting, answers the caller and warns", async () => {
-    const blocked = path.join(scratch("device-activity"), "file");
-    fs.writeFileSync(blocked, "");
+    const folder = path.join(scratch("device-activity"), "folder");
     const asked: boolean[] = [];
     const change = Effect.sync(() => {
       asked.push(false);
       return false;
     });
-    const { value, warnings } = await opened(path.join(blocked, "activity.json"), (activity) => Effect.all({ answer: activity.autostart(command, false, change), attempts: shown(activity) }));
-    expect({ value, asked, warned: warnings > 0 }).toEqual({ value: { answer: false, attempts: [{ by: command, wanted: false, outcome: observed(false) }] }, asked: [false], warned: true });
+    const { value, warnings } = await opened(path.join(folder, "activity.json"), (activity) => {
+      fs.writeFileSync(folder, "");
+      return Effect.all({ answer: activity.autostart(command, false, change), attempts: shown(activity) });
+    });
+    expect({ value, asked, warnings }).toEqual({ value: { answer: false, attempts: [{ by: command, wanted: false, outcome: observed(false) }] }, asked: [false], warnings: 2 });
   });
 
   test("a damaged record starts empty with one warning, and the next attempt is kept", async () => {
