@@ -1,9 +1,10 @@
 import { compileRefusals } from "@ownmcp/core/recipe-check";
 import { checkClaims, type ClaimVerdict, validateClaims } from "@ownmcp/format/claims";
-import { type Change, diffRecipes } from "@ownmcp/format/diff";
+import { type Change, type ChangedValue, changedValues, diffRecipes } from "@ownmcp/format/diff";
 import { casesFile, checkDirectory, type FileRefusal, sizeRefusal } from "@ownmcp/format/directory";
-import type { CompiledRecipe } from "@ownmcp/format/document";
+import { type CompiledRecipe, rolesOf } from "@ownmcp/format/document";
 import { type CaseFailure, type CaseVerdict, runCases, writesWithoutRepeat } from "@ownmcp/format/replay";
+import type { Json } from "@ownmcp/format/source";
 import { Clock, Console, Effect, FileSystem, Result } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { CasesFailed, ClaimsFailed, RecipeRefused } from "./errors.ts";
@@ -43,8 +44,8 @@ const checked = (path: string, needsCases: boolean, asJson: boolean, refusalsIn:
         ? [{ file: casesFile, declaration: "", field: "", pointer: "", reason: "recipe test reads the replay cases from this file" }]
         : [];
     const refusals = [...result.refusals, ...missingCases, ...(result.recipe === undefined ? [] : refusalsIn(result.recipe))];
-    if (result.recipe === undefined || refusals.length > 0) return yield* refuse(refusals, asJson);
-    return { recipe: result.recipe, cases: result.cases?.cases ?? [] };
+    if (result.recipe === undefined || result.logo === undefined || refusals.length > 0) return yield* refuse(refusals, asJson);
+    return { recipe: result.recipe, cases: result.cases?.cases ?? [], logo: result.logo };
   });
 
 const validate = Command.make("validate", { directory, json }, ({ directory, json }) =>
@@ -111,6 +112,63 @@ const evidence = Command.make("evidence", { directory, entries: entriesFile, req
 
 const changeLine = ({ level, direction, path, reason, witness }: Change) => `${level} ${direction} ${path === "" ? "/" : path}: ${reason}${witness === undefined ? "" : `; witness ${JSON.stringify(witness)}`}`;
 
+const invisible = String.raw`(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u{2800}]`;
+const escaped = (text: string, hidden: RegExp) => text.replace(hidden, (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`);
+const quoted = (text: string) => `"${escaped(text.replace(/["\\]/gu, String.raw`\$&`), new RegExp(invisible, "gu"))}"`;
+const visible = (text: string) => escaped(text, new RegExp(String.raw`${invisible}|\\(?=u\{)| (?= *$)`, "gu"));
+
+const lineLimit = 100;
+
+const linesOf = (value: Json): ReadonlyArray<string> => {
+  if (typeof value === "string") return value.includes("\n") ? value.split("\n").map((line) => `| ${visible(line)}`) : [quoted(value)];
+  if (typeof value !== "object" || value === null) return [JSON.stringify(value)];
+  const [open, close] = Array.isArray(value) ? ["[", "]"] : ["{", "}"];
+  const members = Object.entries(value).map(([name, item]) => ({ label: Array.isArray(value) ? "" : `${quoted(name)}: `, lines: linesOf(item), block: typeof item === "string" && item.includes("\n") }));
+  const whole = `${open}${members.map(({ label, lines }) => `${label}${lines[0]}`).join(", ")}${close}`;
+  if (members.every(({ lines }) => lines.length === 1) && [...whole].length <= lineLimit) return [whole];
+  const inner = members.flatMap(({ label, lines: printed, block }, index) => {
+    const lines = printed.map((line, at) => `${at === 0 ? label : block ? " ".repeat(label.length) : ""}${line}`);
+    if (index === members.length - 1) return lines;
+    return block ? [...lines, ","] : [...lines.slice(0, -1), `${lines.at(-1)},`];
+  });
+  return [open, ...inner.map((line) => `  ${line}`), close];
+};
+
+const valueLines = ({ pointer, before, after }: ChangedValue) => [
+  `  ${visible(pointer)}`,
+  ...(before === undefined ? [] : linesOf(before).map((line) => `    - ${line}`)),
+  ...(after === undefined ? [] : linesOf(after).map((line) => `    + ${line}`)),
+];
+
+const requestGroup = "requests and sign-in";
+const otherGroup = "everything else";
+const groups = new Map([
+  ["operations", requestGroup],
+  ["auth", requestGroup],
+  ["results", "results"],
+  ["limits", "limits"],
+  ["tools", "tools"],
+  ["entities", "entities"],
+  ["views", "views"],
+  ["logo", "logo"],
+]);
+const resultMembers = new Set(["output", "projection", "rows"]);
+const requestMembers = new Map([
+  ["tools", new Set(["task", "aliases"])],
+  ["entities", new Set(["key"])],
+]);
+const feedingOf = (recipes: ReadonlyArray<CompiledRecipe>) => new Set(recipes.flatMap(({ document }) => Object.values(document.tools).flatMap(({ task }) => rolesOf(task).slice(0, -1).map(([, id]) => id))));
+const groupOf = ({ pointer }: ChangedValue, feeding: ReadonlySet<string>) => {
+  const [, declaration = "", name = "", member = ""] = pointer.split("/");
+  if ((declaration === "tools" && member === "") || requestMembers.get(declaration)?.has(member)) return requestGroup;
+  if (declaration === "operations" && resultMembers.has(member) && !feeding.has(name)) return "results";
+  return groups.get(declaration) ?? otherGroup;
+};
+
+const section = (title: string, lines: ReadonlyArray<string>) => (lines.length === 0 ? [] : [title, ...lines]);
+const groupLines = (values: ReadonlyArray<ChangedValue>, feeding: ReadonlySet<string>) =>
+  [...new Set([...groups.values(), otherGroup])].flatMap((group) => section(group, values.filter((value) => groupOf(value, feeding) === group).flatMap(valueLines)));
+
 const released = Argument.String("released").pipe(Argument.withDescription("The released recipe directory."));
 const candidate = Argument.String("candidate").pipe(Argument.withDescription("The candidate recipe directory."));
 
@@ -119,10 +177,11 @@ const diff = Command.make("diff", { released, candidate, json }, ({ released, ca
     const before = yield* checked(released, false, json);
     const after = yield* checked(candidate, false, json);
     const { level, changes, notes, structure } = diffRecipes(before.recipe, after.recipe, before.cases);
-    const noteLines = notes.map(({ path, reason }) => `  note ${path}: ${reason}`);
-    const structureLines = structure.map(({ op, path }) => `  structure ${op} ${path === "" ? "/" : path}`);
-    yield* json ? Console.log(JSON.stringify({ level, changes, notes, structure })) : Console.log([`${level}: ${changes.length} changes`, ...changes.map((change) => `  ${changeLine(change)}`), ...noteLines, ...structureLines].join("\n"));
+    const changeLines = changes.map((change) => visible(`  ${changeLine(change)}`));
+    const noteLines = notes.map(({ path, reason }) => visible(`  note ${path}: ${reason}`));
+    const values = changedValues({ ...before.recipe.document, logo: before.logo }, { ...after.recipe.document, logo: after.logo });
+    yield* json ? Console.log(JSON.stringify({ level, changes, notes, structure, values })) : Console.log([`${level}: ${changes.length} changes, ${values.length} changed values`, ...groupLines(values, feedingOf([before.recipe, after.recipe])), ...section("changes", changeLines), ...section("notes", noteLines)].join("\n"));
   }),
-).pipe(Command.withDescription("Compares a candidate recipe directory with the released one and names the release level it requires."));
+).pipe(Command.withDescription("Compares a candidate recipe directory with the released one, prints every changed value of the recipe and its logo, and names the release level it requires. It does not compare cases.json."));
 
 export const recipe = Command.make("recipe").pipe(Command.withSubcommands([validate, test, evidence, diff]), Command.withDescription("Checks, tests and compares recipe directories."));
