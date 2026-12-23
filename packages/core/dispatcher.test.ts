@@ -8,8 +8,8 @@ import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
 import { SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
-import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session, settingsOf, type WriteBinding } from "./dispatcher.ts";
-import { AccountPaused, CommittedUnreadable, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
+import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, openSchedule, type ReadBinding, type Session, settingsOf, type WriteBinding } from "./dispatcher.ts";
+import { AccountPaused, CommittedUnreadable, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
@@ -1527,6 +1527,231 @@ describe("the executor lease", () => {
       ),
     );
     expect(observed).toMatchObject({ first: { result: { text: "sent" } }, second: { result: { outcome: "committed" } }, mutations: 1 });
+  });
+});
+
+describe("the repeat of a write that never left", () => {
+  const hello = { text: "hello", intentId: "intent-1" };
+  const sent = { result: { text: "sent" } };
+  const receipt = { result: { duplicateOf: expect.any(String), outcome: "committed" } };
+  const noSession = new SessionUnavailable({ account: session.account });
+
+  type Circumstances = { readonly lease?: LeaseFailure; readonly schedule: Schedule; readonly authorities: Authorities };
+
+  const calm: Circumstances = { schedule: openSchedule, authorities: granted };
+
+  const changing = (journal: Journal, first: Circumstances, limits: Limits = limitsOf()) =>
+    Effect.gen(function* () {
+      let current = first;
+      const origin = makeOrigin(site());
+      const lease: ExecutorLease["Service"] = { acquire: () => Effect.suspend(() => (current.lease === undefined ? Effect.succeed(origin.executor) : Effect.fail(current.lease))) };
+      const bound = { ...session, authorities: fencedBy(Effect.sync(() => current.authorities)) };
+      const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, bound, limits, Effect.sync(() => current.schedule), lease));
+      const become = (next: Circumstances) =>
+        Effect.sync(() => {
+          current = next;
+        });
+      const delivered = () => origin.sent().flatMap(({ effect, request }) => (effect === "write" ? [request.body] : []));
+      return { call, become, delivered };
+    });
+
+  const kinds = (journal: Journal) => Effect.map(claimsOf(journal), (claims) => claims.map((claim) => claim.join(" ")).toSorted());
+
+  test("a repeat gets the reason that still holds, sends nothing while it holds, sends once after it ends and then gets the receipt", async () => {
+    const closed: Schedule = { on: true, closedDates: [], rules: [{ weekdays: ["friday"], start: "09:00", end: "10:00", zone: "Etc/UTC", interval: 1, anchor: "2026-12-07" }] };
+    const run = (reason: Circumstances, before: (stage: { readonly journal: Journal; readonly call: Stage["call"] }) => Effect.Effect<unknown> = () => Effect.void) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const { call, become, delivered } = yield* changing(journal, { ...calm, lease: noSession }, limitsOf({ routeLimit: 3 }));
+          const first = yield* call("message_send", hello);
+          yield* become(calm);
+          yield* before({ journal, call });
+          yield* become(reason);
+          const others = delivered().length;
+          const repeats = [yield* call("message_send", hello), yield* call("message_send", hello)].map((outcome) => ("error" in outcome ? outcome.error : outcome));
+          const meanwhile = delivered().length - others;
+          yield* become(calm);
+          yield* advance(60_000);
+          return { first, repeats, meanwhile, after: yield* call("message_send", hello), last: yield* call("message_send", hello), sent: delivered().length - others };
+        }),
+      );
+    const observed = {
+      SessionUnavailable: await run({ ...calm, lease: noSession }),
+      AccountPaused: await run({ ...calm, lease: new AccountPaused({ account: session.account }) }),
+      GrantDenied: await run({ ...calm, authorities: revoked }),
+      OutsideSchedule: await run({ ...calm, schedule: closed }),
+      Cooldown: await run(calm, ({ journal }) => Effect.orDie(journal.coolDown(session.account, fixture, start + 60_000))),
+      RateLimited: await run(calm, ({ call }) => call("message_send", { text: "another" })),
+    };
+    const expected = (reason: string) => ({
+      first: { error: expect.objectContaining({ class: "SessionUnavailable" }) },
+      repeats: [expect.objectContaining({ class: reason }), expect.objectContaining({ class: reason })],
+      meanwhile: 0,
+      after: sent,
+      last: receipt,
+      sent: 1,
+    });
+    expect(observed).toEqual({
+      SessionUnavailable: expected("SessionUnavailable"),
+      AccountPaused: expected("AccountPaused"),
+      GrantDenied: expected("GrantDenied"),
+      OutsideSchedule: expected("OutsideSchedule"),
+      Cooldown: expected("Cooldown"),
+      RateLimited: expected("RateLimited"),
+    });
+  });
+
+  test("a repeat with changed text is refused and sends nothing, and the first text still goes out once", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const { call, become, delivered } = yield* changing(journal, { ...calm, lease: noSession });
+        yield* call("message_send", hello);
+        yield* become(calm);
+        const changed = yield* call("message_send", { ...hello, text: "bye" });
+        const before = delivered().length;
+        return { changed, before, same: yield* call("message_send", hello), delivered: delivered() };
+      }),
+    );
+    expect(observed).toEqual({ changed: { error: expect.objectContaining({ class: "InputInvalid", details: { paths: [], reason: "intentConflict" } }) }, before: 0, same: sent, delivered: ['{"text":"hello"}'] });
+  });
+
+  test("a write sent at its third attempt is counted like one write, plus the read an unsent attempt had made", async () => {
+    const run = (failed: string) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          let failing = true;
+          const origin = makeOrigin(site(({ request }) => (failing && request.operation === failed ? new SessionUnavailable({ account: session.account }) : undefined)));
+          const lease: ExecutorLease["Service"] = { acquire: () => Effect.suspend(() => (failing && failed === "lease" ? Effect.fail(noSession) : Effect.succeed(origin.executor))) };
+          const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, session, limitsOf(), always, lease));
+          yield* call("message_send", hello);
+          yield* call("message_send", hello);
+          const unsent = (yield* ledger(journal, sends)).spent;
+          failing = false;
+          yield* call("message_send", hello);
+          return { unsent, spent: (yield* ledger(journal, sends)).spent, mutations: origin.mutations() };
+        }),
+      );
+    expect({ lease: await run("lease"), live: await run("conversation.live") }).toEqual({
+      lease: { unsent: { class: 0, route: 0, day: 0 }, spent: { class: 1, route: 3, day: 3 }, mutations: 1 },
+      live: { unsent: { class: 0, route: 2, day: 2 }, spent: { class: 1, route: 5, day: 5 }, mutations: 1 },
+    });
+  });
+
+  test("two repeats at once after a restart send once, and the second gets the receipt of the first", async () => {
+    const observed = await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* withJournal(file, (journal) => Effect.flatMap(changing(journal, { ...calm, lease: noSession }), ({ call }) => call("message_send", hello)), { generation: "fresh" });
+          return yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* Effect.orDie(journal.recover);
+              const { call, delivered } = yield* changing(journal, calm);
+              const repeats = yield* Effect.all([call("message_send", hello), call("message_send", hello)], { concurrency: 2 });
+              return { repeats, delivered: delivered().length, claims: yield* kinds(journal), spent: (yield* ledger(journal, sends)).spent };
+            }),
+          );
+        }),
+      ),
+    );
+    expect(observed).toEqual({ repeats: [sent, receipt], delivered: 1, claims: ["released not_sent", "settled committed"], spent: { class: 1, route: 3, day: 3 } });
+  });
+
+  test("a repeat that arrives after the first call gave its claim back, and before the first call ends, sends once", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const released = yield* Deferred.make<void>();
+        const opened = yield* Deferred.make<void>();
+        const admitted = yield* Deferred.make<void>();
+        let admissions = 0;
+        let releases = 0;
+        const store: Journal = {
+          ...journal,
+          admit: (...args) => Effect.tap(journal.admit(...args), () => (++admissions === 2 ? Deferred.succeed(admitted, undefined) : Effect.void)),
+          release: (...args) => Effect.tap(journal.release(...args), () => (++releases === 1 ? Effect.andThen(Deferred.succeed(released, undefined), Deferred.await(opened)) : Effect.void)),
+        };
+        let acquisitions = 0;
+        const lease: ExecutorLease["Service"] = { acquire: () => Effect.suspend(() => (++acquisitions === 1 ? Effect.fail(noSession) : Effect.succeed(origin.executor))) };
+        const call = callOf(yield* dispatcherOf(store, origin.executor, {}, session, limitsOf(), always, lease));
+        const first = yield* Effect.forkChild(call("message_send", hello));
+        yield* Deferred.await(released);
+        const second = yield* Effect.forkChild(call("message_send", hello));
+        yield* Deferred.await(admitted);
+        for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+        yield* Deferred.succeed(opened, undefined);
+        return { first: yield* Fiber.join(first), second: yield* Fiber.join(second), third: yield* call("message_send", hello), mutations: origin.mutations(), claims: yield* kinds(journal) };
+      }),
+    );
+    expect(observed).toEqual({ first: { error: expect.objectContaining({ class: "SessionUnavailable" }) }, second: sent, third: receipt, mutations: 1, claims: ["released not_sent", "settled committed"] });
+  });
+
+  test("a repeat that waited for a call which ends unsent makes its own attempt, whether the call failed or was interrupted", async () => {
+    const run = (ending: "still failing" | "failed once" | "interrupted") =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          const paused = yield* pausing(origin.executor, "csrf.token");
+          const reached = yield* Deferred.make<void>();
+          const opened = yield* Deferred.make<void>();
+          const admitted = yield* Deferred.make<void>();
+          let admissions = 0;
+          let acquisitions = 0;
+          const store: Journal = { ...journal, admit: (...args) => Effect.tap(journal.admit(...args), () => (++admissions === 2 ? Deferred.succeed(admitted, undefined) : Effect.void)) };
+          const lease: ExecutorLease["Service"] = {
+            acquire: () =>
+              Effect.suspend(() => {
+                acquisitions += 1;
+                if (ending === "interrupted") return Effect.succeed(paused.executor);
+                if (acquisitions === 1) return Effect.andThen(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened)), Effect.fail(noSession));
+                return ending === "still failing" ? Effect.fail(noSession) : Effect.succeed(origin.executor);
+              }),
+          };
+          const call = callOf(yield* dispatcherOf(store, origin.executor, {}, session, limitsOf(), always, lease));
+          const first = yield* Effect.forkChild(call("message_send", hello));
+          yield* ending === "interrupted" ? paused.reached : Deferred.await(reached);
+          const second = yield* Effect.forkChild(call("message_send", hello));
+          yield* Deferred.await(admitted);
+          for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+          yield* ending === "interrupted" ? Fiber.interrupt(first) : Deferred.succeed(opened, undefined);
+          return { second: yield* Fiber.join(second), mutations: origin.mutations() };
+        }),
+      );
+    expect({ failing: await run("still failing"), failed: await run("failed once"), interrupted: await run("interrupted") }).toEqual({
+      failing: { second: { error: expect.objectContaining({ class: "SessionUnavailable" }) }, mutations: 0 },
+      failed: { second: sent, mutations: 1 },
+      interrupted: { second: sent, mutations: 1 },
+    });
+  });
+
+  test("a repeat admitted while the first call runs and continued after that call ended unsent makes its own attempt", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const reached = yield* Deferred.make<void>();
+        const opened = yield* Deferred.make<void>();
+        const admitted = yield* Deferred.make<void>();
+        const ended = yield* Deferred.make<void>();
+        let admissions = 0;
+        let acquisitions = 0;
+        const store: Journal = {
+          ...journal,
+          admit: (...args) => Effect.tap(journal.admit(...args), () => (++admissions === 2 ? Effect.andThen(Deferred.succeed(admitted, undefined), Deferred.await(ended)) : Effect.void)),
+        };
+        const lease: ExecutorLease["Service"] = {
+          acquire: () => Effect.suspend(() => (++acquisitions === 1 ? Effect.andThen(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened)), Effect.fail(noSession)) : Effect.succeed(origin.executor))),
+        };
+        const call = callOf(yield* dispatcherOf(store, origin.executor, {}, session, limitsOf(), always, lease));
+        const first = yield* Effect.forkChild(call("message_send", hello));
+        yield* Deferred.await(reached);
+        const second = yield* Effect.forkChild(call("message_send", hello));
+        yield* Deferred.await(admitted);
+        yield* Deferred.succeed(opened, undefined);
+        yield* Fiber.join(first);
+        yield* Deferred.succeed(ended, undefined);
+        return { second: yield* Fiber.join(second), third: yield* call("message_send", hello), mutations: origin.mutations(), claims: yield* kinds(journal) };
+      }),
+    );
+    expect(observed).toEqual({ second: sent, third: receipt, mutations: 1, claims: ["released not_sent", "settled committed"] });
   });
 });
 

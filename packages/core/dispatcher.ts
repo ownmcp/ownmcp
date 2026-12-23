@@ -150,6 +150,8 @@ class Withdrawn extends Schema.TaggedError<Withdrawn>()("Withdrawn", {}) {}
 
 class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {}) {}
 
+class Unsent extends Schema.TaggedError<Unsent>()("Unsent", {}) {}
+
 type Failure = JournalRefusal | ExecutorFailure | UpstreamChanged | Rejected | CommittedUnreadable | TargetMismatch | NotDispatchable | OutsideSchedule | SettingsUnavailable | Withdrawn | Stalled;
 
 const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
@@ -466,7 +468,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
     const released = (claim: string, failure: LeaseFailure) =>
       Effect.andThen(Effect.ignore(journal.release(claim, "sessionLost", "as_is")), Effect.fail(leaseLost(failure)));
 
-    const leased = <A, R>(binding: Binding, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, ToolResultError, R>) =>
+    const leased = <A, E, R>(binding: Binding, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>) =>
       Effect.scoped(
         Effect.gen(function* () {
           const acquired = yield* Effect.result(lease.acquire(binding.origin).pipe(Effect.onInterrupt(() => Effect.ignore(journal.release(claim, "sessionLost", "as_is")))));
@@ -603,7 +605,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           const own = (yield* Effect.orDie(journal.stateOf(claim))) === "claimed";
           yield* Effect.orDie(own ? journal.release(claim, historyOf(failure)) : journal.account(claim, historyOf(failure)));
           yield* cooledDown(binding, failure);
-          return yield* own ? Effect.fail(toolErrorOf(failure)) : Effect.flatMap(Effect.orDie(journal.find(claim)), receiptOf);
+          return yield* own ? Effect.fail(toolErrorOf(failure)) : followed(claim);
         }
         if (failure._tag === "CommittedUnreadable") {
           yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
@@ -656,7 +658,12 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         return yield* receiptOf(claim);
       });
 
-    const write = (tool: string, binding: WriteBinding, input: Json, admittedAs: (claim: string) => void) =>
+    const followed = (claim: string) =>
+      Effect.flatMap(Effect.orDie(journal.find(claim)), (found): Effect.Effect<Dispatched, ToolResultError | Unsent> =>
+        found?.state === "claimed" || found?.state === "released" ? Effect.fail(new Unsent()) : recorded(found),
+      );
+
+    const attempted = (tool: string, binding: WriteBinding, input: Json, admittedAs: (claim: string) => void) =>
       Effect.gen(function* () {
         const split = splitControls(input);
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
@@ -689,7 +696,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const running = held.get(claim.id);
         if (running !== undefined) {
           yield* Deferred.await(running);
-          return yield* Effect.flatMap(Effect.orDie(journal.find(claim.id)), recorded);
+          return yield* followed(claim.id);
         }
         if (_tag === "Duplicate") return yield* Effect.flatMap(Effect.orDie(journal.find(claim.id)), recorded);
         held.set(claim.id, done);
@@ -701,6 +708,9 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           ),
         );
       });
+
+    const write = (tool: string, binding: WriteBinding, input: Json, admittedAs: (claim: string) => void): Effect.Effect<Dispatched, ToolResultError, Digest.Digest> =>
+      Effect.catchTag(attempted(tool, binding, input, admittedAs), "Unsent", () => write(tool, binding, input, admittedAs));
 
     const bound: ReadonlyMap<string, Binding | undefined> = new Map(Object.entries(bindings));
 
