@@ -5,7 +5,7 @@ import { accountList, type ActionName, actions, activityDevice, activityList, ad
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
-import { type LocalDefinition, localClients } from "@ownmcp/actions/clients";
+import { type Connected, type LocalDefinition, localClients, type Undone } from "@ownmcp/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
@@ -13,7 +13,7 @@ import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
 import { ClientConfigurator, type Configurator } from "./clients/configurator.ts";
 import { installedClients } from "./clients/detect.ts";
-import { CallerFace, DeviceActivity } from "./device-activity.ts";
+import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
 import { type ActionCaller, actionCaller, desktop, owner, Principal, Profiles } from "./profiles.ts";
@@ -50,6 +50,16 @@ const attemptedBy = Effect.gen(function* () {
   return principal._tag === "Owner" ? { kind: "owner" as const, face: yield* CallerFace } : { kind: "assistant" as const, profile: principal.profile };
 });
 
+const recorded = <A, R, O>(change: Effect.Effect<A, CatalogError, R>, outcomeOf: (result: Result.Result<A, CatalogError>) => O, attempted: (outcome: O | Unknown) => Attempted) =>
+  Effect.gen(function* () {
+    const activity = yield* DeviceActivity;
+    return yield* activity.recorded(yield* attemptedBy, change, outcomeOf, attempted);
+  });
+
+const managedOf = ({ state, reason }: Extract<Connected | Undone, { readonly state: "client_managed" }>) => ({ kind: "returned" as const, state, reason });
+
+const distinct = (ids: ReadonlyArray<string>) => new Set(ids).size;
+
 type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };
 
 const handlers = {
@@ -78,8 +88,7 @@ const handlers = {
       const shell = yield* ShellControl;
       const change = shell.setAutostart(autostart);
       if (!shell.present) return { autostart: yield* change };
-      const activity = yield* DeviceActivity;
-      return { autostart: yield* activity.autostart(yield* attemptedBy, autostart, change) };
+      return { autostart: yield* recorded(change, observedOrRefused, (outcome) => ({ action: "settings set", target: "autostart", wanted: autostart, outcome })) };
     }),
   "client list": () =>
     Effect.gen(function* () {
@@ -88,36 +97,51 @@ const handlers = {
       return { profiles: caller._tag === "Owner" ? yield* profiles.all : Option.toArray(yield* profiles.find(caller.profile)) };
     }),
   "client group": ({ id, desktopControl }) =>
-    Effect.gen(function* () {
-      const profiles = yield* Profiles;
-      return yield* profiles.setGroup(id, desktopControl).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/id"] } : error)));
-    }),
+    recorded(
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        return yield* profiles.setGroup(id, desktopControl).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/id"] } : error)));
+      }),
+      endedOrFailed((profile) => ({ kind: "observed" as const, value: profile.desktopControl })),
+      (outcome) => ({ action: "client group", target: id, wanted: desktopControl, outcome }),
+    ),
   "client access": ({ principal }) =>
     Effect.gen(function* () {
       const profiles = yield* Profiles;
       return yield* profiles.access(principal).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/principal/profile"] } : error)));
     }),
   "client grant": (request) =>
-    Effect.gen(function* () {
-      const profiles = yield* Profiles;
-      const inventory = Effect.all({ resources: (yield* Accounts).current, tools: (yield* PlatformTools).current });
-      return yield* profiles.save(request, inventory).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: ["/grant/principal/profile"], ...error } : error)));
-    }),
-  "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
-  "client connect": ({ client, profile }) =>
-    configured((configurator) =>
+    recorded(
       Effect.gen(function* () {
-        const definition = yield* definitionOf(client);
-        const id = profile ?? defaultProfile;
         const profiles = yield* Profiles;
-        if (Option.isNone(yield* profiles.find(id))) {
-          return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }], paths: ["/profile"] });
-        }
-        return yield* configurator.connect({ client: definition, profile: id });
+        const inventory = Effect.all({ resources: (yield* Accounts).current, tools: (yield* PlatformTools).current });
+        return yield* profiles.save(request, inventory).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: ["/grant/principal/profile"], ...error } : error)));
       }),
+      endedOrFailed(() => ({ kind: "saved" as const })),
+      (outcome) => ({ action: "client grant", target: request.grant.principal, outcome }),
+    ),
+  "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
+  "client connect": ({ client, profile: id = defaultProfile }) =>
+    recorded(
+      configured((configurator) =>
+        Effect.gen(function* () {
+          const definition = yield* definitionOf(client);
+          const profiles = yield* Profiles;
+          if (Option.isNone(yield* profiles.find(id))) {
+            return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }], paths: ["/profile"] });
+          }
+          return yield* configurator.connect({ client: definition, profile: id });
+        }),
+      ),
+      endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),
+      (outcome) => ({ action: "client connect", target: client, profile: id, outcome }),
     ),
   "client undo": ({ client }) =>
-    configured((configurator) => Effect.flatMap(definitionOf(client), (definition) => configurator.undo({ client: definition }))),
+    recorded(
+      configured((configurator) => Effect.flatMap(definitionOf(client), (definition) => configurator.undo({ client: definition }))),
+      endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),
+      (outcome) => ({ action: "client undo", target: client, outcome }),
+    ),
   "account list": () => listAccounts,
   "integration actions": showIntegrationActions,
   "attempt show": (request) =>
@@ -147,7 +171,12 @@ const handlers = {
       return { attempts: yield* activity.attempts };
     }),
   "storage show": () => showStorage,
-  "storage reclaim": reclaimStorage,
+  "storage reclaim": (request) =>
+    recorded(
+      reclaimStorage(request),
+      endedOrFailed(({ completed, remaining, skipped }) => ({ kind: "returned" as const, completed: distinct(completed), remaining: distinct(remaining), skipped: distinct(skipped.map(({ id }) => id)) })),
+      (outcome) => ({ action: "storage reclaim", target: null, asked: distinct(request.selections), outcome }),
+    ),
 } satisfies Handlers;
 
 export const layerActionsFor = (caller: ActionCaller) => Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites).pipe(Layer.provide(Layer.succeed(Principal)(caller)));

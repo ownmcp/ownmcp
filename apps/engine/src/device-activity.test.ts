@@ -2,13 +2,14 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { AttemptedBy } from "@ownmcp/contracts/device-activity";
+import type { CatalogError } from "@ownmcp/contracts/errors";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import { Deferred, Effect, Fiber, Layer, Logger, Result } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
-import { attemptsPerCaller, DeviceActivity, layerDeviceActivity } from "./device-activity.ts";
+import { attemptsPerCaller, DeviceActivity, layerDeviceActivity, observedOrRefused } from "./device-activity.ts";
 import { type ActionCaller, actingAs, owner } from "./profiles.ts";
 
 const command: AttemptedBy = { kind: "owner", face: "command" };
@@ -23,7 +24,10 @@ const opened = <A, E>(file: string, use: (activity: DeviceActivity) => Effect.Ef
   return Effect.runPromise(Effect.flatMap(DeviceActivity, use).pipe(Effect.provide(layerDeviceActivity(file).pipe(Layer.provideMerge(logger))))).then((value) => ({ value, warnings: warnings.length }));
 };
 
-const shown = (activity: DeviceActivity) => Effect.map(activity.attempts, (attempts) => attempts.map(({ by, wanted, outcome }) => ({ by, wanted, outcome })));
+const autostart = (activity: DeviceActivity, by: AttemptedBy, wanted: boolean, change: Effect.Effect<boolean, CatalogError>) =>
+  activity.recorded(by, change, observedOrRefused, (outcome) => ({ action: "settings set", target: "autostart", wanted, outcome }));
+
+const shown = (activity: DeviceActivity) => Effect.map(activity.attempts, (attempts) => attempts.map(({ by, outcome, ...rest }) => ({ by, wanted: "wanted" in rest && rest.wanted, outcome })));
 
 const observed = (value: boolean) => ({ kind: "observed" as const, value });
 
@@ -33,9 +37,9 @@ describe("the record of device changes", () => {
     const before = await opened(file, (activity) =>
       Effect.gen(function* () {
         const answer = yield* Deferred.make<boolean>();
-        const slow = yield* Effect.forkChild(activity.autostart(command, true, Deferred.await(answer)), { startImmediately: true });
+        const slow = yield* Effect.forkChild(autostart(activity, command, true, Deferred.await(answer)), { startImmediately: true });
         while ((yield* activity.attempts).length === 0) yield* Effect.sleep("5 millis");
-        yield* activity.autostart(assistant("work"), false, Effect.succeed(false));
+        yield* autostart(activity, assistant("work"), false, Effect.succeed(false));
         yield* Deferred.succeed(answer, true);
         yield* Fiber.join(slow);
         return yield* activity.attempts;
@@ -56,9 +60,9 @@ describe("the record of device changes", () => {
   test("keeps the newest attempts of each caller, so an assistant that switches in a loop pushes out its own ones alone", async () => {
     const { value } = await opened(fresh(), (activity) =>
       Effect.gen(function* () {
-        yield* activity.autostart(command, true, Effect.succeed(true));
-        yield* activity.autostart(assistant("other"), true, Effect.succeed(true));
-        for (const wanted of [true, ...Array.from({ length: attemptsPerCaller }, () => false)]) yield* activity.autostart(assistant("loop"), wanted, Effect.succeed(wanted));
+        yield* autostart(activity, command, true, Effect.succeed(true));
+        yield* autostart(activity, assistant("other"), true, Effect.succeed(true));
+        for (const wanted of [true, ...Array.from({ length: attemptsPerCaller }, () => false)]) yield* autostart(activity, assistant("loop"), wanted, Effect.succeed(wanted));
         return yield* shown(activity);
       }),
     );
@@ -75,7 +79,7 @@ describe("the record of device changes", () => {
     });
     const { value, warnings } = await opened(path.join(folder, "activity.json"), (activity) => {
       fs.writeFileSync(folder, "");
-      return Effect.all({ answer: activity.autostart(command, false, change), attempts: shown(activity) });
+      return Effect.all({ answer: autostart(activity, command, false, change), attempts: shown(activity) });
     });
     expect({ value, asked, warnings }).toEqual({ value: { answer: false, attempts: [{ by: command, wanted: false, outcome: observed(false) }] }, asked: [false], warnings: 2 });
   });
@@ -83,7 +87,7 @@ describe("the record of device changes", () => {
   test("holds each of many attempts at the same time, in memory and in the file", async () => {
     const file = fresh();
     const before = await opened(file, (activity) =>
-      Effect.andThen(Effect.all(Array.from({ length: 40 }, (_, index) => activity.autostart(command, index % 2 === 0, Effect.succeed(true))), { concurrency: "unbounded" }), activity.attempts),
+      Effect.andThen(Effect.all(Array.from({ length: 40 }, (_, index) => autostart(activity, command, index % 2 === 0, Effect.succeed(true))), { concurrency: "unbounded" }), activity.attempts),
     );
     const after = await opened(file, (activity) => activity.attempts);
     expect({ after, length: before.value.length, warnings: before.warnings }).toEqual({ after: before, length: 40, warnings: 0 });
@@ -96,7 +100,7 @@ describe("the record of device changes", () => {
         const staged = `${file}.${process.pid}.tmp`;
         Bun.spawnSync(["mkfifo", staged]);
         const asked: boolean[] = [];
-        const set = (wanted: boolean) => Effect.uninterruptible(activity.autostart(command, wanted, Effect.sync(() => (asked.push(wanted), wanted))));
+        const set = (wanted: boolean) => Effect.uninterruptible(autostart(activity, command, wanted, Effect.sync(() => (asked.push(wanted), wanted))));
         const calls = yield* Effect.forkChild(Effect.all([set(true), set(false)]));
         yield* Effect.sleep("6 seconds");
         const during = [...asked];
@@ -111,7 +115,7 @@ describe("the record of device changes", () => {
   test("a damaged record starts empty with one warning, and the next attempt is kept", async () => {
     const file = fresh();
     fs.writeFileSync(file, '{"attempts":[{"id":');
-    const first = await opened(file, (activity) => Effect.tap(activity.attempts, () => activity.autostart(command, true, Effect.succeed(true))));
+    const first = await opened(file, (activity) => Effect.tap(activity.attempts, () => autostart(activity, command, true, Effect.succeed(true))));
     const second = await opened(file, shown);
     expect({ first, second }).toEqual({ first: { value: [], warnings: 1 }, second: { value: [{ by: command, wanted: true, outcome: observed(true) }], warnings: 0 } });
   });

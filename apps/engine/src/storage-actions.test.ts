@@ -247,7 +247,8 @@ describe("storage reclaim", () => {
     const [slot] = (second?.id ?? "").split(".");
     mkdirSync(path.join(mirrorLayout(root).ledger, `${slot}.json.staged`), { recursive: true });
     const unknown = `${"A".repeat(22)}.${"A".repeat(22)}`;
-    const receipt = await served(root, (client) => client["storage reclaim"]({ selections: [first?.id ?? "", second?.id ?? "", unknown] }));
+    const { receipt, attempts } = await served(root, (client) => Effect.all({ receipt: client["storage reclaim"]({ selections: [first?.id ?? "", second?.id ?? "", unknown, unknown] }), attempts: Effect.suspend(() => client["activity device"]({})) }));
+    expect(attempts.attempts[0]).toMatchObject({ action: "storage reclaim", asked: 3, outcome: { kind: "returned", completed: 1, remaining: 1, skipped: 1 } });
     expect({ ...receipt, capacity: { destination: receipt.capacity.destination, available: typeof receipt.capacity.available } }).toEqual({
       completed: [first?.id ?? ""],
       remaining: [second?.id ?? ""],
