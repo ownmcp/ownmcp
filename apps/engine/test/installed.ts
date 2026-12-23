@@ -264,10 +264,16 @@ const sameNamedOutside = (engine: string) => {
   return waiting;
 };
 
-const running = (processes: readonly { readonly exitCode: number | null }[]) => processes.every((child) => child.exitCode === null);
+type Spawned = Pick<Bun.Subprocess, "exitCode" | "signalCode">;
 
-const ended = (processes: readonly { readonly exitCode: number | null }[]) =>
-  until(async () => processes.every((child) => child.exitCode !== null), 30_000, "The exits").then(
+const alive = ({ exitCode, signalCode }: Spawned) => exitCode === null && signalCode === null;
+
+const endOf = ({ exitCode, signalCode }: Spawned) => signalCode ?? exitCode;
+
+const running = (processes: readonly Spawned[]) => processes.every(alive);
+
+const ended = (processes: readonly Spawned[]) =>
+  until(async () => !processes.some(alive), 30_000, "The exits").then(
     () => true,
     () => false,
   );
@@ -288,7 +294,7 @@ const heldShimCase = async (target: Target) => {
     });
   }
   await row("held shim: the shim and any same-named process outside the install directory still run right before the removal", async () =>
-    verdict(running([shim, ...(outside === undefined ? [] : [outside])]), `shim exit ${shim.exitCode}, outside exit ${outside?.exitCode}`),
+    verdict(running([shim, ...(outside === undefined ? [] : [outside])]), `shim end ${endOf(shim)}, outside end ${outside === undefined ? undefined : endOf(outside)}`),
   );
   const how = process.platform === "darwin" ? { label: "the removal after the shell ends", remove: () => shell.stop().then(() => target.remove()) } : ordinary(target);
   const gone: readonly Check[] = [
@@ -296,14 +302,14 @@ const heldShimCase = async (target: Target) => {
       "the removal ends the app, its engine and the shim",
       async () => {
         const left = [...(await pidsOf(target.shell)), ...(await pidsOf(target.engine))].filter((pid) => pid !== outside?.pid);
-        return verdict((await ended([shim])) && left.length === 0, `app and engine processes left ${JSON.stringify(left)}, shim exit ${shim.exitCode}`);
+        return verdict((await ended([shim])) && left.length === 0, `app and engine processes left ${JSON.stringify(left)}, shim end ${endOf(shim)}`);
       },
     ],
   ];
   await removal("held shim", target, seeded, how, process.platform === "linux" ? gone : []);
   if (outside !== undefined) {
     await row("held shim: the removal and the reinstall stop no same-named engine outside the install directory", async () =>
-      verdict(outside.exitCode === null, `outside process exit ${outside.exitCode}, installed shim exit ${shim.exitCode}`),
+      verdict(alive(outside), `outside process end ${endOf(outside)}, installed shim end ${endOf(shim)}`),
     );
     outside.kill();
   }
@@ -319,10 +325,10 @@ const heldEngineCase = async (target: Target) => {
   const { shim, answered } = await hold(target.engine);
   await row("held engine without the app: the engine answers discovery through a held shim", answered);
   await row("held engine without the app: the engine and its shim still run right before the removal", async () =>
-    verdict(running([engine, shim]), `engine exit ${engine.exitCode}, shim exit ${shim.exitCode}`),
+    verdict(running([engine, shim]), `engine end ${endOf(engine)}, shim end ${endOf(shim)}`),
   );
   await removal("held engine without the app", target, seeded, ordinary(target), [
-    ["the removal ends the installed engine and its shim", async () => verdict(await ended([engine, shim]), `engine exit ${engine.exitCode}, shim exit ${shim.exitCode}`)],
+    ["the removal ends the installed engine and its shim", async () => verdict(await ended([engine, shim]), `engine end ${endOf(engine)}, shim end ${endOf(shim)}`)],
   ]);
 };
 
