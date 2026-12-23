@@ -637,4 +637,39 @@ describe("the desktop through catalog list and catalog call", () => {
       claims: 0,
     });
   });
+
+  test("D7: the same intent id again answers catalog call with the receipt of a committed, a rejected and an unsent write and with OutcomeUnknown for a lost one, sends nothing more, and only a first success names an attempt id", async () => {
+    const replies = new Map([
+      ["unreadable", json(201, { account: "a", conversationId: "c-1", token: "t-1" })],
+      ["refused", json(409, { applied: false, token: "t-1" })],
+      ["lost", json(202, { status: "accepted" })],
+    ]);
+    const site = fixtureSite((request) => (request.operation === "sendMessage" ? replies.get(String(JSON.parse(request.body ?? "{}").text)) : undefined));
+    const engine = await started(site);
+    await desktopOver(engine.target, [on("a", "readWrite")]);
+    const call = async (text: string) => outcomeOf(await actionOver(engine.target, "catalog call", { tool: "send_message", account: "a", input: { ...message, text }, intentId: text }));
+    const twice = async (text: string, between = async () => {}) => {
+      const before = site.mutations();
+      const first = await call(text);
+      await between();
+      const again = await call(text);
+      return { first, again, sent: site.mutations() - before };
+    };
+    const pause = (paused: boolean) => Effect.runPromise(SubscriptionRef.set(engine.source, [enrolled("a", paused)]));
+    const read = await twice("read");
+    const unreadable = await twice("unreadable");
+    const refused = await twice("refused");
+    const lostReply = await twice("lost");
+    await pause(true);
+    const paused = await twice("paused", () => pause(false));
+    await engine.stop();
+    const receipt = (outcome: string) => ({ result: { duplicateOf: expect.any(String), outcome } });
+    expect({ read, unreadable, refused, lost: lostReply, paused }).toEqual({
+      read: { first: { result: { id: "c-1-m2" }, attemptId: expect.any(String) }, again: receipt("committed"), sent: 1 },
+      unreadable: { first: "OutcomeUnknown", again: receipt("committed"), sent: 1 },
+      refused: { first: "UpstreamChanged", again: receipt("rejected"), sent: 1 },
+      lost: { first: "OutcomeUnknown", again: "OutcomeUnknown", sent: 1 },
+      paused: { first: "AccountPaused", again: receipt("not_sent"), sent: 0 },
+    });
+  });
 });

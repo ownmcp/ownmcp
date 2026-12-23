@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { Level } from "@ownmcp/contracts/grant";
 import { expect, running, test } from "./fixture.ts";
+import type { MockedShell } from "./ipc.ts";
 
 const grantDesktop = (page: Page, levels: Readonly<Record<string, Level>>, exceptions: readonly string[] = []) =>
   page.evaluate(
@@ -24,7 +25,7 @@ const grantDesktop = (page: Page, levels: Readonly<Record<string, Level>>, excep
 
 const calls = (page: Page) => page.evaluate(() => window.ownmcpShell.calls.map(({ tool, account, intentId }) => ({ tool, account, intentId })));
 
-const lookFirst = 'This tool did not finish running. OwnMCP did not get an answer. Your change may have arrived on the site. Check there before selecting "Run" again, because a second run can send it twice.';
+const lookFirst = 'OwnMCP cannot tell whether your change arrived on the site. Check there first, and select "Do this again" only if it is missing.';
 
 const unlisted = "OwnMCP cannot use this tool right now. It may not be allowed, or it is no longer installed. Check App access";
 
@@ -96,14 +97,14 @@ test("a retry of a submission keeps its intent id and account, and the next subm
   await run(page).click();
   await expect(page.locator('[data-slot="tool-result"]')).toContainText('"c-1-m2"');
   await run(page).click();
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(3);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(4);
   await page.getByRole("combobox", { name: "Account" }).click();
   await page.getByRole("option", { name: "alex-morgan-consulting" }).click();
   await run(page).click();
   await expect(page.getByRole("alert")).toHaveText("This app is not allowed to run send_message on alex-morgan-consulting. Change in App access");
   await run(page).click();
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(5);
-  const [lost, retried, next, moved, again] = await calls(page);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(6);
+  const [lost, , retried, next, moved, again] = await calls(page);
   expect([lost?.account, retried?.account, next?.account, moved?.account, again?.account]).toEqual(["alex-morgan", "alex-morgan", "alex-morgan", "alex-morgan-consulting", "alex-morgan-consulting"]);
   expect(lost?.intentId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
   expect(retried?.intentId).toBe(lost?.intentId);
@@ -122,8 +123,8 @@ const retry = async (page: Page) => {
     window.ownmcpShell.failing = null;
   });
   await run(page).click();
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(2);
-  const [lost, retried] = await calls(page);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(3);
+  const [lost, , retried] = await calls(page);
   return { lost, retried };
 };
 
@@ -200,7 +201,7 @@ test("a retry while the grant hides the tool and after it lists the tool again s
   await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
   const [first, ...again] = await sent(page);
   expect(first?.intentId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
-  expect(again).toEqual([first, first]);
+  expect(again).toEqual([first, first, first]);
 });
 
 test("a write first pressed while the grant hides the tool takes an intent id once the tool is listed again", async ({ page }) => {
@@ -237,8 +238,8 @@ test("a write with an unknown outcome keeps its intent id while another write of
   await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
   await text.fill("hi");
   await run(page).click();
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(3);
-  const [lost, other, retried] = await sent(page);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(4);
+  const [lost, , other, retried] = await sent(page);
   expect(other?.input).toEqual({ conversation: "c-1", text: "bye" });
   expect(other?.intentId).not.toBe(lost?.intentId);
   expect(retried).toEqual(lost);
@@ -441,4 +442,364 @@ test("a refused run of a hidden tool on the only account does not choose it for 
   await connect(page, two);
   await refocus(page);
   await expect(selector(page)).toHaveText("Choose an account");
+});
+
+const arrived = "Your change arrived on the site, so nothing more is needed. OwnMCP has no result to show for this run.";
+
+const pausedText = "This tool did not finish running. Your account is paused right now. This tool works again once your account is active.";
+
+const unread = 'This tool did not finish running. OwnMCP could not read the answer, and updating OwnMCP can help if this stays. You can select "Run" to try again.';
+
+const doAgain = (page: Page) => page.getByRole("button", { name: "Do this again" });
+
+const alert = (page: Page) => page.getByRole("alert");
+
+const result = (page: Page) => page.locator('[data-slot="tool-result"]');
+
+const textField = (page: Page) => page.getByRole("textbox", { name: "text", exact: true });
+
+const settling = (page: Page, next: MockedShell["settling"]) =>
+  page.evaluate((next) => {
+    window.ownmcpShell.settling = next;
+  }, next);
+
+const pause = (page: Page, paused: boolean) =>
+  page.evaluate((state) => {
+    const { access } = window.ownmcpShell;
+    window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => ({ ...held, state })) };
+  }, paused ? ("paused" as const) : ("active" as const));
+
+const hold = (page: Page, tag = "catalog call") =>
+  page.evaluate((tag) => {
+    window.ownmcpShell.holding = [tag];
+  }, tag);
+
+const release = async (page: Page) => {
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBe(1);
+  await page.evaluate(() => window.ownmcpShell.release());
+};
+
+const called = (page: Page, count: number) => expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(count);
+
+const writes = (page: Page) => page.evaluate(() => window.ownmcpShell.writes.map(({ account, intentId }) => ({ account, intentId })));
+
+const openSend = async (page: Page) => {
+  await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
+  await grantDesktop(page, both);
+  await running(page);
+  await choose(page, "alex-morgan");
+};
+
+const committed = { outcome: "committed", error: { _tag: "OutcomeUnknown" } } as const;
+
+const lost = { outcome: "maybe_committed", error: { _tag: "OutcomeUnknown" } } as const;
+
+const refused = { outcome: "rejected", error: { _tag: "UpstreamChanged" } } as const;
+
+for (const { ending, settled, sentence, counts } of [
+  { ending: "that arrived with an unreadable answer", settled: committed, sentence: arrived, counts: [2, 3, 4] },
+  { ending: "without an answer", settled: lost, sentence: lookFirst, counts: [2, 4, 6] },
+]) {
+  test(`a change ${ending} is sent once by Run, Run and Enter in a field, and a second time by "Do this again"`, async ({ page }) => {
+    await openSend(page);
+    await settling(page, settled);
+    const presses = [() => run(page).click(), () => run(page).click(), () => textField(page).press("Enter")];
+    for (const [index, press] of presses.entries()) {
+      await press();
+      await called(page, counts[index] ?? 0);
+      await expect(alert(page)).toHaveText(sentence);
+      await expect(result(page)).toHaveCount(0);
+      await expect(run(page)).toBeEnabled();
+      await expect(run(page)).toHaveAccessibleDescription("");
+      expect(await writes(page)).toHaveLength(1);
+    }
+    await settling(page, null);
+    await doAgain(page).click();
+    await expect(result(page)).toContainText('"c-1-m2"');
+    await expect(alert(page)).toHaveCount(0);
+    await expect(doAgain(page)).toHaveCount(0);
+    const [first, second, ...more] = await writes(page);
+    expect(second?.account).toBe("alex-morgan");
+    expect(second?.intentId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+    expect(second?.intentId).not.toBe(first?.intentId);
+    expect(more).toEqual([]);
+  });
+}
+
+test("a change that the site redirected shows its sentence and the button after one Run", async ({ page }) => {
+  await openSend(page);
+  await settling(page, { outcome: "maybe_committed", error: { _tag: "Redirected" } });
+  await run(page).click();
+  await expect(alert(page)).toHaveText(lookFirst);
+  await expect(doAgain(page)).toBeVisible();
+  expect(await writes(page)).toHaveLength(1);
+});
+
+test("the next Run after a pause sends the change once and shows its result once the account is active again", async ({ page }) => {
+  await openSend(page);
+  await pause(page, true);
+  await run(page).click();
+  await expect(alert(page)).toHaveText(pausedText);
+  await expect(doAgain(page)).toHaveCount(0);
+  expect(await writes(page)).toEqual([]);
+  await pause(page, false);
+  await run(page).click();
+  await expect(result(page)).toContainText('"c-1-m2"');
+  await expect(alert(page)).toHaveCount(0);
+  expect(await writes(page)).toHaveLength(1);
+});
+
+test("the next Run after a refusal by the site sends the change once more and shows its result", async ({ page }) => {
+  await openSend(page);
+  await settling(page, { outcome: "rejected", error: { _tag: "RequestDenied" } });
+  await run(page).click();
+  await expect(alert(page)).toHaveText("This tool did not finish running. The site refused what this tool asked for. Check on the site whether your account is allowed to do this.");
+  await expect(doAgain(page)).toHaveCount(0);
+  await settling(page, null);
+  await run(page).click();
+  await expect(result(page)).toContainText('"c-1-m2"');
+  await expect(alert(page)).toHaveCount(0);
+  expect(await writes(page)).toHaveLength(2);
+});
+
+test("Run on an account that is still paused asks about the last try, tries once more and shows the pause again", async ({ page }) => {
+  await openSend(page);
+  await pause(page, true);
+  await run(page).click();
+  await called(page, 1);
+  await expect(alert(page)).toHaveText(pausedText);
+  await hold(page);
+  await run(page).click();
+  await release(page);
+  await called(page, 3);
+  await expect(run(page)).toBeEnabled();
+  await expect(alert(page)).toHaveText(pausedText);
+  const [first, asked, tried, ...more] = await calls(page);
+  expect(asked?.intentId).toBe(first?.intentId);
+  expect(tried?.intentId).not.toBe(first?.intentId);
+  expect(more).toEqual([]);
+  expect(await writes(page)).toEqual([]);
+});
+
+test("a refusal behind an unclear error shows the error without a button, and the next Run sends the change", async ({ page }) => {
+  await openSend(page);
+  await settling(page, refused);
+  await run(page).click();
+  await expect(alert(page)).toHaveText(unread);
+  await expect(doAgain(page)).toHaveCount(0);
+  expect(await writes(page)).toHaveLength(1);
+  await settling(page, null);
+  await run(page).click();
+  await expect(result(page)).toContainText('"c-1-m2"');
+  const [first, second, ...more] = await writes(page);
+  expect(second?.intentId).not.toBe(first?.intentId);
+  expect(more).toEqual([]);
+});
+
+test("a change whose first call never reached the engine is sent once and shows its result in the same press", async ({ page }) => {
+  await openSend(page);
+  await lose(page);
+  await hold(page);
+  await run(page).click();
+  await called(page, 1);
+  await page.evaluate(() => {
+    window.ownmcpShell.failing = null;
+  });
+  await release(page);
+  await expect(result(page)).toContainText('"c-1-m2"');
+  const [first, second, ...more] = await calls(page);
+  expect(second).toEqual(first);
+  expect(more).toEqual([]);
+  expect(await writes(page)).toHaveLength(1);
+});
+
+test("a change that arrived is still known after a visit to Settings, and Run does not send it again", async ({ page }) => {
+  await openSend(page);
+  await settling(page, committed);
+  await run(page).click();
+  await expect(alert(page)).toHaveText(arrived);
+  await settling(page, null);
+  await reopen(page);
+  await expect(selector(page)).toHaveText("alex-morgan");
+  await expect(alert(page)).toHaveCount(0);
+  await run(page).click();
+  await expect(alert(page)).toHaveText(arrived);
+  await expect(doAgain(page)).toBeVisible();
+  expect(await writes(page)).toHaveLength(1);
+});
+
+test("an edit of a field, a pick of another account and an edit during the run each remove the sentence and its button", async ({ page }) => {
+  await openSend(page);
+  await settling(page, committed);
+  await run(page).click();
+  await expect(doAgain(page)).toBeVisible();
+  await textField(page).fill("hi there");
+  await expect(alert(page)).toHaveCount(0);
+  await expect(doAgain(page)).toHaveCount(0);
+  await run(page).click();
+  await expect(alert(page)).toHaveText(arrived);
+  await selector(page).click();
+  await page.getByRole("option", { name: "alex-morgan-consulting", exact: true }).click();
+  await expect(alert(page)).toHaveCount(0);
+  await expect(doAgain(page)).toHaveCount(0);
+  await hold(page);
+  await run(page).click();
+  await expect(run(page)).toBeDisabled();
+  await textField(page).fill("bye");
+  await release(page);
+  await expect(run(page)).toBeEnabled();
+  await expect(alert(page)).toHaveCount(0);
+  await expect(doAgain(page)).toHaveCount(0);
+  expect((await writes(page)).map(({ account }) => account)).toEqual(["alex-morgan", "alex-morgan", "alex-morgan-consulting"]);
+});
+
+test("a result with the fields of a receipt is shown as a result, for a first write and for a read", async ({ page }) => {
+  const shaped = { duplicateOf: "c-0", outcome: "committed" };
+  await openSend(page);
+  await page.evaluate((shaped) => {
+    window.ownmcpShell.results = { send_message: shaped, search_people: shaped };
+  }, shaped);
+  await run(page).click();
+  await expect(result(page)).toHaveText(JSON.stringify(shaped, null, 2));
+  await expect(doAgain(page)).toHaveCount(0);
+  await page.goto("/tool/linkedin/search_people?keywords=designer");
+  await grantDesktop(page, both);
+  await page.evaluate((shaped) => {
+    window.ownmcpShell.results = { search_people: shaped };
+  }, shaped);
+  await running(page);
+  await run(page).click();
+  await expect(result(page)).toHaveText(JSON.stringify(shaped, null, 2));
+  await expect(alert(page)).toHaveCount(0);
+});
+
+test("Run after a pause on the only account sends nothing and asks once a second account is connected", async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await pause(page, true);
+  await run(page).click();
+  await expect(alert(page)).toHaveText(pausedText);
+  await connect(page, two);
+  await run(page).click();
+  await expect(selector(page)).toHaveText("Choose an account");
+  await expect(run(page)).toHaveAccessibleDescription(reason);
+  await expect(alert(page)).toHaveCount(0);
+  expect(await writes(page)).toEqual([]);
+  await choose(page, "Alex Morgan");
+  await run(page).click();
+  await expect(result(page)).toContainText('"c-1-m2"');
+  expect((await writes(page)).map(({ account }) => account)).toEqual(["alex-morgan"]);
+});
+
+test("Run after a signed-out refusal on the only account sends nothing and asks once a second account is connected", async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await refuse(page, "SignedOut");
+  await run(page).click();
+  await expect(alert(page)).toContainText("Your account is signed out right now.");
+  await refuse(page, null);
+  await connect(page, two);
+  await run(page).click();
+  await expect(selector(page)).toHaveText("Choose an account");
+  await expect(run(page)).toHaveAccessibleDescription(reason);
+  expect(await writes(page)).toEqual([]);
+});
+
+test("Run after a visit to Settings during a paused run sends nothing and asks once a second account is connected", async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await pause(page, true);
+  await hold(page);
+  await run(page).click();
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBe(1);
+  await reopen(page);
+  await expect(selector(page)).toHaveText("Alex Consulting");
+  await page.evaluate(() => {
+    window.ownmcpShell.holding = [];
+  });
+  await connect(page, two);
+  await run(page).click();
+  await expect(selector(page)).toHaveText("Choose an account");
+  await expect(run(page)).toHaveAccessibleDescription(reason);
+  expect(await writes(page)).toEqual([]);
+});
+
+test("a Run that still waits when the person leaves the page sends nothing and leaves no account behind for the next visit", async ({ page }) => {
+  await openSend(page);
+  await hold(page, "catalog list");
+  await refocus(page);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBe(1);
+  await run(page).click();
+  await expect(run(page)).toBeDisabled();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+  await release(page);
+  await page.goBack();
+  await expect(selector(page)).toHaveText("Choose an account");
+  await textField(page).press("Enter");
+  await expect(selector(page)).toBeFocused();
+  expect(await calls(page)).toEqual([]);
+});
+
+test("Run while the engine is away shows the error without a button, and the next Run sends the change once", async ({ page }) => {
+  await openSend(page);
+  await page.evaluate(() => {
+    window.ownmcpShell.answering = false;
+  });
+  await run(page).click();
+  await expect(alert(page)).toHaveText('This tool did not finish running. OwnMCP got no answer. You can select "Run" to try again. Quit and reopen OwnMCP if this keeps happening.');
+  await expect(doAgain(page)).toHaveCount(0);
+  await page.evaluate(() => {
+    window.ownmcpShell.answering = true;
+  });
+  await run(page).click();
+  await expect(result(page)).toContainText('"c-1-m2"');
+  expect(await calls(page)).toHaveLength(1);
+});
+
+test('"Do this again" on the only account sends to that account once a second one is connected', async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await settling(page, lost);
+  await run(page).click();
+  await expect(alert(page)).toHaveText(lookFirst);
+  await connect(page, two);
+  await settling(page, null);
+  await doAgain(page).click();
+  await expect(result(page)).toContainText('"c-1-m2"');
+  expect((await writes(page)).map(({ account }) => account)).toEqual(["alex-morgan-consulting", "alex-morgan-consulting"]);
+});
+
+const focusIn = (page: Page, outcome: string) => page.evaluate((outcome) => document.activeElement !== document.body && document.activeElement?.querySelector(outcome) != null, outcome);
+
+test('"Do this again" works from the keyboard, takes no press while it runs and hands the focus to what replaces it', async ({ page }) => {
+  await openSend(page);
+  await settling(page, committed);
+  await textField(page).press("Enter");
+  await expect(alert(page)).toHaveText(arrived);
+  await expect(page.locator("form").filter({ has: doAgain(page) })).toHaveCount(0);
+  await textField(page).press("Enter");
+  await called(page, 3);
+  await expect(run(page)).toBeEnabled();
+  expect(await writes(page)).toHaveLength(1);
+  await doAgain(page).focus();
+  await hold(page);
+  await page.keyboard.press("Enter");
+  await expect(doAgain(page)).toBeDisabled();
+  await page.keyboard.press("Enter");
+  await release(page);
+  await called(page, 5);
+  await expect(doAgain(page)).toBeEnabled();
+  await expect(alert(page)).toHaveText(arrived);
+  await expect(doAgain(page)).toBeFocused();
+  expect(await writes(page)).toHaveLength(2);
+  await settling(page, { outcome: "rejected", error: { _tag: "RequestDenied" } });
+  await page.keyboard.press("Space");
+  await expect(doAgain(page)).toHaveCount(0);
+  await expect.poll(() => focusIn(page, "[role=alert]")).toBe(true);
+  await textField(page).fill("bye");
+  await settling(page, lost);
+  await textField(page).press("Enter");
+  await expect(alert(page)).toHaveText(lookFirst);
+  await settling(page, null);
+  await doAgain(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(result(page)).toContainText('"c-1-m2"');
+  await expect.poll(() => focusIn(page, '[data-slot="tool-result"]')).toBe(true);
 });
