@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
-import { Cause, type Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect";
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { Refused } from "../../../packages/browser/errors.ts";
 import { locate } from "../../../packages/browser/locator.ts";
@@ -31,6 +31,7 @@ import {
   fixtureRecipes,
   mcpAt,
   pagesIn,
+  passing,
   platformAt,
   runDaemon,
   seedAccounts,
@@ -66,6 +67,28 @@ const temporary = (prefix: string) => {
   const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", prefix));
   directories.push(directory);
   return directory;
+};
+
+const templates: Array<string> = [];
+
+afterAll(() => {
+  for (const template of templates.splice(0)) rmSync(template, { recursive: true, force: true });
+});
+
+const seeds = new Map<string, Promise<string>>();
+
+const seedOf = async (accounts: ReadonlyArray<string>) => {
+  const template = mkdtempSync(path.join(tmpdir(), "ownmcp-browsers-seed-"));
+  templates.push(template);
+  await seedAccounts(template, accounts);
+  return template;
+};
+
+const seeded = async (root: string, accounts: ReadonlyArray<string> = ["a", "b"]) => {
+  const key = accounts.join(",");
+  const seed = seeds.get(key) ?? seedOf(accounts);
+  seeds.set(key, seed);
+  cpSync(await seed, root, { recursive: true });
 };
 
 const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
@@ -192,7 +215,7 @@ describe("one Chrome per account across engine starts", () => {
     await withSite(
       Effect.promise(async () => {
         const root = temporary("ownmcp-browsers-");
-        await seedAccounts(root);
+        await seeded(root);
         const first = engineProcess(root, ["a", "b"]);
         await first.logs;
         const client = await served(first.target);
@@ -383,7 +406,7 @@ describe("one Chrome per account across engine starts", () => {
     const observed = await withSite(
       Effect.promise(async () => {
         const root = temporary("ownmcp-browsers-");
-        await seedAccounts(root);
+        await seeded(root);
         const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
         const first = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceOf(["a"])).enrolment);
         await first.announced;
@@ -488,7 +511,7 @@ const within = <A>(promise: Promise<A>, ms: number) => Promise.race([promise.the
 describe("a signed-in account across engine starts", () => {
   test("M1: a signed in once through a cookie with an expiry answers whoami again after an engine restart with no sign-in, both times with no window on the screen of the user, no page the lease did not open, and from documents that are visible, focused and sized and draw a frame", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["a"]);
+    await seeded(root, ["a"]);
     const read = async (signIn: SignIn) => {
       const watch = watching();
       const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
@@ -530,7 +553,7 @@ describe("a signed-in account across engine starts", () => {
 
   test.skipIf(process.platform !== "darwin")("a answers whoami with no window on the screen of the user after its History database was damaged between two engine starts", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["a"]);
+    await seeded(root, ["a"]);
     const read = async (signIn: SignIn) => {
       const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
       const daemon = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceOf(["a"]), undefined, undefined, signIn).enrolment);
@@ -572,15 +595,17 @@ const lastOf = (generations: ReadonlyArray<Watched>) => {
 
 const engineOn = async (root: string, accounts: ReadonlyArray<Enrolled>, hook: SignIn = sessionOf, intercept?: Parameters<typeof watching>[0], table?: ProcessTable) => {
   const watch = watching(intercept);
+  const time = passing();
   const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
   const chrome = chromeEnrolment(root, sourceWith(accounts), watch.instrument, undefined, hook, table);
-  const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment);
+  const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment, time.clock);
   await daemon.announced;
   const client = await served(target);
   let stopped: Promise<unknown> | undefined;
   return {
     root,
     watch,
+    time,
     lease: await chrome.lease,
     whoami: async (account = "a") => structured(await client.called("whoami", { account })),
     send: async () => structured(await client.called("send_message", { account: "a", conversation: "c-1", text: "Hello" })),
@@ -598,7 +623,7 @@ type AccountEngine = Awaited<ReturnType<typeof engineOn>>;
 
 const accountEngine = async (accounts: ReadonlyArray<Enrolled>, hook?: SignIn, intercept?: Parameters<typeof watching>[0], table?: ProcessTable) => {
   const root = temporary("ownmcp-browsers-");
-  await seedAccounts(
+  await seeded(
     root,
     accounts.map(({ account }) => account),
   );
@@ -619,6 +644,17 @@ const withEngine = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountE
       });
     }),
   );
+
+const sentAway = async <A>({ time }: Pick<AccountEngine, "time">, site: FixtureSite["Service"], call: () => Promise<A>, starts = 1) => {
+  const landed = async () => (await Effect.runPromise(site.secondOriginPaths)).filter((visited) => visited === "/landing").length;
+  const before = await landed();
+  const answer = call();
+  for (let start = 1; start <= starts; start += 1) {
+    await until(async () => (await landed()) >= before + start, 15_000);
+    await time.pass(10_000);
+  }
+  return answer;
+};
 
 const named = (answer: unknown) => typeof answer === "object" && answer !== null && "id" in answer;
 
@@ -668,7 +704,7 @@ describe("a signed-in account whose tab goes away", () => {
         const first = await whoami();
         const generation = lastOf(watch.watched());
         await apply(generation, site);
-        await Bun.sleep(1_000);
+        await until(() => watch.watched()[0]?.stopped === true, 1_000);
         await whoami();
         const next = await whoami();
         return { first, next, successor: lastOf(watch.watched()).pid !== generation.pid };
@@ -703,13 +739,14 @@ describe("a signed-in account whose tab goes away", () => {
   }, 120_000);
 
   test("a site that sends the signed-out a away from its start page costs one start per whoami and none without one, and b keeps reading", async () => {
-    const observed = await withEngine([enrolled("a"), enrolled("b")], async ({ watch, whoami }, site) => {
+    const observed = await withEngine([enrolled("a"), enrolled("b")], async ({ time, watch, whoami }, site) => {
       await whoami("b");
       await Effect.runPromise(site.sendSignedOutAway);
       const starts = () => watch.watched().filter(({ account }) => account === "a").length;
-      const refused = [await whoami(), await whoami()];
+      const refused = [await sentAway({ time }, site, whoami), await sentAway({ time }, site, whoami)];
       const asked = starts();
-      await Bun.sleep(5_000);
+      time.skip(60_000);
+      await Bun.sleep(2_000);
       return { refused, asked, later: starts(), other: await whoami("b") };
     });
     expect(observed).toEqual({ refused: [{ error: "SessionUnavailable" }, { error: "SessionUnavailable" }], asked: 2, later: 2, other: { id: "b" } });
@@ -746,7 +783,8 @@ const heldIn = async (folder: string) => {
 const continueWhereLeft = async ({ chrome }: Watched) => {
   const { targetId } = Schema.decodeUnknownSync(Schema.Struct({ targetId: Schema.String }))(await Effect.runPromise(chrome.call("Target.createTarget", { url: "chrome://settings/", newWindow: true })));
   const { sessionId } = Schema.decodeUnknownSync(Attached)(await Effect.runPromise(chrome.call("Target.attachToTarget", { targetId, flatten: true })));
-  await Bun.sleep(2_000);
+  const ready = async () => Schema.decodeUnknownSync(Evaluated)(await Effect.runPromise(chrome.call("Runtime.evaluate", { expression: `typeof chrome.settingsPrivate?.setPref === "function"`, returnByValue: true }, sessionId))).result.value === true;
+  await until(() => ready().catch(() => false), 2_000);
   await Effect.runPromise(chrome.call("Runtime.evaluate", { expression: `new Promise((resolve) => chrome.settingsPrivate.setPref("session.restore_on_startup", 1, "", resolve))`, awaitPromise: true }, sessionId));
   await Effect.runPromise(chrome.call("Target.closeTarget", { targetId }));
   return targetId;
@@ -792,10 +830,10 @@ describe("the sign-in window of an account", () => {
     await Bun.sleep(1_000);
   };
 
-  const windowsOver = ({ lease, watch }: AccountEngine) => ({
+  const windowsOver = ({ lease, time, watch }: AccountEngine) => ({
     window: async (account: string, origin: string) => {
       const scope = Scope.makeUnsafe();
-      const exit = await Effect.runPromiseExit(Scope.provide(lease.window(account, origin), scope));
+      const exit = await Effect.runPromiseExit(Effect.provideService(Scope.provide(lease.window(account, origin), scope), Clock.Clock, time.clock));
       return { opened: Exit.isSuccess(exit) ? exit.value : undefined, refused: Option.getOrUndefined(Option.map(Exit.findErrorOption(exit), ({ _tag }) => _tag)), close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
     },
     signInPage: () => {
@@ -833,9 +871,10 @@ describe("the sign-in window of an account", () => {
     await settles(async () => (await requestsAt(site, "seen")) > 0, "The sign-in");
   };
 
-  const windowInOwnChrome = async ({ window, signInPage }: ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
+  const windowInOwnChrome = async ({ time, window, signInPage }: Pick<AccountEngine, "time"> & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
+    const opening = () => window("a", site.origin);
     if (readsBeside) await Effect.runPromise(site.sendSignedOutAway);
-    const { close } = await window("a", site.origin);
+    const { close } = await (readsBeside ? sentAway({ time }, site, opening) : opening());
     const signedIn = signInPage();
     await (readsBeside ? signInFromAway : sessionInWindow)(site, signedIn);
     return { close, signedIn };
@@ -937,8 +976,9 @@ describe("the sign-in window of an account", () => {
       await popupIn({ generation, page })
         .then((popup) => finishIn(generation, popup))
         .catch(() => undefined);
-      await Bun.sleep(1_000);
-      const viewer = await evaluateIn(generation, page, `document.querySelector("#viewer").textContent`).catch(() => "no page");
+      const shown = () => evaluateIn(generation, page, `document.querySelector("#viewer").textContent`).catch(() => "no page");
+      await until(async () => (await shown()) === "Ada", 1_000);
+      const viewer = await shown();
       await close();
       return { viewer, answer: await whoami(), unexplained: unexplainedPages(watch.watched(), [page]) };
     });
@@ -980,7 +1020,10 @@ describe("the sign-in window of an account", () => {
 
   const inFront = async ({ generation, page }: { readonly generation: Watched; readonly page: string }, site: FixtureSite["Service"], look: () => string, besides = "") => {
     await opensAt(site, generation, page);
-    await Bun.sleep(1_000);
+    await until(() => {
+      const front = look();
+      return belongsTo(front, generation) && front !== besides;
+    }, 1_000);
     if (process.platform === "win32" && !belongsTo(look(), generation)) {
       await clickedApp(generation.pid);
       await activated(generation, page);
@@ -1008,10 +1051,14 @@ describe("the sign-in window of an account", () => {
           uncover = (await window("b", site.origin)).close;
           await inFront(signInPage(), site, look, front);
         }
-        await Bun.sleep(1_000);
+        const shown = async () => {
+          const { minimized, front } = await state();
+          return !minimized && front;
+        };
+        await until(async () => !(await shown()), 1_000);
         const before = await state();
         await raise();
-        await Bun.sleep(1_500);
+        await until(shown, 1_500);
         const after = await state();
         await close();
         await leavesScreen(generation.pid);
@@ -1034,7 +1081,7 @@ describe("the sign-in window of an account", () => {
     await opensAt(site, generation, page);
     const raisedOver = async (other: { readonly pid: number }) => {
       await Effect.runPromise(opened?.raise ?? Effect.void);
-      await Bun.sleep(1_500);
+      await until(() => belongsTo(look(), generation), 1_500);
       const front = look();
       return belongsTo(front, generation) ? "the window of a" : belongsTo(front, other) ? "the other app" : front;
     };
@@ -1057,7 +1104,7 @@ describe("the sign-in window of an account", () => {
     const observed = await using([enrolled("a")], async (engine, site) => {
       const { generation, page, raisedOver, close } = await windowBehindApps(site, engine);
       await (await windowOf(generation, page)).minimize();
-      await Bun.sleep(1_000);
+      await until(async () => (await windowOf(generation, page)).minimized, 1_000);
       const other = await clickedApp();
       const right = allowForeground(generation.pid);
       const front = await raisedOver(other);
@@ -1078,17 +1125,17 @@ describe("the sign-in window of an account", () => {
       const popup = await popupIn({ generation, page });
       const signIn = await inFront({ generation, page: popup }, site, look, main);
       await activated(generation, page);
-      await Bun.sleep(1_500);
+      await until(() => look() === main, 1_500);
       const behind = look() === main;
       await raise();
-      await Bun.sleep(1_500);
+      await until(() => look() === signIn, 1_500);
       const withPopup = look();
       await finishIn(generation, popup);
       await (await windowOf(generation, page)).minimize();
-      await Bun.sleep(1_000);
+      await until(() => look() !== main, 1_000);
       const minimized = look() !== main;
       await raise();
-      await Bun.sleep(1_500);
+      await until(() => look() === main, 1_500);
       const afterPopup = look();
       await close();
       const named = (front: string) => (front === signIn ? "popup" : front === main ? "page" : front);
@@ -1111,10 +1158,10 @@ describe("the sign-in window of an account", () => {
       await settles(async () => !(await pagesIn(generation)).includes(page), "The end of the sign-in page");
       const { minimize } = await windowOf(generation, targetId);
       await minimize();
-      await Bun.sleep(1_000);
+      await until(() => look() !== earlier, 1_000);
       const hidden = look() !== earlier;
       await Effect.runPromise(opened?.raise ?? Effect.void);
-      await Bun.sleep(1_500);
+      await until(() => look() === earlier, 1_500);
       const front = look() === earlier;
       await close();
       return { hidden, front };
@@ -1207,7 +1254,7 @@ describe("the sign-in window of an account", () => {
     expect(observed).toEqual({ moved: clean, next: clean, loads: 1 });
   }, 120_000);
 
-  const windowInReadChrome = async ({ window, signInPage }: ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
+  const windowInReadChrome = async ({ window, signInPage }: Pick<AccountEngine, "time"> & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
     const { close } = await window("a", site.origin);
     const signedIn = signInPage();
     await sessionInWindow(site, signedIn);
@@ -1492,10 +1539,10 @@ describe("the sign-in window of an account", () => {
   };
 
   test.skipIf(!readsBeside)("the window of a opens while the site sends the signed-out a away from its start page, a whoami in it ends with SessionUnavailable, and whoami returns a after the sign-in and the end of the scope", async () => {
-    const observed = await using([enrolled("a")], async ({ watch, window, signInPage, whoami }, site) => {
+    const observed = await using([enrolled("a")], async ({ time, watch, window, signInPage, whoami }, site) => {
       await Effect.runPromise(site.sendSignedOutAway);
-      const before = await whoami();
-      const { refused, close } = await window("a", site.origin);
+      const before = await sentAway({ time }, site, whoami);
+      const { refused, close } = await sentAway({ time }, site, () => window("a", site.origin));
       if (refused !== undefined) return { refused };
       const during = await whoami();
       await signInFromAway(site, signInPage());
@@ -1506,12 +1553,12 @@ describe("the sign-in window of an account", () => {
   }, 120_000);
 
   test.skipIf(!readsBeside)("a call of a, a second one right after its failed start and the window of a at the same time never run two Chromes on the profile, and the window opens after the Chrome of the second call has stopped", async () => {
-    const observed = await using([enrolled("a")], async ({ root, lease, watch, window, whoami }, site) => {
+    const observed = await using([enrolled("a")], async ({ root, lease, time, watch, window, whoami }, site) => {
       await Effect.runPromise(site.sendSignedOutAway);
       const listed = mainProcessesOf(root);
       const call = Effect.scoped(lease.leaseOf("a").acquire(site.origin));
-      const calls = Effect.runPromiseExit(Effect.catch(call, () => call));
-      const { refused, close } = await window("a", site.origin);
+      const calls = Effect.runPromiseExit(Effect.provideService(Effect.catch(call, () => call), Clock.Clock, time.clock));
+      const { refused, close } = await sentAway({ time }, site, () => window("a", site.origin), 2);
       await Bun.sleep(1_000);
       const lists = await listed();
       const ended = Option.getOrUndefined(Option.map(Exit.findErrorOption(await calls), ({ _tag }) => _tag));
@@ -1616,7 +1663,7 @@ describe("the sign-in window of an account", () => {
         const { watch, whoami } = engine;
         await Effect.runPromise(site.sendSignedOutAway);
         holds = () => watch.watched()[0]?.stopped === true;
-        const opening = windowsOver(engine).window("a", site.origin);
+        const opening = sentAway(engine, site, () => windowsOver(engine).window("a", site.origin));
         await reached.promise;
         const before = watch.watched().length;
         const answer = await whoami();
@@ -1677,7 +1724,10 @@ describe("the sign-in window of an account", () => {
       const { close } = await engine.window("a", site.origin);
       const { generation, page } = engine.signInPage();
       await sessionInWindow(site, { generation, page });
-      const lost = await sentAndLost(engine, site);
+      const lost = await sentAndLost(engine, site, async () => {
+        await closeTab(lastOf(engine.watch.watched()));
+        await engine.time.pass(60_001, 2);
+      });
       await Bun.sleep(1_000);
       const open = await stillOpen({ generation, page });
       await close();
@@ -1698,7 +1748,7 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
 
   test("L1: a normal stop of the engine leaves no Xvfb and no openbox of a", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["a"]);
+    await seeded(root, ["a"]);
     const observed = await withSite(
       Effect.promise(async () => {
         const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
@@ -1722,7 +1772,7 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
     const root = temporary("ownmcp-browsers-");
     const link = path.join(temporary("ownmcp-browsers-link-"), "data");
     symlinkSync(root, link);
-    await seedAccounts(root, ["a"]);
+    await seeded(root, ["a"]);
     const observed = await withSite(
       Effect.gen(function* () {
         const site = yield* FixtureSite;
@@ -1756,7 +1806,7 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
 
   test("L1: an engine killed between the start of the display of a and the start of its Chrome leaves an Xvfb and an openbox, and the next engine ends both at its start and leaves a tail on the openbox.xml of a running", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["a"]);
+    await seeded(root, ["a"]);
     const child = Bun.spawn([process.execPath, displayEntry, root, "a"], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
     children.push(child);
     await child.stdout.getReader().read();
@@ -1774,7 +1824,7 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
 
   test("L3: with a Wayland session in the environment of the engine, a read of a returns its data from documents on the 1920 x 1080 screen of the private display", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["a"]);
+    await seeded(root, ["a"]);
     const runtime = temporary("ownmcp-wayland-");
     children.push(Bun.spawn(["sway", "--config", "/dev/null"], { env: { ...process.env, XDG_RUNTIME_DIR: runtime, WLR_BACKENDS: "headless", WLR_RENDERER: "pixman" }, stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
     const socket = () => readdirSync(runtime).find((name) => /^wayland-\d+$/u.test(name));
@@ -1815,7 +1865,7 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
 describe("an anonymous account across Chrome generations", () => {
   test("B7: open-1 at a class limit of 1 stays RateLimited after its Chrome is killed, passes on a new Chrome at a limit of 2 with 2 units spent, stays RateLimited after an engine restart, and keeps one browser directory", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["open-1"]);
+    await seeded(root, ["open-1"]);
     const clock = harnessClock();
     const observed = await withSite(
       Effect.gen(function* () {
@@ -1868,7 +1918,7 @@ describe("an anonymous account across Chrome generations", () => {
 
   test("D4: a page target opened in the Chrome of open-1 at the sign-in URL is closed and ends the generation, the next Chrome starts on an emptied profile and reads public, and the limits and the journal count the reads alone", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["open-1"]);
+    await seeded(root, ["open-1"]);
     const gate = Promise.withResolvers<void>();
     const watch = watching((_, chrome) => (method, params, sessionId, within_) =>
       Effect.andThen(
@@ -1935,7 +1985,7 @@ describe("an anonymous account across Chrome generations", () => {
 
   test.skipIf(process.platform === "darwin")("D4: a page that the bound tab of open-1 opens itself, which Chrome does not create from the hidden tab on macOS, ends the generation, and the next read starts a new Chrome on an emptied profile and returns public", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["open-1"]);
+    await seeded(root, ["open-1"]);
     const watch = watching();
     const observed = await withSite(
       Effect.gen(function* () {
@@ -1963,7 +2013,7 @@ describe("an anonymous account across Chrome generations", () => {
 
   test("D5: a navigation of the bound tab of open-1 during a held probe ends that read with SessionChanged and no stations request, and the next Chrome starts on an emptied profile and reads public", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["open-1"]);
+    await seeded(root, ["open-1"]);
     const watch = watching();
     const observed = await withSite(
       Effect.gen(function* () {
@@ -2001,7 +2051,7 @@ describe("an anonymous account across Chrome generations", () => {
 
   test("D5, cross-origin: the bound tab of open-1 replaced by a document at the second fixture origin makes the next read SessionChanged with no stations request and ends the generation, and the read after it starts a new Chrome on an emptied profile and returns public", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["open-1"]);
+    await seeded(root, ["open-1"]);
     const watch = watching();
     const observed = await withSite(
       Effect.gen(function* () {
@@ -2039,7 +2089,7 @@ describe("an anonymous account across Chrome generations", () => {
 
   test("D11: a live process that no record names holds the profile of open-1, so list_stations ends with SessionUnavailable, no Chrome starts, the site sees no request, and the holder and the files in the profile stay", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["open-1"]);
+    await seeded(root, ["open-1"]);
     const { profile } = accountLayout(root, "open-1");
     mkdirSync(profile, { recursive: true });
     writeFileSync(marker(root), "kept");
