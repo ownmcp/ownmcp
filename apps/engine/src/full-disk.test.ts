@@ -54,7 +54,7 @@ describe("a disk that gets full during a read", () => {
     ["before the call is claimed", ["journal", transaction, 1], fullJournal, []],
     ["before the claim is handed over", ["journal", transaction, 2], fullJournal, []],
     ["before the request is counted", ["journal", transaction, 3], fullJournal, []],
-    ["after the request", ["journal", transaction, 4], unknown, ["session"]],
+    ["after the request", ["journal", transaction, 4], fullJournal, ["session"]],
   ])("%s, and the same read answers once there is space", (_, moment, answer, requests) =>
     onDisk("full-read", async (disk) => {
       const { site, ask, stop, fillAt } = await running(disk);
@@ -71,14 +71,14 @@ describe("a disk that gets full during a read", () => {
   test.each<readonly [string, string, unknown, Moment, SessionReply]>([
     ["between its two requests", "read_conversation", { with: "Pat" }, ["journal", transaction, 4], json(200, { account, match: { id: "c-1" } })],
     ["after the site asked for a pause", "whoami", {}, ["journal", "INSERT INTO cooldown", 1], { status: 429, headers: {}, body: "" }],
-  ])("%s keeps the unknown outcome", (_, tool, input, moment, reply) =>
+  ])("%s, names the full disk after one request", (_, tool, input, moment, reply) =>
     onDisk("full-between", async (disk) => {
       const { site, ask, stop, fillAt } = await running(disk, () => reply);
       fillAt(moment);
       const answer = await ask("tool call", { tool, account, input });
       disk.free();
       await stop();
-      expect({ answer, sent: site.requests().length }).toEqual({ answer: unknown, sent: 1 });
+      expect({ answer, sent: site.requests().length }).toEqual({ answer: fullJournal, sent: 1 });
     }));
 
   test("while its answer is stored for later, still answers", () =>
