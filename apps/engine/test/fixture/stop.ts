@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Scope } from "effect";
+import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, Scope } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import { holdersOf, processTable } from "../../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../../packages/browser/profile.ts";
@@ -10,9 +10,11 @@ import type { Generation } from "../../../../packages/browser/supervisor.ts";
 import { stations } from "../../../../packages/browser/test/chrome.ts";
 import { suspended } from "../../../../packages/browser/test/hold.ts";
 import type { Enrolled } from "../../src/accounts.ts";
+import type { Grant } from "@ownmcp/contracts/grant";
 import { AccountLease } from "../../src/dispatch.ts";
+import type { Endpoint } from "../../src/endpoint.ts";
 import type { Instrument } from "../../src/lease.ts";
-import { chromeEnrolment, enrolled, enrolledOpen, sourceWith } from "../platform-engine.ts";
+import { actionOver, chromeEnrolment, enrolled, enrolledOpen, errorClassOf, grantOver, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint } from "../platform-engine.ts";
 
 const roots: Array<string> = [];
 
@@ -169,4 +171,94 @@ describe("the stop of an engine while a sign-in window opens", () => {
   test.skipIf(process.platform === "darwin")("while the Chrome that writes the startup setting runs starts no Chrome for the window and leaves none", async () => {
     expect(await opening(temporary(), (method, params) => method === "Target.createTarget" && Reflect.get(params, "url") === "chrome://settings/")).toEqual({ window: true, startedSince: 0, resolved: true, left: [] });
   }, 120_000);
+});
+
+describe("a write that lies in the pipe of a Chrome that hangs when the engine stops", () => {
+  const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
+
+  const text = "in the pipe";
+
+  const write = { conversation: "c-1", text };
+
+  const attempt = { tool: "send_message", account: "a", intentId: "i-1" };
+
+  const callers = {
+    "the owner": (target: Endpoint) => {
+      const asked = async (name: string, input: unknown) => Result.match(await actionOver(target, name, input), { onFailure: ({ _tag }) => _tag, onSuccess: (answer) => answer });
+      return { send: () => asked("tool call", { ...attempt, input: write }), show: () => asked("attempt show", attempt) };
+    },
+    "an assistant": async (target: Endpoint) => {
+      const client = await mcpAt(target, "default");
+      const asked = async (name: string, input: Parameters<typeof client.called>[1]) => {
+        const reply = await client.called(name, input);
+        return errorClassOf(reply) ?? reply.result?.["structuredContent"];
+      };
+      return { send: () => asked(attempt.tool, { ...write, account: attempt.account, intentId: attempt.intentId }), show: () => asked("ownmcp_attempt_show", attempt) };
+    },
+  };
+
+  const carriesWrite = (method: string, params: object = {}) => method === "Runtime.evaluate" && ['"send":true', text].every((part) => String(Reflect.get(params, "expression")).includes(part));
+
+  const servedOn = async (root: string, instrument?: Instrument) => {
+    const directory = temporary();
+    const target = testEndpoint(directory);
+    const daemon = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceWith([enrolled("a")]), instrument).enrolment);
+    await daemon.announced;
+    await grantOver(target, everyAccount);
+    return { target, stop: daemon.stop };
+  };
+
+  test.each([
+    { caller: "the owner", chrome: "goes on before the engine ends it", answer: "OutcomeUnknown", arrived: [1] },
+    { caller: "the owner", chrome: "goes on while the engine ends it", answer: "OutcomeUnknown", arrived: [0, 1] },
+    { caller: "the owner", chrome: "never goes on", answer: "OutcomeUnknown", arrived: [0] },
+    { caller: "an assistant", chrome: "goes on before the engine ends it", answer: "the connection ends", arrived: [1] },
+  ] as const)("of $caller may have arrived in the answer and after the next start, when Chrome $chrome", async ({ caller, chrome: when, answer: expected, arrived: possible }) => {
+    const root = temporary();
+    await seedAccounts(root, ["a"]);
+    const observed = await onSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const written = yield* Deferred.make<Effect.Effect<void>>();
+        const ending = yield* Deferred.make<void>();
+        const scope = yield* Effect.scope;
+        const applied = Effect.map(site.messages("a", "c-1"), (messages) => messages.filter((message) => message.text === text).length);
+        const reply = yield* site.hold("send", "after");
+        const engine = yield* Effect.promise(() =>
+          servedOn(root, (_, chrome) =>
+            Effect.as(
+              Effect.addFinalizer(() => Deferred.succeed(ending, undefined)),
+              {
+                ...chrome,
+                call: (method, params, ...rest) => {
+                  const call = chrome.call(method, params, ...rest);
+                  return carriesWrite(method, params) ? Effect.andThen(Effect.flatMap(Scope.provide(suspended(chrome.pid), scope), (resume) => Deferred.succeed(written, resume)), call) : call;
+                },
+              },
+            ),
+          ),
+        );
+        const { send } = yield* Effect.promise(async () => callers[caller](engine.target));
+        const sending = send();
+        const resume = yield* Deferred.await(written);
+        const stopping = engine.stop();
+        if (when === "goes on before the engine ends it") yield* Effect.andThen(resume, reply.reached);
+        if (when === "goes on while the engine ends it") yield* Effect.andThen(Deferred.await(ending), resume);
+        yield* Effect.promise(() => stopping);
+        const answer = yield* Effect.promise(() => Promise.race([sending, Bun.sleep(1_000).then(() => "the connection ends")]));
+        const arrived = yield* applied;
+        yield* reply.release;
+        const next = yield* Effect.promise(() => servedOn(root));
+        const later = yield* Effect.promise(async () => callers[caller](next.target));
+        const shown = yield* Effect.promise(later.show);
+        const again = yield* Effect.promise(later.send);
+        const sentAgain = (yield* applied) - arrived;
+        yield* Effect.promise(next.stop);
+        const state = Reflect.get(Object(shown), "state");
+        console.log(`a write in the pipe of ${caller}, Chrome ${when}: ${JSON.stringify({ applied: arrived, journal: state, answer, again })}`);
+        return { answer, state, again, sentAgain, arrived: possible.some((count) => count === arrived) };
+      }),
+    );
+    expect(observed).toEqual({ answer: expected, state: "maybe_committed", again: "OutcomeUnknown", sentAgain: 0, arrived: true });
+  }, 240_000);
 });
