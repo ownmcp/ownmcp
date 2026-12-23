@@ -95,4 +95,11 @@ describe("the text of an error", () => {
     expect(wait(today)).toEndWith("You can try this again at 23:59.");
     expect(wait(new Date(2099, 11, 24, 14, 5))).toEndWith("You can try this again at 14:05 on 24 Dec.");
   });
+
+  test("asks for a look at the site before the next try only when the site slowed the change itself down", () => {
+    const until = DateTime.fromDateUnsafe(new Date(2099, 11, 24, 14, 5));
+    const slowed = failureText({ _tag: "Cooldown", until, untilOrigin: "provider", attempted: true }, places.runTool);
+    expect(slowed).toEndWith("check there whether your change arrived. If it is missing, you can try again at 14:05 on 24 Dec.");
+    expect(failureText({ _tag: "Cooldown", until, untilOrigin: "provider" }, places.runTool)).not.toContain("arrived");
+  });
 });
