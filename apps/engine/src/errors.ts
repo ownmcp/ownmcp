@@ -63,7 +63,7 @@ export class ResetPending extends Schema.TaggedError<ResetPending>()("ResetPendi
 export class ClientProfileUnknown extends Schema.TaggedError<ClientProfileUnknown>()("ClientProfileUnknown", { profile: Schema.String }) {
   override readonly [Runtime.errorExitCode] = 8;
   override get message() {
-    return `ClientProfileUnknown: No client profile is named ${this.profile} on this device.`;
+    return `ClientProfileUnknown: No client profile is named ${this.profile} on this device. Run ownmcp client connect for this assistant again.`;
   }
 }
 

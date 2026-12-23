@@ -157,6 +157,10 @@ describe("the outcomes of a connect", () => {
 
   const cases: ReadonlyArray<Case> = [
     { name: "an equal full entry yields already_configured and no receipt", client: "claude-desktop", before: (where, client) => foreign(where, client, expectedEntry(where, client)), expected: "already_configured" },
+    { name: "an equal entry with the empty env that Claude Code 2.1.333 adds yields already_configured", client: "claude-code", before: (where, client) => foreign(where, client, { ...expectedEntry(where, client), env: {} }), expected: "already_configured" },
+    { name: "an equal entry with the enabled = true that Grok Build 1.0.116 adds yields already_configured", client: "grok-terminal", before: (where, client) => foreign(where, client, expectedEntry(where, client)).replace("\n\n[other]", "\nenabled = true\n\n[other]"), expected: "already_configured" },
+    { name: "an equal entry that is switched off yields NameInUse", client: "grok-terminal", before: (where, client) => foreign(where, client, expectedEntry(where, client)).replace("\n\n[other]", "\nenabled = false\n\n[other]"), expected: "NameInUse" },
+    { name: "an equal entry with a variable in its env yields NameInUse", client: "claude-code", before: (where, client) => foreign(where, client, { ...expectedEntry(where, client), env: { DEBUG: "1" } }), expected: "NameInUse" },
     { name: "a different entry at the alias yields NameInUse", client: "grok-build", before: (where, client) => foreign(where, client, { command: "/usr/bin/other", args: ["serve"] }), expected: "NameInUse" },
     { name: "a different TOML table at the alias yields NameInUse", client: "codex-cli", before: (where, client) => foreign(where, client, { command: "/usr/bin/other", args: ["serve"] }), expected: "NameInUse" },
     { name: "a vacant alias in an existing file yields the documented step", client: "claude-code", before: () => '{\n  "projects": {},\n  "mcpServers": { "other": { "command": "x" } }\n}\n', expected: "client_managed existing_file" },
