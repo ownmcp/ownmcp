@@ -12,7 +12,7 @@ import { limitMigrations } from "@ownmcp/core/limit-store";
 import { scheduleMigrations } from "@ownmcp/core/schedule-store";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
-import { Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
+import { type CredentialRef, Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
 import { makeEraser } from "@ownmcp/mirror/erase";
 import { lockOf, StoreLocked } from "@ownmcp/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
@@ -21,10 +21,10 @@ import { type FenceCheck, mirrorMigrations } from "@ownmcp/mirror/mirror";
 import { makeRotator } from "@ownmcp/mirror/rotation";
 import { type Growth, type StorageFull, volumeGrowth } from "@ownmcp/mirror/storage-authority";
 import { storeName } from "@ownmcp/mirror/storage-doctor";
-import { open, StoreRefused } from "@ownmcp/mirror/store";
+import { create, type Migrations, open, StoreRefused } from "@ownmcp/mirror/store";
 import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { readPreface } from "@ownmcp/protocol/interface";
-import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Stream, SubscriptionRef } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { Reactivity } from "effect/reactivity";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { withoutAccount } from "./dispatch.ts";
@@ -44,29 +44,45 @@ export type JournalServices = Carrier | Credentials | Reactivity.Reactivity;
 
 export type MirrorServices = JournalServices | Unicode;
 
-const journalRef = { purpose: "journal", account: "dispatch", generation: "0" } as const;
-
-const settingsRef = { purpose: "journal", account: "settings", generation: "0" } as const;
-
 export const settingsMigrations = { ...scheduleMigrations, ...limitMigrations };
 
-export const storesFor = (platform: string) => ({
-  mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck) => mirrorAcquire(pathOf, platform, mirrorMigrations, growth, fence),
-  journal: (file: string, generation: "fresh" | "retained") =>
+type StoreKind = { readonly ref: CredentialRef; readonly identity: string; readonly migrations: Migrations };
+
+const fenceKind: StoreKind = { ref: { purpose: "journal", account: "fence", generation: "0" }, identity: "fence", migrations: fenceMigrations };
+
+const journalKind: StoreKind = { ref: { purpose: "journal", account: "dispatch", generation: "0" }, identity: "dispatch", migrations: journalMigrations };
+
+const settingsKind: StoreKind = { ref: { purpose: "journal", account: "settings", generation: "0" }, identity: "settings", migrations: settingsMigrations };
+
+const mirrorKind = (account: string, generation: string): StoreKind => ({ ref: { purpose: "mirror", account, generation }, identity: account, migrations: mirrorMigrations });
+
+export const storesFor = (platform: string) => {
+  const unlocked = Effect.gen(function* () {
+    const locked = lockOf(platform);
+    if (locked !== undefined) return yield* locked;
+  });
+  const opened = ({ ref, identity, migrations }: StoreKind) => (file: string, generation: "fresh" | "retained") =>
     Effect.gen(function* () {
-      const locked = lockOf(platform);
-      if (locked !== undefined) return yield* locked;
-      const key = yield* keyFor(journalRef, generation);
-      return yield* open({ path: file, key, identity: "dispatch", generation, migrations: journalMigrations });
-    }),
-  settings: (file: string, generation: "fresh" | "retained") =>
+      yield* unlocked;
+      return yield* open({ path: file, key: yield* keyFor(ref, generation), identity, generation, migrations });
+    });
+  const created = ({ ref, identity, migrations }: StoreKind) => (file: string) =>
     Effect.gen(function* () {
-      const locked = lockOf(platform);
-      if (locked !== undefined) return yield* locked;
-      const key = yield* keyFor(settingsRef, generation);
-      return yield* open({ path: file, key, identity: "settings", generation, migrations: settingsMigrations });
-    }),
-});
+      yield* unlocked;
+      yield* create({ path: file, key: yield* keyFor(ref, "fresh"), identity, migrations });
+    });
+  return {
+    mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck) => mirrorAcquire(pathOf, platform, mirrorMigrations, growth, fence),
+    journal: opened(journalKind),
+    settings: opened(settingsKind),
+    created: {
+      fence: created(fenceKind),
+      journal: created(journalKind),
+      settings: created(settingsKind),
+      mirror: (account: string, generation: string) => created(mirrorKind(account, generation)),
+    },
+  };
+};
 
 export type Stores = ReturnType<typeof storesFor>;
 
@@ -79,12 +95,11 @@ export interface MirrorPlace {
 
 export type BuiltServices = Effect.Effect<Context.Context<JournalServices>, unknown, Scope.Scope>;
 
-export type MirrorState =
-  | { readonly _tag: "Absent" }
-  | { readonly _tag: "Unavailable"; readonly detail: string }
-  | { readonly _tag: "Started"; readonly handles: Handles; readonly storage: Storage; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
+export type StartedMirror = { readonly _tag: "Started"; readonly handles: Handles; readonly storage: Storage; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
 
-export class Mirror extends Context.Service<Mirror, MirrorState>()("ownmcp/engine/Mirror") {}
+export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string } | StartedMirror;
+
+export class Mirror extends Context.Service<Mirror, { readonly current: Effect.Effect<MirrorState>; readonly ensure: Effect.Effect<StartedMirror, unknown> }>()("ownmcp/engine/Mirror") {}
 
 export const mirrorLayout = (installation: string) => {
   const root = path.join(installation, "mirror");
@@ -97,15 +112,14 @@ export const mirrorLayout = (installation: string) => {
   };
 };
 
-const fenceRef = { purpose: "journal", account: "fence", generation: "0" } as const;
-
 export const openFence = (installation: string, generation: "fresh" | "retained") =>
   Effect.gen(function* () {
-    const key = yield* keyFor(fenceRef, generation);
-    return makeFence(yield* open({ path: mirrorLayout(installation).fence, key, identity: "fence", generation, migrations: fenceMigrations }));
+    const { ref, identity, migrations } = fenceKind;
+    const key = yield* keyFor(ref, generation);
+    return makeFence(yield* open({ path: mirrorLayout(installation).fence, key, identity, generation, migrations }));
   });
 
-export const reclaimSecret = Effect.map(keyFor(fenceRef, "retained"), (key) => new Uint8Array(createHmac("sha256", key).update("ownmcp reclaim ids").digest()));
+export const reclaimSecret = Effect.map(keyFor(fenceKind.ref, "retained"), (key) => new Uint8Array(createHmac("sha256", key).update("ownmcp reclaim ids").digest()));
 
 export const storageAt = (handles: Handles, fence: Fence, installation: string) =>
   Effect.map(reclaimSecret, (secret) => makeStorage({ handles, fence, installation, layout: mirrorLayout(installation), secret }));
@@ -123,24 +137,26 @@ const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Stor
     return [...new Set([...(yield* fence.pending), ...(yield* fence.rotations)].map((row) => row.account))];
   });
 
+const hasFence = (installation: string) => Effect.sync(() => lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined);
+
 const started = (place: MirrorPlace, shared: BuiltServices, check: FenceCheck | undefined) =>
   Effect.gen(function* () {
-    if ((yield* Effect.sync(() => lstatSync(mirrorLayout(place.installation).fence, { throwIfNoEntry: false }))) === undefined) return { _tag: "Absent" } satisfies MirrorState;
     const services: Context.Context<MirrorServices> = Context.merge(yield* shared, yield* Layer.build(place.unicode));
     return yield* Effect.provideContext(
       Effect.gen(function* () {
+        if (!(yield* hasFence(place.installation))) yield* place.stores.created.fence(mirrorLayout(place.installation).fence);
         const fence = yield* openFence(place.installation, "retained");
         const rows = yield* fence.lifetimes;
         const growth = yield* volumeGrowth([place.installation]);
         const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: place.stores.mirror(mirrorLayout(place.installation).fileOf, growth, check) });
         const storage = yield* storageAt(handles, fence, place.installation);
-        return { _tag: "Started", handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation) } satisfies MirrorState;
+        return { _tag: "Started", handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation) } satisfies StartedMirror;
       }),
       services,
     );
   });
 
-const isStorageFull = (error: unknown): error is StorageFull => typeof error === "object" && error !== null && "_tag" in error && error._tag === "StorageFull";
+export const isStorageFull = (error: unknown): error is StorageFull => typeof error === "object" && error !== null && "_tag" in error && error._tag === "StorageFull";
 
 const projected = (error: unknown) => {
   if (error instanceof UnicodeUnavailable || error instanceof CarrierUnavailable || error instanceof StoreRefused) return { tag: error._tag, code: catalog[error._tag].code, reason: error.reason };
@@ -155,9 +171,31 @@ export const described = (error: unknown) => {
 };
 
 export const layerMirror = (place: MirrorPlace, check?: FenceCheck, shared: BuiltServices = Layer.build(place.journalServices)) =>
-  Layer.effect(Mirror)(Effect.catchCause(started(place, shared, check), (cause): Effect.Effect<MirrorState> => Effect.succeed({ _tag: "Unavailable", detail: described(Cause.squash(cause)) })));
+  Layer.effect(Mirror)(
+    Effect.gen(function* () {
+      const lifetime = yield* Effect.scope;
+      const one = yield* Semaphore.make(1);
+      let state: MirrorState = { _tag: "Absent" };
+      const start = Effect.gen(function* () {
+        const scope = yield* Scope.fork(lifetime, "sequential");
+        const exit = yield* Effect.exit(Scope.provide(started(place, shared, check), scope));
+        if (Exit.isFailure(exit)) yield* Scope.close(scope, exit);
+        state = Exit.isSuccess(exit) ? exit.value : { _tag: "Unavailable", detail: described(Cause.squash(exit.cause)) };
+        return exit;
+      });
+      const present = yield* Effect.exit(hasFence(place.installation));
+      if (Exit.isFailure(present)) state = { _tag: "Unavailable", detail: described(Cause.squash(present.cause)) };
+      else if (present.value) yield* start;
+      const ensure = one.withPermits(1)(
+        Effect.uninterruptible(
+          Effect.suspend(() => (state._tag === "Started" ? Effect.succeed(state) : Effect.flatMap(start, (exit) => (Exit.isSuccess(exit) ? Effect.succeed(exit.value) : Effect.fail(Cause.squash(exit.cause)))))),
+        ),
+      );
+      return { current: Effect.sync(() => state), ensure };
+    }),
+  );
 
-const mirrorLine = (mirror: MirrorState) => {
+export const mirrorLine = (mirror: MirrorState) => {
   switch (mirror._tag) {
     case "Absent":
       return "mirror: no stores";
@@ -188,7 +226,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferre
     const platform = yield* PlatformTools;
     const sessions = yield* SessionTransport;
     const front = { identity: { name: "ownmcp", version }, catalog, onError: report };
-    yield* Effect.logInfo(mirrorLine(yield* Mirror));
+    yield* Effect.logInfo(mirrorLine(yield* (yield* Mirror).current));
 
     const decided = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>) => {
       const granted = new Set(listed(grant, resources, tools).map(({ name }) => name));

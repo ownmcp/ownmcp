@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { field, isObject } from "./github.ts";
+import { packageJobs } from "./main-packages.ts";
 
 const workflows = new URL("../.github/workflows/", import.meta.url);
-const packageGate = "${{ !cancelled() && (github.event_name != 'pull_request' || needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false') }}";
+const packageGate = "${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/') && (needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false')) }}";
 
 const macosJobs = async () => {
   const names = (await readdir(workflows)).filter((name) => name.endsWith(".yml")).sort();
@@ -23,12 +24,16 @@ const macosJobs = async () => {
   return found.flat();
 };
 
-test("a pull request starts one macOS job, and three more only through the gate on the package inputs", async () => {
+test("a pull request starts macOS jobs only as a train, and the package jobs only through the gate on the package inputs", async () => {
   expect(await macosJobs()).toEqual([
-    { workflow: "ci.yml", name: "platform macos-latest", needs: undefined, if: undefined },
+    { workflow: "ci.yml", name: "platform macos-latest", needs: undefined, if: "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')" },
     { workflow: "coherence.yml", name: "coherence macos-latest", needs: undefined, if: "github.event_name != 'pull_request'" },
     { workflow: "release.yml", name: "package macos-latest", needs: "inputs", if: packageGate },
-    { workflow: "release.yml", name: "negative macos-latest", needs: "package_macos", if: "${{ !cancelled() && needs.package_macos.result == 'success' }}" },
     { workflow: "release.yml", name: "update drill macos-latest", needs: "inputs", if: packageGate },
   ]);
+});
+
+test("the report on main counts exactly the macOS jobs of release.yml", async () => {
+  const jobs = (await macosJobs()).filter(({ workflow }) => workflow === "release.yml");
+  expect(jobs.map(({ name }) => name)).toEqual([...packageJobs]);
 });

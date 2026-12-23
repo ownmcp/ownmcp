@@ -416,7 +416,7 @@ describe("runCase with the format mechanisms", () => {
   });
   const receipt = (account: string, token: string) => ({ messageId: "m1", account, conversationId: "c1", token });
 
-  test("types each write outcome by its declared predicate, and an absent or unproven reply as maybe committed", async () => {
+  test("types each write outcome by its declared predicate, an absent or unproven reply as maybe committed, and a committed reply without its result as unknown to the caller", async () => {
     const replies: ReadonlyArray<Node | undefined> = [
       { status: 201, json: receipt("me", "t1") },
       { status: 202 },
@@ -427,6 +427,7 @@ describe("runCase with the format mechanisms", () => {
       { status: 500 },
       { status: 201, json: receipt("you", "t1") },
       { status: 201, json: receipt("me", "t2") },
+      { status: 201, json: { account: "me", conversationId: "c1", token: "t1" } },
       undefined,
     ];
     const verdicts = await Promise.all(replies.map((reply) => replayed(message(reply))));
@@ -440,6 +441,7 @@ describe("runCase with the format mechanisms", () => {
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "committed" }] },
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
     ]);
   });
@@ -1048,6 +1050,20 @@ describe("a denial and a checkpoint by the site", () => {
     const redirected = (redirect: string | undefined) => run(replying("signed-in", { status: 302, ...(redirect === undefined ? {} : { redirect }) }, { error: "Redirected" }), guarded);
     const verdicts = await Promise.all(["/login", "/feed/checkpoint/challenge", "/checkpoints", "http://elsewhere.invalid/checkpoint/challenge", undefined].map(redirected));
     expect(verdictsOf(verdicts)).toEqual(verdicts.map(() => ({ passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "Redirected" } })));
+  });
+
+  test("settles a probe redirect to a declared login path as SignedOut, and keeps another origin, another path and a read there as Redirected", async () => {
+    const signedOut = compiled((document) => Object.assign(at(document, "auth"), { checkpoint: [{ location: "/checkpoint/challenge" }], signedOut: [{ location: "/login" }, { location: "/checkpoint/lg/login" }] }));
+    const cells = [
+      ["signed-in", { status: 302, redirect: "/login" }, "SignedOut"],
+      ["signed-in", { status: 303, headers: { Location: "/checkpoint/lg/login?next=1" } }, "SignedOut"],
+      ["signed-in", { status: 302, redirect: "/checkpoint/challenge/token-7" }, "AccountCheckpoint"],
+      ["signed-in", { status: 302, redirect: "https://login.example/login" }, "Redirected"],
+      ["signed-in", { status: 302, redirect: "/feed/login" }, "Redirected"],
+      ["first-page", { status: 302, redirect: "/login" }, "Redirected"],
+    ] as const;
+    const verdicts = await Promise.all(cells.map(([id, reply, error]) => run(replying(id, reply, { error }), signedOut)));
+    expect(verdictsOf(verdicts)).toEqual(cells.map(([, , error]) => ({ passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error } })));
   });
 
   test("keeps a probe redirect to another origin as Redirected when its body quotes a checkpoint marker", async () => {

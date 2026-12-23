@@ -38,7 +38,7 @@ export const AttemptState = Schema.Union([
   Schema.Struct({ ...Pending.fields, ...written }),
   Schema.Struct({ ...NotSent.fields, ...settled }),
   Schema.Struct({ ...MaybeCommitted.fields, ...settled }),
-  Schema.Struct({ ...Committed.fields, ...settled }),
+  Schema.Struct({ ...Committed.fields, ...settled, valueTooLarge: Schema.optionalKey(Schema.Literal(true)) }),
   Schema.Struct({ ...Rejected.fields, ...settled }),
   Schema.Struct({ state: Schema.Literal("absent") }),
 ]);

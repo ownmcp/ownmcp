@@ -454,16 +454,19 @@ describe("the platform tools of a client profile", () => {
     expect({ before, after, noticed, call: await send("a"), mutations: site.mutations() }).toEqual({ before: false, after: true, noticed: true, call: "success", mutations: 1 });
   });
 
-  test("a grant for an account that joins later reaches the running session with a notice, and the call through it succeeds", async () => {
-    const { site, source, client, grant, send, sees } = await servedWith("joining-account", [enrolled("a")]);
+  test("a grant for an account that leaves and returns reaches the running session with a notice, and the call through it succeeds", async () => {
+    const { site, source, client, grant, send, sees } = await servedWith("returning-account", [enrolled("a"), enrolled("b")]);
     client.listen();
     await grant({ kind: "namedAccounts" }, [{ kind: "account", account: "b", integration: "site", level: "readWrite", exceptions: [] }]);
+    const present = client.changes();
+    await Effect.runPromise(SubscriptionRef.set(source, [enrolled("a")]));
     const hidden = await eventually(sees, false);
+    const withdrawn = await eventually(async () => client.changes() > present, true);
     const quiet = client.changes();
     await Effect.runPromise(SubscriptionRef.set(source, [enrolled("a"), enrolled("b")]));
     const visible = await eventually(sees, true);
     const noticed = await eventually(async () => client.changes() > quiet, true);
-    expect({ hidden, visible, noticed, call: await send("b"), mutations: site.mutations() }).toEqual({ hidden: false, visible: true, noticed: true, call: "success", mutations: 1 });
+    expect({ hidden, withdrawn, visible, noticed, call: await send("b"), mutations: site.mutations() }).toEqual({ hidden: false, withdrawn: true, visible: true, noticed: true, call: "success", mutations: 1 });
   });
 
   test("removing the last account withdraws its tools from the running session with a notice and from a new session", async () => {
@@ -538,7 +541,7 @@ describe("the platform tools of a client profile", () => {
     release.resolve();
     const reply = await sent;
     await reduced;
-    expect({ whileHeld, afterRelease: returned, reply: errorClassOf(reply), mutations: site.mutations() }).toEqual({ whileHeld: false, afterRelease: true, reply: "GrantDenied", mutations: 1 });
+    expect({ whileHeld, afterRelease: returned, reply: errorClassOf(reply), mutations: site.mutations() }).toEqual({ whileHeld: false, afterRelease: true, reply: "OutcomeUnknown", mutations: 1 });
   });
 
   const principal: Grant["principal"] = { entry: "stdio", profile: "default" };
@@ -673,7 +676,7 @@ describe("the platform tools of a client profile", () => {
     expect({ entries: grant.entries, a: await send("a"), b: await send("b") }).toEqual({ entries: [entryOf("a", "readWrite", ["send_message"])], a: "GrantDenied", b: "success" });
   });
 
-  test("K2: a first acceptance leaves the entry of an account absent at the Save as saved, and that account sends after it returns", async () => {
+  test("K2: a first acceptance stays off on the entry of an account absent at the Save, and that account cannot send after it returns", async () => {
     const { source, target, send } = await servedWith("absent-at-acceptance", [enrolled("a"), enrolled("b")]);
     const base = { principal, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, entries: [entryOf("b", "readWrite")] } as const;
     await grantOver(target, { ...base, newTools: "off", known: [] });
@@ -682,7 +685,7 @@ describe("the platform tools of a client profile", () => {
     await joined(source, "a");
     const { grant } = await saveAt(target, { grant: { ...draft.grant, known: [...draft.grant.known, "send_message"] }, expectedRevision: draft.revision, edit: { accepted: [{ resource: resource("a"), names: ["send_message"] }], removed: [] } });
     await joined(source, "a", "b");
-    expect({ b: grant.entries.find((entry) => entry.kind === "account" && entry.account === "b"), sent: { a: await send("a"), b: await send("b") } }).toEqual({ b: entryOf("b", "readWrite"), sent: { a: "success", b: "success" } });
+    expect({ b: grant.entries.find((entry) => entry.kind === "account" && entry.account === "b"), sent: { a: await send("a"), b: await send("b") } }).toEqual({ b: entryOf("b", "readWrite", ["send_message"]), sent: { a: "success", b: "GrantDenied" } });
   });
 
   test("K2: a Save over the RPC socket without expectedRevision gets a typed InputInvalid at that field and leaves the grant as saved", async () => {

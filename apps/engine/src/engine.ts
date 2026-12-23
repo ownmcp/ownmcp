@@ -9,7 +9,8 @@ import { layerInstalled as unicodeInstalled } from "@ownmcp/mirror/unicode";
 import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option, Runtime, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
-import { AccountSource, layerAccounts, layerNoSource, Recipes } from "./accounts.ts";
+import { layerAccountRegistry, layerRegistered } from "./account-registry.ts";
+import { AccountSource, layerAccounts, layerNoRecipes, Recipes } from "./accounts.ts";
 import { layerActions, platformToolOf } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
 import { layerClientConfigurator } from "./clients/layer.ts";
@@ -95,7 +96,8 @@ const fencedAt = (data: string, wait: Duration.Duration) =>
 
 export type Enrolment = Layer.Layer<AccountSource | Recipes | AccountLease>;
 
-const unenrolled = (data: string): Enrolment => layerChromeLease(data).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer));
+const registered = (data: string): Enrolment =>
+  layerChromeLease(data).pipe(Layer.provideMerge(Layer.merge(layerRegistered, layerNoRecipes)), Layer.provide(Layer.merge(layerAccountRegistry(data), BunServices.layer)));
 
 const withPlatformTools = (toolbox: ProductToolbox) =>
   Effect.gen(function* () {
@@ -133,7 +135,7 @@ export const fencedDaemon = (
   place: MirrorPlace,
   options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment } = {},
 ) =>
-  daemonWith(withPlatformTools(toolbox), options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, options.enrolment ?? unenrolled(place.installation))).pipe(
+  daemonWith(withPlatformTools(toolbox), options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, options.enrolment ?? registered(place.installation))).pipe(
     Effect.provide(options.daemonLayer ?? Layer.empty),
   );
 

@@ -10,13 +10,13 @@ import { accountLayout } from "@ownmcp/browser/profile";
 import { makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { Effect, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
-import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
+import { accountsOf, layerNoPlatform, mirrorOf } from "../test/admission-seams.ts";
 import { regranted } from "../test/grants.ts";
 import { markerBody, migrationCopy, servicesAt, storedMarker } from "../test/mirror-start.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
 import { Installed } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
-import { Mirror, type MirrorState, mirrorLayout, openFence, storageAt } from "./daemon.ts";
+import { Mirror, type StartedMirror, mirrorLayout, openFence, storageAt } from "./daemon.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
 
 const child = path.join(import.meta.dir, "..", "test", "mirror-start-child.ts");
@@ -52,7 +52,7 @@ const startedAt = (root: string) =>
     const rows = yield* fence.lifetimes;
     const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: mirrorAcquire(mirrorLayout(root).fileOf) });
     const storage = yield* storageAt(handles, fence, root);
-    return { _tag: "Started", handles, storage, accounts: rows.map((row) => row.account), refused: [] } satisfies MirrorState;
+    return { _tag: "Started", handles, storage, accounts: rows.map((row) => row.account), refused: [] } satisfies StartedMirror;
   });
 
 const connected = Effect.gen(function* () {
@@ -77,7 +77,7 @@ const heldAccounts = Layer.mergeAll(
   Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
 );
 
-const installedAccounts = Layer.succeed(Installed)({ enrolled: Effect.succeed(["a", "b"].map((account) => ({ account, integration: "site", paused: false, bindings: [] }))), integrationOf: () => Option.none() });
+const installedAccounts = Layer.succeed(Installed)({ known: Effect.succeed(["a", "b"].map((account, at) => ({ account, integration: "site", number: at + 1, placement: "device", state: "active" as const }))), integrationOf: () => Option.none() });
 
 const grantOn = (selection: Grant["selection"], entries: Grant["entries"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, newTools: "level", known: [], entries });
 
@@ -93,7 +93,7 @@ const served = <A, E>(root: string, program: (client: Client) => Effect.Effect<A
         const profiles = path.join(root, "profiles.json");
         return yield* Effect.scoped(Effect.flatMap(connected, program)).pipe(
           Effect.provide(Layer.mergeAll(layerActionsFor(caller).pipe(Layer.provide(seams)), seams, layerProfiles(profiles).pipe(Layer.provide(seams)))),
-          Effect.provideService(Mirror, mirror),
+          Effect.provideService(Mirror, mirrorOf(mirror)),
         );
       }),
     ).pipe(Effect.provide(servicesAt(root))),
@@ -285,7 +285,7 @@ describe("storage reclaim", () => {
     expect((await prepared(root, "reclaim", "a", "unlink", id)).stdout).toContain("killed-after-unlink");
     const seen = await served(root, (client) =>
       Effect.gen(function* () {
-        const mirror = yield* Mirror;
+        const mirror = yield* (yield* Mirror).current;
         const recovered = mirror._tag === "Started" ? yield* mirror.storage.recovered : undefined;
         const receipt = yield* client["storage reclaim"]({ selections: [id] });
         return { recovered: recovered?.completed, receipt };

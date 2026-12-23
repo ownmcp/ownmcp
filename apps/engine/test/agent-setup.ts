@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import { buildLaunchers } from "../build.ts";
 import { filesystemOf } from "../src/clients/layer.ts";
 import { system } from "../src/system.ts";
 import { version } from "../src/version.ts";
+import { launchIn } from "./client-entry.ts";
 import { privateOnWindows } from "./configurator-fixture.ts";
 import { buildEngine, type Environment, isolatedEnvironment, july, open, row, run, scratch, script, startDaemon, verdict } from "./harness.ts";
 
@@ -17,23 +19,13 @@ const replyOf = (stdout: string): Reply => {
 
 const textOf = (value: unknown) => (typeof value === "string" ? value : "");
 
-const argsOf = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
-
-const entryIn = (text: string) => {
-  const table: unknown = Bun.TOML.parse(text);
-  const servers = isReply(table) && isReply(table["mcp_servers"]) ? table["mcp_servers"] : {};
-  const entry = isReply(servers["ownmcp"]) ? servers["ownmcp"] : {};
-  return { command: textOf(entry["command"]), args: argsOf(entry["args"]) };
-};
-
 await script(async () => {
   const work = scratch("agent-setup");
   privateOnWindows(work);
   const bin = path.join(work, "Own MCP", "bin");
   fs.mkdirSync(bin, { recursive: true });
   const engine = await buildEngine(bin);
-  const command = path.join(bin, system === "win32" ? "ownmcp.exe" : "ownmcp");
-  fs.copyFileSync(engine, command);
+  const [, stdio = ""] = await buildLaunchers(bin);
   const codexHome = path.join(work, "codex home");
   fs.mkdirSync(codexHome);
   const base = isolatedEnvironment();
@@ -53,7 +45,7 @@ await script(async () => {
   const connected = await cli(["client", "connect", "--client", "codex-cli"], projects[0] ?? work, { CODEX_HOME: path.join(work, "caller codex home") });
   const first = replyOf(connected.stdout);
   const step = isReply(first["step"]) ? first["step"] : {};
-  const entry = entryIn(qualified ? (fs.existsSync(destination) ? fs.readFileSync(destination, "utf8") : "") : textOf(step["entry"]));
+  const [command = "", ...args] = launchIn(qualified ? (fs.existsSync(destination) ? fs.readFileSync(destination, "utf8") : "") : textOf(step["entry"]));
 
   await row(
     qualified
@@ -68,16 +60,16 @@ await script(async () => {
     },
   );
 
-  await row("the entry holds the absolute installed command with spaces, stdio, the client profile and the installation id the daemon generated in its data directory", async () => {
+  await row("the entry holds the absolute path of the installed ownmcp-stdio with spaces, the client profile and the installation id the daemon generated in its data directory", async () => {
     const installations = [path.join(base["HOME"] ?? "", ".local", "share"), path.join(base["HOME"] ?? "", "Library", "Application Support"), data].map((root) => path.join(root, "dev.ownmcp.desktop", "installation"));
     const stored = installations.flatMap((file) => (fs.existsSync(file) ? [fs.readFileSync(file, "utf8").trim()] : []));
-    const seen = { command: entry.command, args: entry.args, stored };
-    return verdict(entry.command === fs.realpathSync.native(command) && stored.length === 1 && JSON.stringify(entry.args) === JSON.stringify(["stdio", "--client-profile", "default", "--installation", stored[0]]), JSON.stringify(seen));
+    const seen = { command, args, stored };
+    return verdict(command === fs.realpathSync.native(stdio) && stored.length === 1 && JSON.stringify(args) === JSON.stringify(["--client-profile", "codex-cli", "--installation", stored[0]]), JSON.stringify(seen));
   });
 
   for (const project of projects) {
-    await row(`the entry launches the installed command from ${path.basename(project)} and its session reaches the engine`, async () => {
-      const client = await july.connect({ command: entry.command, args: entry.args, env, cwd: project });
+    await row(`the entry launches the installed ownmcp-stdio from ${path.basename(project)} and its session reaches the engine`, async () => {
+      const client = await july.connect({ command, args, env, cwd: project });
       try {
         const result = await client.callTool("ownmcp_status_show", {});
         const status = isReply(result.structuredContent) ? result.structuredContent : {};

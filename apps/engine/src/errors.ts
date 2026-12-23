@@ -63,7 +63,7 @@ export class ResetPending extends Schema.TaggedError<ResetPending>()("ResetPendi
 export class ClientProfileUnknown extends Schema.TaggedError<ClientProfileUnknown>()("ClientProfileUnknown", { profile: Schema.String }) {
   override readonly [Runtime.errorExitCode] = 8;
   override get message() {
-    return `ClientProfileUnknown: No client profile is named ${this.profile} on this device.`;
+    return `ClientProfileUnknown: No client profile is named ${this.profile} on this device. Run ownmcp client connect for this assistant again.`;
   }
 }
 
@@ -79,6 +79,11 @@ export class PipeBusy extends Schema.TaggedError<PipeBusy>()("PipeBusy", { endpo
 export type EngineError = ClientProfileUnknown | DesktopAppNotRunning | EngineAlreadyRunning | EndpointUnsafe | EndpointForeign | EndpointUnavailable | OutputUnread;
 
 export class RecipeRefused extends Schema.TaggedError<RecipeRefused>()("RecipeRefused", { refusals: Schema.Number }) {
+  override readonly [Runtime.errorExitCode] = 1;
+  override readonly [Runtime.errorReported] = false;
+}
+
+export class ClaimsFailed extends Schema.TaggedError<ClaimsFailed>()("ClaimsFailed", { failed: Schema.Number }) {
   override readonly [Runtime.errorExitCode] = 1;
   override readonly [Runtime.errorReported] = false;
 }

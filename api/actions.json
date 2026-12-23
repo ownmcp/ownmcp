@@ -1657,12 +1657,17 @@
                 "integration": {
                   "type": "string"
                 },
+                "executionPlacement": {
+                  "type": "string"
+                },
                 "state": {
                   "type": "string",
                   "enum": [
                     "active",
                     "paused",
-                    "signedOut"
+                    "signedOut",
+                    "disconnected",
+                    "unsupported"
                   ]
                 }
               },
@@ -1670,6 +1675,7 @@
                 "selector",
                 "label",
                 "integration",
+                "executionPlacement",
                 "state"
               ],
               "additionalProperties": false
@@ -2143,6 +2149,12 @@
               },
               "settledAt": {
                 "type": "string"
+              },
+              "valueTooLarge": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
               }
             },
             "required": [
@@ -10161,10 +10173,10 @@
     }
   },
   "breaking": {
-    "base": "sha256:8050aacade9a76a78b7d822457a2dc3a0587c9c8c3bd7b1897c248a50798cbb4",
-    "candidate": "sha256:972264b133dd4f8d77d0a0e442db5c3e769c6ddb4a1688631e3a53c6735f33c9",
+    "base": "sha256:9271dbd522dd6b60e98a6ad3347d42a7ad636195d3b448d5bff8983776b1a778",
+    "candidate": "sha256:94c86fb9b633ca0a5c68b0777dc08bc9875964182b2bd7b6feac4e2dc1b60af3",
     "names": [
-      "activity device"
+      "account list"
     ]
   }
 }

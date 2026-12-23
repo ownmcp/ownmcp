@@ -510,6 +510,19 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["auth", "checkpoint"], []])).toEqual(["/auth/checkpoint/0"]);
   });
 
+  test("accept a signed-out marker as a path of the login page, and refuse any other marker and a path that a checkpoint marker shares", () => {
+    const marked = (signedOut: unknown, checkpoint: unknown = [{ location: "/checkpoint/challenge" }, { text: "/login" }]) => withMechanisms([["auth", "signedOut"], signedOut], [["auth", "checkpoint"], checkpoint]);
+    const at = (index: number) => `/auth/signedOut/${index}/location`;
+    expect({
+      login: marked([{ location: "/login" }, { location: "/checkpoint/lg/login" }]),
+      empty: marked([]).length > 0,
+      text: marked([{ text: "Sign in" }]).length > 0,
+      query: marked([{ location: "/login?next=1" }]),
+      above: marked([{ location: "/login" }, { location: "/checkpoint" }]),
+      below: marked([{ location: "/checkpoint/lg/login" }], [{ location: "/checkpoint/" }]),
+    }).toEqual({ login: [], empty: true, text: true, query: [at(0)], above: [at(1)], below: [at(0)] });
+  });
+
   test("declare read evidence on a paged list of rows alone, and never cache a paged list", () => {
     const evidence = { scope: "account", filter: [], order: "newestFirst", identity: "id", covered: ["id"], end: "#/end" };
     const on = (field: string, value: unknown) => withMechanisms([["operations", "listConversations", "evidence", field], value]);

@@ -79,6 +79,16 @@ test.describe("what the page shows", () => {
     await expect(accounts.getByRole("link")).toHaveCount(0);
   });
 
+  test("a disconnected account keeps its row and its size", async ({ page }) => {
+    const { accounts } = await open(page, { shown: stored(both) });
+    await page.evaluate(() => {
+      const access = window.ownmcpShell.access;
+      window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "linkedin-1" ? { ...held, label: "LinkedIn 1", state: "disconnected" as const } : held)) };
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(accounts).toHaveText(["LinkedInLinkedIn 1180 MB", "WhatsApp+1 415 555 0132130 MB"]);
+  });
+
   test("an account of unknown size makes the total a lower bound", async ({ page }) => {
     const { total, accounts } = await open(page, { shown: stored({ ...both, linkedin: unreadable, selections: temporary }) });
     await expect(accounts).toHaveText([/^LinkedIn.*Size unknown$/, /^WhatsApp.*130 MB$/]);

@@ -1,6 +1,6 @@
 import { Effect, Ref, Result, Schema } from "effect";
 import { type Binding, type Call, type Coverage, type ErrorClass, type Exchange, Generation, type RecordedReply, type ReplayCase, type WriteState } from "./cases.ts";
-import { type CompiledOperation, type CompiledRecipe, type Operand, type Paging, type RoleName, rolesOf, statusErrorOf, translateInput } from "./document.ts";
+import { type CompiledOperation, type CompiledRecipe, type Operand, type Paging, redirectErrorOf, type RoleName, rolesOf, statusErrorOf, translateInput } from "./document.ts";
 import { advance, type PageBinding, pageOf, type Sequence } from "./evidence.ts";
 import { isObject, type JsonObject, toolInputOf } from "./input.ts";
 import { buildRequest, type ConcreteRequest, matches, sameJson } from "./request.ts";
@@ -272,17 +272,11 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
       };
 
       const probes = new Set([...recipe.origins.values()].map(({ probe }) => probe));
-      const checkpointed = (url: URL, reply: RecordedReply, text: string, body: Body | undefined) => {
-        const redirected = reply.status >= 300 && reply.status < 400;
-        return (document.auth.checkpoint ?? []).some((marker) => {
-          if ("location" in marker) {
-            const location = reply.redirect ?? Object.entries(reply.headers ?? {}).find(([name]) => name.toLowerCase() === "location")?.[1];
-            const target = redirected && location !== undefined ? URL.parse(location, url.href) : null;
-            return target?.origin === url.origin && target.pathname.startsWith(marker.location);
-          }
-          if (redirected || !("text" in reply || "json" in reply)) return false;
-          return "text" in marker ? text.includes(marker.text) : selected(body, marker.selector) !== undefined;
-        });
+      const probeErrorOf = (url: URL, reply: RecordedReply, text: string, body: Body | undefined) => {
+        if (reply.status >= 300 && reply.status < 400) return redirectErrorOf(document, url.href, reply);
+        if (!("text" in reply || "json" in reply)) return undefined;
+        const marked = (document.auth.checkpoint ?? []).some((marker) => ("text" in marker ? text.includes(marker.text) : "selector" in marker && selected(body, marker.selector) !== undefined));
+        return marked ? "AccountCheckpoint" : undefined;
       };
 
       const call = (id: string, roles: ReadonlyMap<RoleName, Json>, paging: PagePosition = {}): Effect.Effect<Called, Halt> =>
@@ -329,7 +323,8 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const text = textOf(reply);
           const body = readBody(text);
           if (decision === undefined) {
-            if (reply.status !== 429 && probes.has(id) && checkpointed(url, reply, text, body)) return yield* refused("AccountCheckpoint");
+            const probeError = reply.status !== 429 && probes.has(id) ? probeErrorOf(url, reply, text, body) : undefined;
+            if (probeError !== undefined) return yield* refused(probeError);
             if (reply.status >= 300 && reply.status < 400) return yield* refused("Redirected");
             const mapped = statusErrorOf(document, reply.status);
             if (mapped !== undefined) return yield* refused(mapped);
@@ -337,7 +332,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
             if (declaration.subject !== undefined && selected(body, declaration.subject) !== binding.subject) return yield* refused("SessionChanged");
           }
           const projected = evaluate(operation.projection, text, operation.output.codec);
-          if (Result.isFailure(projected)) return yield* refused("UpstreamChanged");
+          if (Result.isFailure(projected)) return yield* refused(decision === undefined ? "UpstreamChanged" : "OutcomeUnknown");
           const next = declaration.paging?.kind === "cursor" || declaration.paging?.kind === "nextLink" ? cursorIn(body, declaration.paging.next) : Result.succeed(undefined);
           if (Result.isFailure(next)) return yield* refused(next.failure);
           return { value: projected.success, body, next: next.success, request };

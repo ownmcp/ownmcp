@@ -140,7 +140,8 @@ export type Entity = typeof Entity.Type;
 const Derived = Schema.Record(Name, Schema.Struct({ cookie: Schema.NonEmptyString, transform: Schema.Literals(["raw", "unquote"]) }));
 export type Derived = typeof Derived.Type;
 
-const CheckpointMarker = Schema.Union([Schema.Struct({ text: Schema.NonEmptyString }), Schema.Struct({ selector: Schema.String }), Schema.Struct({ location: Schema.String })]);
+const LocationMarker = Schema.Struct({ location: Schema.String });
+const CheckpointMarker = Schema.Union([Schema.Struct({ text: Schema.NonEmptyString }), Schema.Struct({ selector: Schema.String }), LocationMarker]);
 export type CheckpointMarker = typeof CheckpointMarker.Type;
 
 const authFields = <Error extends Schema.Top>(error: Error) => ({
@@ -152,7 +153,11 @@ const authFields = <Error extends Schema.Top>(error: Error) => ({
 });
 
 const Auth = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("browserSession"), ...authFields(Schema.Literals(["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged", "RequestDenied"])) }),
+  Schema.Struct({
+    kind: Schema.Literal("browserSession"),
+    ...authFields(Schema.Literals(["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged", "RequestDenied"])),
+    signedOut: Schema.optionalKey(Schema.NonEmptyArray(LocationMarker)),
+  }),
   Schema.Struct({ kind: Schema.Literal("anonymous"), ...authFields(Schema.Literals(["RateLimited", "Cooldown", "UpstreamChanged", "RequestDenied"])) }),
 ]).pipe(Schema.toTaggedUnion("kind"));
 
@@ -264,6 +269,17 @@ export const authorshipOf = (entity: Entity, row: Json, subject: string | undefi
 export const statusErrorOf = ({ auth }: RecipeDocument, status: number) => {
   const mapped = (auth.errors ?? []).find((entry) => entry.status === status)?.error;
   return status === 429 || mapped === "RateLimited" ? "Cooldown" : mapped;
+};
+
+export const signedOutMarkersOf = ({ auth }: RecipeDocument) => (auth.kind === "browserSession" ? (auth.signedOut ?? []) : []);
+
+export const redirectErrorOf = (document: RecipeDocument, sent: string, { headers = {}, redirect }: { readonly headers?: Readonly<Record<string, string>>; readonly redirect?: string }) => {
+  const location = redirect ?? Object.entries(headers).find(([name]) => name.toLowerCase() === "location")?.[1];
+  const target = location === undefined ? null : URL.parse(location, sent);
+  if (target === null || target.origin !== new URL(sent).origin) return undefined;
+  const reaches = (markers: ReadonlyArray<CheckpointMarker>) => markers.some((marker) => "location" in marker && target.pathname.startsWith(marker.location));
+  if (reaches(document.auth.checkpoint ?? [])) return "AccountCheckpoint";
+  return reaches(signedOutMarkersOf(document)) ? "SignedOut" : undefined;
 };
 
 export const normalizeOrigin = (origin: string): string | undefined => {
@@ -616,9 +632,20 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     if (limit.recommended > limit.maximum) refuse(["limits", "classes", name, "recommended"], "the recommended value exceeds the maximum");
   }
 
-  (document.auth.checkpoint ?? []).forEach((marker, index) => {
+  const locationAt = (path: Path, location: string) => {
+    if (/^\/[^?#]+$/u.test(location)) return location;
+    refuse(path, "a location marker is a path below / with no query or fragment");
+    return undefined;
+  };
+  const checkpoints = (document.auth.checkpoint ?? []).flatMap((marker, index) => {
     if ("selector" in marker) selectorAt(["auth", "checkpoint", index, "selector"], marker.selector);
-    if ("location" in marker && !/^\/[^?#]+$/u.test(marker.location)) refuse(["auth", "checkpoint", index, "location"], "a location marker is a path below / with no query or fragment");
+    return "location" in marker ? (locationAt(["auth", "checkpoint", index, "location"], marker.location) ?? []) : [];
+  });
+  signedOutMarkersOf(document).forEach((marker, index) => {
+    const path: Path = ["auth", "signedOut", index, "location"];
+    const location = locationAt(path, marker.location);
+    const shared = location === undefined ? undefined : checkpoints.find((checkpoint) => checkpoint.startsWith(location) || location.startsWith(checkpoint));
+    if (shared !== undefined) refuse(path, `the checkpoint marker ${shared} matches some of the same paths`);
   });
 
   const probe = own(document.operations, document.auth.probe);

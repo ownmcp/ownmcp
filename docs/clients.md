@@ -4,7 +4,7 @@
 
 `client detect` looks only at checked signals. A signal is checked on a system once the released program was installed there, was found by that signal, and was no longer found after its removal. A program is `found` when one checked signal is present, and `not found` when every signal of the program on that system is checked and absent. In every other case the answer is `unknown`. The command checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.
 
-`<ownmcp>` stands for the absolute path of the installed `ownmcp` command, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.
+`<ownmcp-stdio>` stands for the absolute path of the installed `ownmcp-stdio` program, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.
 
 `client connect` creates a missing personal file only where every copy of the program that it finds reports a build with an observed row of a passing `creation` on that system and filesystem, and `client undo` removes its own file only where every copy has one of a passing `removal`. Everywhere else both return the documented step for the user. A copy is an executable at a place that this page lists, or the first one in an absolute folder on the login path. A copy at any other place, such as an nvm folder, stays unseen.
 
@@ -30,9 +30,8 @@ Local stdio entry:
 {
   "mcpServers": {
     "ownmcp": {
-      "command": "<ownmcp>",
+      "command": "<ownmcp-stdio>",
       "args": [
-        "stdio",
         "--client-profile",
         "<profile>",
         "--installation",
@@ -77,9 +76,8 @@ Local stdio entry:
   "mcpServers": {
     "ownmcp": {
       "type": "stdio",
-      "command": "<ownmcp>",
+      "command": "<ownmcp-stdio>",
       "args": [
-        "stdio",
         "--client-profile",
         "<profile>",
         "--installation",
@@ -103,7 +101,7 @@ HTTP entry:
 }
 ```
 
-- Add for local stdio: `claude mcp add --transport stdio --scope user ownmcp -- <ownmcp> stdio --client-profile <profile> --installation <installation>`
+- Add for local stdio: `claude mcp add --transport stdio --scope user ownmcp -- <ownmcp-stdio> --client-profile <profile> --installation <installation>`
 - Add for HTTP: `claude mcp add --transport http --scope user ownmcp <address>/installations/<installation>/mcp`
 - Remove: `claude mcp remove ownmcp --scope user`
 
@@ -139,9 +137,8 @@ Local stdio entry:
 {
   "mcpServers": {
     "ownmcp": {
-      "command": "<ownmcp>",
+      "command": "<ownmcp-stdio>",
       "args": [
-        "stdio",
         "--client-profile",
         "<profile>",
         "--installation",
@@ -197,8 +194,8 @@ Local stdio entry:
 
 ```toml
 [mcp_servers.ownmcp]
-command = "<ownmcp>"
-args = ["stdio", "--client-profile", "<profile>", "--installation", "<installation>"]
+command = "<ownmcp-stdio>"
+args = ["--client-profile", "<profile>", "--installation", "<installation>"]
 ```
 
 HTTP entry:
@@ -208,7 +205,7 @@ HTTP entry:
 url = "<address>/installations/<installation>/mcp"
 ```
 
-- Add for local stdio: `codex mcp add ownmcp -- <ownmcp> stdio --client-profile <profile> --installation <installation>`
+- Add for local stdio: `codex mcp add ownmcp -- <ownmcp-stdio> --client-profile <profile> --installation <installation>`
 - Add for HTTP: `codex mcp add ownmcp --url <address>/installations/<installation>/mcp`
 - Remove: `codex mcp remove ownmcp`
 
@@ -234,8 +231,8 @@ Local stdio entry:
 
 ```toml
 [mcp_servers.ownmcp]
-command = "<ownmcp>"
-args = ["stdio", "--client-profile", "<profile>", "--installation", "<installation>"]
+command = "<ownmcp-stdio>"
+args = ["--client-profile", "<profile>", "--installation", "<installation>"]
 ```
 
 HTTP entry:
@@ -269,8 +266,8 @@ Local stdio entry:
 
 ```toml
 [mcp_servers.ownmcp]
-command = "<ownmcp>"
-args = ["stdio", "--client-profile", "<profile>", "--installation", "<installation>"]
+command = "<ownmcp-stdio>"
+args = ["--client-profile", "<profile>", "--installation", "<installation>"]
 ```
 
 HTTP entry:
@@ -280,7 +277,7 @@ HTTP entry:
 url = "<address>/installations/<installation>/mcp"
 ```
 
-- Add for local stdio: `grok mcp add ownmcp -- <ownmcp> stdio --client-profile <profile> --installation <installation>`
+- Add for local stdio: `grok mcp add ownmcp -- <ownmcp-stdio> --client-profile <profile> --installation <installation>`
 - Add for HTTP: `grok mcp add --transport http ownmcp <address>/installations/<installation>/mcp`
 - Remove: `grok mcp remove ownmcp`
 

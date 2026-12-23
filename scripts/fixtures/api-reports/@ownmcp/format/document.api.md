@@ -411,6 +411,9 @@ export const RecipeDocument: Schema.Struct<{
         readonly text: Schema.optionalKey<Schema.$Array<Schema.String>>;
     }>>>;
     readonly auth: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
+        readonly signedOut: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly location: Schema.String;
+        }>>>;
         readonly probe: Schema.String;
         readonly derived: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
             readonly cookie: Schema.NonEmptyString;
@@ -484,6 +487,12 @@ export const RecipeDocument: Schema.Struct<{
 export type RecipeDocument = typeof RecipeDocument.Type;
 
 // @public (undocumented)
+export const redirectErrorOf: (document: RecipeDocument, sent: string, input: {
+    readonly headers?: Readonly<Record<string, string>>;
+    readonly redirect?: string;
+}) => "SignedOut" | "AccountCheckpoint" | undefined;
+
+// @public (undocumented)
 export type Refusals = readonly [Refusal, ...Refusal[]];
 
 // @public (undocumented)
@@ -500,6 +509,13 @@ export type RoleName = typeof RoleName.Type;
 
 // @public (undocumented)
 export const rolesOf: (task: Task) => ReadonlyArray<readonly [RoleName, string]>;
+
+// @public (undocumented)
+export const signedOutMarkersOf: (input: RecipeDocument) => never[] | readonly [{
+    readonly location: string;
+}, ...{
+    readonly location: string;
+}[]];
 
 // @public (undocumented)
 export const statusErrorOf: (input: RecipeDocument, status: number) => "SignedOut" | "UpstreamChanged" | "RequestDenied" | "Cooldown" | undefined;

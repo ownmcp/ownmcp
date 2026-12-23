@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
@@ -29,8 +29,8 @@ import { type AccountLease, type PlatformCall, PlatformDispatcher, layerPlatform
 import { layerSettings } from "../src/settings.ts";
 import { EngineFenced } from "../src/errors.ts";
 import { AuthorityGate } from "../src/gate.ts";
-import { DeviceJournal, DispatchJournal, journalFile, SettingsFile, settingsFile } from "../src/platform.ts";
-import { accountsOf, layerNoAccounts } from "./admission-seams.ts";
+import { DeviceJournal, DeviceStores, DispatchJournal, journalFile, SettingsFile, settingsFile } from "../src/platform.ts";
+import { accountsOf, layerNoAccounts, mirrorIn } from "./admission-seams.ts";
 import { regranted } from "./grants.ts";
 import { actingAs, layerProfiles, owner, Principal, Profiles } from "../src/profiles.ts";
 import { keyFile, markerBody, markerId, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
@@ -115,7 +115,7 @@ const neighbouringNtfsIds = (file: string) => {
 
 type Fixture = ReturnType<typeof platformAt>;
 
-type Platform = Context.Context<Mirror | DeviceJournal | DispatchJournal | WriteJournal | MirrorAnswers | MirrorPages | SettingsFile>;
+type Platform = Context.Context<Mirror | DeviceStores | DeviceJournal | DispatchJournal | WriteJournal | MirrorAnswers | MirrorPages | SettingsFile>;
 
 const built = <A, E>(fixture: Fixture, use: (context: Platform) => Effect.Effect<A, E, Unicode | Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(Effect.flatMap(Layer.build(fixture.platform), use)).pipe(Effect.provideService(Unicode, unicode)));
@@ -235,7 +235,7 @@ describe("the engine opens its stores behind the fence", () => {
     }
   });
 
-  test("S3: a start without a fence store creates the fence, the installation id and the client journal, and leaves an empty storage inventory", async () => {
+  test("S3: a start without a fence store creates the fence, the installation id, the registry of accounts and the client journal, and leaves an empty storage inventory", async () => {
     const root = installation();
     const fixture = platformAt(root);
     const target = testEndpoint(installation());
@@ -244,7 +244,7 @@ describe("the engine opens its stores behind the fence", () => {
     const storage = await callAction(target, "storage show", {});
     const listed = readdirSync(root).sort();
     await daemonRun.stop();
-    expect({ listed, storage, keyCreations: fixture.keyCreations() }).toEqual({ listed: ["clients.sqlite", "clients.sqlite-shm", "clients.sqlite-wal", "engine.fence", "installation"], storage: { destinations: [], selections: [], accounts: [], other: { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } }, keyCreations: 0 });
+    expect({ listed, storage, keyCreations: fixture.keyCreations() }).toEqual({ listed: ["accounts.sqlite", "accounts.sqlite-shm", "accounts.sqlite-wal", "clients.sqlite", "clients.sqlite-shm", "clients.sqlite-wal", "engine.fence", "installation"], storage: { destinations: [], selections: [], accounts: [], other: { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } }, keyCreations: 0 });
   });
 
   test("S4a: an absent journal is created for an account and reopened", async () => {
@@ -252,7 +252,7 @@ describe("the engine opens its stores behind the fence", () => {
     await withFence(root);
     const fixture = platformAt(root);
     const status = await built(fixture, statusOf);
-    expect({ status, created: fixture.createdKeys(), opens: fixture.opens(journalFile(root)) }).toEqual({ status: { readiness: "ready" }, created: ["journal/dispatch", "journal/settings"], opens: 2 });
+    expect({ status, created: fixture.createdKeys(), opens: fixture.opens(journalFile(root)) }).toEqual({ status: { readiness: "ready" }, created: ["journal/dispatch", "journal/settings"], opens: 1 });
   });
 
   test("S4b: a retained journal without its key is key_missing and stays unopened", async () => {
@@ -296,7 +296,7 @@ describe("the engine opens its stores behind the fence", () => {
       const fixture = platformAt(root, { unavailable: (asked) => refusal === "StoreLocked" && asked.purpose === "mirror" && asked.account === "a" });
       const seen = await built(fixture, (context) =>
         Effect.gen(function* () {
-          const { handles } = started(Context.get(context, Mirror));
+          const { handles } = started(mirrorIn(context));
           const a = refusalOf(yield* Effect.exit(handles.borrow("a", ({ mirror }) => mirror.get("message", markerId("a")))));
           const counts = { opens: fixture.opens(file), mirrorKeys: fixture.createdKeys().filter((created) => created.startsWith("mirror/")).length };
           const b = yield* handles.borrow("b", ({ mirror }) => mirror.get("message", markerId("b")));
@@ -315,7 +315,7 @@ describe("the engine opens its stores behind the fence", () => {
     rmSync(keyFile(root, journalRef));
     const seen = await built(platformAt(root), (context) =>
       Effect.gen(function* () {
-        const { handles } = started(Context.get(context, Mirror));
+        const { handles } = started(mirrorIn(context));
         const row = yield* handles.borrow("a", ({ mirror }) => mirror.get("message", markerId("a")));
         const page = yield* handles.borrow("a", ({ mirror }) => search({ query: "zebra", accounts: [{ account: "a", scopes: ["granted"], mirror }] }));
         return { status: (yield* statusOf(context)).readiness, used: yield* usedOf(context), row: row?.body, hits: page.hits.map((hit) => hit.id) };
@@ -389,7 +389,7 @@ describe("the engine opens its stores behind the fence", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const context = yield* Layer.build(fixture.platform);
-          const { handles } = started(Context.get(context, Mirror));
+          const { handles } = started(mirrorIn(context));
           const borrowed = yield* Effect.exit(handles.borrow("a", () => Effect.void));
           yield* regranted(grant);
           const tool = yield* platformToolOf(whoami).pipe(Effect.provideServiceEffect(PlatformDispatcher, dispatcherOver(context, [enrolled("a")], lease)));
@@ -480,7 +480,7 @@ describe("the engine opens its stores behind the fence", () => {
     await seedAccounts(root);
     await seedClaim(root, true);
     const fixture = platformAt(root, { platform: "darwin", credentials: held });
-    const seen = await built(fixture, (context) => Effect.map(statusOf(context), ({ readiness }) => ({ mirror: Context.get(context, Mirror)._tag, journal: readiness })));
+    const seen = await built(fixture, (context) => Effect.map(statusOf(context), ({ readiness }) => ({ mirror: mirrorIn(context)._tag, journal: readiness })));
     expect({ ...seen, opens: fixture.opens(), keyCreations: fixture.keyCreations() }).toEqual({ mirror: "Unavailable", journal: "locked", opens: 0, keyCreations: 0 });
   });
 
@@ -491,7 +491,7 @@ describe("the engine opens its stores behind the fence", () => {
     const fixture = platformAt(root, { platform: "darwin" });
     const seen = await built(fixture, (context) =>
       Effect.gen(function* () {
-        const { handles } = started(Context.get(context, Mirror));
+        const { handles } = started(mirrorIn(context));
         return { journal: (yield* statusOf(context)).readiness, a: refusalOf(yield* Effect.exit(handles.borrow("a", () => Effect.void))) };
       }),
     );
@@ -535,7 +535,7 @@ describe("the device journal keeps its own failure classes", () => {
           const status = yield* statusOf(context);
           const journal = Context.get(context, WriteJournal);
           return {
-            mirror: Context.get(context, Mirror)._tag,
+            mirror: mirrorIn(context)._tag,
             readiness: status.readiness,
             cause: codeOf(status.cause),
             used: yield* usedOf(context),
@@ -564,7 +564,7 @@ describe("the device journal keeps its own failure classes", () => {
     const id = await seedClaim(root, false);
     const seen = await built(platformAt(root, { unicode: unicodeMissing }), (context) =>
       Effect.gen(function* () {
-        const mirror = Context.get(context, Mirror);
+        const mirror = mirrorIn(context);
         const found = yield* Context.get(context, WriteJournal).resolve(scope, id);
         return { mirror: mirror._tag === "Unavailable" && mirror.detail.startsWith("UnicodeUnavailable"), readiness: (yield* statusOf(context)).readiness, state: Option.map(found, ({ record }) => record.state) };
       }),
@@ -579,7 +579,7 @@ describe("the device journal keeps its own failure classes", () => {
     rmSync(keyFile(root, journalRef));
     const seen = await built(platformAt(root, { unicode: unicodeMissing }), (context) =>
       Effect.gen(function* () {
-        const mirror = Context.get(context, Mirror);
+        const mirror = mirrorIn(context);
         const status = yield* statusOf(context);
         return { mirror: mirror._tag === "Unavailable" && mirror.detail.startsWith("UnicodeUnavailable"), readiness: status.readiness, cause: refusalOf(Exit.fail(status.cause)) };
       }),
@@ -592,7 +592,7 @@ describe("the device journal keeps its own failure classes", () => {
     await seedAccounts(root);
     await built(platformAt(root), (context) =>
       Effect.gen(function* () {
-        const { handles } = started(Context.get(context, Mirror));
+        const { handles } = started(mirrorIn(context));
         const device = Context.get(context, DeviceJournal);
         for (const account of ["a", "b"]) {
           const claim = yield* device.use((journal) => Effect.map(journal.admit(budgetOf(), writeOf({ account, invalidates: [`message:k${account}`] })), ({ claim }) => claim.id));
@@ -633,14 +633,14 @@ describe("the device journal keeps its own failure classes", () => {
     await seedAccounts(root);
     await built(platformAt(root), (context) =>
       Effect.gen(function* () {
-        const { handles } = started(Context.get(context, Mirror));
+        const { handles } = started(mirrorIn(context));
         yield* handles.borrow("a", ({ mirror }) => Effect.andThen(mirror.put(cacheRow("c", "cached zebra", 0)), mirror.verified({ scope: "message", entity: "message", start: 0, end: 10, fenceEpoch: 0, kind: "searchable", members: [] })));
       }),
     );
     rmSync(keyFile(root, journalRef));
     const seen = await built(platformAt(root), (context) =>
       Effect.gen(function* () {
-        const { handles } = started(Context.get(context, Mirror));
+        const { handles } = started(mirrorIn(context));
         return yield* handles.borrow("a", ({ mirror, sql }) =>
           Effect.gen(function* () {
             const log = yield* search({ query: "marker", accounts: [{ account: "a", scopes: ["granted"], mirror }] });
@@ -668,7 +668,7 @@ describe("the platform dispatch runs behind the device journal", () => {
     await seedAccounts(root);
     await seedClaim(root, true);
     const fixture = platformAt(root);
-    const seen = await built(fixture, (context) => Effect.map(statusOf(context), ({ readiness }) => ({ mirror: Context.get(context, Mirror)._tag, journal: readiness })));
+    const seen = await built(fixture, (context) => Effect.map(statusOf(context), ({ readiness }) => ({ mirror: mirrorIn(context)._tag, journal: readiness })));
     expect({ ...seen, builds: fixture.builds() }).toEqual({ mirror: "Started", journal: "ready", builds: { carrier: 1, credentials: 1 } });
   });
 
@@ -727,7 +727,7 @@ describe("the platform dispatch runs behind the device journal", () => {
         Effect.gen(function* () {
           const { call } = yield* dispatcherOver(context, [enrolled("a")], lease);
           const answer = answerOf(yield* Effect.result(Effect.map(call(whoamiOn("a"), owner), ({ value }) => value)));
-          return { mirror: Context.get(context, Mirror)._tag, journal: (yield* statusOf(context)).readiness, answer, acquired: acquired().length };
+          return { mirror: mirrorIn(context)._tag, journal: (yield* statusOf(context)).readiness, answer, acquired: acquired().length };
         }),
       );
       expect(seen).toEqual({ mirror: "Absent", journal: retained ? "ready" : "absent", answer: "StoreLocked", acquired: 0 });
@@ -794,5 +794,198 @@ describe("the platform dispatch runs behind the device journal", () => {
       mutations: 0,
       claims: [["released", "not_sent"]],
     });
+  });
+});
+
+describe("a running engine creates the stores of its first account", () => {
+  const added = (context: Platform, account: string) =>
+    Effect.gen(function* () {
+      const stores = Context.get(context, DeviceStores);
+      yield* stores.create(account, "g1");
+      yield* stores.admit(account, "g1");
+    });
+
+  const asking = (context: Platform) =>
+    Effect.map(
+      dispatcherOver(
+        context,
+        [enrolled("a")],
+        scriptedLease(() => Effect.succeed(fixtureSite().executor)).lease,
+      ),
+      ({ call }) => Effect.map(Effect.result(Effect.map(call(whoamiOn("a"), owner), ({ value }) => value)), answerOf),
+    );
+
+  const answered = (fixture: Fixture) => built(fixture, (context) => Effect.flatten(asking(context)));
+
+  const refusedTag = <A>(work: Effect.Effect<A, { readonly _tag: string }>) => Effect.map(Effect.result(work), (result) => (Result.isFailure(result) ? result.failure._tag : "done"));
+
+  const everyKey = ["journal/fence", "journal/dispatch", "journal/settings", "mirror/a"];
+
+  test("S14: the account answers in the run that creates its stores, keeps its rows, and answers after a restart without a new key", async () => {
+    const root = installation();
+    const first = platformAt(root);
+    const running = await built(first, (context) =>
+      Effect.gen(function* () {
+        const ask = yield* asking(context);
+        const before = { mirror: mirrorIn(context)._tag, journal: (yield* statusOf(context)).readiness, answer: yield* ask };
+        yield* added(context, "a");
+        const { handles } = started(mirrorIn(context));
+        yield* handles.borrow("a", ({ mirror }) => mirror.put(cacheRow("kept", "kept zebra", 0)));
+        const now = Date.now();
+        const answers = Context.get(context, MirrorAnswers);
+        yield* answers.update("a", "message", "filled", filled({ body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000, scope: "message", text: "X", attribution: { author: null } }));
+        return { before, after: { mirror: mirrorIn(context)._tag, journal: (yield* statusOf(context)).readiness, answer: yield* ask }, filled: Option.isSome(yield* answers.get("a", "message", "filled")) };
+      }),
+    );
+    const second = platformAt(root);
+    const restarted = await answered(second);
+    expect({ running, restarted, keys: [first.createdKeys(), second.createdKeys()], kept: storeRows(root, "a", "SELECT body FROM entity WHERE id = 'kept'") }).toEqual({
+      running: { before: { mirror: "Absent", journal: "absent", answer: "StoreLocked" }, after: { mirror: "Started", journal: "ready", answer: { id: "a" } }, filled: true },
+      restarted: { id: "a" },
+      keys: [everyKey, []],
+      kept: [["kept zebra"]],
+    });
+  });
+
+  for (const point of ["commit", "close"] as const) {
+    test(`S15: a kill at the ${point === "commit" ? "first commit" : "last close"} of a new store leaves no part of it, and the next run creates the rest`, async () => {
+      const seen = await Promise.all(
+        ["fence", "journal", "settings", "mirror"].map(async (store) => {
+          const root = installation();
+          const spawned = Bun.spawn([process.execPath, path.join(import.meta.dir, "mirror-start-child.ts"), root, "connect", "a", `${store}-${point}`], { stdout: "pipe", stderr: "pipe" });
+          const [stdout] = await Promise.all([new Response(spawned.stdout).text(), spawned.exited]);
+          const files = { fence: mirrorLayout(root).fence, journal: journalFile(root), settings: settingsFile(root), mirror: mirrorLayout(root).fileOf("a", "g1") };
+          const made = Object.entries(files).flatMap(([name, file]) => (existsSync(file) ? [name] : []));
+          const next = await built(platformAt(root), (context) => Effect.andThen(added(context, "a"), Effect.flatten(asking(context))));
+          const left = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((file) => file.includes(".partial"));
+          return { store, stopped: stdout.trim().split("\n").at(-1), made, next, left };
+        }),
+      );
+      const stopped = (store: string) => `killed-after-${store}-${point}`;
+      expect(seen).toEqual([
+        { store: "fence", stopped: stopped("fence"), made: [], next: { id: "a" }, left: [] },
+        { store: "journal", stopped: stopped("journal"), made: ["fence"], next: { id: "a" }, left: [] },
+        { store: "settings", stopped: stopped("settings"), made: ["fence", "journal"], next: { id: "a" }, left: [] },
+        { store: "mirror", stopped: stopped("mirror"), made: ["fence", "journal", "settings"], next: { id: "a" }, left: [] },
+      ]);
+    }, 60_000);
+  }
+
+  test("S16: a key service that is locked at the start opens the stores in the same run after it is unlocked", async () => {
+    const root = installation();
+    await seedAccounts(root, ["a"]);
+    await built(platformAt(root), () => Effect.void);
+    let lockedNow = true;
+    const fixture = platformAt(root, { unavailable: () => lockedNow });
+    const seen = await built(fixture, (context) =>
+      Effect.gen(function* () {
+        const ask = yield* asking(context);
+        const { ensure } = Context.get(context, DeviceStores);
+        const whileLocked = { ensure: yield* refusedTag(ensure), answer: yield* ask };
+        lockedNow = false;
+        return { whileLocked, unlocked: { ensure: yield* refusedTag(ensure), answer: yield* ask } };
+      }),
+    );
+    expect({ ...seen, keys: fixture.createdKeys() }).toEqual({ whileLocked: { ensure: "StoreLocked", answer: "StoreLocked" }, unlocked: { ensure: "done", answer: { id: "a" } }, keys: [] });
+  });
+
+  test("S17: two requests at once create each store and each key once", async () => {
+    const root = installation();
+    const fixture = platformAt(root, { journalLookup: Effect.sleep("20 millis") });
+    const seen = await built(fixture, (context) =>
+      Effect.gen(function* () {
+        const both = yield* Effect.all([refusedTag(added(context, "a")), refusedTag(added(context, "a"))], { concurrency: "unbounded" });
+        return { both, answer: yield* Effect.flatten(asking(context)) };
+      }),
+    );
+    expect({ ...seen, keys: fixture.createdKeys() }).toEqual({ both: ["done", "done"], answer: { id: "a" }, keys: everyKey });
+  });
+
+  test("S18: a system whose stores are held creates no file and no key", async () => {
+    const root = installation();
+    const fixture = platformAt(root, { platform: "darwin" });
+    const seen = await built(fixture, (context) => refusedTag(added(context, "a")));
+    expect({ seen, opens: fixture.opens(), keys: fixture.createdKeys(), files: readdirSync(root) }).toEqual({ seen: "StoreLocked", opens: 0, keys: [], files: [] });
+  });
+
+  test("S19: a volume that fills while a store is created is named, leaves no part of the store, and the next request creates it", async () => {
+    const root = installation();
+    let full = true;
+    let creating: Connection | undefined;
+    const fixture = platformAt(root, {
+      afterOpen: (file, connection) => {
+        if (file.startsWith(journalFile(root))) creating = connection;
+      },
+      executed: (file, statement) => {
+        if (!full || creating === undefined || !file.startsWith(journalFile(root)) || !statement.startsWith("CREATE TABLE ownmcp_store")) return;
+        pragma(creating, "ROLLBACK");
+        throw Object.assign(new Error("database or disk is full"), { code: 13, osErrno: process.platform === "win32" ? 112 : 28 });
+      },
+    });
+    const seen = await built(fixture, (context) =>
+      Effect.gen(function* () {
+        const { ensure } = Context.get(context, DeviceStores);
+        const refused = yield* Effect.flip(ensure);
+        const left = readdirSync(path.dirname(journalFile(root)));
+        full = false;
+        yield* added(context, "a");
+        return { refused, left, answer: yield* Effect.flatten(asking(context)) };
+      }),
+    );
+    expect(seen).toEqual({ refused: { _tag: "StorageFull", store: "the device journal", limit: "volume" }, left: [], answer: { id: "a" } });
+  });
+
+  test("S24: a second request leaves a send that waits for its turn as it is", async () => {
+    const root = installation();
+    const seen = await built(platformAt(root), (context) =>
+      Effect.gen(function* () {
+        yield* added(context, "a");
+        const device = Context.get(context, DeviceJournal);
+        const id = yield* device.use((journal) => claimed(journal, "i-1"));
+        const state = device.use((journal) => Effect.map(journal.attemptInScope(scope, id), Option.map(({ attempt }) => attempt.state)));
+        const before = yield* state;
+        yield* Context.get(context, DeviceStores).ensure;
+        return { kept: Option.isSome(before), same: Option.getOrUndefined(before) === Option.getOrUndefined(yield* state) };
+      }),
+    );
+    expect(seen).toEqual({ kept: true, same: true });
+  });
+
+  test("S25: a request that fails after it opened a store closes that store, and the next one opens it", async () => {
+    const root = installation();
+    await seedAccounts(root, ["a"]);
+    await built(platformAt(root), () => Effect.void);
+    const isOpen = (connection: Connection) => {
+      try {
+        pragma(connection, "PRAGMA user_version");
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const outcomes = await Promise.all(
+      [mirrorLayout(root).fence, journalFile(root)].map((broken) => {
+        const connections: Array<Connection> = [];
+        let fails = true;
+        const fixture = platformAt(root, {
+          afterOpen: (file, connection) => {
+            if (file === broken) connections.push(connection);
+          },
+          executed: (file) => {
+            if (fails && file === broken) throw new Error("The fixture carrier refuses this store.");
+          },
+        });
+        return built(fixture, (context) =>
+          Effect.gen(function* () {
+            const { ensure } = Context.get(context, DeviceStores);
+            const refused = yield* refusedTag(ensure);
+            const open = connections.filter(isOpen).length;
+            fails = false;
+            return { refused: refused !== "done", tries: connections.length, open, next: yield* refusedTag(ensure) };
+          }),
+        );
+      }),
+    );
+    expect(outcomes).toEqual(Array.from({ length: 2 }, () => ({ refused: true, tries: 2, open: 0, next: "done" })));
   });
 });

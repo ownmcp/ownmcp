@@ -1,6 +1,6 @@
 import { Effect, JsonPatch, JsonPointer, JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
 import type { ReplayCase } from "./cases.ts";
-import { type CompiledOperation, type CompiledRecipe, rolesOf, type Task } from "./document.ts";
+import { type CompiledOperation, type CompiledRecipe, rolesOf, signedOutMarkersOf, type Task } from "./document.ts";
 import { type Gap, type GapBudget, gapBudget, type Located, within } from "./inclusion.ts";
 import { continuationOf, runCase } from "./replay.ts";
 import { sameJson } from "./request.ts";
@@ -364,6 +364,11 @@ const checkpointChanges = (released: CompiledRecipe, candidate: CompiledRecipe):
     ? []
     : [{ level: "major", direction: "document", path: "/auth/checkpoint", reason: "the candidate changes the markers that settle a reply as AccountCheckpoint" }];
 
+const signedOutChanges = (released: CompiledRecipe, candidate: CompiledRecipe): ReadonlyArray<Change> =>
+  sameJson(signedOutMarkersOf(released.document), signedOutMarkersOf(candidate.document))
+    ? []
+    : [{ level: "major", direction: "document", path: "/auth/signedOut", reason: "the candidate changes the redirect targets that settle a probe as SignedOut" }];
+
 const kindChanges = (released: CompiledRecipe, candidate: CompiledRecipe): ReadonlyArray<Change> =>
   released.document.auth.kind === candidate.document.auth.kind
     ? []
@@ -392,7 +397,7 @@ export const diffRecipes = (released: CompiledRecipe, candidate: CompiledRecipe,
     return [...changed(contractChanges(budget, tool, left, right)), ...callerObservations(tool, released, candidate, cases), ...changed(tasks)];
   });
   const toolChanges = observed.flatMap((observation) => (observation._tag === "Change" ? [observation.change] : []));
-  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases), ...entityChanges(released, candidate), ...kindChanges(released, candidate), ...checkpointChanges(released, candidate)];
+  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases), ...entityChanges(released, candidate), ...kindChanges(released, candidate), ...checkpointChanges(released, candidate), ...signedOutChanges(released, candidate)];
   const omitted: ReadonlyArray<Note> = budget.omitted > 0 ? [{ path: "", reason: `the comparison omits ${budget.omitted} further gap paths after its budget of reported gaps` }] : [];
   const notes = [...observed.flatMap((observation) => (observation._tag === "Note" ? [observation.note] : [])), ...omitted];
   const outside = changes.length === 0 ? JsonPatch.get(normalDocument(released.document), normalDocument(candidate.document)) : [];

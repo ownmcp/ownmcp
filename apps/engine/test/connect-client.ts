@@ -44,7 +44,7 @@ const noted = (clients: ReadonlyArray<string>, observations: ReadonlyArray<Obser
 };
 
 const expectedEntry = (where: Root, client: LocalClient) => {
-  const args = ["stdio", "--client-profile", "default", "--installation", installationOf(where)];
+  const args = ["--client-profile", "default", "--installation", installationOf(where)];
   return client.id === "claude-code" ? { type: "stdio", command: where.command, args } : { command: where.command, args };
 };
 
@@ -157,6 +157,10 @@ describe("the outcomes of a connect", () => {
 
   const cases: ReadonlyArray<Case> = [
     { name: "an equal full entry yields already_configured and no receipt", client: "claude-desktop", before: (where, client) => foreign(where, client, expectedEntry(where, client)), expected: "already_configured" },
+    { name: "an equal entry with the empty env that Claude Code 2.1.333 adds yields already_configured", client: "claude-code", before: (where, client) => foreign(where, client, { ...expectedEntry(where, client), env: {} }), expected: "already_configured" },
+    { name: "an equal entry with the enabled = true that Grok Build 1.0.116 adds yields already_configured", client: "grok-terminal", before: (where, client) => foreign(where, client, expectedEntry(where, client)).replace("\n\n[other]", "\nenabled = true\n\n[other]"), expected: "already_configured" },
+    { name: "an equal entry that is switched off yields NameInUse", client: "grok-terminal", before: (where, client) => foreign(where, client, expectedEntry(where, client)).replace("\n\n[other]", "\nenabled = false\n\n[other]"), expected: "NameInUse" },
+    { name: "an equal entry with a variable in its env yields NameInUse", client: "claude-code", before: (where, client) => foreign(where, client, { ...expectedEntry(where, client), env: { DEBUG: "1" } }), expected: "NameInUse" },
     { name: "a different entry at the alias yields NameInUse", client: "grok-build", before: (where, client) => foreign(where, client, { command: "/usr/bin/other", args: ["serve"] }), expected: "NameInUse" },
     { name: "a different TOML table at the alias yields NameInUse", client: "codex-cli", before: (where, client) => foreign(where, client, { command: "/usr/bin/other", args: ["serve"] }), expected: "NameInUse" },
     { name: "a vacant alias in an existing file yields the documented step", client: "claude-code", before: () => '{\n  "projects": {},\n  "mcpServers": { "other": { "command": "x" } }\n}\n', expected: "client_managed existing_file" },
@@ -196,7 +200,7 @@ describe("the outcomes of a connect", () => {
     const where = rootIn("outcome-step");
     prepareDirectory(where, definition("claude-code"));
     const outcome = await connectIn(where, "claude-code", { qualified: false });
-    const args = ["stdio", "--client-profile", "default", "--installation", installationOf(where)];
+    const args = ["--client-profile", "default", "--installation", installationOf(where)];
     expect(field(outcome, "step")).toEqual({
       kind: "add",
       key: "mcpServers.ownmcp",
@@ -438,7 +442,7 @@ describe("receipts and retries", () => {
     prepareDirectory(where, definition("grok-terminal"));
     const first = await connectIn(where, "grok-terminal");
     const file = destinationIn(where, definition("grok-terminal"));
-    const changed = (bytesOf(file) ?? "").replace("stdio", "--evil");
+    const changed = (bytesOf(file) ?? "").replace("--client-profile", "--evil");
     fs.writeFileSync(file, changed);
     const retried = await connectIn(where, "grok-terminal");
     expect({ error: "error" in retried ? retried.error : undefined, bytes: bytesOf(file) }).toEqual({ error: { _tag: "ClientRegistrationChanged", receipt: String(field(first, "receipt")) }, bytes: changed });
@@ -502,7 +506,7 @@ describe("receipts and retries", () => {
     expect({ again: installationOf(where), pattern: /^[a-z2-7]{26}$/u.test(id), entry }).toEqual({
       again: id,
       pattern: true,
-      entry: { mcp_servers: { ownmcp: { command: where.command, args: ["stdio", "--client-profile", "default", "--installation", id] } } },
+      entry: { mcp_servers: { ownmcp: { command: where.command, args: ["--client-profile", "default", "--installation", id] } } },
     });
   });
 });
@@ -786,7 +790,7 @@ describe("the receipt journal", () => {
     prepareDirectory(where, definition("claude-desktop"));
     await connectIn(where, "claude-desktop");
     const changed = destinationIn(where, definition("claude-desktop"));
-    fs.writeFileSync(changed, (bytesOf(changed) ?? "").replace("stdio", marker));
+    fs.writeFileSync(changed, (bytesOf(changed) ?? "").replace("--client-profile", marker));
     await connectIn(where, "claude-desktop");
     await undoIn(where, "claude-desktop");
     const stored = journalFiles(journalIn(where.data)).flatMap((file) => (fs.existsSync(file) ? [fs.readFileSync(file).toString("latin1")] : []));

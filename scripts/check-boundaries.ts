@@ -104,7 +104,7 @@ export const line: Line = {
         "clockworktz/tzdb": "1.0.2",
       },
       builtins: ["bun:ffi", "node:crypto", "node:fs", "node:fs/promises", "node:module", "node:net", "node:os", "node:path"],
-      fileBuiltins: { "bun:sqlite": ["apps/engine/src/clients/journal.ts"] },
+      fileBuiltins: { "bun:sqlite": ["apps/engine/src/account-registry.ts", "apps/engine/src/clients/journal.ts"] },
       transitive: { "@effect/platform-node-shared": "4.2.0", ws: "8.23.1" },
       types: { "@types/ws": "8.18.2", "@types/node": "26.6.11", "undici-types": "8.9.0" },
       build: {},
@@ -120,7 +120,7 @@ export const line: Line = {
       ...none,
       imports: { ...workspace("contracts", "format"), ...effect("", "crypto", "sql"), canonicalize: "5.1.0", clockworktz: "1.0.2", "clockworktz/tzdb": "1.0.2" },
     },
-    "packages/format": { ...none, imports: { ...workspace("contracts"), ...effect("") } },
+    "packages/format": { ...none, imports: { ...workspace("contracts"), ...effect("", "crypto") } },
     "packages/front": { ...none, imports: { ...workspace("contracts", "core"), ...effect("", "ai") } },
     "packages/icu": { ...none, imports: {}, builtins: ["bun:ffi", "node:crypto", "node:fs", "node:fs/promises", "node:os", "node:path", "node:zlib"] },
     "packages/mirror": {

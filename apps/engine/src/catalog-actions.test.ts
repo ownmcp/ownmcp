@@ -8,7 +8,7 @@ import { Effect, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";
-import { type Enrolled, Installed } from "./accounts.ts";
+import { Installed, type Known } from "./accounts.ts";
 import { layerActionsFor } from "./actions.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner } from "./profiles.ts";
 
@@ -50,9 +50,9 @@ const store = (grants: ReadonlyArray<Grant>) => {
 
 const logo = fs.readFileSync(new URL("../../../fixtures/site/recipe/icon.svg", import.meta.url), "utf8");
 
-const installed = (enrolled: ReadonlyArray<Enrolled>, recipes: Readonly<Record<string, CompiledRecipe>>) =>
+const installed = (known: ReadonlyArray<Known>, recipes: Readonly<Record<string, CompiledRecipe>>) =>
   Layer.succeed(Installed)({
-    enrolled: Effect.succeed(enrolled),
+    known: Effect.succeed(known),
     integrationOf: (integration) => Option.map(Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined), (recipe) => ({ recipe, logo })),
   });
 
@@ -73,7 +73,7 @@ const wire = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: S["Typ
   Schema.decodeUnknownSync(schema)(JSON.parse(JSON.stringify(Schema.encodeUnknownSync(schema)(value, { onExcessProperty: "error" }))), { onExcessProperty: "error" });
 
 const actionsOf = (recipe: CompiledRecipe, integration = "site") =>
-  served(owner, [hidingGrant], installed([{ account: "a1", integration: "site", paused: false, bindings: [] }], { site: recipe }), (client) =>
+  served(owner, [hidingGrant], installed([{ account: "a1", integration: "site", number: 1, placement: "device", state: "active" }], { site: recipe }), (client) =>
     Effect.map(client["integration actions"]({ integration }), (answer) => wire(integrationActions.successSchema, answer)),
   );
 
@@ -110,29 +110,31 @@ describe("integration actions", () => {
   });
 });
 
-const accounts: ReadonlyArray<Enrolled> = [
-  { account: "s-2", integration: "site", paused: true, bindings: [] },
-  { account: "o-1", integration: "other", paused: false, bindings: [] },
-  { account: "s-1", integration: "site", paused: false, bindings: [] },
+const accounts: ReadonlyArray<Known> = [
+  { account: "s-b", integration: "site", number: 2, placement: "device", state: "paused" },
+  { account: "o-1", integration: "other", number: 1, placement: "device", state: "active" },
+  { account: "s-c", integration: "site", number: 10, placement: "cloud", state: "unsupported" },
+  { account: "s-a", integration: "site", number: 3, placement: "device", state: "disconnected" },
 ];
 
 const listed = (caller: ActionCaller, grants: ReadonlyArray<Grant>) =>
   served(caller, grants, installed(accounts, { site: plain }), (client) => Effect.map(client["account list"]({}), (answer) => wire(accountList.successSchema, answer)));
 
 describe("account list", () => {
-  test("lists active and paused accounts of every integration by integration, then selector", async () => {
+  test("lists the accounts of every integration by integration, then number, each with its placement and state", async () => {
     expect(await listed(owner, [])).toStrictEqual({
       accounts: [
-        { selector: "o-1", label: "other 1", integration: "other", state: "active" },
-        { selector: "s-1", label: "Fixture site 1", integration: "site", state: "active" },
-        { selector: "s-2", label: "Fixture site 2", integration: "site", state: "paused" },
+        { selector: "o-1", label: "other 1", integration: "other", executionPlacement: "device", state: "active" },
+        { selector: "s-b", label: "Fixture site 2", integration: "site", executionPlacement: "device", state: "paused" },
+        { selector: "s-a", label: "Fixture site 3", integration: "site", executionPlacement: "device", state: "disconnected" },
+        { selector: "s-c", label: "Fixture site 10", integration: "site", executionPlacement: "cloud", state: "unsupported" },
       ],
     });
   });
 
   test("lists to a client only the accounts that its grant opens at read or read and write", async () => {
     const entry = (account: string, level: "none" | "read") => ({ kind: "account" as const, account, integration: "site", level, exceptions: [] });
-    const named: Grant = { principal: { entry: "stdio", profile: "work" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [entry("s-1", "none"), entry("s-2", "read")] };
-    expect(await listed(actingAs("work"), [named])).toStrictEqual({ accounts: [{ selector: "s-2", label: "Fixture site 2", integration: "site", state: "paused" }] });
+    const named: Grant = { principal: { entry: "stdio", profile: "work" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [entry("s-b", "none"), entry("s-a", "read")] };
+    expect(await listed(actingAs("work"), [named])).toStrictEqual({ accounts: [{ selector: "s-a", label: "Fixture site 3", integration: "site", executionPlacement: "device", state: "disconnected" }] });
   });
 });

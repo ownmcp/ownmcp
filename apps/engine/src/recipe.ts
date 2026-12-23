@@ -1,9 +1,10 @@
+import { checkClaims, type ClaimVerdict, validateClaims } from "@ownmcp/format/claims";
 import { type Change, diffRecipes } from "@ownmcp/format/diff";
 import { casesFile, checkDirectory, type FileRefusal } from "@ownmcp/format/directory";
 import { type CaseFailure, type CaseVerdict, runCases, writesWithoutRepeat } from "@ownmcp/format/replay";
-import { Console, Effect } from "effect";
+import { Clock, Console, Effect, FileSystem, Result } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { CasesFailed, RecipeRefused } from "./errors.ts";
+import { CasesFailed, ClaimsFailed, RecipeRefused } from "./errors.ts";
 
 const directory = Argument.String("directory").pipe(Argument.withDescription("The recipe directory."));
 const json = Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the result as one line of JSON."));
@@ -72,6 +73,35 @@ const test = Command.make("test", { directory, json }, ({ directory, json }) =>
   }),
 ).pipe(Command.withDescription("Runs the replay cases of a recipe directory offline against their recorded exchanges."));
 
+const entriesFile = Flag.String("entries").pipe(Flag.withDescription("The file with the evidence entries of the replay cases."));
+const requireCurrent = Flag.Boolean("require-current").pipe(Flag.withDefault(false), Flag.withDescription("Fails for an expired entry and for a case without an entry."));
+
+const claimLines = ({ id, case: name, state, reviewBy, reasons }: ClaimVerdict) => [`${state} ${id} ${name}${reviewBy === undefined ? "" : `, review by ${reviewBy}`}`, ...reasons.map((reason) => `  ${reason}`)].join("\n");
+
+const evidence = Command.make("evidence", { directory, entries: entriesFile, requireCurrent, json }, ({ directory, entries: file, requireCurrent, json }) =>
+  Effect.gen(function* () {
+    const { recipe, cases } = yield* checked(directory, true, json);
+    const fs = yield* FileSystem.FileSystem;
+    const bytes = yield* Effect.result(fs.readFile(file));
+    if (Result.isFailure(bytes)) return yield* refuse([{ file, declaration: "", field: "", pointer: "", reason: "the file cannot be read" }], json);
+    const claims = validateClaims(bytes.success);
+    if (Result.isFailure(claims)) return yield* refuse(claims.failure.map((refusal) => ({ ...refusal, file })), json);
+    const { entries, uncovered } = yield* checkClaims(recipe, cases, claims.success, yield* Clock.currentTimeMillis);
+    const count = (state: ClaimVerdict["state"]) => entries.filter((entry) => entry.state === state).length;
+    const [current, expired, failed] = [count("current"), count("expired"), count("failed")];
+    const blocking = failed + (requireCurrent ? expired + uncovered.length : 0);
+    if (json) {
+      const report = { current, expired, failed, uncovered, entries };
+      yield* Console.log(JSON.stringify(blocking === 0 ? report : { error: { _tag: "ClaimsFailed", ...report } }));
+    } else {
+      yield* Effect.forEach(entries, (entry) => (entry.state === "failed" ? Console.error(claimLines(entry)) : Console.log(claimLines(entry))), { discard: true });
+      yield* Effect.forEach(uncovered, (name) => Console.log(`uncovered ${name}`), { discard: true });
+      yield* Console.log(`${current} current, ${expired} expired, ${failed} failed, ${uncovered.length} cases without an entry`);
+    }
+    if (blocking > 0) return yield* new ClaimsFailed({ failed: blocking });
+  }),
+).pipe(Command.withDescription("Checks the evidence entries of a recipe directory against its replay cases and their review dates."));
+
 const changeLine = ({ level, direction, path, reason, witness }: Change) => `${level} ${direction} ${path === "" ? "/" : path}: ${reason}${witness === undefined ? "" : `; witness ${JSON.stringify(witness)}`}`;
 
 const released = Argument.String("released").pipe(Argument.withDescription("The released recipe directory."));
@@ -88,4 +118,4 @@ const diff = Command.make("diff", { released, candidate, json }, ({ released, ca
   }),
 ).pipe(Command.withDescription("Compares a candidate recipe directory with the released one and names the release level it requires."));
 
-export const recipe = Command.make("recipe").pipe(Command.withSubcommands([validate, test, diff]), Command.withDescription("Checks, tests and compares recipe directories."));
+export const recipe = Command.make("recipe").pipe(Command.withSubcommands([validate, test, evidence, diff]), Command.withDescription("Checks, tests and compares recipe directories."));

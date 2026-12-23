@@ -10,11 +10,11 @@ import { selected } from "@ownmcp/mirror/rotation";
 import { storageReport } from "@ownmcp/mirror/storage-doctor";
 import { StoreRefused } from "@ownmcp/mirror/store";
 import { Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
-import { Context, Effect, Exit, Fiber, Layer, Logger } from "effect";
-import { layerNoPlatform } from "../test/admission-seams.ts";
+import { Effect, Exit, Fiber, Layer, Logger } from "effect";
+import { layerNoPlatform, mirrorIn } from "../test/admission-seams.ts";
 import { countedCarrier, fileCredentials, hasKey, journalServicesAt, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
 import { layerActions } from "./actions.ts";
-import { daemonWith, layerMirror, Mirror, type MirrorPlace, type MirrorState, mirrorLayout, openFence } from "./daemon.ts";
+import { daemonWith, layerMirror, type MirrorPlace, type MirrorState, mirrorLayout, openFence } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
 import { callerOver } from "./rpc.ts";
 import { SessionTransport } from "./session.ts";
@@ -92,7 +92,7 @@ const running = async (place: MirrorPlace) => {
   const mirror = Promise.withResolvers<MirrorState>();
   const logs: string[] = [];
   const logger = Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]);
-  const stores = Layer.tap(layerMirror(place), (context) => Effect.sync(() => mirror.resolve(Context.get(context, Mirror))));
+  const stores = Layer.tap(layerMirror(place), (context) => Effect.sync(() => mirror.resolve(mirrorIn(context))));
   const engine = Effect.scoped(
     Effect.gen(function* () {
       const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => undefined });
