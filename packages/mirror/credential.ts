@@ -68,7 +68,7 @@ export const keyFor = (ref: CredentialRef, generation: "fresh" | "retained") =>
   });
 
 export const removedWith = (credentials: Credentials["Service"]) => (ref: CredentialRef) =>
-  Effect.flatMap(credentials.remove(ref), (removed) => (removed._tag === "Unavailable" ? Effect.die(new StoreLocked({ cause: removed.cause })) : Effect.succeed(removed._tag === "Removed")));
+  Effect.flatMap(credentials.remove(ref), (removed) => (removed._tag === "Unavailable" ? Effect.fail(new StoreLocked({ cause: removed.cause })) : Effect.succeed(removed._tag === "Removed")));
 
 export type StoreState = "ready" | "locked" | "key_missing" | "closed" | "unknown";
 
