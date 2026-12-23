@@ -138,7 +138,7 @@ describe("the calls that change this device", () => {
     });
   });
 
-  test("read unknown when the engine cannot tell whether the change was saved", async () => {
+  test("read failed when the change could not be saved", async () => {
     const place = installation();
     const data = path.dirname(place.profiles);
     const outcomes = await served(place, (client) =>
@@ -152,8 +152,8 @@ describe("the calls that change this device", () => {
       }),
     );
     expect(outcomes).toEqual([
-      ["client grant", { kind: "unknown" }],
-      ["client group", { kind: "unknown" }],
+      ["client grant", { kind: "failed", error: "NotSaved" }],
+      ["client group", { kind: "failed", error: "NotSaved" }],
     ]);
   });
 
