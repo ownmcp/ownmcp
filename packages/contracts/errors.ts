@@ -131,7 +131,7 @@ const storageLimits: { readonly [L in Member<"StorageFull">["limit"]]: (store: s
   cannotGrow: (store) => `${store} could not grow. Free space at its destination; storage show lists the space of each destination.`,
 };
 
-const unpaused = ({ accountRuns }: { readonly accountRuns?: true }) => (accountRuns === undefined ? [] : engineText("The account is not paused, so it still runs."));
+const unpaused = ({ accountRuns }: { readonly accountRuns?: true }) => (accountRuns === undefined ? [] : engineText("The account is not paused, so assistants can still use it."));
 
 const configReasons: { readonly [R in Member<"InvalidConfig">["reason"]]: string } = {
   malformed: "The file is malformed.",
