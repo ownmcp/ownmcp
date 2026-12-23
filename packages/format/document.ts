@@ -443,6 +443,13 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
 
   const contractOf = contracts();
   const addressing = new Map<string, ReadonlySet<string>>();
+  const entityField = (path: Path, entity: Entity, fragment: string) => {
+    const selector = selectorAt(path, fragment);
+    const field = selector === undefined ? undefined : schemaAt(entity.schema, selector.path, definitionsOf(entity.schema));
+    if (selector !== undefined && field === undefined) refuse(path, `the entity schema declares no field at ${fragment}`);
+    return field;
+  };
+
   const entityKeys = new Map<string, number>();
   for (const [name, entity] of Object.entries(entities)) {
     const at = (...rest: Path): Path => ["entities", name, ...rest];
@@ -452,18 +459,12 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     if (keySchema === undefined || !requiredOf(entity.schema).includes(entity.key)) refuse(at("key"), `the key ${entity.key} is a required field of the entity schema`);
     else if (imported !== undefined) entityKeys.set(name, contractOf(keySchema, definitionsOf(entity.schema)));
     if (entity.legacy !== undefined && (entity.legacy === entity.key || !Object.hasOwn(fields, entity.legacy))) refuse(at("legacy"), `the legacy key ${entity.legacy} is a field of the entity schema apart from its key`);
-    const rowField = (path: Path, fragment: string) => {
-      const selector = selectorAt(path, fragment);
-      const field = selector === undefined ? undefined : schemaAt(entity.schema, selector.path, definitionsOf(entity.schema));
-      if (selector !== undefined && field === undefined) refuse(path, `the entity schema declares no field at ${fragment}`);
-      return field;
-    };
-    if (entity.direction !== undefined) rowField(at("direction", "at"), entity.direction.at);
+    if (entity.direction !== undefined) entityField(at("direction", "at"), entity, entity.direction.at);
     if (entity.direction !== undefined && entity.direction.outgoing === entity.direction.incoming) refuse(at("direction"), "the outgoing and incoming values differ");
-    if (entity.author !== undefined) rowField(at("author"), entity.author);
-    if (entity.authorName !== undefined) rowField(at("authorName"), entity.authorName);
+    if (entity.author !== undefined) entityField(at("author"), entity, entity.author);
+    if (entity.authorName !== undefined) entityField(at("authorName"), entity, entity.authorName);
     for (const [position, fragment] of (entity.text ?? []).entries()) {
-      const field = rowField(at("text", String(position)), fragment);
+      const field = entityField(at("text", String(position)), entity, fragment);
       if (field !== undefined && !typesOf(field).includes("string")) refuse(at("text", String(position)), `the entity schema declares no string field at ${fragment}`);
     }
     if (entity.core !== undefined) {
@@ -788,14 +789,17 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   }
 
   for (const [name, view] of Object.entries(document.views ?? {})) {
-    if (!Object.hasOwn(entities, name)) refuse(["views", name], `entities declares no ${name}`);
+    const entity = own(entities, name);
+    if (entity === undefined) refuse(["views", name], `entities declares no ${name}`);
     const bindings = Object.entries(view.bindings ?? {});
     const template = viewAt(["views", name, "html"], () => compileTemplate(view.html));
     viewAt(["views", name, "css"], () => checkStyleSheet(view.css ?? ""));
     for (const field of new Set(template?.fields)) if (!bindings.some(([binding]) => binding === field)) refuse(["views", name, "html"], `bindings declares no ${field} for {{ ${field} }}`);
     for (const [binding, fragment] of bindings) {
-      selectorAt(["views", name, "bindings", binding], fragment);
-      if (template !== undefined && !template.fields.includes(binding)) refuse(["views", name, "bindings", binding], `the template holds no {{ ${binding} }}`);
+      const place = ["views", name, "bindings", binding];
+      if (entity === undefined) selectorAt(place, fragment);
+      else entityField(place, entity, fragment);
+      if (template !== undefined && !template.fields.includes(binding)) refuse(place, `the template holds no {{ ${binding} }}`);
     }
   }
 

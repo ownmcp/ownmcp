@@ -133,7 +133,7 @@ describe("validateRecipe", () => {
           [["operations", "readConversation", "output", "entity"], "thread"],
           [["operations", "sendMessage", "request", "slots", "text"], { from: "input", field: "body" }],
           [["operations", "sendMessage", "request", "slots", "csrf"], { from: "auth", value: "xsrf" }],
-          [["views", "post"], { html: "" }],
+          [["views", "post"], { html: "<p>{{ title }}</p>", bindings: { title: "#/title" } }],
         ),
       ),
     ).toEqual([
@@ -156,7 +156,7 @@ describe("validateRecipe", () => {
       handler: viewed({ html: '<p onclick="alert(1)">{{ title }}</p>', bindings }),
       remote: viewed({ html: "<p>{{ title }}</p>", css: "p { background: url(https://example.com/a.png) }", bindings }),
       unbound: viewed({ html: "<p>{{ title }} {{ peer }}</p>", bindings }),
-      unread: viewed({ html: "<p>{{ title }}</p>", bindings: { ...bindings, peer: "#/peer" } }),
+      unread: viewed({ html: "<p>{{ title }}</p>", bindings: { ...bindings, peer: "#/id" } }),
     }).toEqual({
       bound: [],
       script: ["/views/conversation/html"],
@@ -165,6 +165,12 @@ describe("validateRecipe", () => {
       unbound: ["/views/conversation/html"],
       unread: ["/views/conversation/bindings/peer"],
     });
+  });
+
+  test("refuses a view that shows a field the entity does not declare, and accepts an optional one", () => {
+    const shown = (fragment: string) => refusalsOf(edited([["views", "conversation"], { html: "<p>{{ title }}</p>", bindings: { title: fragment } }]));
+    const refused = [{ declaration: "views.conversation.bindings", field: "title", pointer: "/views/conversation/bindings/title" }];
+    expect({ required: shown("#/id"), optional: shown("#/title"), undeclared: shown("#/subject"), below: shown("#/title/text") }).toEqual({ required: [], optional: [], undeclared: refused, below: refused });
   });
 
   test("refuses a role output read by a role that does not follow it, and a role with the wrong effect", () => {
