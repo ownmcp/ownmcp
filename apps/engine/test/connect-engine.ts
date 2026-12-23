@@ -39,7 +39,7 @@ export const scriptedBrowser = (root: string) => {
   const retired: Array<string> = [];
   const rested: Array<string> = [];
   const open = new Map<string, Shown | undefined>();
-  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; report?: SignInReport | "no answer" | undefined } = {};
+  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; report?: SignInReport | "no answer" | undefined } = {};
   const leaving = new Map<string, Deferred.Deferred<void, SessionUnavailable>>();
   const through = (held: Gate | undefined) => held?.wait ?? Effect.void;
   const lease = Layer.effect(AccountLease)(
@@ -101,12 +101,15 @@ export const scriptedBrowser = (root: string) => {
           }),
         rest: (key) => Effect.sync(() => void rested.push(key)),
         retire: (key) =>
-          Effect.sync(() => {
-            retired.push(key);
-            open.get(key)?.end("scopeClosed");
-            const gone = leaving.get(key);
-            if (gone !== undefined) Deferred.doneUnsafe(gone, Effect.fail(new SessionUnavailable({ account: key })));
-          }),
+          Effect.andThen(
+            through(script.retiring),
+            Effect.sync(() => {
+              retired.push(key);
+              open.get(key)?.end("scopeClosed");
+              const gone = leaving.get(key);
+              if (gone !== undefined) Deferred.doneUnsafe(gone, Effect.fail(new SessionUnavailable({ account: key })));
+            }),
+          ),
       };
     }),
   );

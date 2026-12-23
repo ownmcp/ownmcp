@@ -12,7 +12,7 @@ import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, 
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { scratch } from "../test/harness.ts";
 import { keyFile } from "../test/mirror-start.ts";
-import { actionOver, callAction, fixtureRecipe, integration, openIntegration, platformAt, seedAccounts, shifted, storeRows } from "../test/platform-engine.ts";
+import { actionOver, callAction, fixtureRecipe, fixtureRecipes, integration, openIntegration, platformAt, seedAccounts, shifted, storeRows } from "../test/platform-engine.ts";
 import { answerOf, assistantAt, closeAll, decodeAttempts, gate, grantedIn, inRegistry, until } from "../test/registered-accounts.ts";
 import { foldersIn, inFenceFile, keysIn, signedInAs, storesIn } from "../test/saved-accounts.ts";
 import { freshSelector } from "./account-registry.ts";
@@ -683,6 +683,41 @@ describe("an add and a repair of one site", () => {
     const repair = await engine.start({ account });
     await engine.waits(repair);
     expect({ add: await engine.send({ integration }), repair: stateOf(await engine.follow(repair)) }).toEqual({ add: { error: "AccountLimitReached" }, repair: "waiting" });
+  });
+
+  test("do not join while a disconnect ends the repair: the add gets its own window after that, and the account comes back", async () => {
+    const { root, engine, browser, account } = await withAnn("join-disconnect");
+    signedOut(root, account);
+    const repair = await engine.start({ account });
+    await engine.waits(repair);
+    const retiring = gate();
+    browser.script.retiring = retiring;
+    const disconnecting = callAction(engine.target, "account disconnect", { account });
+    await retiring.reached;
+    const add = await engine.start({ integration });
+    const during = stateOf(await engine.follow(add));
+    retiring.open();
+    await disconnecting;
+    const ended = await engine.ends(repair);
+    await engine.waits(add);
+    browser.signsIn("ann");
+    browser.closes();
+    expect({ apart: add !== repair, during, ended, added: await engine.ends(add) }).toEqual({
+      apart: true,
+      during: "opening",
+      ended: { state: "cancelled", attempt: repair, by: "engine" },
+      added: { state: "connected", attempt: add, account },
+    });
+  });
+
+  test("of two sites stand beside each other: the add does not wait for the window of the repair", async () => {
+    const recipes = new Map([...fixtureRecipes, ["another-site", siteRecipeWith({ id: "another-site" })]]);
+    const { root, engine, browser, account } = await withAnn("join-sites", { recipes });
+    signedOut(root, account);
+    await engine.waits(await engine.start({ account }));
+    const add = await engine.start({ integration: "another-site" });
+    await until(async () => browser.openWindows() === 2);
+    expect({ add: stateOf(await engine.follow(add)), windows: browser.openWindows() }).toEqual({ add: "waiting", windows: 2 });
   });
 
   test("leave two disconnected accounts apart: each repair has its own attempt and window", async () => {

@@ -180,7 +180,7 @@ const make = Effect.gen(function* () {
   const addsOf = (integration: string) => among((held) => held.kind === "add" && held.integration === integration);
 
   const joinedBy = (target: Add | Repair) => {
-    if (target.kind === "add") return among((held) => held.integration === target.integration);
+    if (target.kind === "add") return among((held) => held.integration === target.integration && (held.kind === "add" || !held.connected));
     return [...repairsOf(target.account), ...(target.connected ? [] : addsOf(target.integration))];
   };
 
