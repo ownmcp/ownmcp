@@ -120,6 +120,10 @@ const decodeToml = (text: string): { readonly _tag: "Value"; readonly value: unk
   }
 };
 
+const isDefault = (name: string, value: Json) => (name === "env" && isObject(value) && Object.keys(value).length === 0) || (name === "enabled" && value === true);
+
+const withoutDefaults = (entry: Json | undefined) => (isObject(entry) ? Object.fromEntries(Object.entries(entry).filter(([name, value]) => !isDefault(name, value))) : entry);
+
 export const decodeDocument = (format: Format, text: string): Decoded => {
   const decoded = format.format === "json" ? decodeJson(text) : decodeToml(text);
   if (decoded._tag === "Invalid") return decoded;
@@ -128,7 +132,7 @@ export const decodeDocument = (format: Format, text: string): Decoded => {
   const servers = decoded.value[table];
   if (servers === undefined) return { _tag: "Decoded", entry: undefined };
   if (!isObject(servers)) return { _tag: "Invalid", reason: "malformed" };
-  return { _tag: "Decoded", entry: servers[alias] };
+  return { _tag: "Decoded", entry: withoutDefaults(servers[alias]) };
 };
 
 export const argumentAfter = (entry: Json | undefined, flag: string) => {

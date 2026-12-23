@@ -95,7 +95,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const unresolvedOf = (operation: Operation, step: Step) => ({ state: "unresolved" as const, operation: operation.id, destination: operation.path, observed: observedOf(operation.outcome), step });
 
-  const publish = (client: LocalClient, planned: Planned, id: string, wanted: Intended): Effect.Effect<Connected, CatalogError> =>
+  const publish = (client: LocalClient, planned: Planned, id: string, wanted: Intended, ready: Effect.Effect<void, CatalogError>): Effect.Effect<Connected, CatalogError> =>
     Effect.gen(function* () {
       const bytes = encoder.encode(entryText(client.format, wanted.entry));
       const staged = stageOf(planned.path, id);
@@ -108,6 +108,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       const { generation } = written;
       yield* journal.advance(id, "staged", generation);
       yield* reached("connect:recorded");
+      yield* Effect.tapError(observedBy(id, ready), () => removeFile(staged));
       const linked = yield* publishVacant(staged, planned.path);
       yield* reached("connect:linked");
       if (linked._tag !== "Linked") {
@@ -166,8 +167,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       }
       if (!seen.directory) return yield* settle(id, "missing_directory", Effect.succeed(managed(target.path, "missing_directory", addStep(client, wanted))));
       if (!(yield* settings.qualifies(client, "creation", target.path))) return yield* settle(id, "no_qualified_operation", Effect.succeed(managed(target.path, "no_qualified_operation", addStep(client, wanted))));
-      yield* observedBy(id, ready);
-      return yield* publish(client, planned, id, wanted);
+      return yield* publish(client, planned, id, wanted, ready);
     });
 
   const connect: Configurator["connect"] = (request) => Effect.tap(connecting(request), () => request.ready ?? Effect.void);
