@@ -54,14 +54,15 @@ export interface StorageReport {
 }
 
 const notes = [
-  "An account row covers each account with files on this device, also an account that was removed from OwnMCP.",
+  "An account row covers each account with a message store folder on this device, also an account that was removed from OwnMCP.",
+  "A browser folder counts in the row of an account only if it has the name of that account. Every other browser folder counts in other files.",
   "A copy has a row of its own only for an account with a selector file. Every other copy counts in the row of its account.",
 ];
 
 export const storageReport = (installation: string, profiles: ReadonlyArray<AccountProfile> = []) =>
   Effect.gen(function* () {
-    const roots = yield* installedRoots(installation, profiles);
     const mirror = path.join(installation, "mirror");
+    const roots = yield* installedRoots(installation, profiles.filter(({ account }) => isPresent(path.join(mirror, account))));
     const found = yield* inventory({ roots, selected: (account) => Effect.map(selected(path.join(mirror, account)), (selector) => selector?.generation) });
     const engineStopped = unknownAs("engineStopped");
     const copies = reclaimableIn(found);
