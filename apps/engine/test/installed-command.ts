@@ -261,17 +261,19 @@ const environmentRows = async (layout: Layout, env: Environment) => {
   const standIn = await besideStandInEngine(layout);
   const engineSaw = (ran: Ran) => {
     const seen = parsed(ran.stdout.trim());
-    return typeof seen === "object" && seen !== null && "icuData" in seen && "zone" in seen ? seen : undefined;
+    return typeof seen === "object" && seen !== null && "icuData" in seen && "tz" in seen && "zone" in seen ? seen : undefined;
   };
 
-  await row(name("the command removes ICU_DATA before the engine starts"), async () => {
+  await row(name("the command removes ICU_DATA and keeps TZ before the engine starts"), async () => {
     const ran = await run([standIn.command], { env: icuData, cwd: work, timeoutMs: 30_000 });
-    return verdict(ran.exitCode === 0 && engineSaw(ran)?.icuData === null, shown(ran));
+    const seen = engineSaw(ran);
+    return verdict(ran.exitCode === 0 && seen?.icuData === null && seen.tz === berlin.TZ, shown(ran));
   });
 
-  await row(name("the stdio entry removes ICU_DATA before the engine starts"), async () => {
+  await row(name("the stdio entry removes ICU_DATA and keeps TZ before the engine starts"), async () => {
     const ran = await run([standIn.stdio], { env: icuData, cwd: work, timeoutMs: 30_000 });
-    return verdict(ran.exitCode === 0 && engineSaw(ran)?.icuData === null, shown(ran));
+    const seen = engineSaw(ran);
+    return verdict(ran.exitCode === 0 && seen?.icuData === null && seen.tz === berlin.TZ, shown(ran));
   });
 
   await row(name("the engine behind the command reads the time zone of the device while ICU_DATA names a foreign folder"), async () => {
