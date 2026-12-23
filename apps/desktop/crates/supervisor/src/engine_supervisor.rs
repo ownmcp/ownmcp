@@ -1,9 +1,9 @@
 use crate::decisions::{Beat, Crashes, Heartbeat};
+use crate::log;
 use crate::record::{RECORD_BYTES, records};
 use crate::tree::Tree;
 use ownmcp_control::{Autostart, answer};
 use std::ffi::OsString;
-use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
@@ -351,23 +351,20 @@ impl Worker {
         }
     }
 
-    fn command(&self) -> std::io::Result<Command> {
+    fn command(&self) -> Command {
         let mut command = Command::new(&self.engine.program);
         command.args(&self.engine.args).envs(self.engine.envs.iter().map(|(key, value)| (key, value)));
         for variable in REMOVED_VARIABLES {
             command.env_remove(variable);
         }
-        let stderr = match &self.engine.log {
-            Some(path) => Stdio::from(File::options().create(true).append(true).open(path)?),
-            None => Stdio::null(),
-        };
+        let stderr = self.engine.log.as_deref().map_or_else(Stdio::null, log::appended);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(stderr);
-        Ok(command)
+        command
     }
 
     fn spawn(&mut self) -> std::io::Result<Running> {
         let ready_by = Instant::now() + self.timing.ready_within;
-        let mut tree = Tree::spawn(&mut self.command()?)?;
+        let mut tree = Tree::spawn(&mut self.command())?;
         self.generation += 1;
         let generation = self.generation;
         if let Some(stdout) = tree.stdout() {
@@ -463,7 +460,12 @@ impl Worker {
             match heartbeat.beat(now) {
                 Beat::Ping if !Self::write(running, "ping".into()) => return End::Hung,
                 Beat::Hung => return End::Hung,
-                Beat::Ping | Beat::Quiet => {}
+                Beat::Ping => {
+                    if let Some(path) = &self.engine.log {
+                        log::limit(path);
+                    }
+                }
+                Beat::Quiet => {}
             }
         }
     }

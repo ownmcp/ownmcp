@@ -1,6 +1,7 @@
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 fn say(line: &str) {
@@ -23,6 +24,18 @@ fn serve(state: &Path, pong: bool) {
         if line == "ping" && pong {
             say("pong");
         }
+    }
+}
+
+fn chatter(quiet: &AtomicBool) {
+    let mut stderr = std::io::stderr();
+    for block in 0.. {
+        if quiet.load(Ordering::SeqCst) {
+            return;
+        }
+        let lines: String = (block * 500..(block + 1) * 500).map(|number| format!("line {number:0>90}\n")).collect();
+        let _ = stderr.write_all(lines.as_bytes());
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -147,6 +160,7 @@ fn main() {
         sleeper(&state);
     }
     record(&state);
+    eprintln!("the fixture starts");
     if mode != "unready" {
         say(&format!("ready {}", state.join("engine.sock").display()));
     }
@@ -154,6 +168,15 @@ fn main() {
         "crash" => std::process::exit(3),
         "burst" if state.join("burst").exists() => std::process::exit(3),
         "flood" => flood(),
+        "chatter" => {
+            let quiet = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                scope.spawn(|| chatter(&quiet));
+                serve(&state, true);
+                quiet.store(true, Ordering::SeqCst);
+            });
+            eprintln!("the fixture ends");
+        }
         "closed" => {
             close_stdin();
             pong_forever();
