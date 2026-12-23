@@ -170,7 +170,7 @@ export const catalog = {
   RecipeRemoved: { code: "recipe_removed", summary: "The recipe of this integration was removed.", next: repairIntegration },
   BridgeIncompatible: { code: "bridge_incompatible", summary: "The bridge of this integration is incompatible with its state.", next: repairIntegration },
   ResultTooLarge: { code: "result_too_large", summary: "The result is larger than the ceiling.", next: correctInput },
-  DesktopAppNotRunning: { code: "desktop_app_not_running", summary: "The desktop app is not running.", next: askTheUser },
+  DesktopAppNotRunning: { code: "desktop_app_not_running", summary: "OwnMCP does not answer. Open the app. If it is open, choose Restart engine in its settings.", next: askTheUser },
   CaptureUnavailable: { code: "capture_unavailable", summary: "The capture store cannot record this action.", next: askTheUser },
   AccountPaused: { code: "account_paused", summary: "The account is paused.", next: askTheUser },
   AccountRequired: {
@@ -253,6 +253,8 @@ const detailLabels: { readonly [O in Origin]: string } = {
 };
 
 const quoted = (text: string) => JSON.stringify(text).replace(/[\u0085\u2028\u2029]/gu, (separator) => `\\u${separator.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+export const reasonsOf = (error: CatalogError): ReadonlyArray<string> => explain(error).details.map(({ origin, text }) => (origin === "core" ? text : quoted(text)));
 
 export type ToolResultError = Exclude<CatalogError, { readonly _tag: "DesktopAppNotRunning" }>;
 
