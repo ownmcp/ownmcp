@@ -9,12 +9,12 @@ import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { Credentials, type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
 import type { FenceCheck, Verdict } from "@ownmcp/mirror/mirror";
-import { storageFull } from "@ownmcp/mirror/storage-authority";
+import { type StorageFull, storageFull } from "@ownmcp/mirror/storage-authority";
 import { creationLimitOf, diagnosed } from "@ownmcp/mirror/storage-limit";
 import { mirrorStore, StoreRefused } from "@ownmcp/mirror/store";
 import { UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope, Semaphore } from "effect";
-import type { SqlClient } from "effect/sql";
+import { type SqlClient, SqlError } from "effect/sql";
 import { WriteJournal } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
 import { described, isStorageFull, type JournalServices, layerMirror, Mirror, mirrorLayout, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror } from "./daemon.ts";
@@ -35,19 +35,15 @@ const storeLocked: StoreLocked = { _tag: "StoreLocked" };
 
 const outcomeUnknown: LookupFailure = { _tag: "OutcomeUnknown" };
 
-type Held<S> = {
-  readonly status: Effect.Effect<JournalStatus>;
-  readonly use: <A, E, R>(work: (store: S) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R>;
-};
+type Use<S, Refusal> = <A, E, R>(work: (store: S) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | Refusal, R>;
+
+type Held<S, Refusal = StoreLocked> = { readonly status: Effect.Effect<JournalStatus>; readonly use: Use<S, Refusal> };
 
 export class DeviceJournal extends Context.Service<DeviceJournal, Held<Journal>>()("ownmcp/engine/DeviceJournal") {}
 
-export class SettingsFile extends Context.Service<SettingsFile, Held<SqlClient.SqlClient>>()("ownmcp/engine/SettingsFile") {}
+export class SettingsFile extends Context.Service<SettingsFile, Held<SqlClient.SqlClient, StoreLocked | StorageFull>>()("ownmcp/engine/SettingsFile") {}
 
-export class DispatchJournal extends Context.Service<
-  DispatchJournal,
-  { readonly use: <A, E, R>(work: (journal: Journal) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R> }
->()("ownmcp/engine/DispatchJournal") {}
+export class DispatchJournal extends Context.Service<DispatchJournal, { readonly use: Use<Journal, StoreLocked | StorageFull> }>()("ownmcp/engine/DispatchJournal") {}
 
 export class DeviceStores extends Context.Service<
   DeviceStores,
@@ -112,6 +108,8 @@ type Opener<S> = {
 
 const journalStore = "the device journal";
 
+const settingsStore = "the settings store";
+
 const journalOpener = (place: MirrorPlace): Opener<Journal> => ({
   name: journalStore,
   create: place.stores.created.journal,
@@ -127,7 +125,7 @@ const journalOpener = (place: MirrorPlace): Opener<Journal> => ({
     }),
 });
 
-const settingsOpener = (place: MirrorPlace): Opener<SqlClient.SqlClient> => ({ name: "the settings store", create: place.stores.created.settings, open: place.stores.settings, ready: (sql) => Effect.succeed(sql) });
+const settingsOpener = (place: MirrorPlace): Opener<SqlClient.SqlClient> => ({ name: settingsStore, create: place.stores.created.settings, open: place.stores.settings, ready: (sql) => Effect.succeed(sql) });
 
 const opened = <S>(opener: Opener<S>, file: string, services: Services) =>
   Effect.gen(function* () {
@@ -172,6 +170,16 @@ const catalogOf = (store: string, file: string, error: unknown): Effect.Effect<C
 };
 
 const refusedAs = (store: string, file: string) => (error: unknown) => Effect.flatMap(catalogOf(store, file, error), Effect.fail);
+
+const sayingFull = (store: string, file: string) => {
+  const said = <E>(cause: unknown, otherwise: Effect.Effect<never, E>): Effect.Effect<never, E | StorageFull> =>
+    cause instanceof SqlError.SqlError ? Effect.flatMap(creationLimitOf(file, cause), (limit): Effect.Effect<never, E | StorageFull> => (limit === undefined ? otherwise : Effect.fail(storageFull(store, limit)))) : otherwise;
+  return <A, E, R>(work: Effect.Effect<A, E, R>): Effect.Effect<A, E | StorageFull, R> =>
+    work.pipe(
+      Effect.catch((error) => said(error, Effect.fail(error))),
+      Effect.catchDefect((defect) => said(defect, Effect.die(defect))),
+    );
+};
 
 const deviceAt = <S>(opener: Opener<S>, file: string, services: Services) =>
   Effect.gen(function* () {
@@ -309,12 +317,13 @@ export const layerPlatform = (place: MirrorPlace) =>
           Effect.andThen(
             Effect.flatMap(locked, (closed) => (closed ? resumed : Effect.void)),
             Effect.flatMap(running, Option.match({ onNone: () => Effect.fail(storeLocked), onSome: ({ decorated }) => device.use((opened) => work(decorated(opened))) })),
-          ),
+          ).pipe(sayingFull(journalStore, journalFile(place.installation))),
       };
+      const configuring: SettingsFile["Service"] = { status: settings.device.status, use: (work) => settings.device.use(work).pipe(sayingFull(settingsStore, settingsFile(place.installation))) };
       return Context.make(Mirror, mirror).pipe(
         Context.add(DeviceStores, stores),
         Context.add(DeviceJournal, device),
-        Context.add(SettingsFile, settings.device),
+        Context.add(SettingsFile, configuring),
         Context.add(DispatchJournal, dispatching),
         Context.add(WriteJournal, adapterOf(device)),
         Context.add(MirrorAnswers, {

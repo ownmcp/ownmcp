@@ -55,6 +55,7 @@ export interface FixtureOptions {
   readonly commit?: (file: string) => CommitFailure | undefined;
   readonly executed?: (file: string, statement: string) => void;
   readonly beforePut?: Effect.Effect<void>;
+  readonly carrier?: Carrier["Service"];
 }
 
 export const cacheRow = (id: string, body: string, fenceEpoch: number, kind = "message"): Observation => ({
@@ -70,6 +71,7 @@ export const cacheRow = (id: string, body: string, fenceEpoch: number, kind = "m
 });
 
 export const platformAt = (root: string, options: FixtureOptions = {}) => {
+  const native = options.carrier ?? nativeCarrier;
   const opens = new Map<string, number>();
   let keyCreations = 0;
   const createdKeys: Array<string> = [];
@@ -93,18 +95,18 @@ export const platformAt = (root: string, options: FixtureOptions = {}) => {
     return result;
   };
   const carrier: Carrier["Service"] = {
-    ...nativeCarrier,
-    openExisting: (file, key) => opened(file, nativeCarrier.openExisting(file, key)),
-    create: (file, key) => opened(file, nativeCarrier.create(file, key)),
+    ...native,
+    openExisting: (file, key) => opened(file, native.openExisting(file, key)),
+    create: (file, key) => opened(file, native.create(file, key)),
     prepare: (connection, text) => {
-      const statement = nativeCarrier.prepare(connection, text);
+      const statement = native.prepare(connection, text);
       const file = files.get(connection);
       if (file !== undefined) statements.set(statement, { file, text });
       return statement;
     },
-    run: (statement, params) => executed(statement, () => nativeCarrier.run(statement, params)),
-    all: (statement, params) => executed(statement, () => nativeCarrier.all(statement, params)),
-    values: (statement, params) => executed(statement, () => nativeCarrier.values(statement, params)),
+    run: (statement, params) => executed(statement, () => native.run(statement, params)),
+    all: (statement, params) => executed(statement, () => native.all(statement, params)),
+    values: (statement, params) => executed(statement, () => native.values(statement, params)),
   };
   const base = options.credentials ?? fileCredentials(root);
   const refused = (ref: CredentialRef) => options.unavailable?.(ref) === true;

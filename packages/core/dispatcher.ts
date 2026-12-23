@@ -475,14 +475,15 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
     const released = (claim: string, failure: LeaseFailure) =>
       Effect.andThen(Effect.ignore(journal.release(claim, "sessionLost", "as_is")), Effect.fail(catalogErrorOf(failure)));
 
-    const leased = <A, E, R>(binding: Binding, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>) =>
+    const leased = <A, E, R>(binding: Binding, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>, reading: () => void = () => {}) =>
       Effect.scoped(
         Effect.gen(function* () {
           const acquired = yield* Effect.result(whileOpen(lease.acquire(binding.origin)).pipe(Effect.onInterrupt(() => Effect.ignore(journal.release(claim, "sessionLost", "as_is")))));
           if (Result.isFailure(acquired)) return yield* released(claim, acquired.failure);
           const performed = new Map<string, number>();
           const charging: Charging = { chargeOf: chargesOf(binding), spend: ({ role, units }) => Effect.orDie(journal.spend(claim, role, units)), performed };
-          return yield* use(gated(acquired.success, binding.allowance, charging, whileOpen), () => spentOf(binding, performed));
+          const executor: Executor = { ...acquired.success, read: (request) => Effect.andThen(Effect.sync(reading), acquired.success.read(request)) };
+          return yield* use(gated(executor, binding.allowance, charging, whileOpen), () => spentOf(binding, performed));
         }),
       );
 
@@ -511,7 +512,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
 
     const signedOut: ToolResultError = { _tag: "SignedOut" };
 
-    const read = (tool: string, binding: ReadBinding, call: Json) =>
+    const read = (tool: string, binding: ReadBinding, call: Json, reading: () => void) =>
       Effect.gen(function* () {
         const split = splitControls(call);
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
@@ -572,6 +573,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
             yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), historyOf(ran.failure));
             return yield* Effect.fail(toolErrorOf(ran.failure, networkUnavailable));
           }),
+          reading,
         );
       });
 
@@ -734,8 +736,9 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const effect = isWrite(binding) ? "write" : "read";
         const running = Effect.suspend(() => {
           let claim: string | undefined;
-          const answering = isWrite(binding) ? write(tool, binding, input, (id) => void (claim = id)) : read(tool, binding, input);
-          const answer = Effect.catchDefect(answering, (defect) => Effect.tapError(withheld(claim, Effect.die(defect)), () => Effect.logError(Cause.die(defect))));
+          let asked = false;
+          const answering = isWrite(binding) ? write(tool, binding, input, (id) => void (claim = id)) : read(tool, binding, input, () => void (asked = true));
+          const answer = Effect.catchDefect(answering, (defect) => Effect.tapError(asked ? Effect.fail(outcomeUnknown) : withheld(claim, Effect.die(defect)), () => Effect.logError(Cause.die(defect))));
           return Effect.flatMap(Effect.result(answer), (result) =>
             Effect.andThen(
               Effect.catch(verified(tool, effect), (refusal) => withheld(claim, Effect.fail(refusal))),

@@ -3,7 +3,9 @@ import { spyOn } from "bun:test";
 import fs from "node:fs";
 import promises from "node:fs/promises";
 import path from "node:path";
+import type { Carrier } from "@ownmcp/mirror/carrier";
 import { scratch } from "./harness.ts";
+import { nativeCarrier } from "./mirror-start.ts";
 
 const volume = process.env["OWNMCP_TEST_FULL_VOLUME"];
 
@@ -79,6 +81,51 @@ const refusing = (full: () => Refusal | undefined) => {
   };
 };
 
+type Native = Carrier["Service"];
+
+type Connection = Parameters<Native["close"]>[0];
+
+const refused = (code: number, extended: number, message: string, operation: string) =>
+  Object.assign(new Error(message), { code, extendedCode: extended, errno: extended, osErrno: process.platform === "win32" ? 112 : 28, operation });
+
+const refusingCarrier = (full: () => Refusal | undefined): Native => {
+  const statements = new Map<unknown, { readonly connection: Connection; readonly text: string }>();
+  const begun = new Map<Connection, unknown>();
+  const changes = (connection: Connection) => {
+    const counted = nativeCarrier.prepare(connection, "SELECT total_changes()");
+    try {
+      return nativeCarrier.values(counted)[0]?.[0];
+    } finally {
+      nativeCarrier.finalize(counted);
+    }
+  };
+  const opening = (open: Native["create"]): Native["create"] => (file, key) => {
+    if (full() !== undefined) throw refused(10, 4874, "disk I/O error", "verify");
+    return open(file, key);
+  };
+  const ran = (statement: unknown) => {
+    const known = statements.get(statement);
+    if (known === undefined) return;
+    const { connection, text } = known;
+    if (text.startsWith("BEGIN")) begun.set(connection, changes(connection));
+    const writes = text === "COMMIT" ? begun.get(connection) !== changes(connection) : !nativeCarrier.inTransaction(connection) && /^(INSERT|UPDATE|DELETE)/u.test(text);
+    if (writes && full() !== undefined) throw refused(13, 13, "database or disk is full", "step");
+  };
+  return {
+    ...nativeCarrier,
+    openExisting: opening(nativeCarrier.openExisting),
+    create: opening(nativeCarrier.create),
+    prepare: (connection, text) => {
+      const statement = nativeCarrier.prepare(connection, text);
+      statements.set(statement, { connection, text });
+      return statement;
+    },
+    run: (statement, params) => (ran(statement), nativeCarrier.run(statement, params)),
+    all: (statement, params) => (ran(statement), nativeCarrier.all(statement, params)),
+    values: (statement, params) => (ran(statement), nativeCarrier.values(statement, params)),
+  };
+};
+
 const untilFull = (grow: (step: number) => void) => {
   try {
     for (let step = 0; ; step++) grow(step);
@@ -98,14 +145,14 @@ const filled = (folder: string, refusal: Refusal) => {
   }
 };
 
-export type Disk = { readonly root: string; readonly fill: (refusal?: Refusal) => void; readonly free: () => void };
+export type Disk = { readonly root: string; readonly carrier: Native; readonly fill: (refusal?: Refusal) => void; readonly free: () => void };
 
 export const onDisk = async <A>(label: string, use: (disk: Disk) => Promise<A>): Promise<A> => {
   if (volume === undefined) {
     let full: Refusal | undefined;
     const restore = refusing(() => full);
     try {
-      return await use({ root: scratch(label), fill: (refusal = "SQLITE_FULL") => void (full = refusal), free: () => void (full = undefined) });
+      return await use({ root: scratch(label), carrier: refusingCarrier(() => full), fill: (refusal = "SQLITE_FULL") => void (full = refusal), free: () => void (full = undefined) });
     } finally {
       restore();
     }
@@ -115,7 +162,7 @@ export const onDisk = async <A>(label: string, use: (disk: Disk) => Promise<A>):
   const root = path.join(base, "root");
   fs.mkdirSync(root);
   try {
-    return await use({ root, fill: (refusal = "SQLITE_FULL") => filled(filler, refusal), free: () => fs.rmSync(filler, { recursive: true, force: true }) });
+    return await use({ root, carrier: nativeCarrier, fill: (refusal = "SQLITE_FULL") => filled(filler, refusal), free: () => fs.rmSync(filler, { recursive: true, force: true }) });
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

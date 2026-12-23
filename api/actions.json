@@ -10600,13 +10600,5 @@
         }
       }
     }
-  },
-  "breaking": {
-    "base": "sha256:94c86fb9b633ca0a5c68b0777dc08bc9875964182b2bd7b6feac4e2dc1b60af3",
-    "candidate": "sha256:4463943841a1eadf83a3eace0d15d353f7315dc367ea49d86681a464db0993e2",
-    "names": [
-      "settings show",
-      "activity device"
-    ]
   }
 }
