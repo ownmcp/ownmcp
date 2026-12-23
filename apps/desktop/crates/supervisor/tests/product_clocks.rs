@@ -107,7 +107,7 @@ fn the_product_timing_carries_the_plan_values() {
     );
     assert_eq!(
         (timing.burst_limit, timing.burst_window, timing.stop_within),
-        (5, Duration::from_secs(120), Duration::from_secs(10))
+        (5, Duration::from_secs(120), Duration::from_secs(20))
     );
 }
 
@@ -148,8 +148,8 @@ fn a_crashing_engine_is_parked_at_the_fifth_crash_with_half_a_second_before_each
 }
 
 #[test]
-fn a_stop_the_engine_does_not_acknowledge_is_refused_after_ten_seconds() {
-    let (supervisor, seen, _state, _) = supervise("deaf", "stop", Timing::PRODUCT);
+fn at_a_tenth_of_the_product_clocks_a_stop_the_engine_does_not_acknowledge_is_refused_after_two_seconds() {
+    let (supervisor, seen, _state, _) = supervise("deaf", "stop", TENTH);
     supervisor
         .wait_until(WITHIN, |status| status.phase == Phase::Running)
         .unwrap_or_else(|| panic!("the engine does not run: {:?}", supervisor.status()));
@@ -160,5 +160,5 @@ fn a_stop_the_engine_does_not_acknowledge_is_refused_after_ten_seconds() {
     supervisor.shutdown();
     assert!(matches!(paused, Err(StopNotAcknowledged)));
     assert_eq!(failed_stops, 1);
-    assert_between(&seen, "the stop budget", refused, refused, Duration::from_secs(10));
+    assert_between(&seen, "the stop budget", refused, refused, Duration::from_secs(2));
 }
