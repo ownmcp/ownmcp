@@ -16,7 +16,7 @@ import { installedClients } from "./clients/detect.ts";
 import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
-import { type ActionCaller, actionCaller, desktop, owner, Principal, Profiles } from "./profiles.ts";
+import { type ActionCaller, actionCaller, desktop, opensNothing, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
 import { reclaimStorage, showStorage } from "./storage-actions.ts";
@@ -48,9 +48,10 @@ const profileFor = (client: LocalDefinition["id"]) =>
   Effect.gen(function* () {
     const configurator = yield* Effect.option(yield* ClientConfigurator);
     const definition = localClients.find(({ id }) => id === client);
-    if (definition === undefined) return client;
+    if (definition === undefined) return { id: client, access: "fresh" as const };
+    const own = readersOf(system, definition)[0] ?? client;
     const held = Option.isSome(configurator) ? yield* configurator.value.profileIn(definition) : undefined;
-    return held ?? readersOf(system, definition)[0] ?? client;
+    return held === undefined || held === own ? { id: own, access: "fresh" as const } : { id: held, access: "closed" as const };
   });
 
 const attemptedBy = Effect.gen(function* () {
@@ -130,13 +131,14 @@ const handlers = {
     ),
   "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
   "client connect": ({ client, profile }) =>
-    Effect.flatMap(profile === undefined ? profileFor(client) : Effect.succeed(profile), (id) =>
+    Effect.flatMap(profile === undefined ? profileFor(client) : Effect.succeed({ id: profile, access: "fresh" as const }), ({ id, access }) =>
       recorded(
         configured((configurator) =>
           Effect.gen(function* () {
             const definition = yield* definitionOf(client);
             const profiles = yield* Profiles;
-            return yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id) });
+            const result = yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id, access) });
+            return result.state !== "unresolved" && opensNothing(yield* profiles.grant(stdio(id))) ? { ...result, withoutAccess: id } : result;
           }),
         ),
         endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),

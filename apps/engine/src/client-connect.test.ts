@@ -218,13 +218,51 @@ describe("client connect", () => {
       });
     }));
 
-  test("brings the profile of a connected Claude Code back, without access, once the stored profiles were unreadable", async () => {
-    const where = rootIn("client-connect-lost");
+  const connectedByHand = async (where: Root) => {
     const file = destinationIn(where, definition("claude-code"));
     fs.writeFileSync(file, "{}");
     const { step } = Schema.decodeUnknownSync(Schema.Struct({ step: Schema.Struct({ entry: Schema.String }) }))(await onDevice(where, (client) => client["client connect"]({ client: "claude-code" })));
-    const { mcpServers } = JSON.parse(step.entry);
-    fs.writeFileSync(file, JSON.stringify({ mcpServers: { ownmcp: { ...mcpServers.ownmcp, env: {} } } }));
+    const { ownmcp } = JSON.parse(step.entry).mcpServers;
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { ownmcp: { ...ownmcp, env: {} } } }));
+    return file;
+  };
+
+  test("gives a profile that only the file of the program names no access, says so, and leaves the restricted one as it was", async () => {
+    const where = rootIn("client-connect-stray");
+    const file = await connectedByHand(where);
+    const readOnly = { ...freshGrant(stdio("claude-code")), selection: { kind: "allAccounts" as const, defaultLevel: "read" as const } };
+    const seen = await onDevice(where, (client) =>
+      Effect.gen(function* () {
+        const { revision } = yield* grantOf(client, "claude-code");
+        yield* client["client grant"]({ grant: readOnly, expectedRevision: revision, edit: noEdit });
+        yield* Effect.sync(() => fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('"--client-profile","claude-code"', '"--client-profile","stray"')));
+        const again = yield* client["client connect"]({ client: "claude-code" });
+        return { again, profiles: yield* listed(client), stray: (yield* grantOf(client, "stray")).grant, claude: (yield* grantOf(client, "claude-code")).grant };
+      }),
+    );
+    expect(seen).toEqual({
+      again: { state: "already_configured", destination: file, withoutAccess: "stray" },
+      profiles: [
+        ["default", true],
+        ["claude-code", true],
+        ["stray", false],
+      ],
+      stray: closedGrant(stdio("stray")),
+      claude: readOnly,
+    });
+  });
+
+  test("starts the program's own profile open when its entry is older than the stored profiles", async () => {
+    const where = rootIn("client-connect-fresh-store");
+    const file = await connectedByHand(where);
+    fs.rmSync(path.join(where.data, "profiles.json"));
+    const seen = await onDevice(where, (client) => Effect.all({ again: client["client connect"]({ client: "claude-code" }), claude: grantOf(client, "claude-code") }));
+    expect({ again: seen.again, claude: seen.claude.grant }).toEqual({ again: { state: "already_configured", destination: file }, claude: freshGrant(stdio("claude-code")) });
+  });
+
+  test("brings the profile of a connected Claude Code back, without access, once the stored profiles were unreadable", async () => {
+    const where = rootIn("client-connect-lost");
+    await connectedByHand(where);
     fs.writeFileSync(path.join(where.data, "profiles.json"), "{");
     const seen = await onDevice(where, (client) => Effect.all({ again: client["client connect"]({ client: "claude-code" }), profiles: listed(client) }));
     expect({ state: seen.again.state, profiles: seen.profiles }).toEqual({

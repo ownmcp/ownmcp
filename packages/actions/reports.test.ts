@@ -24,6 +24,12 @@ describe("what the command line says about a connect", () => {
   test("says that a program is connected and what to do next", () => {
     expect(connectReport({ state: "applied", receipt: "r", destination, readiness: "unverified", next: "Start again." }, { client: "claude-code" })).toBe(`Claude Code is connected through ${destination}.\nStart again.`);
   });
+
+  test("names the page where a profile without access gets some", () => {
+    expect(connectReport({ state: "already_configured", destination, withoutAccess: "work" }, { client: "claude-code" })).toBe(
+      `Claude Code is already connected through ${destination}.\n\nThe work profile has no access to any accounts yet. In OwnMCP, go to Assistants and open the work page to choose which accounts it can use.`,
+    );
+  });
 });
 
 describe("what the command line says about an undo", () => {

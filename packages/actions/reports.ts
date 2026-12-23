@@ -29,7 +29,7 @@ const observations = {
 
 const unfinished = ({ destination, observed }: Extract<Connected, { readonly state: "unresolved" }>) => paragraphs(`The last change of ${destination} did not finish. ${observations[observed]}`, "Run the same command again.");
 
-export const connectReport = (result: Connected, { client }: typeof ConnectRequest.Type) => {
+const connection = (result: Connected, { client }: typeof ConnectRequest.Type) => {
   const name = nameOf(client);
   switch (result.state) {
     case "applied":
@@ -46,6 +46,13 @@ export const connectReport = (result: Connected, { client }: typeof ConnectReque
     case "unresolved":
       return unfinished(result);
   }
+};
+
+export const connectReport = (result: Connected, request: typeof ConnectRequest.Type) => {
+  const text = connection(result, request);
+  if (result.state === "unresolved" || result.withoutAccess === undefined) return text;
+  const profile = result.withoutAccess;
+  return paragraphs(text, `The ${profile} profile has no access to any accounts yet. In OwnMCP, go to Assistants and open the ${profile} page to choose which accounts it can use.`);
 };
 
 export const undoReport = (result: Undone, { client }: typeof UndoRequest.Type) => {

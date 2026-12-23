@@ -16,7 +16,7 @@ export type Profiles = {
   readonly all: Effect.Effect<readonly Profile[]>;
   readonly find: (id: string) => Effect.Effect<Option.Option<Profile>>;
   readonly changes: (id: string) => Stream.Stream<Profile>;
-  readonly open: (id: string) => Effect.Effect<void, CatalogError>;
+  readonly open: (id: string, access: "fresh" | "closed") => Effect.Effect<void, CatalogError>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
   readonly grant: (principal: GrantPrincipal) => Effect.Effect<Grant>;
@@ -35,6 +35,8 @@ export const closedGrant = (principal: GrantPrincipal): Grant => ({ principal, s
 
 export const freshGrant = (principal: GrantPrincipal): Grant => ({ principal, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] });
 
+export const opensNothing = ({ selection, entries }: Grant) => (selection.kind === "namedAccounts" || selection.defaultLevel === "none") && entries.every(({ level }) => level === "none");
+
 const keyOf = (principal: GrantPrincipal) => (principal.entry === "desktop" ? "desktop" : `stdio:${principal.profile}`);
 
 const holds = (grant: Grant, principal: GrantPrincipal) => keyOf(grant.principal) === keyOf(principal);
@@ -51,15 +53,15 @@ const settled = (profiles: readonly Profile[], grants: readonly Grant[]): Held =
   ].map((grant) => ({ ...grant, entries: firstOfEach(grant.entries) })),
 });
 
-const opened = (state: Held, id: string): Held => ({
+const opened = (state: Held, id: string, access: "fresh" | "closed"): Held => ({
   ...state,
-  profiles: [...state.profiles, { id, desktopControl: state.lost !== true }],
-  grants: [...state.grants, (state.lost === true ? closedGrant : freshGrant)(stdio(id))],
+  profiles: [...state.profiles, { id, desktopControl: access === "fresh" }],
+  grants: [...state.grants, (access === "fresh" ? freshGrant : closedGrant)(stdio(id))],
 });
 
-const initial = opened({ profiles: [], grants: [] }, defaultProfile);
+const initial = opened({ profiles: [], grants: [] }, defaultProfile, "fresh");
 
-const closed = opened({ profiles: [], grants: [], lost: true }, defaultProfile);
+const closed = opened({ profiles: [], grants: [], lost: true }, defaultProfile, "closed");
 
 const Legacy = Schema.Struct({
   principal: Grant.fields.principal,
@@ -233,8 +235,8 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
         Stream.filter((profile): profile is Profile => profile !== undefined),
         Stream.changesWith((before, after) => before.desktopControl === after.desktopControl),
       ),
-    open: (id) =>
-      Effect.flatMap(find(id), (present) => (Option.isSome(present) ? Effect.void : commit(id, (state) => Effect.succeed([undefined, state.profiles.some((profile) => profile.id === id) ? state : opened(state, id)] as const)))),
+    open: (id, access) =>
+      Effect.flatMap(find(id), (present) => (Option.isSome(present) ? Effect.void : commit(id, (state) => Effect.succeed([undefined, state.profiles.some((profile) => profile.id === id) ? state : opened(state, id, state.lost === true ? "closed" : access)] as const)))),
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
     used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, ...Option.match(label, { onNone: () => ({}), onSome: (named) => ({ label: named }) }), usedAt })))),
     grant: (principal) => Effect.map(SubscriptionRef.get(held), (state) => grantOf(state, principal) ?? closedGrant(principal)),
