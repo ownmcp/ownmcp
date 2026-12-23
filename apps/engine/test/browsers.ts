@@ -252,7 +252,7 @@ describe("one Chrome per account across engine starts", () => {
     const doctor = doctorIn(env);
     const bare = await doctor([]);
     const reset = await doctor(["--reset"]);
-    expect({ bare: bare.exitCode !== 0, reset: reset.exitCode !== 0, usage: reset.stderr.includes("--reset"), files: hashes(data) }).toEqual({ bare: true, reset: true, usage: true, files: before });
+    expect({ bare: bare.stdout.some((line) => line.startsWith("engine: ")), reset: reset.exitCode !== 0, usage: reset.stderr.includes("--reset"), files: hashes(data) }).toEqual({ bare: true, reset: true, usage: true, files: before });
   }, 60_000);
 
   test("E3: a browser profile reset waits while a Chrome of a runs, then clears both account profiles and the legacy profile and leaves the stores, the capture files and an everyday Chrome profile unchanged", async () => {
