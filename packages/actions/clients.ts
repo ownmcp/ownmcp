@@ -27,7 +27,7 @@ type Located<S extends System> =
 
 export type Checked<S extends System = System> = { readonly date: string; readonly system: S; readonly program: string; readonly versions: readonly [string, ...string[]] };
 
-export type Signal<S extends System = System> = Located<S> & { readonly checked?: Checked<S> };
+export type Signal<S extends System = System> = Located<S> & { readonly checked?: Checked<S>; readonly installPage?: `https://${string}` };
 
 export type Variable = "CLAUDE_CONFIG_DIR" | "CODEX_HOME" | "GROK_HOME";
 
@@ -90,6 +90,24 @@ const bundles = (name: string) => [
   { kind: "bundle", at: ["home", "Applications", name] },
 ] as const;
 
+const executables = (name: string, installPage: `https://${string}`, ...folders: ReadonlyArray<Place<"darwin" | "linux">>) =>
+  folders.map(([base, ...segments]) => ({ kind: "executable", at: [base, ...segments, name], installPage }) as const satisfies Signal<"darwin"> & Signal<"linux">);
+
+const localBin = ["home", ".local", "bin"] as const;
+
+const grokBin = ["home", ".grok", "bin"] as const;
+
+const packageManagerBins = [
+  ["root", "opt", "homebrew", "bin"],
+  ["root", "usr", "local", "bin"],
+] as const;
+
+const claudeCodeSetup = "https://code.claude.com/docs/en/setup";
+
+const codexReadme = "https://github.com/openai/codex/blob/main/README.md";
+
+const grokInstall = "https://docs.grok.com/build/overview";
+
 export const clients = [
   {
     id: "claude-desktop",
@@ -138,7 +156,7 @@ export const clients = [
     after: "Start a new Claude Code session, then run /mcp to see OwnMCP.",
     systems: {
       darwin: {
-        signals: [{ kind: "executable", at: ["home", ".local", "bin", "claude"] }, { kind: "loginPath", name: "claude" }],
+        signals: [...executables("claude", claudeCodeSetup, localBin, ...packageManagerBins), { kind: "loginPath", name: "claude" }],
         destination: { at: ["home", ".claude.json"], override: { variable: "CLAUDE_CONFIG_DIR", file: ".claude.json" } },
       },
       linux: {
@@ -194,8 +212,8 @@ export const clients = [
     version: { args: ["--version"], build: /^codex-cli (\S+)$/mu },
     after: "Start a new Codex session.",
     systems: {
-      darwin: { signals: [{ kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
-      linux: { signals: [{ kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
+      darwin: { signals: [...executables("codex", codexReadme, localBin, ...packageManagerBins), { kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
+      linux: { signals: [...executables("codex", codexReadme, localBin), { kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
       win32: {
         signals: [{ kind: "executable", at: ["localAppData", "Programs", "OpenAI", "Codex", "bin", "codex.exe"] }, { kind: "loginPath", name: "codex.exe" }],
         destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } },
@@ -235,8 +253,8 @@ export const clients = [
     },
     after: "In grok, open /mcps and press r.",
     systems: {
-      darwin: { signals: [{ kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
-      linux: { signals: [{ kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
+      darwin: { signals: [...executables("grok", grokInstall, grokBin, localBin), { kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
+      linux: { signals: [...executables("grok", grokInstall, grokBin, localBin), { kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
       win32: { signals: [{ kind: "loginPath", name: "grok.exe" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
     },
   },

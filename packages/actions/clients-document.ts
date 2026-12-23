@@ -34,7 +34,8 @@ const checkedText = ({ date, system, program, versions }: Checked) => `checked $
 
 const signalText = (system: System, signal: Signal) => {
   const where = signal.kind === "loginPath" ? `\`${signal.name}\`` : `\`${shown(system, signal.at)}\``;
-  return `${signalNames[signal.kind]} ${where}, ${signal.checked === undefined ? "not checked" : checkedText(signal.checked)}`;
+  const page = signal.installPage === undefined ? "" : ` ([install page](${signal.installPage}))`;
+  return `${signalNames[signal.kind]} ${where}${page}, ${signal.checked === undefined ? "not checked" : checkedText(signal.checked)}`;
 };
 
 const example = launchOf("<ownmcp>", "<profile>", "<installation>");
@@ -141,7 +142,7 @@ export const renderClientsDocument = (evidence: Evidence) =>
     "",
     "`<ownmcp>` stands for the absolute path of the installed `ownmcp` command, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.",
     "",
-    "`client connect` creates a missing personal file only where an observed row records a passing `creation` for that program, its build as its version command reports it, the system and the filesystem, and `client undo` removes its own file only where one records a passing `removal`. Everywhere else both return the documented step for the user.",
+    "`client connect` creates a missing personal file only where every copy of the program that it finds reports a build with an observed row of a passing `creation` on that system and filesystem, and `client undo` removes its own file only where every copy has one of a passing `removal`. Everywhere else both return the documented step for the user. A copy is an executable at a place that this page lists, or the first one in an absolute folder on the login path. A copy at any other place, such as an nvm folder, stays unseen.",
     "",
     ...clients.flatMap((client) =>
       client.setup === "local"

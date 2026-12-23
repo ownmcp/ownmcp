@@ -31,6 +31,16 @@
       "features": {}
     },
     {
+      "client": "grok-build",
+      "class": "vendor-declared",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51072414685",
+      "observedOn": "2026-12-22",
+      "surface": "Cursor CLI",
+      "settings": "`https://x.ai/cli/unified/install.sh`, line 614, links Grok's program under this name where the name is free: `ln -s agent-host \"$LINK_DIR/cursor-agent\"`. `~/.local/bin/cursor-agent` is therefore no signal",
+      "observations": {},
+      "features": {}
+    },
+    {
       "client": "codex-cli",
       "class": "observed",
       "observedOn": "2026-11-28",
