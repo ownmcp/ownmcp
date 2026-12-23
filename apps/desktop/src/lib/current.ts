@@ -21,8 +21,10 @@ export const rereads = (phases: Stream.Stream<string>) =>
       (): Seen => ({ phase: "starting", read: false }),
       (seen, changed) => {
         const phase = changed ?? seen.phase;
-        const due = waitingText(phase) === null && (changed === null || phase === "running" || !seen.read);
-        return [{ phase, read: seen.read || due }, due ? [phase] : []] as const;
+        const waits = waitingText(phase) !== null;
+        const due = !waits && (changed === null || phase === "running" || !seen.read);
+        const outdated = waits && changed !== null && seen.read;
+        return [{ phase, read: seen.read || due }, due || outdated ? [phase] : []] as const;
       },
     ),
   );

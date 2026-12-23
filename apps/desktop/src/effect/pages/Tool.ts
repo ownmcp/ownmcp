@@ -74,7 +74,7 @@ const isReceipt = Schema.is(Receipt);
 const ToolMessage = UiSchema.TaggedEnum({
   Edited: { index: Schema.Number, value: Schema.String },
   Read: { tools: Schema.Array(CatalogTool), accounts: Accounts },
-  Failed: { failure: Schema.String },
+  Failed: { failure: Schema.NullOr(Schema.String) },
   ChangedMenu: { open: Schema.Boolean },
   PickedAccount: { account: Schema.String },
   Submitted: {},
@@ -200,6 +200,7 @@ export const ToolNoDeps = Html.component({
     running: Schema.Boolean,
     outcome: Schema.NullOr(Outcome),
     unread: Schema.NullOr(Schema.String),
+    unlisted: Schema.NullOr(Schema.String),
   }),
   message: ToolMessage,
 }).make({
@@ -216,6 +217,7 @@ export const ToolNoDeps = Html.component({
       running: false,
       outcome: null,
       unread: null,
+      unlisted: null,
     };
   },
   update: ($, message) => {
@@ -246,7 +248,7 @@ export const ToolNoDeps = Html.component({
       return Result.match(inputFor(tool, run.fields), {
         onFailure: (error) => show(failureOf(error, run), again),
         onSuccess: (input) =>
-          $.evolve({ running: true, unread: null }).run(
+          $.evolve({ running: true, unread: null, unlisted: null }).run(
             RunTool.make({
               key,
               ...run,
@@ -265,7 +267,7 @@ export const ToolNoDeps = Html.component({
       },
       Read: ({ tools, accounts }) => {
         const tool = tools.find((held) => held.integration === $.props.integration && held.name === $.props.name) ?? null;
-        return settle({ read: true, tool, accounts: ownOf(accounts, $.props.integration), fields: withFieldsOf($.model.fields, tool), unread: null });
+        return settle({ read: true, tool, accounts: ownOf(accounts, $.props.integration), fields: withFieldsOf($.model.fields, tool), unread: null, unlisted: null });
       },
       Failed: ({ failure }) => $.evolve({ unread: failure }),
       ChangedMenu: ({ open }) => $.evolve({ menuOpen: open }),
@@ -273,7 +275,7 @@ export const ToolNoDeps = Html.component({
       Submitted: () => start(false),
       Repeated: () => start(true),
       Connected: ({ accounts }) => settle({ running: false, accounts: ownOf(accounts, $.props.integration), outcome: null }),
-      Unlisted: ({ failure }) => $.evolve({ running: false, outcome: null, unread: failure }),
+      Unlisted: ({ failure }) => $.evolve({ running: false, outcome: null, unlisted: failure }),
       Ran: ({ outcome, focused }) => show(outcome, focused),
     });
   },
@@ -310,6 +312,7 @@ export const ToolNoDeps = Html.component({
     const listed = model.accounts.map(({ selector, label }) => ({ value: selector, label }));
     const asked = model.account._tag === "Asked";
     const waiting = model.read ? null : h.props.waiting;
+    const unread = model.unlisted ?? model.unread;
     const account = selectorOf(model.account);
     const items = account === null || listed.some(({ value }) => value === account) ? listed : [...listed, { value: account, label: account }];
     const form = h.form
@@ -347,7 +350,7 @@ export const ToolNoDeps = Html.component({
         h.div.class("flex w-full max-w-md flex-col gap-6 @2xl:w-75 @2xl:shrink-0").children(
           h.p.class("text-muted-foreground text-sm").children(h.props.integration),
           form,
-          model.unread === null || waiting !== null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(model.unread),
+          unread === null || waiting !== null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(unread),
         ),
         outcome,
       ),

@@ -26,7 +26,7 @@ const Note = Schema.Struct({ text: Schema.String, locked: Schema.Boolean });
 const StorageMessage = UiSchema.TaggedEnum({
   ChangedEngine: { phase: Schema.String },
   Read: { snapshot: Snapshot, focused: Schema.Boolean },
-  Failed: { unread: Schema.String, focused: Schema.Boolean },
+  Failed: { unread: Schema.NullOr(Schema.String), focused: Schema.Boolean },
   ClickedClear: {},
   Cleared: { note: Schema.NullOr(Note), snapshot: Schema.NullOr(Snapshot), unread: Schema.NullOr(Schema.String), focused: Schema.Boolean },
   Focused: {},
@@ -152,7 +152,7 @@ export const StorageNoDeps = Html.component({
       "storage",
       rereadingResult(readSnapshot).pipe(
         Stream.map((read) =>
-          Result.isSuccess(read) ? StorageMessage.Read({ snapshot: read.success, focused: focusInRow() }) : StorageMessage.Failed({ unread: failureText(read.failure, places.storage), focused: focusInRow() }),
+          Result.isSuccess(read) ? StorageMessage.Read({ snapshot: read.success, focused: focusInRow() }) : StorageMessage.Failed({ unread: read.failure === null ? null : failureText(read.failure, places.storage), focused: focusInRow() }),
         ),
       ),
     ),

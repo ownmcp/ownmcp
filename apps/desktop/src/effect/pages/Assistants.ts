@@ -15,7 +15,7 @@ import { rereading } from "./reads.ts";
 
 const AssistantsMessage = UiSchema.TaggedEnum({
   Read: { profiles: Schema.Array(ClientProfile), at: Schema.Number },
-  Failed: { failure: Schema.String, at: Schema.Number },
+  Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
 });
 
 const list = Effect.scoped(Effect.flatMap(engine, (client) => Effect.map(client["client list"]({}), (answer) => answer.profiles.filter((profile) => profile.id !== defaultProfile || profile.usedAt !== undefined))));

@@ -383,6 +383,64 @@ test("a refused Save reads the grant again, keeps the draft on it and saves agai
   expect(await page.evaluate(() => window.ownmcpShell.saves.map((save) => JSON.parse(JSON.stringify(save))))).toMatchObject([{ expectedRevision: "r8", grant: { selection: { kind: "namedAccounts" } } }]);
 });
 
+test("a refused Save keeps its error while the engine restarts", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await pickNewAccounts(page, "No access");
+  await page.evaluate(() => {
+    window.ownmcpShell.refusing = { _tag: "OutcomeUnknown" };
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Saving your access changes did not finish.");
+  await enter(page, "restarting");
+  await settle(page);
+  await expect(page.getByRole("alert")).toContainText("Saving your access changes did not finish.");
+});
+
+test("the page shows the newer one of a refused Save and a failed read, and the Save again once the engine leaves", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await pickNewAccounts(page, "No access");
+  await page.evaluate(() => {
+    window.ownmcpShell.refusing = { _tag: "OutcomeUnknown" };
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Saving your access changes did not finish.");
+  await enter(page, "stopped");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("alert")).toContainText("This assistant or what it can use did not load.");
+  await enter(page, "restarting");
+  await expect(page.getByRole("alert")).toContainText("Saving your access changes did not finish.");
+});
+
+for (const path of ["/assistant/claude-desktop", "/assistant/claude-desktop/linkedin"]) {
+  test(`a Save refused for a stale revision clears the error of an older read on ${path}`, async ({ page }) => {
+    await page.goto(path);
+    await running(page);
+    if (path.endsWith("linkedin")) {
+      await page.getByRole("combobox", { name: "Writes" }).click();
+      await page.getByRole("option", { name: "Not allowed", exact: true }).click();
+    } else {
+      await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+      await pickNewAccounts(page, "No access");
+    }
+    await expect(page.getByRole("button", { name: "Save" })).toBeVisible();
+    await page.evaluate(() => {
+      window.ownmcpShell.accountsFailing = { _tag: "OutcomeUnknown" };
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(page.getByRole("alert")).toContainText("did not load.");
+    await changeAccess(page, [{ account: "alex-morgan-consulting", level: "readWrite" }], "r8");
+    await page.evaluate(() => {
+      window.ownmcpShell.accountsFailing = null;
+      window.ownmcpShell.refusing = { _tag: "SettingsConflict", read: "client access" };
+    });
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("changed outside this page.")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+}
+
 test("a Save refused for a stale revision shows what changed and no error", async ({ page }) => {
   await openAssistant(page);
   await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
@@ -521,6 +579,7 @@ for (const { name, path, tags, content } of pages) {
       await page.goto(path);
       await running(page);
       await expect(content(page)).toBeVisible();
+      await expect.poll(() => reads(page, tags)).toEqual(once);
       await enter(page, phase);
       await waited(page);
       await expect(content(page)).toBeVisible();
@@ -547,6 +606,38 @@ for (const { name, path, tags, content } of pages) {
     await expect(line(page)).toHaveCount(0);
   });
 
+  if (name !== "Storage") {
+    for (const phase of ["restarting", "paused"]) {
+      test(`${name} drops the failure of a read beside its content when the engine is ${phase}`, async ({ page }) => {
+        await page.goto(path);
+        await running(page);
+        await expect(content(page)).toBeVisible();
+        await enter(page, "stopped");
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await expect(page.getByRole("alert")).toContainText("OwnMCP got no answer.");
+        await enter(page, phase);
+        await expect(page.getByRole("alert")).toHaveCount(0);
+        await expect(line(page)).toHaveCount(0);
+        await expect(content(page)).toBeVisible();
+      });
+    }
+  }
+
+  test(`${name} shows no old failure between the start of the engine and the next answer`, async ({ page }) => {
+    await page.goto(path);
+    await enter(page, "stopped");
+    await expect(page.getByRole("alert")).toContainText("OwnMCP got no answer.");
+    await enter(page, "starting");
+    await expect(line(page)).toHaveText(starting);
+    await page.evaluate((tags) => (window.ownmcpShell.holding = tags), tags);
+    await running(page);
+    await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBeGreaterThan(0);
+    await settle(page);
+    await expect(line(page).or(page.getByRole("alert"))).toHaveCount(0);
+    await page.evaluate(() => window.ownmcpShell.release());
+    await expect(content(page)).toBeVisible();
+  });
+
   test(`${name} shows no line while the engine runs and the first read is on its way`, async ({ page }) => {
     await page.goto(path);
     await page.evaluate((tags) => (window.ownmcpShell.holding = tags), tags);
@@ -558,3 +649,35 @@ for (const { name, path, tags, content } of pages) {
     await expect(content(page)).toBeVisible();
   });
 }
+
+for (const { name, path, tags, content } of pages.filter(({ tags }) => tags.some((tag) => tag === "client list") && tags.length > 1)) {
+  test(`${name} shows no failure when the engine pauses between its two reads`, async ({ page }) => {
+    await page.goto(path);
+    await running(page);
+    await expect(content(page)).toBeVisible();
+    await settle(page);
+    const { refused } = await reads(page, tags);
+    await page.evaluate((tags) => (window.ownmcpShell.holding = tags), tags);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBe(1);
+    await enter(page, "paused");
+    await page.evaluate(() => window.ownmcpShell.release());
+    await expect.poll(async () => (await reads(page, tags)).refused).toBeGreaterThan(refused);
+    await settle(page);
+    await expect(line(page).or(page.getByRole("alert"))).toHaveCount(0);
+    await expect(content(page)).toBeVisible();
+  });
+}
+
+test("an assistant with its name and without its accounts says why while the engine is paused", async ({ page }) => {
+  await page.goto("/assistant/claude-desktop");
+  await page.evaluate(() => {
+    window.ownmcpShell.accountsFailing = { _tag: "OutcomeUnknown" };
+  });
+  await running(page);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop");
+  await expect(page.getByRole("alert")).toContainText("did not load.");
+  await enter(page, "paused");
+  await expect(line(page)).toHaveText(installing);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});

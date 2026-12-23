@@ -364,6 +364,18 @@ test("Run on the only account sends nothing and asks when a second one was conne
   expect(await calls(page)).toEqual([]);
 });
 
+test("the error of a Run that could not read the account list stays while the engine restarts", async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await page.evaluate(() => {
+    window.ownmcpShell.accountsFailing = { _tag: "OutcomeUnknown" };
+  });
+  await page.getByRole("textbox", { name: "text", exact: true }).press("Enter");
+  await expect(page.getByRole("alert")).toContainText("This tool could not be loaded.");
+  await page.evaluate(() => window.ownmcpShell.phase({ phase: "restarting", since: Date.now(), episode: 2, version: "0.1.0" }));
+  await settle(page);
+  await expect(page.getByRole("alert")).toContainText("This tool could not be loaded.");
+});
+
 test("Run on the only account sends nothing when the account list cannot be read, and the next Run that sends clears the error", async ({ page }) => {
   await openOnOnlyAccount(page);
   await page.evaluate(() => {

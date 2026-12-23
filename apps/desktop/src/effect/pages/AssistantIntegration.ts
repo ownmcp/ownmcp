@@ -29,9 +29,9 @@ type Side = typeof Side.Type;
 
 const IntegrationMessage = UiSchema.TaggedEnum({
   Read: { profile: ClientProfile },
-  Failed: { failure: Schema.String },
+  Failed: { failure: Schema.NullOr(Schema.String) },
   AccessRead: { snapshot: Snapshot },
-  AccessFailed: { error: CatalogError },
+  AccessFailed: { error: Schema.NullOr(CatalogError) },
   PickedAccount: { key: Schema.String, checked: Schema.Boolean },
   PickedAll: { checked: Schema.Boolean },
   FocusedChip: { key: Schema.String },
@@ -106,9 +106,10 @@ export const AssistantIntegrationNoDeps = Html.component({
   props: Schema.Struct({ principal: Principal, integration: Schema.String, account: Schema.NullOr(Schema.String), waiting: Schema.NullOr(Schema.String) }),
   model: Schema.Struct({
     profile: Schema.NullOr(ClientProfile),
-    failure: Schema.NullOr(Schema.String),
+    unread: Schema.NullOr(Schema.String),
     access: Schema.NullOr(AccessView),
     accessFailure: Schema.NullOr(Schema.String),
+    accessUnread: Schema.NullOr(Schema.String),
     saving: Schema.Boolean,
     query: Schema.String,
     open: Schema.NullOr(Side),
@@ -116,7 +117,7 @@ export const AssistantIntegrationNoDeps = Html.component({
   message: IntegrationMessage,
   events: IntegrationEvents,
 }).make({
-  init: () => ({ profile: null, failure: null, access: null, accessFailure: null, saving: false, query: "", open: null }),
+  init: () => ({ profile: null, unread: null, access: null, accessFailure: null, accessUnread: null, saving: false, query: "", open: null }),
   update: ($, message) => {
     const access = $.model.access;
     const { integration } = $.props;
@@ -133,17 +134,17 @@ export const AssistantIntegrationNoDeps = Html.component({
     const refreshed = (snapshot: Snapshot) => viewOf(access, snapshot, integration, $.props.account);
     return IntegrationMessage.match(message, {
       Read: ({ profile }) => {
-        const evolved = $.evolve({ profile, failure: null });
-        return access === null && $.model.accessFailure === null ? evolved : evolved.emit(named(profile, access));
+        const evolved = $.evolve({ profile, unread: null });
+        return access === null && $.model.accessUnread === null ? evolved : evolved.emit(named(profile, access));
       },
-      Failed: ({ failure }) => $.evolve({ failure }).emit(named($.model.profile, access)),
+      Failed: ({ failure }) => $.evolve({ unread: failure }).emit(named($.model.profile, access)),
       AccessRead: ({ snapshot }) => {
         const next = refreshed(snapshot);
-        const evolved = $.evolve({ access: next, accessFailure: null });
+        const evolved = $.evolve({ access: next, accessFailure: null, accessUnread: null });
         return holder($.model.profile) !== null && (access === null || label(access) !== label(next)) ? evolved.emit(named($.model.profile, next)) : evolved;
       },
       AccessFailed: ({ error }) => {
-        const evolved = $.evolve({ accessFailure: failureText(error, accessPlace($.props.principal)) });
+        const evolved = $.evolve({ accessUnread: error === null ? null : failureText(error, accessPlace($.props.principal)) });
         return holder($.model.profile) !== null && access === null ? evolved.emit(named($.model.profile, access)) : evolved;
       },
       PickedAccount: ({ key, checked }) =>
@@ -160,9 +161,9 @@ export const AssistantIntegrationNoDeps = Html.component({
       Cancelled: () => (access === null ? $ : $.evolve({ access: { ...access, draft: start(access.draft.saved, access.draft.revision, access.draft.checked), changed: [] } })),
       SaveRequested: () => (access === null || $.model.saving ? $ : $.evolve({ saving: true }).run(SaveIntegration.make({ payload: payload(access.draft) }))),
       Saved: ({ access: saved }) =>
-        access === null ? $.evolve({ saving: false }) : $.evolve({ saving: false, accessFailure: null, access: { ...access, draft: start(saved.grant, saved.revision, access.draft.checked), changed: [] } }),
+        access === null ? $.evolve({ saving: false }) : $.evolve({ saving: false, accessFailure: null, accessUnread: null, access: { ...access, draft: start(saved.grant, saved.revision, access.draft.checked), changed: [] } }),
       SaveRefused: ({ error, snapshot }) =>
-        $.evolve({ saving: false, accessFailure: error._tag === "SettingsConflict" ? null : failureText(error, places.saveAccess), access: snapshot === null ? access : refreshed(snapshot) }),
+        $.evolve({ saving: false, accessFailure: error._tag === "SettingsConflict" ? null : failureText(error, places.saveAccess), accessUnread: null, access: snapshot === null ? access : refreshed(snapshot) }),
     });
   },
   subscriptions: ({ props: { principal } }) => [
@@ -182,7 +183,7 @@ export const AssistantIntegrationNoDeps = Html.component({
   view: (h, model) => {
     const { principal, integration, waiting } = h.props;
     const access = model.access;
-    const failure = model.failure ?? model.accessFailure;
+    const failure = model.unread ?? model.accessUnread ?? model.accessFailure;
     const offering = access?.offered[integration];
     const alert = waitingOrFailure(h, access === null ? waiting : null, failure);
     if (access === null || offering === undefined) return h.div.class("contents").children(alert);
