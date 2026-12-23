@@ -68,10 +68,15 @@ const pipeHandles = async (argument: string): Promise<Transport> => {
 const mode = process.env["STAND_IN_MODE"] ?? path.basename(process.execPath, ".exe").replace(/^chrome-/, "");
 const handles = process.argv.find((argument) => argument.startsWith("--remote-debugging-io-pipes="));
 const self = handles === undefined ? [process.execPath, import.meta.path] : [process.execPath];
-const obedient = mode === "obedient" || mode === "lingering";
+const obedient = mode === "obedient" || mode === "lingering" || mode === "leaves-zombie";
+const outsideGroupFor = (seconds: number) => `setpgrp 0, 0; select undef, undef, undef, 0.05 while getppid == $browser; sleep ${seconds}`;
+const zombieLeftInGroup = `my $browser = shift; fork or exit; ${outsideGroupFor(30)}`;
+const holdsProfile = `my $browser = shift; ${outsideGroupFor(15)}`;
+const helperOf = "--stand-in-helper=";
+const helped = process.argv.find((argument) => argument.startsWith(helperOf));
 
-if (process.argv.includes("--stand-in-helper")) {
-  const parent = process.ppid;
+if (helped !== undefined) {
+  const parent = Number(helped.slice(helperOf.length));
   process.on("SIGTERM", () => {
     if (mode !== "ignores-terminate") process.exit(0);
   });
@@ -87,8 +92,10 @@ if (process.argv.includes("--stand-in-helper")) {
   }, 50);
 } else {
   const transport = handles === undefined ? fileDescriptors() : await pipeHandles(handles);
-  const [program = process.execPath, ...rest] = [...self, "--stand-in-helper", ...process.argv.slice(2).filter((argument) => argument !== handles)];
-  if (mode === "lingering") spawn(program, rest, { detached: true, stdio: "ignore", env: process.env }).unref();
+  const [program = process.execPath, ...rest] = [...self, `${helperOf}${process.pid}`, ...process.argv.slice(2).filter((argument) => argument !== handles)];
+  if (mode === "leaves-zombie") {
+    for (const command of [[zombieLeftInGroup, String(process.pid)], [holdsProfile, String(process.pid), ...rest]]) Bun.spawn(["perl", "-e", ...command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
+  } else if (mode === "lingering") spawn(program, rest, { detached: true, stdio: "ignore", env: process.env }).unref();
   else if (mode !== "closes-requests") Bun.spawn([program, ...rest], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: process.env }).unref();
   const reply = (message: unknown) => transport.write(`${JSON.stringify(message)}\0`);
   let held = "";
