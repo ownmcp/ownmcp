@@ -64,6 +64,9 @@ export const Coverage: Schema.Struct<{
 export type Coverage = typeof Coverage.Type;
 
 // @public (undocumented)
+export const decodedFile: <S extends Schema.ConstraintDecoder<unknown>>(name: string, schema: S) => (bytes: Uint8Array) => Result.Result<S["Type"], Refusals>;
+
+// @public (undocumented)
 export const ErrorClass: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable")[]>;
 
 // @public (undocumented)
@@ -80,6 +83,12 @@ export const Expectation: Schema.Union<readonly [Schema.Struct<{
 
 // @public (undocumented)
 export type Expectation = typeof Expectation.Type;
+
+// @public (undocumented)
+export const fileRefusals: (name: string) => {
+    refusalAt: (path: ReadonlyArray<string | number>, reason: string) => Refusal;
+    failed: (refusals: ReadonlyArray<Refusal>) => Result.Result<never, Refusals>;
+};
 
 // @public (undocumented)
 export const Generation: Schema.Int;

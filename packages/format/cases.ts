@@ -104,25 +104,39 @@ export const ReplayCases = Schema.Struct({
 export type ReplayCases = typeof ReplayCases.Type;
 
 const located = SchemaIssue.makeFormatterStandardSchemaV1();
-const decode = Schema.decodeUnknownResult(ReplayCases);
 
-const refusalAt = (path: ReadonlyArray<string | number>, reason: string): Refusal => ({
-  declaration: path.length <= 1 ? "cases" : path.slice(0, Math.min(path.length - 1, 2)).join("."),
-  field: String(path.at(-1) ?? ""),
-  pointer: pointerOf(path),
-  reason,
-});
-
-const failed = (refusals: ReadonlyArray<Refusal>): Result.Result<never, Refusals> => {
-  const [first, ...rest] = refusals;
-  return Result.fail([first ?? refusalAt([], "the cases file does not match format version 1"), ...rest]);
+export const fileRefusals = (name: string) => {
+  const refusalAt = (path: ReadonlyArray<string | number>, reason: string): Refusal => ({
+    declaration: path.length <= 1 ? name : path.slice(0, Math.min(path.length - 1, 2)).join("."),
+    field: String(path.at(-1) ?? ""),
+    pointer: pointerOf(path),
+    reason,
+  });
+  const failed = (refusals: ReadonlyArray<Refusal>): Result.Result<never, Refusals> => {
+    const [first, ...rest] = refusals;
+    return Result.fail([first ?? refusalAt([], `the ${name} file does not match format version 1`), ...rest]);
+  };
+  return { refusalAt, failed };
 };
 
+export const decodedFile = <S extends Schema.ConstraintDecoder<unknown>>(name: string, schema: S) => {
+  const decode = Schema.decodeUnknownResult(schema);
+  const { refusalAt, failed } = fileRefusals(name);
+  return (bytes: Uint8Array): Result.Result<S["Type"], Refusals> => {
+    const source = checkSource(bytes);
+    if (Result.isFailure(source)) return failed(source.failure.map(({ kind, place }) => ({ declaration: name, field: "", pointer: place.pointer, reason: `${kind} at line ${place.line}, column ${place.column}` })));
+    const decoded = decode(source.success, { errors: "all", onExcessProperty: "error" });
+    if (Result.isSuccess(decoded)) return Result.succeed(decoded.success);
+    return failed(located(decoded.failure.issue).issues.map(({ path = [], message }) => refusalAt(path.map((key) => String(typeof key === "object" ? key.key : key)), message)));
+  };
+};
+
+const decode = decodedFile("cases", ReplayCases);
+const { refusalAt, failed } = fileRefusals("cases");
+
 export const validateCases = (bytes: Uint8Array, recipe: CompiledRecipe): Result.Result<ReplayCases, Refusals> => {
-  const source = checkSource(bytes);
-  if (Result.isFailure(source)) return failed(source.failure.map(({ kind, place }) => ({ declaration: "cases", field: "", pointer: place.pointer, reason: `${kind} at line ${place.line}, column ${place.column}` })));
-  const decoded = decode(source.success, { errors: "all", onExcessProperty: "error" });
-  if (Result.isFailure(decoded)) return failed(located(decoded.failure.issue).issues.map(({ path = [], message }) => refusalAt(path.map((key) => String(typeof key === "object" ? key.key : key)), message)));
+  const decoded = decode(bytes);
+  if (Result.isFailure(decoded)) return decoded;
   const refusals: Refusal[] = [];
   const seen = new Set<string>();
   const typedWrite = (tool: string) => {
