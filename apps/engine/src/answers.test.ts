@@ -14,10 +14,10 @@ import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Result, t
 import { budgetOf, readOf, writeOf } from "../../../packages/core/test/journal-store.ts";
 import { mirrorIn } from "../test/admission-seams.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { cacheRow, type CommitFailure, type FixtureOptions, fixtureRecipe, lockStore, platformAt, seedAccounts, storeRows } from "../test/platform-engine.ts";
+import { cacheRow, type CommitFailure, type FixtureOptions, fixtureRecipe, lockStore, platformAt, registryOf, seedAccounts, storeRows } from "../test/platform-engine.ts";
 import { makeAnswers, sequenceCapacity } from "./answers.ts";
 import { makeState } from "../../../fixtures/site/state.ts";
-import { mirrorLayout } from "./daemon.ts";
+import { mirrorLayout } from "./mirror-layout.ts";
 import { DeviceJournal, journalFile } from "./platform.ts";
 
 const directories: Array<string> = [];
@@ -40,7 +40,7 @@ const opened = <A, E>(root: string, use: (place: Effect.Success<ReturnType<typeo
 
 const placed = (root: string, options: FixtureOptions & { readonly atFill?: Effect.Effect<void> }) =>
   Effect.gen(function* () {
-    const context = yield* Layer.build(platformAt(root, options).platform);
+    const context = yield* Layer.build(platformAt(root, options).platform.pipe(Layer.provide(registryOf(["a", "b"]))));
     const mirror = mirrorIn(context);
     if (mirror._tag !== "Started") return yield* Effect.die(new Error(`The mirror is ${mirror._tag}.`));
     const device = Context.get(context, DeviceJournal);

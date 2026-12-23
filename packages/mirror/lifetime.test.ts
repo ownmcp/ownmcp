@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Deferred, Effect, Fiber, Option, type Scope } from "effect";
 import { ready } from "./credential.ts";
-import { makeEraser, ownedParts } from "./erase.ts";
+import { type ClassEraser, ClassHeld, type ClassOutcome, makeEraser, mirrorClass, ownedParts } from "./erase.ts";
 import type { Fence } from "./fence.ts";
+import { StoreLocked } from "./gate.ts";
 import { type Handles, type HandlesOptions, StoreRetired } from "./lifetime.ts";
 import { search } from "./search.ts";
 import {
@@ -27,8 +28,9 @@ import {
   vaultOf,
 } from "./test/lifetime-support.ts";
 import { copyFiles } from "./migrate.ts";
-import { published, selectorName, stagedSelectorName } from "./rotation.ts";
-import { hashes, scratch } from "./test/support.ts";
+import { mirrorMigrations } from "./mirror.ts";
+import { makeRotator, published, selectorName, stagedSelectorName } from "./rotation.ts";
+import { fixedGrowth, hashes, scratch } from "./test/support.ts";
 
 type Refs = ReadonlyArray<readonly [string, string]>;
 type Body<A> = (handles: Handles, context: { readonly log: Log; readonly vault: Vault; readonly fence: Fence; readonly root: string }) => Effect.Effect<A, unknown, Provided | Scope.Scope>;
@@ -108,11 +110,22 @@ const slowBorrower = (handles: Handles, account: string) =>
 
 const read = (handles: Handles, account: string) => Effect.map(Effect.exit(handles.borrow(account, ({ mirror }) => mirror.get("message", `marker-${account}-g1`))), outcome);
 
-const eraserAt = (handles: Handles, fence: Fence, root: string, vault: Vault, removing: Effect.Effect<void> = Effect.void, afterIntent: Effect.Effect<void> = Effect.void) =>
+const removedBy = (outcomes: ReadonlyArray<ClassOutcome>) => outcomes.reduce((total, outcome) => total + (outcome._tag === "Erased" ? outcome.removed : 0), 0);
+
+const eraserAt = (
+  handles: Handles,
+  fence: Fence,
+  root: string,
+  vault: Vault,
+  removing: Effect.Effect<void, StoreLocked> = Effect.void,
+  afterIntent: Effect.Effect<void> = Effect.void,
+  classes: ReadonlyArray<ClassEraser> = [],
+) =>
   makeEraser({
     handles,
     fence,
     afterIntent: () => afterIntent,
+    classes,
     storeOf: (account, generation) => storeFile(root, account, generation),
     directoryOf: (account) => path.join(root, account),
     removeCredential: (ref) => Effect.andThen(removing, removeCredential(vault)(ref)),
@@ -415,7 +428,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
             vault.holds.set("a", Effect.andThen(Deferred.succeed(looked, undefined), Deferred.await(proceed)));
             const reading = yield* Effect.forkChild(read(handles, "a"));
             yield* Deferred.await(looked);
-            yield* variant === "disconnect" ? handles.retire("a", "Disconnected") : Effect.asVoid(eraserAt(handles, fence, root, vault).erase("a", "g1", ["credential", "store", "wal", "shm"]));
+            yield* variant === "disconnect" ? handles.retire("a", "Disconnected") : Effect.asVoid(eraserAt(handles, fence, root, vault).erase("a", ["credential", "store", "wal", "shm"]));
             yield* Deferred.succeed(proceed, undefined);
             const refused = yield* Fiber.join(reading);
             const rows = yield* Effect.orDie(fence.lifetimes);
@@ -513,25 +526,25 @@ describe("the erasure seam", () => {
     return { code, stdout, stderr };
   };
 
-  test("a connect that arrives while an erase removes the selected files waits and is refused, A gets no new open, and B keeps working", async () => {
+  test("a connect that arrives while an erase removes the selected files waits, finds no store in the fresh generation, A gets no new open, and B keeps working", async () => {
     const { result, log } = await scenario(ab, (handles, { fence, root, vault }) =>
       bounded(
         Effect.gen(function* () {
           const removing = yield* Deferred.make<void>();
           const proceed = yield* Deferred.make<void>();
           const eraser = eraserAt(handles, fence, root, vault, Effect.andThen(Deferred.succeed(removing, undefined), Deferred.await(proceed)));
-          const erasing = yield* Effect.forkChild(eraser.erase("a", "g1", ["credential", "store", "wal", "shm"]));
+          const erasing = yield* Effect.forkChild(eraser.erase("a", ["credential", "store", "wal", "shm"]));
           yield* Deferred.await(removing);
           const connecting = yield* Effect.forkChild(Effect.andThen(handles.connect("a"), handles.borrow("a", ({ mirror }) => mirror.get("message", "marker-a-g1"))));
           yield* Effect.sleep("50 millis");
           const b = yield* marker(handles, "b");
           yield* Deferred.succeed(proceed, undefined);
-          const removed = yield* Fiber.join(erasing);
+          const removed = removedBy(yield* Fiber.join(erasing));
           return { removed, connect: outcome(yield* Fiber.await(connecting)), b, store: existsSync(storeFile(root, "a", "g1")) };
         }),
       ),
     );
-    expect(result).toEqual({ removed: 2, connect: "StoreErased", b: { row: true, hits: ["marker-b-g1"] }, store: false });
+    expect(result).toEqual({ removed: 2, connect: "StoreRefused", b: { row: true, hits: ["marker-b-g1"] }, store: false });
     expect(seqs(log, "open", "a")).toEqual([]);
   });
 
@@ -548,7 +561,7 @@ describe("the erasure seam", () => {
               const proceed = yield* Deferred.make<void>();
               const pause = variant === "caller is interrupted" ? Effect.andThen(Deferred.succeed(intended, undefined), Deferred.await(proceed)) : Effect.void;
               failing.left = variant === "fence write fails" ? 1 : 0;
-              const erasing = yield* Effect.forkChild(eraserAt(handles, fence, root, vault, Effect.void, pause).erase("a", "g1", ["credential", "store", "wal", "shm"]));
+              const erasing = yield* Effect.forkChild(eraserAt(handles, fence, root, vault, Effect.void, pause).erase("a", ["credential", "store", "wal", "shm"]));
               if (variant === "caller is interrupted") {
                 yield* Deferred.await(intended);
                 const interrupting = yield* Effect.forkChild(Fiber.interrupt(erasing));
@@ -558,7 +571,7 @@ describe("the erasure seam", () => {
               }
               const erased = outcome(yield* Fiber.await(erasing));
               const after = { borrow: yield* read(handles, "a"), connect: outcome(yield* Effect.exit(handles.connect("a"))), b: yield* marker(handles, "b"), store: existsSync(storeFile(root, "a", "g1")) };
-              const recovered = yield* eraserAt(handles, fence, root, vault).recovered;
+              const recovered = (yield* eraserAt(handles, fence, root, vault).recovered).map(removedBy);
               const receipt = yield* fence.erasure("a", "g1");
               return { before, erased, after, recovered, receipt: receipt?.removed, store: existsSync(storeFile(root, "a", "g1")), credential: vault.removals };
             }),
@@ -584,7 +597,7 @@ describe("the erasure seam", () => {
         Effect.gen(function* () {
           yield* published(path.join(root, "a"), { generation: "g1", file: path.join("g1", "mirror.db") });
           const before = yield* Effect.promise(() => hashes(path.dirname(storeFile(root, "b", "g1"))));
-          const removed = yield* eraserAt(handles, fence, root, vault).erase("a", "g1", ownedParts);
+          const removed = removedBy(yield* eraserAt(handles, fence, root, vault).erase("a", ownedParts));
           const after = yield* Effect.promise(() => hashes(path.dirname(storeFile(root, "b", "g1"))));
           return { removed, selector: existsSync(path.join(root, "a", selectorName)), store: existsSync(storeFile(root, "a", "g1")), credential: vault.removals, b: JSON.stringify(after) === JSON.stringify(before) };
         }),
@@ -601,7 +614,7 @@ describe("the erasure seam", () => {
           const staged = path.join(root, "a", stagedSelectorName);
           for (const file of [...copies, staged]) writeFileSync(file, "staged bytes");
           const before = yield* Effect.promise(() => hashes(path.dirname(storeFile(root, "b", "g1"))));
-          const removed = yield* eraserAt(handles, fence, root, vault).erase("a", "g1", ownedParts);
+          const removed = removedBy(yield* eraserAt(handles, fence, root, vault).erase("a", ownedParts));
           const after = yield* Effect.promise(() => hashes(path.dirname(storeFile(root, "b", "g1"))));
           return { removed, left: [...copies, staged].filter((file) => existsSync(file)).map((file) => path.basename(file)), b: JSON.stringify(after) === JSON.stringify(before) };
         }),
@@ -610,32 +623,113 @@ describe("the erasure seam", () => {
     expect(result).toEqual({ removed: 2 + copyFiles("x").length + 1, left: [], b: true });
   });
 
-  test("two concurrent erase requests with different selections remove only the selection that won the durable intent, once", async () => {
+  const current = (fence: Fence, account: string) => Effect.map(fence.lifetimes, (rows) => rows.find((row) => row.account === account)?.generation ?? "");
+
+  const pausing = Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>();
+    const proceed = yield* Deferred.make<void>();
+    return { hold: Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(proceed)), reached: Deferred.await(reached), proceed: Deferred.succeed(proceed, undefined) };
+  });
+
+  const browserWhile = (used: () => boolean): ClassEraser => ({ name: "browser", erase: () => Effect.suspend(() => (used() ? Effect.fail(new ClassHeld({ cause: "inUse" })) : Effect.succeed(1))) });
+
+  const stored = (handles: Handles, account: string, generation: string) =>
+    Effect.map(handles.borrow(account, ({ mirror }) => mirror.get("message", `marker-${account}-${generation}`)), (row) => row?.body === markerBody(account, generation));
+
+  test("two erase requests at once leave A refused until a held class is done, and the next start keeps what A stored since", async () => {
     const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
       bounded(
         Effect.gen(function* () {
-          const arrived = { count: 0 };
-          const both = yield* Deferred.make<void>();
-          const raced: Fence = {
-            ...fence,
-            erasure: (account, generation) =>
-              Effect.gen(function* () {
-                const row = yield* fence.erasure(account, generation);
-                if (++arrived.count >= 2) yield* Deferred.succeed(both, undefined);
-                yield* Effect.timeoutOption(Deferred.await(both), "300 millis");
-                return row;
-              }),
-          };
-          const eraser = eraserAt(handles, raced, root, vault);
-          const removed = yield* Effect.all([eraser.erase("a", "g1", ["store", "wal", "shm"]), eraser.erase("a", "g1", ["credential"])], { concurrency: 2 });
-          const mutated = [...(existsSync(storeFile(root, "a", "g1")) ? [] : ["store"]), ...vault.removals.map(() => "credential")];
-          const receipt = yield* fence.erasure("a", "g1");
-          return { removed: [...removed].sort((x, y) => x - y), mutated, receipt: receipt === undefined ? undefined : { selection: receipt.selection.includes("credential") ? ["credential"] : ["store"], removed: receipt.removed } };
+          let used = true;
+          const { hold, reached, proceed } = yield* pausing;
+          const eraser = eraserAt(handles, fence, root, vault, undefined, hold, [browserWhile(() => used)]);
+          const first = yield* Effect.forkChild(eraser.erase("a", [mirrorClass]));
+          yield* reached;
+          const second = yield* Effect.forkChild(eraser.erase("a", ["browser"]));
+          const connecting = yield* Effect.forkChild(handles.connect("a"));
+          yield* Effect.sleep("20 millis");
+          yield* proceed;
+          const removed = [yield* Fiber.join(first), yield* Fiber.join(second)];
+          const early = [outcome(yield* Fiber.await(connecting)), outcome(yield* Effect.exit(handles.connect("a"))), outcome(yield* Effect.exit(handles.connect("a", "g9")))];
+          const intent = (yield* fence.pending).map(({ generation }) => generation);
+          const fresh = yield* current(fence, "a");
+          used = false;
+          const recovered = yield* eraser.recovered;
+          yield* handles.connect("a");
+          vault.keys.set(`a/${fresh}`, new Uint8Array(32).fill(7));
+          yield* seeded(root, [["a", fresh]]);
+          const again = yield* eraserAt(handles, fence, root, vault).recovered;
+          return { removed, early, same: intent.length === 1 && intent[0] === fresh && fresh !== "g1", recovered, again, kept: yield* stored(handles, "a", fresh) };
         }),
       ),
     );
-    expect(result?.removed).toEqual([0, 1]);
-    expect(result?.receipt).toEqual({ selection: result?.mutated ?? [], removed: 1 });
+    expect(result).toEqual({
+      removed: [[{ name: "mirror", _tag: "Erased", removed: 2 }], [{ name: "browser", _tag: "Held", cause: "inUse" }]],
+      early: ["StoreErased", "StoreErased", "StoreErased"],
+      same: true,
+      recovered: [[{ name: "browser", _tag: "Erased", removed: 1 }]],
+      again: [],
+      kept: true,
+    });
+  });
+
+  test("a rotation behind an erase, and one beside an open erase, are refused and leave A closed with its generation", async () => {
+    const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          const { hold, reached, proceed } = yield* pausing;
+          const rotator = makeRotator({
+            handles,
+            fence,
+            migrations: mirrorMigrations,
+            directoryOf: (account) => path.join(root, account),
+            fileOf: (account, generation) => storeFile(root, account, generation),
+            growth: yield* fixedGrowth([root], 2 ** 40),
+            removeCredential: removeCredential(vault),
+          });
+          yield* eraserAt(handles, fence, root, vault, undefined, undefined, [browserWhile(() => true)]).erase("b", ["browser"]);
+          const beside = outcome(yield* Effect.exit(rotator.rotate("b", "g1", "g2")));
+          const erasing = yield* Effect.forkChild(eraserAt(handles, fence, root, vault, undefined, hold).erase("a", [mirrorClass]));
+          yield* reached;
+          const rotating = yield* Effect.forkChild(rotator.rotate("a", "g1", "g2"));
+          yield* Effect.sleep("20 millis");
+          yield* proceed;
+          yield* Fiber.join(erasing);
+          const behind = outcome(yield* Fiber.await(rotating));
+          return {
+            outcomes: { beside, behind },
+            status: [handles.status("a"), handles.status("b")],
+            generations: { a: (yield* current(fence, "a")) === "g1", b: yield* current(fence, "b") },
+            files: { a: existsSync(storeFile(root, "a", "g1")), b: existsSync(storeFile(root, "b", "g1")) },
+          };
+        }),
+      ),
+    );
+    expect(result).toEqual({
+      outcomes: { beside: "StoreErased", behind: "StoreErased" },
+      status: ["closed", "closed"],
+      generations: { a: false, b: "g1" },
+      files: { a: false, b: true },
+    });
+  });
+
+  test("an account whose erase began before its first store is refused by a connect before and after its admission, until the erase is done", async () => {
+    const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          let used = true;
+          const eraser = eraserAt(handles, fence, root, vault, undefined, undefined, [browserWhile(() => used)]);
+          yield* eraser.erase("c", ["browser"]);
+          const unknown = outcome(yield* Effect.exit(handles.connect("c")));
+          yield* handles.admit("c", "g1");
+          const before = { unknown, status: handles.status("c"), connect: outcome(yield* Effect.exit(handles.connect("c"))) };
+          used = false;
+          yield* eraser.recovered;
+          return { before, connect: outcome(yield* Effect.exit(handles.connect("c"))) };
+        }),
+      ),
+    );
+    expect(result).toEqual({ before: { unknown: "StoreErased", status: "closed", connect: "StoreErased" }, connect: "success" });
   });
 
   test("a connect after a restart with a pending erase intent is refused before recovery, A stays retired, and B reads its marker", async () => {
@@ -661,6 +755,165 @@ describe("the erasure seam", () => {
       const report: unknown = JSON.parse(retried.stdout.trim().split("\n").at(-1) ?? "{}");
       expect(report).toEqual({ recovered: [2], requested: 0, removals: ["a/g1"], aLog: true, bRow: true });
       expect(existsSync(storeFile(root, "a", "g1"))).toBe(false);
+    });
+  });
+
+  test("an erase of the mirror removes every store file and key of A in each of its generations, keeps a file it does not know, and gives A a fresh generation", async () => {
+    const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          const directory = path.join(root, "a");
+          const [live, staged] = [storeFile(root, "a", "g1"), storeFile(root, "a", "g2")];
+          mkdirSync(path.dirname(staged), { recursive: true });
+          const own = [`${live}-journal`, `${live}.partial`, `${live}.partial-journal`, `${live}.migration.reclaim-slot`, staged, `${staged}-wal`, path.join(directory, selectorName), path.join(directory, stagedSelectorName), path.join(directory, `${stagedSelectorName}.reclaim-slot`)];
+          const unknown = [path.join(directory, "notes.txt"), path.join(path.dirname(live), "notes.txt")];
+          for (const file of [...own, ...unknown]) writeFileSync(file, "bytes of a");
+          vault.keys.set("a/g2", new Uint8Array(32));
+          const outcomes = yield* eraserAt(handles, fence, root, vault).erase("a", [mirrorClass]);
+          const lifetime = (yield* fence.lifetimes).find(({ account }) => account === "a");
+          const fresh = lifetime?.generation ?? "";
+          const missing = outcome(yield* Effect.exit(handles.connect("a")));
+          vault.keys.set(`a/${fresh}`, new Uint8Array(32).fill(7));
+          yield* seeded(root, [["a", fresh]]);
+          const old = yield* handles.borrow("a", ({ mirror }) => mirror.get("message", "marker-a-g1"));
+          const now = yield* handles.borrow("a", ({ mirror }) => mirror.get("message", `marker-a-${fresh}`));
+          return {
+            outcomes,
+            left: [live, ...own].filter((file) => existsSync(file)),
+            kept: unknown.every((file) => existsSync(file)),
+            keys: [...vault.keys.keys()].filter((key) => key === "a/g1" || key === "a/g2"),
+            renewed: fresh !== "" && fresh !== "g1" && lifetime?.state === "fenced",
+            missing,
+            old,
+            now: now?.body === markerBody("a", fresh),
+            b: yield* marker(handles, "b"),
+          };
+        }),
+      ),
+    );
+    expect(result).toEqual({
+      outcomes: [{ name: "mirror", _tag: "Erased", removed: 12 }],
+      left: [],
+      kept: true,
+      keys: [],
+      renewed: true,
+      missing: "success",
+      old: undefined,
+      now: true,
+      b: { row: true, hits: ["marker-b-g1"] },
+    });
+  });
+
+  const capturesOf = (root: string, account: string) => path.join(root, "captures", account);
+
+  const captured = (root: string) => {
+    for (const account of ["a", "b"]) {
+      mkdirSync(capturesOf(root, account), { recursive: true });
+      for (const name of ["1.png", "2.png"]) writeFileSync(path.join(capturesOf(root, account), name), `capture of ${account}`);
+    }
+  };
+
+  const capturesIn = (root: string, account: string) => readdirSync(capturesOf(root, account)).toSorted();
+
+  const captureClass = (root: string, cutAfter = Number.POSITIVE_INFINITY): ClassEraser => ({
+    name: "capture",
+    erase: ({ account }) =>
+      Effect.sync(() => {
+        const names = capturesIn(root, account);
+        for (const [at, name] of names.entries()) {
+          if (at === cutAfter) throw new Error("The engine ended here.");
+          rmSync(path.join(capturesOf(root, account), name));
+        }
+        return names.length;
+      }),
+  });
+
+  test("an erase cut after its first capture is finished by the recovery with the stored selection, A then connects to its old store, and B keeps its captures", async () => {
+    const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          captured(root);
+          const cut = outcome(yield* Effect.exit(eraserAt(handles, fence, root, vault, undefined, undefined, [captureClass(root, 1)]).erase("a", ["capture"])));
+          const halfway = { captures: capturesIn(root, "a"), selections: (yield* fence.pending).map(({ selection }) => selection), connect: outcome(yield* Effect.exit(handles.connect("a"))) };
+          const recovered = yield* eraserAt(handles, fence, root, vault, undefined, undefined, [captureClass(root)]).recovered;
+          yield* handles.connect("a");
+          return { cut, halfway, recovered, captures: { a: capturesIn(root, "a"), b: capturesIn(root, "b") }, a: yield* marker(handles, "a") };
+        }),
+      ),
+    );
+    expect(result).toEqual({
+      cut: "defect",
+      halfway: { captures: ["2.png"], selections: [["capture"]], connect: "StoreErased" },
+      recovered: [[{ name: "capture", _tag: "Erased", removed: 1 }]],
+      captures: { a: [], b: ["1.png", "2.png"] },
+      a: { row: true, hits: ["marker-a-g1"] },
+    });
+  });
+
+  test("a held class stops no other one: a later request joins the open selection, and the intent stays open until the held class is done", async () => {
+    const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          let used = true;
+          const eraser = eraserAt(handles, fence, root, vault, undefined, undefined, [browserWhile(() => used)]);
+          const first = yield* eraser.erase("a", ["browser"]);
+          const second = yield* eraser.erase("a", [mirrorClass]);
+          const open = { store: existsSync(storeFile(root, "a", "g1")), selections: (yield* fence.pending).map(({ selection }) => selection), connect: outcome(yield* Effect.exit(handles.connect("a"))) };
+          used = false;
+          const third = yield* eraser.recovered;
+          return { first, second, open, third, pending: yield* fence.pending, connect: outcome(yield* Effect.exit(handles.connect("a"))) };
+        }),
+      ),
+    );
+    const held = { name: "browser", _tag: "Held", cause: "inUse" } as const;
+    expect(result).toEqual({
+      first: [held],
+      second: [held, { name: "mirror", _tag: "Erased", removed: 2 }],
+      open: { store: false, selections: [["browser", "mirror"]], connect: "StoreErased" },
+      third: [[{ name: "browser", _tag: "Erased", removed: 1 }, { name: "mirror", _tag: "Erased", removed: 0 }]],
+      pending: [],
+      connect: "success",
+    });
+  });
+
+  test("a class without an eraser and a locked key service each hold A alone, and the files of A go before its key", async () => {
+    const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          const locked = yield* eraserAt(handles, fence, root, vault, Effect.fail(new StoreLocked({ cause: "ItemLocked" }))).erase("a", [mirrorClass, "hologram"]);
+          const after = { store: existsSync(storeFile(root, "a", "g1")), key: vault.keys.has("a/g1"), pending: (yield* fence.pending).map(({ account }) => account), a: yield* read(handles, "a"), b: yield* marker(handles, "b") };
+          const opened = yield* eraserAt(handles, fence, root, vault).recovered;
+          return { locked, after, opened, key: vault.keys.has("a/g1"), pending: (yield* fence.pending).map(({ account }) => account) };
+        }),
+      ),
+    );
+    const unknown = { name: "hologram", _tag: "Held", cause: "unknownClass" } as const;
+    expect(result).toEqual({
+      locked: [{ name: "mirror", _tag: "Held", cause: "locked" }, unknown],
+      after: { store: false, key: true, pending: ["a"], a: "StoreRetired", b: { row: true, hits: ["marker-b-g1"] } },
+      opened: [[{ name: "mirror", _tag: "Erased", removed: 1 }, unknown]],
+      key: false,
+      pending: ["a"],
+    });
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("an erase whose folder cannot be synced keeps the key until the folder is synced", async () => {
+    const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          const folder = path.dirname(storeFile(root, "a", "g1"));
+          chmodSync(folder, 0o300);
+          const unsynced = yield* Effect.ensuring(eraserAt(handles, fence, root, vault).erase("a", ["store", "credential"]), Effect.sync(() => chmodSync(folder, 0o700)));
+          const between = { store: existsSync(storeFile(root, "a", "g1")), key: vault.keys.has("a/g1") };
+          return { unsynced, between, recovered: yield* eraserAt(handles, fence, root, vault).recovered, key: vault.keys.has("a/g1") };
+        }),
+      ),
+    );
+    expect(result).toEqual({
+      unsynced: [{ name: "store", _tag: "Held", cause: "fileError" }, { name: "credential", _tag: "Held", cause: "fileError" }],
+      between: { store: false, key: true },
+      recovered: [[{ name: "store", _tag: "Erased", removed: 0 }, { name: "credential", _tag: "Erased", removed: 1 }]],
+      key: false,
     });
   });
 });

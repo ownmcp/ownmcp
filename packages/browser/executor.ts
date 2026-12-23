@@ -7,6 +7,7 @@ import {
   type Identity,
   OriginDenied,
   type ProbeRole,
+  type Proof,
   ProofFailed,
   proves,
   Redirected,
@@ -42,6 +43,11 @@ export type AppChromeExecutor = {
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
   readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
+};
+
+export type AppChromeTab = {
+  readonly identify: Effect.Effect<Proof, ExecutorFailure>;
+  readonly executorFor: (identity: Identity) => AppChromeExecutor;
 };
 
 const ContextCreated = Schema.Struct({ context: Schema.Struct({ id: Schema.Number, uniqueId: Schema.String }) });
@@ -130,7 +136,7 @@ const wrapped = (failure: DecodeFailure): ExecutorFailure => {
   }
 };
 
-export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor, SessionChanged | SessionUnavailable> =>
+export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Effect<AppChromeTab, SessionChanged | SessionUnavailable> =>
   Effect.gen(function* () {
     const { account } = binding;
     const unavailable = new SessionUnavailable({ account });
@@ -163,10 +169,10 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
     if (originOf(top.url) !== binding.origin) return yield* unavailable;
     const anchor = { generation: binding.generation.directory, loaderId: top.loaderId, context: yield* world(top.id) };
 
-    const boundDocument = (operation: string) =>
+    const boundDocument = (operation: string, identity?: Identity) =>
       Effect.gen(function* () {
         const now = yield* topFrame;
-        if (binding.identity._tag === "Anonymous" && now.loaderId !== anchor.loaderId) return yield* changed;
+        if (identity?._tag === "Anonymous" && now.loaderId !== anchor.loaderId) return yield* changed;
         if (originOf(now.url) !== binding.origin) return yield* Effect.andThen(binding.moved ?? Effect.void, new OriginDenied({ operation }));
         if (now.loaderId !== anchor.loaderId) return yield* changed;
         return anchor.context;
@@ -190,13 +196,13 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         return outcome.kind === "stale" ? yield* changed : outcome;
       });
 
-    const authority = (operation: string) =>
+    const authority = (operation: string, identity?: Identity) =>
       Effect.gen(function* () {
         const current = yield* binding.current;
         if (Option.isNone(current)) return yield* unavailable;
         if (current.value.directory !== anchor.generation) return yield* changed;
         yield* target;
-        return yield* boundDocument(operation);
+        return yield* boundDocument(operation, identity);
       });
 
     const probe = binding.proof.request();
@@ -219,7 +225,7 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
 
     const redirected = new ProofFailed({ failure: new Redirected({ operation: probe.operation }) });
 
-    const exchanged = (context: string): Effect.Effect<SessionReply, ExecutorFailure> =>
+    const exchanged = (context: string): Effect.Effect<{ readonly reply: SessionReply; readonly proof: Proof }, ExecutorFailure> =>
       Effect.gen(function* () {
         const events = observed ? Option.some(yield* binding.generation.events) : Option.none();
         const outcome = yield* inPage(pageRequestOf(probe, binding.origin, ceiling, timeLimit, true), probe.operation, context, false);
@@ -232,6 +238,8 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
           case "header":
           case "cookie":
             return yield* new ProofFailed({ failure: new UpstreamChanged({ operation: probe.operation, derived: outcome.header }) });
+          case "ceiling":
+            return yield* new CeilingReached({ operation: probe.operation, ceiling: "body" });
           case "reply":
             break;
           default:
@@ -240,10 +248,10 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         const reply: SessionReply = { status: outcome.status, headers: outcome.headers, body: outcome.body };
         if (reply.status === 429) return yield* new ProofFailed({ failure: new Throttled({ operation: probe.operation, until: yield* cooldownUntil(reply), zeroEffect: true }) });
         const proof = yield* Effect.mapError(binding.proof.decode(reply, undefined), wrapped);
-        return proves(binding.identity, proof) ? reply : yield* changed;
+        return { reply, proof };
       }).pipe(Effect.scoped, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
 
-    const proved = (context: string, unpaused: Effect.Effect<void, AccountPaused>) => {
+    const probed = <E>(context: string, unpaused: Effect.Effect<void, E>) => {
       const proving = Effect.andThen(unpaused, exchanged(context));
       return observed
         ? Effect.flatMap(
@@ -253,18 +261,21 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         : proving;
     };
 
+    const proved = (context: string, identity: Identity, unpaused: Effect.Effect<void, AccountPaused>) =>
+      Effect.flatMap(Effect.catchTag(probed(context, unpaused), "CeilingReached", () => Effect.fail(changed)), ({ reply, proof }) => (proves(identity, proof) ? Effect.succeed(reply) : Effect.fail(changed)));
+
     const cookieFailure = (name: string, header: string, url: string, operation: string) =>
       Effect.flatMap(Effect.mapError(session.send("Network.getCookies", { urls: [url] }), lost(account)), ({ cookies }) =>
         Effect.fail(cookies.some((cookie) => cookie.name === name && cookie.httpOnly) ? new UpstreamChanged({ operation, derived: header }) : unavailable),
       );
 
-    const run = (request: SessionRequest, send: boolean, effect: "read" | "write") =>
+    const run = (identity: Identity, request: SessionRequest, send: boolean, effect: "read" | "write") =>
       Effect.gen(function* () {
-        if (!qualified(binding.identity, request, send, effect)) return yield* new UpstreamChanged({ operation: request.operation });
+        if (!qualified(identity, request, send, effect)) return yield* new UpstreamChanged({ operation: request.operation });
         if (request.account !== account) return yield* changed;
-        const context = yield* authority(request.operation);
+        const context = yield* authority(request.operation, identity);
         const { unpaused = Effect.void } = request;
-        const proof = yield* proved(context, unpaused);
+        const proof = yield* proved(context, identity, unpaused);
         const outcome: PageOutcome =
           send && effect === "read" && sameRequest(request, probe)
             ? { kind: "reply", ...proof }
@@ -288,17 +299,22 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
             return undefined;
           case "reply":
             if (request.subject !== undefined && "provider" in request.subject && outcome.status === request.subject.mismatch) return yield* changed;
-            if (outcome.status >= 200 && outcome.status < 300 && request.subject !== undefined && "reply" in request.subject && (binding.identity._tag !== "Subject" || subjectOf(outcome.body, request.subject.reply) !== binding.identity.subject)) return yield* changed;
+            if (outcome.status >= 200 && outcome.status < 300 && request.subject !== undefined && "reply" in request.subject && (identity._tag !== "Subject" || subjectOf(outcome.body, request.subject.reply) !== identity.subject)) return yield* changed;
             return { status: outcome.status, headers: outcome.headers, body: outcome.body } satisfies SessionReply;
         }
       });
 
-    const replied = (request: SessionRequest, effect: "read" | "write") =>
-      Effect.flatMap(run(request, true, effect), (reply) => (reply === undefined ? Effect.fail(new ReplyLost({ operation: request.operation })) : Effect.succeed(reply)));
+    const replied = (identity: Identity, request: SessionRequest, effect: "read" | "write") =>
+      Effect.flatMap(run(identity, request, true, effect), (reply) => (reply === undefined ? Effect.fail(new ReplyLost({ operation: request.operation })) : Effect.succeed(reply)));
 
     return {
-      prepare: (request) => Effect.asVoid(run(request, false, "write")),
-      read: (request) => replied(request, "read"),
-      write: (request) => replied(request, "write"),
-    } satisfies AppChromeExecutor;
+      identify: Effect.flatMap(authority(probe.operation), (context) => Effect.map(probed(context, Effect.void), ({ proof }) => proof)),
+      executorFor: (identity) => ({
+        prepare: (request) => Effect.asVoid(run(identity, request, false, "write")),
+        read: (request) => replied(identity, request, "read"),
+        write: (request) => replied(identity, request, "write"),
+      }),
+    } satisfies AppChromeTab;
   });
+
+export const bindAppChrome = ({ identity, ...binding }: Binding): Effect.Effect<AppChromeExecutor, SessionChanged | SessionUnavailable> => Effect.map(bindAppChromeTab(binding), ({ executorFor }) => executorFor(identity));

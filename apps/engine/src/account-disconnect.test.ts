@@ -1,0 +1,165 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import { type Grant, GrantAccess } from "@ownmcp/contracts/grant";
+import { type Executor, ReplyLost } from "@ownmcp/core/executor";
+import { Effect, Schema } from "effect";
+import { scratch } from "../test/harness.ts";
+import { actionOver, callAction, fixtureRecipe, fixtureSite, integration } from "../test/platform-engine.ts";
+import { answerOf, assistantAt, closeAll, decodeAttempts, gate, grantedIn, inRegistry, joinedIn, startedAt, until } from "../test/registered-accounts.ts";
+import { freshSelector, registryFile } from "./account-registry.ts";
+
+afterEach(closeAll);
+
+const decodeAccess = Schema.decodeUnknownSync(GrantAccess);
+
+const stateIn = (answer: unknown) => (typeof answer === "object" && answer !== null && "state" in answer ? answer.state : answer);
+
+describe("the disconnect of an account", () => {
+  test("ends a held read as GrantDenied and a held write as OutcomeUnknown, sends nothing of a call that waits or comes later, keeps the attempts readable, and another account answers all the while", async () => {
+    const root = scratch("disconnect-running");
+    const [first = "", other = ""] = await joinedIn(root, 2);
+    const site = fixtureSite();
+    const [atRead, atWrite, atLease] = [gate(), gate(), gate()];
+    const holds = { site: false, lease: false };
+    const retired: Array<string> = [];
+    let arrived = 0;
+    const lostAt = (held: typeof atRead, operation: string) => Effect.andThen(held.wait, Effect.fail(new ReplyLost({ operation })));
+    const counted = (account: string) => Effect.sync(() => void (arrived += account === first ? 1 : 0));
+    const executor: Executor = {
+      ...site.executor,
+      read: (request) => Effect.andThen(counted(request.account), holds.site && request.operation === "session" && request.account === first ? lostAt(atRead, request.operation) : site.executor.read(request)),
+      write: (request) => Effect.andThen(counted(request.account), holds.site ? lostAt(atWrite, request.operation) : site.executor.write(request)),
+    };
+    grantedIn(root, { [first]: "readWrite", [other]: "readWrite" });
+    const { target, stateOf } = await startedAt(
+      root,
+      (account) => Effect.suspend(() => (holds.lease && account === first ? Effect.as(atLease.wait, executor) : Effect.succeed(executor))),
+      (account) =>
+        Effect.sync(() => {
+          retired.push(account);
+          for (const held of [atRead, atWrite, atLease]) held.open();
+        }),
+    );
+    const { outcome } = await assistantAt(target);
+    const send = (text: string, intentId: string) => outcome("send_message", { account: first, conversation: "c-1", text, intentId });
+    const attempt = async (intentId: string) => stateIn(await outcome("ownmcp_attempt_show", { tool: "send_message", account: first, intentId }));
+    const whoami = (account: string) => outcome("whoami", { account });
+    const sent = await send("hi", "i-1");
+    holds.site = true;
+    const [reading, writing] = [whoami(first), send("later", "i-2")];
+    await Promise.all([atRead.reached, atWrite.reached]);
+    holds.lease = true;
+    const waiting = whoami(first);
+    await atLease.reached;
+    const before = arrived;
+    const leaving = callAction(target, "account disconnect", { account: first });
+    const stored = await until(async () => (await stateOf(first)) === "disconnected");
+    const during = { first: await whoami(first), other: await whoami(other), retired: [...retired] };
+    const answers = [await leaving, await callAction(target, "account disconnect", { account: first })];
+    const ended = { read: await reading, write: await writing, waiting: await waiting };
+    const after = { repeated: await send("hi", "i-1"), attempts: [await attempt("i-1"), await attempt("i-2")], other: await whoami(other) };
+    expect({ sent, stored, during, answers, ended, after, retired, requests: arrived - before }).toEqual({
+      sent: { id: "c-1-m2" },
+      stored: true,
+      during: { first: "GrantDenied", other: { id: other }, retired: [] },
+      answers: [1, 2].map(() => ({ account: first, state: "disconnected" })),
+      ended: { read: "GrantDenied", write: "OutcomeUnknown", waiting: "GrantDenied" },
+      after: { repeated: "GrantDenied", attempts: ["committed", "maybe_committed"], other: { id: other } },
+      retired: [first, first],
+      requests: 0,
+    });
+  });
+
+  test("gives a write the result that arrives within the 5 seconds, and refuses a read that ends in this time and a write that was not sent", async () => {
+    const root = scratch("disconnect-answered");
+    const [account = ""] = await joinedIn(root, 1);
+    const site = fixtureSite();
+    const [atRead, atWrite, atLease] = [gate(), gate(), gate()];
+    let busy = false;
+    const executor: Executor = {
+      ...site.executor,
+      read: (request) => Effect.andThen(request.operation === "session" ? atRead.wait : Effect.void, site.executor.read(request)),
+      write: (request) => Effect.andThen(atWrite.wait, site.executor.write(request)),
+    };
+    grantedIn(root, { [account]: "readWrite" });
+    const { target, stateOf } = await startedAt(root, () => Effect.suspend(() => (busy ? Effect.as(atLease.wait, executor) : Effect.succeed(executor))));
+    const { outcome } = await assistantAt(target);
+    const send = (text: string, intentId: string) => outcome("send_message", { account, conversation: "c-1", text, intentId });
+    const [reading, writing] = [outcome("whoami", { account }), send("hi", "i-1")];
+    await Promise.all([atRead.reached, atWrite.reached]);
+    busy = true;
+    const waiting = send("later", "i-2");
+    await atLease.reached;
+    const leaving = callAction(target, "account disconnect", { account });
+    const stored = await until(async () => (await stateOf(account)) === "disconnected");
+    for (const held of [atRead, atWrite, atLease]) held.open();
+    expect({ stored, left: await leaving, read: await reading, write: await writing, waiting: await waiting }).toEqual({
+      stored: true,
+      left: { account, state: "disconnected" },
+      read: "GrantDenied",
+      write: { id: "c-1-m2" },
+      waiting: "GrantDenied",
+    });
+  });
+
+  test("an action that a Save turns on for another account stays off on the account that left after the page was opened, also after its return, and its other actions come back", async () => {
+    const root = scratch("disconnect-saved");
+    const [stays = "", leaves = ""] = await joinedIn(root, 2);
+    const site = fixtureSite();
+    const { tools } = fixtureRecipe.document;
+    const known = Object.keys(tools).filter((name) => name !== "whoami");
+    const grant: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "off", known, entries: [] };
+    fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }], grants: [grant] }));
+    const engine = await startedAt(root, () => Effect.succeed(site.executor));
+    const callsAt = async (target: typeof engine.target) => {
+      const { outcome } = await assistantAt(target);
+      return async (account: string) => [await outcome("whoami", { account }), stateIn(await outcome("get_conversation", { account, id: "c-1" }))].map((answer) => (typeof answer === "object" ? "answered" : answer));
+    };
+    const page = decodeAccess(await callAction(engine.target, "client access", { principal: grant.principal }));
+    await callAction(engine.target, "account disconnect", { account: leaves });
+    const entry = (account: string) => ({ kind: "account" as const, account, integration, level: "readWrite" as const, exceptions: [] });
+    const shown = { ...page.grant, known: [...known, "whoami"], entries: [entry(stays), entry(leaves)] };
+    await callAction(engine.target, "client grant", { grant: shown, expectedRevision: page.revision, edit: { accepted: [{ resource: { kind: "account", account: stays, integration }, names: ["whoami"] }], removed: [] } });
+    const chosen = await (await callsAt(engine.target))(stays);
+    await engine.stop();
+    const back = await inRegistry(root, (registry) => registry.connect(leaves, 2, "several"));
+    const again = await callsAt((await startedAt(root, () => Effect.succeed(site.executor))).target);
+    expect({ chosen, back: back._tag, returned: await again(leaves), stays: await again(stays) }).toEqual({ chosen: ["answered", "answered"], back: "Done", returned: ["GrantDenied", "answered"], stays: ["answered", "answered"] });
+  });
+
+  test("needs the right of limit set, answers a repeated call alike, and leaves one entry each in activity device, but none for a text longer than a selector", async () => {
+    const root = scratch("disconnect-rights");
+    const [writes = "", reads = ""] = await joinedIn(root, 2);
+    grantedIn(root, { [writes]: "readWrite", [reads]: "read" });
+    const { target, stateOf } = await startedAt(root, () => Effect.die(new Error("No browser starts here.")));
+    const { outcome } = await assistantAt(target);
+    const absent = freshSelector();
+    const byAssistant = [];
+    for (const account of [writes, writes, reads, absent, "a".repeat(13)]) byAssistant.push(await outcome("ownmcp_account_disconnect", { account }));
+    const untouched = await stateOf(reads);
+    const byOwner = [];
+    for (const account of [reads, absent]) byOwner.push(await answerOf(actionOver(target, "account disconnect", { account })));
+    const { attempts } = decodeAttempts(await callAction(target, "activity device", {}));
+    expect({ byAssistant, untouched, byOwner }).toEqual({
+      byAssistant: [{ account: writes, state: "disconnected" }, { account: writes, state: "disconnected" }, "GrantDenied", "GrantDenied", "InputInvalid"],
+      untouched: "active",
+      byOwner: [{ account: reads, state: "disconnected" }, ["InputInvalid", ["/account"]]],
+    });
+    expect(attempts.flatMap(({ by, action, target: on, outcome: end }) => (action === "account disconnect" ? [[by.kind, on, end]] : [])).toReversed()).toEqual([
+      ["assistant", writes, { kind: "returned", state: "disconnected" }],
+      ["assistant", writes, { kind: "returned", state: "disconnected" }],
+      ["assistant", reads, { kind: "failed", error: "GrantDenied" }],
+      ["assistant", absent, { kind: "failed", error: "GrantDenied" }],
+      ["owner", reads, { kind: "returned", state: "disconnected" }],
+      ["owner", absent, { kind: "failed", error: "InputInvalid" }],
+    ]);
+  });
+
+  test("answers StoreRefused while the accounts cannot be read", async () => {
+    const root = scratch("disconnect-unread");
+    fs.writeFileSync(registryFile(root), "no registry, ".repeat(400));
+    const { target } = await startedAt(root, () => Effect.die(new Error("No browser starts here.")));
+    expect(await answerOf(actionOver(target, "account disconnect", { account: freshSelector() }))).toBe("StoreRefused");
+  });
+});

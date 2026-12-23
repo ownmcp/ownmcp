@@ -240,6 +240,48 @@ describe("the platform tools over the engine's MCP front", () => {
     });
   });
 
+  test("an account that comes back under a new number answers with the subject of its new sign-in, for the same client in the same run", async () => {
+    const engine = await served([enrolled("a")], fixtureSite());
+    const signedInAs = (subject: string, connection: number) => Effect.runPromise(SubscriptionRef.set(engine.source, [{ ...enrolled("a"), connection, bindings: enrolled("a").bindings.map(({ origin }) => ({ origin, subject })) }]));
+    const read = async () => {
+      const reply = await engine.client.called("get_conversation", { account: "a", id: "c-1" });
+      return errorClassOf(reply) ?? (reply.result?.["structuredContent"] === undefined ? "no result" : "answered");
+    };
+    await signedInAs("zoe", 1);
+    const former = [await read(), await read()];
+    await signedInAs("a", 3);
+    const back = [await read(), await read()];
+    await engine.stop();
+    expect({ former, back }).toEqual({ former: ["SessionChanged", "SessionChanged"], back: ["answered", "answered"] });
+  });
+
+  test("a write that still runs when its account gets a new number ends before the next session begins, and its repeat gets the outcome of the first and sends nothing", async () => {
+    const site = fixtureSite();
+    const reached = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    const holding = Effect.promise(() => (reached.resolve(), released.promise));
+    const engine = await served([enrolled("a")], { ...site, executor: { ...site.executor, write: (request) => Effect.andThen(holding, site.executor.write(request)) } });
+    const send = () => engine.client.called("send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
+    const first = send();
+    await reached.promise;
+    await Effect.runPromise(SubscriptionRef.set(engine.source, [{ ...enrolled("a"), connection: 2 }]));
+    let answered = false;
+    const repeated = send().finally(() => {
+      answered = true;
+    });
+    await Bun.sleep(300);
+    const early = answered;
+    released.resolve();
+    const outcomes = [(await first).result?.["structuredContent"], (await repeated).result?.["structuredContent"]];
+    await engine.stop();
+    expect({ early, outcomes, sent: site.requests().filter((operation) => operation === "sendMessage").length, claims: await engine.claims() }).toEqual({
+      early: false,
+      outcomes: [{ id: "c-1-m2" }, { duplicateOf: expect.any(String), outcome: "committed" }],
+      sent: 1,
+      claims: [["sendMessage", "settled", "committed"]],
+    });
+  });
+
   test("C9: the front refuses an excess input field before a claim, and a reply outside the operation's output fails in core with no structured content", async () => {
     const site = fixtureSite((request) => (request.operation === "getConversation" ? json(200, { account: "a", conversation: { id: "c-1", messages: [] } }) : undefined));
     const engine = await served([enrolled("a")], site);

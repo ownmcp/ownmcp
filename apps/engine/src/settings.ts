@@ -167,9 +167,9 @@ export const layerSettings = Layer.effect(SettingsStores)(
     const source = yield* AccountSource;
     const recipes = yield* Recipes;
     const limitsOf = (account: string) =>
-      Effect.map(source.current, (enrolled) =>
+      Effect.map(Effect.orElseSucceed(source.known, () => []), (known) =>
         Option.map(
-          Option.flatMap(Option.fromUndefinedOr(enrolled.find((held) => held.account === account)), (held) => recipes.of(held.integration)),
+          Option.flatMap(Option.fromUndefinedOr(known.find((held) => held.account === account)), (held) => recipes.of(held.integration)),
           (recipe) => recipe.document.limits,
         ),
       );

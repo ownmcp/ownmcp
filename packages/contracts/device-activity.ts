@@ -63,6 +63,8 @@ export const PauseAttempt = accountAttempt("account pause");
 
 export const ResumeAttempt = accountAttempt("account resume");
 
+export const DisconnectAttempt = accountAttempt("account disconnect");
+
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const ReclaimAttempt = Schema.Struct({
@@ -75,7 +77,7 @@ export const ReclaimAttempt = Schema.Struct({
 
 export type AutostartAttempt = typeof AutostartAttempt.Type;
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, ReclaimAttempt]);
+export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, ReclaimAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
 

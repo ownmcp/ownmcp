@@ -4,10 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { type Account, firstConnection, next } from "@ownmcp/core/account";
+import type { AccountIdentity } from "@ownmcp/mirror/fence";
 import { nodeHost } from "@ownmcp/mirror/storage";
 import { Effect, Layer, Result, Stream, SubscriptionRef } from "effect";
 import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Registered, stateOf, unreadRegistry } from "./accounts.ts";
-import { mirrorLayout } from "./daemon.ts";
+import { mirrorLayout } from "./mirror-layout.ts";
+import { FenceStore } from "./platform.ts";
 import { system } from "./system.ts";
 
 const refused: CatalogError = { _tag: "StoreRefused" };
@@ -169,18 +171,26 @@ const registryOver = (db: Database) =>
     return registry;
   });
 
-const enrolledIn = (rows: ReadonlyArray<Registered>) =>
-  rows.flatMap(({ account, integration, held }): ReadonlyArray<Enrolled> => (held === undefined || held._tag === "Disconnected" ? [] : [{ account, integration, paused: held._tag === "Paused", bindings: [] }]));
+const enrolledIn = (rows: ReadonlyArray<Registered>, identities: ReadonlyArray<AccountIdentity>) =>
+  rows.flatMap(({ account, integration, held }): ReadonlyArray<Enrolled> => {
+    if (held === undefined || held._tag === "Disconnected") return [];
+    const identity = identities.find((known) => known.account === account);
+    return [{ account, integration, connection: held.connection, paused: held._tag === "Paused", bindings: identity?.bindings ?? [], folder: identity?.folder }];
+  });
 
 export const layerRegistered = Layer.effect(AccountSource)(
-  Effect.map(AccountRegistry, ({ known, changes }) =>
-    AccountSource.of({
+  Effect.gen(function* () {
+    const { known, changes } = yield* AccountRegistry;
+    const fence = yield* FenceStore;
+    const identities = Effect.orElseSucceed(fence.use((held) => held.identities), () => []);
+    const enrolled = (rows: ReadonlyArray<Registered>) => Effect.map(identities, (held) => enrolledIn(rows, held));
+    return AccountSource.of({
       device: "",
       known: Effect.map(known, (rows) => rows.map(({ account, integration, number, placement, held }) => ({ account, integration, number, placement, state: stateOf(held) }))),
-      current: Effect.map(Effect.orElseSucceed(known, () => []), enrolledIn),
-      changes: Stream.changes(Stream.map(changes, enrolledIn)),
-    }),
-  ),
+      current: Effect.flatMap(Effect.orElseSucceed(known, () => []), enrolled),
+      changes: Stream.changes(Stream.mapEffect(changes, enrolled)),
+    });
+  }),
 );
 
 export const layerAccountRegistry = (installation: string) =>

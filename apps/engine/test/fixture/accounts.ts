@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { Effect } from "effect";
-import { mirrorLayout } from "../../src/daemon.ts";
+import { mirrorLayout } from "../../src/mirror-layout.ts";
 import { hasKey } from "../mirror-start.ts";
 import { shifted, storeRows } from "../platform-engine.ts";
 import { type Answer, composed, erasureKilledAfterIntent, field, listIn } from "./harness.ts";

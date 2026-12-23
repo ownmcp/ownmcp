@@ -12,9 +12,9 @@ const layoutAt = (root: string, profile: string): Layout => ({ root, profile, ge
 
 export const legacyLayout = (data: string): Layout => layoutAt(path.join(data, "browser"), path.join(data, "profile"));
 
-export const accountLayout = (data: string, account: string): AccountLayout => {
-  const root = path.join(data, "browser", Buffer.from(account, "utf8").toString("hex"));
-  return { ...layoutAt(root, path.join(root, "profile")), account };
+export const accountLayout = (data: string, folder: string): AccountLayout => {
+  const root = path.join(data, "browser", Buffer.from(folder, "utf8").toString("hex"));
+  return { ...layoutAt(root, path.join(root, "profile")), account: folder };
 };
 
 const strictText = new TextDecoder("utf-8", { fatal: true });

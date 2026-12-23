@@ -1,7 +1,7 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState } from "@ownmcp/contracts/grant";
 import type { Account, AccountEvent, Step } from "@ownmcp/core/account";
-import type { CurrentTool, Resource } from "@ownmcp/core/grant";
+import { type CurrentTool, idOf, type Resource } from "@ownmcp/core/grant";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Context, Effect, Layer, Option, Stream } from "effect";
 import { Accounts, PlatformTools } from "./admission.ts";
@@ -9,7 +9,7 @@ import { makeOffered, Offered } from "./offered.ts";
 
 export type Binding = { readonly origin: string; readonly subject: string | undefined };
 
-export type Enrolled = { readonly account: string; readonly integration: string; readonly paused: boolean; readonly bindings: ReadonlyArray<Binding> };
+export type Enrolled = { readonly account: string; readonly integration: string; readonly connection: number; readonly paused: boolean; readonly bindings: ReadonlyArray<Binding>; readonly folder: string | undefined };
 
 export type Known = { readonly account: string; readonly integration: string; readonly number: number; readonly placement: string; readonly state: AccountState };
 
@@ -80,8 +80,25 @@ export const layerNoSource: Layer.Layer<AccountSource | Recipes> = Layer.merge(
   layerNoRecipes,
 );
 
+export const integrationsOf = (enrolled: ReadonlyArray<{ readonly integration: string }>) => [...new Set(enrolled.map(({ integration }) => integration))];
+
 const toolsOf = (integration: string, recipe: CompiledRecipe): ReadonlyArray<CurrentTool> =>
   Object.entries(recipe.document.tools).map(([name, tool]) => ({ name, effect: tool.task.kind === "tokenThenWrite" ? "write" : "read", integration }));
+
+export type Inventory = { readonly resources: ReadonlyArray<Resource>; readonly tools: ReadonlyArray<CurrentTool>; readonly absent: ReadonlyArray<Resource> };
+
+export const inventory = Effect.gen(function* () {
+  const { known, integrationOf } = yield* Installed;
+  const rows = yield* known;
+  const resources = yield* (yield* Accounts).current;
+  const present = yield* (yield* PlatformTools).current;
+  const others = integrationsOf(rows).flatMap((integration) => Option.match(integrationOf(integration), { onNone: () => [], onSome: ({ recipe }) => toolsOf(integration, recipe) }));
+  return {
+    resources,
+    tools: [...present, ...others.filter((tool) => !present.some((held) => held.name === tool.name && held.integration === tool.integration))],
+    absent: rows.flatMap(({ account, integration }): ReadonlyArray<Resource> => (resources.some((held) => idOf(held) === account) ? [] : [{ kind: "account", account, integration }])),
+  } satisfies Inventory;
+});
 
 export const layerAccounts: Layer.Layer<Accounts | PlatformTools | Offered, never, AccountSource | Recipes> = Layer.effectContext(
   Effect.gen(function* () {

@@ -6,6 +6,7 @@ import path from "node:path";
 import { actions } from "@ownmcp/actions/registry";
 import { Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { missing } from "@ownmcp/mirror/credential";
+import { type ClassEraser, ClassErasers } from "@ownmcp/mirror/erase";
 import { selected } from "@ownmcp/mirror/rotation";
 import { storageReport } from "@ownmcp/mirror/storage-doctor";
 import { StoreRefused } from "@ownmcp/mirror/store";
@@ -14,7 +15,8 @@ import { Effect, Exit, Fiber, Layer, Logger } from "effect";
 import { layerNoPlatform, mirrorIn } from "../test/admission-seams.ts";
 import { countedCarrier, fileCredentials, hasKey, journalServicesAt, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
 import { layerActions } from "./actions.ts";
-import { daemonWith, layerMirror, type MirrorPlace, type MirrorState, mirrorLayout, openFence } from "./daemon.ts";
+import { daemonWith, layerMirror, type MirrorPlace, type MirrorState, openFence } from "./daemon.ts";
+import { mirrorLayout } from "./mirror-layout.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
 import { callerOver } from "./rpc.ts";
 import { SessionTransport } from "./session.ts";
@@ -86,7 +88,7 @@ const statusCall = (target: Endpoint) =>
     ),
   );
 
-const running = async (place: MirrorPlace) => {
+const running = async (place: MirrorPlace, classes: ReadonlyArray<ClassEraser> = []) => {
   const target = await testEndpoint();
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const mirror = Promise.withResolvers<MirrorState>();
@@ -99,6 +101,7 @@ const running = async (place: MirrorPlace) => {
       yield* daemonWith(makeToolbox({ tools: [], resources: [] }), target, Effect.void, layerActions.pipe(Layer.provideMerge(layerNoPlatform), Layer.provideMerge(stores))).pipe(
         Effect.provideService(SupervisorChannel, channel),
         Effect.provideService(ShellControl, shell),
+        Effect.provideService(ClassErasers, classes),
       );
     }),
   );
@@ -222,6 +225,26 @@ describe("a daemon that starts over mirror stores", () => {
     expect(await retry.listening()).toBe(true);
     await retry.stop();
     expect({ stores: stores(root, "a"), keys: keys(root, "a"), pending: await pendingRows(root) }).toEqual({ stores: { g1: false, g2: false }, keys: { g1: false, g2: false }, pending: [] });
+  });
+
+  test.skipIf(held)("keeps an account closed while no eraser is there for its stored class, opens the other one, and finishes the erase on the first start with that eraser", async () => {
+    const root = await installation();
+    expect((await prepared(root, "seed")).code).toBe(0);
+    await Effect.runPromise(Effect.scoped(Effect.flatMap(openFence(root, "retained"), (fence) => fence.intended("a", "g1", ["capture"]))).pipe(Effect.provide(servicesAt(root))));
+    const erased: string[] = [];
+    const started = async (classes: ReadonlyArray<ClassEraser>) => {
+      const daemonRun = await running(placeAt(root), classes);
+      expect(await daemonRun.listening()).toBe(true);
+      const mirror = await daemonRun.mirror;
+      const seen = { refused: mirror._tag === "Started" ? mirror.refused : mirror._tag, a: (await reads(mirror, "a"))?.includes("StoreRetired"), b: await reads(mirror, "b") };
+      await daemonRun.stop();
+      return { ...seen, erased: [...erased], pending: (await pendingRows(root)).map(({ account, selection }) => [account, selection]) };
+    };
+    expect([await started([]), await started([{ name: "capture", erase: ({ account }) => Effect.sync(() => erased.push(account)) }])]).toEqual([
+      { refused: ["a"], a: true, b: markerBody("b"), erased: [], pending: [["a", ["capture"]]] },
+      { refused: [], a: true, b: markerBody("b"), erased: ["a"], pending: [] },
+    ]);
+    expect(stores(root, "a").g1).toBe(true);
   });
 
   test.skipIf(held)("completes a reclaim killed after its first unlink before it admits a call, so the ledger is empty and no migration copy is left", async () => {
