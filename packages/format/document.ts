@@ -753,7 +753,10 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
 
 const decodeDocument = Schema.decodeUnknownResult(RecipeDocument);
 
+const recipeSizeLimit = 1_000_000;
+
 export const validateRecipe = (bytes: Uint8Array): Result.Result<CompiledRecipe, Refusals> => {
+  if (bytes.byteLength > recipeSizeLimit) return Result.fail([refusalAt([], `the recipe has ${bytes.byteLength} bytes, above the limit of ${recipeSizeLimit} bytes`)]);
   const source = checkSource(bytes);
   if (Result.isFailure(source)) {
     const [first, ...rest] = source.failure.map(({ kind, place }) => ({ ...refusalAt(pathOf(place.pointer), `${kind} at line ${place.line}, column ${place.column}`), pointer: place.pointer }));

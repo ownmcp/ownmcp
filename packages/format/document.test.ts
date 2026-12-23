@@ -38,6 +38,13 @@ describe("validateRecipe", () => {
     expect(Result.getOrThrow(validateRecipe(edited([["entities", "message", "core"], "Message"]))).hints).toEqual([]);
   });
 
+  test("accepts a recipe of 1,000,000 bytes and refuses a larger one by its size in bytes alone", () => {
+    const sized = (size: number, text = source.toString()) => validateRecipe(encode(text.padEnd(size)));
+    const reasons = (result: ReturnType<typeof validateRecipe>) => Result.match(result, { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => ({ pointer, reason })) });
+    const above = [{ pointer: "", reason: "the recipe has 1000001 bytes, above the limit of 1000000 bytes" }];
+    expect({ atLimit: reasons(sized(1_000_000)), above: reasons(sized(1_000_001)), aboveAndBroken: reasons(sized(1_000_000, "é")) }).toEqual({ atLimit: [], above, aboveAndBroken: above });
+  });
+
   test("checks the source before decoding and names the place", () => {
     const text = source.toString().replace('"name": "Fixture site",', '"name": "Fixture site", "name": "Again",');
     expect(refusalsOf(encode(text))).toEqual([{ declaration: "recipe", field: "name", pointer: "/name" }]);
