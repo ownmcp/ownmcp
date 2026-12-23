@@ -50,10 +50,11 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
     const root = installation();
     yield* Effect.promise(() => seedAccounts(root));
     const { lease, acquired } = scriptedLease(executor);
+    const source = sourceWith(accounts);
     const services = yield* Layer.build(
       layerPlatformDispatcher.pipe(
         Layer.provideMerge(Layer.merge(layerAccounts, layerSettings)),
-        Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(sourceWith(accounts), lease))),
+        Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(source, lease))),
         Layer.provide(Layer.succeed(Unicode)(unicode)),
       ),
     );
@@ -65,7 +66,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
         return tool === undefined ? Effect.die(new Error(`No platform tool is named ${name}.`)) : Effect.map(Effect.result(Effect.provideService(Effect.map(tool.run(input), ({ value }) => value), Principal, caller)), seenOf);
       });
     const grant = regranted;
-    return { call, grant, acquired };
+    return { call, grant, acquired, source };
   });
 
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) => {
@@ -154,6 +155,39 @@ describe("the platform dispatch composition", () => {
       }),
     );
     expect(seen).toEqual({ first: { id: "c-1-m2" }, changed: expect.objectContaining({ _tag: "InputInvalid", reason: "intentConflict" }), mutations: 1 });
+  });
+
+  test("a write that could not leave from account a leaves from a with its first text after b is connected, and a repeat with other text or without an account sends nothing", async () => {
+    const written: Array<readonly [string, string | undefined]> = [];
+    const site = fixtureSite((request) => {
+      if (request.operation === "sendMessage") written.push([request.account, request.body]);
+      return undefined;
+    });
+    let failing = true;
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, grant, source } = yield* composed([enrolled("a")], (account) => (failing ? Effect.fail(new SessionUnavailable({ account })) : Effect.succeed(site.executor)));
+        yield* grant(everyAccount);
+        const unsent = yield* call(profile, "send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
+        failing = false;
+        yield* SubscriptionRef.set(source, [enrolled("a"), enrolled("b")]);
+        const unnamed = yield* call(profile, "send_message", message("hi", { intentId: "i-1" }));
+        const changed = yield* call(profile, "send_message", { ...message("changed", { intentId: "i-1" }), account: "a" });
+        const before = written.length;
+        const repeated = yield* call(profile, "send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
+        const last = yield* call(profile, "send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
+        return { unsent, unnamed, changed, before, repeated, last };
+      }),
+    );
+    expect({ ...seen, written }).toEqual({
+      unsent: expect.objectContaining({ _tag: "SessionUnavailable" }),
+      unnamed: { _tag: "AccountRequired", choices: ["a", "b"] },
+      changed: expect.objectContaining({ _tag: "InputInvalid", reason: "intentConflict" }),
+      before: 0,
+      repeated: { id: "c-1-m2" },
+      last: { duplicateOf: expect.any(String), outcome: "committed" },
+      written: [["a", expect.stringContaining('"hi"')]],
+    });
   });
 
   test("C10: a duplicate and a recorded unknown answer from the journal while the lease fails, with no acquisition", async () => {

@@ -697,6 +697,102 @@ describe("the attempt record", () => {
     );
   });
 
+  test("a write released before its send is claimed anew under its intent or its repeat, and every other write under an intent stays the one claim", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const original = yield* journal.admit(budget, writeOf());
+              yield* committed(journal, original.claim.id);
+              const again = (admission: Admission, end: (claim: string) => Effect.Effect<unknown, unknown>) =>
+                Effect.gen(function* () {
+                  const first = yield* journal.admit(budget, admission);
+                  yield* Effect.orDie(end(first.claim.id));
+                  const second = yield* journal.admit(budget, admission);
+                  return [second._tag, second.claim.id === first.claim.id ? "same" : "new"] as const;
+                });
+              const named = (intent: string) => writeOf({ intent, identity: intent });
+              const settled = (outcome: "committed" | "rejected" | "maybe_committed") => (claim: string) => Effect.andThen(sent(journal, claim), journal.settle(claim, { outcome }, "succeeded"));
+              const observed = {
+                unsent: yield* again(named("i-1"), (claim) => journal.release(claim, "sessionLost")),
+                repeat: yield* again(writeOf({ repeatOf: original.claim.id }), (claim) => journal.release(claim, "sessionLost")),
+                never: yield* again(named("i-2"), (claim) => journal.release(claim, "sessionLost", "never")),
+                dispatched: yield* again(named("i-3"), (claim) => sent(journal, claim)),
+                committed: yield* again(named("i-4"), settled("committed")),
+                rejected: yield* again(named("i-5"), settled("rejected")),
+                uncertain: yield* again(named("i-6"), settled("maybe_committed")),
+                recovered: yield* again(named("i-7"), () => journal.recover),
+              };
+              expect(observed).toEqual({
+                unsent: ["Claimed", "new"],
+                repeat: ["Claimed", "new"],
+                never: ["Duplicate", "same"],
+                dispatched: ["Duplicate", "same"],
+                committed: ["Duplicate", "same"],
+                rejected: ["Duplicate", "same"],
+                uncertain: ["Duplicate", "same"],
+                recovered: ["Resumed", "same"],
+              });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("a new attempt that is refused, changed or cut off keeps the record of the unsent one under the intent", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const budget = budgetOf();
+          const task = writeOf({ intent: "i-1" });
+          const cut = { options: { at: (step: Step) => (step === "claim" ? Effect.die(new Error("cut at claim")) : Effect.void) } };
+          const first = yield* withJournal(file, (journal) => Effect.tap(Effect.map(journal.admit(budget, task), ({ claim }) => claim.id), (claim) => journal.release(claim, "sessionLost")), fresh);
+          const refused = yield* withJournal(file, (journal) => Effect.flip(journal.admit({ ...budget, dayLimit: 0 }, task)));
+          const changed = yield* withJournal(file, (journal) => Effect.flip(journal.admit(budget, { ...task, identity: "identity-2" })));
+          const exit = yield* withJournal(file, (journal) => Effect.exit(journal.admit(budget, task)), cut);
+          const held = yield* withJournal(file, (journal) => Effect.all([journal.attemptByIntent("account-a", "profile-1", "i-1"), Effect.map(journal.claims, (claims) => claims.map(({ id }) => id)), Effect.map(journal.balances("account-a", budget, names), ({ day }) => day.spent)]));
+          expect({ refused: refused._tag, changed: changed._tag, cut: Exit.isFailure(exit), attempt: Option.map(held[0], ({ attempt }) => attempt), claims: held[1], day: held[2] }).toEqual({
+            refused: "LimitReached",
+            changed: "IntentConflict",
+            cut: true,
+            attempt: Option.some({ state: "not_sent", retry: "as_is" }),
+            claims: [first],
+            day: 0,
+          });
+        }),
+      ),
+    );
+  });
+
+  test("the call that gave its claim back can neither send nor give back again once a new attempt runs, and the balances stay those of one write", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const task = writeOf({ intent: "i-1", requests: 3 });
+              const first = yield* journal.admit(budget, task);
+              yield* journal.release(first.claim.id, "sessionLost");
+              const second = yield* journal.admit(budget, task);
+              let reached = 0;
+              const late = yield* Effect.flip(journal.handoff(first.claim.id, Effect.sync(() => (reached += 1))));
+              const twice = yield* Effect.flip(journal.release(first.claim.id, "sessionLost"));
+              const balances = yield* journal.balances("account-a", budget, names);
+              yield* sent(journal, second.claim.id);
+              expect({ late: late._tag, twice: twice._tag, reached, spent: [balances.class.spent, balances.route.spent, balances.day.spent] }).toEqual({ late: "NotDispatchable", twice: "NotSettleable", reached: 0, spent: [1, 3, 3] });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
   test("an intent under another operation conflicts like changed content", async () => {
     await scratch((file) =>
       runAt(
@@ -751,7 +847,7 @@ describe("the attempt migration", () => {
               yield* journal.recover;
               const budget = budgetOf();
               const states = yield* Effect.forEach(["c", "k", "r", "m", "never-used"], (intent) => Effect.map(journal.attemptByIntent("account-a", "profile-1", intent), (found) => Option.getOrUndefined(Option.map(found, ({ attempt }) => attempt))));
-              const again = yield* Effect.forEach(["c", "m"], (intent) => Effect.map(journal.admit(budget, writeOf({ intent, identity: intent })), ({ _tag, claim }) => [_tag, claim.id]));
+              const again = yield* Effect.forEach(["c", "r", "m"], (intent) => Effect.map(journal.admit(budget, writeOf({ intent, identity: intent })), ({ _tag, claim }) => [_tag, claim.id]));
               const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) => Effect.map(Effect.result(effect), (result) => (Result.isFailure(result) ? result.failure._tag : "Sent"));
               const resumed = yield* tagOf(journal.resume("claim-k", budget, 1));
               const dispatched = yield* tagOf(sent(journal, "claim-m"));
@@ -767,6 +863,7 @@ describe("the attempt migration", () => {
             states: [{ state: "incomplete" }, { state: "incomplete" }, { state: "incomplete" }, { state: "incomplete" }, undefined],
             again: [
               ["Duplicate", "claim-c"],
+              ["Duplicate", "claim-r"],
               ["Duplicate", "claim-m"],
             ],
             resumed: "NotDispatchable",
