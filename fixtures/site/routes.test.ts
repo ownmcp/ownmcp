@@ -77,6 +77,22 @@ describe("fixture site routes", () => {
     expect((await fixture.run(fixture.site.count("redirect"))).requests).toBe(6);
   });
 
+  test("sends a signed-out visitor of the start page to the second origin once asked to, and keeps a signed-in one", async () => {
+    const { origin, secondOrigin } = fixture.site;
+    const { cookie } = await signIn(origin, "a");
+    const visit = async (headers: Record<string, string> = {}) => {
+      const response = await fetch(`${origin}/`, { headers, redirect: "manual" });
+      return [response.status, response.headers.get("location")];
+    };
+
+    expect(await visit()).toEqual([200, null]);
+    await fixture.run(fixture.site.sendSignedOutAway);
+    expect([await visit(), await visit({ cookie })]).toEqual([
+      [302, `${secondOrigin}/landing`],
+      [200, null],
+    ]);
+  });
+
   test("redirects the probe routes to a checkpoint path, a login path, a checkpoint path on the second origin and both in turn", async () => {
     const { origin, secondOrigin } = fixture.site;
     const located = async (path: string) => {
@@ -425,6 +441,24 @@ describe("fixture site open routes", () => {
       answers: [await seen(""), await seen("sid=unknown"), await seen(cookie)],
       counted: await fixture.run(Effect.map(fixture.site.count("seen"), ({ requests }) => requests)),
     }).toEqual({ asks: true, answers: [204, 204, 204], counted: 1 });
+  });
+
+  test("the page after the popup sign-in carries a cookie that lasts 3600 seconds and signs the profile in as a", async () => {
+    const finished = await fetch(`${fixture.site.origin}/open/connect/finish`, { redirect: "manual" });
+    const [setCookie = ""] = finished.headers.getSetCookie();
+    expect({
+      status: finished.status,
+      attributes: setCookie.split("; ").slice(1).toSorted(),
+      stations: await json(await fetch(`${fixture.site.origin}/open/stations`, { headers: { cookie: setCookie.split(";")[0] ?? "" } })),
+    }).toEqual({ status: 200, attributes: ["HttpOnly", "Max-Age=3600", "Path=/", "SameSite=Lax"], stations: { status: 200, body: { viewer: "Ada", stations } } });
+  });
+
+  test("counts a page request with the cookie of a for a, and no request for b", async () => {
+    const { cookie } = await signIn(fixture.site.origin, "a");
+    const requestsOf = () => fixture.run(Effect.all([fixture.site.requestsOf("a"), fixture.site.requestsOf("b")]));
+    const before = await requestsOf();
+    await fetch(`${fixture.site.origin}/`, { headers: { cookie } });
+    expect({ before, after: await requestsOf() }).toEqual({ before: [0, 0], after: [1, 0] });
   });
 
   test("holds an open status request before its answer until the hold is released", async () => {

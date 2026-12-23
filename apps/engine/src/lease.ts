@@ -8,10 +8,10 @@ import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayou
 import { type Generation, generation, type Place } from "@ownmcp/browser/supervisor";
 import { type Executor, type ExecutorFailure, type Identity, type LeaseFailure, SessionUnavailable } from "@ownmcp/core/executor";
 import { compileRecipe } from "@ownmcp/core/recipe";
-import { Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
+import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { AccountSource, Recipes } from "./accounts.ts";
-import { AccountLease } from "./dispatch.ts";
+import { AccountLease, NoSignIn, type SignInWindow, type WindowEnd, type WindowFailure, WindowOpen } from "./dispatch.ts";
 
 export type Tab = { readonly origin: string; readonly subject: string; readonly evaluate: (expression: string) => Effect.Effect<unknown, SessionUnavailable> };
 
@@ -19,7 +19,7 @@ export type SignIn = (tab: Tab) => Effect.Effect<void, SessionUnavailable>;
 
 export type Instrument = (account: string, chrome: Generation) => Effect.Effect<Generation, never, Scope.Scope>;
 
-type Chrome = { readonly generation: Generation; readonly executors: ReadonlyMap<string, Executor>; readonly end: Effect.Effect<void> };
+type Chrome = { readonly generation: Generation; readonly context: string | undefined; readonly executors: ReadonlyMap<string, Executor>; readonly idle: Effect.Effect<void>; readonly end: Effect.Effect<void> };
 
 const Created = Schema.Struct({ targetId: Schema.String });
 const Attached = Schema.Struct({ sessionId: Schema.String });
@@ -27,6 +27,14 @@ const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optional
 const PageCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.Literal("page") }) });
 
 const isPageCreated = Schema.is(PageCreated);
+
+const isDestroyed = Schema.is(Created);
+
+const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String, subtype: Schema.optionalKey(Schema.String) })) });
+
+const Described = Schema.Struct({ targetInfo: Schema.Struct({ browserContextId: Schema.optionalKey(Schema.String) }) });
+
+const requestsAtOnce = Number.MAX_SAFE_INTEGER;
 
 const loadWithin = Duration.seconds(10);
 
@@ -37,6 +45,8 @@ const answerWithin = Duration.seconds(5);
 const hiddenWithin = Duration.seconds(5);
 
 const hiddenRetry = Schedule.spaced(Duration.millis(25));
+
+const pagesClosedWithin = Duration.seconds(5);
 
 const hiddenViewport = { width: 1280, height: 720, deviceScaleFactor: 0, mobile: false };
 
@@ -84,6 +94,8 @@ const hiddenTabOn = (chrome: Generation, origin: string, unavailable: SessionUna
   }).pipe(Effect.mapError(() => unavailable));
 
 type OwnPages = { readonly lock: Semaphore.Semaphore; readonly ids: Set<string> };
+
+const ownPages = Effect.map(Semaphore.make(1), (lock): OwnPages => ({ lock, ids: new Set() }));
 
 const desktopTabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailable, own: OwnPages) =>
   Effect.gen(function* () {
@@ -146,6 +158,83 @@ const foreignPages = (chrome: Generation, own: OwnPages, end: Effect.Effect<void
     );
   });
 
+const lostTab = (chrome: Generation, tabs: ReadonlySet<string>, end: Effect.Effect<void>, lifetime: Scope.Scope) =>
+  Effect.gen(function* () {
+    const events = yield* chrome.events;
+    yield* chrome.call("Target.setDiscoverTargets", { discover: true, filter: [{}] });
+    yield* Effect.forkScoped(
+      Effect.gen(function* () {
+        for (;;) {
+          const event = yield* PubSub.take(events);
+          if (event.method === "Target.targetDestroyed" && isDestroyed(event.params) && tabs.has(event.params.targetId)) return yield* Effect.asVoid(Effect.forkIn(end, lifetime));
+        }
+      }),
+    );
+  });
+
+const continueAtStartup = `(async () => {
+  const name = "session.restore_on_startup";
+  const read = () => new Promise((resolve) => chrome.settingsPrivate.getPref(name, ({ value }) => resolve(value)));
+  if ((await read()) !== 1) await new Promise((resolve) => chrome.settingsPrivate.setPref(name, 1, "", resolve));
+  return (await read()) === 1;
+})()`;
+
+const keepSignIn = (chrome: Generation, account: string, own: OwnPages, reading: boolean) =>
+  Effect.gen(function* () {
+    const { targetId, evaluate } = yield* desktopTabOn(chrome, "chrome://settings", new SessionUnavailable({ account }), own);
+    const written = yield* Effect.option(evaluate(continueAtStartup));
+    if (reading) yield* Effect.ignore(chrome.call("Target.closeTarget", { targetId }));
+    return Option.contains(written, true);
+  }).pipe(
+    Effect.orElseSucceed(() => false),
+    Effect.flatMap((written) => (written ? Effect.void : Effect.logWarning(`the startup setting of account ${account} not written`))),
+  );
+
+const contextOf = (chrome: Generation, targetId: string, unavailable: SessionUnavailable) =>
+  Effect.flatMap(chrome.call("Target.getTargetInfo", { targetId }), Schema.decodeUnknownEffect(Described)).pipe(
+    Effect.map(({ targetInfo }) => targetInfo.browserContextId),
+    Effect.mapError(() => unavailable),
+  );
+
+const pagesOf = (chrome: Generation) =>
+  Effect.map(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Targets)), ({ targetInfos }) =>
+    targetInfos.flatMap(({ targetId, type, subtype }) => (type === "page" && subtype === undefined ? [targetId] : [])),
+  );
+
+const closedPages = (chrome: Generation) =>
+  Effect.gen(function* () {
+    for (let pages = yield* pagesOf(chrome); pages.length > 0; pages = yield* pagesOf(chrome)) {
+      for (const targetId of pages) yield* Effect.ignore(chrome.call("Target.closeTarget", { targetId }));
+      yield* Effect.sleep(Duration.millis(50));
+    }
+  }).pipe(
+    Effect.timeoutOption(pagesClosedWithin),
+    Effect.match({ onFailure: () => false, onSuccess: Option.isSome }),
+  );
+
+const signInPage = (chrome: Generation, origin: string, end: (why: WindowEnd) => Effect.Effect<void>, context?: string) =>
+  Effect.gen(function* () {
+    const events = yield* chrome.events;
+    yield* chrome.call("Target.setDiscoverTargets", { discover: true, filter: [{}] });
+    const { targetId } = yield* Effect.flatMap(chrome.call("Target.createTarget", { url: `${origin}/`, newWindow: true, ...(context === undefined ? {} : { browserContextId: context }) }), Schema.decodeUnknownEffect(Created));
+    yield* Effect.forkScoped(Effect.andThen(chrome.ended, end("chromeEnded")));
+    const opened = new Set([targetId]);
+    yield* Effect.forkScoped(
+      Effect.gen(function* () {
+        for (;;) {
+          const event = yield* PubSub.take(events);
+          if (event.method === "Target.targetCreated" && isPageCreated(event.params)) opened.add(event.params.targetInfo.targetId);
+          if (event.method !== "Target.targetDestroyed") continue;
+          if (isDestroyed(event.params)) opened.delete(event.params.targetId);
+          const pages = yield* Effect.option(pagesOf(chrome));
+          if (Option.isSome(pages) && pages.value.length === 0) return yield* end("personClosed");
+        }
+      }),
+    );
+    const open = Effect.suspend(() => (opened.size === 0 ? pagesOf(chrome) : Effect.succeed([...opened])));
+    return Effect.ignore(Effect.flatMap(open, (pages) => Option.match(Arr.last(pages), { onNone: () => Effect.void, onSome: (latest) => chrome.call("Target.activateTarget", { targetId: latest }) })));
+  });
+
 export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.void, table: ProcessTable = processTable(), instrument: Instrument = (_, chrome) => Effect.succeed(chrome)) =>
   Layer.effect(AccountLease)(
     Effect.gen(function* () {
@@ -166,6 +255,8 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const lifetime = yield* Effect.scope;
       const chromes = new Map<string, Deferred.Deferred<Chrome, LeaseFailure>>();
       const live = new Map<string, Generation>();
+      const windows = new Map<string, Generation | undefined>();
+      const readable = (account: string) => (windows.has(account) && windows.get(account) !== live.get(account) ? undefined : live.get(account));
 
       const planOf = (account: string) =>
         Effect.gen(function* () {
@@ -188,19 +279,16 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           return { anonymous, bindings };
         });
 
-      const watched = (executor: AppChromeExecutor, end: Effect.Effect<void>): Executor => {
+      const watched = (executor: AppChromeExecutor, end: Effect.Effect<void>, running: Semaphore.Semaphore): Executor => {
         const ending = <A>(effect: Effect.Effect<A, ExecutorFailure>) => Effect.tapError(effect, (failure) => (failure._tag === "SessionChanged" ? Effect.asVoid(Effect.forkIn(end, lifetime)) : Effect.void));
-        return { prepare: (request) => ending(executor.prepare(request)), read: (request) => ending(executor.read(request)), write: (request) => ending(executor.write(request)) };
+        return { prepare: (request) => ending(executor.prepare(request)), read: (request) => running.withPermit(ending(executor.read(request))), write: (request) => running.withPermit(ending(executor.write(request))) };
       };
 
-      const started = (account: string, made: Deferred.Deferred<Chrome, LeaseFailure>) =>
+      const launchedIn = (scope: Scope.Scope, account: string, place: Place, fresh: boolean) =>
         Effect.gen(function* () {
           const unavailable = new SessionUnavailable({ account });
-          if (tabPlace === undefined) return yield* unavailable;
-          const { anonymous, bindings } = yield* planOf(account);
           const layout = accountLayout(data, account);
           const { executable } = yield* Effect.mapError(locate, () => unavailable);
-          const scope = yield* Scope.fork(lifetime, "sequential");
           let launched: Generation | undefined;
           yield* Scope.addFinalizer(
             scope,
@@ -208,13 +296,21 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               launched === undefined ? Effect.void : Effect.flatMap(launched.stopped, ({ step, resolved }) => Effect.logInfo(`chrome of account ${account} stopped at step ${step}${resolved ? "" : ", processes left"}`)),
             ),
           );
+          launched = yield* generation({ executable, layout, table, admission: fresh ? emptied(layout, table, unavailable) : Effect.void, place, keepsSignIn: !fresh }).pipe(
+            Effect.tapError((failure) => Effect.logWarning(`chrome of account ${account} not started: ${failure._tag === "SetupFailed" ? `${failure.setup}, ${failure.detail}` : failure._tag}`)),
+            Effect.mapError(() => unavailable),
+          );
+          return yield* instrument(account, launched);
+        }).pipe(Scope.provide(scope), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+      const started = (account: string, made: Deferred.Deferred<Chrome, LeaseFailure>) =>
+        Effect.gen(function* () {
+          const unavailable = new SessionUnavailable({ account });
+          if (tabPlace === undefined) return yield* unavailable;
+          const { anonymous, bindings } = yield* planOf(account);
+          const scope = yield* Scope.fork(lifetime, "sequential");
           return yield* Effect.gen(function* () {
-            launched = yield* generation({ executable, layout, admission: anonymous ? emptied(layout, table, unavailable) : Effect.void, place: tabPlace.place }).pipe(
-              Scope.provide(scope),
-              Effect.tapError((failure) => Effect.logWarning(`chrome of account ${account} not started: ${failure._tag === "SetupFailed" ? `${failure.setup}, ${failure.detail}` : failure._tag}`)),
-              Effect.mapError(() => unavailable),
-            );
-            const chrome = yield* Scope.provide(instrument(account, launched), scope);
+            const chrome = yield* launchedIn(scope, account, tabPlace.place, anonymous);
             const retired = yield* Effect.cached(
               Effect.uninterruptible(
                 Effect.andThen(
@@ -229,27 +325,42 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               Effect.sync(() => {
                 if (live.get(account) === chrome) live.delete(account);
               }),
-              retired,
+              Effect.suspend(() => (windows.get(account) === chrome ? Effect.void : retired)),
             );
-            const current = Effect.sync(() => Option.fromUndefinedOr(live.get(account)));
+            const current = Effect.sync(() => Option.fromUndefinedOr(readable(account)));
             const executors = new Map<string, Executor>();
-            const own: OwnPages = { lock: yield* Semaphore.make(1), ids: new Set() };
+            const own = yield* ownPages;
+            const tabs = new Set<string>();
+            const running = yield* Semaphore.make(requestsAtOnce);
             if (anonymous) yield* Effect.mapError(Scope.provide(foreignPages(chrome, own, end, lifetime), scope), () => unavailable);
-            if (process.platform === "darwin") yield* loadExtension(chrome, layout, account);
+            yield* Effect.mapError(Scope.provide(lostTab(chrome, tabs, end, lifetime), scope), () => unavailable);
+            if (process.platform === "darwin") yield* loadExtension(chrome, accountLayout(data, account), account);
             for (const { origin, identity, proof } of bindings) {
               const tab = yield* tabPlace.open(chrome, origin, unavailable, own);
+              tabs.add(tab.targetId);
               if (identity === undefined) continue;
               if (identity._tag === "Subject") yield* signIn({ origin, subject: identity.subject, evaluate: tab.evaluate });
-              executors.set(origin, watched(yield* bindAppChrome({ generation: chrome, current, target: tab.targetId, targetType: tabPlace.targetType, account, identity, origin, proof }), end));
+              executors.set(origin, watched(yield* bindAppChrome({ generation: chrome, current, target: tab.targetId, targetType: tabPlace.targetType, account, identity, origin, proof, moved: Effect.asVoid(Effect.forkIn(end, lifetime)) }), end, running));
             }
+            const [first] = tabs;
+            const context = first === undefined || tabPlace.place === "ownDesktop" ? undefined : yield* contextOf(chrome, first, unavailable);
+            if (!anonymous && tabPlace.place === "ownDesktop") yield* keepSignIn(chrome, account, own, true);
             live.set(account, chrome);
             yield* Effect.forkIn(Effect.andThen(chrome.ended, end), lifetime);
-            return { generation: chrome, executors, end } satisfies Chrome;
+            return { generation: chrome, context, executors, idle: running.withPermits(requestsAtOnce)(Effect.void), end } satisfies Chrome;
           }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        });
+
+      const prepared = (account: string, place: Place) =>
+        Effect.acquireUseRelease(
+          Scope.fork(lifetime, "sequential"),
+          (scope) => Effect.ignore(Effect.flatMap(launchedIn(scope, account, place, false), (chrome) => Effect.flatMap(ownPages, (own) => keepSignIn(chrome, account, own, false)))),
+          (scope) => Scope.close(scope, Exit.void),
+        );
 
       const chromeOf = (account: string): Effect.Effect<Chrome, LeaseFailure> =>
         Effect.suspend(() => {
+          if (windows.has(account) && readable(account) === undefined) return Effect.fail(new SessionUnavailable({ account }));
           const known = chromes.get(account);
           const ready = (made: Deferred.Deferred<Chrome, LeaseFailure>) =>
             Effect.flatMap(Deferred.await(made), (chrome) => (live.get(account) === chrome.generation ? Effect.succeed(chrome) : Effect.andThen(chrome.end, chromeOf(account))));
@@ -270,10 +381,67 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const openChromeOf = (account: string) =>
         Effect.flatMap(chromeOf(account), (chrome) => Effect.flatMap(pipeOpen(chrome.generation), (open) => (open ? Effect.succeed(chrome) : Effect.andThen(Effect.flatMap(Effect.forkIn(chrome.end, lifetime), Fiber.join), chromeOf(account)))));
 
+      const signInWindow = (account: string, origin: string): Effect.Effect<SignInWindow, WindowFailure, Scope.Scope> =>
+        Effect.gen(function* () {
+          const unavailable = new SessionUnavailable({ account });
+          const { anonymous, bindings } = yield* planOf(account);
+          if (anonymous) return yield* new NoSignIn({ account });
+          if (tabPlace === undefined || !bindings.some((binding) => binding.origin === origin)) return yield* unavailable;
+          if (windows.has(account)) return yield* new WindowOpen({ account });
+          const ended = yield* Deferred.make<WindowEnd>();
+          let read = tabPlace.place === "userDesktop" ? Option.getOrUndefined(yield* Effect.option(openChromeOf(account))) : undefined;
+          let reason: WindowEnd | undefined;
+          const claimed = Effect.gen(function* () {
+            if (windows.has(account)) return yield* new WindowOpen({ account });
+            windows.set(account, read?.generation);
+            const held = yield* Scope.fork(lifetime, "sequential");
+            yield* Scope.addFinalizer(
+              held,
+              Effect.gen(function* () {
+                const closed = read === undefined || (yield* closedPages(read.generation));
+                windows.delete(account);
+                if (read !== undefined && (!closed || live.get(account) !== read.generation)) yield* read.end;
+                yield* Deferred.succeed(ended, reason ?? "chromeEnded");
+              }),
+            );
+            const scope = yield* Scope.fork(held, "sequential");
+            const closed = yield* Effect.cached(Effect.uninterruptible(Scope.close(held, Exit.void)));
+            const close = (why: WindowEnd) =>
+              Effect.suspend(() => {
+                reason ??= why;
+                return closed;
+              });
+            return { held, scope, close };
+          });
+          const { held, scope, close } = yield* Effect.acquireRelease(claimed, (claim) => claim.close("scopeClosed"));
+          const end = (why: WindowEnd) => Effect.asVoid(Effect.forkIn(close(why), lifetime));
+          const raise = yield* Effect.gen(function* () {
+            if (read !== undefined) {
+              const { generation: reader, context } = read;
+              const shown = yield* Effect.asSome(Scope.provide(signInPage(reader, origin, end, context), scope)).pipe(Effect.catchTag("Refused", () => Effect.succeedNone));
+              if (Option.isSome(shown)) return shown.value;
+              windows.set(account, undefined);
+            }
+            const reading = chromes.get(account);
+            const invisible = reading === undefined ? Option.none() : yield* Effect.option(Deferred.await(reading));
+            yield* Option.match(invisible, { onSome: (chrome) => Effect.andThen(chrome.idle, chrome.end), onNone: () => (tabPlace.place === "ownDesktop" ? prepared(account, tabPlace.place) : Effect.void) });
+            read = undefined;
+            const chrome = yield* launchedIn(scope, account, "userDesktop", false);
+            return yield* Scope.provide(signInPage(chrome, origin, end), scope);
+          }).pipe(
+            Effect.mapError(() => unavailable),
+            Effect.forkIn(held),
+            Effect.flatMap(Fiber.join),
+            Effect.onError(() => close("chromeEnded")),
+          );
+          return { ended: Deferred.await(ended), raise: Effect.flatMap(Deferred.isDone(ended), (done) => (done ? Effect.void : raise)) };
+        });
+
       return {
         leaseOf: (account) => ({
           acquire: (origin) => Effect.flatMap(openChromeOf(account), (chrome) => Option.match(Option.fromUndefinedOr(chrome.executors.get(origin)), { onNone: () => Effect.fail(new SessionUnavailable({ account })), onSome: Effect.succeed })),
         }),
+        window: signInWindow,
       };
     }),
   );

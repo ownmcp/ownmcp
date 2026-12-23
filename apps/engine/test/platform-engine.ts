@@ -21,6 +21,7 @@ import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
+import type { ProcessTable } from "../../../packages/browser/profile.ts";
 import type { Generation } from "../../../packages/browser/supervisor.ts";
 import { journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
 import { boundsIn, type Stores as SettingStores } from "../src/settings.ts";
@@ -365,7 +366,10 @@ export const seededSite = () => {
 
 export const scriptedLease = (acquire: (account: string) => ReturnType<ExecutorLease["Service"]["acquire"]>) => {
   const acquired: Array<string> = [];
-  const lease: AccountLease["Service"] = { leaseOf: (account) => ({ acquire: () => Effect.andThen(Effect.sync(() => acquired.push(account)), acquire(account)) }) };
+  const lease: AccountLease["Service"] = {
+    leaseOf: (account) => ({ acquire: () => Effect.andThen(Effect.sync(() => acquired.push(account)), acquire(account)) }),
+    window: (account) => Effect.fail(new SessionUnavailable({ account })),
+  };
   return { lease, acquired: () => [...acquired] };
 };
 
@@ -388,7 +392,7 @@ export const enrolmentOf = (accounts: Source, lease: AccountLease["Service"], re
 
 export type SignedIn = { readonly origin: string; readonly subject: string; readonly status: unknown };
 
-export type Created = { readonly targetId: string; readonly type: string; readonly url: string };
+export type Created = { readonly targetId: string; readonly type: string; readonly url: string; readonly openerId?: string };
 
 export type Watched = {
   readonly account: string;
@@ -396,24 +400,27 @@ export type Watched = {
   readonly chrome: Generation;
   readonly created: ReadonlyArray<Created>;
   readonly made: ReadonlyArray<string>;
+  readonly stopped: boolean;
+  readonly alone: boolean;
 };
 
 const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String })) });
 
-const TargetCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String }) });
+const TargetCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String, openerId: Schema.optionalKey(Schema.String) }) });
 
 const isTargetCreated = Schema.is(TargetCreated);
 
 const isMade = Schema.is(Schema.Struct({ targetId: Schema.String }));
 
 export const watching = (intercept: (account: string, chrome: Generation) => Generation["call"] = (_, chrome) => chrome.call) => {
-  type Entry = Omit<Watched, "created" | "made"> & { readonly created: Array<Created>; readonly made: Array<string> };
+  type Entry = Omit<Watched, "created" | "made" | "stopped"> & { readonly created: Array<Created>; readonly made: Array<string>; stopped: boolean };
   const watched: Array<Entry> = [];
   const instrument: Instrument = (account, chrome) =>
     Effect.gen(function* () {
       const events = yield* chrome.events;
-      const entry: Entry = { account, pid: chrome.pid, chrome, created: [], made: [] };
+      const entry: Entry = { account, pid: chrome.pid, chrome, created: [], made: [], stopped: false, alone: watched.every((earlier) => earlier.account !== account || earlier.stopped) };
       watched.push(entry);
+      yield* Effect.forkDetach(Effect.andThen(chrome.stopped, Effect.sync(() => (entry.stopped = true))));
       yield* Effect.forkScoped(
         Effect.forever(
           Effect.map(PubSub.take(events), (event) => {
@@ -437,7 +444,11 @@ export const watching = (intercept: (account: string, chrome: Generation) => Gen
 };
 
 export const unexplainedPages = (generations: ReadonlyArray<Watched>, test: ReadonlyArray<string> = []) =>
-  generations.flatMap(({ created, made }) => created.filter(({ type, targetId }) => type === "page" && !made.includes(targetId) && !test.includes(targetId)));
+  generations.flatMap(({ created, made }) => {
+    const opened = new Set(test);
+    for (const { targetId, openerId } of created) if (openerId !== undefined && opened.has(openerId)) opened.add(targetId);
+    return created.filter(({ type, targetId }) => type === "page" && !made.includes(targetId) && !opened.has(targetId));
+  });
 
 export const pagesIn = ({ chrome }: Watched) =>
   Effect.runPromise(
@@ -462,20 +473,23 @@ export const drawn = (origin: string): typeof Drawn.Type => ({ origin, visibilit
 
 export const evaluatedIn = <A>({ chrome, made }: Watched, expression: string, value: Schema.Codec<A>) =>
   Effect.runPromise(
-    Effect.forEach(made, (targetId) =>
-      Effect.gen(function* () {
-        const { sessionId } = yield* Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
-        const { result } = yield* Effect.flatMap(chrome.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId), Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value }) })));
-        return result.value;
-      }),
+    Effect.flatMap(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Targets)), ({ targetInfos }) =>
+      Effect.forEach(made.filter((id) => targetInfos.some(({ targetId }) => targetId === id)), (targetId) =>
+        Effect.gen(function* () {
+          const { sessionId } = yield* Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
+          const { result } = yield* Effect.flatMap(chrome.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId), Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value }) })));
+          return result.value;
+        }),
+      ),
     ),
   );
 
 export const documentsIn = (watched: Watched) => evaluatedIn(watched, drawing, Drawn);
 
-export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes, hook?: SignIn) => {
+export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes, hook?: SignIn, table?: ProcessTable) => {
   const acquired: Array<string> = [];
   const signedIn: Array<SignedIn> = [];
+  const leased = Promise.withResolvers<AccountLease["Service"]>();
   const sessionSignIn: SignIn = (tab) =>
     Effect.flatMap(tab.evaluate(`fetch("/session", { method: "POST", body: JSON.stringify({ account: ${JSON.stringify(tab.subject)} }) }).then((response) => response.status)`), (status) => {
       signedIn.push({ origin: tab.origin, subject: tab.subject, status });
@@ -484,11 +498,12 @@ export const chromeEnrolment = (root: string, accounts: Source, instrument?: Ins
   const counted = Layer.effect(AccountLease)(
     Effect.gen(function* () {
       const inner = yield* AccountLease;
-      return { leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
+      leased.resolve(inner);
+      return { ...inner, leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
     }),
   );
-  const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, hook ?? sessionSignIn, undefined, instrument)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(BunServices.layer));
-  return { enrolment, acquired: () => [...acquired], signedIn: () => [...signedIn] };
+  const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, hook ?? sessionSignIn, table, instrument)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(BunServices.layer));
+  return { enrolment, acquired: () => [...acquired], signedIn: () => [...signedIn], lease: leased.promise };
 };
 
 const isObject = (value: Schema.Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);

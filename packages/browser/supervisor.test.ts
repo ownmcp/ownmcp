@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Duration, Effect, Exit, Option, Result, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -412,6 +412,73 @@ describe.skipIf(process.platform === "win32")("leftovers of a killed engine", ()
       } finally {
         foreign.kill("SIGKILL");
       }
+    });
+  }, 40_000);
+});
+
+describe("the start of a browser that keeps a sign-in", () => {
+  const tabsIn = (folder: string) => {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, "Tabs_1"), "old tabs");
+    return folder;
+  };
+
+  const namesIn = (folder: string) => (existsSync(folder) ? readdirSync(folder) : "gone");
+
+  const linked = (target: string, link: string) => symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+
+  const startOn = (data: string, layout: Layout) =>
+    run(Effect.scoped(Effect.as(generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void, keepsSignIn: true }), "started")).pipe(Effect.catch((failure) => Effect.succeed(failure._tag))));
+
+  test("the old tabs of every profile folder are gone, and the other files of the profiles stay", async () => {
+    await withData(async (data, layout) => {
+      for (const profile of ["Default", "Profile 1"]) for (const folder of ["Sessions", "Sessions_Encrypted", "Network"]) tabsIn(path.join(layout.profile, profile, folder));
+      const outcome = await startOn(data, layout);
+      expect({ outcome, first: readdirSync(path.join(layout.profile, "Default")), second: readdirSync(path.join(layout.profile, "Profile 1")) }).toEqual({ outcome: "started", first: ["Network"], second: ["Network"] });
+    });
+  }, 40_000);
+
+  test("a folder outside that a link beside the profile folders names keeps its content", async () => {
+    await withData(async (data, layout) => {
+      const outside = path.join(data, "outside");
+      const kept = tabsIn(path.join(outside, "Sessions"));
+      tabsIn(path.join(layout.profile, "Default", "Sessions"));
+      linked(outside, path.join(layout.profile, "Profile 1"));
+      const outcome = await startOn(data, layout);
+      expect({ outcome, kept: namesIn(kept), old: readdirSync(path.join(layout.profile, "Default")) }).toEqual({ outcome: "started", kept: ["Tabs_1"], old: [] });
+    });
+  }, 40_000);
+
+  test("a sessions folder that is a link is gone, and the folder outside keeps its content", async () => {
+    await withData(async (data, layout) => {
+      const outside = tabsIn(path.join(data, "outside"));
+      mkdirSync(path.join(layout.profile, "Default"), { recursive: true });
+      linked(outside, path.join(layout.profile, "Default", "Sessions"));
+      const outcome = await startOn(data, layout);
+      expect({ outcome, kept: namesIn(outside), old: readdirSync(path.join(layout.profile, "Default")) }).toEqual({ outcome: "started", kept: ["Tabs_1"], old: [] });
+    });
+  }, 40_000);
+
+  test("the old tabs are gone from a user data directory that is a link", async () => {
+    await withData(async (data, layout) => {
+      const target = path.join(data, "elsewhere");
+      tabsIn(path.join(target, "Default", "Sessions"));
+      linked(target, layout.profile);
+      const outcome = await startOn(data, layout);
+      expect({ outcome, old: readdirSync(path.join(target, "Default")) }).toEqual({ outcome: "started", old: [] });
+    });
+  }, 40_000);
+
+  posixOnly("a profile folder that cannot be listed stops the start, and the next start after its release removes the old tabs", async () => {
+    await withData(async (data, layout) => {
+      const profile = path.join(layout.profile, "Default");
+      tabsIn(path.join(profile, "Sessions"));
+      chmodSync(profile, 0o300);
+      const refused = await startOn(data, layout);
+      const started = await holders(layout);
+      chmodSync(profile, 0o700);
+      const next = await startOn(data, layout);
+      expect({ refused, started, next, old: readdirSync(profile) }).toEqual({ refused: "SetupFailed", started: [], next: "started", old: [] });
     });
   }, 40_000);
 });

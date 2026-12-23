@@ -34,6 +34,7 @@ export type Binding = {
   readonly proof: ProbeRole;
   readonly bodyCeiling?: number;
   readonly timeLimit?: number;
+  readonly moved?: Effect.Effect<void>;
 };
 
 export type AppChromeExecutor = {
@@ -165,7 +166,7 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
       Effect.gen(function* () {
         const now = yield* topFrame;
         if (binding.identity._tag === "Anonymous" && now.loaderId !== anchor.loaderId) return yield* changed;
-        if (originOf(now.url) !== binding.origin) return yield* new OriginDenied({ operation });
+        if (originOf(now.url) !== binding.origin) return yield* Effect.andThen(binding.moved ?? Effect.void, new OriginDenied({ operation }));
         if (now.loaderId !== anchor.loaderId) return yield* changed;
         return anchor.context;
       });

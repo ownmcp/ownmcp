@@ -68,6 +68,7 @@ export class FixtureSite extends Context.Service<
     readonly transportOrigin: string;
     readonly count: (operation: Operation) => Effect.Effect<Counts>;
     readonly requestsAt: (server: OriginName, operation: Operation) => Effect.Effect<number>;
+    readonly requestsOf: (account: AccountId) => Effect.Effect<number>;
     readonly secondOriginRequests: Effect.Effect<number>;
     readonly secondOriginPaths: Effect.Effect<readonly string[]>;
     readonly streamEnds: Effect.Effect<StreamEnds>;
@@ -75,6 +76,7 @@ export class FixtureSite extends Context.Service<
     readonly reply: (operation: WriteOperation, replies: readonly Reply[]) => Effect.Effect<void>;
     readonly misdirect: (requests: number) => Effect.Effect<void>;
     readonly dropReply: Effect.Effect<void>;
+    readonly sendSignedOutAway: Effect.Effect<void>;
     readonly messages: (account: AccountId, conversationId: string) => Effect.Effect<readonly Message[]>;
   }
 >()("@ownmcp/fixture-site/FixtureSite") {}
@@ -215,6 +217,24 @@ const stationList = (state: State, cookies: CookieJar) =>
 const navigationSignIn = (state: State) =>
   Effect.map(state.signIn("a"), ({ id }) => withSetCookies(document("Signed in", `<h1>Signed in</h1><img src="/open/seen" alt="">`), [`${sessionCookie}=${id}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax`]));
 
+const connectPage = document(
+  "Connect",
+  `<p id="viewer">public</p><button onclick="open('/open/connect/popup', 'sign-in', 'popup,width=480,height=640')">Continue in a popup</button><script>
+addEventListener("message", async ({ origin, data }) => {
+  if (origin !== location.origin || data !== "signed-in") return;
+  const { viewer } = await (await fetch("/open/stations")).json();
+  document.querySelector("#viewer").textContent = viewer;
+});
+</script>`,
+);
+
+const connectPopup = document("Sign in", `<form action="/open/connect/finish"><button>Sign in</button></form>`);
+
+const connectFinish = (state: State) =>
+  Effect.map(state.signIn("a"), ({ id }) =>
+    withSetCookies(document("Signed in", `<script>opener.postMessage("signed-in", location.origin); close();</script>`), [`${sessionCookie}=${id}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax`]),
+  );
+
 const seen = (state: State, cookies: CookieJar) =>
   Effect.flatMap(state.session(cookies[sessionCookie]), (session) => Effect.as(Option.isSome(session) ? state.request("seen") : Effect.void, HttpServerResponse.empty({ status: 204 })));
 
@@ -280,7 +300,7 @@ const write = (state: State, csrf: CsrfOptions, operation: WriteOperation, input
   });
 
 const counted = <E, R>(state: State, operation: Operation, handler: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<Answer, E, R>) => (request: HttpServerRequest.HttpServerRequest) =>
-  Effect.andThen(state.request(operation), handler(request));
+  Effect.andThen(Effect.andThen(state.request(operation), state.session(request.cookies[sessionCookie])), handler(request));
 
 const pathParam = (name: string) => Effect.map(HttpRouter.params, (params) => params[name] ?? "");
 
@@ -294,9 +314,13 @@ const streamed = (state: State) =>
 
 const bodyOf = (request: HttpServerRequest.HttpServerRequest) => Effect.orElseSucceed(request.text, () => "");
 
-const routes = (state: State, csrf: CsrfOptions, secondOrigin: string) =>
+const startPage = document("Fixture site", "<h1>Fixture site</h1>");
+
+const routes = (state: State, csrf: CsrfOptions, secondOrigin: string, signedOutLeaves: () => boolean) =>
   HttpRouter.addAll([
-    HttpRouter.route("GET", "/", counted(state, "page", () => Effect.succeed(document("Fixture site", "<h1>Fixture site</h1>")))),
+    HttpRouter.route("GET", "/", counted(state, "page", (request) =>
+      signedOutLeaves() ? Effect.map(state.session(request.cookies[sessionCookie]), (session) => (Option.isSome(session) ? startPage : HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 302 }))) : Effect.succeed(startPage),
+    )),
     HttpRouter.route(
       "POST",
       "/session",
@@ -429,6 +453,9 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string) =>
     HttpRouter.route("GET", "/open/consent", counted(state, "status", (request) => Effect.succeed(request.cookies["consent"] === "yes" ? openStatus() : failure(403, "consent")))),
     HttpRouter.route("GET", "/open/stations", counted(state, "stations", (request) => stationList(state, request.cookies))),
     HttpRouter.route("GET", "/open/sign-in", counted(state, "session", () => navigationSignIn(state))),
+    HttpRouter.route("GET", "/open/connect", counted(state, "page", () => Effect.succeed(connectPage))),
+    HttpRouter.route("GET", "/open/connect/popup", counted(state, "page", () => Effect.succeed(connectPopup))),
+    HttpRouter.route("GET", "/open/connect/finish", counted(state, "session", () => connectFinish(state))),
     HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),
     HttpRouter.route(
       "GET",
@@ -580,9 +607,15 @@ export const make = (options: SiteOptions = {}) =>
     const csrf = options.csrf ?? {};
     yield* preflight(ports.origin);
     yield* preflight(ports.transport);
-    const state = yield* makeState;
+    const made = yield* makeState;
+    const recognized = new Map<AccountId, number>();
+    const state: State = {
+      ...made,
+      session: (id) => Effect.tap(made.session(id), (session) => Effect.sync(() => Option.isSome(session) && recognized.set(session.value.account, (recognized.get(session.value.account) ?? 0) + 1))),
+    };
+    let signedOutLeaves = false;
     const secondOrigin = yield* serveOn(secondOriginRoutes(state), bunServer(0));
-    const origin = yield* serveOn(routes(state, csrf, secondOrigin), bunServer(ports.origin));
+    const origin = yield* serveOn(routes(state, csrf, secondOrigin, () => signedOutLeaves), bunServer(ports.origin));
     const transportOrigin = yield* serveTransport(state, csrf, ports.transport);
     return FixtureSite.of({
       origin,
@@ -590,6 +623,7 @@ export const make = (options: SiteOptions = {}) =>
       transportOrigin,
       count: state.count,
       requestsAt: state.requestsAt,
+      requestsOf: (account) => Effect.sync(() => recognized.get(account) ?? 0),
       secondOriginRequests: state.secondOriginRequests,
       secondOriginPaths: state.secondOriginPaths,
       streamEnds: state.streamEnds,
@@ -597,6 +631,9 @@ export const make = (options: SiteOptions = {}) =>
       reply: state.reply,
       misdirect: state.misdirect,
       dropReply: state.dropReply,
+      sendSignedOutAway: Effect.sync(() => {
+        signedOutLeaves = true;
+      }),
       messages: state.messages,
     });
   });
