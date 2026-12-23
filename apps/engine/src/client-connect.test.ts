@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import type { LocalClient } from "@ownmcp/actions/clients";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
-import { Effect, Layer, Option, Result } from "effect";
+import { Effect, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { configuratorIn, definition, destinationIn, prepareDirectory, type Root, rootIn } from "../test/configurator-fixture.ts";
@@ -124,12 +125,45 @@ describe("client connect", () => {
     });
   });
 
-  test("adds no profile when the connect fails", async () => {
+  const refused = async (where: Root, id: LocalClient["id"]) => {
+    const seen = await onDevice(where, (client) => Effect.all({ outcome: Effect.result(client["client connect"]({ client: id })), profiles: listed(client) }));
+    return { failed: Result.isFailure(seen.outcome) && seen.outcome.failure._tag, profiles: seen.profiles };
+  };
+
+  test("adds no profile when another entry has the name", async () => {
     const where = rootIn("client-connect-foreign");
     prepareDirectory(where, definition("grok-build"));
     fs.writeFileSync(destinationIn(where, definition("grok-build")), JSON.stringify({ mcpServers: { ownmcp: { command: "/usr/bin/other", args: ["serve"] } } }));
-    const seen = await onDevice(where, (client) => Effect.all({ outcome: Effect.result(client["client connect"]({ client: "grok-build" })), profiles: listed(client) }));
-    expect({ failed: Result.isFailure(seen.outcome) && seen.outcome.failure._tag, profiles: seen.profiles }).toEqual({ failed: "NameInUse", profiles: [["default", true]] });
+    expect(await refused(where, "grok-build")).toEqual({ failed: "NameInUse", profiles: [["default", true]] });
+  });
+
+  test.skipIf(process.platform === "win32")("adds no profile when the folder of the program refuses the file", async () => {
+    const where = rootIn("client-connect-closed");
+    const folder = prepareDirectory(where, definition("codex-cli"));
+    fs.chmodSync(folder, 0o500);
+    try {
+      expect(await refused(where, "codex-cli")).toEqual({ failed: "ReadOnly", profiles: [["default", true]] });
+    } finally {
+      fs.chmodSync(folder, 0o700);
+    }
+  });
+
+  test("brings the profile of a connected Claude Code back, without access, once the stored profiles were unreadable", async () => {
+    const where = rootIn("client-connect-lost");
+    const file = destinationIn(where, definition("claude-code"));
+    fs.writeFileSync(file, "{}");
+    const { step } = Schema.decodeUnknownSync(Schema.Struct({ step: Schema.Struct({ entry: Schema.String }) }))(await onDevice(where, (client) => client["client connect"]({ client: "claude-code" })));
+    const { mcpServers } = JSON.parse(step.entry);
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { ownmcp: { ...mcpServers.ownmcp, env: {} } } }));
+    fs.writeFileSync(path.join(where.data, "profiles.json"), "{");
+    const seen = await onDevice(where, (client) => Effect.all({ again: client["client connect"]({ client: "claude-code" }), profiles: listed(client) }));
+    expect({ state: seen.again.state, profiles: seen.profiles }).toEqual({
+      state: "already_configured",
+      profiles: [
+        ["default", false],
+        ["claude-code", false],
+      ],
+    });
   });
 
   test("starts every new profile without access once the stored profiles were unreadable, also after a restart", async () => {
