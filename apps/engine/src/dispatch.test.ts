@@ -6,7 +6,7 @@ import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { type Executor, SessionUnavailable } from "@ownmcp/core/executor";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Deferred, Effect, Fiber, Layer, Result, type Schema, type Scope, SubscriptionRef } from "effect";
+import { Deferred, Effect, Fiber, Layer, Result, Schema, type Scope, SubscriptionRef } from "effect";
 import { type Enrolled, layerAccounts } from "./accounts.ts";
 import { platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
@@ -256,16 +256,20 @@ describe("the platform tools over the engine's MCP front", () => {
   });
 });
 
-type RecipeSource = { id: string; readonly operations: { readonly [id: string]: { origin: string; condition?: unknown } }; tools: { readonly [name: string]: unknown } };
+type RecipeSource = { id: string; readonly operations: { readonly [id: string]: { origin: string; condition?: unknown; projection?: unknown; output?: unknown } }; tools: { readonly [name: string]: unknown } };
 
-type Fault = "none" | "OriginsMixed" | "ConditionMissing";
+type Variant = "none" | "OriginsMixed" | "ConditionMissing" | "ReceiptRenamed";
 
-const recipeOf = (id: string, fault: Fault, toolName: (name: string) => string = (name) => `${id}_${name}`) => {
+const recipeOf = (id: string, variant: Variant, toolName: (name: string) => string = (name) => `${id}_${name}`) => {
   const source: RecipeSource = JSON.parse(readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8"));
   source.id = id;
   const sendMessage = source.operations["sendMessage"];
-  if (sendMessage !== undefined && fault === "OriginsMixed") sendMessage.origin = "http://127.0.0.1:8788";
-  if (sendMessage !== undefined && fault === "ConditionMissing") delete sendMessage.condition;
+  if (sendMessage !== undefined && variant === "OriginsMixed") sendMessage.origin = "http://127.0.0.1:8788";
+  if (sendMessage !== undefined && variant === "ConditionMissing") delete sendMessage.condition;
+  if (sendMessage !== undefined && variant === "ReceiptRenamed") {
+    sendMessage.projection = { message: "#/messageId" };
+    sendMessage.output = { schema: { type: "object", properties: { message: { type: "string" } }, required: ["message"] } };
+  }
   source.tools = Object.fromEntries(Object.entries(source.tools).map(([name, tool]) => [toolName(name), tool]));
   return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(source))));
 };
@@ -274,12 +278,12 @@ const mixedAccount = (account: string, paused = false): Enrolled => ({ ...enroll
 
 const mixedGrant: Grant = { ...everyAccount, entries: [{ kind: "account", account: "a", integration, level: "readWrite", exceptions: [] }, { kind: "account", account: "b", integration: "mixed", level: "readWrite", exceptions: [] }] };
 
-const servedMixed = async (mixed: CompiledRecipe) => {
+const servedMixed = async (mixed: CompiledRecipe, accounts: ReadonlyArray<Enrolled> = [enrolled("a"), mixedAccount("b")]) => {
   const site = fixtureSite();
   const root = installation();
   await seedAccounts(root);
   const recipes = new Map([[integration, fixtureRecipe], ["mixed", mixed]]);
-  const source = sourceWith([enrolled("a"), mixedAccount("b")]);
+  const source = sourceWith(accounts);
   const { lease } = scriptedLease(() => Effect.succeed(site.executor));
   const target = testEndpoint(installation());
   const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(source, lease, recipes));
@@ -290,6 +294,7 @@ const servedMixed = async (mixed: CompiledRecipe) => {
     recipes.set("mixed", next);
     return Effect.runPromise(SubscriptionRef.set(source, [enrolled("a"), mixedAccount("b", paused)]));
   };
+  const replaceUnannounced = (next: CompiledRecipe) => void recipes.set("mixed", next);
   const listedOnce = async (name: string) => {
     for (const deadline = Date.now() + 5_000; Date.now() < deadline; await Bun.sleep(10)) if ((await client.listed()).includes(name)) return;
     throw new Error(`MCP does not list ${name}.`);
@@ -298,8 +303,10 @@ const servedMixed = async (mixed: CompiledRecipe) => {
     client.close();
     await daemon.stop();
   };
-  const warnings = () => daemon.logs.filter((line) => line.includes("does not compile"));
-  return { site, target, client, replace, listedOnce, stop, warnings };
+  const warnings = () => daemon.logs.filter((line) => line.includes("Its tools stay off"));
+  const enrol = (held: ReadonlyArray<Enrolled>) => Effect.runPromise(SubscriptionRef.set(source, held));
+  const claims = () => withJournal(root, "retained", (journal) => Effect.map(journal.claims, (held) => held.length));
+  return { site, target, client, replace, replaceUnannounced, logs: daemon.logs, enrol, claims, listedOnce, stop, warnings };
 };
 
 describe("an installed recipe that does not compile", () => {
@@ -322,7 +329,7 @@ describe("an installed recipe that does not compile", () => {
     const mcp = await engine.client.called("whoami", { account: "b" });
     const cli = await actionOver(engine.target, "tool call", { tool: "whoami", account: "b", input: {} });
     const sent = engine.site.requests().length;
-    await engine.replace(recipeOf("mixed", "none", shared), false);
+    await engine.replace(recipeOf("mixed", "none"), false);
     await engine.listedOnce("mixed_get_conversation");
     const repaired = await engine.client.called("mixed_get_conversation", { account: "b", id: "c-1" });
     await engine.stop();
@@ -346,4 +353,124 @@ describe("an installed recipe that does not compile", () => {
     await engine.stop();
     expect(engine.warnings()).toEqual(["The recipe of mixed does not compile: OriginsMixed. Its tools stay off.", "The recipe of mixed does not compile: ConditionMissing. Its tools stay off."]);
   });
+});
+
+describe("a recipe with a tool name that another integration holds", () => {
+  const taking = recipeOf("mixed", "none", (name) => (name === "get_conversation" ? "send_message" : `mixed_${name}`));
+
+  const owned = (engine: Awaited<ReturnType<typeof servedMixed>>, account: string, input: Schema.JsonObject, intentId?: string) =>
+    actionOver(engine.target, "tool call", { tool: "send_message", account, input, ...(intentId === undefined ? {} : { intentId }) }).then((result) => (Result.isFailure(result) ? result.failure : "answered"));
+
+  test("stays off as a whole: a call on its account gives GrantDenied with no request and no attempt, and the first integration sends on", async () => {
+    const engine = await servedMixed(taking);
+    const listed = await engine.client.listed();
+    const refused = [errorClassOf(await engine.client.called("send_message", { account: "b", ...message("hi", { intentId: "k1" }) })), await owned(engine, "b", message("hi"), "k2"), errorClassOf(await engine.client.called("mixed_whoami", { account: "b" }))];
+    const before = engine.site.requests().length;
+    const sent = await engine.client.called("send_message", { account: "a", ...message("hi", { intentId: "k3" }) });
+    await engine.stop();
+    expect({ mixed: listed.filter((name) => name.startsWith("mixed_")), refused, before, sent: sent.result?.["structuredContent"], mutations: engine.site.mutations(), claims: await engine.claims(), warnings: engine.warnings() }).toEqual({
+      mixed: [],
+      refused: ["GrantDenied", { _tag: "GrantDenied" }, undefined],
+      before: 0,
+      sent: { id: "c-1-m2" },
+      mutations: 1,
+      claims: 1,
+      warnings: ["The recipe of mixed uses the tool name send_message of site. Its tools stay off."],
+    });
+  });
+
+  test("keeps the name when its account was enrolled first, and a write of the other integration never reaches the site", async () => {
+    const engine = await servedMixed(taking, [mixedAccount("b"), enrolled("a")]);
+    const refused = [errorClassOf(await engine.client.called("send_message", { account: "a", id: "c-1" })), await owned(engine, "a", { id: "c-1" })];
+    const before = engine.site.requests().length;
+    const read = await engine.client.called("send_message", { account: "b", id: "c-1" });
+    const listed = await engine.client.listed();
+    await engine.stop();
+    expect({ refused, before, read: read.result?.["structuredContent"], whoami: listed.includes("whoami"), mutations: engine.site.mutations(), warnings: engine.warnings() }).toEqual({
+      refused: ["GrantDenied", { _tag: "GrantDenied" }],
+      before: 0,
+      read: expect.objectContaining({ id: "c-1" }),
+      whoami: false,
+      mutations: 0,
+      warnings: ["The recipe of site uses the tool name send_message of mixed. Its tools stay off."],
+    });
+  });
+
+  test("leaves the tool list of an open and of a new client when a new recipe takes the name in the running engine, and keeps the outcome of an earlier write", async () => {
+    const engine = await servedMixed(recipeOf("mixed", "none"));
+    const mixedIn = (listed: ReadonlyArray<string>) => listed.filter((name) => name.startsWith("mixed_"));
+    const before = mixedIn(await engine.client.listed()).length;
+    const written = await actionOver(engine.target, "tool call", { tool: "mixed_send_message", account: "b", input: message("hi"), intentId: "k0" });
+    const sent = engine.site.requests().length;
+    await engine.replace(taking, false);
+    for (const deadline = Date.now() + 5_000; Date.now() < deadline && mixedIn(await engine.client.listed()).length > 0; ) await Bun.sleep(10);
+    const late = await mcpAt(engine.target, "default");
+    const after = { open: mixedIn(await engine.client.listed()), late: mixedIn(await late.listed()) };
+    const refused = await owned(engine, "b", message("hi"), "k1");
+    const earlier = await actionOver(engine.target, "attempt show", { tool: "mixed_send_message", account: "b", intentId: "k0" });
+    late.close();
+    await engine.stop();
+    expect({ before: before > 0, written: Result.isSuccess(written), after, refused, earlier: Result.getOrThrow(earlier), requests: engine.site.requests().length - sent }).toEqual({
+      before: true,
+      written: true,
+      after: { open: [], late: [] },
+      refused: { _tag: "GrantDenied" },
+      earlier: expect.objectContaining({ state: "committed" }),
+      requests: 0,
+    });
+  });
+
+  test("tells an open client once when an integration loses its last account, and once when the account returns", async () => {
+    const engine = await servedMixed(recipeOf("mixed", "none"));
+    const held = async () => (await engine.client.listed()).filter((name) => name.startsWith("mixed_")).length;
+    engine.client.listen();
+    const all = await held();
+    const noticesOf = async (change: () => Promise<void>, count: number) => {
+      const quiet = engine.client.changes();
+      await change();
+      for (const deadline = Date.now() + 5_000; Date.now() < deadline && ((await held()) !== count || engine.client.changes() === quiet); ) await Bun.sleep(10);
+      await Bun.sleep(300);
+      return { tools: await held(), notices: engine.client.changes() - quiet };
+    };
+    const lost = await noticesOf(() => engine.enrol([enrolled("a")]), 0);
+    const returned = await noticesOf(() => engine.enrol([enrolled("a"), mixedAccount("b")]), all);
+    await engine.stop();
+    expect({ several: all > 1, lost, returned }).toEqual({ several: true, lost: { tools: 0, notices: 1 }, returned: { tools: all, notices: 1 } });
+  });
+
+  test("does not take the name over in the running engine when the first integration loses its account", async () => {
+    const engine = await servedMixed(taking);
+    await engine.enrol([mixedAccount("b")]);
+    const alone = [await owned(engine, "b", { id: "c-1" }), await owned(engine, "b", message("hi"), "k1")];
+    const before = engine.site.requests().length;
+    await engine.enrol([mixedAccount("b"), enrolled("a")]);
+    const back = [await owned(engine, "b", message("hi"), "k2"), await owned(engine, "a", message("hi"), "k3")];
+    await engine.stop();
+    expect({ alone, before, back, mutations: engine.site.mutations() }).toEqual({ alone: [{ _tag: "GrantDenied" }, { _tag: "GrantDenied" }], before: 0, back: [{ _tag: "GrantDenied" }, "answered"], mutations: 1 });
+  });
+
+  test("is no obstacle between two accounts of one integration", async () => {
+    const engine = await servedMixed(recipeOf("mixed", "none"), [enrolled("a"), enrolled("b")]);
+    const sent = [await owned(engine, "a", message("hi"), "k1"), await owned(engine, "b", message("hi"), "k2")];
+    await engine.stop();
+    expect({ sent, mutations: engine.site.mutations(), warnings: engine.warnings() }).toEqual({ sent: ["answered", "answered"], mutations: 2, warnings: [] });
+  });
+});
+
+test("a write whose result does not fit the listed schema reaches the site once, and its answer names the attempt that attempt show finds", async () => {
+  const engine = await servedMixed(recipeOf("mixed", "none"));
+  await engine.client.listed();
+  engine.replaceUnannounced(recipeOf("mixed", "ReceiptRenamed"));
+  const sent = await engine.client.called("mixed_send_message", { account: "b", ...message("hi") });
+  const attempt = sent.result?.["_meta"];
+  const { attemptId } = Schema.decodeUnknownSync(Schema.Struct({ "ownmcp/attempt": Schema.Struct({ attemptId: Schema.String }) }))(attempt)["ownmcp/attempt"];
+  const shown = await engine.client.called("ownmcp_attempt_show", { attemptId });
+  await engine.stop();
+  expect({
+    sent: errorClassOf(sent),
+    named: JSON.stringify(sent.result?.["content"]).includes(attemptId),
+    shown: shown.result?.["structuredContent"],
+    mutations: engine.site.mutations(),
+    logged: engine.logs.filter((line) => line.includes("The tool mixed_send_message returned a value outside its output schema")).length,
+  }).toEqual({ sent: "OutcomeUnknown", named: true, shown: expect.objectContaining({ state: "committed", value: { message: "c-1-m2" } }), mutations: 1, logged: 1 });
 });

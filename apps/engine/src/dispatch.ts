@@ -11,7 +11,8 @@ import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Context, Deferred, Effect, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope } from "effect";
 import { AccountTurns } from "./account-turns.ts";
-import { AccountSource, type Enrolled, integrationsOf, Recipes } from "./accounts.ts";
+import { AccountSource, type Enrolled } from "./accounts.ts";
+import { type Offer, Offered } from "./offered.ts";
 import { DispatchJournal } from "./platform.ts";
 import { fencedFor, principalFor } from "./policy.ts";
 import { SettingsStores } from "./settings.ts";
@@ -67,14 +68,7 @@ const boundFor = (enrolled: Enrolled, recipe: CompiledRecipe, device: string) =>
     return bindings;
   });
 
-const unbound = (recipe: CompiledRecipe, device: string) => compileRecipe(recipe, { account: "", device, generation: 0, subject: undefined });
-
-const compiledOf = (source: AccountSource["Service"], recipes: Recipes["Service"]) =>
-  Effect.map(source.current, (enrolled) =>
-    integrationsOf(enrolled).flatMap((integration) => Option.toArray(Option.map(recipes.of(integration), (recipe) => ({ integration, tools: unbound(recipe, source.device) })))),
-  );
-
-const definitionsIn = (held: ReadonlyArray<{ readonly tools: Result.Result<CompiledTools, unknown> }>) => held.flatMap(({ tools }) => (Result.isSuccess(tools) ? tools.success.definitions : []));
+const definitionsIn = (offers: ReadonlyArray<Offer>) => offers.flatMap(({ tools }) => (Result.isSuccess(tools) ? tools.success.definitions : []));
 
 const choicesOf = (current: Authorities, tool: string) =>
   current.accounts.flatMap((resource) => (resource.kind === "account" && Result.isSuccess(authorize(current, { tool, account: resource.account })) ? [resource.account] : []));
@@ -89,7 +83,7 @@ const selected = (current: Authorities, tool: string): Effect.Effect<string, Too
 export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
   Effect.gen(function* () {
     const source = yield* AccountSource;
-    const recipes = yield* Recipes;
+    const offered = yield* Offered;
     const leases = yield* AccountLease;
     const journals = yield* DispatchJournal;
     const answers = yield* MirrorAnswers;
@@ -128,9 +122,9 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
     const enrolledFor = (account: string, tool: string) =>
       Effect.gen(function* () {
         const enrolled = (yield* source.current).find((held) => held.account === account);
-        const recipe = enrolled === undefined ? Option.none() : recipes.of(enrolled.integration);
-        if (enrolled === undefined || Option.isNone(recipe) || !Object.hasOwn(recipe.value.document.tools, tool) || Result.isFailure(unbound(recipe.value, source.device))) return yield* Effect.fail(grantDenied);
-        return { enrolled, recipe: recipe.value };
+        const offer = (yield* offered.current).find(({ integration }) => integration === enrolled?.integration);
+        if (enrolled === undefined || offer === undefined || Result.isFailure(offer.tools) || !Object.hasOwn(offer.recipe.document.tools, tool)) return yield* Effect.fail(grantDenied);
+        return { enrolled, recipe: offer.recipe };
       });
 
     const call = ({ tool, account, input, controls }: PlatformCall, caller: Caller) =>
@@ -149,7 +143,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         );
       });
 
-    const definitionOf = (tool: string) => Effect.map(compiledOf(source, recipes), (held) => Option.fromUndefinedOr(definitionsIn(held).find(({ name }) => name === tool)));
+    const definitionOf = (tool: string) => Effect.map(offered.current, (offers) => Option.fromUndefinedOr(definitionsIn(offers).find(({ name }) => name === tool)));
 
     const platform: Platform = { call, definitionOf };
     return platform;
@@ -174,7 +168,7 @@ const selectable = (definition: ToolDefinition) => withProperties(definition, { 
 export const withoutAccount = <T extends ToolDefinition>(definition: T) => Effect.map(withProperties(definition, { account: false }), ({ input }): T => ({ ...definition, advertised: input }));
 
 export const platformDefinitions = Effect.gen(function* () {
-  const held = yield* compiledOf(yield* AccountSource, yield* Recipes);
-  const refused = held.flatMap(({ integration, tools }) => (Result.isFailure(tools) ? [{ integration, reason: tools.failure._tag }] : []));
-  return { definitions: yield* Effect.forEach(definitionsIn(held), selectable), refused };
+  const offers = yield* (yield* Offered).current;
+  const refused = offers.flatMap(({ integration, tools }) => (Result.isFailure(tools) ? [{ integration, reason: tools.failure }] : []));
+  return { definitions: yield* Effect.forEach(definitionsIn(offers), selectable), refused };
 });
