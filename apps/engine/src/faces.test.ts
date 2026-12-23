@@ -225,7 +225,7 @@ describe("one action on every face", () => {
       machine: [machine.exitCode, JSON.parse(machine.stdout)],
       viaMcp: [viaMcp.isError, errorClass(viaMcp)],
     }).toEqual({
-      human: [1, "SettingRefused (setting_refused): The operating system refused a setting of the desktop app."],
+      human: [1, "SettingRefused (setting_refused): The operating system refused a setting of the desktop app.\nThe setting is autostart."],
       machine: [1, { error: { _tag: "SettingRefused", setting: "autostart", code: "setting_refused" } }],
       viaMcp: [true, "SettingRefused"],
     });

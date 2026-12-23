@@ -144,6 +144,31 @@ describe("the command line projected from declarations", () => {
     });
   });
 
+  test("names the values of a field in the help and in the refusal of another value, before the call", async () => {
+    const [help, refused, structured] = await Promise.all([spawned(["clock", "face", "--help"]), spawned(["clock", "face", "--face", "oval"]), run(["clock", "face", "--face", "oval", "--json"])]);
+    expect({ help: help.stdout.includes("Takes round, square, or none."), refused, structured }).toEqual({
+      help: true,
+      refused: { exitCode: 1, stdout: "", stderr: "InputInvalid (input_invalid): The input is invalid.\n--face takes round, square, or none.\n" },
+      structured: { exitCode: 1, output: { error: expect.objectContaining({ details: [{ origin: "core", text: "--face takes round, square, or none." }], paths: ["/face"] }) } },
+    });
+  });
+
+  test("prints a text of the site with its control characters escaped", async () => {
+    expect((await spawned(["clock", "alarm"])).stderr).toContain('InputInvalid (input_invalid): The input is invalid.\n"\\u001b[2Jcleared"\n');
+  });
+
+  test("prints the report of an action for a person, and its result with --json", async () => {
+    const outputs = await Promise.all([spawned(["clock", "face", "--face", "round"]), spawned(["clock", "face", "--face", "round", "--json"])]);
+    expect(outputs.map(({ exitCode, stdout }) => [exitCode, stdout])).toEqual([
+      [0, "The face is round, you asked for round.\n"],
+      [0, '{"face":"round"}\n'],
+    ]);
+  });
+
+  test("describes a group of commands in the help", async () => {
+    expect((await spawned(["--help"])).stdout).toContain("Reads and moves the clock.");
+  });
+
   test("prints a typed refusal of the call as the catalog error", async () => {
     expect(await run(["clock", "stop", "--json"])).toEqual({ exitCode: 1, output: { error: { _tag: "SettingRefused", setting: "autostart", code: "setting_refused" } } });
   });
