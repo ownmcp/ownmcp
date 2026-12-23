@@ -13,8 +13,8 @@ export const layerNoPlatform = Layer.mergeAll(
   Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
 );
 
-export const layerNoMirror = Layer.succeed(Mirror)({ current: Effect.succeed({ _tag: "Absent" }), ensure: Effect.die(new Error("This engine keeps no stores.")) });
+export const layerNoMirror = Layer.succeed(Mirror)({ current: Effect.succeed({ _tag: "Absent" }), opened: Effect.never, ensure: Effect.die(new Error("This engine keeps no stores.")) });
 
-export const mirrorOf = (started: StartedMirror): Mirror["Service"] => ({ current: Effect.succeed(started), ensure: Effect.succeed(started) });
+export const mirrorOf = (started: StartedMirror): Mirror["Service"] => ({ current: Effect.succeed(started), opened: Effect.void, ensure: Effect.succeed(started) });
 
 export const mirrorIn = (context: Context.Context<Mirror>) => Effect.runSync(Context.get(context, Mirror).current);

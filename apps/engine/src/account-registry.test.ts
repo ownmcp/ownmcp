@@ -8,12 +8,12 @@ import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Schema, 
 import { noEdit } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { callAction, fixtureLogo, fixtureRecipes, fixtureSite, integration, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../test/platform-engine.ts";
+import { callAction, fixtureLogo, fixtureRecipes, fixtureSite, integration, layerFenceOpen, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../test/platform-engine.ts";
 import { freshSelector, layerAccountRegistry, layerRegistered, registryFile } from "./account-registry.ts";
 import { AccountRegistry, AccountSource, layerAccounts, Recipes, type Registered } from "./accounts.ts";
 import { PlatformTools } from "./admission.ts";
 import { listAccounts } from "./catalog-actions.ts";
-import { mirrorLayout } from "./daemon.ts";
+import { mirrorLayout } from "./mirror-layout.ts";
 import { AccountLease, layerPlatformDispatcher, PlatformDispatcher } from "./dispatch.ts";
 import { owner, Principal } from "./profiles.ts";
 import { layerSettings } from "./settings.ts";
@@ -22,7 +22,7 @@ const decodeAccess = Schema.decodeUnknownSync(GrantAccess);
 
 const opened = async (root: string) => {
   const scope = Effect.runSync(Scope.make());
-  const context = await Effect.runPromise(Scope.provide(Layer.build(layerRegistered.pipe(Layer.provideMerge(layerAccountRegistry(root)))), scope));
+  const context = await Effect.runPromise(Scope.provide(Layer.build(layerRegistered.pipe(Layer.provideMerge(layerAccountRegistry(root)), Layer.provide(layerFenceOpen))), scope));
   return { registry: Context.get(context, AccountRegistry), source: Context.get(context, AccountSource), close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
 };
 
@@ -407,7 +407,7 @@ describe("an engine over the registry", () => {
           const services = yield* Layer.build(
             layerPlatformDispatcher.pipe(
               Layer.provideMerge(Layer.merge(layerAccounts, layerSettings)),
-              Layer.provideMerge(Layer.mergeAll(platformAt(root, { unavailable: () => true }).platform, layerRegistered.pipe(Layer.provide(layerAccountRegistry(root))), recipes, Layer.succeed(AccountLease)(lease))),
+              Layer.provideMerge(Layer.mergeAll(layerRegistered, recipes, Layer.succeed(AccountLease)(lease)).pipe(Layer.provideMerge(platformAt(root, { unavailable: () => true }).platform), Layer.provide(layerAccountRegistry(root)))),
               Layer.provide(Layer.succeed(Unicode)(unicode)),
             ),
           );

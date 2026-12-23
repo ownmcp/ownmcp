@@ -1,3 +1,4 @@
+import { ChromeRefused } from "@ownmcp/browser/errors";
 import { type Controls, readControlProperties } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import { type Binding, type Dispatched, type Dispatcher, layerDispatch, makeDispatcher, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
@@ -22,17 +23,28 @@ export class NoSignIn extends Schema.TaggedError<NoSignIn>()("NoSignIn", { accou
 
 export class WindowOpen extends Schema.TaggedError<WindowOpen>()("WindowOpen", { account: Schema.String }) {}
 
-export type WindowFailure = NoSignIn | WindowOpen | SessionUnavailable;
+export class ChromeMissing extends Schema.TaggedError<ChromeMissing>()("ChromeMissing", { account: Schema.String, reason: ChromeRefused.fields.reason }) {}
+
+export class FolderKept extends Schema.TaggedError<FolderKept>()("FolderKept", { account: Schema.String }) {}
+
+export type WindowFailure = NoSignIn | WindowOpen | ChromeMissing | SessionUnavailable;
 
 export type WindowEnd = "personClosed" | "scopeClosed" | "chromeEnded";
 
 export type SignInWindow = { readonly ended: Effect.Effect<WindowEnd>; readonly raise: Effect.Effect<void> };
+
+export type SignInReport =
+  | { readonly _tag: "Subject"; readonly subject: string }
+  | { readonly _tag: "SignedOut" | "Checkpoint" | "NoSubject" | "Changed" | "Denied" }
+  | { readonly _tag: "Throttled"; readonly until: number };
 
 export class AccountLease extends Context.Service<
   AccountLease,
   {
     readonly leaseOf: (account: string) => ExecutorLease["Service"];
     readonly window: (account: string, origin: string) => Effect.Effect<SignInWindow, WindowFailure, Scope.Scope>;
+    readonly identify: (account: string) => Effect.Effect<ReadonlyMap<string, SignInReport>, NoSignIn | SessionUnavailable>;
+    readonly forget: (account: string) => Effect.Effect<void, FolderKept | SessionUnavailable>;
   }
 >()("ownmcp/engine/AccountLease") {}
 

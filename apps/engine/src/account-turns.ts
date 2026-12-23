@@ -13,6 +13,7 @@ export type AccountTurns = {
   readonly whileOpen: (account: string, paused: Effect.Effect<boolean>) => WhileOpen;
   readonly pause: (account: string) => Change;
   readonly resume: (account: string) => Change;
+  readonly inTurn: <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 };
 
 const quietWithin = Duration.seconds(60);
@@ -69,6 +70,7 @@ const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">): AccountTurns => {
         const turn = turnOf(account);
         return Effect.tap(changing(account, turn, "Resume"), () => (turn.closed ? Effect.void : Effect.asVoid(turn.quiet.release)));
       }),
+    inTurn: (account, work) => Effect.suspend(() => turnOf(account).changing.withPermit(work)),
   };
 };
 

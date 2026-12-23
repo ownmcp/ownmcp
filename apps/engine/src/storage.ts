@@ -60,7 +60,8 @@ export const makeStorage = ({ handles, fence, installation, layout, secret }: St
 
   const show = (accounts: ReadonlyArray<string>, offers: (account: string) => boolean) =>
     Effect.gen(function* () {
-      const profiles = accounts.map((account) => accountLayout(installation, account));
+      const identities = yield* Effect.orElseSucceed(fence.identities, () => []);
+      const profiles = identities.flatMap(({ account, folder }) => (accounts.includes(account) ? [{ account, root: accountLayout(installation, folder).root }] : []));
       const found = yield* inventory({ roots: yield* installedRoots(installation, profiles), selected, pages });
       const offered = reclaimer.offeredIn(found).filter(({ copy }) => offers(copy.account));
       const shares = sharesOf(found, offered.map(({ copy }) => copy), accounts);
