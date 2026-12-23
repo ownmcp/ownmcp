@@ -18,6 +18,7 @@ export type Profiles = {
   readonly open: (id: string) => Effect.Effect<void, CatalogError>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
+  readonly read: (id: string) => Effect.Effect<void>;
   readonly grant: (principal: GrantPrincipal) => Effect.Effect<Grant>;
   readonly grants: (principal: GrantPrincipal) => Stream.Stream<Grant>;
   readonly access: (principal: GrantPrincipal) => Effect.Effect<GrantAccess, CatalogError>;
@@ -247,6 +248,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
       Effect.flatMap(find(id), (present) => (Option.isSome(present) ? Effect.void : commit(id, (state) => Effect.succeed([undefined, state.profiles.some((profile) => profile.id === id) ? state : opened(state, id)] as const)))),
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
     used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, ...Option.match(label, { onNone: () => ({}), onSome: (named) => ({ label: named }) }), usedAt })))),
+    read: (id) => Effect.flatMap(DateTime.now, (readAt) => Effect.ignore(change(id, (profile) => ({ ...profile, readAt })))),
     grant: (principal) => Effect.map(SubscriptionRef.get(held), (state) => grantOf(state, principal) ?? closedGrant(principal)),
     grants: (principal) =>
       SubscriptionRef.changes(held).pipe(

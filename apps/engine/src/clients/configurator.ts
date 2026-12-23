@@ -39,7 +39,7 @@ type Seen = { readonly _tag: "Absent"; readonly directory: boolean } | { readonl
 
 const registrationWithin = Duration.seconds(1);
 
-const unknownRegistration: Registration = { state: "unknown" };
+export const unknownRegistration: Registration = { state: "unknown" };
 
 const sameDestination = (system: System, client: LocalClient) => (other: LocalClient) =>
   other.format.format === client.format.format && JSON.stringify(other.systems[system].destination) === JSON.stringify(client.systems[system].destination);

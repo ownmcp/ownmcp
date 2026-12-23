@@ -72,7 +72,9 @@ export const removedWith = (credentials: Credentials["Service"]) => (ref: Creden
 
 export type StoreState = "ready" | "locked" | "key_missing" | "closed" | "unknown";
 
-export const storeStateOf = (exit: Exit.Exit<unknown, unknown>, current: boolean): StoreState => {
+export type StoreOpening = Exclude<StoreState, "closed">;
+
+export const storeStateOf = (exit: Exit.Exit<unknown, unknown>, current: boolean): StoreOpening => {
   if (!current) return "unknown";
   if (Exit.isSuccess(exit)) return "ready";
   const error = Cause.squash(exit.cause);

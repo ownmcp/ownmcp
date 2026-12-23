@@ -325,7 +325,7 @@ export const layerPlatform = (place: MirrorPlace) =>
       };
       const locked = Effect.gen(function* () {
         const state = yield* mirror.current;
-        if (state._tag === "Unavailable") return state.locked;
+        if (state._tag === "Unavailable") return state.store === "locked";
         return (yield* device.status).readiness === "locked" || (yield* settings.device.status).readiness === "locked";
       });
       const [shared, renewed] = yield* Effect.cachedInvalidateWithTTL(

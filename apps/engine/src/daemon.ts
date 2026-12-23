@@ -9,9 +9,9 @@ import { journalMigrations } from "@ownmcp/core/journal";
 import type { PublishedTool } from "@ownmcp/core/catalog";
 import { limitMigrations } from "@ownmcp/core/limit-store";
 import { scheduleMigrations } from "@ownmcp/core/schedule-store";
-import { type ByteStreams, type Front, openConnection, type Refusal, refuseConnection } from "@ownmcp/front/server";
+import { type ByteStreams, type Front, openConnection, type Refusal, refuseConnection, useInterval } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
-import { type CredentialRef, Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
+import { type CredentialRef, Credentials, keyFor, removedWith, type StoreOpening, storeStateOf } from "@ownmcp/mirror/credential";
 import { ClassErasers, makeEraser } from "@ownmcp/mirror/erase";
 import { lockOf, StoreLocked } from "@ownmcp/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
@@ -98,9 +98,9 @@ export type BuiltServices = Effect.Effect<Context.Context<JournalServices>, unkn
 
 export type StartedMirror = { readonly _tag: "Started"; readonly fence: Fence; readonly handles: Handles; readonly storage: Storage; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
 
-export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly locked: boolean } | StartedMirror;
+export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly store: StoreOpening } | StartedMirror;
 
-const unavailableFor = (error: unknown): MirrorState => ({ _tag: "Unavailable", detail: described(error), locked: error instanceof StoreLocked });
+const unavailableFor = (error: unknown): MirrorState => ({ _tag: "Unavailable", detail: described(error), store: storeStateOf(Exit.fail(error), true) });
 
 export class Mirror extends Context.Service<Mirror, { readonly current: Effect.Effect<MirrorState>; readonly opened: Effect.Effect<void>; readonly ensure: Effect.Effect<StartedMirror, unknown> }>()("ownmcp/engine/Mirror") {}
 
@@ -276,13 +276,26 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, own: Option.Optio
         ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl))
         : Effect.flatMap(profiles.grant(stdio(profile)), (grant) => Effect.map(grantedTo(grant), (decision) => decision.visible(name)));
 
-    const frontOf = (profile: string): Front => ({
-      ...front,
-      catalog: { ...catalog, tools: visibleTo(profile) },
-      dispatcher: { dispatch: (call) => Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile)) },
-      onClient: (name) => profiles.used(profile, name),
-      visible: allowed(profile),
-    });
+    const readsOf = (profile: string) => {
+      let last: number | undefined;
+      return Effect.suspend(() => {
+        const at = Date.now();
+        if (last !== undefined && at - last < useInterval) return Effect.void;
+        last = at;
+        return profiles.read(profile);
+      });
+    };
+
+    const frontOf = (profile: string): Front => {
+      const read = readsOf(profile);
+      return {
+        ...front,
+        catalog: { ...catalog, tools: visibleTo(profile) },
+        dispatcher: { dispatch: (call) => Effect.tap(Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile)), ({ observation }) => (observation === undefined ? Effect.void : read)) },
+        onClient: (name) => profiles.used(profile, name),
+        visible: allowed(profile),
+      };
+    };
 
     const profileServed = (streams: ByteStreams, profile: string) =>
       Effect.flatMap(profiles.find(profile), (held) =>

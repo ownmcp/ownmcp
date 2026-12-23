@@ -6,15 +6,15 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { type Grant, GrantAccess, type GrantSave, type Level } from "@ownmcp/contracts/grant";
 import { type CurrentTool, listed as listedFor } from "@ownmcp/core/grant";
 import { actionCommands } from "@ownmcp/actions/cli";
-import { actions, type ClientProfile } from "@ownmcp/actions/registry";
+import { actions, clientList, type ClientProfile } from "@ownmcp/actions/registry";
 import { BunServices } from "@effect/platform-bun";
 import { Command } from "effect/cli";
 import type { Executor } from "@ownmcp/core/executor";
 import { preface } from "@ownmcp/protocol/interface";
-import { Cause, Console, Effect, Exit, Result, Schema, SubscriptionRef } from "effect";
+import { Cause, Console, DateTime, Effect, Exit, Result, Schema, SubscriptionRef } from "effect";
 import { type Environment, isolatedEnvironment, requestLines, run, scratch } from "../test/harness.ts";
 import { installationAt, stdioIn } from "../test/stdio-arguments.ts";
-import { actionOver, callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, integration, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../test/platform-engine.ts";
+import { actionOver, callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, integration, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../test/platform-engine.ts";
 import type { Enrolled } from "./accounts.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { type System, system } from "./system.ts";
@@ -26,6 +26,8 @@ import { currentUserSid } from "./windows/pipe.ts";
 const entry = path.join(import.meta.dir, "main.ts");
 
 const within = <A>(promise: Promise<A>, ms = 30_000) => Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`No answer within ${ms} ms.`)))]);
+
+const profilesIn = Schema.decodeUnknownSync(Schema.toType(clientList.successSchema));
 
 const children: Bun.Subprocess[] = [];
 const closers: (() => Promise<void>)[] = [];
@@ -407,10 +409,9 @@ describe("the platform tools of a client profile", () => {
       requests: [],
     });
   });
-  const servedWith = async (label: string, accounts: ReadonlyArray<Enrolled>) => {
+  const servedWith = async (label: string, accounts: ReadonlyArray<Enrolled>, site = fixtureSite()) => {
     const root = scratch(label);
     await seedAccounts(root);
-    const site = fixtureSite();
     const { lease } = scriptedLease(() => Effect.succeed(site.executor));
     const target = testEndpoint(scratch(`${label}-endpoint`));
     const source = sourceWith(accounts);
@@ -428,6 +429,47 @@ describe("the platform tools of a client profile", () => {
     const sees = async () => (await client.listed()).includes("send_message");
     return { root, site, source, target, client, grant, send, sees, outcome };
   };
+
+  test("the owner sees when a profile last got data of an account: the first answer of every session moves the time, an empty one and one from the local store too, and a connect, a list, a refused or failed read, a write and a second answer within a minute do not", async () => {
+    const site = fixtureSite((request) => {
+      if (request.operation !== "getConversation" || !request.url.endsWith("/empty")) return undefined;
+      return json(200, { account: request.account, conversation: { id: "empty", title: "Empty", messages: [] } });
+    });
+    const { target, client, send, outcome } = await servedWith("account-reads", [enrolled("a")], site);
+    const readAt = async () => {
+      const at = profilesIn(await callAction(target, "client list", {})).profiles[0]?.readAt;
+      return at === undefined ? undefined : DateTime.toEpochMillis(at);
+    };
+    const conversation = async (reader: typeof client, id: string, account = "a") => outcome(await reader.called("get_conversation", { account, id }));
+    await client.listed();
+    const uncounted = { refused: await conversation(client, "c-1", "ghost"), failed: outcome(await client.called("list_conversations", { account: "a" })) === "success", written: await send("a"), readAt: await readAt() };
+    const empty = await conversation(client, "empty");
+    const first = await readAt();
+    await Bun.sleep(5);
+    const second = await conversation(client, "c-1");
+    const sameSession = await readAt();
+    const requests = site.requests().length;
+    const next = await mcpAt(target, "default");
+    closers.push(async () => next.close());
+    await next.listed();
+    const listedAgain = await readAt();
+    const local = await conversation(next, "c-1");
+    const later = await readAt();
+    const shown = JSON.stringify((await next.called("ownmcp_client_list", {})).result?.["structuredContent"]);
+    expect({
+      uncounted,
+      reads: [empty, second, local],
+      live: site.requests().length - requests,
+      moved: [typeof first, sameSession === first, listedAgain === first, first !== undefined && later !== undefined && later > first],
+      assistant: [shown.includes("usedAt"), shown.includes("readAt")],
+    }).toEqual({
+      uncounted: { refused: "GrantDenied", failed: false, written: "success", readAt: undefined },
+      reads: ["success", "success", "success"],
+      live: 0,
+      moved: ["number", true, true, true],
+      assistant: [true, false],
+    });
+  });
 
   test("a listed tool that no account may use publishes an account property that admits no value and refuses the call without a request", async () => {
     const { site, client, grant, send } = await servedWith("closed-account", [enrolled("a")]);

@@ -418,6 +418,16 @@ export const Registration = Schema.Union([
 
 export type Registration = typeof Registration.Type;
 
+export const Setup = Schema.Struct({
+  clients: Schema.Array(Schema.Struct({ client: LocalClientId, registration: Registration })),
+  accounts: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ account: Schema.String, session: Schema.Literals(["signed_in", "signed_out", "unknown"]), store: Schema.Literals(["ready", "locked", "key_missing", "unknown"]) })),
+  ),
+  relay: Schema.Literal("not_configured"),
+});
+
+export type Setup = typeof Setup.Type;
+
 export const observedKinds = ["absent", "own_fingerprint", "foreign_entry"] as const;
 
 export type ObservedKind = (typeof observedKinds)[number];

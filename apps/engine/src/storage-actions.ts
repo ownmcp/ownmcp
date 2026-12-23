@@ -14,7 +14,7 @@ const notReported = { apparent: { unknown: "notReported" }, allocated: { unknown
 
 const absent: MirrorState = { _tag: "Absent" };
 
-const mirrorState = Effect.flatMap(Effect.serviceOption(Mirror), Option.match({ onNone: () => Effect.succeed(absent), onSome: ({ current }) => current }));
+export const mirrorState = Effect.flatMap(Effect.serviceOption(Mirror), Option.match({ onNone: () => Effect.succeed(absent), onSome: ({ current }) => current }));
 
 const managedBy = (profiles: Profiles, accounts: Accounts["Service"], profile: string) =>
   Effect.gen(function* () {
