@@ -25,11 +25,9 @@ export type PageOutcome =
   | { readonly kind: "header"; readonly header: string }
   | { readonly kind: "timeout" }
   | { readonly kind: "ready" }
-  | { readonly kind: "stale" }
   | { readonly kind: "failed"; readonly message: string };
 
 export const inPage = async (request: PageRequest): Promise<PageOutcome> => {
-  if (Reflect.get(globalThis, "ownmcpBinding") !== true) return { kind: "stale" };
   const target = new URL(request.url, location.href);
   if (location.origin !== request.origin || target.origin !== request.origin) return { kind: "originDenied" };
   const headers = new Headers();
@@ -88,6 +86,7 @@ export const inPage = async (request: PageRequest): Promise<PageOutcome> => {
   return { kind: "reply", status: response.status, headers: Object.fromEntries(response.headers), body: new TextDecoder().decode(whole) };
 };
 
-export const bindingMarker = `globalThis.ownmcpBinding = true; addEventListener("pagehide", () => { globalThis.ownmcpBinding = false; }); true`;
+export const markerOf = (binding: string) => `globalThis.ownmcpBinding = ${JSON.stringify(binding)}; addEventListener("pagehide", () => { globalThis.ownmcpBinding = undefined; }); true`;
 
-export const expressionOf = (request: PageRequest) => `(${inPage.toString()})(${JSON.stringify(request)})`;
+export const expressionOf = (binding: string, request: PageRequest) =>
+  `"use strict"; (async (binding, request) => globalThis.ownmcpBinding === binding ? (${inPage.toString()})(request) : undefined)(${JSON.stringify(binding)}, ${JSON.stringify(request)})`;

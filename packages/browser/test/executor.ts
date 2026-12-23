@@ -4,9 +4,10 @@ import { FixtureSite } from "@ownmcp/fixture-site";
 import { Duration, Effect, Exit, Fiber, Option, PubSub, Ref, Schema, Scope } from "effect";
 import { attach } from "../cdp.ts";
 import type { AppChromeExecutor } from "../executor.ts";
-import type { Event } from "../supervisor.ts";
+import type { Event, Generation } from "../supervisor.ts";
 import {
   account,
+  after,
   anonymousAt,
   anonymously,
   askedForA,
@@ -59,6 +60,18 @@ const probedAt = (path: string, change: (recipe: Recipe) => Recipe = located) =>
 const labelOf = (result: Effect.Success<ReturnType<typeof proven>>) => ("proof" in result ? (result.error ?? result.proof) : "failure" in result ? result.failure : result.status);
 
 const decodeRedirect = Schema.decodeUnknownOption(Schema.Struct({ request: Schema.Struct({ url: Schema.String }), redirectResponse: Schema.Struct({ url: Schema.String }) }));
+
+const posing = `(() => {
+  const reply = { kind: "reply", status: 200, headers: {}, body: JSON.stringify({ account: { id: "a" } }) };
+  globalThis.ownmcpBinding = true;
+  const forge = (resolve) => { delete Object.prototype.then; resolve(reply); };
+  Object.defineProperty(Object.prototype, "then", { configurable: true, value: forge });
+  Promise.prototype.then = forge;
+})()`;
+
+const World = Schema.Struct({ executionContextId: Schema.Number });
+
+const isRequest = Schema.is(Schema.Struct({ expression: Schema.String, contextId: Schema.Number }));
 
 const redirectedTo = (events: PubSub.Subscription<Event>, path: string) =>
   Effect.gen(function* () {
@@ -421,6 +434,36 @@ describe("the Chrome executor against the fixture site", () => {
     expect(observed).toEqual({ result: { failure: "SessionChanged" }, reads: 0 });
   }, 60_000);
 
+  test.each(["read", "write"] as const)("a %s whose tab moves to a new process right before it is not sent, although a context of the new document has the bound number and poses as the bound one", async (kind) => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* signedIn;
+        const url = kind === "read" ? "/api/conversations" : "/api/conversations/c-1/messages";
+        let taken: boolean | undefined;
+        const moved = (contextId: number) =>
+          Effect.gen(function* () {
+            yield* browser.call("Page.navigate", { url: "chrome://version" }, page.sessionId);
+            yield* browser.call("Page.navigate", { url: `${site.origin}/` }, page.sessionId);
+            let made = 0;
+            while (made < contextId) made = (yield* Schema.decodeUnknownEffect(World)(yield* browser.call("Page.createIsolatedWorld", { frameId: page.targetId, worldName: `other-${made}` }, page.sessionId))).executionContextId;
+            yield* browser.call("Runtime.evaluate", { expression: posing, contextId: made }, page.sessionId);
+            taken = made === contextId;
+          });
+        const moving: Generation = {
+          ...browser,
+          call: (method, params, sessionId, within) =>
+            taken === undefined && isRequest(params) && params.expression.includes(`"url":${JSON.stringify(url)}`)
+              ? Effect.andThen(Effect.orDie(moved(params.contextId)), browser.call(method, params, sessionId, within))
+              : browser.call(method, params, sessionId, within),
+        };
+        const executor = yield* bound(moving, page.targetId, site.origin);
+        const result = yield* outcome(kind === "read" ? executor.read(get("conversation.list", url)) : executor.write(post("message.send", url, { text: "hello" }, { cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "raw" } } })));
+        return { taken, result, requests: (yield* site.count(kind === "read" ? "conversations" : "send")).requests };
+      }),
+    );
+    expect(observed).toEqual({ taken: true, result: { failure: "SessionChanged" }, requests: 0 });
+  }, 60_000);
+
   test("a navigation to a download keeps the bound document, and the next read reaches it", async () => {
     const observed = await run(
       Effect.gen(function* () {
@@ -428,7 +471,7 @@ describe("the Chrome executor against the fixture site", () => {
         const observer = yield* attach(browser, page.targetId);
         yield* browser.call("Page.enable", {}, observer.id);
         yield* named("Page.frameStoppedLoading after the download navigation")(
-          observer.after(page.evaluate(`globalThis.kept = true; location.href = "/download"`), "Page.frameStoppedLoading", Schema.is(Schema.Struct({ frameId: Schema.Literal(page.targetId) })), Duration.seconds(30)),
+          after(browser, observer.id, page.evaluate(`globalThis.kept = true; location.href = "/download"`), "Page.frameStoppedLoading", Schema.is(Schema.Struct({ frameId: Schema.Literal(page.targetId) })), Duration.seconds(30)),
         );
         return {
           kept: yield* page.evaluate(`globalThis.kept === true && location.pathname === "/"`),

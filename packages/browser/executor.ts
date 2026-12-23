@@ -22,7 +22,7 @@ import {
 import { Duration, Effect, Fiber, Option, PubSub, Schema, Semaphore } from "effect";
 import { attach, browserOf, type Session } from "./cdp.ts";
 import type { BrowserFailure } from "./errors.ts";
-import { bindingMarker, expressionOf, type PageOutcome, type PageRequest } from "./page.ts";
+import { expressionOf, markerOf, type PageOutcome, type PageRequest } from "./page.ts";
 import type { Event, Generation } from "./supervisor.ts";
 
 export type Binding = {
@@ -50,17 +50,15 @@ export type AppChromeTab = {
   readonly executorFor: (identity: Identity) => AppChromeExecutor;
 };
 
-const ContextCreated = Schema.Struct({ context: Schema.Struct({ id: Schema.Number, uniqueId: Schema.String }) });
-
-const isContext = Schema.is(ContextCreated);
-
 const PageOutcomeSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("reply"), status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String), body: Schema.String }),
-  Schema.Struct({ kind: Schema.Literals(["originDenied", "redirected", "ceiling", "ready", "stale", "timeout"]) }),
+  Schema.Struct({ kind: Schema.Literals(["originDenied", "redirected", "ceiling", "ready", "timeout"]) }),
   Schema.Struct({ kind: Schema.Literal("cookie"), name: Schema.String, header: Schema.String, url: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("header"), header: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("failed"), message: Schema.String }),
 ]);
+
+type World = { readonly contextId: number; readonly binding: string };
 
 const decodeOutcome = Schema.decodeUnknownOption(PageOutcomeSchema);
 
@@ -152,16 +150,10 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
     const topFrame = Effect.map(Effect.mapError(session.send("Page.getFrameTree", {}), lost(account)), (tree) => tree.frameTree.frame);
     const world = (frameId: string) =>
       Effect.gen(function* () {
-        const created = yield* session.after(
-          Effect.andThen(session.send("Runtime.enable", {}), session.send("Page.createIsolatedWorld", { frameId, worldName: "ownmcp" })),
-          "Runtime.executionContextCreated",
-          (params, made) => isContext(params) && params.context.id === made.executionContextId,
-          Duration.seconds(5),
-        );
-        if (!isContext(created)) return yield* unavailable;
-        const context = created.context.uniqueId;
-        yield* session.send("Runtime.evaluate", { expression: bindingMarker, uniqueContextId: context, awaitPromise: true, returnByValue: true });
-        return context;
+        const binding = crypto.randomUUID();
+        const { executionContextId: contextId } = yield* session.send("Page.createIsolatedWorld", { frameId, worldName: `ownmcp-${binding}` });
+        yield* session.send("Runtime.evaluate", { expression: markerOf(binding), contextId, awaitPromise: true, returnByValue: true });
+        return { contextId, binding };
       }).pipe(Effect.mapError(() => unavailable));
 
     const info = (yield* target).targetInfo;
@@ -180,23 +172,24 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
         return anchor.context;
       });
 
-    const inPage = (request: PageRequest, operation: string, context: string, carriesWrite: boolean, { heard = () => Effect.void }: Watched) =>
+    const inPage = (request: PageRequest, operation: string, { contextId, binding: marker }: World, carriesWrite: boolean, { heard = () => Effect.void }: Watched) =>
       Effect.gen(function* () {
         const evaluated = yield* Effect.mapError(
           session.send(
             "Runtime.evaluate",
-            { expression: expressionOf(request), uniqueContextId: context, awaitPromise: true, returnByValue: true },
+            { expression: expressionOf(marker, request), contextId, awaitPromise: true, returnByValue: true },
             Duration.millis(request.timeLimit + 5_000),
           ),
           (failure) => (carriesWrite ? unanswered(operation) : lost(account)(failure)),
         );
         if (evaluated.exceptionDetails !== undefined) return yield* new ReplyLost({ operation });
+        if (evaluated.result.value === undefined) return yield* changed;
         const outcome = yield* Option.match(decodeOutcome(evaluated.result.value), {
           onNone: () => Effect.fail(new ReplyLost({ operation })),
           onSome: (decoded): Effect.Effect<PageOutcome> => Effect.succeed(decoded),
         });
         if (outcome.kind === "reply") yield* heard(outcome);
-        return outcome.kind === "stale" ? yield* changed : outcome;
+        return outcome;
       });
 
     const authority = (operation: string, identity?: Identity) =>
@@ -228,7 +221,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
 
     const redirected = new ProofFailed({ failure: new Redirected({ operation: probe.operation }) });
 
-    const exchanged = (context: string, watched: Watched): Effect.Effect<{ readonly reply: SessionReply; readonly proof: Proof }, ExecutorFailure> =>
+    const exchanged = (context: World, watched: Watched): Effect.Effect<{ readonly reply: SessionReply; readonly proof: Proof }, ExecutorFailure> =>
       Effect.gen(function* () {
         const events = observed ? Option.some(yield* binding.generation.events) : Option.none();
         const outcome = yield* inPage(pageRequestOf(probe, binding.origin, ceiling, timeLimit, true), probe.operation, context, false, watched);
@@ -254,7 +247,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
         return { reply, proof };
       }).pipe(Effect.scoped, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
 
-    const probed = (context: string, watched: Watched) => {
+    const probed = (context: World, watched: Watched) => {
       const proving = Effect.andThen(watched.unpaused ?? Effect.void, exchanged(context, watched));
       return observed
         ? Effect.flatMap(
@@ -264,7 +257,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
         : proving;
     };
 
-    const proved = (context: string, identity: Identity, watched: Watched) =>
+    const proved = (context: World, identity: Identity, watched: Watched) =>
       Effect.flatMap(Effect.catchTag(probed(context, watched), "CeilingReached", () => Effect.fail(changed)), ({ reply, proof }) => (proves(identity, proof) ? Effect.succeed(reply) : Effect.fail(changed)));
 
     const cookieFailure = (name: string, header: string, url: string, operation: string) =>

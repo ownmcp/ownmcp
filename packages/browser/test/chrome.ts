@@ -8,7 +8,7 @@ import { compileRecipe } from "../../core/recipe.ts";
 import { validateRecipe } from "../../format/document.ts";
 import { accountHeader, FixtureSite, layerWith, type SiteOptions } from "@ownmcp/fixture-site";
 import { Clock, Duration, Effect, Exit, Layer, Option, PubSub, Result, Schedule, Schema, type Scope } from "effect";
-import type { NoAnswer } from "../errors.ts";
+import { NoAnswer } from "../errors.ts";
 import { type Binding, bindAppChrome } from "../executor.ts";
 import { locate } from "../locator.ts";
 import { legacyLayout } from "../profile.ts";
@@ -95,6 +95,20 @@ export const waitFor = <A, E>(step: string, read: Effect.Effect<A, E>, holds: (v
       Effect.timeoutOption(within),
       Effect.flatMap(Option.match({ onNone: () => stalled(step, since), onSome: Effect.succeed })),
     ),
+  );
+
+export const after = <A, E>(browser: Generation, sessionId: string, trigger: Effect.Effect<A, E>, method: string, matches: (params: unknown) => boolean, within: Duration.Duration) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const events = yield* browser.events;
+      yield* trigger;
+      return yield* Effect.gen(function* () {
+        for (;;) {
+          const event = yield* PubSub.take(events);
+          if (event.sessionId === sessionId && event.method === method && matches(event.params)) return;
+        }
+      }).pipe(Effect.timeoutOption(within), Effect.flatMap(Option.match({ onNone: () => Effect.fail(new NoAnswer({ method })), onSome: Effect.succeed })));
+    }),
   );
 
 const callGraphOf = (report: string) => report.slice(Math.max(0, report.indexOf("Call graph:"))).split("\n").slice(0, 200).join("\n");
