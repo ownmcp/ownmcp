@@ -13,13 +13,17 @@ export type Enrolled = { readonly account: string; readonly integration: string;
 
 export type Known = { readonly account: string; readonly integration: string; readonly number: number; readonly placement: string; readonly state: AccountState; readonly label?: string };
 
+export type HeldState = AccountState | "erased";
+
+export type Recorded = Omit<Known, "state"> & { readonly state: HeldState };
+
 export type Registered = { readonly account: string; readonly integration: string; readonly number: number; readonly placement: string; readonly held: Account | undefined };
 
 export type AccountLimit = "one" | "several";
 
 export type Publication =
   | { readonly _tag: "Done"; readonly account: string; readonly connection: number }
-  | { readonly _tag: "Void"; readonly reason: "absent" | "exists" | "limit" | "number" }
+  | { readonly _tag: "Void"; readonly reason: "absent" | "erased" | "exists" | "limit" | "number" }
   | { readonly _tag: "Unclear" };
 
 export type Absent = { readonly _tag: "Absent" };
@@ -40,7 +44,7 @@ export const unreadRegistry: AccountRegistry = { known: refused, changes: Stream
 
 export const AccountRegistry = Context.Reference<AccountRegistry>("ownmcp/engine/AccountRegistry", { defaultValue: () => unreadRegistry });
 
-export const stateOf = (held: Account | undefined): AccountState => {
+export const stateOf = (held: Account | undefined): HeldState => {
   if (held === undefined) return "unsupported";
   switch (held._tag) {
     case "Active":
@@ -49,6 +53,10 @@ export const stateOf = (held: Account | undefined): AccountState => {
       return "paused";
     case "Disconnected":
       return "disconnected";
+    case "Deleting":
+      return "deleting";
+    case "Erased":
+      return "erased";
   }
 };
 
@@ -56,7 +64,7 @@ export class AccountSource extends Context.Service<
   AccountSource,
   {
     readonly device: string;
-    readonly known: Effect.Effect<ReadonlyArray<Known>, CatalogError>;
+    readonly known: Effect.Effect<ReadonlyArray<Recorded>, CatalogError>;
     readonly current: Effect.Effect<ReadonlyArray<Enrolled>>;
     readonly changes: Stream.Stream<ReadonlyArray<Enrolled>>;
   }
@@ -69,9 +77,9 @@ export class Recipes extends Context.Service<
 
 export type Integration = { readonly recipe: CompiledRecipe; readonly logo: string };
 
-export type Installed = { readonly known: AccountSource["Service"]["known"]; readonly integrationOf: (integration: string) => Option.Option<Integration> };
+export type Installed = { readonly known: Effect.Effect<ReadonlyArray<Known>, CatalogError>; readonly ever: AccountSource["Service"]["known"]; readonly integrationOf: (integration: string) => Option.Option<Integration> };
 
-export const Installed = Context.Reference<Installed>("ownmcp/engine/Installed", { defaultValue: () => ({ known: Effect.succeed([]), integrationOf: () => Option.none() }) });
+export const Installed = Context.Reference<Installed>("ownmcp/engine/Installed", { defaultValue: () => ({ known: Effect.succeed([]), ever: Effect.succeed([]), integrationOf: () => Option.none() }) });
 
 export const layerNoRecipes = Layer.succeed(Recipes)({ of: () => Option.none(), logoOf: () => Option.none() });
 
@@ -88,8 +96,8 @@ const toolsOf = (integration: string, recipe: CompiledRecipe): ReadonlyArray<Cur
 export type Inventory = { readonly resources: ReadonlyArray<Resource>; readonly tools: ReadonlyArray<CurrentTool>; readonly absent: ReadonlyArray<Resource> };
 
 export const inventory = Effect.gen(function* () {
-  const { known, integrationOf } = yield* Installed;
-  const rows = yield* known;
+  const { ever, integrationOf } = yield* Installed;
+  const rows = yield* ever;
   const resources = yield* (yield* Accounts).current;
   const present = yield* (yield* PlatformTools).current;
   const others = integrationsOf(rows).flatMap((integration) => Option.match(integrationOf(integration), { onNone: () => [], onSome: ({ recipe }) => toolsOf(integration, recipe) }));
@@ -99,6 +107,8 @@ export const inventory = Effect.gen(function* () {
     absent: rows.flatMap(({ account, integration }): ReadonlyArray<Resource> => (resources.some((held) => idOf(held) === account) ? [] : [{ kind: "account", account, integration }])),
   } satisfies Inventory;
 });
+
+const kept = (rows: ReadonlyArray<Recorded>) => rows.flatMap(({ state, ...row }): ReadonlyArray<Known> => (state === "erased" ? [] : [{ ...row, state }]));
 
 export const layerAccounts: Layer.Layer<Accounts | PlatformTools | Offered, never, AccountSource | Recipes> = Layer.effectContext(
   Effect.gen(function* () {
@@ -110,6 +120,6 @@ export const layerAccounts: Layer.Layer<Accounts | PlatformTools | Offered, neve
     const tools: PlatformTools["Service"] = {
       current: Effect.map(offered.current, (offers) => offers.flatMap(({ integration, recipe }) => toolsOf(integration, recipe).filter(({ name }) => (offered.holderOf(name) ?? integration) === integration))),
     };
-    return Context.make(Accounts, accounts).pipe(Context.add(PlatformTools, tools), Context.add(Offered, offered), Context.add(Installed, { known: source.known, integrationOf: (integration) => Option.all({ recipe: recipes.of(integration), logo: recipes.logoOf(integration) }) }));
+    return Context.make(Accounts, accounts).pipe(Context.add(PlatformTools, tools), Context.add(Offered, offered), Context.add(Installed, { known: Effect.map(source.known, kept), ever: source.known, integrationOf: (integration) => Option.all({ recipe: recipes.of(integration), logo: recipes.logoOf(integration) }) }));
   }),
 );
