@@ -40,11 +40,16 @@ const authorized = (account: string) =>
 
 const settled = <A>(change: Effect.Effect<A, CatalogError | SqlError.SqlError>) => Effect.catchTag(change, "SqlError", (error) => Effect.die(error));
 
+const notSaved: CatalogError = { _tag: "NotSaved" };
+
+const unlessHeld = <A>(change: Effect.Effect<A, CatalogError | SqlError.SqlError>) =>
+  Effect.catchTag(change, "SqlError", (error) => Effect.fail(error.reason._tag === "LockTimeoutError" ? notSaved : error));
+
 const managed = <A>(account: string, change: (stores: Stores, actor: Actor) => Effect.Effect<A, CatalogError | SqlError.SqlError>) =>
   Effect.gen(function* () {
     const actor = yield* authorized(account);
     const settings = yield* SettingsStores;
-    return yield* settings.permitted(account, settled(settings.use(account, (stores) => change(stores, actor))));
+    return yield* settings.permitted(account, settled(settings.use(account, (stores) => unlessHeld(change(stores, actor)))));
   });
 
 export const setSchedule = (request: ScheduleSet) =>

@@ -5,7 +5,7 @@ import { Effect, Result } from "effect";
 import { type Disk, onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { fileCredentials } from "../test/mirror-start.ts";
-import { actionOver, enrolled, enrolmentOf, errorClassOf, fixtureSite, grantOver, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../test/platform-engine.ts";
+import { actionOver, enrolled, enrolmentOf, errorClassOf, fixtureSite, grantOver, json, lockSettings, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../test/platform-engine.ts";
 import { enrolmentIn, inRegistry, joinedIn } from "../test/registered.ts";
 import { freshSelector, layerAccountRegistry, registryFile } from "./account-registry.ts";
 import { AccountRegistry } from "./accounts.ts";
@@ -138,14 +138,21 @@ describe("a disk that gets full during a write", () => {
     }));
 });
 
-describe("a change of the settings on a full disk", () => {
+describe("a change of the settings that cannot be saved", () => {
   const rule = { zone: "Etc/UTC", weekdays: ["monday"], start: "09:00", end: "17:00", interval: 1, anchor: "2027-01-04" };
 
-  test.each<readonly [string, string, object]>([
+  const changes: ReadonlyArray<readonly [string, string, object]> = [
     ["limit set", "limit show", { key: "day", limit: 5 }],
     ["schedule set", "schedule show", { rules: [{ rule }] }],
     ["schedule off", "schedule show", {}],
-  ])("%s answers StorageFull, changes nothing and works once there is space", (action, show, change) =>
+  ];
+
+  const hindrances: ReadonlyArray<readonly [string, unknown, (disk: Disk) => () => void]> = [
+    ["on a full disk", full("the settings store"), (disk) => (disk.fill(), disk.free)],
+    ["while another process holds the file", { _tag: "NotSaved" }, (disk) => lockSettings(disk.root)],
+  ];
+
+  test.each(hindrances.flatMap(([where, answer, hinder]) => changes.map(([action, show, change]) => [action, where, answer, hinder, show, change] as const)))("%s, %s, says why, changes nothing and works afterwards", (action, _, answer, hinder, show, change) =>
     onDisk("full-settings", async (disk) => {
       const { site, ask, stop } = await running(disk);
       const shown = async () => JSON.parse(JSON.stringify({ ...Object(await ask(show, { account })), from: null, until: null }));
@@ -156,13 +163,13 @@ describe("a change of the settings on a full disk", () => {
       if (action === "schedule off") await ask("schedule set", { account, rules: [{ rule }], on: true, expectedRevision: await revision() });
       const before = await shown();
       const request = { account, ...change, expectedRevision: await revision() };
-      disk.fill();
+      const release = hinder(disk);
       const refused = await ask(action, request);
-      const whileFull = await shown();
-      disk.free();
+      release();
+      const kept = await shown();
       const after = await ask(action, request);
       await stop();
-      expect({ refused, whileFull, after, sent: site.requests() }).toEqual({ refused: full("the settings store"), whileFull: before, after: expect.objectContaining({ status: "applied" }), sent: [] });
+      expect({ refused, kept, after, sent: site.requests() }).toEqual({ refused: answer, kept: before, after: expect.objectContaining({ status: "applied" }), sent: [] });
     }));
 });
 

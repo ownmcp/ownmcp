@@ -169,8 +169,8 @@ export const storeRows = (root: string, account: string, statement: string) => {
   }
 };
 
-export const lockStore = (root: string, account: string) => {
-  const connection = nativeCarrier.openExisting(mirrorLayout(root).fileOf(account, "g1"), new Uint8Array(readFileSync(keyFile(root, { purpose: "mirror", account, generation: "g1" }))));
+const lockFile = (root: string, file: string, ref: CredentialRef) => {
+  const connection = nativeCarrier.openExisting(file, new Uint8Array(readFileSync(keyFile(root, ref))));
   const statement = (text: string) => {
     const prepared = nativeCarrier.prepare(connection, text);
     try {
@@ -185,6 +185,10 @@ export const lockStore = (root: string, account: string) => {
     nativeCarrier.close(connection);
   };
 };
+
+export const lockStore = (root: string, account: string) => lockFile(root, mirrorLayout(root).fileOf(account, "g1"), { purpose: "mirror", account, generation: "g1" });
+
+export const lockSettings = (root: string) => lockFile(root, settingsFile(root), { purpose: "journal", account: "settings", generation: "0" });
 
 const child = path.join(import.meta.dir, "mirror-start-child.ts");
 
