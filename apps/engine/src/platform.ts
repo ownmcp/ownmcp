@@ -18,7 +18,7 @@ import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope, Semaphore }
 import { type SqlClient, SqlError } from "effect/sql";
 import { WriteJournal } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
-import { described, isStorageFull, type JournalServices, layerMirror, Mirror, mirrorLayout, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror } from "./daemon.ts";
+import { described, isStorageFull, type JournalServices, layerMirror, lostOnceSeen, Mirror, mirrorLayout, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror } from "./daemon.ts";
 
 export const journalFile = (installation: string) => path.join(installation, "storage", "dispatch.sqlite");
 
@@ -192,6 +192,8 @@ const deviceAt = <S>(opener: Opener<S>, file: string, services: Services) =>
   Effect.gen(function* () {
     const lifetime = yield* Effect.scope;
     let current: Sampled<S> = fixed("absent");
+    const isLost = lostOnceSeen(Effect.sync(() => identityOf(file)._tag === "Absent"));
+    yield* isLost;
     const device: Held<S> = { status: Effect.suspend(() => current.status), use: (work) => Effect.suspend(() => current.use(work)) };
     const start = (missing: Missing) =>
       Effect.map(Scope.provide(sampled(opener, file, services, missing), lifetime), (next) => {
@@ -200,6 +202,8 @@ const deviceAt = <S>(opener: Opener<S>, file: string, services: Services) =>
     yield* start("absent");
     const settle = (missing: Missing) => Effect.flatMap(device.status, ({ readiness }) => (readiness === "absent" ? start(missing) : Effect.void));
     const ensure = Effect.gen(function* () {
+      const lost = yield* isLost;
+      if (!current.opened && lost) return yield* Effect.fail(storeLocked);
       if (!current.opened) yield* start("create");
       const { readiness, cause } = yield* device.status;
       if (readiness !== "ready") return yield* refusedAs(opener.name, file)(cause);

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
 import type { SessionReply, SessionRequest } from "@ownmcp/core/executor";
 import { unavailable, ready } from "@ownmcp/mirror/credential";
 import { Effect, Result } from "effect";
@@ -10,7 +11,7 @@ import { enrolmentIn, inRegistry, joinedIn } from "../test/registered.ts";
 import { freshSelector, layerAccountRegistry, registryFile } from "./account-registry.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { mirrorLayout } from "./daemon.ts";
-import { journalFile } from "./platform.ts";
+import { journalFile, settingsFile } from "./platform.ts";
 
 const account = "a";
 
@@ -31,7 +32,7 @@ const askingAt =
 
 type Special = (request: SessionRequest) => SessionReply | undefined;
 
-const started = async (disk: Disk, special?: Special) => {
+const started = async (disk: Disk, special?: Special, options: Parameters<typeof platformAt>[1] = {}) => {
   const files = { journal: journalFile(disk.root), mirror: mirrorLayout(disk.root).fileOf(account, "g1") };
   let filling: { readonly moment: Moment; seen: number } | undefined;
   const site = fixtureSite(special);
@@ -41,7 +42,7 @@ const started = async (disk: Disk, special?: Special) => {
     if (filling.seen === filling.moment[2]) disk.fill();
   };
   const target = testEndpoint(scratch("full-endpoint"));
-  const engine = runDaemon(platformAt(disk.root, { carrier: disk.carrier, executed }).place, target, undefined, enrolmentOf(sourceWith([enrolled(account)]), scriptedLease(() => Effect.succeed(site.executor)).lease));
+  const engine = runDaemon(platformAt(disk.root, { carrier: disk.carrier, executed, ...options }).place, target, undefined, enrolmentOf(sourceWith([enrolled(account)]), scriptedLease(() => Effect.succeed(site.executor)).lease));
   await engine.announced;
   return { target, site, ask: askingAt(target), stop: engine.stop, fillAt: (moment: Moment) => void (filling = { moment, seen: 0 }), claims: () => withJournal(disk.root, "retained", (journal) => Effect.map(journal.claims, (rows) => rows.map(({ operation, state, outcome }) => [operation, state, outcome]))) };
 };
@@ -277,6 +278,108 @@ describe("an engine that starts again on the disk that got full", () => {
       const later = await send(next);
       await next.stop();
       expect({ refused, later, claims: await next.claims(), messages: [first.site.mutations(), next.site.mutations()], requests: next.site.requests() }).toEqual({ refused: fullRegister, later: known, claims: [claim], messages: [1, 0], requests: [] });
+    }));
+});
+
+const storesIn = (root: string) => ({ "the account register": mirrorLayout(root).fence, "the device journal": journalFile(root), "the settings store": settingsFile(root), "the mirror": mirrorLayout(root).fileOf(account, "g1") });
+
+const asideOf = (file: string) => `${file}.aside`;
+
+type Hindered = { readonly options?: Parameters<typeof platformAt>[1]; readonly release: () => void };
+
+const unreadable = (file: string): Hindered => {
+  fs.chmodSync(file, 0);
+  return { release: () => {} };
+};
+
+const locked = ({ root }: Disk): Hindered => {
+  let closed = true;
+  const keyring = Effect.sync(() => (closed ? unavailable("ItemLocked") : ready));
+  return { options: { credentials: { ...fileCredentials(root), keyring }, unavailable: () => closed }, release: () => void (closed = false) };
+};
+
+const replacedBy = (file: string, put: (file: string) => void): Hindered => {
+  fs.renameSync(file, asideOf(file));
+  put(file);
+  return { release: () => {} };
+};
+
+const filledBy = (disk: Disk, refusal?: "SQLITE_CANTOPEN"): Hindered => {
+  disk.fill(refusal);
+  return { release: disk.free };
+};
+
+const lostStores = ["the account register", "the device journal", "the settings store"] as const;
+
+const startCauses: ReadonlyArray<readonly [string, (disk: Disk, file: string) => Hindered]> = [
+  ["could not read it", (_, file) => unreadable(file)],
+  ["had no entry left", (disk) => filledBy(disk, "SQLITE_CANTOPEN")],
+  ["had a full disk", (disk) => filledBy(disk)],
+  ["had a locked keyring", locked],
+  ["found a folder in its place", (_, file) => replacedBy(file, fs.mkdirSync)],
+  ["found a dead link in its place", (_, file) => replacedBy(file, (at) => fs.symlinkSync(`${at}.nowhere`, at))],
+];
+
+type Engine = Awaited<ReturnType<typeof started>>;
+
+const dayOf = async ({ ask }: Engine) => {
+  const { limits } = Object(await ask("limit show", { account }));
+  return limits?.find(({ key }: { readonly key: string }) => key === "day").configured;
+};
+
+const stopped = async (disk: Disk) => {
+  const first = await running(disk);
+  await first.ask("tool call", calls.write);
+  const { revision } = await dayOf(first);
+  await first.ask("limit set", { account, key: "day", limit: 50, expectedRevision: revision });
+  const day = await dayOf(first);
+  await first.stop();
+  return { day, messages: first.site.mutations() };
+};
+
+const round = async ({ ask }: Engine, day: { readonly limit: number; readonly revision: string }) => {
+  const action = async (name: string, input: object) => outcomeOf(await ask(name, input));
+  return {
+    call: await action("tool call", calls.write),
+    "the settings store": await action("limit set", { account, key: "day", limit: day.limit, expectedRevision: day.revision }),
+    "the device journal": await action("attempt list", { tool: "send_message", account }),
+    "the account register": await action("storage show", {}),
+  };
+};
+
+const filesIn = (root: string) => Object.fromEntries(Object.entries(storesIn(root)).map(([name, file]) => [name, fs.lstatSync(file, { throwIfNoEntry: false })?.ino]));
+
+describe("a store whose file the start did not open", () => {
+  test.skipIf(process.platform === "win32").each(lostStores.flatMap((store) => startCauses.map(([cause, hinder]) => [store, cause, hinder] as const)))("%s, gone after a start that %s, is not created again, no second message leaves, and all works again once the file is back", (store, _, hinder) =>
+    onDisk("lost-store", async (disk) => {
+      const { day, messages } = await stopped(disk);
+      const before = filesIn(disk.root);
+      const file = storesIn(disk.root)[store];
+      const { options, release } = hinder(disk, file);
+      const next = await started(disk, undefined, options);
+      if (fs.existsSync(asideOf(file))) fs.rmSync(file, { recursive: true });
+      else fs.renameSync(file, asideOf(file));
+      release();
+      const gone = [await round(next, day), await round(next, day)];
+      const whileGone = filesIn(disk.root);
+      if (fs.existsSync(file)) fs.rmSync(file, { recursive: true });
+      fs.chmodSync(asideOf(file), 0o600);
+      fs.renameSync(asideOf(file), file);
+      const back = await next.ask("tool call", calls.write);
+      const kept = await dayOf(next);
+      await next.stop();
+      expect({ gone: gone.map((answers) => [answers.call, answers[store]]), whileGone, back, kept, messages: messages + next.site.mutations() }).toEqual({ gone: [["StoreLocked", "StoreLocked"], ["StoreLocked", "StoreLocked"]], whileGone: { ...before, [store]: undefined }, back: receipt, kept: day, messages: 1 });
+    }));
+
+  test.skipIf(process.platform === "win32").each(lostStores)("%s, unreadable and still there, keeps its answer and its file", (store) =>
+    onDisk("kept-store", async (disk) => {
+      const { day, messages } = await stopped(disk);
+      const before = filesIn(disk.root);
+      const { options } = unreadable(storesIn(disk.root)[store]);
+      const next = await started(disk, undefined, options);
+      const [first, second] = [await round(next, day), await round(next, day)];
+      await next.stop();
+      expect({ call: first.call, own: first[store], second, files: filesIn(disk.root), messages: messages + next.site.mutations() }).toEqual({ call: "StoreLocked", own: "StoreLocked", second: first, files: before, messages: 1 });
     }));
 });
 

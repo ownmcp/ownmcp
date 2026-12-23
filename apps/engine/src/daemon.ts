@@ -142,6 +142,14 @@ const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Stor
 
 const hasFence = (installation: string) => Effect.sync(() => lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined);
 
+export const lostOnceSeen = (absent: Effect.Effect<boolean>) => {
+  let seen = false;
+  return Effect.map(absent, (gone) => {
+    seen ||= !gone;
+    return seen && gone;
+  });
+};
+
 const started = (place: MirrorPlace, shared: BuiltServices, check: FenceCheck | undefined) =>
   Effect.gen(function* () {
     const services: Context.Context<MirrorServices> = Context.merge(yield* shared, yield* Layer.build(place.unicode));
@@ -187,11 +195,17 @@ export const layerMirror = (place: MirrorPlace, check?: FenceCheck, shared: Buil
         return exit;
       });
       const present = yield* Effect.exit(hasFence(place.installation));
+      const isLost = lostOnceSeen(Effect.map(Effect.exit(hasFence(place.installation)), (there) => Exit.isSuccess(there) && !there.value));
+      yield* isLost;
       if (Exit.isFailure(present)) state = unavailableFor(Cause.squash(present.cause));
       else if (present.value) yield* start;
       const ensure = one.withPermits(1)(
         Effect.uninterruptible(
-          Effect.suspend(() => (state._tag === "Started" ? Effect.succeed(state) : Effect.flatMap(start, (exit) => (Exit.isSuccess(exit) ? Effect.succeed(exit.value) : Effect.fail(Cause.squash(exit.cause)))))),
+          Effect.flatMap(isLost, (lost) => {
+            if (state._tag === "Started") return Effect.succeed(state);
+            if (lost) return Effect.fail(new StoreLocked({ cause: "Indeterminate" }));
+            return Effect.flatMap(start, (exit) => (Exit.isSuccess(exit) ? Effect.succeed(exit.value) : Effect.fail(Cause.squash(exit.cause))));
+          }),
         ),
       );
       return { current: Effect.sync(() => state), ensure };
