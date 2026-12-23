@@ -36,6 +36,12 @@ export interface RecipeDiff {
   readonly structure: JsonPatch.JsonPatch;
 }
 
+export interface ChangedValue {
+  readonly pointer: string;
+  readonly before?: Json;
+  readonly after?: Json;
+}
+
 interface Sides {
   readonly input: Located;
   readonly result: Located;
@@ -170,6 +176,15 @@ const codecOf = ({ schema, definitions }: Located) => {
 const accepts = (codec: Schema.Codec<unknown>, value: Json) => Result.isSuccess(Schema.decodeUnknownResult(codec)(value, { onExcessProperty: "error" }));
 
 const pointer = (path: ReadonlyArray<string>) => path.map((token) => `/${JsonPointer.escapeToken(token)}`).join("");
+
+const orderCounts = ([declaration, , member, ...below]: ReadonlyArray<string>) => (declaration === "operations" && member === "request" && below.length > 0) || (declaration === "tools" && member === "aliases");
+const sameNames = (before: JsonObject, after: JsonObject) => sameJson(Object.keys(before), Object.keys(after));
+
+export const changedValues = (before: Json | undefined, after: Json | undefined, path: ReadonlyArray<string> = []): ReadonlyArray<ChangedValue> => {
+  if (isObject(before) && isObject(after) && (!orderCounts(path) || sameNames(before, after))) return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((name) => changedValues(own(before, name), own(after, name), [...path, name]));
+  if (Array.isArray(before) && Array.isArray(after) && before.length === after.length) return before.flatMap((item: Json, index) => changedValues(item, after[index], [...path, `${index}`]));
+  return before === after ? [] : [{ pointer: pointer(path), ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }) }];
+};
 
 const levels: ReadonlyArray<Level> = ["patch", "minor", "major"];
 
