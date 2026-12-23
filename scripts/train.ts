@@ -5,7 +5,7 @@ import { inRepository, isTrain, membersOf, mergedTree, planOf, readMembers, trai
 
 export class TrainError extends Error {}
 
-export const largest = 5;
+export const largest = 7;
 const ownChecks = ["attribution", "changelog"];
 
 export type Depot = {
