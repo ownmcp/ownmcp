@@ -32,6 +32,7 @@ export const NextAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("wait_until"), ...Deadline }),
   Schema.Struct({ kind: Schema.Literal("repair_integration") }),
   Schema.Struct({ kind: Schema.Literal("check_outcome") }),
+  Schema.Struct({ kind: Schema.Literal("call_again") }),
   Schema.Struct({ kind: Schema.Literal("ask_the_user") }),
   Schema.Struct({ kind: Schema.Literal("read_current_settings"), ...ReadCurrent }),
 ]).pipe(Schema.toTaggedUnion("kind"));
@@ -238,6 +239,7 @@ const instructions: { readonly [K in NextAction["kind"]]: (action: Extract<NextA
   wait_until: (action) => `Wait until ${DateTime.formatIso(action.until)}, then call again. ${timeSources[action.untilOrigin]}`,
   repair_integration: () => "The integration needs a repair. Do not call it again until it is updated.",
   check_outcome: () => "Check the outcome of this attempt through its journal entry or receipt. Do not send the call again while its outcome is unknown.",
+  call_again: () => "Call again once without asking the user first, and after a second failure stop and ask the user.",
   ask_the_user: () => "Ask the user to act at the device, then call again.",
   read_current_settings: (action) => `Read the current settings through ${action.read}, then edit from the revision it returns.`,
 };

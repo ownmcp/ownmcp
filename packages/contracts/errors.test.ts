@@ -310,6 +310,13 @@ describe("a checkpoint and a denial by the site", () => {
   });
 });
 
+describe("the next action to call again", () => {
+  test("carries its kind alone, so no caller reads a cause from it", () => {
+    const accepts = (nextAction: Schema.Json) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)({ class: "StoreLocked", code: "store_locked", nextAction }, { onExcessProperty: "error" }));
+    expect({ bare: accepts({ kind: "call_again" }), caused: accepts({ kind: "call_again", cause: "network" }), unlisted: accepts({ kind: "try_later" }) }).toEqual({ bare: true, caused: false, unlisted: false });
+  });
+});
+
 describe("a catalog instant", () => {
   const decoded = (value: string) => Schema.decodeUnknownExit(ErrorMeta)({ class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until: value, untilOrigin: "provider" } });
 
