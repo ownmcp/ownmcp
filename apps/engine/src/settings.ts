@@ -54,15 +54,17 @@ const pairLimit = 32;
 
 const shape = { rule: Rule, closedDates: Schedule.fields.closedDates };
 
+const own = <V>(held: { readonly [name: string]: V }, name: string | null) => (name !== null && Object.hasOwn(held, name) ? held[name] : undefined);
+
 export const boundsIn =
   (limits: RecipeLimits) =>
   (target: LimitTarget): Bounds => {
     if (target.key === "day") return { initial: limits.accountPerDay, maximum: limits.accountPerDay };
     if (target.key === "route") {
-      const route = target.name === null ? undefined : limits.routes[target.name];
+      const route = own(limits.routes, target.name);
       return route === undefined ? { initial: 1, maximum: 1 } : { initial: route.perMinute, maximum: route.perMinute };
     }
-    const named = target.name === null ? undefined : limits.classes[target.name];
+    const named = own(limits.classes, target.name);
     return named === undefined ? { initial: 1, maximum: 1 } : { initial: named.recommended, maximum: named.maximum };
   };
 
