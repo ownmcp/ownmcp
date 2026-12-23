@@ -93,10 +93,12 @@ const create = (file: string) => {
 
 const patience = 10_000;
 
-const openAt = (installation: string, wait: number) => {
+const isEmpty = (installation: string) => (fs.lstatSync(registryFile(installation), { throwIfNoEntry: false })?.size ?? 0) === 0;
+
+const openAt = (installation: string, wait: number, wasThere: boolean) => {
   const file = registryFile(installation);
-  if ((fs.lstatSync(file, { throwIfNoEntry: false })?.size ?? 0) === 0) {
-    if (fs.lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined) throw new Error("it is missing or empty beside the stores of this device");
+  if (isEmpty(installation)) {
+    if (wasThere || fs.lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined) throw new Error("it is missing or empty beside the stores of this device");
     create(file);
   }
   const db = new Database(file, { readwrite: true, strict: true });
@@ -138,6 +140,7 @@ const makeRegistry = (installation: string) =>
   Effect.gen(function* () {
     const refusalOf = (error: unknown): CatalogError => fullOf(listName, installation, error) ?? refused;
     let table: Table | undefined;
+    let wasThere = false;
     const close = () => {
       table?.db.close();
       table = undefined;
@@ -145,7 +148,10 @@ const makeRegistry = (installation: string) =>
     yield* Effect.addFinalizer(() => Effect.sync(close));
     const reading = (wait: number) =>
       Result.try({
-        try: () => (table ??= openAt(installation, wait)).read(),
+        try: () => {
+          wasThere ||= !isEmpty(installation);
+          return (table ??= openAt(installation, wait, wasThere)).read();
+        },
         catch: (error) => {
           close();
           return error;

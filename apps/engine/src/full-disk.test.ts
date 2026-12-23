@@ -500,6 +500,27 @@ describe("an account on a full disk", () => {
     }));
 });
 
+test("a list of accounts that is gone after a start on a full disk is not created again, and answers once it is back", () =>
+  onDisk("lost-list", async (disk) => {
+    const file = registryFile(disk.root);
+    await inRegistry(disk.root, (registry) => registry.enrol(freshSelector(), "site", "one"));
+    disk.fill();
+    const seen = await inRegistry(disk.root, (registry) =>
+      Effect.gen(function* () {
+        const known = Effect.match(registry.known, { onFailure: ({ _tag }) => _tag, onSuccess: (rows) => `${rows.length} accounts` });
+        const refused = yield* known;
+        yield* Effect.sync(() => {
+          fs.renameSync(file, asideOf(file));
+          disk.free();
+        });
+        const gone = [yield* known, yield* registry.enrol(freshSelector(), "site", "one"), yield* known, fs.existsSync(file)];
+        yield* Effect.sync(() => fs.renameSync(asideOf(file), file));
+        return { refused, gone, back: yield* known };
+      }),
+    );
+    expect(seen).toEqual({ refused: "StorageFull", gone: ["StoreRefused", { _tag: "Unclear" }, "StoreRefused", false], back: "1 accounts" });
+  }));
+
 test("a registry that failed at the start answers at once while another process holds it, and answers its accounts once it is gone", () =>
   onDisk("held-later", async (disk) => {
     const [named = ""] = await joinedIn(disk.root, 1);
