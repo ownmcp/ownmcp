@@ -1,15 +1,16 @@
 import { splitControls } from "@ownmcp/contracts/controls";
+import type { AccountConnectRequest, AccountConnectState } from "@ownmcp/contracts/connect";
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountConnect, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { type Connected, type LocalDefinition, localClients, type Undone } from "@ownmcp/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
-import { accountEffective, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
+import { accountEffective, connectAccount, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
 import { inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
@@ -91,6 +92,11 @@ const groupEffective = (selected: string | undefined) =>
 
 const changedAccount = endedOrFailed(({ state }: AccountChange) => ({ kind: "returned" as const, state }));
 
+const attemptedOn = ({ account, integration, attempt }: AccountConnectRequest) => {
+  if (account !== undefined) return { account };
+  return integration === undefined ? { attempt } : { integration };
+};
+
 type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };
 
 const handlers = {
@@ -165,6 +171,10 @@ const handlers = {
   "account pause": ({ account }) => recorded(pauseAccount(account), changedAccount, (outcome) => ({ action: "account pause", target: account, outcome })),
   "account resume": ({ account }) => recorded(resumeAccount(account), changedAccount, (outcome) => ({ action: "account resume", target: account, outcome })),
   "account disconnect": ({ account }) => recorded(disconnectAccount(account), changedAccount, (outcome) => ({ action: "account disconnect", target: account, outcome })),
+  "account connect": (request) => {
+    if (request.form === "follow" || request.form === "present") return connectAccount(request);
+    return recorded(connectAccount(request), endedOrFailed(({ state }: AccountConnectState) => ({ kind: "returned" as const, state })), (outcome) => ({ action: "account connect", target: attemptedOn(request), outcome }));
+  },
   "integration actions": showIntegrationActions,
   "attempt show": (request) =>
     Effect.gen(function* () {
@@ -259,6 +269,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "account pause": toolOf(accountPause, handlers["account pause"]),
   "account resume": toolOf(accountResume, handlers["account resume"]),
   "account disconnect": toolOf(accountDisconnect, handlers["account disconnect"]),
+  "account connect": toolOf(accountConnect, handlers["account connect"]),
   "integration actions": toolOf(integrationActions, handlers["integration actions"]),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
   "attempt list": toolOf(attemptList, (request) => Effect.provideContext(handlers["attempt list"](request), services)),

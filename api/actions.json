@@ -1703,6 +1703,72 @@
               ],
               "additionalProperties": false
             }
+          },
+          "attempts": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "object",
+                "properties": {
+                  "attempt": {
+                    "type": "string",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                    "format": "uuid"
+                  },
+                  "integration": {
+                    "type": "string"
+                  },
+                  "account": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "opening",
+                      "waiting",
+                      "checking"
+                    ]
+                  }
+                },
+                "required": [
+                  "attempt",
+                  "integration",
+                  "state"
+                ],
+                "additionalProperties": false
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "attempt": {
+                  "type": "string",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                  "format": "uuid"
+                },
+                "integration": {
+                  "type": "string"
+                },
+                "account": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "opening",
+                    "waiting",
+                    "checking"
+                  ]
+                }
+              },
+              "required": [
+                "attempt",
+                "integration",
+                "state"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -1832,6 +1898,285 @@
           "state"
         ],
         "additionalProperties": false
+      }
+    },
+    "account connect": {
+      "effect": "write",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "form": {
+                "type": "string",
+                "enum": [
+                  "start"
+                ]
+              },
+              "attempt": {
+                "not": {}
+              },
+              "state": {
+                "not": {}
+              },
+              "integration": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "label": {
+                "type": "string",
+                "pattern": "^\\s*\\S(?:[\\s\\S]{0,58}\\S)?\\s*$"
+              },
+              "account": {
+                "not": {}
+              }
+            },
+            "required": [
+              "integration"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "form": {
+                "type": "string",
+                "enum": [
+                  "start"
+                ]
+              },
+              "attempt": {
+                "not": {}
+              },
+              "state": {
+                "not": {}
+              },
+              "account": {
+                "type": "string",
+                "maxLength": 12
+              },
+              "integration": {
+                "not": {}
+              },
+              "label": {
+                "not": {}
+              }
+            },
+            "required": [
+              "account"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "form": {
+                "type": "string",
+                "enum": [
+                  "follow"
+                ]
+              },
+              "attempt": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "format": "uuid"
+              },
+              "integration": {
+                "not": {}
+              },
+              "account": {
+                "not": {}
+              },
+              "label": {
+                "not": {}
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "opening",
+                  "waiting",
+                  "checking"
+                ]
+              }
+            },
+            "required": [
+              "form",
+              "attempt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "form": {
+                "type": "string",
+                "enum": [
+                  "present",
+                  "cancel"
+                ]
+              },
+              "attempt": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "format": "uuid"
+              },
+              "integration": {
+                "not": {}
+              },
+              "account": {
+                "not": {}
+              },
+              "label": {
+                "not": {}
+              },
+              "state": {
+                "not": {}
+              }
+            },
+            "required": [
+              "form",
+              "attempt"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "output": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "opening"
+                ]
+              },
+              "attempt": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "format": "uuid"
+              },
+              "wait": {
+                "type": "string",
+                "enum": [
+                  "running_action"
+                ]
+              }
+            },
+            "required": [
+              "state",
+              "attempt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "waiting"
+                ]
+              },
+              "attempt": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "format": "uuid"
+              },
+              "finish": {
+                "type": "string",
+                "enum": [
+                  "close_window"
+                ]
+              }
+            },
+            "required": [
+              "state",
+              "attempt",
+              "finish"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "checking"
+                ]
+              },
+              "attempt": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "state",
+              "attempt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "connected"
+                ]
+              },
+              "attempt": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "format": "uuid"
+              },
+              "account": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "attempt",
+              "account"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "cancelled"
+                ]
+              },
+              "attempt": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+                "format": "uuid"
+              },
+              "by": {
+                "type": "string",
+                "enum": [
+                  "caller",
+                  "window",
+                  "engine"
+                ]
+              }
+            },
+            "required": [
+              "state",
+              "attempt",
+              "by"
+            ],
+            "additionalProperties": false
+          }
+        ]
       }
     },
     "integration actions": {
@@ -9992,6 +10337,189 @@
                     "action": {
                       "type": "string",
                       "enum": [
+                        "account connect"
+                      ]
+                    },
+                    "target": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "integration": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "integration"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "account": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "account"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "attempt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "attempt"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "returned"
+                              ]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "opening",
+                                "waiting",
+                                "checking",
+                                "connected",
+                                "cancelled"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "failed"
+                              ]
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "error"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "by",
+                    "action",
+                    "target",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "owner"
+                              ]
+                            },
+                            "face": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "interface",
+                                    "command"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "face"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "assistant"
+                              ]
+                            },
+                            "profile": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "profile"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
                         "storage reclaim"
                       ]
                     },
@@ -10755,12 +11283,5 @@
         }
       }
     }
-  },
-  "breaking": {
-    "base": "sha256:4463943841a1eadf83a3eace0d15d353f7315dc367ea49d86681a464db0993e2",
-    "candidate": "sha256:34709ee9dd27d27015177fff4cf6d2581363c4dabefc5169f00ca67f910d1fc3",
-    "names": [
-      "activity device"
-    ]
   }
 }

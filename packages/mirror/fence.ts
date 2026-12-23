@@ -60,8 +60,11 @@ export interface Person {
 
 export interface AccountIdentity extends Pick<Person, "bindings"> {
   readonly account: string;
+  readonly label: string;
   readonly folder: string;
 }
+
+export type Comparison = "same" | "other" | "incomparable";
 
 export interface CandidateRow {
   readonly attempt: string;
@@ -143,12 +146,18 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const rotated = (account: string) => Effect.asVoid(sql`DELETE FROM rotation WHERE account = ${account}`);
 
-  const identities = Effect.map(sql<{ readonly account: string; readonly bindings: string; readonly folder: string }>`SELECT account, bindings, folder FROM identity ORDER BY account`, (rows) =>
+  const identities = Effect.map(sql<{ readonly account: string; readonly bindings: string; readonly folder: string; readonly label: string }>`SELECT account, bindings, folder, label FROM identity ORDER BY account`, (rows) =>
     rows.map((row): AccountIdentity => ({ ...row, bindings: decodeBindings(row.bindings) })),
   );
 
   const accountsOf = ({ scope, subject }: Pick<Person, "scope" | "subject">) =>
     Effect.map(sql<{ readonly account: string }>`SELECT account FROM identity WHERE scope = ${scopeText(scope)} AND subject = ${subject} ORDER BY account`, (rows) => rows.map(({ account }) => account));
+
+  const compared = (account: string, { scope, subject }: Pick<Person, "scope" | "subject">) =>
+    Effect.map(sql<{ readonly scope: string; readonly subject: string }>`SELECT scope, subject FROM identity WHERE account = ${account}`, ([saved]): Comparison => {
+      if (saved === undefined || saved.scope !== scopeText(scope)) return "incomparable";
+      return saved.subject === subject ? "same" : "other";
+    });
 
   const candidates = sql<CandidateRow>`SELECT attempt, folder, generation, account, number, former FROM candidate ORDER BY attempt`;
 
@@ -158,13 +167,13 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const proposed = (attempt: string, folder: string, generation: string) => Effect.asVoid(sql`INSERT INTO candidate (attempt, folder, generation) VALUES (${attempt}, ${folder}, ${generation})`);
 
-  const claimed = (attempt: string, person: Person, beside: ReadonlyArray<string>) =>
+  const claimed = (attempt: string, person: Person, beside: ReadonlyArray<string>, label = "") =>
     sql.withTransaction(
       Effect.gen(function* () {
         const row = yield* candidate(attempt);
         if (row === undefined || row.account !== null) return "ended" as const;
         if ((yield* accountsOf(person)).some((account) => !beside.includes(account))) return "taken" as const;
-        yield* sql`INSERT INTO identity (account, scope, subject, bindings, label, folder) VALUES (${row.folder}, ${scopeText(person.scope)}, ${person.subject}, ${encodeBindings(person.bindings)}, '', ${row.folder})`;
+        yield* sql`INSERT INTO identity (account, scope, subject, bindings, label, folder) VALUES (${row.folder}, ${scopeText(person.scope)}, ${person.subject}, ${encodeBindings(person.bindings)}, ${label}, ${row.folder})`;
         yield* sql`INSERT INTO lifetime (account, generation, epoch, state) VALUES (${row.folder}, ${row.generation}, 1, 'open')`;
         yield* sql`UPDATE candidate SET account = ${row.folder}, number = 0 WHERE attempt = ${attempt}`;
         return "written" as const;
@@ -246,7 +255,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const removed = ({ folder }: Unnamed) => Effect.asVoid(sql`DELETE FROM removal WHERE folder = ${folder}`);
 
-  return { identities, accountsOf, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasing, intended, erased, rotating, rotations, rotated };
+  return { identities, accountsOf, compared, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasing, intended, erased, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;

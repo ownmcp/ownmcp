@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     "./attempt": "./attempt.ts",
+    "./connect": "./connect.ts",
     "./core": "./core.ts",
     "./controls": "./controls.ts",
     "./device-activity": "./device-activity.ts",

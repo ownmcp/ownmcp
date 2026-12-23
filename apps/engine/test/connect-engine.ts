@@ -1,0 +1,207 @@
+import { rmSync } from "node:fs";
+import * as BunServices from "@effect/platform-bun/BunServices";
+import { type Candidate as InstalledChrome, InstalledChromes } from "@ownmcp/browser/locator";
+import { accountLayout } from "@ownmcp/browser/profile";
+import { type AccountConnectRequest, AccountConnectState, type ConnectPhase } from "@ownmcp/contracts/connect";
+import { AccountList } from "@ownmcp/contracts/grant";
+import { type Executor, SessionChanged, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
+import { type Clock, Deferred, Effect, Layer, Option, Result, Schema } from "effect";
+import { layerRegistered } from "../src/account-registry.ts";
+import { AccountSource, Recipes } from "../src/accounts.ts";
+import { Candidates } from "../src/candidates.ts";
+import { AccountLease, FolderKept, type SignInReport, type WindowEnd, WindowOpen } from "../src/dispatch.ts";
+import type { Endpoint } from "../src/endpoint.ts";
+import type { Enrolment } from "../src/engine.ts";
+import { type Instrument, layerChromeLease } from "../src/lease.ts";
+import type { FenceStore } from "../src/platform.ts";
+import { scratch } from "./harness.ts";
+import { actionOver, callAction, type FixtureOptions, fixtureLogo, fixtureRecipe, fixtureRecipes, fixtureSite, integration, json, platformAt, runDaemon, testEndpoint } from "./platform-engine.ts";
+import { gate } from "./registered-accounts.ts";
+import { signedInAs, signIn } from "./saved-accounts.ts";
+
+const decodeState = Schema.decodeUnknownSync(Schema.toType(AccountConnectState));
+
+const decodeList = Schema.decodeUnknownSync(AccountList);
+
+export const stableChrome: InstalledChrome = { executable: process.execPath, channel: "stable", version: () => "999.0.0.0" };
+
+type Gate = ReturnType<typeof gate>;
+
+type Shown = { readonly key: string; readonly folder: string; raised: number; readonly end: (why: WindowEnd) => void };
+
+const origins = [...fixtureRecipe.origins.keys()];
+
+export const scriptedBrowser = (root: string) => {
+  const site = fixtureSite((request) => (request.operation === "stations" ? json(200, { viewer: "nobody", stations: [] }) : undefined));
+  const windows: Array<Shown> = [];
+  const asked: Array<string> = [];
+  const retired: Array<string> = [];
+  const rested: Array<string> = [];
+  const open = new Map<string, Shown | undefined>();
+  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; report?: SignInReport | "no answer" | undefined } = {};
+  const through = (held: Gate | undefined) => held?.wait ?? Effect.void;
+  const lease = Layer.effect(AccountLease)(
+    Effect.gen(function* () {
+      const source = yield* AccountSource;
+      const candidates = yield* Candidates;
+      const knownAs = (key: string) =>
+        Effect.gen(function* () {
+          const held = (yield* source.current).find(({ account }) => account === key) ?? (yield* candidates.current).find(({ account }) => account === key);
+          return held?.folder === undefined ? yield* new SessionUnavailable({ account: key }) : { ...held, folder: held.folder };
+        });
+      const window: AccountLease["Service"]["window"] = (key) =>
+        Effect.gen(function* () {
+          const { folder } = yield* knownAs(key);
+          const ended = yield* Deferred.make<WindowEnd>();
+          yield* Effect.acquireRelease(
+            Effect.suspend(() => (open.has(key) ? Effect.fail(new WindowOpen({ account: key })) : Effect.sync(() => void open.set(key, undefined)))),
+            () => Effect.andThen(through(script.closing), Effect.sync(() => void open.delete(key))),
+          );
+          yield* through(script.opening);
+          const shown: Shown = { key, folder, raised: 0, end: (why) => void (open.delete(key), Deferred.doneUnsafe(ended, Effect.succeed(why))) };
+          open.set(key, shown);
+          windows.push(shown);
+          return { ended: Deferred.await(ended), raise: Effect.sync(() => void (shown.raised += 1)) };
+        });
+      const identify: AccountLease["Service"]["identify"] = (key) =>
+        Effect.gen(function* () {
+          const { folder } = yield* knownAs(key);
+          asked.push(key);
+          yield* through(script.asking);
+          if (script.report === "no answer") return yield* new SessionUnavailable({ account: key });
+          const subject = signedInAs(root, folder);
+          const report: SignInReport = script.report ?? (subject === undefined ? { _tag: "SignedOut" } : { _tag: "Subject", subject });
+          return new Map(origins.map((origin) => [origin, report]));
+        });
+      const executorOf = (account: string): Executor => {
+        const asSaved = <A, E, R>(request: SessionRequest, work: (request: SessionRequest) => Effect.Effect<A, E, R>) =>
+          Effect.gen(function* () {
+            const { folder, bindings } = yield* knownAs(account);
+            const subject = signedInAs(root, folder);
+            if (subject !== bindings[0]?.subject) return yield* new SessionChanged({ account });
+            return yield* work({ ...request, account: subject ?? account });
+          });
+        return { prepare: (request) => asSaved(request, site.executor.prepare), read: (request) => asSaved(request, (sent) => Effect.andThen(through(script.reading), site.executor.read(sent))), write: (request) => asSaved(request, site.executor.write) };
+      };
+      return {
+        leaseOf: (account) => ({ acquire: () => Effect.succeed(executorOf(account)) }),
+        window,
+        identify,
+        forget: (key) =>
+          Effect.gen(function* () {
+            const { folder } = yield* knownAs(key);
+            if (open.has(key)) return yield* new FolderKept({ account: key });
+            yield* through(script.forgetting);
+            rmSync(accountLayout(root, folder).root, { recursive: true, force: true });
+          }),
+        rest: (key, still) => Effect.sync(() => void (still() && rested.push(key))),
+        retire: (key) =>
+          Effect.sync(() => {
+            retired.push(key);
+            open.get(key)?.end("scopeClosed");
+          }),
+      };
+    }),
+  );
+  const last = () => {
+    const shown = windows.at(-1);
+    if (shown === undefined) throw new Error("No sign-in window opened.");
+    return shown;
+  };
+  return {
+    script,
+    site,
+    lease,
+    windows,
+    asked,
+    retired,
+    rested,
+    openWindows: () => open.size,
+    signsIn: (subject: string) => signIn(root, last().folder, subject),
+    closes: (why: WindowEnd = "personClosed") => last().end(why),
+  };
+};
+
+export type ScriptedBrowser = ReturnType<typeof scriptedBrowser>;
+
+const recipes = Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.some(fixtureLogo) });
+
+export type Reply = AccountConnectState | { readonly error: string; readonly reason?: string | undefined; readonly paths?: ReadonlyArray<string> | undefined };
+
+type Lease = { readonly lease: Layer.Layer<AccountLease, never, AccountSource | Recipes | Candidates | FenceStore> };
+
+export const chromeBrowser = (root: string, instrument?: Instrument): Lease => ({ lease: layerChromeLease(root, undefined, undefined, instrument).pipe(Layer.provide(BunServices.layer)) });
+
+export type ConnectOptions = { readonly chromes?: ReadonlyArray<InstalledChrome> | "installed"; readonly clock?: Clock.Clock; readonly fixture?: FixtureOptions };
+
+const phaseIn = (reply: Reply) => ("state" in reply && (reply.state === "opening" || reply.state === "waiting" || reply.state === "checking") ? reply.state : undefined);
+
+const isRunning = (reply: Reply) => phaseIn(reply) !== undefined;
+
+export const enrolmentWith = ({ lease }: Lease, chromes: NonNullable<ConnectOptions["chromes"]>): Enrolment => {
+  const registered = Layer.merge(layerRegistered, recipes);
+  return lease.pipe(Layer.provideMerge(chromes === "installed" ? registered : Layer.merge(registered, Layer.succeed(InstalledChromes)(Effect.succeed(chromes)))));
+};
+
+export const connectEngineAt = async (root: string, browser: Lease, { chromes = [stableChrome], clock, fixture }: ConnectOptions = {}) => {
+  const target = testEndpoint(scratch("connect-endpoint"));
+  const enrolment = enrolmentWith(browser, chromes);
+  const daemon = runDaemon(platformAt(root, fixture).place, target, undefined, enrolment, clock);
+  await daemon.announced;
+  let stopping: Promise<unknown> | undefined;
+  const replies: Array<string> = [];
+  const send = async (request: AccountConnectRequest): Promise<Reply> => {
+    const result = await actionOver(target, "account connect", request);
+    replies.push(JSON.stringify(Result.isSuccess(result) ? result.success : result.failure));
+    if (Result.isSuccess(result)) return decodeState(result.success);
+    const { _tag: error, ...fields } = result.failure;
+    return { error, ...("reason" in fields ? { reason: fields.reason } : {}), ...("paths" in fields ? { paths: fields.paths } : {}) };
+  };
+  const follow = (attempt: string, state?: ConnectPhase) => send({ form: "follow", attempt, ...(state === undefined ? {} : { state }) });
+  const reaches = async (attempt: string, wanted: (reply: Reply) => boolean) => {
+    let reply = await follow(attempt);
+    for (const deadline = Date.now() + 20_000; Date.now() < deadline; reply = await follow(attempt, phaseIn(reply))) if (wanted(reply)) return reply;
+    throw new Error("The sign-in did not reach the awaited state within 20 s.");
+  };
+  const start = async (request: { readonly integration: string; readonly label?: string } | { readonly account: string }) => {
+    const reply = await send(request);
+    if (!("attempt" in reply)) throw new Error(`The sign-in did not start: ${reply.error}.`);
+    return reply.attempt;
+  };
+  const isWaiting = (reply: Reply) => ("state" in reply && reply.state === "waiting") || !isRunning(reply);
+  return {
+    target,
+    logs: daemon.logs,
+    replies,
+    send,
+    start,
+    follow,
+    cancel: (attempt: string) => send({ form: "cancel", attempt }),
+    waits: (attempt: string) => reaches(attempt, isWaiting),
+    ends: (attempt: string) => reaches(attempt, (reply) => !isRunning(reply)),
+    list: async () => decodeList(await callAction(target, "account list", {})),
+    stop: () => (stopping ??= daemon.stop()),
+  };
+};
+
+export type ConnectEngine = Awaited<ReturnType<typeof connectEngineAt>>;
+
+export const connectedAs = async (engine: ConnectEngine, browser: ScriptedBrowser, subject: string, label?: string) => {
+  const attempt = await engine.start({ integration, ...(label === undefined ? {} : { label }) });
+  await engine.waits(attempt);
+  browser.signsIn(subject);
+  browser.closes();
+  const reply = await engine.ends(attempt);
+  if (!("state" in reply) || reply.state !== "connected") throw new Error(`The account did not connect: ${JSON.stringify(reply)}.`);
+  return reply.account;
+};
+
+if (import.meta.main) {
+  const [root, given] = process.argv.slice(2);
+  if (root === undefined || given === undefined) process.exit(2);
+  const target: Endpoint = JSON.parse(given);
+  const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentWith(chromeBrowser(root), "installed"));
+  await engine.announced;
+  console.log("listening");
+  await engine.exit;
+}

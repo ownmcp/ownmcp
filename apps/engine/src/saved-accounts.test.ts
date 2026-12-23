@@ -11,9 +11,9 @@ import { removedWith } from "@ownmcp/mirror/credential";
 import { makeEraser, mirrorClass } from "@ownmcp/mirror/erase";
 import { Deferred, Effect, Exit, Fiber, Layer, Option, Result } from "effect";
 import { scratch } from "../test/harness.ts";
-import { fileCredentials, keyFile, markerBody, nativeCarrier } from "../test/mirror-start.ts";
+import { fileCredentials, markerBody } from "../test/mirror-start.ts";
 import { fixtureRecipe, fixtureRecipes, integration, platformAt, runDaemon, testEndpoint } from "../test/platform-engine.ts";
-import { connect, type Cut, cutting, type Engine, engineAt, foldersIn, keysIn, personOf, prepareFor, type Seams, signedInAs, signIn, storesIn } from "../test/saved-accounts.ts";
+import { connect, type Cut, cutting, type Engine, engineAt, foldersIn, inFenceFile, keysIn, personOf, prepareFor, type Seams, signedInAs, signIn, storesIn } from "../test/saved-accounts.ts";
 import { registryFile } from "./account-registry.ts";
 import { Recipes } from "./accounts.ts";
 import { layerCandidates } from "./candidates.ts";
@@ -217,15 +217,6 @@ const chromeLease = (root: string, table?: ProcessTable) => layerChromeLease(roo
 
 const people = { ann: "Ann of the site", label: "Ann at work" } as const;
 
-const inFenceFile = (root: string, text: string) => {
-  const connection = nativeCarrier.openExisting(mirrorLayout(root).fence, new Uint8Array(readFileSync(keyFile(root, { purpose: "journal", account: "fence", generation: "0" }))));
-  const statement = nativeCarrier.prepare(connection, text);
-  const values = nativeCarrier.values(statement);
-  nativeCarrier.finalize(statement);
-  nativeCarrier.close(connection);
-  return values;
-};
-
 const labelled = (root: string, account: string, label: string) => inFenceFile(root, `UPDATE identity SET label = '${label}' WHERE account = '${account}'`);
 
 const labelOf = (root: string, account: string) => inFenceFile(root, `SELECT label FROM identity WHERE account = '${account}'`)[0]?.[0];
@@ -318,7 +309,7 @@ describe("a registry that cannot be read", () => {
     const engine = await started(root, {
       registry: (held) => ({
         ...held,
-        known: Effect.suspend(() => (lost ? Effect.fail({ _tag: "StoreRefused" } as const) : held.known)),
+        known: Effect.suspend(() => (lost ? Effect.fail<CatalogError>({ _tag: "StoreRefused" }) : held.known)),
         enrol: (...given) => Effect.map(held.enrol(...given), () => ((lost = true), { _tag: "Unclear" } as const)),
       }),
     });
@@ -363,7 +354,7 @@ describe("a publication that the registry refused", () => {
       fixture: { commit: (file) => (failing && file === mirrorLayout(root).fence ? "before" : undefined) },
       registry: (held) => ({
         ...held,
-        known: Effect.suspend(() => (unread ? Effect.fail({ _tag: "StoreRefused" } as const) : held.known)),
+        known: Effect.suspend(() => (unread ? Effect.fail<CatalogError>({ _tag: "StoreRefused" }) : held.known)),
         connect: () => Effect.sync(() => ((failing = true), { _tag: "Void", reason: "limit" } as const)),
       }),
     });

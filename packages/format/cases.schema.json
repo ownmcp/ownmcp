@@ -128,7 +128,12 @@
                           "ReadOnly",
                           "InstalledCommandMissing",
                           "ClientRegistrationChanged",
-                          "ClientRegistrationBusy"
+                          "ClientRegistrationBusy",
+                          "AccountIdentityMismatch",
+                          "AccountIdentityUnverified",
+                          "AccountLimitReached",
+                          "BrowserMissing",
+                          "ReceiptUnavailable"
                         ]
                       },
                       "write": {
@@ -255,7 +260,12 @@
                                 "ReadOnly",
                                 "InstalledCommandMissing",
                                 "ClientRegistrationChanged",
-                                "ClientRegistrationBusy"
+                                "ClientRegistrationBusy",
+                                "AccountIdentityMismatch",
+                                "AccountIdentityUnverified",
+                                "AccountLimitReached",
+                                "BrowserMissing",
+                                "ReceiptUnavailable"
                               ]
                             },
                             "write": {

@@ -14,7 +14,7 @@ import { AccountLease } from "../src/dispatch.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { DeviceStores, FenceStore } from "../src/platform.ts";
 import { layerSavedAccounts, type Prepared, SavedAccounts } from "../src/saved-accounts.ts";
-import { fileCredentials, marker, markerBody, markerId } from "./mirror-start.ts";
+import { fileCredentials, keyFile, marker, markerBody, markerId, nativeCarrier } from "./mirror-start.ts";
 import { type FixtureOptions, integration, platformAt, scriptedLease } from "./platform-engine.ts";
 
 export type Seams = {
@@ -132,6 +132,15 @@ export const foldersIn = (root: string) => namesIn(path.join(root, "browser")).m
 export const storesIn = (root: string) => namesIn(mirrorLayout(root).root);
 
 export const keysIn = (root: string) => [...new Set(namesIn(path.join(root, "keys")).flatMap((name) => /^mirror-(.+)-[^-]+\.key$/.exec(name)?.[1] ?? []))].toSorted();
+
+export const inFenceFile = (root: string, text: string) => {
+  const connection = nativeCarrier.openExisting(mirrorLayout(root).fence, new Uint8Array(readFileSync(keyFile(root, { purpose: "journal", account: "fence", generation: "0" }))));
+  const statement = nativeCarrier.prepare(connection, text);
+  const values = nativeCarrier.values(statement);
+  nativeCarrier.finalize(statement);
+  nativeCarrier.close(connection);
+  return values;
+};
 
 export { markerBody };
 

@@ -24,6 +24,12 @@ export const AccountList: Schema.Struct<{
         readonly executionPlacement: Schema.String;
         readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "unsupported"]>;
     }>>;
+    readonly attempts: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+        readonly integration: Schema.String;
+        readonly account: Schema.optionalKey<Schema.String>;
+        readonly state: Schema.Literals<readonly ["opening", "waiting", "checking"]>;
+        readonly attempt: Schema.String;
+    }>>>;
 }>;
 
 // @public (undocumented)

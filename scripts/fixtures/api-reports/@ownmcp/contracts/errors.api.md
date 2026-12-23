@@ -20,17 +20,17 @@ export const catalog: {
         readonly details: (error: {
             readonly _tag: "InputInvalid";
             readonly details: readonly [{
-                readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
+                readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
                 readonly text: string;
             }, ...{
-                readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
+                readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
                 readonly text: string;
             }[]];
             readonly read?: "schedule show" | "limit show" | "client access";
             readonly reason?: "intentConflict";
             readonly paths?: readonly string[];
         }) => {
-            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -39,7 +39,7 @@ export const catalog: {
         readonly code: "rate_limited";
         readonly summary: "The call reached a limit of its action class.";
         readonly details: (error: Member<"RateLimited">) => readonly {
-            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
         }[];
         readonly next: (error: Member<"RateLimited">) => {
@@ -48,7 +48,7 @@ export const catalog: {
             readonly kind: "correct_input";
         } | {
             readonly until: DateTime.Utc;
-            readonly untilOrigin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly untilOrigin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly kind: "wait_until";
         } | {
             readonly kind: "repair_integration";
@@ -67,7 +67,7 @@ export const catalog: {
         readonly code: "outside_schedule";
         readonly summary: "The call is outside the working times of its action class.";
         readonly details: (error: Member<"OutsideSchedule">) => readonly {
-            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
         }[];
         readonly next: (error: Member<"OutsideSchedule">) => {
@@ -76,7 +76,7 @@ export const catalog: {
             readonly kind: "correct_input";
         } | {
             readonly until: DateTime.Utc;
-            readonly untilOrigin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly untilOrigin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly kind: "wait_until";
         } | {
             readonly kind: "repair_integration";
@@ -111,7 +111,7 @@ export const catalog: {
             readonly _tag: "UpstreamChanged";
             readonly derived?: string;
         }) => readonly {
-            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -178,7 +178,7 @@ export const catalog: {
             readonly _tag: "AccountRequired";
             readonly choices?: readonly string[];
         }) => readonly {
-            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -223,7 +223,7 @@ export const catalog: {
             readonly store: string;
             readonly limit: "volume" | "quota" | "pageCeiling" | "cannotGrow";
         }) => readonly {
-            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -274,7 +274,14 @@ export const catalog: {
     };
     readonly StoreRefused: {
         readonly code: "store_refused";
-        readonly summary: "A local store does not fit this version of ownmcp, so it stays closed.";
+        readonly summary: "OwnMCP cannot open a local store.";
+        readonly details: (error: {
+            readonly _tag: "StoreRefused";
+            readonly reason?: "key_missing";
+        }) => readonly {
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
+            readonly text: string;
+        }[];
         readonly next: () => NextAction;
     };
     readonly AccountCheckpoint: {
@@ -299,7 +306,7 @@ export const catalog: {
             readonly _tag: "InvalidConfig";
             readonly reason: "malformed" | "duplicate_key" | "unsupported_syntax";
         }) => readonly {
-            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -326,7 +333,7 @@ export const catalog: {
             readonly _tag: "ClientRegistrationChanged";
             readonly receipt: string;
         }) => readonly {
-            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -338,9 +345,41 @@ export const catalog: {
             readonly _tag: "ClientRegistrationBusy";
             readonly operation: string;
         }) => readonly {
-            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
         }[];
+        readonly next: () => NextAction;
+    };
+    readonly AccountIdentityMismatch: {
+        readonly code: "account_mismatch";
+        readonly summary: "Another person signed in during the repair of this account, and that sign-in is removed.";
+        readonly next: () => NextAction;
+    };
+    readonly AccountIdentityUnverified: {
+        readonly code: "identity_unverified";
+        readonly summary: "The site did not tell who is signed in, so this sign-in connected no account.";
+        readonly next: () => NextAction;
+    };
+    readonly AccountLimitReached: {
+        readonly code: "account_limit_reached";
+        readonly summary: "This version connects one account per site, and one is connected.";
+        readonly next: () => NextAction;
+    };
+    readonly BrowserMissing: {
+        readonly code: "browser_missing";
+        readonly summary: "No usable Google Chrome is on this device.";
+        readonly details: (error: {
+            readonly _tag: "BrowserMissing";
+            readonly reason: "absent" | "version" | "channel";
+        }) => readonly {
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
+            readonly text: string;
+        }[];
+        readonly next: () => NextAction;
+    };
+    readonly ReceiptUnavailable: {
+        readonly code: "receipt_unavailable";
+        readonly summary: "No sign-in of this id is running, and its result is no longer kept.";
         readonly next: () => NextAction;
     };
 };
@@ -404,7 +443,9 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly SessionUnavailable: Schema.TaggedStruct<"SessionUnavailable", {}>;
     readonly UnicodeUnavailable: Schema.TaggedStruct<"UnicodeUnavailable", {}>;
     readonly CarrierUnavailable: Schema.TaggedStruct<"CarrierUnavailable", {}>;
-    readonly StoreRefused: Schema.TaggedStruct<"StoreRefused", {}>;
+    readonly StoreRefused: Schema.TaggedStruct<"StoreRefused", {
+        readonly reason: Schema.optionalKey<Schema.Literal<"key_missing">>;
+    }>;
     readonly AccountCheckpoint: Schema.TaggedStruct<"AccountCheckpoint", {}>;
     readonly RequestDenied: Schema.TaggedStruct<"RequestDenied", {}>;
     readonly NameInUse: Schema.TaggedStruct<"NameInUse", {}>;
@@ -420,6 +461,13 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly ClientRegistrationBusy: Schema.TaggedStruct<"ClientRegistrationBusy", {
         readonly operation: Schema.String;
     }>;
+    readonly AccountIdentityMismatch: Schema.TaggedStruct<"AccountIdentityMismatch", {}>;
+    readonly AccountIdentityUnverified: Schema.TaggedStruct<"AccountIdentityUnverified", {}>;
+    readonly AccountLimitReached: Schema.TaggedStruct<"AccountLimitReached", {}>;
+    readonly BrowserMissing: Schema.TaggedStruct<"BrowserMissing", {
+        readonly reason: Schema.Literals<readonly ["absent", "version", "channel"]>;
+    }>;
+    readonly ReceiptUnavailable: Schema.TaggedStruct<"ReceiptUnavailable", {}>;
     readonly Cooldown: Schema.TaggedStruct<"Cooldown", {
         until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;
         untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
@@ -452,7 +500,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict"]>>;
     }>;
     readonly class: Schema.Literal<"InputInvalid">;
-    readonly code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy">;
+    readonly code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable">;
     readonly nextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"sign_in_again">;
     }>, Schema.Struct<{
@@ -474,8 +522,8 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"read_current_settings">;
     }>]>;
 }>, ...Schema.Struct<{
-    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable">;
-    code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy">;
+    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable">;
+    code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable">;
     nextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"sign_in_again">;
     }>, Schema.Struct<{

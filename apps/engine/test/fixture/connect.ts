@@ -1,0 +1,150 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import path from "node:path";
+import { Effect, Layer, Logger, ManagedRuntime } from "effect";
+import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
+import type { AccountId } from "../../../../fixtures/site/state.ts";
+import { holdersOf, processTable } from "../../../../packages/browser/processes.ts";
+import { accountLayout } from "../../../../packages/browser/profile.ts";
+import { chromeBrowser, type ConnectEngine, connectEngineAt } from "../connect-engine.ts";
+import { scratch } from "../harness.ts";
+import { actionOver, callAction, integration, testEndpoint, watching } from "../platform-engine.ts";
+import { answerOf, until } from "../registered-accounts.ts";
+import { foldersIn, inFenceFile, keysIn, storesIn } from "../saved-accounts.ts";
+import { closeByPerson, evaluateIn, settles, signedInAs } from "./person.ts";
+
+const closers: Array<() => Promise<unknown>> = [];
+
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) await close();
+});
+
+const siteRunning = async () => {
+  const runtime = ManagedRuntime.make(Layer.merge(layerWith({ ports: fixedPorts }), Logger.layer([])));
+  closers.push(() => runtime.dispose());
+  return runtime.runPromise(FixtureSite);
+};
+
+const worldOf = async (label: string) => {
+  const root = scratch(`connect-chrome-${label}`);
+  const site = await siteRunning();
+  const watch = watching();
+  const engine = await connectEngineAt(root, chromeBrowser(root, watch.instrument), { chromes: "installed" });
+  closers.push(engine.stop);
+  const windowOf = async (attempt: string) => {
+    const reply = await engine.waits(attempt);
+    const generation = watch.watched().at(-1);
+    const page = generation?.made.at(-1);
+    if (!("state" in reply) || reply.state !== "waiting" || generation === undefined || page === undefined) throw new Error(`No sign-in window opened: ${JSON.stringify(reply)}.`);
+    const at = { generation, page };
+    await settles(async () => (await evaluateIn(at, "location.origin")) === site.origin, "The page of the sign-in window");
+    return at;
+  };
+  const signsIn = async (attempt: string, person: AccountId) => {
+    const at = await windowOf(attempt);
+    const before = await evaluateIn(at, `fetch("/session").then(({ status }) => status)`);
+    await evaluateIn(at, signedInAs(person));
+    let ended = false;
+    const ending = engine.ends(attempt).finally(() => {
+      ended = true;
+    });
+    for (let press = 0; press < 6 && !ended && (await engine.list()).attempts?.[0]?.state === "waiting"; press++) {
+      await closeByPerson(at.generation, at.page);
+      await Bun.sleep(1_000);
+    }
+    return { before, end: await ending };
+  };
+  const call = (tool: string, account: string, input = {}) => answerOf(actionOver(engine.target, "tool call", { tool, account, input }));
+  const added = async () => {
+    const { before, end } = await signsIn(await engine.start({ integration }), "a");
+    if (!("account" in end)) throw new Error(`The account did not connect: ${JSON.stringify(end)}.`);
+    return { before, account: end.account };
+  };
+  return { root, site, watch, engine, signsIn, call, added };
+};
+
+const stateOf = (reply: Awaited<ReturnType<ConnectEngine["send"]>>) => ("state" in reply ? reply.state : reply.error);
+
+const holdersIn = async (root: string, folder: string) => holdersOf(process.platform, await Effect.runPromise(processTable()), accountLayout(root, folder).profile).holders.length;
+
+const leftIn = (root: string) => ({ folders: foldersIn(root), stores: storesIn(root), keys: keysIn(root), rows: ["candidate", "removal"].map((table) => inFenceFile(root, `SELECT count(*) FROM ${table}`)[0]?.[0]) });
+
+const nothing = { folders: [], stores: [], keys: [], rows: [0, 0] };
+
+const settledIn = async (root: string) => {
+  await until(async () => JSON.stringify(leftIn(root)) === JSON.stringify(nothing));
+  return leftIn(root);
+};
+
+describe("account connect with Chrome", () => {
+  test("adds the person who signed in in the window, and the first call answers in the same engine run", async () => {
+    const { root, added, call, engine } = await worldOf("add");
+    const { before, account } = await added();
+    expect({ before, answer: await call("whoami", account), listed: (await engine.list()).accounts.map(({ selector, state }) => [selector, state]), folders: foldersIn(root) }).toEqual({ before: 401, answer: { result: { id: "a" }, observation: expect.anything() }, listed: [[account, "active"]], folders: [account] });
+  }, 120_000);
+
+  test("repairs an account whose person is still signed in without a window", async () => {
+    const { added, call, engine, watch } = await worldOf("no-window");
+    const { account } = await added();
+    await call("whoami", account);
+    const starts = watch.watched().length;
+    const ended = stateOf(await engine.ends(await engine.start({ account })));
+    expect({ ended, starts: watch.watched().length - starts, answer: await call("whoami", account) }).toEqual({ ended: "connected", starts: 0, answer: expect.objectContaining({ result: { id: "a" } }) });
+  }, 120_000);
+
+  test("removes the sign-in of another person before the window and after it, and then takes the right person", async () => {
+    const { root, site, added, call, engine, watch, signsIn } = await worldOf("other");
+    const { account } = await added();
+    await call("whoami", account);
+    const reading = watch.watched().at(-1);
+    const page = reading?.made[0];
+    if (reading === undefined || page === undefined) throw new Error("No Chrome reads for the account.");
+    await evaluateIn({ generation: reading, page }, signedInAs("b"));
+    const answer = await call("get_conversation", account, { id: "c-1" });
+    const requests = (await Effect.runPromise(site.count("conversation"))).requests;
+    const other = await signsIn(await engine.start({ account }), "b");
+    const folders = foldersIn(root);
+    const right = await signsIn(await engine.start({ account }), "a");
+    expect({ answer, requests, other, folders, right: [right.before, stateOf(right.end)], after: await call("whoami", account) }).toEqual({
+      answer: "SessionChanged",
+      requests: 0,
+      other: { before: 401, end: { error: "AccountIdentityMismatch" } },
+      folders: [],
+      right: [401, "connected"],
+      after: expect.objectContaining({ result: { id: "a" } }),
+    });
+  }, 180_000);
+
+  test("ends a cancelled sign-in at once while its Chrome still starts, and no window and no file of it is there later", async () => {
+    const { root, engine, watch } = await worldOf("cancel");
+    const attempt = await engine.start({ integration });
+    await settles(async () => watch.watched().length > 0, "The start of Chrome");
+    const at = performance.now();
+    const cancelled = stateOf(await engine.cancel(attempt));
+    const answeredIn = performance.now() - at;
+    const left = await settledIn(root);
+    const starts = watch.watched().length;
+    await Bun.sleep(3_000);
+    expect({ cancelled, atOnce: answeredIn < 1_000, left, later: [watch.watched().length - starts, watch.watched().every(({ stopped }) => stopped), foldersIn(root)] }).toEqual({ cancelled: "cancelled", atOnce: true, left: nothing, later: [0, true, []] });
+  }, 120_000);
+
+  test("leaves no folder, store, key, row or Chrome after the engine was killed with an open window and has started again", async () => {
+    const root = scratch("connect-chrome-killed");
+    await siteRunning();
+    const target = testEndpoint(scratch("connect-chrome-endpoint"));
+    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "..", "connect-engine.ts"), root, JSON.stringify(target)], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+    closers.push(async () => {
+      child.kill("SIGKILL");
+      await child.exited;
+    });
+    await child.stdout.getReader().read();
+    await callAction(target, "account connect", { integration });
+    await settles(async () => JSON.stringify(await callAction(target, "account list", {})).includes("waiting"), "The sign-in window");
+    const [folder = ""] = foldersIn(root);
+    const open = [(await holdersIn(root, folder)) > 0, storesIn(root).length, keysIn(root).length];
+    child.kill("SIGKILL");
+    await child.exited;
+    const engine = await connectEngineAt(root, chromeBrowser(root), { chromes: "installed" });
+    closers.push(engine.stop);
+    expect({ open, left: await settledIn(root), holders: await holdersIn(root, folder), listed: await engine.list() }).toEqual({ open: [true, 1, 1], left: nothing, holders: 0, listed: { accounts: [] } });
+  }, 120_000);
+});

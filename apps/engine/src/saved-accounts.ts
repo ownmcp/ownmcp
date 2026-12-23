@@ -27,7 +27,7 @@ export class SavedAccounts extends Context.Service<
   SavedAccounts,
   {
     readonly prepare: (integration: string) => Effect.Effect<Prepared, CatalogError>;
-    readonly publish: (prepared: Prepared, person: Person, limit: AccountLimit) => Effect.Effect<Published, CatalogError>;
+    readonly publish: (prepared: Prepared, person: Person, limit: AccountLimit, label?: string) => Effect.Effect<Published, CatalogError>;
     readonly confirm: (account: string, connection: number, limit: AccountLimit) => Effect.Effect<Confirmed, CatalogError>;
     readonly abandon: (attempt: string) => Effect.Effect<void, CatalogError>;
     readonly inSettledTurn: <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | CatalogError, R>;
@@ -132,7 +132,7 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
 
       const withdrawn = (attempt: string, left: Left) => logged("The end of a sign-in could not be stored", Effect.tap(fence.use((held) => held.withdrawn(attempt)), (removal) => Effect.sync(() => left(removal))));
 
-      const attempted = (prepared: Prepared, person: Person, limit: AccountLimit, account: string, left: Left): Effect.Effect<Published | Moved, CatalogError> =>
+      const attempted = (prepared: Prepared, person: Person, limit: AccountLimit, label: string | undefined, account: string, left: Left): Effect.Effect<Published | Moved, CatalogError> =>
         Effect.gen(function* () {
           const { attempt, folder, integration } = prepared;
           yield* settled(account, left);
@@ -145,7 +145,7 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
           const number = row?.held?.connection ?? 0;
           yield* unchanging(account);
           if (row !== undefined) yield* created(account);
-          const announced = yield* Effect.onError(fence.use((held) => (row === undefined ? held.claimed(attempt, person, accounts) : held.rejoined(attempt, account, number))), () => withdrawn(attempt, left));
+          const announced = yield* Effect.onError(fence.use((held) => (row === undefined ? held.claimed(attempt, person, accounts, label) : held.rejoined(attempt, account, number))), () => withdrawn(attempt, left));
           if (announced === "taken") return moved;
           if (announced === "ended") return { _tag: "Ended" };
           const answer = yield* committed(account, number, yield* row === undefined ? registry.enrol(account, integration, limit) : registry.connect(account, number, limit));
@@ -158,13 +158,13 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
           return answer;
         });
 
-      const publish = (prepared: Prepared, person: Person, limit: AccountLimit): Effect.Effect<Published, CatalogError> =>
+      const publish = (prepared: Prepared, person: Person, limit: AccountLimit, label?: string): Effect.Effect<Published, CatalogError> =>
         Effect.gen(function* () {
           for (;;) {
             const rows = yield* registry.known;
             const { holder } = yield* fence.use((held) => holderOf(held, rows, person));
             const account = holder ?? prepared.folder;
-            const answer = yield* inTurn(account, (left) => attempted(prepared, person, limit, account, left));
+            const answer = yield* inTurn(account, (left) => attempted(prepared, person, limit, label, account, left));
             if (answer._tag !== "Moved") return answer;
           }
         });

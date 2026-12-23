@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
-import { Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, Schema, Scope, SubscriptionRef } from "effect";
+import { Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, type Schema, Scope, SubscriptionRef } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { AccountId, Operation } from "../../../../fixtures/site/state.ts";
 import { holdersOf, processTable } from "../../../../packages/browser/processes.ts";
@@ -18,26 +18,8 @@ import { platformOf } from "../../src/engine.ts";
 import type { SignIn } from "../../src/lease.ts";
 import { DeviceStores } from "../../src/platform.ts";
 import { actingAs, owner, Principal } from "../../src/profiles.ts";
-import { chromeEnrolment, enrolled, fixtureRecipe, fixtureRecipes, integration, platformAt, sourceWith, type Watched, watching } from "../platform-engine.ts";
-
-const Attached = Schema.Struct({ sessionId: Schema.String });
-
-const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optionalKey(Schema.Unknown) }) });
-
-const evaluateIn = async ({ generation: { chrome }, page }: { readonly generation: Watched; readonly page: string }, expression: string) => {
-  const { sessionId } = Schema.decodeUnknownSync(Attached)(await Effect.runPromise(chrome.call("Target.attachToTarget", { targetId: page, flatten: true })));
-  return Schema.decodeUnknownSync(Evaluated)(await Effect.runPromise(chrome.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId))).result.value;
-};
-
-const settles = async (holds: () => Promise<boolean>, what: string) => {
-  const deadline = Date.now() + 15_000;
-  while (!(await holds().catch(() => false))) {
-    if (Date.now() > deadline) throw new Error(`${what} did not happen within 15 s.`);
-    await Bun.sleep(50);
-  }
-};
-
-const signedInAs = (account: AccountId) => `fetch("/session", { method: "POST", body: JSON.stringify({ account: "${account}" }) }).then(({ status }) => status)`;
+import { chromeEnrolment, enrolled, fixtureRecipe, fixtureRecipes, integration, platformAt, sourceWith, watching } from "../platform-engine.ts";
+import { closeByPerson, evaluateIn, settles, signedInAs } from "./person.ts";
 
 const signInHook =
   (account: AccountId): SignIn =>
@@ -138,12 +120,6 @@ const composed = <A>(options: Options, use: (engine: Engine) => Promise<A>) =>
     const engine = yield* engineAt(root, options);
     return yield* Effect.promise(() => use(engine));
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerWith({ ports: fixedPorts }), Logger.layer([]))), Effect.runPromise);
-
-const closeByPerson = async ({ chrome, pid }: Watched, targetId: string) => {
-  if (process.platform === "darwin") return void (await Effect.runPromise(chrome.call("Target.closeTarget", { targetId })));
-  const { closeWindowsOf } = await (process.platform === "win32" ? import("../../../../packages/browser/test/user-windows-win32.ts") : import("../../../../packages/browser/test/user-windows-linux.ts"));
-  closeWindowsOf(pid);
-};
 
 const origins = [...fixtureRecipe.origins.keys()];
 

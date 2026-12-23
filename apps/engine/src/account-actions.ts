@@ -1,3 +1,4 @@
+import type { AccountConnectRequest } from "@ownmcp/contracts/connect";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountChange, AccountState } from "@ownmcp/contracts/grant";
 import type { Step } from "@ownmcp/core/account";
@@ -6,6 +7,7 @@ import { Effect } from "effect";
 import { AccountTurns } from "./account-turns.ts";
 import { type Absent, Installed, stateOf } from "./accounts.ts";
 import { visibleTo } from "./catalog-actions.ts";
+import { Connects } from "./connect.ts";
 import { Principal } from "./profiles.ts";
 import { authorizedAmong, unknownAccount } from "./settings-actions.ts";
 
@@ -39,6 +41,15 @@ export const pauseAccount = (account: string) => changed(account, "pause");
 export const resumeAccount = (account: string) => changed(account, "resume");
 
 export const disconnectAccount = (account: string) => changed(account, "disconnect");
+
+export const connectAccount = (request: AccountConnectRequest) =>
+  Effect.gen(function* () {
+    if ((yield* Principal)._tag !== "Owner") return yield* Effect.fail(grantDenied);
+    const connects = yield* Connects;
+    if (request.form === "follow") return yield* connects.follow(request.attempt, request.state);
+    if (request.attempt !== undefined) return yield* connects[request.form](request.attempt);
+    return yield* connects.start(request.account === undefined ? { integration: request.integration, label: request.label } : { account: request.account });
+  });
 
 const blockedBy = { paused: "account_paused", signedOut: "signed_out", disconnected: "account_disconnected", unsupported: "account_unsupported" } as const satisfies { readonly [S in Exclude<AccountState, "active">]: string };
 
