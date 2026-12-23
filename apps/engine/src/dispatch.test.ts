@@ -298,7 +298,7 @@ describe("a kept session of an account", () => {
       Effect.gen(function* () {
         const { call, grant, source } = yield* composed([signedInAs("a", 1)], () => Effect.succeed(site.executor));
         yield* grant(everyAccount);
-        const read = () => call(profile, "get_conversation", { account: "a", id: "c-1" });
+        const read = () => call(profile, "get_conversation", { account: "a", id: "c-1", fresh: true });
         const before = yield* read();
         yield* SubscriptionRef.set(source, [{ ...signedInAs("a", 1), bindings: [] }]);
         const without = yield* read();
