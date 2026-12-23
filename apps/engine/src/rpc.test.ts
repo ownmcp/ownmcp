@@ -81,6 +81,7 @@ const engine = Effect.gen(function* () {
     "schedule off": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
     "limit show": ({ account }) => Effect.succeed({ account, limits: [] }),
     "limit set": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
+    "activity list": () => Effect.succeed({ changes: [], cursor: null }),
     "storage show": () => Effect.succeed({ destinations: [], selections: [], accounts: [], other: { apparent: 0, allocated: 0 } }),
     "storage reclaim": ({ selections }) => Effect.succeed({ completed: selections, remaining: [], skipped: [], capacity: { destination: null, available: 0 } }),
   });

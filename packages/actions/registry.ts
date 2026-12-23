@@ -3,7 +3,7 @@ import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
 import { AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
-import { LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
+import { ActivityList, ActivityPage, LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
 import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
@@ -417,6 +417,17 @@ export const limitSet = action("limit set", {
   error: CatalogError,
 });
 
+export const activityList = action("activity list", {
+  description:
+    "Lists the committed changes of the limits and working times of one account, newest first, at most limit of them (20 when limit is absent), and the cursor of the next page, which is null on the last one. A change with retained history has its values before and after and says whether it is the current one of its setting. A limit set or schedule set takes its change id as reverses to restore the value before it. An assistant sees which changes the owner, itself or another assistant made, the last without a name.",
+  effect: "read",
+  audience: "owner",
+  mcp: "desktopControl",
+  payload: ActivityList,
+  success: ActivityPage,
+  error: CatalogError,
+});
+
 export const storageShow = action("storage show", {
   description: "Returns the bytes of local storage per destination and category, each temporary copy that storage reclaim can remove under an opaque selection id, the bytes of each account of account list without those copies, and the bytes of all other files.",
   effect: "read",
@@ -437,7 +448,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

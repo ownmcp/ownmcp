@@ -3,6 +3,7 @@ import { open } from "../../mirror/store.ts";
 import { Effect } from "effect";
 import { Reactivity } from "effect/reactivity";
 import type { SqlClient } from "effect/sql";
+import { limitMigrations } from "../limit-store.ts";
 import { type Actor, makeScheduleStore, type ScheduleShape, type ScheduleStore, scheduleMigrations } from "../schedule-store.ts";
 import { carrier } from "./journal-store.ts";
 import { Rule, Schedule } from "../schedule.ts";
@@ -38,7 +39,7 @@ const pausedBeforeRules = (sql: SqlClient.SqlClient, pause: Effect.Effect<void>)
 export const withSchedule = <A, E, R>(file: string, use: (store: ScheduleStore<Rule, RuleInput>) => Effect.Effect<A, E, R>, session: Session = {}) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const sql = yield* open({ path: file, key: settingsKey, identity: "settings", generation: session.generation ?? "retained", migrations: scheduleMigrations });
+      const sql = yield* open({ path: file, key: settingsKey, identity: "settings", generation: session.generation ?? "retained", migrations: { ...scheduleMigrations, ...limitMigrations } });
       const client = session.beforeRules === undefined ? sql : pausedBeforeRules(sql, session.beforeRules);
       return yield* use(makeScheduleStore(client, shape, { pairLimit: session.pairLimit ?? 32 }));
     }),

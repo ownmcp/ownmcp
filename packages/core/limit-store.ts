@@ -1,5 +1,6 @@
 import { Clock, DateTime, Effect } from "effect";
 import { SqlClient } from "effect/sql";
+import { historyFor, type InstallationHistory, installationHistory } from "./history.ts";
 import type { LimitKey } from "./journal.ts";
 import type { Actor, InputInvalid, SettingHistoryUnavailable, SettingsConflict } from "./schedule-store.ts";
 
@@ -28,6 +29,7 @@ export interface Bounds {
 
 export interface LimitStoreOptions {
   readonly pairLimit: number;
+  readonly installation?: InstallationHistory;
   readonly boundsOf: (target: LimitTarget) => Bounds;
 }
 
@@ -66,7 +68,7 @@ export interface Configured {
 
 type Current = { readonly value: number; readonly revision: number };
 
-type ChangeRow = {
+export type LimitChangeRow = {
   readonly id: string;
   readonly account: string;
   readonly key: LimitKey;
@@ -89,10 +91,26 @@ const stored = (name: string | null) => name ?? "";
 
 const part = (text: string) => encodeURIComponent(text).replaceAll(".", "%2E");
 
+const tokenOf = (stamp: string, target: LimitTarget, revision: number) => `${stamp}.${revision}.${target.key}.${part(target.name ?? "")}.${part(target.account)}`;
+
+export const limitReceipt = (stamp: string, row: LimitChangeRow): LimitReceipt => {
+  const target: LimitTarget = { account: row.account, key: row.key, name: row.name === "" ? null : row.name };
+  return {
+    ...target,
+    change: row.id,
+    action: row.action,
+    before: tokenOf(stamp, target, row.before),
+    after: tokenOf(stamp, target, row.after),
+    principal: row.principal,
+    entry: row.entry,
+    at: DateTime.makeUnsafe(row.at),
+    history: row.history,
+    reverses: row.reverses,
+  };
+};
+
 export const makeLimitStore = (sql: SqlClient.SqlClient, options: LimitStoreOptions) => {
   const generation = Effect.map(sql<{ readonly generation: string }>`SELECT generation FROM limit_meta WHERE id = 1`, (rows) => rows[0]?.generation ?? "");
-
-  const tokenOf = (stamp: string, target: LimitTarget, revision: number) => `${stamp}.${revision}.${target.key}.${part(target.name ?? "")}.${part(target.account)}`;
 
   const current = (target: LimitTarget) =>
     Effect.map(
@@ -107,34 +125,18 @@ export const makeLimitStore = (sql: SqlClient.SqlClient, options: LimitStoreOpti
     return Effect.void;
   };
 
-  const receiptOf = (stamp: string, row: ChangeRow): LimitReceipt => {
-    const target: LimitTarget = { account: row.account, key: row.key, name: row.name === "" ? null : row.name };
-    return {
-      ...target,
-      change: row.id,
-      action: row.action,
-      before: tokenOf(stamp, target, row.before),
-      after: tokenOf(stamp, target, row.after),
-      principal: row.principal,
-      entry: row.entry,
-      at: DateTime.makeUnsafe(row.at),
-      history: row.history,
-      reverses: row.reverses,
-    };
-  };
-
   const changed = (stamp: string, actor: Actor, target: LimitTarget, before: Current, value: number, action: LimitAction, reverses: string | null) =>
     Effect.gen(function* () {
       const [pairs] = yield* sql<{ readonly pairs: number }>`SELECT COUNT(*) AS pairs FROM limit_pair WHERE account = ${target.account} AND key = ${target.key} AND name = ${stored(target.name)}`;
-      const history: LimitHistory = (pairs?.pairs ?? 0) < options.pairLimit ? "retained" : "capacity";
+      const history: LimitHistory = (pairs?.pairs ?? 0) < options.pairLimit ? yield* historyFor(sql, options.installation ?? installationHistory, String(before.value), String(value)) : "capacity";
       const revision = before.revision + 1;
       yield* sql`INSERT INTO limit_setting (account, key, name, value, revision) VALUES (${target.account}, ${target.key}, ${stored(target.name)}, ${value}, ${revision})
         ON CONFLICT (account, key, name) DO UPDATE SET value = excluded.value, revision = excluded.revision`;
-      const row: ChangeRow = { id: crypto.randomUUID(), account: target.account, key: target.key, name: stored(target.name), action, before: before.revision, after: revision, principal: actor.principal, entry: actor.entry, at: yield* Clock.currentTimeMillis, history, reverses };
+      const row: LimitChangeRow = { id: crypto.randomUUID(), account: target.account, key: target.key, name: stored(target.name), action, before: before.revision, after: revision, principal: actor.principal, entry: actor.entry, at: yield* Clock.currentTimeMillis, history, reverses };
       yield* sql`INSERT INTO limit_change (id, account, key, name, action, before, after, principal, entry, at, history, reverses)
         VALUES (${row.id}, ${row.account}, ${row.key}, ${row.name}, ${row.action}, ${row.before}, ${row.after}, ${row.principal}, ${row.entry}, ${row.at}, ${row.history}, ${row.reverses})`;
       if (history === "retained") yield* sql`INSERT INTO limit_pair (change, account, key, name, prior, next) VALUES (${row.id}, ${row.account}, ${row.key}, ${row.name}, ${before.value}, ${value})`;
-      const change: LimitChange = { status: "applied", revision: tokenOf(stamp, target, revision), limit: value, receipt: receiptOf(stamp, row) };
+      const change: LimitChange = { status: "applied", revision: tokenOf(stamp, target, revision), limit: value, receipt: limitReceipt(stamp, row) };
       return change;
     });
 
@@ -180,8 +182,8 @@ export const makeLimitStore = (sql: SqlClient.SqlClient, options: LimitStoreOpti
   const receipts = (account: string) =>
     Effect.gen(function* () {
       const stamp = yield* generation;
-      const rows = yield* sql<ChangeRow>`SELECT id, account, key, name, action, before, after, principal, entry, at, history, reverses FROM limit_change WHERE account = ${account} ORDER BY at DESC, rowid DESC`;
-      return rows.map((row) => receiptOf(stamp, row));
+      const rows = yield* sql<LimitChangeRow>`SELECT id, account, key, name, action, before, after, principal, entry, at, history, reverses FROM limit_change WHERE account = ${account} ORDER BY at DESC, rowid DESC`;
+      return rows.map((row) => limitReceipt(stamp, row));
     });
 
   const pairOf = (change: string) => Effect.map(sql<{ readonly prior: number; readonly next: number }>`SELECT prior, next FROM limit_pair WHERE change = ${change}`, ([row]) => row);

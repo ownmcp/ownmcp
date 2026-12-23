@@ -5,7 +5,7 @@ import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import { type CatalogError, errorMeta } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { Rule } from "@ownmcp/contracts/schedule";
-import type { ScheduleChange } from "@ownmcp/contracts/settings";
+import { ActivityPage, type ScheduleChange } from "@ownmcp/contracts/settings";
 import { type Front, serveConnection } from "@ownmcp/front/server";
 import type { Actor } from "@ownmcp/core/schedule-store";
 import { scopeOf } from "@ownmcp/core/grant";
@@ -19,7 +19,7 @@ import { accountsOf } from "../test/admission-seams.ts";
 import { regranted } from "../test/grants.ts";
 import { actingAs, layerProfiles, Principal, Profiles } from "./profiles.ts";
 import { type Duplex, endMarker, openSession } from "./session.ts";
-import { SettingsStores, type Stores } from "./settings.ts";
+import { type Settings, SettingsStores, type Stores } from "./settings.ts";
 import { makeToolbox } from "./tools.ts";
 
 const message = { key: "class", name: "message" } as const;
@@ -51,24 +51,37 @@ const connected = Effect.gen(function* () {
 
 type Client = Effect.Success<typeof connected>;
 
-const served = <A, E>(program: (client: Client, stores: Stores) => Effect.Effect<A, E, AdmissionServices>) => {
+interface Served {
+  readonly profiles?: ReadonlyArray<string>;
+  readonly afterActivity?: Effect.Effect<unknown, CatalogError>;
+}
+
+const served = <A, E>(program: (client: Client, stores: Stores) => Effect.Effect<A, E, AdmissionServices>, { profiles: ids = ["default"], afterActivity = Effect.void }: Served = {}) => {
   const directory = scratch("settings-actions");
   const profiles = path.join(directory, "profiles.json");
-  fs.writeFileSync(profiles, JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
+  fs.writeFileSync(profiles, JSON.stringify({ profiles: ids.map((id) => ({ id, desktopControl: true })) }));
   return Effect.runPromise(
     withStores(path.join(directory, "settings.sqlite"), (stores, settings) =>
-      Effect.scoped(Effect.flatMap(connected, (client) => program(client, stores))).pipe(
-        Effect.provide(Layer.mergeAll(layerActions.pipe(Layer.provide(seams)), layerProfiles(profiles).pipe(Layer.provide(seams)), Layer.succeed(SettingsStores)(settings), seams)),
-      ),
+      Effect.scoped(
+        Effect.gen(function* () {
+          const held = yield* Profiles;
+          const activity: Settings["activity"] = (request, reader) => Effect.tap(settings.activity(request, reader), () => Effect.orDie(Effect.provideService(afterActivity, Profiles, held)));
+          return yield* Effect.provideService(
+            Effect.flatMap(connected, (client) => program(client, stores)),
+            SettingsStores,
+            { ...settings, activity },
+          );
+        }),
+      ).pipe(Effect.provide(Layer.mergeAll(layerActions.pipe(Layer.provide(seams)), layerProfiles(profiles).pipe(Layer.provide(seams)), seams))),
     ),
   );
 };
 
-const mcp = (name: string, input: Schema.Json) =>
+const mcp = (name: string, input: Schema.Json, profile = "default") =>
   Effect.flatMap(actionTools, (tools) => {
     const tool = tools.find((held) => held.definition.name === name);
     if (tool === undefined) return Effect.die(new Error(`No MCP tool is named ${name}.`));
-    return Effect.result(Effect.map(tool.run(input), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default"))));
+    return Effect.result(Effect.map(tool.run(input), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs(profile))));
   });
 
 const Applied = Schema.Struct({ status: Schema.String });
@@ -245,5 +258,90 @@ describe("settings setters", () => {
     );
     expect({ limits: seen.limits, shownLimit: seen.shownLimit, ends: seen.ends }).toEqual({ limits: [9, 6], shownLimit: 6, ends: ["17:00", "16:00"] });
     expect(seen.schedules).toEqual(seen.shown);
+  });
+});
+
+const pageOf = Schema.decodeUnknownSync(Schema.toCodecJson(ActivityPage));
+
+const paged = (result: Result.Result<unknown, CatalogError>) => Result.match(result, { onFailure: (error) => (error._tag === "InputInvalid" ? `InputInvalid ${error.paths?.join()}` : error._tag), onSuccess: (value) => pageOf(value).changes.length });
+
+describe("activity list", () => {
+  test("the owner and an assistant with desktop control read the same changes, and only the owner reads the profile of another assistant, also of one called local-user", async () => {
+    const profiles = ["default", "local-user"];
+    const seen = await served(
+      (client, stores) =>
+        Effect.gen(function* () {
+          for (const profile of profiles) yield* regranted(grantOf(profile, "readWrite"));
+          const set = (limit: number, profile?: string) =>
+            Effect.flatMap(revisionOf(stores), (expectedRevision) => {
+              const input = { account: "a1", ...message, limit, expectedRevision };
+              return profile === undefined ? Effect.asVoid(client["limit set"](input)) : Effect.asVoid(mcp("ownmcp_limit_set", input, profile));
+            });
+          yield* set(7);
+          yield* set(8, "default");
+          yield* set(9, "local-user");
+          const owner = yield* client["activity list"]({ account: "a1" });
+          const assistant = pageOf(Result.getOrThrow(yield* mcp("ownmcp_activity_list", { account: "a1" })));
+          return { owner, assistant };
+        }),
+      { profiles },
+    );
+    expect(seen.owner.changes.map(({ by }) => by)).toEqual([{ kind: "assistant", profile: "local-user" }, { kind: "assistant", profile: "default" }, { kind: "owner" }]);
+    expect(seen.assistant.changes.map(({ by }) => by)).toEqual([{ kind: "otherAssistant" }, { kind: "assistant", profile: "default" }, { kind: "owner" }]);
+    const unnamed = (page: typeof seen.owner) => page.changes.map(({ by: _, ...change }) => change);
+    expect(unnamed(seen.assistant)).toEqual(unnamed(seen.owner));
+    expect(seen.owner.changes.map((change) => ("values" in change ? [change.values, change.isHead] : change.history))).toEqual([
+      [{ before: 8, after: 9 }, true],
+      [{ before: 7, after: 8 }, false],
+      [{ before: 6, after: 7 }, false],
+    ]);
+  });
+
+  test("a page has 20 changes when limit is absent, and a limit of 0 or 101 is invalid", async () => {
+    const seen = await served((client, stores) =>
+      Effect.gen(function* () {
+        yield* regranted(grantOf("default", "readWrite"));
+        for (let change = 0; change < 21; change += 1) yield* client["limit set"]({ account: "a1", ...message, limit: 7 + (change % 2), expectedRevision: yield* revisionOf(stores) });
+        const page = yield* client["activity list"]({ account: "a1" });
+        const rest = yield* client["activity list"]({ account: "a1", limit: 100, cursor: page.cursor ?? "" });
+        return { page: page.changes.length, rest: rest.changes.length, end: rest.cursor };
+      }),
+    );
+    expect(seen).toEqual({ page: 20, rest: 1, end: null });
+    const valid = Schema.is(actions.requests.get("activity list")?.payloadSchema ?? Schema.Never);
+    expect([0, 1, 100, 101].map((limit) => valid({ account: "a1", limit }))).toEqual([false, true, true, false]);
+  });
+
+  test("an assistant that loses the account between two pages gets GrantDenied for its own cursor, a foreign and a damaged one", async () => {
+    const seen = await served((client, stores) =>
+      Effect.gen(function* () {
+        yield* regranted(grantOf("default", "readWrite"));
+        for (const limit of [7, 8]) yield* client["limit set"]({ account: "a1", ...message, limit, expectedRevision: yield* revisionOf(stores) });
+        const list = (cursor?: string, account = "a1") => mcp("ownmcp_activity_list", { account, limit: 1, ...(cursor === undefined ? {} : { cursor }) });
+        const own = pageOf(Result.getOrThrow(yield* list())).cursor ?? "";
+        const foreign = (yield* client["activity list"]({ account: "a1", limit: 1 })).cursor ?? "";
+        const granted = [paged(yield* list(own)), paged(yield* list(foreign)), paged(yield* list("damaged"))];
+        yield* regranted(grantOf("default", "read"));
+        const reduced = yield* Effect.forEach([own, foreign, "damaged", undefined], (cursor) => list(cursor));
+        const absent = yield* list(own, "a2");
+        return { granted, reduced, absent };
+      }),
+    );
+    expect(seen.granted).toEqual([1, "InputInvalid /cursor", "InputInvalid /cursor"]);
+    expect([...seen.reduced, seen.absent]).toEqual(Array(5).fill(Result.fail({ _tag: "GrantDenied" })));
+  });
+
+  test("an assistant that loses the account while its page is read gets GrantDenied and no change", async () => {
+    const afterActivity = regranted(grantOf("default", "read"));
+    const seen = await served(
+      (client, stores) =>
+        Effect.gen(function* () {
+          yield* regranted(grantOf("default", "readWrite"));
+          yield* client["limit set"]({ account: "a1", ...message, limit: 7, expectedRevision: yield* revisionOf(stores) });
+          return yield* mcp("ownmcp_activity_list", { account: "a1" });
+        }),
+      { afterActivity },
+    );
+    expect(seen).toEqual(Result.fail({ _tag: "GrantDenied" }));
   });
 });

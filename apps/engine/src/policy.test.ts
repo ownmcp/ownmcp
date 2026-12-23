@@ -587,6 +587,7 @@ const validInputs: { readonly [tool: string]: Schema.Json } = {
   ownmcp_schedule_off: { account: session.account, expectedRevision: "r" },
   ownmcp_limit_show: { account: session.account },
   ownmcp_limit_set: { account: session.account, key: "day", limit: 1, expectedRevision: "r" },
+  ownmcp_activity_list: { account: session.account },
   ownmcp_storage_reclaim: { selections: ["AAAAAAAAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA"] },
 };
 

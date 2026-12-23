@@ -5,6 +5,7 @@ import { Reactivity } from "effect/reactivity";
 import type { SqlClient } from "effect/sql";
 import { type Bounds, type LimitStore, type LimitTarget, limitMigrations, makeLimitStore } from "../limit-store.ts";
 import { carrier } from "./journal-store.ts";
+import { scheduleMigrations } from "../schedule-store.ts";
 import { settingsKey } from "./schedule-store.ts";
 
 export interface LimitSession {
@@ -35,5 +36,7 @@ export const limitsOf = (sql: SqlClient.SqlClient, session: LimitSession = {}) =
 export const withSettings = <A, E, R>(file: string, migrations: Migrations, generation: "fresh" | "retained", use: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, R>) =>
   Effect.scoped(Effect.flatMap(open({ path: file, key: settingsKey, identity: "settings", generation, migrations }), use)).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer));
 
+export const settingsMigrations = { ...scheduleMigrations, ...limitMigrations };
+
 export const withLimits = <A, E, R>(file: string, use: (store: LimitStore) => Effect.Effect<A, E, R>, session: LimitSession = {}) =>
-  withSettings(file, limitMigrations, session.generation ?? "retained", (sql) => use(limitsOf(sql, session)));
+  withSettings(file, settingsMigrations, session.generation ?? "retained", (sql) => use(limitsOf(sql, session)));

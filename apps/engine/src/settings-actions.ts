@@ -1,8 +1,8 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { LimitChange, LimitSet, LimitShown, ScheduleChange, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
+import type { ActivityList, LimitChange, LimitSet, LimitShown, ScheduleChange, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
 import { grantDenied, managesAccount } from "@ownmcp/core/grant";
 import { admit, type Classes, type OutsideSchedule, type Open, type Rule, type Schedule, windows } from "@ownmcp/core/schedule";
-import type { Actor, Off } from "@ownmcp/core/schedule-store";
+import { type Actor, localOwner, type Off } from "@ownmcp/core/schedule-store";
 import { dataVersion, offsetAt, offsetChanges, supportedRange, type TimeOutOfRange, type TimeZone } from "@ownmcp/core/time";
 import { Clock, DateTime, Effect, Option, Result } from "effect";
 import type { SqlError } from "effect/sql";
@@ -22,8 +22,7 @@ const authorized = (account: string) =>
     const principal = yield* Principal;
     if (principal._tag === "Owner") {
       if (!accounts.some((held) => held.kind === "account" && held.account === account)) return yield* Effect.fail(unknownAccount(account));
-      const owner: Actor = { principal: "local-user", entry: "local" };
-      return owner;
+      return localOwner;
     }
     const profiles = yield* Profiles;
     const profile = yield* profiles.find(principal.profile);
@@ -141,4 +140,15 @@ export const showLimit = ({ account }: { readonly account: string }) =>
     );
     const shown: LimitShown = { account, limits };
     return shown;
+  });
+
+const activityPage = 20;
+
+export const listActivity = ({ account, limit = activityPage, cursor }: ActivityList) =>
+  Effect.gen(function* () {
+    const reader = yield* authorized(account);
+    const settings = yield* SettingsStores;
+    const page = yield* settled(settings.activity({ account, limit, ...(cursor === undefined ? {} : { cursor }) }, reader));
+    yield* authorized(account);
+    return page;
   });

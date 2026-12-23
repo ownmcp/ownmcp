@@ -1,10 +1,11 @@
-import type { LimitRow } from "@ownmcp/contracts/settings";
+import type { ActivityPage, LimitRow } from "@ownmcp/contracts/settings";
+import { type ActivityRequest, type CursorExpired, makeActivity } from "@ownmcp/core/activity";
 import type { Limits, Snapshot } from "@ownmcp/core/dispatcher";
 import type { Budget, ShareExpired } from "@ownmcp/core/journal";
 import { type Bounds, type LimitTarget, makeLimitStore, type LimitStore } from "@ownmcp/core/limit-store";
 import type { Balance, Balances, Names } from "@ownmcp/core/limits";
 import { Rule, Schedule } from "@ownmcp/core/schedule";
-import { makeScheduleStore, type ScheduleStore } from "@ownmcp/core/schedule-store";
+import { type Actor, type InputInvalid, makeScheduleStore, type ScheduleStore } from "@ownmcp/core/schedule-store";
 import { dataVersion, offsetAt, offsetChanges, type TimeZone, timeZoneNames } from "@ownmcp/core/time";
 import { zonedBudget } from "@ownmcp/core/windows";
 import type { RecipeDocument } from "@ownmcp/format/document";
@@ -35,10 +36,11 @@ export interface Settings {
   readonly permitted: <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly snapshot: (account: string) => Effect.Effect<Snapshot, StoreLocked | SqlError.SqlError>;
   readonly limits: (account: string) => Effect.Effect<ReadonlyArray<LimitRow>, StoreLocked | SqlError.SqlError | ShareExpired>;
+  readonly activity: (request: ActivityRequest, reader: Actor) => Effect.Effect<ActivityPage, StoreLocked | SqlError.SqlError | InputInvalid | CursorExpired>;
 }
 
 export class SettingsStores extends Context.Reference<Settings>("ownmcp/engine/SettingsStores", {
-  defaultValue: () => ({ use: () => Effect.fail(storeLocked), permitted: (_, work) => work, snapshot: () => Effect.fail(storeLocked), limits: () => Effect.fail(storeLocked) }),
+  defaultValue: () => ({ use: () => Effect.fail(storeLocked), permitted: (_, work) => work, snapshot: () => Effect.fail(storeLocked), limits: () => Effect.fail(storeLocked), activity: () => Effect.fail(storeLocked) }),
 }) {}
 
 const reader = { dataVersion, offsetAt, offsetChanges };
@@ -141,6 +143,7 @@ export const makeSettings = (device: SettingsDevice, limitsOf: (account: string)
     const settings: Settings = {
       use,
       limits: rowsOf,
+      activity: (request, reader) => device.use((sql) => makeActivity(sql, Rule).page(request, reader)),
       permitted: (account, work) => permitOf(account).withPermits(1)(work),
       snapshot: (account) =>
         Effect.flatMap(known(account), (limits) =>
