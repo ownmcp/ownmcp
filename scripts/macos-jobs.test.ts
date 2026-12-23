@@ -27,6 +27,7 @@ const macosJobs = async () => {
 test("a pull request starts macOS jobs only as a train, and the package jobs only through the gate on the package inputs", async () => {
   expect(await macosJobs()).toEqual([
     { workflow: "ci.yml", name: "platform macos-latest", needs: undefined, if: "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')" },
+    { workflow: "coherence.yml", name: "coherence macos-latest", needs: undefined, if: "github.event_name != 'pull_request'" },
     { workflow: "release.yml", name: "package macos-latest", needs: "inputs", if: packageGate },
     { workflow: "release.yml", name: "update drill macos-latest", needs: "inputs", if: packageGate },
   ]);
