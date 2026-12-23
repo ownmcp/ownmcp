@@ -12,7 +12,8 @@ export const AccountList: Schema.Struct<{
         readonly selector: Schema.String;
         readonly label: Schema.String;
         readonly integration: Schema.String;
-        readonly state: Schema.Literals<readonly ["active", "paused", "signedOut"]>;
+        readonly executionPlacement: Schema.String;
+        readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "unsupported"]>;
     }>>;
 }>;
 
@@ -20,7 +21,7 @@ export const AccountList: Schema.Struct<{
 export type AccountList = typeof AccountList.Type;
 
 // @public (undocumented)
-export const AccountState: Schema.Literals<readonly ["active", "paused", "signedOut"]>;
+export const AccountState: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "unsupported"]>;
 
 // @public (undocumented)
 export type AccountState = typeof AccountState.Type;

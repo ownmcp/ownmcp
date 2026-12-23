@@ -5,6 +5,7 @@
   "license": "Elastic-2.0",
   "type": "module",
   "exports": {
+    "./account": "./account.ts",
     "./activity": "./activity.ts",
     "./attempt": "./attempt.ts",
     "./catalog": "./catalog.ts",

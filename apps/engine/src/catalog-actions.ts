@@ -3,30 +3,29 @@ import type { AccountList, IntegrationAction, IntegrationActions, IntegrationAct
 import { resourceLevel } from "@ownmcp/core/grant";
 import { summarize, type ToolSummary } from "@ownmcp/format/summary";
 import { Effect, Option, Order, Result } from "effect";
-import { type Enrolled, Installed } from "./accounts.ts";
+import { Installed, type Known } from "./accounts.ts";
 import { Principal, Profiles, stdio } from "./profiles.ts";
 
 const byText = Order.String;
 
-const bySelector = Order.combine(
-  Order.mapInput(byText, ({ integration }: Enrolled) => integration),
-  Order.mapInput(byText, ({ account }: Enrolled) => account),
+const byNumber = Order.combine(
+  Order.mapInput(byText, ({ integration }: Known) => integration),
+  Order.mapInput(Order.Number, ({ number }: Known) => number),
 );
 
-const visibleTo = <A extends Enrolled>(enrolled: ReadonlyArray<A>) =>
+const visibleTo = (known: ReadonlyArray<Known>) =>
   Effect.gen(function* () {
     const principal = yield* Principal;
-    if (principal._tag === "Owner") return enrolled;
+    if (principal._tag === "Owner") return known;
     const grant = yield* (yield* Profiles).grant(stdio(principal.profile));
-    return enrolled.filter(({ account, integration }) => resourceLevel(grant, { kind: "account", account, integration }) !== "none");
+    return known.filter(({ account, integration }) => resourceLevel(grant, { kind: "account", account, integration }) !== "none");
   });
 
 export const listAccounts = Effect.gen(function* () {
   const installed = yield* Installed;
-  const enrolled = (yield* installed.enrolled).toSorted(bySelector);
   const nameOf = (integration: string) => Option.match(installed.integrationOf(integration), { onNone: () => integration, onSome: ({ recipe }) => recipe.document.name });
-  const labelled = enrolled.map((held, index) => ({ ...held, label: `${nameOf(held.integration)} ${index - enrolled.findIndex(({ integration }) => integration === held.integration) + 1}` }));
-  const accounts = (yield* visibleTo(labelled)).map(({ account, label, integration, paused }) => ({ selector: account, label, integration, state: paused ? ("paused" as const) : ("active" as const) }));
+  const known = yield* visibleTo(yield* installed.known);
+  const accounts = known.toSorted(byNumber).map(({ account, integration, number, placement, state }) => ({ selector: account, label: `${nameOf(integration)} ${number}`, integration, executionPlacement: placement, state }));
   return { accounts } satisfies AccountList;
 });
 

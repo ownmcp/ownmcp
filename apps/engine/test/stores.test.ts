@@ -235,7 +235,7 @@ describe("the engine opens its stores behind the fence", () => {
     }
   });
 
-  test("S3: a start without a fence store creates the fence, the installation id and the client journal, and leaves an empty storage inventory", async () => {
+  test("S3: a start without a fence store creates the fence, the installation id, the registry of accounts and the client journal, and leaves an empty storage inventory", async () => {
     const root = installation();
     const fixture = platformAt(root);
     const target = testEndpoint(installation());
@@ -244,7 +244,7 @@ describe("the engine opens its stores behind the fence", () => {
     const storage = await callAction(target, "storage show", {});
     const listed = readdirSync(root).sort();
     await daemonRun.stop();
-    expect({ listed, storage, keyCreations: fixture.keyCreations() }).toEqual({ listed: ["clients.sqlite", "clients.sqlite-shm", "clients.sqlite-wal", "engine.fence", "installation"], storage: { destinations: [], selections: [], accounts: [], other: { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } }, keyCreations: 0 });
+    expect({ listed, storage, keyCreations: fixture.keyCreations() }).toEqual({ listed: ["accounts.sqlite", "accounts.sqlite-shm", "accounts.sqlite-wal", "clients.sqlite", "clients.sqlite-shm", "clients.sqlite-wal", "engine.fence", "installation"], storage: { destinations: [], selections: [], accounts: [], other: { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } }, keyCreations: 0 });
   });
 
   test("S4a: an absent journal is created for an account and reopened", async () => {

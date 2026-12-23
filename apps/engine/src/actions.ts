@@ -8,6 +8,7 @@ import { defaultProfile } from "@ownmcp/contracts/profile";
 import { type Connected, type LocalDefinition, localClients, type Undone } from "@ownmcp/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
+import { Installed } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
@@ -113,6 +114,7 @@ const handlers = {
   "client grant": (request) =>
     recorded(
       Effect.gen(function* () {
+        yield* (yield* Installed).known;
         const profiles = yield* Profiles;
         const inventory = Effect.all({ resources: (yield* Accounts).current, tools: (yield* PlatformTools).current });
         return yield* profiles.save(request, inventory).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: ["/grant/principal/profile"], ...error } : error)));

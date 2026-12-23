@@ -1,0 +1,425 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import { GrantAccess } from "@ownmcp/contracts/grant";
+import { Unicode } from "@ownmcp/mirror/unicode";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Schema, Scope, Stream } from "effect";
+import { noEdit } from "../test/grants.ts";
+import { scratch } from "../test/harness.ts";
+import { unicode } from "../test/mirror-start.ts";
+import { callAction, fixtureLogo, fixtureRecipes, fixtureSite, integration, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../test/platform-engine.ts";
+import { AccountRegistry, freshSelector, layerAccountRegistry, layerRegistered, type Registered, registryFile } from "./account-registry.ts";
+import { AccountSource, layerAccounts, Recipes } from "./accounts.ts";
+import { PlatformTools } from "./admission.ts";
+import { listAccounts } from "./catalog-actions.ts";
+import { mirrorLayout } from "./daemon.ts";
+import { AccountLease, layerPlatformDispatcher, PlatformDispatcher } from "./dispatch.ts";
+import { owner, Principal } from "./profiles.ts";
+import { layerSettings } from "./settings.ts";
+
+type Registry = AccountRegistry["Service"];
+
+const decodeAccess = Schema.decodeUnknownSync(GrantAccess);
+
+const opened = async (root: string) => {
+  const scope = Effect.runSync(Scope.make());
+  const context = await Effect.runPromise(Scope.provide(Layer.build(layerRegistered.pipe(Layer.provideMerge(layerAccountRegistry(root)))), scope));
+  return { registry: Context.get(context, AccountRegistry), source: Context.get(context, AccountSource), close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+};
+
+const within = async <A>(root: string, use: (opened: { readonly registry: Registry; readonly source: AccountSource["Service"] }) => Promise<A>) => {
+  const { close, ...held } = await opened(root);
+  try {
+    return await use(held);
+  } finally {
+    await close();
+  }
+};
+
+const rowsOf = (registry: Registry) => Effect.runPromise(registry.known);
+
+const enrolledIn = async (registry: Registry, on = integration) => {
+  const account = freshSelector();
+  expect(await Effect.runPromise(registry.enrol(account, on, "several"))).toEqual({ _tag: "Done", account, connection: 1 });
+  return account;
+};
+
+const fenced = (root: string) => {
+  const { fence } = mirrorLayout(root);
+  fs.mkdirSync(path.dirname(fence), { recursive: true });
+  fs.writeFileSync(fence, "a store of this device");
+};
+
+const filesIn = (root: string) =>
+  fs
+    .readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((name) => fs.statSync(path.join(root, name)).isFile())
+    .sort()
+    .map((name) => [name, fs.readFileSync(path.join(root, name)).toString("base64")]);
+
+const holding = `
+import { Database } from "bun:sqlite";
+const db = new Database(process.env.REGISTRY);
+db.exec("PRAGMA locking_mode = EXCLUSIVE");
+db.exec("BEGIN IMMEDIATE");
+console.log("held");
+await Bun.sleep(500);
+db.exec("COMMIT");
+db.close();
+`.replaceAll("\n", " ");
+
+const kinds = ["enrol", "pause", "resume", "disconnect", "connect", "signedOut", "signedIn", "late", "start", "kill"] as const;
+
+type Kind = (typeof kinds)[number];
+
+type Event = { readonly kind: Kind; readonly target: number };
+
+const generator = (seed: number) => {
+  let state = seed >>> 0;
+  return (bound: number) => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) % bound;
+  };
+};
+
+const sequences = (count: number, seed: number) => {
+  const draw = generator(seed);
+  return Array.from({ length: count }, () => [
+    { kind: "enrol" as const, target: 0 },
+    ...Array.from({ length: 1 + draw(12) }, (): Event => ({ kind: kinds[draw(kinds.length)] ?? "start", target: draw(4) })),
+  ]);
+};
+
+const ownerEvents = { pause: "Pause", resume: "Resume", disconnect: "Disconnect" } as const;
+
+const violationsOf = async (events: ReadonlyArray<Event>, directory: string) => {
+  let root = path.join(directory, "0");
+  let held = await opened(root);
+  const broken: Array<string> = [];
+  const earlier = new Map<string, number>();
+  const same = (law: string, left: unknown, right: unknown) => {
+    if (JSON.stringify(left) !== JSON.stringify(right)) broken.push(`${law}: ${JSON.stringify(left)} became ${JSON.stringify(right)}`);
+  };
+  try {
+    for (const [at, { kind, target }] of events.entries()) {
+      const before = await rowsOf(held.registry);
+      const row = before[target % Math.max(1, before.length)];
+      const others = (rows: ReadonlyArray<Registered>) => rows.filter(({ account }) => account !== row?.account);
+      if (kind === "enrol" || row === undefined) {
+        const account = await enrolledIn(held.registry);
+        const rows = await rowsOf(held.registry);
+        same("an enrolment leaves the others as they are", before, rows.filter((candidate) => candidate.account !== account));
+        same("no number comes twice", rows.length, new Set(rows.map(({ number }) => number)).size);
+        continue;
+      }
+      if (kind === "start" || kind === "kill") {
+        if (kind === "kill") {
+          const copy = path.join(directory, `${at + 1}`);
+          fs.cpSync(root, copy, { recursive: true, filter: (file) => !file.endsWith("-shm") });
+          root = copy;
+        }
+        await held.close();
+        held = await opened(root);
+        same(`a ${kind} keeps every account`, before, await rowsOf(held.registry));
+        continue;
+      }
+      const connection = row.held?.connection ?? 0;
+      const { registry } = held;
+      if (kind === "late") {
+        const old = earlier.get(row.account);
+        if (old === undefined) continue;
+        await Effect.runPromise(registry.apply(row.account, { _tag: "SignedOutSeen", connection: old }));
+        await Effect.runPromise(registry.apply(row.account, { _tag: "SignedInSeen", connection: old }));
+        await Effect.runPromise(registry.connect(row.account, old, "several"));
+        same("an answer from before a disconnect or a connect changes nothing", before, await rowsOf(registry));
+        continue;
+      }
+      let started = false;
+      if (kind === "connect") started = (await Effect.runPromise(registry.connect(row.account, connection, "several")))._tag === "Done";
+      else if (kind === "signedOut" || kind === "signedIn") await Effect.runPromise(registry.apply(row.account, { _tag: kind === "signedOut" ? "SignedOutSeen" : "SignedInSeen", connection }));
+      else {
+        const event = { _tag: ownerEvents[kind] };
+        const first = await Effect.runPromise(registry.apply(row.account, event));
+        started = kind === "disconnect" && first._tag === "Moved";
+        const once = await rowsOf(registry);
+        const second = await Effect.runPromise(registry.apply(row.account, event));
+        same(`a second ${kind} changes nothing`, once, await rowsOf(registry));
+        same(`a second ${kind} answers like the first`, first._tag === "Moved" ? "Unchanged" : first._tag, second._tag);
+      }
+      const rows = await rowsOf(registry);
+      if (started) earlier.set(row.account, connection);
+      same("an event on one account leaves the others as they are", others(before), others(rows));
+      same("an account keeps its number", row.number, rows.find(({ account }) => account === row.account)?.number);
+    }
+    return broken;
+  } finally {
+    await held.close();
+  }
+};
+
+describe("the registry of accounts", () => {
+  test("keeps its laws over 200 generated sequences with starts and kills", async () => {
+    const directory = scratch("registry-laws");
+    const broken: Array<unknown> = [];
+    for (const [at, events] of sequences(200, 20_261_223).entries()) {
+      const violations = await violationsOf(events, path.join(directory, `${at}`));
+      if (violations.length > 0) broken.push({ events: events.map(({ kind, target }) => `${kind} ${target}`).join(", "), violations });
+    }
+    expect(broken).toEqual([]);
+  });
+
+  test("a start creates it for the owner of the device alone", async () => {
+    const root = scratch("registry-new");
+    await within(root, async ({ registry }) => {
+      await enrolledIn(registry);
+      const files = ["accounts.sqlite", "accounts.sqlite-shm", "accounts.sqlite-wal"];
+      expect(fs.readdirSync(root).sort()).toEqual(files);
+      if (process.platform !== "win32") expect(files.map((name) => fs.statSync(path.join(root, name)).mode & 0o777)).toEqual([0o600, 0o600, 0o600]);
+    });
+  });
+
+  test("a kill before it is whole, and one before the first store, leave a device that can take an account", async () => {
+    const root = scratch("registry-kill");
+    fs.writeFileSync(`${registryFile(root)}.partial`, "half a file");
+    await within(root, async ({ registry }) => expect(await rowsOf(registry)).toEqual([]));
+    fenced(root);
+    await within(root, async ({ registry }) => void (await enrolledIn(registry)));
+  });
+
+  test.each([
+    ["missing", async () => {}],
+    ["empty", async (root: string) => fs.writeFileSync(registryFile(root), "")],
+    ["damaged", async (root: string) => fs.writeFileSync(registryFile(root), "no registry, ".repeat(400))],
+    [
+      "without its table",
+      async (root: string) => {
+        await within(root, async ({ registry }) => enrolledIn(registry));
+        const db = new Database(registryFile(root));
+        db.exec("DROP TABLE account");
+        db.close();
+      },
+    ],
+    [
+      "of a later version",
+      async (root: string) => {
+        await within(root, async ({ registry }) => enrolledIn(registry));
+        const db = new Database(registryFile(root));
+        db.exec("PRAGMA user_version = 2");
+        db.close();
+      },
+    ],
+  ] as const)("a registry that is %s beside a store of the device answers StoreRefused, holds no account active and stays as it is", async (_, prepare) => {
+    const root = scratch("registry-unread");
+    await prepare(root);
+    fenced(root);
+    const before = filesIn(root);
+    const seen = await within(root, async ({ registry, source }) => {
+      const failure = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.map(Effect.flip(effect), ({ _tag }) => _tag));
+      return {
+        known: await failure(source.known),
+        current: await Effect.runPromise(source.current),
+        paused: await failure(registry.apply(freshSelector(), { _tag: "Pause" })),
+        enrolled: await Effect.runPromise(registry.enrol(freshSelector(), integration, "one")),
+        connected: await Effect.runPromise(registry.connect(freshSelector(), 1, "one")),
+      };
+    });
+    expect(seen).toEqual({ known: "StoreRefused", current: [], paused: "StoreRefused", enrolled: { _tag: "Unclear" }, connected: { _tag: "Unclear" } });
+    expect(filesIn(root)).toEqual(before);
+  });
+
+  test("a site with the limit one takes no second connected account, and a removed one comes back once the other is gone", async () => {
+    await within(scratch("registry-limit"), async ({ registry }) => {
+      const run = Effect.runPromise;
+      const [first, second] = [freshSelector(), freshSelector()];
+      const seen = [
+        await run(registry.enrol(first, integration, "one")),
+        await run(Effect.andThen(registry.apply(first, { _tag: "Pause" }), registry.enrol(second, integration, "one"))),
+        await run(registry.connect(first, 1, "one")),
+        await run(Effect.andThen(registry.apply(first, { _tag: "Disconnect" }), registry.enrol(second, integration, "one"))),
+        await run(registry.connect(first, 3, "one")),
+        await run(Effect.andThen(registry.apply(second, { _tag: "Disconnect" }), registry.connect(first, 3, "one"))),
+      ];
+      expect(seen).toEqual([
+        { _tag: "Done", account: first, connection: 1 },
+        { _tag: "Void", reason: "limit" },
+        { _tag: "Done", account: first, connection: 2 },
+        { _tag: "Done", account: second, connection: 1 },
+        { _tag: "Void", reason: "limit" },
+        { _tag: "Done", account: first, connection: 4 },
+      ]);
+    });
+  });
+
+  test("a write that fails is unclear, and no account is active once the rows cannot be read", async () => {
+    const root = scratch("registry-failed");
+    await within(root, async ({ registry, source }) => {
+      const account = await enrolledIn(registry);
+      const db = new Database(registryFile(root));
+      db.exec("DROP TABLE account");
+      db.close();
+      const seen = [await Effect.runPromise(registry.enrol(freshSelector(), integration, "several")), await Effect.runPromise(registry.connect(account, 1, "several"))];
+      expect({ seen, known: await Effect.runPromise(Effect.map(Effect.flip(source.known), ({ _tag }) => _tag)), current: await Effect.runPromise(source.current) }).toEqual({ seen: [{ _tag: "Unclear" }, { _tag: "Unclear" }], known: "StoreRefused", current: [] });
+    });
+  });
+
+  test("a new one takes no account from the log of a lost one", async () => {
+    const [lost, root] = [scratch("registry-lost"), scratch("registry-anew")];
+    await within(lost, async ({ registry }) => {
+      await enrolledIn(registry);
+      fs.copyFileSync(`${registryFile(lost)}-wal`, `${registryFile(root)}-wal`);
+    });
+    await within(root, async ({ registry }) => {
+      expect(await rowsOf(registry)).toEqual([]);
+      await enrolledIn(registry);
+    });
+  });
+
+  test("a start waits while another process holds it for a moment", async () => {
+    const root = scratch("registry-held");
+    const account = await within(root, async ({ registry }) => enrolledIn(registry));
+    const holder = Bun.spawn([process.execPath, "-e", holding], { env: { ...process.env, REGISTRY: registryFile(root) }, stdout: "pipe", stderr: "inherit" });
+    await holder.stdout.getReader().read();
+    await within(root, async ({ registry }) => expect((await rowsOf(registry)).map((row) => row.account)).toEqual([account]));
+    expect(await holder.exited).toBe(0);
+  });
+
+  test("a publication that writes nothing names its reason", async () => {
+    await within(scratch("registry-void"), async ({ registry }) => {
+      const account = await enrolledIn(registry);
+      const before = await rowsOf(registry);
+      const seen = [await Effect.runPromise(registry.enrol(account, "other", "several")), await Effect.runPromise(registry.connect(account, 2, "several")), await Effect.runPromise(registry.connect(freshSelector(), 1, "several"))];
+      expect({ seen, rows: await rowsOf(registry) }).toEqual({
+        seen: [
+          { _tag: "Void", reason: "exists" },
+          { _tag: "Void", reason: "number" },
+          { _tag: "Void", reason: "absent" },
+        ],
+        rows: before,
+      });
+    });
+  });
+
+  test.each([
+    ["placement", "cloud"],
+    ["state", "resting"],
+  ])("an account whose stored %s this version does not know is unsupported, inactive and unchanged", async (column, value) => {
+    const root = scratch("registry-unsupported");
+    const account = await within(root, async ({ registry }) => enrolledIn(registry));
+    const db = new Database(registryFile(root));
+    db.exec(`UPDATE account SET ${column} = '${value}'`);
+    db.close();
+    await within(root, async ({ registry, source }) => {
+      const before = await rowsOf(registry);
+      const [paused, connected] = [await Effect.runPromise(registry.apply(account, { _tag: "Pause" })), await Effect.runPromise(registry.connect(account, 1, "several"))];
+      expect({ states: (await Effect.runPromise(source.known)).map(({ state }) => state), current: await Effect.runPromise(source.current), paused, connected, rows: await rowsOf(registry) }).toEqual({
+        states: ["unsupported"],
+        current: [],
+        paused: { _tag: "Absent" },
+        connected: { _tag: "Void", reason: "absent" },
+        rows: before,
+      });
+    });
+  });
+
+  test("publishes an account that joins, pauses and leaves, and stays silent when only its sign-in changes", async () => {
+    await within(scratch("registry-changes"), async ({ registry, source }) => {
+      const account = freshSelector();
+      const seen = await Effect.runPromise(
+        Effect.gen(function* () {
+          const subscribed = yield* Deferred.make<void>();
+          const collected = yield* source.changes.pipe(
+            Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+            Stream.take(4),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* Deferred.await(subscribed);
+          yield* registry.enrol(account, integration, "one");
+          yield* registry.apply(account, { _tag: "SignedOutSeen", connection: 1 });
+          yield* registry.apply(account, { _tag: "Pause" });
+          yield* registry.apply(account, { _tag: "Disconnect" });
+          return yield* Fiber.join(collected);
+        }),
+      );
+      expect([...seen].map((rows) => rows.map(({ account: named, paused }) => [named === account, paused]))).toEqual([[], [[true, false]], [[true, true]], []]);
+    });
+  });
+});
+
+describe("an engine over the registry", () => {
+  test("lists after each start the accounts that joined before, each with its number, one that left included", async () => {
+    const root = scratch("registry-engine");
+    const [first, second] = await within(root, async ({ registry }) => {
+      const joined = [await enrolledIn(registry), await enrolledIn(registry)] as const;
+      await Effect.runPromise(Effect.andThen(registry.apply(joined[0], { _tag: "Disconnect" }), registry.apply(joined[1], { _tag: "SignedOutSeen", connection: 1 })));
+      return joined;
+    });
+    const listed = async () => {
+      const target = testEndpoint(scratch("registry-endpoint"));
+      const engine = runDaemon(platformAt(root).place, target);
+      await engine.announced;
+      try {
+        return await callAction(target, "account list", {});
+      } finally {
+        await engine.stop();
+      }
+    };
+    const expected = {
+      accounts: [
+        { selector: first, label: `${integration} 1`, integration, executionPlacement: "device", state: "disconnected" },
+        { selector: second, label: `${integration} 2`, integration, executionPlacement: "device", state: "signedOut" },
+      ],
+    };
+    expect([await listed(), await listed()]).toEqual([expected, expected]);
+  });
+
+  test("refuses a Save of an assistant's access while the accounts cannot be read, and leaves the access as it was", async () => {
+    const root = scratch("registry-save");
+    fs.writeFileSync(registryFile(root), "no registry, ".repeat(400));
+    const target = testEndpoint(scratch("registry-save-endpoint"));
+    const engine = runDaemon(platformAt(root).place, target);
+    await engine.announced;
+    try {
+      const access = async () => decodeAccess(await callAction(target, "client access", { principal: { entry: "stdio", profile: "default" } }));
+      const { grant, revision } = await access();
+      const lowered = { grant: { ...grant, selection: { kind: "allAccounts" as const, defaultLevel: "read" as const } }, expectedRevision: revision, edit: noEdit };
+      const saved = await callAction(target, "client grant", lowered).then(
+        () => "saved",
+        (error: { readonly _tag: string }) => error._tag,
+      );
+      expect({ saved, after: await access() }).toEqual({ saved: "StoreRefused", after: { grant, revision } });
+    } finally {
+      await engine.stop();
+    }
+  });
+
+  test("keeps the account and its tools while the key service is locked, and answers a call with StoreLocked before any browser", async () => {
+    const root = scratch("registry-locked");
+    const account = await within(root, async ({ registry }) => enrolledIn(registry));
+    await seedAccounts(root, [account]);
+    const site = fixtureSite();
+    const { lease, acquired } = scriptedLease(() => Effect.succeed(site.executor));
+    const recipes = Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.some(fixtureLogo) });
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const services = yield* Layer.build(
+            layerPlatformDispatcher.pipe(
+              Layer.provideMerge(Layer.merge(layerAccounts, layerSettings)),
+              Layer.provideMerge(Layer.mergeAll(platformAt(root, { unavailable: () => true }).platform, layerRegistered.pipe(Layer.provide(layerAccountRegistry(root))), recipes, Layer.succeed(AccountLease)(lease))),
+              Layer.provide(Layer.succeed(Unicode)(unicode)),
+            ),
+          );
+          const { accounts } = yield* Effect.provideContext(listAccounts, Context.add(services, Principal, owner));
+          const tools = yield* Context.get(services, PlatformTools).current;
+          const call = yield* Effect.result(Context.get(services, PlatformDispatcher).call({ tool: "whoami", account, input: {}, controls: {} }, owner));
+          return { states: accounts.map(({ selector, state }) => [selector, state]), listed: tools.some(({ name }) => name === "whoami"), call: Result.isFailure(call) ? call.failure._tag : "answered" };
+        }),
+      ),
+    );
+    expect({ ...seen, acquired: acquired(), requests: site.requests() }).toEqual({ states: [[account, "active"]], listed: true, call: "StoreLocked", acquired: [], requests: [] });
+  });
+});

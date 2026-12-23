@@ -15,7 +15,7 @@ import { Unicode } from "@ownmcp/mirror/unicode";
 import { preface } from "@ownmcp/protocol/interface";
 import { Clock, type Duration, Effect, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
 import { Reactivity } from "effect/reactivity";
-import { AccountSource, type Enrolled, Recipes } from "../src/accounts.ts";
+import { AccountSource, type Enrolled, type Known, Recipes } from "../src/accounts.ts";
 import { mirrorLayout, type MirrorPlace, type Stores, storesFor } from "../src/daemon.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
@@ -382,9 +382,11 @@ export const fixtureRecipes: ReadonlyMap<string, CompiledRecipe> = new Map([
   [openIntegration, openRecipe],
 ]);
 
+const knownOf = ({ account, integration, paused }: Enrolled, at: number): Known => ({ account, integration, number: at + 1, placement: "device", state: paused ? "paused" : "active" });
+
 const sourceOf = (accounts: Source, recipes = fixtureRecipes) =>
   Layer.mergeAll(
-    Layer.succeed(AccountSource)({ device: "device-1", current: SubscriptionRef.get(accounts), changes: SubscriptionRef.changes(accounts) }),
+    Layer.succeed(AccountSource)({ device: "device-1", known: Effect.map(SubscriptionRef.get(accounts), (held) => held.map(knownOf)), current: SubscriptionRef.get(accounts), changes: SubscriptionRef.changes(accounts) }),
     Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: (named) => (recipes.has(named) ? Option.some(fixtureLogo) : Option.none()) }),
   );
 

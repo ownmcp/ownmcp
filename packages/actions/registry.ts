@@ -281,7 +281,7 @@ export const clientUndo = action("client undo", {
 });
 
 export const accountList = action("account list", {
-  description: "Lists the accounts on this device: every account for the owner, and for a client the accounts its grant opens at read or read and write. Each account has its selector, label, integration and state: active, paused or signed out. The list is sorted by integration, then selector.",
+  description: "Lists the accounts on this device: every account for the owner, and for a client the accounts its grant opens at read or read and write. Each account has its selector, label, integration, execution placement and state: active, paused, signed out, disconnected or unsupported. A disconnected account keeps its stored data, and no tool runs on it. The execution placement device is the only one this version supports. An account with another one is unsupported, and no tool runs on it. The list is sorted by integration, then by the number in the label.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",

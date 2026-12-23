@@ -1,3 +1,5 @@
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { AccountState } from "@ownmcp/contracts/grant";
 import type { CurrentTool, Resource } from "@ownmcp/core/grant";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Context, Effect, Layer, Option, Stream } from "effect";
@@ -7,9 +9,16 @@ export type Binding = { readonly origin: string; readonly subject: string | unde
 
 export type Enrolled = { readonly account: string; readonly integration: string; readonly paused: boolean; readonly bindings: ReadonlyArray<Binding> };
 
+export type Known = { readonly account: string; readonly integration: string; readonly number: number; readonly placement: string; readonly state: AccountState };
+
 export class AccountSource extends Context.Service<
   AccountSource,
-  { readonly device: string; readonly current: Effect.Effect<ReadonlyArray<Enrolled>>; readonly changes: Stream.Stream<ReadonlyArray<Enrolled>> }
+  {
+    readonly device: string;
+    readonly known: Effect.Effect<ReadonlyArray<Known>, CatalogError>;
+    readonly current: Effect.Effect<ReadonlyArray<Enrolled>>;
+    readonly changes: Stream.Stream<ReadonlyArray<Enrolled>>;
+  }
 >()("ownmcp/engine/AccountSource") {}
 
 export class Recipes extends Context.Service<
@@ -19,13 +28,15 @@ export class Recipes extends Context.Service<
 
 export type Integration = { readonly recipe: CompiledRecipe; readonly logo: string };
 
-export type Installed = { readonly enrolled: Effect.Effect<ReadonlyArray<Enrolled>>; readonly integrationOf: (integration: string) => Option.Option<Integration> };
+export type Installed = { readonly known: AccountSource["Service"]["known"]; readonly integrationOf: (integration: string) => Option.Option<Integration> };
 
-export const Installed = Context.Reference<Installed>("ownmcp/engine/Installed", { defaultValue: () => ({ enrolled: Effect.succeed([]), integrationOf: () => Option.none() }) });
+export const Installed = Context.Reference<Installed>("ownmcp/engine/Installed", { defaultValue: () => ({ known: Effect.succeed([]), integrationOf: () => Option.none() }) });
 
-export const layerNoSource: Layer.Layer<AccountSource | Recipes> = Layer.mergeAll(
-  Layer.succeed(AccountSource)({ device: "", current: Effect.succeed([]), changes: Stream.make([]) }),
-  Layer.succeed(Recipes)({ of: () => Option.none(), logoOf: () => Option.none() }),
+export const layerNoRecipes = Layer.succeed(Recipes)({ of: () => Option.none(), logoOf: () => Option.none() });
+
+export const layerNoSource: Layer.Layer<AccountSource | Recipes> = Layer.merge(
+  Layer.succeed(AccountSource)({ device: "", known: Effect.succeed([]), current: Effect.succeed([]), changes: Stream.make([]) }),
+  layerNoRecipes,
 );
 
 export const integrationsOf = (enrolled: ReadonlyArray<Enrolled>) => [...new Set(enrolled.map(({ integration }) => integration))];
@@ -42,6 +53,6 @@ export const layerAccounts: Layer.Layer<Accounts | PlatformTools, never, Account
     const tools: PlatformTools["Service"] = {
       current: Effect.map(source.current, (enrolled) => integrationsOf(enrolled).flatMap((integration) => Option.match(recipes.of(integration), { onNone: () => [], onSome: (recipe) => toolsOf(integration, recipe) }))),
     };
-    return Context.make(Accounts, accounts).pipe(Context.add(PlatformTools, tools), Context.add(Installed, { enrolled: source.current, integrationOf: (integration) => Option.all({ recipe: recipes.of(integration), logo: recipes.logoOf(integration) }) }));
+    return Context.make(Accounts, accounts).pipe(Context.add(PlatformTools, tools), Context.add(Installed, { known: source.known, integrationOf: (integration) => Option.all({ recipe: recipes.of(integration), logo: recipes.logoOf(integration) }) }));
   }),
 );

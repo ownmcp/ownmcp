@@ -11,7 +11,7 @@ type Listener = { readonly onmessage: (message: unknown) => void };
 
 type Restart = { readonly episode: number; readonly settle: (accepted: boolean) => void };
 
-type Listed = { readonly selector: string; readonly label: string; readonly integration: string; readonly state: "active" | "paused" | "signedOut" };
+type Listed = { readonly selector: string; readonly label: string; readonly integration: string; readonly state: "active" | "paused" | "signedOut" | "disconnected" };
 
 type Offered = { readonly name: string; readonly effect: "read" | "write"; readonly origins: readonly string[]; readonly group?: string; readonly entities: readonly { readonly id: string; readonly label?: string }[] };
 
@@ -177,7 +177,7 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "storage reclaim":
       return reclaimed(payload);
     case "account list":
-      return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts } : { refused: window.ownmcpShell.accountsFailing };
+      return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device" })) } : { refused: window.ownmcpShell.accountsFailing };
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
       const offering = typeof integration === "string" ? access.integrations[integration] : undefined;
