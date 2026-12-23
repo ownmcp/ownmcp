@@ -50,6 +50,8 @@ const hiddenWithin = Duration.seconds(5);
 
 const hiddenRetry = Schedule.spaced(Duration.millis(25));
 
+const pagesAskedAgain = Schedule.spaced(Duration.seconds(1));
+
 const pagesClosedWithin = Duration.seconds(5);
 
 const hiddenViewport = { width: 1280, height: 720, deviceScaleFactor: 0, mobile: false };
@@ -234,8 +236,7 @@ const signInPage = (chrome: Generation, origin: string, end: (why: WindowEnd) =>
           if (event.method === "Target.targetCreated" && isPageCreated(event.params)) opened.add(event.params.targetInfo.targetId);
           if (event.method !== "Target.targetDestroyed") continue;
           if (isDestroyed(event.params)) opened.delete(event.params.targetId);
-          const pages = yield* Effect.option(pagesOf(chrome));
-          if (Option.isSome(pages) && pages.value.length === 0) return yield* end("personClosed");
+          if ((yield* Effect.retry(pagesOf(chrome), pagesAskedAgain)).length === 0) return yield* end("personClosed");
         }
       }),
     );
