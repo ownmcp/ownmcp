@@ -76,6 +76,7 @@ export class FixtureSite extends Context.Service<
     readonly reply: (operation: WriteOperation, replies: readonly Reply[]) => Effect.Effect<void>;
     readonly misdirect: (requests: number) => Effect.Effect<void>;
     readonly dropReply: Effect.Effect<void>;
+    readonly limitRepeats: (retryAfter: string) => Effect.Effect<void>;
     readonly sendSignedOutAway: Effect.Effect<void>;
     readonly messages: (account: AccountId, conversationId: string) => Effect.Effect<readonly Message[]>;
   }
@@ -159,7 +160,7 @@ const conversationRead = (state: State, cookies: CookieJar, id: string) =>
 
 const composeRead = (state: State, cookies: CookieJar, url: URL) =>
   signedIn(state, cookies, (account) =>
-    Effect.flatMap(state.conversation(account, url.searchParams.get("conversation") ?? ""), (conversation) =>
+    Effect.flatMap(Effect.andThen(state.pass("compose", "before"), state.conversation(account, url.searchParams.get("conversation") ?? "")), (conversation) =>
       Option.isNone(conversation)
         ? Effect.succeed(failure(404, "not-found"))
         : Effect.map(state.issueToken(account, conversation.value.id), (token) => HttpServerResponse.jsonUnsafe({ account, token }, { headers: uncached })),
@@ -238,7 +239,7 @@ const connectFinish = (state: State) =>
 const seen = (state: State, cookies: CookieJar) =>
   Effect.flatMap(state.session(cookies[sessionCookie]), (session) => Effect.as(Option.isSome(session) ? state.request("seen") : Effect.void, HttpServerResponse.empty({ status: 204 })));
 
-const limitedBy = (body: unknown) => HttpServerResponse.jsonUnsafe(body, { status: 429, headers: { "retry-after": String(writeRetryAfter) } });
+const limitedBy = (body: unknown, after = String(writeRetryAfter)) => HttpServerResponse.jsonUnsafe(body, { status: 429, headers: { "retry-after": after } });
 
 const outcomeResponse = (origin: string, outcome: Outcome) => {
   switch (outcome.reply) {
@@ -292,6 +293,8 @@ const write = (state: State, csrf: CsrfOptions, operation: WriteOperation, input
     const conversation = yield* state.conversation(account, input.conversationId);
     if (Option.isNone(conversation)) return { response: failure(404, "not-found"), applied: false };
     const check = yield* state.spendToken(account, conversation.value.id, token);
+    const repeatsAfter = yield* state.repeatsAfter;
+    if (check === "used" && repeatsAfter !== undefined) return { response: limitedBy({ applied: false, token }, repeatsAfter), applied: false };
     if (check === "used") return { response: HttpServerResponse.jsonUnsafe({ error: "token-used", token }, { status: 409 }), applied: false };
     if (check === "invalid") return { response: HttpServerResponse.jsonUnsafe({ error: "token", applied: false, token }, { status: 409 }), applied: false };
     const outcome = yield* state.write(operation, account, conversation.value, body.value.text, token);
@@ -631,6 +634,7 @@ export const make = (options: SiteOptions = {}) =>
       reply: state.reply,
       misdirect: state.misdirect,
       dropReply: state.dropReply,
+      limitRepeats: state.limitRepeats,
       sendSignedOutAway: Effect.sync(() => {
         signedOutLeaves = true;
       }),

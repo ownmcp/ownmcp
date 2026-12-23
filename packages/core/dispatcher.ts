@@ -1,7 +1,7 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import type { Attribution, Observation, RowAttribution } from "@ownmcp/contracts/result";
-import { Cause, Clock, DateTime, Deferred, Duration, Effect, Layer, Option, Result, Schema } from "effect";
+import { Cause, Clock, DateTime, Deferred, Duration, Effect, Exit, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { SqlError } from "effect/sql";
 import {
@@ -27,6 +27,7 @@ import {
   Throttled,
   tokenThenWrite,
   type UpstreamChanged,
+  type WriteRole,
 } from "./executor.ts";
 import { type Authorities, authorize, type Effect as Access, Expired, type Fenced, grantDenied, type GrantDenied, isWrite as grantsWrite, type Scope, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
@@ -66,7 +67,7 @@ export type WriteTask = {
   readonly kind: "tokenThenWrite";
   readonly live: Role<Json, string>;
   readonly token: Role<Json, unknown>;
-  readonly write: Role<{ readonly input: Json; readonly token: unknown }, Json>;
+  readonly write: WriteRole<{ readonly input: Json; readonly token: unknown }, Json>;
   readonly target: (input: Json) => string;
 };
 
@@ -196,6 +197,8 @@ const storeLocked: ToolResultError = { _tag: "StoreLocked" };
 const outcomeUnknown: ToolResultError = { _tag: "OutcomeUnknown" };
 
 const networkUnavailable: ToolResultError = { _tag: "NetworkUnavailable" };
+
+const attemptRejected: ToolResultError = { _tag: "AttemptRejected" };
 
 const toolErrorOf = (failure: Failure, lost: ToolResultError = outcomeUnknown): ToolResultError => {
   if (failure._tag === "ReplyLost") return lost;
@@ -344,8 +347,12 @@ const observedRows = (binding: ReadBinding, value: Json) => (binding.rows === un
 
 const freshOnWrite: ToolResultError = { _tag: "InputInvalid", details: [{ origin: "core", text: "fresh reads past the mirror, so a write takes no fresh." }], paths: ["/fresh"] };
 
-const receiptOf = (claim: Claim | undefined): Effect.Effect<Dispatched, ToolResultError> =>
-  claim === undefined || claim.outcome === null || claim.outcome === "maybe_committed" ? Effect.fail(outcomeUnknown) : Effect.succeed({ value: { duplicateOf: claim.id, outcome: claim.outcome } satisfies Receipt });
+const receiptOf = (claim: Claim): Effect.Effect<Dispatched, ToolResultError> => {
+  if (claim.outcome === "committed") return Effect.succeed({ value: { duplicateOf: claim.id, outcome: claim.outcome } satisfies Receipt });
+  return Effect.fail(claim.outcome === "rejected" || claim.outcome === "not_sent" ? attemptRejected : outcomeUnknown);
+};
+
+const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "SessionUnavailable";
 
 const provedUnchanged = (claim: Claim | undefined) => claim !== undefined && (claim.state === "claimed" || claim.outcome === "not_sent" || claim.outcome === "rejected");
 
@@ -365,7 +372,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
     const unpaused = Effect.mapError(whileOpen(Effect.void), catalogErrorOf);
     const answers = yield* Effect.serviceOption(MirrorAnswers);
     const pages = yield* Effect.serviceOption(MirrorPages);
-    const held = new Map<string, Deferred.Deferred<void>>();
+    const held = new Map<string, Deferred.Deferred<Option.Option<ToolResultError>>>();
 
     const budgetsOf = ({ limits, zone }: Snapshot) => {
       const made = new Map<string, Budget>();
@@ -621,25 +628,20 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           yield* Effect.logWarning(`The integration cannot read the reply to ${failure.operation} of the tool ${tool}, so it needs a repair.`);
           return yield* Effect.fail(toolErrorOf(failure));
         }
-        if (failure._tag === "ProofFailed") {
+        if (stoppedBeforeTheSite(failure)) {
           yield* cooledDown(binding, failure);
-          yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), historyOf(failure));
+          yield* settled(claim, withSpent({ outcome: "rejected", retry: "as_is" }, spent()), historyOf(failure));
           return yield* Effect.fail(toolErrorOf(failure));
         }
         if (failure._tag === "Throttled" && failure.zeroEffect) {
-          yield* coolDown(binding, failure.until);
-          yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), "cooldown");
-          return yield* Effect.fail(toolErrorOf(failure));
+          yield* settled(claim, withSpent({ outcome: "rejected", cooldownUntil: failure.until }, spent()), "cooldown");
+          return yield* Effect.fail<ToolResultError>({ _tag: "Cooldown", until: DateTime.makeUnsafe(failure.until), untilOrigin: "provider", attempted: true });
         }
         if (failure._tag === "Throttled") {
           yield* settled(claim, { outcome: "maybe_committed", cooldownUntil: failure.until }, "cooldown");
           return yield* Effect.fail(outcomeUnknown);
         }
-        if (failure._tag === "AccountPaused") {
-          yield* settled(claim, withSpent({ outcome: "rejected", retry: "as_is" }, spent()), historyOf(failure));
-          return yield* Effect.fail(toolErrorOf(failure));
-        }
-        if (failure._tag === "Rejected" || failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "OriginDenied" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
+        if (failure._tag === "Rejected" || failure._tag === "SessionChanged" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
           yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), historyOf(failure));
           return yield* Effect.fail(toolErrorOf(failure));
         }
@@ -671,16 +673,19 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         return yield* receiptOf(claim);
       });
 
-    const followed = (claim: string) =>
-      Effect.flatMap(Effect.orDie(journal.find(claim)), (found): Effect.Effect<Dispatched, ToolResultError | Unsent> =>
-        found?.state === "claimed" || found?.state === "released" ? Effect.fail(new Unsent()) : recorded(found),
-      );
+    const followed = (claim: string, answered: Option.Option<ToolResultError> = Option.none()) =>
+      Effect.gen(function* () {
+        const found = yield* Effect.orDie(journal.find(claim));
+        const attempt = Option.getOrUndefined(yield* Effect.orDie(journal.attemptOf(claim)));
+        if (attempt?.state === "rejected" && attempt.retry === "never") return yield* Effect.fail(Option.getOrElse(answered, () => attemptRejected));
+        return yield* provedUnchanged(found) ? Effect.fail(new Unsent()) : recorded(found);
+      });
 
     const attempted = (tool: string, binding: WriteBinding, input: Json, admittedAs: (claim: string) => void) =>
       Effect.gen(function* () {
         const split = splitControls(input);
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
-        const done = yield* Deferred.make<void>();
+        const done = yield* Deferred.make<Option.Option<ToolResultError>>();
         const { content, controls } = split.success;
         if (controls.fresh !== undefined) return yield* Effect.fail(freshOnWrite);
         const refusal = unfit(binding, content);
@@ -708,16 +713,14 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         admittedAs(claim.id);
         const running = held.get(claim.id);
         if (running !== undefined) {
-          yield* Deferred.await(running);
-          return yield* followed(claim.id);
+          return yield* followed(claim.id, yield* Deferred.await(running));
         }
         if (_tag === "Duplicate") return yield* Effect.flatMap(Effect.orDie(journal.find(claim.id)), recorded);
         held.set(claim.id, done);
-        return yield* Effect.ensuring(
-          resumed(tool, binding, claim, _tag === "Resumed", content),
+        return yield* Effect.onExit(resumed(tool, binding, claim, _tag === "Resumed", content), (exit) =>
           Effect.andThen(
             Effect.sync(() => held.delete(claim.id)),
-            Deferred.succeed(done, undefined),
+            Deferred.succeed(done, Option.filter(Exit.findErrorOption(exit), (error) => error._tag !== "Unsent")),
           ),
         );
       });

@@ -9,7 +9,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, openSchedule, type ReadBinding, type Session, settingsOf, type WhileOpen, type WriteBinding } from "./dispatcher.ts";
-import { AccountPaused, CommittedUnreadable, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
+import { AccountPaused, CeilingReached, CommittedUnreadable, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
@@ -42,6 +42,10 @@ type Blocked<T> = [T] extends [Effect.Effect<SessionReply, ExecutorFailure, neve
 export type AWriteToolWithoutBindingIsRefused = Holds<Fits<Record<never, never>, typeof send> extends false ? true : false>;
 export type AReadToolWithoutBindingKeepsItsHandler = Holds<Fits<Record<never, never>, typeof list>>;
 export type ASessionWriteOutsideTheHandoffFailsTheTypeCheck = Holds<Blocked<ReturnType<Executor["write"]>>>;
+
+type WriteReplyFailure = Effect.Error<ReturnType<WriteBinding["task"]["write"]["decode"]>>;
+
+export type AWriteReplyCannotEndAsStoppedBeforeTheSite = Holds<[Extract<WriteReplyFailure, OriginDenied | SessionUnavailable | AccountPaused | ProofFailed>] extends [never] ? true : false>;
 
 type Bound<T> = [T] extends [Session] ? true : false;
 
@@ -207,6 +211,7 @@ const storedHistory = (file: string) =>
   ).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer));
 
 const cooldown = (until: string) => ({ error: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until, untilOrigin: "provider" } } });
+const throttledWrite = (until: string) => ({ error: { class: "Cooldown", code: "cooldown", nextAction: { kind: "ask_before_new_attempt", after: until } } });
 const tooLarge = { error: { class: "ResultTooLarge", code: "result_too_large", nextAction: { kind: "correct_input" } } };
 const unknownOutcome = { error: { class: "OutcomeUnknown", code: "outcome_unknown", nextAction: { kind: "check_outcome" } } };
 const denied = { error: { class: "GrantDenied", code: "grant_denied", nextAction: { kind: "ask_the_user" } } };
@@ -677,7 +682,7 @@ describe("the dispatcher over the journal and the session executor", () => {
       ),
     );
     expect(observed).toEqual([
-      { result: cooldown("2026-12-10T09:02:00.000Z"), outcomes: ["rejected"], mutations: 1 },
+      { result: throttledWrite("2026-12-10T09:02:00.000Z"), outcomes: ["rejected"], mutations: 1 },
       { result: unknownOutcome, outcomes: ["maybe_committed"], mutations: 1 },
     ]);
   });
@@ -856,7 +861,7 @@ describe("the dispatcher over the journal and the session executor", () => {
     expect({ reads, writes }).toEqual({
       reads: { calls: [cooldown(until), cooldown(until)], sent: 1 },
       writes: [
-        { first: cooldown(until), next: cooldown(until), outcomes: ["rejected"], sent: 3 },
+        { first: throttledWrite(until), next: cooldown(until), outcomes: ["rejected"], sent: 3 },
         { first: unknownOutcome, next: cooldown(until), outcomes: ["maybe_committed"], sent: 3 },
       ],
     });
@@ -1867,6 +1872,329 @@ describe("the repeat of a write that never left", () => {
       }),
     );
     expect(observed).toEqual({ second: sent, third: receipt, mutations: 1, claims: ["released not_sent", "settled committed"] });
+  });
+});
+
+describe("the repeat of a write that ended after its dispatch marker", () => {
+  const hello = { text: "hello", intentId: "intent-1" };
+  const sent = { result: { text: "sent" } };
+  const receipt = { result: { duplicateOf: expect.any(String), outcome: "committed" } };
+  const attemptRejected = { error: { class: "AttemptRejected", code: "attempt_rejected", nextAction: { kind: "ask_before_new_attempt" } } };
+  const operation = "message.send";
+
+  const once = (failure: ExecutorFailure | SessionReply) => {
+    let failing = true;
+    return makeOrigin(
+      site(({ effect }) => {
+        if (effect !== "write" || !failing) return undefined;
+        failing = false;
+        return failure;
+      }),
+    );
+  };
+
+  const refusing = (reply: Rejected | SessionChanged | Throttled): WriteBinding["task"]["write"]["decode"] => (received) => (received.status === 403 ? Effect.fail(reply) : Effect.succeed({ text: "sent" }));
+
+  const repeated = (origin: ReturnType<typeof makeOrigin>, input: Json, decode: WriteBinding["task"]["write"]["decode"] = writeBinding.task.write.decode) =>
+    fresh((journal) =>
+      Effect.gen(function* () {
+        const call = yield* sending(journal, origin.executor, decode);
+        const first = yield* call(input);
+        const [claim] = yield* Effect.orDie(journal.claims);
+        const attempt = Option.getOrUndefined(yield* Effect.orDie(journal.attemptOf(claim?.id ?? "")));
+        yield* advance(60_000);
+        const calls = origin.mutations();
+        const second = yield* call(input);
+        return { failed: "error" in first, attempt, second, third: yield* call(input), sentAgain: origin.mutations() - calls };
+      }),
+    );
+
+  type Repeated = Awaited<ReturnType<typeof repeated>>;
+
+  test("a write stopped before it reached the site is sent once by the same call, and the next one gets its receipt", async () => {
+    const proofs = [
+      new Throttled({ operation, until: start + 2_000, zeroEffect: false }),
+      new Rejected({ operation, error: "SignedOut" }),
+      new Rejected({ operation, error: "AccountCheckpoint" }),
+      new Redirected({ operation }),
+      new UpstreamChanged({ operation, derived: "x-csrf-token" }),
+    ].map((failure) => new ProofFailed({ failure }));
+    const failures = [...proofs, new AccountPaused({ account: session.account }), new OriginDenied({ operation }), new SessionUnavailable({ account: session.account })];
+    const observed = await Promise.all(failures.map((failure) => repeated(once(failure), hello)));
+    expect(observed).toEqual(failures.map((): Repeated => ({ failed: true, attempt: { state: "rejected", retry: "as_is" }, second: sent, third: receipt, sentAgain: 1 })));
+  });
+
+  test("a write the site refused is never sent again, and each repeat says that the first attempt was refused", async () => {
+    const refused: SessionReply = { status: 403, headers: {}, body: "" };
+    const replies = [new Rejected({ operation, error: "RequestDenied" }), new SessionChanged({ account: session.account }), new Throttled({ operation, until: start + 2_000, zeroEffect: true })];
+    const byReply = await Promise.all(replies.map((reply) => repeated(once(refused), hello, refusing(reply))));
+    const byExecutor = await repeated(once(new SessionChanged({ account: session.account })), hello);
+    const expected: Repeated = { failed: true, attempt: { state: "rejected", retry: "never" }, second: attemptRejected, third: attemptRejected, sentAgain: 0 };
+    expect([...byReply, byExecutor]).toEqual([expected, expected, expected, expected]);
+  });
+
+  test("a write whose own reply was throttled names the time and asks for the user, and each repeat before and after that time is refused and sends nothing", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = once(throttled({ "retry-after": "120", "x-effect": "none" }));
+        const call = yield* sending(journal, origin.executor, writeBinding.task.write.decode);
+        const first = yield* call(hello);
+        const requests = origin.sent().length;
+        const early = yield* call(hello);
+        yield* advance(120_000);
+        return { first, early, late: yield* call(hello), sentAgain: origin.sent().length - requests };
+      }),
+    );
+    expect(observed).toEqual({ first: throttledWrite("2026-12-10T09:02:00.000Z"), early: attemptRejected, late: attemptRejected, sentAgain: 0 });
+  });
+
+  const limited = () => once(throttled({ "retry-after": "120", "x-effect": "none" }));
+  const unclear = () => once(throttled({ "retry-after": "120" }));
+  const until = "2026-12-10T09:02:00.000Z";
+  const decode = writeBinding.task.write.decode;
+
+  test("equal calls at once get the same advice after one request, whether the cooldown runs, lasts 0 s or lies in the past, and a call after both ends sends once", async () => {
+    const plain = { text: "hello" };
+    const run = (header: string) => together(once(throttled({ "retry-after": header, "x-effect": "none" })), [plain, plain], decode, [plain]);
+    const at = "2026-12-10T09:00:00.000Z";
+    const both = (time: string) => [throttledWrite(time), throttledWrite(time)];
+    expect({ running: await run("120"), zero: await run("0"), past: await run("Thu, 10 Dec 2026 08:00:00 GMT") }).toEqual({
+      running: { answers: both(until), mutations: 1, later: [throttledWrite(until)], sentLater: 0 },
+      zero: { answers: both(at), mutations: 1, later: [sent], sentLater: 1 },
+      past: { answers: both(at), mutations: 1, later: [sent], sentLater: 1 },
+    });
+  });
+
+  test("an equal write with a new intent id gets the advice of the throttled one while the cooldown runs, other content waits, and after it the write is sent once", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = limited();
+        const call = yield* sending(journal, origin.executor, decode);
+        yield* call(hello);
+        const requests = origin.sent().length;
+        const during = { newId: yield* call({ ...hello, intentId: "intent-2" }), other: yield* call({ text: "bye" }) };
+        const sentDuring = origin.sent().length - requests;
+        yield* advance(120_000);
+        const again = { ...hello, intentId: "intent-3" };
+        return { during, sentDuring, after: yield* call(again), last: yield* call(again), mutations: origin.mutations() };
+      }),
+    );
+    expect(observed).toEqual({ during: { newId: throttledWrite(until), other: cooldown(until) }, sentDuring: 0, after: sent, last: receipt, mutations: 2 });
+  });
+
+  test("an equal write with a new intent id after a restart during the cooldown gets the advice of a throttled one, refused or unknown, and sends nothing", async () => {
+    const restarted = (origin: ReturnType<typeof makeOrigin>) => {
+      const calling = (input: Json) => (journal: Journal) => Effect.andThen(Effect.orDie(journal.recover), Effect.scoped(Effect.flatMap(sending(journal, origin.executor, decode), (call) => call(input))));
+      return scratch((file) =>
+        runAt(
+          Effect.gen(function* () {
+            yield* withJournal(file, calling(hello), { generation: "fresh" });
+            const requests = origin.sent().length;
+            return { again: yield* withJournal(file, calling({ ...hello, intentId: "intent-2" })), sentAgain: origin.sent().length - requests };
+          }),
+        ),
+      );
+    };
+    const expected = { again: throttledWrite(until), sentAgain: 0 };
+    expect({ refused: await restarted(limited()), unknown: await restarted(unclear()) }).toEqual({ refused: expected, unknown: expected });
+  });
+
+  const cutBefore = (origin: ReturnType<typeof makeOrigin>, input: Json, meanwhile: Json) =>
+    fresh((journal) =>
+      Effect.gen(function* () {
+        const paused = yield* pausing(origin.executor, "csrf.token", true);
+        const call = yield* sending(journal, paused.executor, decode);
+        const first = yield* Effect.forkChild(call(input));
+        yield* paused.reached;
+        yield* Fiber.interrupt(first);
+        yield* advance(1);
+        yield* call(meanwhile);
+        const requests = origin.sent().length;
+        const during = yield* call(input);
+        const sentDuring = origin.sent().length - requests;
+        yield* advance(120_000);
+        return { during, sentDuring, after: yield* call(input), mutations: origin.mutations() };
+      }),
+    );
+  const throttledAt = "2026-12-10T09:02:00.001Z";
+
+  test("a write without an intent id, cut off before its send, gets the advice of an equal one that was throttled meanwhile, and is sent once after the cooldown", async () => {
+    expect(await cutBefore(limited(), { text: "hello" }, { ...hello, intentId: "intent-2" })).toEqual({ during: throttledWrite(throttledAt), sentDuring: 0, after: sent, mutations: 2 });
+  });
+
+  test("a write with an intent id, cut off before its send, gets the advice of an equal one that was throttled meanwhile, refused or unknown, and is sent once after the cooldown", async () => {
+    const run = (origin: ReturnType<typeof makeOrigin>) => cutBefore(origin, { ...hello, intentId: "intent-0" }, { ...hello, intentId: "intent-2" });
+    const expected = { during: throttledWrite(throttledAt), sentDuring: 0, after: sent, mutations: 2 };
+    expect({ refused: await run(limited()), unknown: await run(unclear()) }).toEqual({ refused: expected, unknown: expected });
+  });
+
+  test("a write cut off before its send is only told to wait when other content was throttled meanwhile", async () => {
+    expect(await cutBefore(limited(), hello, { text: "bye" })).toEqual({ during: cooldown(throttledAt), sentDuring: 0, after: sent, mutations: 2 });
+  });
+
+  test("an equal write of another profile or on another account gets the advice to wait", async () => {
+    const other = Result.getOrThrow(profileOf("profile-2"));
+    const otherProfile: Session = { ...session, scope: scopeOf(other), authorities: fencedBy(Effect.succeed({ ...granted, principal: other, grant: { ...granted.grant, principal: { entry: "stdio", profile: other.profile } } })) };
+    const otherAccount: Session = { ...session, account: "account-b", authorities: fencedBy(Effect.succeed({ ...granted, accounts: [{ kind: "account", account: "account-b", integration: "fixture" }] })) };
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = limited();
+        yield* (yield* sending(journal, origin.executor, decode))(hello);
+        yield* Effect.orDie(journal.coolDown("account-b", fixture, start + 120_000));
+        const profile = yield* (yield* sending(journal, origin.executor, decode, otherProfile))(hello);
+        const account = yield* (yield* sending(journal, origin.executor, decode, otherAccount))(hello);
+        return { profile, account, mutations: origin.mutations() };
+      }),
+    );
+    expect(observed).toEqual({ profile: cooldown(until), account: cooldown(until), mutations: 1 });
+  });
+
+  test("a write refused for another reason gets the advice to wait in a cooldown that a read set afterwards", async () => {
+    const observed = await staged(
+      site(({ effect, request }) => (effect === "write" ? new SessionChanged({ account: session.account }) : request.operation === "conversation.read" ? throttled({ "retry-after": "120" }) : undefined)),
+      ({ call, origin }) =>
+        Effect.gen(function* () {
+          const refused = yield* call("message_send", hello);
+          yield* call("conversation_read", {});
+          const requests = origin.sent().length;
+          return { refused: "error" in refused, again: yield* call("message_send", { ...hello, intentId: "intent-2" }), sentAgain: origin.sent().length - requests };
+        }),
+    );
+    expect(observed).toEqual({ refused: true, again: cooldown(until), sentAgain: 0 });
+  });
+
+  test("a cooldown at the admission, at a read before the write or at a proof keeps the advice to wait, and the same call sends once after it", async () => {
+    const deadline = start + 120_000;
+    const run = (where: "admission" | "csrf.token" | "conversation.live" | "message.send", failure?: Answer) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          let failing = failure !== undefined;
+          const origin = makeOrigin(
+            site(({ request }) => {
+              if (!failing || request.operation !== where) return undefined;
+              failing = false;
+              return failure;
+            }),
+          );
+          const call = yield* sending(journal, origin.executor, writeBinding.task.write.decode);
+          if (where === "admission") yield* Effect.orDie(journal.coolDown(session.account, fixture, deadline));
+          const first = yield* call(hello);
+          const requests = origin.sent().length;
+          const early = yield* call(hello);
+          const equal = yield* call({ text: "hello" });
+          const sentEarly = origin.sent().length - requests;
+          yield* advance(120_000);
+          const mutations = origin.mutations();
+          return { first, early, equal, sentEarly, second: yield* call(hello), third: yield* call(hello), sentAgain: origin.mutations() - mutations };
+        }),
+      );
+    const proof = new ProofFailed({ failure: new Throttled({ operation: "session", until: deadline, zeroEffect: true }) });
+    const waiting = cooldown(until);
+    const expected = { first: waiting, early: waiting, equal: waiting, sentEarly: 0, second: sent, third: receipt, sentAgain: 1 };
+    expect({ admission: await run("admission"), token: await run("csrf.token", throttled({ "retry-after": "120" })), proof: await run("conversation.live", proof), proofInWrite: await run("message.send", proof) }).toEqual({
+      admission: expected,
+      token: expected,
+      proof: expected,
+      proofInWrite: expected,
+    });
+  });
+
+  test("a write the site throttled without a word about its effect stays unknown after the cooldown and is never sent again", async () => {
+    const observed = await repeated(once(throttled({ "retry-after": "30" })), hello);
+    expect(observed).toEqual({ failed: true, attempt: { state: "maybe_committed", retry: "check_first" }, second: unknownOutcome, third: unknownOutcome, sentAgain: 0 });
+  });
+
+  test("after a throttled reply that leaves the effect open, equal calls at once and each repeat stay unknown, and only a call with a new intent id is told to look at the site first", async () => {
+    const observed = await together(unclear(), [hello, hello], decode, [hello, { text: "hello" }, { ...hello, intentId: "intent-2" }]);
+    expect(observed).toEqual({ answers: [unknownOutcome, unknownOutcome], mutations: 1, later: [unknownOutcome, unknownOutcome, throttledWrite(until)], sentLater: 0 });
+  });
+
+  test("a write whose outcome is unknown stays unknown and is never sent again", async () => {
+    const observed = await Promise.all([new CeilingReached({ operation, ceiling: "body" }), new Redirected({ operation })].map((failure) => repeated(once(failure), hello)));
+    const expected: Repeated = { failed: true, attempt: { state: "maybe_committed", retry: "check_first" }, second: unknownOutcome, third: unknownOutcome, sentAgain: 0 };
+    expect(observed).toEqual([expected, expected]);
+  });
+
+  const denied403: SessionReply = { status: 403, headers: {}, body: "" };
+  const requestDenied = { error: { class: "RequestDenied", code: "request_denied", nextAction: { kind: "ask_the_user" } } };
+  const sessionChanged = { error: { class: "SessionChanged", code: "session_changed", nextAction: { kind: "ask_the_user" } } };
+  const refusal = new Rejected({ operation, error: "RequestDenied" });
+
+  const together = (origin: ReturnType<typeof makeOrigin>, inputs: readonly [Json, ...Array<Json>], decode: WriteBinding["task"]["write"]["decode"], later: ReadonlyArray<Json> = [], held = operation) =>
+    fresh((journal) =>
+      Effect.gen(function* () {
+        const paused = yield* pausing(origin.executor, held, true);
+        const call = yield* sending(journal, paused.executor, decode);
+        const [input, ...others] = inputs;
+        const first = yield* Effect.forkChild(call(input));
+        yield* paused.reached;
+        const waiting = yield* Effect.forEach(others, (other) => Effect.forkChild(call(other)));
+        for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+        yield* paused.open;
+        const answers = yield* Effect.forEach([first, ...waiting], Fiber.join);
+        const mutations = origin.mutations();
+        return { answers, mutations, later: yield* Effect.forEach(later, call), sentLater: origin.mutations() - mutations };
+      }),
+    );
+
+  test("five equal calls at once without an intent id at a site that refuses send one request and get the same error, also for a reply that names another account", async () => {
+    const plain = { text: "hello" };
+    const five = [plain, plain, plain, plain, plain] as const;
+    const refusing403 = () => makeOrigin(site(({ effect }) => (effect === "write" ? denied403 : undefined)));
+    const observed = { denied: await together(refusing403(), five, refusing(refusal)), changed: await together(refusing403(), five, refusing(new SessionChanged({ account: session.account }))) };
+    const all = (error: Called) => ({ answers: [error, error, error, error, error], mutations: 1, later: [], sentLater: 0 });
+    expect(observed).toEqual({ denied: all(requestDenied), changed: all(sessionChanged) });
+  });
+
+  test("a call that waited for a refused write under its intent id gets the same error, and a later one with that id learns that the first attempt was refused", async () => {
+    expect(await together(once(denied403), [hello, hello], refusing(refusal), [hello])).toEqual({ answers: [requestDenied, requestDenied], mutations: 1, later: [attemptRejected], sentLater: 0 });
+  });
+
+  test("a call that waited for a write stopped by its proof makes its own attempt", async () => {
+    const stopped = once(new ProofFailed({ failure: new Rejected({ operation, error: "SignedOut" }) }));
+    const { answers, mutations } = await together(stopped, [{ text: "hello" }, { text: "hello" }], writeBinding.task.write.decode, [], "csrf.token");
+    expect({ answers, mutations }).toEqual({ answers: [{ error: expect.objectContaining({ class: "SignedOut" }) }, sent], mutations: 2 });
+  });
+
+  test("a call that waited for one the caller interrupted sends by itself before the send, stays unknown after it, and is refused without a send once the refusal is stored", async () => {
+    const run = (at: "csrf.token" | "message.send" | "settled") =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = once(denied403);
+          const stored = yield* Deferred.make<void>();
+          const paused = yield* pausing(origin.executor, at === "csrf.token" ? at : operation, true);
+          const store: Journal = at === "settled" ? { ...journal, settle: (...args) => Effect.tap(journal.settle(...args), () => Effect.andThen(Deferred.succeed(stored, undefined), Effect.never)) } : journal;
+          const call = yield* sending(store, paused.executor, refusing(refusal));
+          const first = yield* Effect.forkChild(call({ text: "hello" }));
+          yield* paused.reached;
+          const waiting = yield* Effect.forkChild(call({ text: "hello" }));
+          for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+          if (at === "settled") yield* Effect.andThen(paused.open, Deferred.await(stored));
+          const mutations = origin.mutations();
+          yield* Fiber.interrupt(first);
+          return { waiting: yield* Fiber.join(waiting), sentByWaiting: origin.mutations() - mutations };
+        }),
+      );
+    expect({ before: await run("csrf.token"), sent: await run("message.send"), stored: await run("settled") }).toEqual({
+      before: { waiting: requestDenied, sentByWaiting: 1 },
+      sent: { waiting: unknownOutcome, sentByWaiting: 0 },
+      stored: { waiting: attemptRejected, sentByWaiting: 0 },
+    });
+  });
+
+  test("a repeat of a repeatOf that was refused learns that the first attempt was refused", async () => {
+    const onPurpose = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site(({ effect }) => (effect === "write" && origin.mutations() === 2 ? denied403 : undefined)));
+        const call = yield* sending(journal, origin.executor, refusing(refusal));
+        yield* call({ text: "hello" });
+        const [claim] = yield* Effect.orDie(journal.claims);
+        const again = { text: "hello", repeatOf: claim?.id ?? "" };
+        yield* call(again);
+        return { second: yield* call(again), mutations: origin.mutations() };
+      }),
+    );
+    expect(onPurpose).toEqual({ second: attemptRejected, mutations: 2 });
   });
 });
 

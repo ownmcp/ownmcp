@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Cause, Effect, Exit, Option, Result } from "effect";
+import { AttemptRecord } from "@ownmcp/contracts/attempt";
+import { Cause, Effect, Exit, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type ListedAttempt, type RoleReservation, type Step } from "./journal.ts";
@@ -697,7 +698,7 @@ describe("the attempt record", () => {
     );
   });
 
-  test("a write released before its send is claimed anew under its intent or its repeat, and every other write under an intent stays the one claim", async () => {
+  test("a write released before its send or stopped before the site is claimed anew under its intent or its repeat, and every other write under an intent stays the one claim", async () => {
     await scratch((file) =>
       runAt(
         withJournal(
@@ -723,6 +724,7 @@ describe("the attempt record", () => {
                 dispatched: yield* again(named("i-3"), (claim) => sent(journal, claim)),
                 committed: yield* again(named("i-4"), settled("committed")),
                 rejected: yield* again(named("i-5"), settled("rejected")),
+                stopped: yield* again(named("i-8"), (claim) => Effect.andThen(sent(journal, claim), journal.settle(claim, { outcome: "rejected", retry: "as_is" }, "sessionLost"))),
                 uncertain: yield* again(named("i-6"), settled("maybe_committed")),
                 recovered: yield* again(named("i-7"), () => journal.recover),
               };
@@ -733,6 +735,7 @@ describe("the attempt record", () => {
                 dispatched: ["Duplicate", "same"],
                 committed: ["Duplicate", "same"],
                 rejected: ["Duplicate", "same"],
+                stopped: ["Claimed", "new"],
                 uncertain: ["Duplicate", "same"],
                 recovered: ["Resumed", "same"],
               });
@@ -818,6 +821,112 @@ describe("the attempt record", () => {
         }),
       ),
     );
+  });
+
+  test("a write refused by a throttle cools its origin down with its end, its record reads as any refusal, and only an equal write is told of it until its own time ends", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const ended = (identity: string, end: (claim: string) => Effect.Effect<unknown, unknown>) =>
+                Effect.flatMap(journal.admit(budget, writeOf({ identity, intent: identity })), ({ claim }) => Effect.as(Effect.orDie(end(claim.id)), claim.id));
+              const rejected = (settlement: { readonly retry?: "as_is"; readonly cooldownUntil?: number }) => (claim: string) => Effect.andThen(sent(journal, claim), journal.settle(claim, { outcome: "rejected", ...settlement }, "cooldown"));
+              yield* ended("refused", rejected({}));
+              yield* ended("stopped", rejected({ retry: "as_is" }));
+              yield* ended("unsent", (claim) => journal.release(claim, "sessionLost"));
+              const claim = yield* ended("throttled", rejected({ cooldownUntil: start + 120_000 }));
+              const asked = (admission: Admission) => Effect.map(Effect.flip(journal.admit(budget, admission)), (failure) => (failure._tag === "CoolingDown" ? [failure.until - start, failure.attempted ?? false] : [failure._tag]));
+              const throttled = writeOf({ identity: "throttled" });
+              const kept = yield* journal.admit(budget, { ...throttled, intent: "throttled" });
+              const atOnce = yield* asked(throttled);
+              yield* journal.coolDown("account-b", "https://fixture.test", start + 120_000);
+              const during = {
+                newId: yield* asked({ ...throttled, intent: "i-2" }),
+                otherContent: yield* asked(writeOf({ identity: "other" })),
+                otherOperation: yield* asked({ ...throttled, operation: "message.post" }),
+                otherAccount: yield* asked({ ...throttled, account: "account-b" }),
+                otherCaller: yield* asked({ ...throttled, scope: "profile-2" }),
+                read: yield* asked(readOf()),
+                refused: yield* asked(writeOf({ identity: "refused" })),
+                stopped: yield* asked(writeOf({ identity: "stopped" })),
+                stoppedAgain: yield* asked(writeOf({ identity: "stopped", intent: "stopped" })),
+                unsent: yield* asked(writeOf({ identity: "unsent" })),
+              };
+              const record = yield* journal.attemptOf(claim);
+              yield* journal.coolDown("account-a", "https://fixture.test", start + 300_000);
+              yield* advance(119_999);
+              const last = yield* asked(throttled);
+              yield* advance(1);
+              const plain = [120_000, false];
+              expect({ kept: [kept._tag, kept.claim.id === claim], atOnce, ...during, record, last, over: yield* asked(throttled) }).toEqual({
+                kept: ["Duplicate", true],
+                atOnce: [120_000, true],
+                newId: [120_000, true],
+                otherContent: plain,
+                otherOperation: plain,
+                otherAccount: plain,
+                otherCaller: plain,
+                read: plain,
+                refused: plain,
+                stopped: plain,
+                stoppedAgain: plain,
+                unsent: plain,
+                record: Option.some({ state: "rejected", retry: "never" }),
+                last: [300_000, true],
+                over: [300_000, false],
+              });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("an unknown write settled later during its cooldown reads as found, and an equal write with a new intent is told only to wait", async () => {
+    const found = (outcome: "committed" | "rejected") =>
+      scratch((file) =>
+        runAt(
+          withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const { claim } = yield* journal.admit(budgetOf(), writeOf({ intent: "i-1" }));
+                yield* sent(journal, claim.id);
+                yield* journal.settle(claim.id, { outcome: "maybe_committed", cooldownUntil: start + 120_000 }, "outcomeUnknown");
+                const asked = Effect.map(Effect.flip(journal.admit(budgetOf(), writeOf({ intent: "i-2" }))), (failure) => failure._tag === "CoolingDown" && [failure.until - start, failure.attempted ?? false]);
+                const unknown = yield* asked;
+                yield* journal.settle(claim.id, { outcome }, "succeeded");
+                return { unknown, state: Option.map(yield* journal.attemptOf(claim.id), ({ state }) => state), known: yield* asked };
+              }),
+            fresh,
+          ),
+        ),
+      );
+    const expected = (state: "committed" | "rejected") => ({ unknown: [120_000, true], state: Option.some(state), known: [120_000, false] });
+    expect([await found("committed"), await found("rejected")]).toEqual([expected("committed"), expected("rejected")]);
+  });
+
+  test("an engine without the stored cooldown reads the record of a throttled write as before", async () => {
+    const onMain = Schema.fromJsonString(
+      Schema.Struct({ v: Schema.Literal(1), attempt: Schema.Union([AttemptRecord, Schema.Struct({ state: Schema.Literal("absent") }), Schema.Struct({ state: Schema.Literal("incomplete") })]) }),
+    );
+    const texts = await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const throttled = (outcome: "rejected" | "maybe_committed") => (journal: Journal) =>
+            Effect.flatMap(journal.admit(budgetOf(), writeOf({ account: outcome, identity: outcome })), ({ claim }) => Effect.andThen(sent(journal, claim.id), journal.settle(claim.id, { outcome, cooldownUntil: start + 1000 }, "cooldown")));
+          yield* withJournal(file, (journal) => Effect.andThen(throttled("rejected")(journal), throttled("maybe_committed")(journal)), fresh);
+          return yield* withSql(file, journalMigrations, (sql) => sql<{ readonly attempt: string }>`SELECT attempt FROM claim ORDER BY account DESC`);
+        }),
+      ),
+    );
+    expect(texts.map(({ attempt }) => [attempt, Schema.decodeUnknownSync(onMain)(attempt)])).toEqual([
+      [`{"v":1,"attempt":{"state":"rejected","retry":"never"},"cooldownUntil":${start + 1000}}`, { v: 1, attempt: { state: "rejected", retry: "never" } }],
+      [`{"v":1,"attempt":{"state":"maybe_committed","retry":"check_first"},"cooldownUntil":${start + 1000}}`, { v: 1, attempt: { state: "maybe_committed", retry: "check_first" } }],
+    ]);
   });
 
   test("an intent under another operation conflicts like changed content", async () => {
