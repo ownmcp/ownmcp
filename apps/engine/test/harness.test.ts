@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { removeOnceReleased, stopPid } from "./harness.ts";
+import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
+import { stopPid } from "./harness.ts";
 
 test("removes a directory right after the harness stops a process whose executable lies there, 3 times", async () => {
   const outcomes: string[] = [];

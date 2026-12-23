@@ -1,11 +1,12 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer } from "effect";
 import { holdersOf, processTable } from "../processes.ts";
 import { type Layout, legacyLayout } from "../profile.ts";
+import { removeOnceReleased } from "./removal.ts";
 
 export const standIn = path.join(import.meta.dir, "stand-in.ts");
 
@@ -18,7 +19,7 @@ export const withData = async <A>(use: (data: string, layout: Layout) => Promise
   try {
     return await use(data, legacyLayout(data));
   } finally {
-    await rm(data, { recursive: true, force: true });
+    await removeOnceReleased(data);
   }
 };
 
