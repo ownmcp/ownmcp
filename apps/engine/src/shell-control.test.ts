@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import path from "node:path";
-import { Effect, Exit, Scope } from "effect";
-import { isolatedEnvironment } from "../test/harness.ts";
+import type { AutostartOutcome, DeviceAttempt } from "@ownmcp/contracts/device-activity";
+import { Effect, Exit, Result, Scope } from "effect";
+import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
 import { Transport } from "./transport.ts";
@@ -13,7 +14,7 @@ type Request = { readonly method: string; readonly id?: unknown; readonly params
 
 type Reply = (id: unknown) => object;
 
-type Shell = { readonly enabled: boolean; readonly onSet: "apply" | "refuse" | "exit" | "unverified" | "reverse" | { readonly reply: Reply }; readonly onShow?: Reply };
+type Shell = { readonly enabled: boolean; readonly onSet: "apply" | "refuse" | "exit" | "unverified" | "reverse" | "hold" | { readonly reply: Reply }; readonly onShow?: Reply };
 
 type Corpus = { readonly malformed: { readonly result: readonly unknown[]; readonly cause: readonly unknown[]; readonly unmarked: readonly unknown[] } };
 
@@ -64,8 +65,10 @@ afterEach(async () => {
   }
 });
 
-const desktopShell = async (initial: Shell) => {
-  const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env: isolatedEnvironment(), stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+const ownData = (): Environment => ({ ...isolatedEnvironment(), LOCALAPPDATA: scratch("local-app-data") });
+
+const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
+  const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   children.push(child);
   const next = lines(child.stdout);
   const ready = await within(next());
@@ -91,6 +94,7 @@ const desktopShell = async (initial: Shell) => {
       shown.push(request.params);
       return reply(shell.onShow?.(request.id) ?? { jsonrpc: "2.0", id: request.id, result: { enabled: shell.enabled } });
     }
+    if (shell.onSet === "hold") return;
     if (typeof shell.onSet === "object") return reply(shell.onSet.reply(request.id));
     if (shell.onSet === "refuse") return reply(refusal(request.id));
     const { enabled } = request.params as { readonly enabled: boolean };
@@ -107,11 +111,11 @@ const desktopShell = async (initial: Shell) => {
   const scope = await Effect.runPromise(Scope.make());
   scopes.push(scope);
   const client = await within(Effect.runPromise(connectRpc(endpointAt(ready.slice("ready ".length))).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
-  return { client, received, shown, setting: () => shell.enabled, change: (next: Shell) => void (shell = next), exited: child.exited };
+  return { client, received, shown, setting: () => shell.enabled, change: (next: Shell) => void (shell = next), exited: child.exited, kill: () => child.kill("SIGKILL") };
 };
 
-const unsupervised = async () => {
-  const child = Bun.spawn([process.execPath, entry, "daemon"], { env: isolatedEnvironment(), stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+const unsupervised = async (env = isolatedEnvironment()) => {
+  const child = Bun.spawn([process.execPath, entry, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   children.push(child);
   const next = lines(child.stderr);
   for (let line = await within(next()); line !== undefined; line = await within(next())) {
@@ -181,5 +185,48 @@ describe("the Start at login setting of a supervised engine", () => {
       answers.push(await within(Effect.runPromise(Effect.all([Effect.flip(shell.client["settings show"]({})), Effect.flip(shell.client["settings set"]({ autostart: true }))]))));
     }
     expect(answers).toEqual(malformed.map(() => [{ _tag: "OutcomeUnknown" }, { _tag: "OutcomeUnknown" }]));
+  });
+});
+
+type Client = Effect.Success<ReturnType<typeof connectRpc>>;
+
+const attemptsOf = async (client: Client) => (await within(Effect.runPromise(client["activity device"]({})))).attempts.map(({ by, action, target, wanted, outcome }) => ({ by, action, target, wanted, outcome }));
+
+const set = (client: Client, autostart: boolean) => within(Effect.runPromise(Effect.result(client["settings set"]({ autostart }))));
+
+const autostartTo = (wanted: boolean, outcome: AutostartOutcome): Omit<DeviceAttempt, "id" | "at"> => ({ by: { kind: "owner", face: null }, action: "settings set", target: "autostart", wanted, outcome });
+
+describe("the attempts to change Start at login, on an installation without an account", () => {
+  test("each hold the wanted value and the outcome: the value read back, refused, or unknown", async () => {
+    const shell = await desktopShell({ enabled: false, onSet: "apply" }, ownData());
+    await set(shell.client, true);
+    for (const onSet of ["refuse", "unverified", { reply: (id: unknown) => ({ jsonrpc: "2.0", id, result: { enabled: false } }) }] as const) {
+      shell.change({ enabled: false, onSet });
+      await set(shell.client, true);
+    }
+    expect(await attemptsOf(shell.client)).toEqual([
+      autostartTo(true, { kind: "observed", value: false }),
+      autostartTo(true, { kind: "unknown" }),
+      autostartTo(true, { kind: "refused" }),
+      autostartTo(true, { kind: "observed", value: true }),
+    ]);
+  });
+
+  test("hold one that the engine's end cut off after the shell had the call, as unknown after the restart", async () => {
+    const env = ownData();
+    const shell = await desktopShell({ enabled: false, onSet: "hold" }, env);
+    const cut = set(shell.client, true).catch(() => undefined);
+    for (const deadline = Date.now() + 30_000; shell.received.length === 0 && Date.now() < deadline; ) await Bun.sleep(10);
+    const running = await attemptsOf(shell.client);
+    shell.kill();
+    await Promise.all([shell.exited, cut]);
+    const next = await desktopShell({ enabled: true, onSet: "apply" }, env);
+    expect({ received: shell.received, running, after: await attemptsOf(next.client) }).toEqual({ received: ["autostart.set"], running: [autostartTo(true, { kind: "unknown" })], after: [autostartTo(true, { kind: "unknown" })] });
+  });
+
+  test("hold none for an engine without the desktop app, which sends nothing", async () => {
+    const client = await unsupervised(ownData());
+    const answer = await set(client, true);
+    expect({ answer: Result.isFailure(answer) ? answer.failure : "set", attempts: await attemptsOf(client) }).toEqual({ answer: { _tag: "DesktopAppNotRunning" }, attempts: [] });
   });
 });

@@ -1,4 +1,5 @@
 import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contracts/attempt";
+import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
 import { AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
@@ -428,6 +429,17 @@ export const activityList = action("activity list", {
   error: CatalogError,
 });
 
+export const activityDevice = action("activity device", {
+  description:
+    "Lists the attempts to change a setting of this device, newest first, for the owner: the newest 100 of the owner and of each assistant. Each one has its time, its caller, the wanted value and the outcome: the value read back from the operating system, refused, or unknown when no answer arrived or none has arrived yet. The owner's attempts name the interface or the command line as the caller reports it, or null.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({}),
+  success: DeviceAttempts,
+  error: CatalogError,
+});
+
 export const storageShow = action("storage show", {
   description: "Returns the bytes of local storage per destination and category, each temporary copy that storage reclaim can remove under an opaque selection id, the bytes of each account of account list without those copies, and the bytes of all other files.",
   effect: "read",
@@ -448,7 +460,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, activityDevice, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

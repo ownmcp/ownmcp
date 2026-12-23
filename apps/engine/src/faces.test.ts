@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import type { Face } from "@ownmcp/contracts/device-activity";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Effect, Exit, Scope } from "effect";
@@ -55,7 +56,7 @@ afterEach(async () => {
 type Mode = "apply" | "refuse" | "hold";
 
 const desktop = async (mode: Mode = "apply") => {
-  const env = isolatedEnvironment();
+  const env = { ...isolatedEnvironment(), LOCALAPPDATA: scratch("local-app-data") };
   const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
   const logs = new Response(child.stderr).text();
@@ -90,16 +91,19 @@ const desktop = async (mode: Mode = "apply") => {
       if (line.startsWith("{")) await answer(JSON.parse(line) as Request);
     }
   })();
-  const scope = await Effect.runPromise(Scope.make());
-  scopes.push(scope);
-  const client = await within(Effect.runPromise(connectRpc(endpointAt(ready.slice("ready ".length))).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
+  const connected = async (face?: Face) => {
+    const scope = await Effect.runPromise(Scope.make());
+    scopes.push(scope);
+    return within(Effect.runPromise(connectRpc(endpointAt(ready.slice("ready ".length)), face).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
+  };
+  const client = await connected();
   const writing = async () => {
     while (held.length === 0) await Bun.sleep(10);
   };
   const release = async () => {
     for (const request of held.splice(0)) await applied(request);
   };
-  return { env, client, writes, writing, release, child, logs };
+  return { env, client, connected, writes, writing, release, child, logs };
 };
 
 const cli = async (env: Environment, args: readonly string[], stdin?: string) => {
@@ -143,6 +147,30 @@ describe("one action on every face", () => {
       ],
       viaMcp: { autostart: false },
       writes: [{ enabled: true }, { enabled: false }, { enabled: true }, { enabled: false }],
+    });
+  });
+
+  test("activity device names who changed a setting: the interface, the command line, an assistant by its profile, and no face for a label that is absent or unknown", async () => {
+    const shell = await desktop();
+    const page = await shell.connected("interface");
+    const elsewhere = await shell.connected("elsewhere" as Face);
+    for (const client of [page, elsewhere, shell.client]) await within(Effect.runPromise(client["settings set"]({ autostart: true })));
+    await cli(shell.env, ["settings", "set", "--autostart", "false", "--json"]);
+    const assistant = await mcp(shell.env);
+    await within(assistant.callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } }));
+    await within(assistant.callTool({ name: "ownmcp_settings_set", arguments: { autostart: "yes" } }));
+    await cli(shell.env, ["settings", "set", "--autostart", "yes"]);
+    const { attempts } = JSON.parse((await cli(shell.env, ["activity", "device", "--json"])).stdout) as { readonly attempts: readonly { readonly by: unknown; readonly wanted: boolean }[] };
+    const refused = await within(assistant.callTool({ name: "ownmcp_activity_device", arguments: {} }).then(() => "answered", () => "refused"));
+    expect({ made: attempts.map(({ by, wanted }) => [by, wanted]), refused }).toEqual({
+      made: [
+        [{ kind: "assistant", profile: "default" }, true],
+        [{ kind: "owner", face: "command" }, false],
+        [{ kind: "owner", face: null }, true],
+        [{ kind: "owner", face: null }, true],
+        [{ kind: "owner", face: "interface" }, true],
+      ],
+      refused: "refused",
     });
   });
 
@@ -200,7 +228,7 @@ describe("one action on every face", () => {
     const described = JSON.parse((await cli(shell.env, ["schema", "--action", "settings set", "--json"])).stdout);
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => [tool.name, tool.annotations]);
     expect({ names, described: [described.name, described.effect, described.input.required, described.input.additionalProperties], listed }).toEqual({
-      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "client detect", "client connect", "client undo", "account list", "integration actions", "attempt show", "attempt list", "tool call", "catalog list", "catalog call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "activity list", "storage show", "storage reclaim"] },
+      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "client detect", "client connect", "client undo", "account list", "integration actions", "attempt show", "attempt list", "tool call", "catalog list", "catalog call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "activity list", "activity device", "storage show", "storage reclaim"] },
       described: ["settings set", "write", ["autostart"], false],
       listed: [
         ["ownmcp_schema", reads],

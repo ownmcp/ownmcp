@@ -15,6 +15,7 @@ export const SupervisorChannel = Context.Reference<SupervisorChannel>("ownmcp/en
 });
 
 export type ShellControl = {
+  readonly present: boolean;
   readonly autostart: Effect.Effect<boolean, CatalogError>;
   readonly setAutostart: (enabled: boolean) => Effect.Effect<boolean, CatalogError>;
 };
@@ -22,7 +23,7 @@ export type ShellControl = {
 const noShell: CatalogError = { _tag: "DesktopAppNotRunning" };
 
 export const ShellControl = Context.Reference<ShellControl>("ownmcp/engine/ShellControl", {
-  defaultValue: () => ({ autostart: Effect.fail(noShell), setAutostart: () => Effect.fail(noShell) }),
+  defaultValue: () => ({ present: false, autostart: Effect.fail(noShell), setAutostart: () => Effect.fail(noShell) }),
 });
 
 const refused: CatalogError = { _tag: "SettingRefused", setting: "autostart" };
@@ -71,6 +72,7 @@ export const supervisorChannelOver = ({ input, output }: SupervisorPipes) =>
     );
     const client = yield* Effect.provide(RpcClient.make(control, { flatten: true }), yield* Layer.build(protocol));
     const shell: ShellControl = {
+      present: true,
       autostart: answered(client("autostart.show", {})),
       setAutostart: (enabled) => answered(client("autostart.set", { enabled })),
     };

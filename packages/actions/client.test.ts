@@ -71,7 +71,7 @@ const standInOf = <C>(open: (socket: Socket.Socket) => Effect.Effect<C, never, S
     };
   });
 
-const standInWith = (methods: Methods) => standInOf((socket) => connect(socket, methods));
+const standInWith = (methods: Methods) => standInOf((socket) => connect(socket, { methods }));
 
 const standIn = standInWith(new Map());
 
