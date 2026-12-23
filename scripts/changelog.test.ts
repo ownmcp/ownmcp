@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { type Blob, type Change, check, entryErrors, evaluate, fold, type Fragment, loadPull, mergeReads, releaseNotes, type Snapshot } from "./changelog.ts";
+import { type Blob, type Change, check, entryErrors, evaluate, fold, type Fragment, loadPull, membersOnTrain, mergeReads, releaseNotes, type Snapshot } from "./changelog.ts";
 import type { Get } from "./github.ts";
 
 const root = path.join(import.meta.dir, "..");
@@ -10,7 +10,7 @@ type Item = Change & { readonly blob?: Blob };
 const fragment = (file: string, text: string, mode = "100644"): Item => ({ path: file, status: "A", blob: { mode, text } });
 const source = (file: string): Item => ({ path: file, status: "M" });
 const sentence = (length: number) => `${"a".repeat(length - 1)}.`;
-const checkWith = ({ files, ...rest }: { readonly number: number; readonly title: string; readonly files: readonly Item[]; readonly bumped?: ReadonlySet<"desktop"> }) =>
+const checkWith = ({ files, ...rest }: { readonly number: number; readonly title: string; readonly files: readonly Item[]; readonly bumped?: ReadonlySet<"desktop">; readonly members?: ReadonlySet<number> }) =>
   check({ ...rest, files, head: new Map(files.flatMap((file) => (file.blob ? [[file.path, file.blob] as const] : []))) });
 
 describe("the changelog check", () => {
@@ -86,6 +86,13 @@ describe("the changelog check", () => {
     expect(checkWith({ number: 80, title: "fix(engine): Keep the lock", files: [source("apps/engine/src/main.ts"), fragment("changelog.d/desktop/80.fix.md", "The engine keeps its lock.\n"), fragment("changelog.d/desktop/79.feat.md", "The tray names each account.\n")] })).toEqual([
       "changelog.d/desktop/79.feat.md: name the fragment for this pull request, 80.",
     ]);
+  });
+
+  test("accepts the added fragments of the members of a train, and no other", () => {
+    const files = [fragment("changelog.d/desktop/78.fix.md", "The engine keeps its lock.\n"), fragment("changelog.d/desktop/79.feat.md", "The tray names each account.\n")];
+    const train = { number: 440, title: "test(macos): Run train/2026-12-23-1", files };
+    expect(checkWith({ ...train, members: new Set([78, 79]) })).toEqual([]);
+    expect(checkWith({ ...train, members: new Set([79]) })).toEqual(["changelog.d/desktop/78.fix.md: name the fragment for this pull request, 440."]);
   });
 
   test("keeps a fragment until the version bump of its package", () => {
@@ -228,7 +235,7 @@ const start: Readonly<Record<string, string>> = { "apps/desktop/src-tauri/tauri.
 const snapshot = (files: Readonly<Record<string, string>>): Map<string, Blob> => new Map(Object.entries(files).map(([file, text]) => [file, { mode: "100644", text }]));
 
 type Edit = { readonly path: string; readonly text?: string; readonly mode?: string };
-const pull = (title: string, edits: readonly Edit[], base: Readonly<Record<string, string>> = {}) => {
+const pull = (title: string, edits: readonly Edit[], base: Readonly<Record<string, string>> = {}, members: ReadonlySet<number> = new Set()) => {
   const before = snapshot({ ...start, ...base });
   const head = new Map(before);
   const files = edits.map(({ path: file, text, mode = "100644" }): Change => {
@@ -240,7 +247,7 @@ const pull = (title: string, edits: readonly Edit[], base: Readonly<Record<strin
     head.set(file, { mode, text });
     return { path: file, status };
   });
-  return evaluate({ number: 80, title, files, base: before, after: head });
+  return evaluate({ number: 80, title, files, base: before, after: head, members });
 };
 
 describe("the evaluation of a pull request", () => {
@@ -249,6 +256,12 @@ describe("the evaluation of a pull request", () => {
 
   test("passes a fix with its fragment", () => {
     expect(pull("fix(engine): Keep the lock", [engine, own])).toEqual({ errors: [], needed: ["changelog.d/desktop/80.fix.md"] });
+  });
+
+  test("passes the fragment of another pull request only on a train that holds it", () => {
+    const train = (members: readonly number[]) => pull("test(macos): Run train/2026-12-23-1", [engine, { ...own, path: "changelog.d/desktop/79.fix.md" }], {}, new Set(members));
+    expect(train([79]).errors).toEqual([]);
+    expect(train([78]).errors).toEqual(["changelog.d/desktop/79.fix.md: name the fragment for this pull request, 80."]);
   });
 
   test("fails a fix without its fragment", () => {
@@ -451,5 +464,34 @@ describe("the test merge from GitHub", () => {
 
   test("fails the executable fragment it read", async () => {
     expect(evaluate(await github().load()).errors.join("\n")).toContain("changelog.d/desktop/80.fix.md: make the fragment a regular file.");
+  });
+});
+
+describe("the members of a train", () => {
+  const [member, stranger, train] = ["1f0c7de06a3b4c5d8e9f00112233445566778899", "2a1b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", "4c3d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f"];
+  const pull = { number: 440, head: { sha: train, ref: "train/2026-12-23-1", repo: { full_name: "ownmcp/ownmcp" } } };
+  const files: readonly Change[] = [
+    { path: "apps/engine/src/main.ts", status: "M" },
+    { path: "changelog.d/desktop/77.fix.md", status: "D" },
+    { path: "changelog.d/desktop/78.fix.md", status: "A" },
+    { path: "changelog.d/desktop/79.feat.md", status: "A" },
+  ];
+  const heads: Readonly<Record<string, string>> = { "repos/ownmcp/ownmcp/pulls/78": stranger, "repos/ownmcp/ownmcp/pulls/79": member };
+  const get: Get = async (url) => {
+    if (!(url in heads)) throw new Error(`unexpected request ${url}`);
+    return { body: { head: { sha: heads[url] } }, next: undefined };
+  };
+  const read = (from: unknown, held: readonly string[] | undefined) => membersOnTrain({ get, repo: "ownmcp/ownmcp", pull: from, files, members: async (head) => (head === train ? held : undefined) });
+
+  test("are the pull requests with a fragment whose head the train holds", async () => {
+    expect(await read(pull, [member])).toEqual(new Set([79]));
+  });
+
+  test.each([
+    ["the train is not made of clean merges alone", pull, undefined],
+    ["the branch is no train", { ...pull, head: { ...pull.head, ref: "feat/train" } }, [member, stranger]],
+    ["the branch is in a fork", { ...pull, head: { ...pull.head, repo: { full_name: "fork/ownmcp" } } }, [member, stranger]],
+  ])("are none when %s", async (_, from, held) => {
+    expect(await read(from, held)).toEqual(new Set());
   });
 });
