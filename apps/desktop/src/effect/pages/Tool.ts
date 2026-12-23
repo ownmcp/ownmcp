@@ -157,6 +157,20 @@ const FocusAccount = Mount.make("ownmcp/FocusAccount", {}, (run: HTMLElement) =>
   ),
 );
 
+const pressedOnce = `form :not(textarea), #${doAgainId}`;
+
+const droppedRepeats = Stream.callback<never>(() => {
+  const drop = (event: KeyboardEvent) => {
+    if (!event.repeat || event.key !== "Enter" || !(event.target instanceof Element) || !event.target.matches(pressedOnce)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  return Effect.acquireRelease(
+    Effect.sync(() => window.addEventListener("keydown", drop, true)),
+    () => Effect.sync(() => window.removeEventListener("keydown", drop, true)),
+  );
+});
+
 type Held = { readonly account: Account; readonly tool: CatalogTool | null; readonly accounts: typeof Accounts.Type; readonly fields: ReadonlyArray<Field> };
 
 const accountOf = ({ account, tool, accounts: [first, ...others], fields }: Held, key: string): Account => {
@@ -263,6 +277,7 @@ export const ToolNoDeps = Html.component({
     });
   },
   subscriptions: ({ props }) => [
+    Subscription.make("dropped repeats", droppedRepeats),
     Subscription.make(
       `catalog ${props.location}`,
       rereading(Effect.all({ tools: listCatalog, accounts: listAccounts }), places.openTool).pipe(Stream.map((read) => ("failure" in read ? ToolMessage.Failed(read) : ToolMessage.Read(read.answer)))),

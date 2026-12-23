@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { Level } from "@ownmcp/contracts/grant";
-import { expect, running, test } from "./fixture.ts";
+import { expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
 const grantDesktop = (page: Page, levels: Readonly<Record<string, Level>>, exceptions: readonly string[] = []) =>
@@ -802,4 +802,76 @@ test('"Do this again" works from the keyboard, takes no press while it runs and 
   await page.keyboard.press("Enter");
   await expect(result(page)).toContainText('"c-1-m2"');
   await expect.poll(() => focusIn(page, '[data-slot="tool-result"]')).toBe(true);
+});
+
+const repeated = async (page: Page, key: string) => {
+  for (let repeat = 0; repeat < 4; repeat += 1) {
+    await page.keyboard.down(key);
+    await settle(page);
+  }
+};
+
+test("Enter held in a field sends a change once, and Enter pressed again right after it sends the next one", async ({ page }) => {
+  await openSend(page);
+  await textField(page).focus();
+  await page.keyboard.down("Enter");
+  await expect(result(page)).toBeVisible();
+  await repeated(page, "Enter");
+  expect(await writes(page)).toHaveLength(1);
+  await page.keyboard.up("Enter");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await writes(page)).length).toBe(2);
+});
+
+test('Enter held on "Do this again" sends a change once more, and Enter pressed again right after it sends the next one', async ({ page }) => {
+  await openSend(page);
+  await settling(page, committed);
+  await run(page).click();
+  await expect(alert(page)).toHaveText(arrived);
+  await doAgain(page).focus();
+  await page.keyboard.down("Enter");
+  await called(page, 4);
+  await expect(doAgain(page)).toBeEnabled();
+  await repeated(page, "Enter");
+  expect(await writes(page)).toHaveLength(2);
+  await page.keyboard.up("Enter");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await writes(page)).length).toBe(3);
+});
+
+test("Enter held in a field without an account stops at the closed selector, and Enter held on the selector opens it and picks none", async ({ page }) => {
+  await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
+  await grantDesktop(page, both);
+  await running(page);
+  await expect(selector(page)).toHaveText("Choose an account");
+  await textField(page).focus();
+  await page.keyboard.down("Enter");
+  await expect(selector(page)).toBeFocused();
+  await repeated(page, "Enter");
+  await expect(selector(page)).toBeFocused();
+  await expect(selector(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(selector(page)).toHaveText("Choose an account");
+  await page.keyboard.up("Enter");
+  await page.keyboard.down("Enter");
+  await expect(selector(page)).toHaveAttribute("aria-expanded", "true");
+  await repeated(page, "Enter");
+  await expect(selector(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(selector(page)).toHaveText("Choose an account");
+  await page.keyboard.up("Enter");
+  expect(await calls(page)).toEqual([]);
+});
+
+test("a held Enter still makes new lines in a field with several lines, and a held Space still types in a field", async ({ page }) => {
+  await openSend(page);
+  await page.evaluate(() => document.querySelector("form")?.append(document.createElement("textarea")));
+  const lines = page.locator("form textarea");
+  await lines.focus();
+  await repeated(page, "Enter");
+  await page.keyboard.up("Enter");
+  await expect(lines).toHaveValue("\n".repeat(4));
+  await textField(page).fill("");
+  await repeated(page, "Space");
+  await page.keyboard.up("Space");
+  await expect(textField(page)).toHaveValue(" ".repeat(4));
+  expect(await writes(page)).toEqual([]);
 });
