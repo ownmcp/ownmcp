@@ -73,6 +73,16 @@ const World = Schema.Struct({ executionContextId: Schema.Number });
 
 const isRequest = Schema.is(Schema.Struct({ expression: Schema.String, contextId: Schema.Number }));
 
+const movedToNewProcess = (browser: Generation, tab: { readonly targetId: string; readonly sessionId: string }, url: string, contextId: number) =>
+  Effect.gen(function* () {
+    yield* browser.call("Page.navigate", { url: "chrome://version" }, tab.sessionId);
+    yield* browser.call("Page.navigate", { url }, tab.sessionId);
+    let made = 0;
+    while (made < contextId) made = (yield* Schema.decodeUnknownEffect(World)(yield* browser.call("Page.createIsolatedWorld", { frameId: tab.targetId, worldName: `other-${made}` }, tab.sessionId))).executionContextId;
+    yield* browser.call("Runtime.evaluate", { expression: posing, contextId: made }, tab.sessionId);
+    return made === contextId;
+  });
+
 const redirectedTo = (events: PubSub.Subscription<Event>, path: string) =>
   Effect.gen(function* () {
     for (;;) {
@@ -440,20 +450,14 @@ describe("the Chrome executor against the fixture site", () => {
         const { site, browser, page } = yield* signedIn;
         const url = kind === "read" ? "/api/conversations" : "/api/conversations/c-1/messages";
         let taken: boolean | undefined;
-        const moved = (contextId: number) =>
-          Effect.gen(function* () {
-            yield* browser.call("Page.navigate", { url: "chrome://version" }, page.sessionId);
-            yield* browser.call("Page.navigate", { url: `${site.origin}/` }, page.sessionId);
-            let made = 0;
-            while (made < contextId) made = (yield* Schema.decodeUnknownEffect(World)(yield* browser.call("Page.createIsolatedWorld", { frameId: page.targetId, worldName: `other-${made}` }, page.sessionId))).executionContextId;
-            yield* browser.call("Runtime.evaluate", { expression: posing, contextId: made }, page.sessionId);
-            taken = made === contextId;
-          });
         const moving: Generation = {
           ...browser,
           call: (method, params, sessionId, within) =>
             taken === undefined && isRequest(params) && params.expression.includes(`"url":${JSON.stringify(url)}`)
-              ? Effect.andThen(Effect.orDie(moved(params.contextId)), browser.call(method, params, sessionId, within))
+              ? Effect.andThen(
+                  Effect.map(Effect.orDie(movedToNewProcess(browser, page, `${site.origin}/`, params.contextId)), (same) => void (taken = same)),
+                  browser.call(method, params, sessionId, within),
+                )
               : browser.call(method, params, sessionId, within),
         };
         const executor = yield* bound(moving, page.targetId, site.origin);
@@ -462,6 +466,34 @@ describe("the Chrome executor against the fixture site", () => {
       }),
     );
     expect(observed).toEqual({ taken: true, result: { failure: "SessionChanged" }, requests: 0 });
+  }, 60_000);
+
+  test.each([
+    ["moves to another page right before its world is made", "Page.createIsolatedWorld"],
+    ["moves to a new process right before the marker, although a context there has the bound number", "Runtime.evaluate"],
+  ])("a bind whose tab %s fails", async (_, moment) => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* signedIn;
+        let moved: boolean | undefined;
+        const moving: Generation = {
+          ...browser,
+          call: (method, params, sessionId, within) =>
+            moved === undefined && method === moment
+              ? Effect.andThen(
+                  Effect.map(
+                    Effect.orDie(isRequest(params) ? movedToNewProcess(browser, page, `${site.origin}/`, params.contextId) : Effect.as(browser.call("Page.navigate", { url: `${site.origin}/next` }, page.sessionId), true)),
+                    (reached) => void (moved = reached),
+                  ),
+                  browser.call(method, params, sessionId, within),
+                )
+              : browser.call(method, params, sessionId, within),
+        };
+        const binding = tagOf(yield* Effect.exit(bound(moving, page.targetId, site.origin)));
+        return { moved, binding };
+      }),
+    );
+    expect(observed).toEqual({ moved: true, binding: "SessionUnavailable" });
   }, 60_000);
 
   test("a navigation to a download keeps the bound document, and the next read reaches it", async () => {

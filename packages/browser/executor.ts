@@ -161,7 +161,9 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
     yield* Effect.mapError(browser("Browser.setDownloadBehavior", { behavior: "deny" }), () => unavailable);
     const top = yield* topFrame;
     if (originOf(top.url) !== binding.origin) return yield* unavailable;
-    const anchor = { generation: binding.generation.directory, loaderId: top.loaderId, context: yield* world(top.id) };
+    const context = yield* world(top.id);
+    if ((yield* topFrame).loaderId !== top.loaderId) return yield* unavailable;
+    const anchor = { generation: binding.generation.directory, loaderId: top.loaderId, context };
 
     const boundDocument = (operation: string, identity?: Identity) =>
       Effect.gen(function* () {
