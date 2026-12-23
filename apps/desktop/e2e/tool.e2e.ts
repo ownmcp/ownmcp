@@ -1194,3 +1194,24 @@ test('a change whose tool takes another input after an update of the app is not 
   expect(again?.intentId).not.toBe(intentId);
   expect(more).toEqual([]);
 });
+
+test('a change that no longer fits its tool after an update of the app is not sent by Run, and only "Do this again" asks for the missing value', async ({ page }) => {
+  const intentId = await loseWrite(page);
+  await reload(page);
+  await page.evaluate(() => {
+    window.ownmcpShell.tools = window.ownmcpShell.tools.map((tool) =>
+      tool.name === "send_message"
+        ? { ...tool, input: { type: "object", properties: { conversation: { type: "string" }, text: { type: "string" }, subject: { type: "string" } }, required: ["conversation", "text", "subject"], additionalProperties: false } }
+        : tool,
+    );
+  });
+  await running(page);
+  await expect(selector(page)).toHaveText("alex-morgan");
+  await run(page).click();
+  await expect(alert(page)).toHaveText(lookFirst);
+  expect(await calls(page)).toEqual([]);
+  expect(await onDisk(page)).toContain(intentId);
+  await doAgain(page).click();
+  await expect(alert(page)).toContainText("Check what you entered for missing or unusable values: subject.");
+  expect(await calls(page)).toEqual([]);
+});

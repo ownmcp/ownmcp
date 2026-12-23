@@ -253,7 +253,11 @@ export const ToolNoDeps = Html.component({
         fields: inputsOf($.model.fields),
       };
       return Result.match(inputFor(tool, run.fields), {
-        onFailure: (error) => show(failureOf(error, run), again),
+        onFailure: (error) => {
+          const held = again ? null : heldSubmission(key, account, run.fields, {});
+          const open = held !== null && held.state !== "refused";
+          return show(open ? Outcome.Repeatable({ sentence: "unknown", change: changeOf(key, account, run.fields) }) : failureOf(error, run), again);
+        },
         onSuccess: (input) =>
           $.evolve({ running: true, unread: null, unlisted: null }).run(
             RunTool.make({
