@@ -2,9 +2,10 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { version } from "../src/version.ts";
-import { long, processCount, type Removal, read, shown, type Startup, type Target, targets } from "./installed-targets.ts";
+import { long, type Removal, read, shown, type Startup, type Target, targets } from "./installed-targets.ts";
 
 const link = "ownmcp://integration/github";
 const pair = ["ownmcp://integration/notion", "ownmcp://integration/linear"] as const;
@@ -172,14 +173,14 @@ const delivered = async (shell: Shell, urls: readonly string[], spawn: () => Pro
   return verdict(settledAll && once, `${exited instanceof Error ? exited.message : `exit ${exited}`}, ${admitted.length} admitted and ${retired.length} retired for ${urls.length} links, expected ${JSON.stringify(destination)}, shell stderr ${JSON.stringify(shell.lines.slice(from).slice(-10))}`);
 };
 
-const shells = async (target: Target) => {
-  const found = await run(["pgrep", "-x", path.basename(target.shell)]);
+const pidsOf = async (file: string) => {
+  const found = await run(["pgrep", "-x", path.basename(file)]);
   if (found.exitCode > 1) throw new Error(`The process lookup failed: ${shown(found)}`);
   return found.stdout.split("\n").flatMap((line) => (line.trim() === "" ? [] : [Number(line.trim())]));
 };
 
 const coldStart = async (target: Target, cold: (url: string, stderr: string) => readonly string[]) => {
-  const before = await shells(target);
+  const before = await pidsOf(target.shell);
   if (before.length > 0) throw new Error(`Shells ${JSON.stringify(before)} ran before the cold link.`);
   const stderr = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-cold-")), "stderr.log");
   const shell: Shell = {
@@ -187,7 +188,7 @@ const coldStart = async (target: Target, cold: (url: string, stderr: string) => 
       return read(stderr).split(/\r?\n/).filter((line) => line !== "");
     },
     stop: async () => {
-      for (const pid of await shells(target)) await stopPid(pid);
+      for (const pid of await pidsOf(target.shell)) await stopPid(pid);
     },
   };
   await row("deep link: a link that starts the shell through the system is admitted once, retired and shown", () =>
@@ -275,8 +276,17 @@ const heldShimCase = async (target: Target) => {
   const shell = await launch(target);
   const seeded = seed(target);
   const { shim, answered } = await hold(target.engine);
-  const outside = process.platform === "win32" ? sameNamedOutside(target.engine) : undefined;
+  const outside = process.platform === "darwin" ? undefined : sameNamedOutside(target.engine);
   await row("held shim: the installed stdio command answers discovery to a client that keeps it open", answered);
+  const { update } = target;
+  if (update !== undefined) {
+    await row("held shim: an update over the installed version ends neither the app, its engine nor the shim", async () => {
+      const before = { shell: await pidsOf(target.shell), engine: await pidsOf(target.engine) };
+      const updated = await update();
+      const later = { shell: await pidsOf(target.shell), engine: await pidsOf(target.engine) };
+      return verdict(updated.exitCode === 0 && before.shell.length === 1 && isDeepStrictEqual(before, later), `${shown(updated)}, processes before ${JSON.stringify(before)}, after ${JSON.stringify(later)}`);
+    });
+  }
   await row("held shim: the shim and any same-named process outside the install directory still run right before the removal", async () =>
     verdict(running([shim, ...(outside === undefined ? [] : [outside])]), `shim exit ${shim.exitCode}, outside exit ${outside?.exitCode}`),
   );
@@ -285,8 +295,8 @@ const heldShimCase = async (target: Target) => {
     [
       "the removal ends the app, its engine and the shim",
       async () => {
-        const left = [await processCount(target.shell), await processCount(target.engine)];
-        return verdict((await ended([shim])) && left.every((count) => count === 0), `app and engine processes left ${JSON.stringify(left)}, shim exit ${shim.exitCode}`);
+        const left = [...(await pidsOf(target.shell)), ...(await pidsOf(target.engine))].filter((pid) => pid !== outside?.pid);
+        return verdict((await ended([shim])) && left.length === 0, `app and engine processes left ${JSON.stringify(left)}, shim exit ${shim.exitCode}`);
       },
     ],
   ];

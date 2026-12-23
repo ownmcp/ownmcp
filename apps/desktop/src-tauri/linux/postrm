@@ -4,12 +4,10 @@ set -e
 [ "$1" = remove ] || exit 0
 
 running() {
-  for exe in /proc/[0-9]*/exe; do
-    case "$(readlink "$exe" || true)" in
-      "/usr/bin/$1" | "/usr/bin/$1 (deleted)")
-        pid=${exe%/exe}
-        echo "${pid#/proc/}"
-        ;;
+  for proc in /proc/[0-9]*; do
+    [ "$proc/root" -ef / ] || continue
+    case "$(readlink "$proc/exe" || true)" in
+      "/usr/bin/$1" | "/usr/bin/$1 (deleted)") echo "${proc#/proc/}" ;;
     esac
   done
 }
