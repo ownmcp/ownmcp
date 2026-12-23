@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { LocalClient } from "@ownmcp/actions/clients";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import { Effect, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
@@ -42,7 +41,8 @@ const served = async <A, E>(file: string, program: (client: Client) => Effect.Ef
   return { answer: await Effect.runPromise(answered(file, configurator, program)), launched };
 };
 
-const onDevice = <A, E>(where: Root, program: (client: Client) => Effect.Effect<A, E>) => Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(where), (configurator) => answered(path.join(where.data, "profiles.json"), configurator, program))));
+const onDevice = <A, E>(where: Root, program: (client: Client) => Effect.Effect<A, E>, profiles = path.join(where.data, "profiles.json")) =>
+  Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(where), (configurator) => answered(profiles, configurator, program))));
 
 const listed = (client: Client) => Effect.map(client["client list"]({}), ({ profiles }) => profiles.map(({ id, desktopControl }) => [id, desktopControl]));
 
@@ -125,8 +125,8 @@ describe("client connect", () => {
     });
   });
 
-  const refused = async (where: Root, id: LocalClient["id"]) => {
-    const seen = await onDevice(where, (client) => Effect.all({ outcome: Effect.result(client["client connect"]({ client: id })), profiles: listed(client) }));
+  const refused = async (where: Root, id: "codex-cli" | "grok-build", store?: string) => {
+    const seen = await onDevice(where, (client) => Effect.all({ outcome: Effect.result(client["client connect"]({ client: id })), profiles: listed(client) }), store);
     return { failed: Result.isFailure(seen.outcome) && seen.outcome.failure._tag, profiles: seen.profiles };
   };
 
@@ -145,6 +145,18 @@ describe("client connect", () => {
       expect(await refused(where, "codex-cli")).toEqual({ failed: "ReadOnly", profiles: [["default", true]] });
     } finally {
       fs.chmodSync(folder, 0o700);
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("leaves the folder of the program as it was when the profile cannot be saved", async () => {
+    const where = rootIn("client-connect-unsaved");
+    const folder = prepareDirectory(where, definition("codex-cli"));
+    const closed = path.join(where.root, "closed");
+    fs.mkdirSync(closed, { mode: 0o500 });
+    try {
+      expect({ ...(await refused(where, "codex-cli", path.join(closed, "profiles.json"))), files: fs.readdirSync(folder) }).toEqual({ failed: "OutcomeUnknown", profiles: [["default", true]], files: [] });
+    } finally {
+      fs.chmodSync(closed, 0o700);
     }
   });
 
