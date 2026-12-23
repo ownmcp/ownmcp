@@ -1,9 +1,11 @@
 import type { AccountConnectRequest } from "@ownmcp/contracts/connect";
 import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
 import type { AccountChange, AccountState } from "@ownmcp/contracts/grant";
 import type { Step } from "@ownmcp/core/account";
 import { grantDenied } from "@ownmcp/core/grant";
 import { Effect } from "effect";
+import { AccountData } from "./account-data.ts";
 import { AccountTurns } from "./account-turns.ts";
 import { type Absent, Installed, stateOf } from "./accounts.ts";
 import { visibleTo } from "./catalog-actions.ts";
@@ -16,23 +18,29 @@ const refusedAt = (text: string): CatalogError => ({ _tag: "InputInvalid", detai
 const answerOf = (account: string, step: Step | Absent): Effect.Effect<AccountChange, CatalogError> => {
   switch (step._tag) {
     case "Moved":
-    case "Unchanged":
-      return Effect.succeed({ account, state: stateOf(step.account) });
+    case "Unchanged": {
+      const state = stateOf(step.account);
+      return state === "erased" ? Effect.fail(unknownAccount(account)) : Effect.succeed({ account, state });
+    }
     case "Refused":
-      return Effect.fail(refusedAt("This account is disconnected. Connect it first."));
+      return Effect.fail(step.reason === "erased" ? unknownAccount(account) : refusedAt(step.reason === "deleting" ? "This account is being deleted. A new sign-in adds a new account." : "This account is disconnected. Connect it first."));
     case "Absent":
     case "Stale":
       return Effect.fail(refusedAt("This version does not support this account."));
   }
 };
 
-const changed = (account: string, event: "pause" | "resume" | "disconnect") =>
-  Effect.gen(function* () {
-    const { known } = yield* Installed;
-    yield* authorizedAmong(
+const managed = (account: string) =>
+  Effect.flatMap(Installed, ({ known }) =>
+    authorizedAmong(
       Effect.map(known, (rows) => rows.map(({ account, integration }) => ({ kind: "account" as const, account, integration }))),
       account,
-    );
+    ),
+  );
+
+const changed = (account: string, event: "pause" | "resume" | "disconnect") =>
+  Effect.gen(function* () {
+    yield* managed(account);
     return yield* answerOf(account, yield* (yield* AccountTurns)[event](account));
   });
 
@@ -51,7 +59,21 @@ export const connectAccount = (request: AccountConnectRequest) =>
     return yield* connects.start(request.account === undefined ? { integration: request.integration, label: request.label } : { account: request.account });
   });
 
-const blockedBy = { paused: "account_paused", signedOut: "signed_out", disconnected: "account_disconnected", unsupported: "account_unsupported" } as const satisfies { readonly [S in Exclude<AccountState, "active">]: string };
+export const deleteAccountData = ({ account, classes }: DataDeletionRequest) =>
+  Effect.gen(function* () {
+    yield* managed(account);
+    const answer = yield* (yield* AccountData).erase(account, classes);
+    switch (answer._tag) {
+      case "Refused":
+        return yield* Effect.fail(answer.reason === "connected" ? refusedAt("This account is connected. Disconnect it before you delete its data.") : unknownAccount(account));
+      case "Absent":
+        return yield* Effect.fail(refusedAt("This version does not support this account."));
+      case "Done":
+        return { account, state: answer.state, classes: answer.classes } satisfies DataDeletion;
+    }
+  });
+
+const blockedBy = { paused: "account_paused", signedOut: "signed_out", disconnected: "account_disconnected", deleting: "account_deleting", unsupported: "account_unsupported" } as const satisfies { readonly [S in Exclude<AccountState, "active">]: string };
 
 export const accountEffective = (account: string) =>
   Effect.gen(function* () {

@@ -16,6 +16,6 @@ export const saveGrant = (payload: GrantSave) => Effect.scoped(Effect.flatMap(en
 
 export const listKnownAccounts = Effect.scoped(Effect.flatMap(engine, (client) => Effect.map(client["account list"]({}), ({ accounts }) => accounts)));
 
-export const listAccounts = Effect.map(listKnownAccounts, (accounts) => accounts.filter(({ state }) => state !== "disconnected"));
+export const listAccounts = Effect.map(listKnownAccounts, (accounts) => accounts.filter(({ state }) => state !== "disconnected" && state !== "deleting"));
 
 export const readOffering = (integration: string) => Effect.scoped(Effect.flatMap(engine, (client) => client["integration actions"]({ integration })));

@@ -52,11 +52,10 @@ const connected = Effect.gen(function* () {
 const served = <A, E>(file: string, principal: ActionCaller, seams: Layer.Layer<AdmissionServices>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) =>
   Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.mergeAll(layerActionsFor(principal).pipe(Layer.provide(seams)), layerProfiles(file).pipe(Layer.provide(seams))))));
 
-const knownAs = (present: ReadonlyArray<Resource & { readonly kind: "account" }>, gone: ReadonlyArray<Resource & { readonly kind: "account" }>) =>
-  Layer.succeed(Installed)({
-    known: Effect.succeed([...present, ...gone].map(({ account, integration }, at): Known => ({ account, integration, number: at + 1, placement: "device", state: at < present.length ? "active" : "disconnected" }))),
-    integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }),
-  });
+const knownAs = (present: ReadonlyArray<Resource & { readonly kind: "account" }>, gone: ReadonlyArray<Resource & { readonly kind: "account" }>) => {
+  const known = Effect.succeed([...present, ...gone].map(({ account, integration }, at): Known => ({ account, integration, number: at + 1, placement: "device", state: at < present.length ? "active" : "disconnected" })));
+  return Layer.succeed(Installed)({ known, ever: known, integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }) });
+};
 
 describe("client grant", () => {
   test("writes a grant that a restart keeps, refuses an unknown profile at its field, and is no MCP tool", async () => {
@@ -216,13 +215,11 @@ describe("client grant against its revision", () => {
   test("K3: an action that a Save turns on for another account is off on an account that left after the page was opened, also after its return, and on for one that was never there", async () => {
     let left = false;
     const present = Effect.sync(() => (left ? [a1] : [a1, a2]));
+    const known = Effect.sync(() => [a1, a2].map(({ account, integration }, at): Known => ({ account, integration, number: at + 1, placement: "device", state: left && account === a2.account ? "disconnected" : "active" })));
     const seams = Layer.mergeAll(
       seamsWith([]),
       Layer.succeed(Accounts)({ current: present, changes: Stream.never }),
-      Layer.succeed(Installed)({
-        known: Effect.sync(() => [a1, a2].map(({ account, integration }, at): Known => ({ account, integration, number: at + 1, placement: "device", state: left && account === a2.account ? "disconnected" : "active" }))),
-        integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }),
-      }),
+      Layer.succeed(Installed)({ known, ever: known, integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }) }),
     );
     const off: Grant = { ...grantOf("default", "readWrite"), newTools: "off" };
     const onIn = (grant: Grant, account: Resource) => Effect.map(present, (accounts) => listed(grant, [...accounts, brandNew].filter((held) => held === account), [send]).length);

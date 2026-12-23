@@ -2,7 +2,9 @@ import type { CandidateRow, Fence } from "@ownmcp/mirror/fence";
 import { Effect, Option } from "effect";
 import type { AccountRegistry, Registered } from "./accounts.ts";
 
-export const isConnected = ({ held }: Registered) => held !== undefined && held._tag !== "Disconnected";
+export const isConnected = ({ held }: Registered) => held?._tag === "Active" || held?._tag === "Paused";
+
+export const isDisconnected = ({ held }: Registered) => held?._tag === "Disconnected" || held?._tag === "Deleting";
 
 export const happened = (rows: ReadonlyArray<Registered>, account: string, number: number) => {
   const row = rows.find((held) => held.account === account);

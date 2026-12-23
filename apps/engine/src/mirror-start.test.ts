@@ -240,7 +240,7 @@ describe("a daemon that starts over mirror stores", () => {
       await daemonRun.stop();
       return { ...seen, erased: [...erased], pending: (await pendingRows(root)).map(({ account, selection }) => [account, selection]) };
     };
-    expect([await started([]), await started([{ name: "capture", erase: ({ account }) => Effect.sync(() => erased.push(account)) }])]).toEqual([
+    expect([await started([]), await started([{ name: "capture", present: () => Effect.succeed(false), erase: ({ account }) => Effect.sync(() => erased.push(account)) }])]).toEqual([
       { refused: ["a"], a: true, b: markerBody("b"), erased: [], pending: [["a", ["capture"]]] },
       { refused: [], a: true, b: markerBody("b"), erased: ["a"], pending: [] },
     ]);

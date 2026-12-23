@@ -12,7 +12,6 @@ import { scheduleMigrations } from "@ownmcp/core/schedule-store";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
-import { ClassErasers, makeEraser } from "@ownmcp/mirror/erase";
 import { lockOf, StoreLocked } from "@ownmcp/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
@@ -24,6 +23,7 @@ import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { readPreface } from "@ownmcp/protocol/interface";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { Reactivity } from "effect/reactivity";
+import { deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { withoutAccount } from "./dispatch.ts";
@@ -116,15 +116,13 @@ export const reclaimSecret = Effect.map(keyFor(fenceKind.ref, "retained"), (key)
 export const storageAt = (handles: Handles, fence: Fence, installation: string) =>
   Effect.map(reclaimSecret, (secret) => makeStorage({ handles, fence, installation, layout: mirrorLayout(installation), secret }));
 
-const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Storage, installation: string) =>
+const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Storage, installation: string, registry: AccountRegistry) =>
   Effect.gen(function* () {
     const { directoryOf, fileOf } = mirrorLayout(installation);
-    const removeCredential = removedWith(yield* Credentials);
-    const classes = yield* ClassErasers;
-    for (const account of new Set((yield* fence.pending).map((row) => row.account))) {
-      const pending = Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
-      yield* Effect.exit(makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, classes }).recovered);
-    }
+    const credentials = yield* Credentials;
+    const removeCredential = removedWith(credentials);
+    const { finish } = (yield* deletionsAt(installation))(handles, fence, credentials, registry);
+    for (const account of yield* fence.erasures) yield* Effect.exit(finish(account));
     yield* Effect.exit(makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf, fileOf, growth, removeCredential: (ref) => Effect.orDie(removeCredential(ref)) }).recovered);
     yield* Effect.exit(storage.recovered);
     return [...new Set([...(yield* fence.pending), ...(yield* fence.rotations)].map((row) => row.account))];
@@ -145,7 +143,7 @@ const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltSer
         const growth = yield* volumeGrowth([place.installation]);
         const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: place.stores.mirror(layout.fileOf, growth, check) });
         const storage = yield* storageAt(handles, fence, place.installation);
-        return { _tag: "Started", fence, handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation) } satisfies StartedMirror;
+        return { _tag: "Started", fence, handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation, registry) } satisfies StartedMirror;
       }),
       services,
     );
