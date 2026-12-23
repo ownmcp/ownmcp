@@ -318,7 +318,7 @@ export const ToolNoDeps = Html.component({
           Label(h).attr("for", "account").children("Account"),
           Select(h, {
             key: "account",
-            props: { open: model.menuOpen, items, value: account, placeholder: asked ? "Choose an account" : undefined, id: "account", disabled: model.running },
+            props: { open: model.menuOpen, items, value: account, placeholder: asked ? "Choose an account" : undefined, id: "account", disabled: model.running || !model.read },
             label: "Account",
             onOpenChange: (open) => ToolMessage.ChangedMenu({ open }),
             onPick: (account) => ToolMessage.PickedAccount({ account }),

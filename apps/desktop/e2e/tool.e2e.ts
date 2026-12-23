@@ -875,3 +875,25 @@ test("a held Enter still makes new lines in a field with several lines, and a he
   await expect(textField(page)).toHaveValue(" ".repeat(4));
   expect(await writes(page)).toEqual([]);
 });
+
+test("the selector is locked when the person comes back while the engine is away, and has its accounts once the engine is back", async ({ page }) => {
+  await openSend(page);
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+  await page.evaluate(() => {
+    window.ownmcpShell.answering = false;
+  });
+  await page.goBack();
+  await expect(alert(page)).toContainText("This tool could not be loaded.");
+  await expect(selector(page)).toBeDisabled();
+  await selector(page).click({ force: true });
+  await expect(selector(page)).toHaveAttribute("aria-expanded", "false");
+  for (const key of ["Enter", "Space", "ArrowDown"]) {
+    await selector(page).press(key);
+    await expect(selector(page)).toHaveAttribute("aria-expanded", "false");
+  }
+  await running(page);
+  await expect(selector(page)).toHaveText("Choose an account");
+  await selector(page).click();
+  await expect(page.getByRole("option")).toHaveText(["alex-morgan", "alex-morgan-consulting"]);
+});
