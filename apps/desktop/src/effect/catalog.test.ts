@@ -64,23 +64,15 @@ describe("the input of a press", () => {
 });
 
 describe("the text of an error", () => {
-  const first = "Check there before selecting \"Run\" again, because a second run can send it twice.";
-
-  test.each<CatalogError>([{ _tag: "OutcomeUnknown" }, { _tag: "UpstreamChanged" }, { _tag: "Redirected" }, { _tag: "ResultTooLarge" }])("$_tag after a write asks to look at the site first, and after a read it does not", (error) => {
-    expect(failureText(error, places.runWrite)).toEndWith(first);
-    expect(failureText(error, places.runWrite)).not.toContain(places.runWrite.again);
-    expect(failureText(error, places.runRead)).not.toContain(first);
-  });
-
   test("an answer that was too big does not ask for the same run again", () => {
-    expect(failureText({ _tag: "ResultTooLarge" }, places.runRead)).not.toContain(places.runRead.again);
+    expect(failureText({ _tag: "ResultTooLarge" }, places.runTool)).not.toContain(places.runTool.again);
   });
 
   test("names the shown fields that the tool refused, and no other part of the refusal", () => {
     const paths = ["/input/text", "/input/tag~1name/0", "/input/hidden"];
     const refused: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "Expected a string" }, { origin: "caller", text: "acct-7" }], paths };
-    expect(failureText(refused, places.runRead, ["conversation", "text", "tag/name"])).toBe('This tool did not finish running. Check what you entered for missing or unusable values: text, tag/name. You can select "Run" to try again.');
-    expect(failureText({ ...refused, paths: ["/input"] }, places.runRead, ["text"])).toBe('This tool did not finish running. OwnMCP could not use what you entered or asked for. You can select "Run" to try again.');
+    expect(failureText(refused, places.runTool, ["conversation", "text", "tag/name"])).toBe('This tool did not finish running. Check what you entered for missing or unusable values: text, tag/name. You can select "Run" to try again.');
+    expect(failureText({ ...refused, paths: ["/input"] }, places.runTool, ["text"])).toBe('This tool did not finish running. OwnMCP could not use what you entered or asked for. You can select "Run" to try again.');
   });
 
   test("leaves out the ids, paths and names that come with an error", () => {
@@ -93,11 +85,11 @@ describe("the text of an error", () => {
       { _tag: "UpstreamChanged", derived: "hidden" },
       { _tag: "InputInvalid", details: [{ origin: "core", text: "hidden" }] },
     ];
-    expect(errors.map((error) => failureText(error, places.runWrite)).filter((text) => text.includes("hidden"))).toEqual([]);
+    expect(errors.map((error) => failureText(error, places.runTool)).filter((text) => text.includes("hidden"))).toEqual([]);
   });
 
   test("gives the time of the next try, with the day unless it is today", () => {
-    const wait = (at: Date) => failureText({ _tag: "Cooldown", until: DateTime.fromDateUnsafe(at), untilOrigin: "provider" }, places.runRead);
+    const wait = (at: Date) => failureText({ _tag: "Cooldown", until: DateTime.fromDateUnsafe(at), untilOrigin: "provider" }, places.runTool);
     const today = new Date();
     today.setHours(23, 59, 0, 0);
     expect(wait(today)).toEndWith("You can try this again at 23:59.");
