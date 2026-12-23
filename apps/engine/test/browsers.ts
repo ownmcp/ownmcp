@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
@@ -67,6 +67,28 @@ const temporary = (prefix: string) => {
   const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", prefix));
   directories.push(directory);
   return directory;
+};
+
+const templates: Array<string> = [];
+
+afterAll(() => {
+  for (const template of templates.splice(0)) rmSync(template, { recursive: true, force: true });
+});
+
+const seeds = new Map<string, Promise<string>>();
+
+const seedOf = async (accounts: ReadonlyArray<string>) => {
+  const template = mkdtempSync(path.join(tmpdir(), "ownmcp-browsers-seed-"));
+  templates.push(template);
+  await seedAccounts(template, accounts);
+  return template;
+};
+
+const seeded = async (root: string, accounts: ReadonlyArray<string> = ["a", "b"]) => {
+  const key = accounts.join(",");
+  const seed = seeds.get(key) ?? seedOf(accounts);
+  seeds.set(key, seed);
+  cpSync(await seed, root, { recursive: true });
 };
 
 const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
@@ -193,7 +215,7 @@ describe("one Chrome per account across engine starts", () => {
     await withSite(
       Effect.promise(async () => {
         const root = temporary("ownmcp-browsers-");
-        await seedAccounts(root);
+        await seeded(root);
         const first = engineProcess(root, ["a", "b"]);
         await first.logs;
         const client = await served(first.target);
@@ -384,7 +406,7 @@ describe("one Chrome per account across engine starts", () => {
     const observed = await withSite(
       Effect.promise(async () => {
         const root = temporary("ownmcp-browsers-");
-        await seedAccounts(root);
+        await seeded(root);
         const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
         const first = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceOf(["a"])).enrolment);
         await first.announced;
@@ -489,7 +511,7 @@ const within = <A>(promise: Promise<A>, ms: number) => Promise.race([promise.the
 describe("a signed-in account across engine starts", () => {
   test("M1: a signed in once through a cookie with an expiry answers whoami again after an engine restart with no sign-in, both times with no window on the screen of the user, no page the lease did not open, and from documents that are visible, focused and sized and draw a frame", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["a"]);
+    await seeded(root, ["a"]);
     const read = async (signIn: SignIn) => {
       const watch = watching();
       const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
@@ -531,7 +553,7 @@ describe("a signed-in account across engine starts", () => {
 
   test.skipIf(process.platform !== "darwin")("a answers whoami with no window on the screen of the user after its History database was damaged between two engine starts", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["a"]);
+    await seeded(root, ["a"]);
     const read = async (signIn: SignIn) => {
       const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
       const daemon = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceOf(["a"]), undefined, undefined, signIn).enrolment);
@@ -601,7 +623,7 @@ type AccountEngine = Awaited<ReturnType<typeof engineOn>>;
 
 const accountEngine = async (accounts: ReadonlyArray<Enrolled>, hook?: SignIn, intercept?: Parameters<typeof watching>[0], table?: ProcessTable) => {
   const root = temporary("ownmcp-browsers-");
-  await seedAccounts(
+  await seeded(
     root,
     accounts.map(({ account }) => account),
   );
@@ -1725,7 +1747,7 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
 
   test("L1: a normal stop of the engine leaves no Xvfb and no openbox of a", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["a"]);
+    await seeded(root, ["a"]);
     const observed = await withSite(
       Effect.promise(async () => {
         const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
@@ -1749,7 +1771,7 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
     const root = temporary("ownmcp-browsers-");
     const link = path.join(temporary("ownmcp-browsers-link-"), "data");
     symlinkSync(root, link);
-    await seedAccounts(root, ["a"]);
+    await seeded(root, ["a"]);
     const observed = await withSite(
       Effect.gen(function* () {
         const site = yield* FixtureSite;
@@ -1783,7 +1805,7 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
 
   test("L1: an engine killed between the start of the display of a and the start of its Chrome leaves an Xvfb and an openbox, and the next engine ends both at its start and leaves a tail on the openbox.xml of a running", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["a"]);
+    await seeded(root, ["a"]);
     const child = Bun.spawn([process.execPath, displayEntry, root, "a"], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
     children.push(child);
     await child.stdout.getReader().read();
@@ -1801,7 +1823,7 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
 
   test("L3: with a Wayland session in the environment of the engine, a read of a returns its data from documents on the 1920 x 1080 screen of the private display", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["a"]);
+    await seeded(root, ["a"]);
     const runtime = temporary("ownmcp-wayland-");
     children.push(Bun.spawn(["sway", "--config", "/dev/null"], { env: { ...process.env, XDG_RUNTIME_DIR: runtime, WLR_BACKENDS: "headless", WLR_RENDERER: "pixman" }, stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
     const socket = () => readdirSync(runtime).find((name) => /^wayland-\d+$/u.test(name));
@@ -1842,7 +1864,7 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
 describe("an anonymous account across Chrome generations", () => {
   test("B7: open-1 at a class limit of 1 stays RateLimited after its Chrome is killed, passes on a new Chrome at a limit of 2 with 2 units spent, stays RateLimited after an engine restart, and keeps one browser directory", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["open-1"]);
+    await seeded(root, ["open-1"]);
     const clock = harnessClock();
     const observed = await withSite(
       Effect.gen(function* () {
@@ -1895,7 +1917,7 @@ describe("an anonymous account across Chrome generations", () => {
 
   test("D4: a page target opened in the Chrome of open-1 at the sign-in URL is closed and ends the generation, the next Chrome starts on an emptied profile and reads public, and the limits and the journal count the reads alone", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["open-1"]);
+    await seeded(root, ["open-1"]);
     const gate = Promise.withResolvers<void>();
     const watch = watching((_, chrome) => (method, params, sessionId, within_) =>
       Effect.andThen(
@@ -1962,7 +1984,7 @@ describe("an anonymous account across Chrome generations", () => {
 
   test.skipIf(process.platform === "darwin")("D4: a page that the bound tab of open-1 opens itself, which Chrome does not create from the hidden tab on macOS, ends the generation, and the next read starts a new Chrome on an emptied profile and returns public", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["open-1"]);
+    await seeded(root, ["open-1"]);
     const watch = watching();
     const observed = await withSite(
       Effect.gen(function* () {
@@ -1990,7 +2012,7 @@ describe("an anonymous account across Chrome generations", () => {
 
   test("D5: a navigation of the bound tab of open-1 during a held probe ends that read with SessionChanged and no stations request, and the next Chrome starts on an emptied profile and reads public", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["open-1"]);
+    await seeded(root, ["open-1"]);
     const watch = watching();
     const observed = await withSite(
       Effect.gen(function* () {
@@ -2028,7 +2050,7 @@ describe("an anonymous account across Chrome generations", () => {
 
   test("D5, cross-origin: the bound tab of open-1 replaced by a document at the second fixture origin makes the next read SessionChanged with no stations request and ends the generation, and the read after it starts a new Chrome on an emptied profile and returns public", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["open-1"]);
+    await seeded(root, ["open-1"]);
     const watch = watching();
     const observed = await withSite(
       Effect.gen(function* () {
@@ -2066,7 +2088,7 @@ describe("an anonymous account across Chrome generations", () => {
 
   test("D11: a live process that no record names holds the profile of open-1, so list_stations ends with SessionUnavailable, no Chrome starts, the site sees no request, and the holder and the files in the profile stay", async () => {
     const root = temporary("ownmcp-browsers-");
-    await seedAccounts(root, ["open-1"]);
+    await seeded(root, ["open-1"]);
     const { profile } = accountLayout(root, "open-1");
     mkdirSync(profile, { recursive: true });
     writeFileSync(marker(root), "kept");
