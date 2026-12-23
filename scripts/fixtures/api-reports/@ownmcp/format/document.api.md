@@ -254,6 +254,44 @@ export type Paging = typeof Paging.Type;
 export type Predicate = typeof Predicate_2.Type;
 
 // @public (undocumented)
+export const probePartsOf: (input: CompiledRecipe, origin: string) => {
+    derived: {
+        [k: string]: {
+            readonly cookie: string;
+            readonly transform: "raw" | "unquote";
+        };
+    };
+    subject: string | null;
+    origin: string;
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+    path: string;
+    query: readonly {
+        readonly name: string;
+        readonly value: string;
+    }[];
+    headers: {
+        [k: string]: string;
+    };
+    body: string | null;
+    slots: {
+        readonly [x: string]: {
+            readonly from: "input";
+            readonly field: string;
+        } | {
+            readonly from: "auth";
+            readonly value: string;
+        } | {
+            readonly from: "role";
+            readonly role: "read" | "operation" | "lookup" | "list" | "detail" | "live" | "token" | "write";
+            readonly field: string;
+        } | {
+            readonly from: "binding";
+            readonly value: "subject";
+        };
+    };
+} | undefined;
+
+// @public (undocumented)
 export const RecipeDocument: Schema.Struct<{
     readonly format: Schema.Literal<"ownmcp.recipe">;
     readonly version: Schema.Literal<1>;

@@ -5,6 +5,7 @@ import { accountLayout } from "@ownmcp/browser/profile";
 import { type AccountConnectRequest, AccountConnectState, type ConnectPhase } from "@ownmcp/contracts/connect";
 import { AccountList } from "@ownmcp/contracts/grant";
 import { type Executor, SessionChanged, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
+import type { CompiledRecipe } from "@ownmcp/format/document";
 import { type Clock, Deferred, Effect, Layer, Option, Result, Schema } from "effect";
 import { layerRegistered } from "../src/account-registry.ts";
 import { AccountSource, Recipes } from "../src/accounts.ts";
@@ -124,28 +125,26 @@ export const scriptedBrowser = (root: string) => {
 
 export type ScriptedBrowser = ReturnType<typeof scriptedBrowser>;
 
-const recipes = Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.some(fixtureLogo) });
-
 export type Reply = AccountConnectState | { readonly error: string; readonly reason?: string | undefined; readonly paths?: ReadonlyArray<string> | undefined };
 
 type Lease = { readonly lease: Layer.Layer<AccountLease, never, AccountSource | Recipes | Candidates | FenceStore> };
 
 export const chromeBrowser = (root: string, instrument?: Instrument): Lease => ({ lease: layerChromeLease(root, undefined, undefined, instrument).pipe(Layer.provide(BunServices.layer)) });
 
-export type ConnectOptions = { readonly chromes?: ReadonlyArray<InstalledChrome> | "installed"; readonly clock?: Clock.Clock; readonly fixture?: FixtureOptions };
+export type ConnectOptions = { readonly chromes?: ReadonlyArray<InstalledChrome> | "installed"; readonly clock?: Clock.Clock; readonly fixture?: FixtureOptions; readonly recipes?: ReadonlyMap<string, CompiledRecipe> };
 
 const phaseIn = (reply: Reply) => ("state" in reply && (reply.state === "opening" || reply.state === "waiting" || reply.state === "checking") ? reply.state : undefined);
 
 const isRunning = (reply: Reply) => phaseIn(reply) !== undefined;
 
-export const enrolmentWith = ({ lease }: Lease, chromes: NonNullable<ConnectOptions["chromes"]>): Enrolment => {
-  const registered = Layer.merge(layerRegistered, recipes);
+export const enrolmentWith = ({ lease }: Lease, chromes: NonNullable<ConnectOptions["chromes"]>, recipes = fixtureRecipes): Enrolment => {
+  const registered = Layer.merge(layerRegistered, Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: () => Option.some(fixtureLogo) }));
   return lease.pipe(Layer.provideMerge(chromes === "installed" ? registered : Layer.merge(registered, Layer.succeed(InstalledChromes)(Effect.succeed(chromes)))));
 };
 
-export const connectEngineAt = async (root: string, browser: Lease, { chromes = [stableChrome], clock, fixture }: ConnectOptions = {}) => {
+export const connectEngineAt = async (root: string, browser: Lease, { chromes = [stableChrome], clock, fixture, recipes }: ConnectOptions = {}) => {
   const target = testEndpoint(scratch("connect-endpoint"));
-  const enrolment = enrolmentWith(browser, chromes);
+  const enrolment = enrolmentWith(browser, chromes, recipes);
   const daemon = runDaemon(platformAt(root, fixture).place, target, undefined, enrolment, clock);
   await daemon.announced;
   let stopping: Promise<unknown> | undefined;

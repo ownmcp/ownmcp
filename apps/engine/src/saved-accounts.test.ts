@@ -13,7 +13,7 @@ import { Deferred, Effect, Exit, Fiber, Layer, Option, Result } from "effect";
 import { scratch } from "../test/harness.ts";
 import { fileCredentials, markerBody } from "../test/mirror-start.ts";
 import { fixtureRecipe, fixtureRecipes, integration, platformAt, runDaemon, testEndpoint } from "../test/platform-engine.ts";
-import { connect, type Cut, cutting, type Engine, engineAt, foldersIn, inFenceFile, keysIn, personOf, prepareFor, type Seams, signedInAs, signIn, storesIn } from "../test/saved-accounts.ts";
+import { connect, type Cut, cutting, type Engine, engineAt, foldersIn, inFenceFile, keysIn, personOf, prepareFor, type Seams, signedInAs, signIn, siteScope, storesIn } from "../test/saved-accounts.ts";
 import { registryFile } from "./account-registry.ts";
 import { Recipes } from "./accounts.ts";
 import { layerCandidates } from "./candidates.ts";
@@ -266,7 +266,7 @@ describe("a registry that cannot be read", () => {
     const x = await connect(root, engine, "ann");
     await engine.disconnect(x);
     const prepared = await prepareFor(root, engine, "ann");
-    await engine.inFence((fence) => fence.rejoined(prepared.attempt, x, 2));
+    await engine.inFence((fence) => fence.rejoined(prepared.attempt, x, 2, siteScope));
     const before = await engine.rows();
     await engine.close();
     writeFileSync(registryFile(root), "no registry, ".repeat(400));
@@ -608,6 +608,29 @@ describe("the person of a removed account", () => {
     const after = { known: await engine.known(), rows: await engine.rows() };
     const current = await engine.run(engine.saved.confirm(x, 2, "several"));
     expect({ answer, after, current, message: await engine.messageIn(x) }).toEqual({ answer: { _tag: "Refused", reason: "number" }, after: before, current: { _tag: "Connected", account: x, connection: 3 }, message: markerBody(x) });
+  });
+
+  test("a repair stands although the new way to recognize its person could not be stored, and the reason is logged without that person", async () => {
+    const root = scratch("saved-reproven");
+    let failing = false;
+    const engine = await started(root, {
+      fixture: {
+        executed: (_, statement) => {
+          if (failing && statement.startsWith("UPDATE identity SET scope")) throw new Error("The write of the fence failed.");
+        },
+      },
+    });
+    const x = await connect(root, engine, "ann");
+    const scopeOf = () => inFenceFile(root, `SELECT scope FROM identity WHERE account = '${x}'`);
+    const before = scopeOf();
+    const person = { ...personOf("ann"), scope: { ...siteScope, probe: "another probe of the site" } };
+    failing = true;
+    const answer = await engine.run(engine.saved.confirm(x, 1, "several", person));
+    const kept = scopeOf();
+    failing = false;
+    await engine.run(engine.saved.confirm(x, 2, "several", person));
+    const lines = engine.logs.filter((line) => line.startsWith("The way to recognize the person"));
+    expect({ answer, kept, renewed: JSON.stringify(scopeOf()).includes("another probe"), logged: lines.length, named: lines.some((line) => line.includes("ann")) }).toEqual({ answer: { _tag: "Connected", account: x, connection: 2 }, kept: before, renewed: true, logged: 1, named: false });
   });
 
   test("learns which account is connected already, and nothing is written until the sign-in is abandoned", async () => {

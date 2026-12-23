@@ -290,6 +290,27 @@ export const normalizeOrigin = (origin: string): string | undefined => {
   return scheme && url.username === "" && url.password === "" && url.pathname === "/" && !/[?#]/u.test(origin) ? url.origin : undefined;
 };
 
+const requestPartsOf = ({ origin, method, path, request }: Operation) => ({
+  origin: normalizeOrigin(origin) ?? origin,
+  method,
+  path,
+  query: request?.query ?? [],
+  headers: Object.fromEntries(Object.entries(request?.headers ?? {}).map(([header, value]) => [header.toLowerCase(), value])),
+  body: request?.body === undefined ? null : JSON.stringify(request.body.kind === "form" ? ["form", Object.entries(request.body.fields)] : ["json", request.body.value]),
+  slots: request?.slots ?? {},
+});
+
+export const probePartsOf = ({ document, origins }: CompiledRecipe, origin: string) => {
+  const declared = origins.get(origin);
+  const probe = declared === undefined ? undefined : own(document.operations, declared.probe);
+  if (declared === undefined || probe === undefined) return undefined;
+  const derived = Object.values(probe.request?.slots ?? {}).flatMap((slot) => {
+    const value = slot.from === "auth" ? own(declared.derived, slot.value) : undefined;
+    return slot.from !== "auth" || value === undefined ? [] : [[slot.value, { cookie: value.cookie, transform: value.transform }] as const];
+  });
+  return { ...requestPartsOf(probe), derived: Object.fromEntries(derived), subject: probe.subject ?? null };
+};
+
 const refusalAt = (path: Path, reason: string): Refusal => ({
   declaration: path.length <= 1 ? "recipe" : path.slice(0, Math.min(path.length - 1, 3)).join("."),
   field: String(path.at(-1) ?? ""),
@@ -709,10 +730,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       const name = operation.output.entity;
       if (entity === undefined || name === undefined || !fields.includes(entity.key)) return refuse(at, `${id} is cached, so a request slot takes the key of its entity from the input`);
       if (fields.some((field) => field !== entity.key)) return refuse(at, `${id} is cached, so its request takes no input field but the key ${entity.key}`);
-      const { request } = operation;
-      const headers = Object.fromEntries(Object.entries(request?.headers ?? {}).map(([header, value]) => [header.toLowerCase(), value]));
-      const body = request?.body === undefined ? null : JSON.stringify(request.body.kind === "form" ? ["form", Object.entries(request.body.fields)] : ["json", request.body.value]);
-      const template = canonicalJson({ origin: normalizeOrigin(operation.origin) ?? operation.origin, method: operation.method, path: operation.path, query: request?.query ?? [], headers, body, slots: request?.slots ?? {} });
+      const template = canonicalJson(requestPartsOf(operation));
       const earlier = cachedReads.get(name);
       if (earlier === undefined) cachedReads.set(name, { tool, template });
       else if (earlier.template !== template) refuse(at, `the cached tools ${earlier.tool} and ${tool} read the entity ${name} with different requests, so one stored answer of ${name} would serve both`);

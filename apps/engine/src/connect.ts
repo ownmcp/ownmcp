@@ -208,7 +208,7 @@ const make = Effect.gen(function* () {
         const finding = foundIn(recipe, reports);
         return finding._tag === "Expected" ? Effect.map(fence.use((held) => held.compared(account, finding.person)), (comparison) => besideSaved(account, finding, comparison)) : Effect.succeed(finding);
       },
-      publish: () => Effect.map(saved.confirm(account, connection, "one"), publicationOf),
+      publish: (person) => Effect.map(saved.confirm(account, connection, "one", person), publicationOf),
       event: (event) => (isFailing(event) ? Effect.match(rowOf, { onFailure: () => event, onSuccess: (row) => (row?.held?.connection === connection ? event : endedByEngine) }) : Effect.succeed(event)),
     };
   };

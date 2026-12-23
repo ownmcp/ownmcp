@@ -5,7 +5,8 @@ import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/si
 import type { AccountId } from "../../../../fixtures/site/state.ts";
 import { holdersOf, processTable } from "../../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../../packages/browser/profile.ts";
-import { chromeBrowser, type ConnectEngine, connectEngineAt } from "../connect-engine.ts";
+import { chromeBrowser, type ConnectEngine, connectEngineAt, type ConnectOptions } from "../connect-engine.ts";
+import { siteRecipeWith } from "../edited-recipe.ts";
 import { scratch } from "../harness.ts";
 import { actionOver, callAction, integration, testEndpoint, watching } from "../platform-engine.ts";
 import { answerOf, until } from "../registered-accounts.ts";
@@ -24,11 +25,11 @@ const siteRunning = async () => {
   return runtime.runPromise(FixtureSite);
 };
 
-const worldOf = async (label: string) => {
+const worldOf = async (label: string, recipes?: ConnectOptions["recipes"]) => {
   const root = scratch(`connect-chrome-${label}`);
   const site = await siteRunning();
   const watch = watching();
-  const engine = await connectEngineAt(root, chromeBrowser(root, watch.instrument), { chromes: "installed" });
+  const engine = await connectEngineAt(root, chromeBrowser(root, watch.instrument), { chromes: "installed", ...(recipes === undefined ? {} : { recipes }) });
   closers.push(engine.stop);
   const windowOf = async (attempt: string) => {
     const reply = await engine.waits(attempt);
@@ -89,6 +90,25 @@ describe("account connect with Chrome", () => {
     const starts = watch.watched().length;
     const ended = stateOf(await engine.ends(await engine.start({ account })));
     expect({ ended, starts: watch.watched().length - starts, answer: await call("whoami", account) }).toEqual({ ended: "connected", starts: 0, answer: expect.objectContaining({ result: { id: "a" } }) });
+  }, 120_000);
+
+  test("knows the person again in a new session with another cookie value, although the probe sends that value", async () => {
+    const recipe = siteRecipeWith({ "operations.session.request": { headers: { "x-csrf-token": "{csrf}" }, slots: { csrf: { from: "auth", value: "csrf" } } } });
+    const { root, added, call, engine, watch } = await worldOf("session", new Map([[integration, recipe]]));
+    const { account } = await added();
+    await call("whoami", account);
+    const reading = watch.watched().at(-1);
+    const page = reading?.made[0];
+    if (reading === undefined || page === undefined) throw new Error("No Chrome reads for the account.");
+    const at = { generation: reading, page };
+    const cookie = () => evaluateIn(at, `/(?:^|; )csrf=([^;]+)/.exec(document.cookie)?.[1] ?? "none"`);
+    const scope = () => inFenceFile(root, "SELECT scope FROM identity");
+    const before = { cookie: await cookie(), scope: scope() };
+    const status = await evaluateIn(at, signedInAs("a"));
+    const after = { cookie: await cookie(), scope: scope() };
+    const cookies = [before.cookie, after.cookie];
+    const ended = stateOf(await engine.ends(await engine.start({ account })));
+    expect({ status, ended, cookies: new Set(cookies).size, none: cookies.includes("none"), scopes: [after.scope, scope()], stored: cookies.some((value) => JSON.stringify(scope()).includes(String(value))) }).toEqual({ status: 200, ended: "connected", cookies: 2, none: false, scopes: [before.scope, before.scope], stored: false });
   }, 120_000);
 
   test("removes the sign-in of another person before the window and after it, and then takes the right person", async () => {

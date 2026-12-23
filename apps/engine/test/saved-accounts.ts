@@ -25,7 +25,7 @@ export type Seams = {
   readonly lease?: Layer.Layer<AccountLease, never, AccountSource | FenceStore>;
 };
 
-export const siteScope = { recipe: integration, origin: "https://site.example", selector: "/account/id" };
+export const siteScope = { recipe: integration, origin: "https://site.example", selector: "/account/id", probe: "the probe of the site" };
 
 export const personOf = (subject: string): Person => ({ scope: siteScope, subject, bindings: [{ origin: siteScope.origin, subject }] });
 

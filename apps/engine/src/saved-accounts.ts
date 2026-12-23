@@ -28,7 +28,7 @@ export class SavedAccounts extends Context.Service<
   {
     readonly prepare: (integration: string) => Effect.Effect<Prepared, CatalogError>;
     readonly publish: (prepared: Prepared, person: Person, limit: AccountLimit, label?: string) => Effect.Effect<Published, CatalogError>;
-    readonly confirm: (account: string, connection: number, limit: AccountLimit) => Effect.Effect<Confirmed, CatalogError>;
+    readonly confirm: (account: string, connection: number, limit: AccountLimit, person?: Person) => Effect.Effect<Confirmed, CatalogError>;
     readonly abandon: (attempt: string) => Effect.Effect<void, CatalogError>;
     readonly inSettledTurn: <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | CatalogError, R>;
   }
@@ -145,7 +145,7 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
           const number = row?.held?.connection ?? 0;
           yield* unchanging(account);
           if (row !== undefined) yield* created(account);
-          const announced = yield* Effect.onError(fence.use((held) => (row === undefined ? held.claimed(attempt, person, accounts, label) : held.rejoined(attempt, account, number))), () => withdrawn(attempt, left));
+          const announced = yield* Effect.onError(fence.use((held) => (row === undefined ? held.claimed(attempt, person, accounts, label) : held.rejoined(attempt, account, number, person.scope))), () => withdrawn(attempt, left));
           if (announced === "taken") return moved;
           if (announced === "ended") return { _tag: "Ended" };
           const answer = yield* committed(account, number, yield* row === undefined ? registry.enrol(account, integration, limit) : registry.connect(account, number, limit));
@@ -169,7 +169,7 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
           }
         });
 
-      const confirm = (account: string, connection: number, limit: AccountLimit) =>
+      const confirm = (account: string, connection: number, limit: AccountLimit, person?: Person) =>
         inTurn(account, (left) =>
           Effect.gen(function* () {
             yield* settled(account, left);
@@ -178,7 +178,9 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
             if (row?.held?._tag === "Disconnected" && row.held.connection === connection) yield* created(account);
             const answer = yield* committed(account, connection, yield* registry.connect(account, connection, limit));
             if (answer._tag === "Unpublished") return yield* storeRefused;
-            if (answer._tag === "Connected") yield* opened(account);
+            if (answer._tag !== "Connected") return answer;
+            if (person !== undefined) yield* logged("The way to recognize the person of an account could not be stored", fence.use((held) => held.reproven(account, person)));
+            yield* opened(account);
             return answer;
           }),
         );

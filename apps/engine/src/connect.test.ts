@@ -4,13 +4,15 @@ import path from "node:path";
 import { accountLayout } from "@ownmcp/browser/profile";
 import { accountConnect, accountList, actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { AccountConnectRequest } from "@ownmcp/contracts/connect";
+import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Context, Effect, Exit, Fiber, Layer, Logger, Result, Schema, Scope } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, enrolmentWith, type Reply, scriptedBrowser, type ScriptedBrowser, stableChrome } from "../test/connect-engine.ts";
+import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { scratch } from "../test/harness.ts";
 import { keyFile } from "../test/mirror-start.ts";
-import { actionOver, callAction, integration, openIntegration, platformAt, seedAccounts, shifted, storeRows } from "../test/platform-engine.ts";
+import { actionOver, callAction, fixtureRecipe, integration, openIntegration, platformAt, seedAccounts, shifted, storeRows } from "../test/platform-engine.ts";
 import { answerOf, assistantAt, closeAll, decodeAttempts, gate, grantedIn, inRegistry, until } from "../test/registered-accounts.ts";
 import { foldersIn, inFenceFile, keysIn, signedInAs, storesIn } from "../test/saved-accounts.ts";
 import { freshSelector } from "./account-registry.ts";
@@ -330,6 +332,67 @@ describe("a person who repairs an account", () => {
       signedIn: "ann",
       row: before.row,
     });
+  });
+
+  const scopeIn = (root: string) => String(inFenceFile(root, "SELECT scope FROM identity")[0]?.[0]);
+
+  const otherProbe = siteRecipeWith({ "operations.session.path": "/session/urn" });
+
+  const afterUpdate = async (label: string, recipe: CompiledRecipe, left = false) => {
+    const { root, engine, browser, account } = await withAnn(label);
+    if (left) await callAction(engine.target, "account disconnect", { account });
+    await engine.stop();
+    const again = await startedOn(root, browser, { recipes: new Map([[integration, recipe]]) });
+    const state = async () => ({ row: await rowOf(root, account), identity: inFenceFile(root, "SELECT * FROM identity"), folders: foldersIn(root), signedIn: signedInAs(root, account) });
+    return { root, engine: again, browser, account, state, scope: scopeIn(root), windows: browser.windows.length };
+  };
+
+  test.each([
+    ["asks the site another way and gets another form of the name", otherProbe, "urn:person:ann"],
+    ["reads the name at another place, although the name is the same", siteRecipeWith({ "operations.session.subject": "#/account/urn" }), "ann"],
+  ])("after an update that %s ends without a match, and the folder, the sign-in and the account stay", async (_, recipe, subject) => {
+    const { engine, browser, account, state, windows } = await afterUpdate("no-match", recipe);
+    const before = await state();
+    browser.script.report = { _tag: "Subject", subject };
+    const attempt = await engine.start({ account });
+    const opened = stateOf(await engine.waits(attempt));
+    browser.closes();
+    const ended = await engine.ends(attempt);
+    expect({ opened, windows: browser.windows.length - windows, ended, after: await state(), signedIn: before.signedIn }).toEqual({ opened: "waiting", windows: 1, ended: { error: "AccountIdentityUnverified" }, after: before, signedIn: "ann" });
+  });
+
+  test("after an update that asks another way and gets the same name connects without a window, and from then on tells another person apart", async () => {
+    const { root, engine, browser, account, scope, windows } = await afterUpdate("same-name", otherProbe);
+    const ended = stateOf(await engine.ends(await engine.start({ account })));
+    const renewed = scopeIn(root);
+    const without = browser.windows.length - windows;
+    signedOut(root, account);
+    const attempt = await engine.start({ account });
+    await engine.waits(attempt);
+    browser.signsIn("bob");
+    browser.closes();
+    expect({ ended, without, renewed: renewed !== scope, other: await engine.ends(attempt), folders: foldersIn(root), kept: scopeIn(root) === renewed }).toEqual({ ended: "connected", without: 0, renewed: true, other: { error: "AccountIdentityMismatch" }, folders: [], kept: true });
+  });
+
+  test("who left and adds the account again after an update that asks another way gets the old account back with its label", async () => {
+    const { root, engine, browser, account, scope } = await afterUpdate("return-updated", otherProbe, true);
+    const again = await connectedAs(engine, browser, "ann", "Another label");
+    expect({ again, accounts: (await engine.list()).accounts.map(({ selector, label }) => [selector, label]), renewed: scopeIn(root) !== scope }).toEqual({ again: account, accounts: [[account, "Work"]], renewed: true });
+  });
+
+  test("after an update that asks the site the same way connects without a window, whatever else has changed, and the stored way stays", async () => {
+    const { session } = fixtureRecipe.document.operations;
+    const updated = siteRecipeWith({
+      name: "Another name",
+      "operations.whoIsThere": { ...session, class: "message", weight: 2 },
+      "auth.probe": "whoIsThere",
+      "tools.whoami.task.operation": "whoIsThere",
+      "tools.get_conversation.description": "Another description.",
+      "operations.getConversation.path": "/api/v2/conversations/{id}",
+      "auth.errors": [{ status: 401, error: "SignedOut" }, { status: 403, error: "RequestDenied" }],
+    });
+    const { root, engine, browser, account, scope, windows } = await afterUpdate("same-probe", updated);
+    expect({ ended: stateOf(await engine.ends(await engine.start({ account }))), windows: browser.windows.length - windows, scope: scopeIn(root) }).toEqual({ ended: "connected", windows: 0, scope });
   });
 
   test("while the account is disconnected gets a cancel by the engine, in the check and in the window, and nothing is written", async () => {

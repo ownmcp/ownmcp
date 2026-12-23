@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Finding } from "@ownmcp/core/connect";
-import { type CompiledRecipe, normalizeOrigin } from "@ownmcp/format/document";
+import { type CompiledRecipe, normalizeOrigin, probePartsOf } from "@ownmcp/format/document";
+import { canonicalJson } from "@ownmcp/format/json";
 import type { Comparison, Person } from "@ownmcp/mirror/fence";
 import { Brand, DateTime } from "effect";
 import type { AccountLease, SignInReport, SignInWindow } from "./dispatch.ts";
@@ -19,12 +21,16 @@ const unverified: CatalogError = { _tag: "AccountIdentityUnverified" };
 
 const unknown = (error: CatalogError): SignInFinding => ({ _tag: "Unknown", error });
 
-const probeOf = ({ document }: CompiledRecipe) => document.operations[document.auth.probe];
+export const signInOrigin = ({ document }: CompiledRecipe) => normalizeOrigin(document.operations[document.auth.probe]?.origin ?? "") ?? "";
 
-export const signInOrigin = (recipe: CompiledRecipe) => normalizeOrigin(probeOf(recipe)?.origin ?? "") ?? "";
+const scopeIn = (recipe: CompiledRecipe): Person["scope"] => {
+  const origin = signInOrigin(recipe);
+  const parts = probePartsOf(recipe, origin);
+  return { recipe: recipe.document.id, origin, selector: parts?.subject ?? "", probe: createHash("sha256").update(canonicalJson(parts ?? null)).digest("hex") };
+};
 
 const personIn = (recipe: CompiledRecipe, reports: Reports, subject: string): Person => ({
-  scope: { recipe: recipe.document.id, origin: signInOrigin(recipe), selector: probeOf(recipe)?.subject ?? "" },
+  scope: scopeIn(recipe),
   subject,
   bindings: [...reports].flatMap(([origin, report]) => (report._tag === "Subject" ? [{ origin, subject: report.subject }] : [])),
 });
