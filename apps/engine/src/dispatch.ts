@@ -78,11 +78,15 @@ const definitionsIn = (held: ReadonlyArray<{ readonly tools: Result.Result<Compi
 const choicesOf = (current: Authorities, tool: string) =>
   current.accounts.flatMap((resource) => (resource.kind === "account" && Result.isSuccess(authorize(current, { tool, account: resource.account })) ? [resource.account] : []));
 
-const selected = (current: Authorities, tool: string): Effect.Effect<string, ToolResultError> => {
-  const choices = [...new Set(choicesOf(current, tool))];
-  const [only, ...others] = choices;
+const writes = (current: Authorities, tool: string) => current.tools.some(({ name, effect }) => name === tool && effect === "write");
+
+const selected = (choices: ReadonlyArray<string>, attempted: ReadonlyArray<string>): Effect.Effect<string, ToolResultError> => {
+  const [first, ...more] = attempted;
+  if (first !== undefined && more.length === 0) return Effect.succeed(first);
+  const offered = first === undefined ? choices : choices.filter((account) => attempted.includes(account));
+  const [only, ...others] = offered;
   if (only === undefined) return Effect.fail(grantDenied);
-  return others.length === 0 ? Effect.succeed(only) : Effect.fail({ _tag: "AccountRequired", choices });
+  return first === undefined && others.length === 0 ? Effect.succeed(only) : Effect.fail({ _tag: "AccountRequired", choices: offered });
 };
 
 export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
@@ -133,13 +137,21 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         return { enrolled, recipe: recipe.value };
       });
 
+    const accountFor = (tool: string, intentId: string | undefined, scope: CallerScope, fenced: Fenced) =>
+      Effect.gen(function* () {
+        const { choices, writing } = yield* fenced((current) => Effect.succeed({ choices: [...new Set(choicesOf(current, tool))], writing: writes(current, tool) })).pipe(Effect.catchTag("Expired", () => Effect.fail(storeLocked)));
+        if (choices.length === 0) return yield* Effect.fail(grantDenied);
+        const attempted = writing && intentId !== undefined ? yield* journals.use((journal) => Effect.orDie(journal.accountsOf(scope, intentId))) : [];
+        return yield* selected(choices, attempted);
+      });
+
     const call = ({ tool, account, input, controls }: PlatformCall, caller: Caller) =>
       Effect.gen(function* () {
         const principal = principalFor(caller);
         if (Result.isFailure(principal)) return yield* Effect.fail(principal.failure);
         const scope = scopeOf(principal.success);
         const fenced = yield* Effect.provideContext(fencedFor(caller), policy);
-        const chosen = account ?? (yield* fenced((current) => selected(current, tool)).pipe(Effect.catchTag("Expired", () => Effect.fail(storeLocked))));
+        const chosen = account ?? (yield* accountFor(tool, controls.intentId, scope, fenced));
         return yield* journals.use((journal) =>
           Effect.gen(function* () {
             const { enrolled, recipe } = yield* enrolledFor(chosen, tool);
