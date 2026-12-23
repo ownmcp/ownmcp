@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { version } from "../src/version.ts";
-import { long, type Removal, read, shown, type Startup, type Target, targets } from "./installed-targets.ts";
+import { long, processCount, type Removal, read, shown, type Startup, type Target, targets } from "./installed-targets.ts";
 
 const link = "ownmcp://integration/github";
 const pair = ["ownmcp://integration/notion", "ownmcp://integration/linear"] as const;
@@ -281,7 +281,16 @@ const heldShimCase = async (target: Target) => {
     verdict(running([shim, ...(outside === undefined ? [] : [outside])]), `shim exit ${shim.exitCode}, outside exit ${outside?.exitCode}`),
   );
   const how = process.platform === "darwin" ? { label: "the removal after the shell ends", remove: () => shell.stop().then(() => target.remove()) } : ordinary(target);
-  await removal("held shim", target, seeded, how);
+  const gone: readonly Check[] = [
+    [
+      "the removal ends the app, its engine and the shim",
+      async () => {
+        const left = [await processCount(target.shell), await processCount(target.engine)];
+        return verdict((await ended([shim])) && left.every((count) => count === 0), `app and engine processes left ${JSON.stringify(left)}, shim exit ${shim.exitCode}`);
+      },
+    ],
+  ];
+  await removal("held shim", target, seeded, how, process.platform === "linux" ? gone : []);
   if (outside !== undefined) {
     await row("held shim: the removal and the reinstall stop no same-named engine outside the install directory", async () =>
       verdict(outside.exitCode === null, `outside process exit ${outside.exitCode}, installed shim exit ${shim.exitCode}`),

@@ -89,7 +89,7 @@ const linux = async (bundle: string): Promise<Target> => {
     engine: "/usr/bin/ownmcp-engine",
     command: "/usr/bin/ownmcp",
     stdio: "/usr/bin/ownmcp-stdio",
-    repair: "/usr/lib/OwnMCP/repair.txt",
+    repair: "/usr/lib/ownmcp/repair.txt",
     addon: "/usr/lib/ownmcp/ownmcp-sqlcipher.node",
     unicode: { library: "/usr/lib/ownmcp/libownmcp-icu.so", data: "/usr/lib/ownmcp/icudt79l.dat" },
     tree: files,
