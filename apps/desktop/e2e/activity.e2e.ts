@@ -71,8 +71,15 @@ test("writes, changes and device actions stand in one order, by caller and day",
 
 test("icons and sentences of all entries begin at one place, whatever the length of the time", async ({ page }) => {
   await open(page, { writes: [write("w-2", at(14, 12)), write("w-1", at(11, 5)), write("w-0", at(9, 1), "maybe_committed")] });
-  const starts = await rows(page).evaluateAll((entries) => entries.map((entry) => [entry.children[1], entry.children[2]].map((part) => Math.round(part?.getBoundingClientRect().x ?? -1))));
-  expect(starts).toEqual([starts[0], starts[0], starts[0]]);
+  await expect(rows(page)).toHaveCount(3);
+  const places = await rows(page).evaluateAll((entries) =>
+    entries.map((entry) => {
+      const [time, icon, sentence] = [...entry.children].map((part) => part.getBoundingClientRect());
+      return { icon: Math.round(icon?.left ?? 0), sentence: Math.round(sentence?.left ?? 0), apart: (time?.right ?? 0) <= (icon?.left ?? 0) && (icon?.right ?? 0) <= (sentence?.left ?? 0) };
+    }),
+  );
+  const [first] = places;
+  expect(places).toEqual([{ ...first, apart: true }, { ...first, apart: true }, { ...first, apart: true }]);
 });
 
 test("two accounts of one site stand on a second line, and an account that is gone has no identifier", async ({ page }) => {
