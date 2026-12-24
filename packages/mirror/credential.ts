@@ -58,10 +58,12 @@ export const keyFor = (ref: CredentialRef, generation: "fresh" | "retained") =>
         const key = Redacted.value(settled.key);
         return key.length === keyBytes ? key : yield* new StoreLocked({ cause: "Malformed" });
       }
-      case "Missing":
-        return generation === "fresh"
-          ? yield* new StoreLocked({ cause: "Indeterminate" })
-          : yield* new StoreRefused({ reason: "KeyMissing", detail: "the credential service holds no key for this store" });
+      case "Missing": {
+        if (generation === "fresh") return yield* new StoreLocked({ cause: "Indeterminate" });
+        const keyring = yield* credentials.keyring;
+        if (keyring._tag !== "Ready") return yield* new StoreLocked({ cause: keyring.cause });
+        return yield* new StoreRefused({ reason: "KeyMissing", detail: "the credential service holds no key for this store" });
+      }
       case "Unavailable":
         return yield* new StoreLocked({ cause: settled.cause });
     }
@@ -70,12 +72,19 @@ export const keyFor = (ref: CredentialRef, generation: "fresh" | "retained") =>
 export const removedWith = (credentials: Credentials["Service"]) => (ref: CredentialRef) =>
   Effect.flatMap(credentials.remove(ref), (removed) => (removed._tag === "Unavailable" ? Effect.fail(new StoreLocked({ cause: removed.cause })) : Effect.succeed(removed._tag === "Removed")));
 
-export type StoreState = "ready" | "locked" | "key_missing" | "closed" | "unknown";
+export type StoreState = "ready" | "locked" | "key_missing" | "unreadable" | "closed" | "unknown";
+
+export const isMalformed = (error: unknown) => error instanceof StoreLocked && error.cause === "Malformed";
+
+const unreadable: ReadonlySet<StoreRefused["reason"]> = new Set<StoreRefused["reason"]>(["KeyRejected", "Damaged"]);
+
+export const isUnreadable = (error: unknown) => (error instanceof StoreRefused ? unreadable.has(error.reason) : isMalformed(error));
 
 export const storeStateOf = (exit: Exit.Exit<unknown, unknown>, current: boolean): StoreState => {
   if (!current) return "unknown";
   if (Exit.isSuccess(exit)) return "ready";
   const error = Cause.squash(exit.cause);
+  if (isUnreadable(error)) return "unreadable";
   if (error instanceof StoreLocked) return "locked";
   if (error instanceof StoreRefused && error.reason === "KeyMissing") return "key_missing";
   return "unknown";

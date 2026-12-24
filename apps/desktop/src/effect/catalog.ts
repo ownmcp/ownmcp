@@ -145,6 +145,8 @@ const browserTexts: { readonly [R in Member<"BrowserMissing">["reason"]]: string
 const storeReasons: { readonly [R in NonNullable<Member<"StoreRefused">["reason"]>]: string } = {
   key_missing:
     "At least one password the operating system kept for your encrypted data is gone, so OwnMCP cannot open that data. The files are still on your device and OwnMCP deleted nothing, but trying again will not help.",
+  key_malformed: "The password the operating system kept for your encrypted data is not one of OwnMCP. The files are still on your device and OwnMCP deleted nothing, but trying again will not help.",
+  unreadable: "A file with your OwnMCP data is damaged, or its password does not fit. The file is still on your device and OwnMCP deleted nothing, but trying again will not help.",
   installation_unreadable: "OwnMCP cannot read the file named installation in its data folder, so check that you are allowed to open the file yourself. If the file is damaged, you can delete it without losing your accounts or data, then connect your assistants again.",
 };
 

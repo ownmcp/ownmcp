@@ -1,9 +1,10 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import { selected } from "./rotation.ts";
 import { type Bytes, type Category, type Copy, type Destination, inventory, type Item, type Root, type Share, sharesOf, summed, type Unknown, unknownAs } from "./storage.ts";
 import { reclaimableIn } from "./storage-reclaim.ts";
+import { isSetAside } from "./store.ts";
 
 export const storeName = "mirror.db";
 
@@ -22,17 +23,27 @@ const isPresent = (root: string) => {
   }
 };
 
+const holdsSetAside = (directory: string) => {
+  try {
+    return readdirSync(directory).some(isSetAside);
+  } catch {
+    return false;
+  }
+};
+
 export const installedRoots = (installation: string, profiles: ReadonlyArray<AccountProfile> = []) =>
   Effect.sync(() => {
     const roots: Array<Root> = [];
     const mirror = path.join(installation, "mirror");
     const browser = path.join(installation, "browser");
+    const kept = path.join(installation, "storage");
     if (isPresent(mirror)) roots.push({ kind: "mirror", path: mirror, storeName });
     if (isPresent(browser)) roots.push({ kind: "profile", path: browser, accounts: new Map(profiles.map(({ account, root }) => [path.basename(root), account])) });
     for (const kind of plainKinds) {
       const root = path.join(installation, kind);
       if (isPresent(root)) roots.push({ kind, path: root });
     }
+    if (holdsSetAside(kept)) roots.push({ kind: "kept", path: kept, holds: isSetAside });
     return roots;
   });
 

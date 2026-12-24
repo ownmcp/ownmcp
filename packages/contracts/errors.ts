@@ -26,7 +26,7 @@ export type InputInvalidReason = typeof InputInvalidReason.Type;
 
 const ReadCurrent = { read: SettingsRead };
 
-export const StoreName = Schema.Literals(["journal", "settings", "accounts"]);
+export const StoreName = Schema.Literals(["journal", "settings", "accounts", "account_list"]);
 
 export type StoreName = typeof StoreName.Type;
 
@@ -83,7 +83,7 @@ export const CatalogError = Schema.Union([
     SessionUnavailable: { signIn: Schema.optionalKey(Schema.Literal(true)) },
     UnicodeUnavailable: {},
     CarrierUnavailable: {},
-    StoreRefused: { reason: Schema.optionalKey(Schema.Literals(["key_missing", "installation_unreadable"])), ...Unpaused },
+    StoreRefused: { reason: Schema.optionalKey(Schema.Literals(["key_missing", "key_malformed", "unreadable", "installation_unreadable"])), ...Unpaused },
     AccountCheckpoint: {},
     RequestDenied: {},
     NameInUse: {},
@@ -145,6 +145,8 @@ const storageLimits: { readonly [L in Member<"StorageFull">["limit"]]: (store: s
 
 const storeReasons: { readonly [R in NonNullable<Member<"StoreRefused">["reason"]>]: string } = {
   key_missing: "The key of this store is no longer on this device. Nothing was deleted, and a new try does not help.",
+  key_malformed: "The key that this device keeps for this store is not a key of OwnMCP. Nothing was changed, and a new try does not help.",
+  unreadable: "The file of this store is damaged, or its key does not fit. Nothing was deleted, and a new try does not help.",
   installation_unreadable: "The file named installation in OwnMCP's data folder cannot be read. Check that your user is allowed to read the file. If the file is damaged, you can delete it without losing your accounts or data, then connect your assistants again with ownmcp client connect.",
 };
 
@@ -152,6 +154,7 @@ const missingFiles: { readonly [S in StoreName]: string } = {
   journal: "The file storage/dispatch.sqlite is missing. OwnMCP records there what it sent, so without it OwnMCP cannot say whether an earlier message was sent.",
   settings: "The file storage/settings.sqlite is missing. OwnMCP keeps the limits and working times of the accounts there.",
   accounts: "The file fence/fence.db is missing. OwnMCP keeps there which sign-in and which stored data belong to each account.",
+  account_list: "The file accounts.sqlite is missing. OwnMCP keeps there which accounts are on this device.",
 };
 
 const unpaused = ({ accountRuns }: { readonly accountRuns?: true }) => (accountRuns === undefined ? [] : engineText("The account is not paused, so assistants can still use it."));

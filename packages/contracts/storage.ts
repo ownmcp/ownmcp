@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { StoreName } from "./errors.ts";
+import { LimitRow } from "./settings.ts";
 
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 
@@ -13,7 +14,7 @@ export const DestinationId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-
 
 export const SelectionId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/u)).annotate({ identifier: "SelectionId" });
 
-export const StorageCategory = Schema.Literals(["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media"]);
+export const StorageCategory = Schema.Literals(["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept"]);
 
 export const CategoryBytes = Schema.Struct({ category: StorageCategory, files: Count, apparent: Bytes, allocated: Bytes, payload: Bytes, reusable: Bytes });
 
@@ -51,15 +52,31 @@ export const StorageRenew = Schema.Struct({ store: Schema.optionalKey(StoreName)
 
 export type StorageRenew = typeof StorageRenew.Type;
 
-export const StoreContent = Schema.Literals(["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins"]);
+export const StoreContent = Schema.Literals(["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins", "account_states"]);
 
 export type StoreContent = typeof StoreContent.Type;
 
-export const MissingStore = Schema.Struct({ store: StoreName, file: Schema.String, restartFirst: Schema.Boolean, lost: Schema.Array(StoreContent) });
+export const LostState = Schema.Literals(["missing", "key_missing", "key_malformed", "unreadable"]);
+
+export type LostState = typeof LostState.Type;
+
+export const StoreState = Schema.Literals(["ready", "locked", ...LostState.literals, "unknown"]);
+
+export type StoreState = typeof StoreState.Type;
+
+export const CheckedStore = Schema.Struct({ store: StoreName, state: StoreState, restartFirst: Schema.Boolean, canRenew: Schema.Boolean, renewedAt: Schema.NullOr(Schema.DateTimeUtcFromString) });
+
+export type CheckedStore = typeof CheckedStore.Type;
+
+export const StorageChecked = Schema.Struct({ stores: Schema.Array(CheckedStore) });
+
+export type StorageChecked = typeof StorageChecked.Type;
+
+export const MissingStore = Schema.Struct({ store: StoreName, state: LostState, file: Schema.String, restartFirst: Schema.Boolean, canRenew: Schema.Boolean, lost: Schema.Array(StoreContent) });
 
 export type MissingStore = typeof MissingStore.Type;
 
-export const UsedLimit = Schema.Struct({ account: Schema.String, integration: Schema.String, key: Schema.Literals(["class", "day"]), name: Schema.NullOr(Schema.String), until: Schema.DateTimeUtcFromString });
+export const UsedLimit = Schema.Struct({ account: Schema.String, integration: Schema.String, key: Schema.Literals(["class", "day"]), name: Schema.NullOr(Schema.String), label: LimitRow.fields.label, window: LimitRow.fields.window, until: Schema.DateTimeUtcFromString });
 
 export type UsedLimit = typeof UsedLimit.Type;
 

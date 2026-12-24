@@ -36,6 +36,7 @@ export interface EraseOptions {
   readonly removeCredential: (ref: CredentialRef) => Effect.Effect<boolean, StoreLocked>;
   readonly classes?: ReadonlyArray<ClassEraser>;
   readonly afterIntent?: (account: string) => Effect.Effect<void>;
+  readonly besides?: ReadonlyArray<string>;
 }
 
 export const ownedParts = ["store", "wal", "shm", "migrationCopy", "selector", "stagedSelector", "credential"] as const;
@@ -137,7 +138,8 @@ export const makeEraser = (options: EraseOptions) => {
     erase: (scope) =>
       Effect.gen(function* () {
         const stores = yield* Effect.forEach(yield* storesOf(scope), (store) => Effect.result(erasedStore(store)));
-        return totalOf(yield* Effect.fromResult(Result.all(stores)));
+        const besides = yield* Effect.result(removedFiles(() => options.besides ?? []));
+        return totalOf(yield* Effect.fromResult(Result.all([...stores, besides])));
       }),
     present: (scope) =>
       Effect.gen(function* () {

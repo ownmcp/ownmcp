@@ -1,6 +1,12 @@
 import path from "node:path";
 import { storeName } from "@ownmcp/mirror/storage-doctor";
 
+export const registryFile = (installation: string) => path.join(installation, "accounts.sqlite");
+
+export const journalFile = (installation: string) => path.join(installation, "storage", "dispatch.sqlite");
+
+export const settingsFile = (installation: string) => path.join(installation, "storage", "settings.sqlite");
+
 export const mirrorLayout = (installation: string) => {
   const root = path.join(installation, "mirror");
   return {

@@ -10,11 +10,15 @@ import { nodeHost } from "@ownmcp/mirror/storage";
 import { fullOf } from "@ownmcp/mirror/storage-authority";
 import { Effect, Layer, Option, Result, Stream, SubscriptionRef } from "effect";
 import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Recorded, type Registered, stateOf, type Unsaved } from "./accounts.ts";
-import { mirrorLayout } from "./mirror-layout.ts";
+import { mirrorLayout, registryFile } from "./mirror-layout.ts";
 import { FenceStore } from "./platform.ts";
 import { system } from "./system.ts";
 
 const refused: CatalogError = { _tag: "StoreRefused" };
+
+const missing: CatalogError = { _tag: "StoreMissing", store: "account_list" };
+
+const unreadable: CatalogError = { _tag: "StoreRefused", reason: "unreadable" };
 
 const notSaved: CatalogError = { _tag: "NotSaved" };
 
@@ -24,7 +28,7 @@ const absent: Absent = { _tag: "Absent" };
 
 const voided = (reason: Extract<Publication, { readonly _tag: "Void" }>["reason"]): Publication => ({ _tag: "Void", reason });
 
-export const registryFile = (installation: string) => path.join(installation, "accounts.sqlite");
+export { registryFile };
 
 const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
 
@@ -114,6 +118,18 @@ const patience = 10_000;
 
 const isEmpty = (installation: string) => (fs.lstatSync(registryFile(installation), { throwIfNoEntry: false })?.size ?? 0) === 0;
 
+const isDamaged = (error: unknown) => error instanceof Error && "code" in error && /^SQLITE_(?:CORRUPT|NOTADB)/u.test(String(error.code));
+
+const lossOf = (installation: string, error: unknown) => {
+  try {
+    const stats = fs.lstatSync(registryFile(installation), { throwIfNoEntry: false });
+    if (stats === undefined) return missing;
+    return (stats.isFile() && stats.size === 0) || isDamaged(error) ? unreadable : refused;
+  } catch {
+    return refused;
+  }
+};
+
 const openAt = (installation: string, wait: number, wasThere: boolean) => {
   const file = registryFile(installation);
   if (isEmpty(installation)) {
@@ -164,7 +180,7 @@ const isBusy = (error: unknown) => error instanceof Error && "code" in error && 
 
 const makeRegistry = (installation: string) =>
   Effect.gen(function* () {
-    const refusalOf = (error: unknown): CatalogError => fullOf(listName, installation, error) ?? refused;
+    const refusalOf = (error: unknown): CatalogError => fullOf(listName, installation, error) ?? lossOf(installation, error);
     let table: Table | undefined;
     let wasThere = false;
     const close = () => {

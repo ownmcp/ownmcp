@@ -1,7 +1,7 @@
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, renameSync, rmSync, statSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Carrier as Native, Connection as Handle, Statement as Prepared, Value } from "@ownmcp/sqlcipher";
-import { Effect, Layer, Predicate, Schema, Semaphore, Stream } from "effect";
+import { Effect, Layer, Predicate, Result, Schema, Semaphore, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { Migrator, SqlClient, type SqlConnection, SqlError, Statement } from "effect/sql";
 import { Carrier } from "./carrier.ts";
@@ -15,6 +15,7 @@ export const RefusalReason = Schema.Literals([
   "KeyMissing",
   "KeyMalformed",
   "KeyRejected",
+  "Damaged",
   "StoreMissing",
   "StoreExists",
   "IdentityMismatch",
@@ -29,6 +30,14 @@ export class StoreRefused extends Schema.TaggedError<StoreRefused>()("StoreRefus
 export const mirrorStore = (account: string) => `the mirror of account ${account}`;
 
 export const storeFiles = (file: string) => ({ store: file, wal: `${file}-wal`, shm: `${file}-shm` });
+
+export const setAsideFile = (file: string) => `${file}.lost`;
+
+const suspectFile = (file: string) => `${file}.suspect`;
+
+const suspect = (file: string) => Effect.runSync(Effect.ignore(Effect.try(() => writeFileSync(suspectFile(file), ""))));
+
+export const isSetAside = (name: string) => /\.lost(?:-wal)?$/u.test(name);
 
 export const storeBytes = (file: string) => [file, `${file}-wal`].reduce((total, part) => total + (existsSync(part) ? statSync(part).size : 0), 0);
 
@@ -50,6 +59,7 @@ export interface StoreOptions {
   readonly journal?: "wal" | "delete";
   readonly migrations: Migrations;
   readonly atRebuild?: (table: string) => Effect.Effect<void>;
+  readonly onDamage?: () => void;
 }
 
 type Rows = <A extends object>(rows: ReadonlyArray<A>) => ReadonlyArray<A>;
@@ -63,8 +73,46 @@ const absent = (file: string) => {
 };
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const refused = (reason: RefusalReason, detail: string) => new StoreRefused({ reason, detail });
+
+const corrupt = 11;
+const notADatabase = 26;
+
+export const isDamage = (cause: unknown, depth = 0): boolean => {
+  if (depth > 6 || typeof cause !== "object" || cause === null) return false;
+  if ("code" in cause && typeof cause.code === "number") return cause.code === corrupt || cause.code === notADatabase;
+  return ("reason" in cause && isDamage(cause.reason, depth + 1)) || ("cause" in cause && isDamage(cause.cause, depth + 1));
+};
+
+const isEmpty = (file: string) => {
+  try {
+    const stats = statSync(file, { throwIfNoEntry: false });
+    return stats?.isFile() === true && stats.size === 0;
+  } catch {
+    return false;
+  }
+};
+
+const pageBytes = 4096;
+
+const isReadable = (file: string) => {
+  try {
+    const handle = openSync(file, "r");
+    try {
+      const page = new Uint8Array(pageBytes);
+      for (let at = 0; readSync(handle, page, 0, pageBytes, at) > 0; at += pageBytes) continue;
+      return true;
+    } finally {
+      closeSync(handle);
+    }
+  } catch {
+    return false;
+  }
+};
+
 const sqlError = (operation: string) => (cause: unknown) => new SqlError.SqlError({ reason: SqlError.classifySqliteError(cause, { message: messageOf(cause), operation }) });
 const attempt = <A>(operation: string, run: () => A) => Effect.try({ try: run, catch: sqlError(operation) });
+
+const unread = () => sqlError("verify")(new Error("a page of the store cannot be read"));
 
 const settings = (journal: "wal" | "delete") => [
   { set: `PRAGMA journal_mode = ${journal.toUpperCase()}`, read: "PRAGMA journal_mode", expected: journal },
@@ -82,7 +130,16 @@ const knownHistory = (migrations: Migrations) =>
     })
     .toSorted((left, right) => left.id - right.id);
 
-const connectionOf = (carrier: Native, handle: Handle) => {
+const connectionOf = (carrier: Native, handle: Handle, onDamage: () => void) => {
+  const attempted = <A>(operation: string, run: () => A) =>
+    attempt(operation, () => {
+      try {
+        return run();
+      } catch (cause) {
+        if (isDamage(cause)) onDamage();
+        throw cause;
+      }
+    });
   const cache = new Map<string, Prepared>();
   const prepared = (sql: string) => {
     const known = cache.get(sql);
@@ -108,14 +165,14 @@ const connectionOf = (carrier: Native, handle: Handle) => {
     const rows = carrier.all(statement, params);
     return transformRows === undefined ? rows : transformRows(rows);
   };
-  const execute = (sql: string, params: ReadonlyArray<unknown>, transformRows: Rows | undefined) => attempt("execute", () => rowsOf(prepared(sql), params, transformRows));
+  const execute = (sql: string, params: ReadonlyArray<unknown>, transformRows: Rows | undefined) => attempted("execute", () => rowsOf(prepared(sql), params, transformRows));
   const connection: SqlConnection.Connection = {
     execute,
-    executeRaw: (sql, params) => attempt("executeRaw", () => carrier.run(prepared(sql), params)),
+    executeRaw: (sql, params) => attempted("executeRaw", () => carrier.run(prepared(sql), params)),
     executeStream: (sql, params, transformRows) => Stream.unwrap(Effect.map(execute(sql, params, transformRows), Stream.fromIterable)),
-    executeValues: (sql, params) => attempt("executeValues", () => carrier.values(prepared(sql), params)),
-    executeValuesUnprepared: (sql, params) => attempt("executeValuesUnprepared", () => once(sql, (statement) => carrier.values(statement, params))),
-    executeUnprepared: (sql, params, transformRows) => attempt("executeUnprepared", () => once(sql, (statement) => rowsOf(statement, params, transformRows))),
+    executeValues: (sql, params) => attempted("executeValues", () => carrier.values(prepared(sql), params)),
+    executeValuesUnprepared: (sql, params) => attempted("executeValuesUnprepared", () => once(sql, (statement) => carrier.values(statement, params))),
+    executeUnprepared: (sql, params, transformRows) => attempted("executeUnprepared", () => once(sql, (statement) => rowsOf(statement, params, transformRows))),
   };
   const values = (sql: string, params: ReadonlyArray<Value> = []) => once(sql, (statement) => carrier.values(statement, params));
   const close = () => {
@@ -136,15 +193,22 @@ const validKey = (key: Uint8Array | undefined) => {
 
 const acquired = (carrier: Native, options: StoreOptions, key: Uint8Array) =>
   Effect.acquireRelease(
-    Effect.try({
-      try: () => connectionOf(carrier, options.generation === "fresh" ? carrier.create(options.path, key) : carrier.openExisting(options.path, key)),
+    Effect.retry(Effect.try({
+      try: () => connectionOf(carrier, options.generation === "fresh" ? carrier.create(options.path, key) : carrier.openExisting(options.path, key), () => {
+        if (options.onDamage === undefined) return;
+        suspect(options.path);
+        options.onDamage();
+      }),
       catch: (cause) => {
-        if (Predicate.hasProperty(cause, "code") && cause.code === 26) return refused("KeyRejected", "the key does not open the store");
+        if (isDamage(cause)) {
+          if (!isReadable(options.path)) return unread();
+          return Predicate.hasProperty(cause, "code") && cause.code === notADatabase ? refused("KeyRejected", "the key does not open the store") : refused("Damaged", messageOf(cause));
+        }
         if (Predicate.hasProperty(cause, "operation") && cause.operation === "exists") return refused("StoreExists", messageOf(cause));
         if (Predicate.hasProperty(cause, "code") && cause.code === 14 && options.generation === "retained" && absent(options.path)) return refused("StoreMissing", "the store file is missing");
         return sqlError("open")(cause);
       },
-    }),
+    }), { times: 1, while: (error) => error instanceof StoreRefused && (error.reason === "KeyRejected" || error.reason === "Damaged") }),
     ({ close }) => Effect.sync(close),
   );
 
@@ -163,16 +227,18 @@ const initialized = ({ values, inTransaction }: Opened, identity: string) =>
     }
   });
 
+const told = (reason: RefusalReason) => (cause: unknown) => (isDamage(cause) ? sqlError("verify")(cause) : refused(reason, messageOf(cause)));
+
 const authenticated = ({ values }: Opened, options: StoreOptions) =>
   Effect.gen(function* () {
     const found = yield* Effect.try({
       try: () => ({ application: values("PRAGMA application_id")[0]?.[0], identity: values("SELECT identity FROM ownmcp_store WHERE id = 1")[0]?.[0] }),
-      catch: (cause) => refused("IdentityMismatch", messageOf(cause)),
+      catch: told("IdentityMismatch"),
     });
     if (found.application !== applicationId || found.identity !== options.identity) return yield* refused("IdentityMismatch", "the store belongs to another identity");
     const history = yield* Effect.try({
       try: () => values(`SELECT migration_id, name FROM ${migrationsTable} ORDER BY migration_id`),
-      catch: (cause) => refused("UnknownHistory", messageOf(cause)),
+      catch: told("UnknownHistory"),
     });
     const known = knownHistory(options.migrations);
     const latest = known.at(-1)?.id ?? 0;
@@ -192,6 +258,30 @@ const configured = ({ values }: Opened, journal: "wal" | "delete") =>
       if (actual !== expected) return yield* refused("PragmaRejected", `${read} reads ${String(actual)}, expected ${expected}`);
     }),
   );
+
+const pagesOf = ({ values }: Opened) =>
+  Effect.orElseSucceed(
+    attempt("verify", () => {
+      const failures = values("PRAGMA cipher_integrity_check").map(([failure]) => String(failure));
+      if (failures.length === 0) return "whole" as const;
+      return failures.every((failure) => failure.startsWith("HMAC verification failed")) ? ("damaged" as const) : ("unread" as const);
+    }),
+    () => "unread" as const,
+  );
+
+const damagedPage = refused("Damaged", "a page of the store does not verify");
+
+const proven = (opened: Opened) => <E>(error: E): Effect.Effect<never, E | StoreRefused | SqlError.SqlError> =>
+  isDamage(error) ? Effect.flatMap(pagesOf(opened), (pages) => Effect.fail(pages === "damaged" ? damagedPage : unread())) : Effect.fail(error);
+
+const verified = (opened: Opened) =>
+  Effect.gen(function* () {
+    const checked = yield* Effect.result(attempt("verify", () => opened.values("PRAGMA quick_check(1)")[0]?.[0] === "ok"));
+    if (Result.isSuccess(checked) && checked.success) return;
+    const pages = yield* pagesOf(opened);
+    if (pages === "damaged") return yield* damagedPage;
+    if (pages === "unread" || Result.isFailure(checked)) return yield* unread();
+  });
 
 export const pendingOf = (sql: SqlClient.SqlClient, migrations: Migrations) =>
   Effect.map(sql<{ readonly applied: number }>`SELECT count(*) AS applied FROM ${sql(migrationsTable)}`, ([row]) => knownHistory(migrations).length - (row?.applied ?? 0));
@@ -216,14 +306,18 @@ export const migrated = (sql: SqlClient.SqlClient, migrations: Migrations, atReb
     )
     .pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
-export const opened = (options: StoreOptions) =>
+const connected = (options: StoreOptions) =>
   Effect.gen(function* () {
     const key = yield* validKey(options.key);
+    if (options.generation === "retained" && isEmpty(options.path)) return yield* refused("Damaged", "the store file is empty");
     const carrier = yield* Carrier;
     const opened = yield* acquired(carrier, options, key);
     if (options.generation === "fresh") yield* initialized(opened, options.identity);
-    yield* authenticated(opened, options);
-    yield* configured(opened, options.journal ?? "wal");
+    yield* Effect.catch(Effect.andThen(authenticated(opened, options), configured(opened, options.journal ?? "wal")), proven(opened));
+    if (options.onDamage !== undefined && existsSync(suspectFile(options.path))) {
+      yield* verified(opened);
+      yield* Effect.ignore(attempt("verify", () => removed([suspectFile(options.path)])));
+    }
     const semaphore = yield* Semaphore.make(1);
     const acquirers = SqlClient.makeSqliteAcquirers({ connection: Effect.succeed(opened.connection), semaphore, isTransaction: opened.inTransaction });
     const client = yield* SqlClient.make({
@@ -234,10 +328,13 @@ export const opened = (options: StoreOptions) =>
       beginTransaction: "BEGIN IMMEDIATE",
       releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
     });
-    return client;
+    return { client, opened };
   });
 
-export const open = (options: StoreOptions) => Effect.tap(opened(options), (client) => migrated(client, options.migrations, options.atRebuild));
+export const opened = (options: StoreOptions) => Effect.map(connected(options), ({ client }) => client);
+
+export const open = (options: StoreOptions) =>
+  Effect.flatMap(connected(options), ({ client, opened }) => Effect.as(Effect.catch(migrated(client, options.migrations, options.atRebuild), proven(opened)), client));
 
 export const syncedDirectory = (directory: string) => {
   if (process.platform === "win32") return;
@@ -258,6 +355,16 @@ export const partialFiles = (file: string) => [`${file}.partial`, ...sidesOf(`${
 const removed = (files: ReadonlyArray<string>) => {
   for (const file of files) rmSync(file, { force: true });
 };
+
+export const setAside = (file: string) =>
+  attempt("set aside", () => {
+    const [from, to] = [storeFiles(file), storeFiles(setAsideFile(file))];
+    renameSync(from.store, to.store);
+    if (existsSync(from.wal)) renameSync(from.wal, to.wal);
+    else removed([to.wal]);
+    removed([from.shm]);
+    syncedDirectory(path.dirname(file));
+  });
 
 export interface Creation extends Omit<StoreOptions, "generation" | "journal"> {
   readonly prepared?: (sql: SqlClient.SqlClient) => Effect.Effect<void, SqlError.SqlError>;

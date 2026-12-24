@@ -333,6 +333,7 @@ describe("the storage, network, session and settings classes", () => {
     const shown = (["journal", "settings", "accounts"] as const).map((store) => lines({ _tag: "StoreMissing", store }).join(" "));
     expect(shown.map((text) => /\S+\/\S+\.(?:sqlite|db)/u.exec(text)?.[0])).toEqual(["storage/dispatch.sqlite", "storage/settings.sqlite", "fence/fence.db"]);
     expect(shown.filter((text) => /renew|command/iu.test(text))).toEqual([]);
+    expect(lines({ _tag: "StoreMissing", store: "account_list" }).join(" ")).toContain("accounts.sqlite");
   });
 
   test("does not send a person whose key is gone to another version of ownmcp", () => {
@@ -340,8 +341,8 @@ describe("the storage, network, session and settings classes", () => {
     expect({ key: detail.includes("key"), version: detail.includes("version"), lines: rest.length }).toEqual({ key: true, version: false, lines: 1 });
   });
 
-  test("tells an unreadable installation file from a store whose key is gone and from one of another version", () => {
-    const refusals: ReadonlyArray<ToolResultError> = [{ _tag: "StoreRefused" }, { _tag: "StoreRefused", reason: "key_missing" }, { _tag: "StoreRefused", reason: "installation_unreadable" }];
+  test("tells an unreadable installation file from a store whose key is gone or broken, from a damaged one and from one of another version", () => {
+    const refusals: ReadonlyArray<ToolResultError> = [{ _tag: "StoreRefused" }, ...(["key_missing", "key_malformed", "unreadable", "installation_unreadable"] as const).map((reason) => ({ _tag: "StoreRefused" as const, reason }))];
     expect(new Set(refusals.map((error) => lines(error)[1])).size).toBe(refusals.length);
   });
 

@@ -8,7 +8,7 @@ import { PortableSettings, SettingsImported } from "@ownmcp/contracts/portable-s
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
 import { ActivityList, ActivityPage, LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
-import { ReclaimReceipt, StorageReclaim, StorageRenew, StorageRenewal, StorageShown } from "@ownmcp/contracts/storage";
+import { ReclaimReceipt, StorageChecked, StorageReclaim, StorageRenew, StorageRenewal, StorageShown } from "@ownmcp/contracts/storage";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 import { ConnectRequest, Connected, Detected, Disconnected, UndoRequest } from "./clients.ts";
@@ -568,6 +568,17 @@ export const storageShow = action("storage show", {
   error: CatalogError,
 });
 
+export const storageCheck = action("storage check", {
+  description:
+    "Returns the state of the four stores of this device: the journal, the settings, accounts, which is the register of sign-ins, and account_list. It opens a closed store when that is possible now, creates none, and answers within about 5 seconds also when the key service gives no answer. ready also stands for a store that does not exist because no account was ever added. locked ends when the user unlocks the keychain or keyring. missing, key_missing and unreadable stand for a store that is lost. key_malformed stands for a key in the key service that OwnMCP cannot use, so neither a new store nor a new installation works until that key is removed there. unknown is every other reason, and the call that needs the store names it. With restartFirst, OwnMCP can use the file only after OwnMCP is started again. canRenew tells whether storage renew can start a new store now. renewedAt is the time when it last did.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({}),
+  success: StorageChecked,
+  error: CatalogError,
+});
+
 export const storageReclaim = action("storage reclaim", {
   description: "Removes temporary copies that OwnMCP rebuilds or fetches again, by the selection ids of one destination that storage show returns.",
   effect: "write",
@@ -580,7 +591,7 @@ export const storageReclaim = action("storage reclaim", {
 
 export const storageRenew = action("storage renew", {
   description:
-    "Starts a new journal or settings store after its file went missing. Without store it changes nothing and returns each missing file with what a new one loses. With store journal or settings it creates that file. It refuses a file that is there, a file that went missing while OwnMCP ran until OwnMCP is started again, and accounts, which this version cannot renew. A new journal knows no earlier message, so a message that was already sent can be sent a second time once the limits are free again. All day and class limits of every account then count as used up until they reset, at the earliest after one hour, and no stored answer is used again.",
+    "Starts a new journal or settings store after its file or its key went missing, or when the file is damaged. Without store it changes nothing and returns each lost store with what a new one loses. With store journal or settings it creates that file. A file that is still there moves beside the new one under its name with .lost at the end. OwnMCP keeps one such file per store until the data of an account is deleted. It refuses a store that works, a store whose key cannot be looked up now, a file that went missing or turned out to be damaged while OwnMCP ran until OwnMCP is started again, and accounts and account_list, which this version cannot renew. A new journal knows no earlier message, so a message that was already sent can be sent a second time once the limits are free again. All day and class limits of every account then count as used up until they reset, at the earliest after one hour, and no stored answer is used again.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -590,7 +601,7 @@ export const storageRenew = action("storage renew", {
   report: renewalReport,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, storageShow, storageReclaim, storageRenew);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, storageShow, storageCheck, storageReclaim, storageRenew);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

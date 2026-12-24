@@ -5,23 +5,23 @@ import { catalog, type CatalogError, type StoreName, toRefusal } from "@ownmcp/c
 import type { Grant } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { checkGrant, type CurrentTool, grantDenied, listed, type Resource } from "@ownmcp/core/grant";
-import { journalMigrations, markRenewed } from "@ownmcp/core/journal";
+import { journalMigrations, markRenewed, renewalTable } from "@ownmcp/core/journal";
 import type { PublishedTool } from "@ownmcp/core/catalog";
 import { limitMigrations } from "@ownmcp/core/limit-store";
 import { scheduleMigrations } from "@ownmcp/core/schedule-store";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
-import { type CredentialRef, Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
+import { type CredentialRef, Credentials, isMalformed, isUnreadable, keyFor, removedWith } from "@ownmcp/mirror/credential";
 import { keyringLocked, lockOf, StoreLocked } from "@ownmcp/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
-import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
+import { type HandleKey, type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { type FenceCheck, mirrorMigrations } from "@ownmcp/mirror/mirror";
 import { makeRotator } from "@ownmcp/mirror/rotation";
 import { type Growth, type StorageFull, volumeGrowth } from "@ownmcp/mirror/storage-authority";
-import { create, type Creation, type Migrations, open, storeFiles, StoreRefused } from "@ownmcp/mirror/store";
+import { create, type Creation, type Migrations, open, setAsideFile, storeFiles, StoreRefused } from "@ownmcp/mirror/store";
 import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { readPreface, type Routed } from "@ownmcp/protocol/interface";
-import { Cause, Clock, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { Reactivity } from "effect/reactivity";
 import { deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
@@ -48,7 +48,7 @@ export type JournalServices = Carrier | Credentials | Reactivity.Reactivity;
 
 export type MirrorServices = JournalServices | Unicode;
 
-export const settingsMigrations = { ...scheduleMigrations, ...limitMigrations };
+export const settingsMigrations = { ...scheduleMigrations, ...limitMigrations, "3_renewal": renewalTable };
 
 type StoreKind = { readonly ref: CredentialRef; readonly identity: string; readonly migrations: Migrations };
 
@@ -65,15 +65,15 @@ export const storesFor = (platform: string) => {
     const locked = lockOf(platform);
     if (locked !== undefined) return yield* locked;
   });
-  const opened = ({ ref, identity, migrations }: StoreKind) => (file: string, generation: "fresh" | "retained") =>
+  const opened = ({ ref, identity, migrations }: StoreKind) => (file: string, generation: "fresh" | "retained", onDamage: () => void = () => undefined) =>
     Effect.gen(function* () {
       yield* unlocked;
-      return yield* open({ path: file, key: yield* keyFor(ref, generation), identity, generation, migrations });
+      return yield* open({ path: file, key: yield* keyFor(ref, generation), identity, generation, migrations, onDamage });
     });
   const created = ({ ref, identity, migrations }: StoreKind, renewal?: Pick<Creation, "prepared">) => (file: string) =>
     Effect.gen(function* () {
       yield* unlocked;
-      const renewing = renewal === undefined ? {} : { ...renewal, keptLog: storeFiles(`${file}.lost-${yield* Clock.currentTimeMillis}`).wal };
+      const renewing = renewal === undefined ? {} : { ...renewal, keptLog: storeFiles(setAsideFile(file)).wal };
       yield* create({ path: file, key: yield* keyFor(ref, "fresh"), identity, migrations, ...renewing });
     });
   return {
@@ -86,7 +86,8 @@ export const storesFor = (platform: string) => {
       settings: created(settingsKind),
       mirror: (account: string, generation: string) => created(mirrorKind(account, generation)),
     },
-    renewed: { journal: created(journalKind, { prepared: markRenewed }), settings: created(settingsKind, {}) },
+    keys: { fence: keyFor(fenceKind.ref, "retained"), journal: keyFor(journalKind.ref, "retained"), settings: keyFor(settingsKind.ref, "retained") },
+    renewed: { journal: created(journalKind, { prepared: markRenewed }), settings: created(settingsKind, { prepared: markRenewed }) },
   };
 };
 
@@ -111,13 +112,22 @@ const unavailableFor = (error: unknown): MirrorState => ({ _tag: "Unavailable", 
 
 type StoreMissing = Extract<CatalogError, { readonly _tag: "StoreMissing" }>;
 
-export type StoreClosed = StoreMissing | Extract<CatalogError, { readonly _tag: "StoreLocked" }>;
+export type StoreClosed = StoreMissing | Extract<CatalogError, { readonly _tag: "StoreLocked" | "StoreRefused" }>;
 
 export const storeMissing = (store: StoreName): StoreMissing => ({ _tag: "StoreMissing", store });
 
 export const isStoreMissing = (error: unknown): error is StoreMissing => typeof error === "object" && error !== null && "_tag" in error && error._tag === "StoreMissing";
 
-export const storeLockedBy = (error: unknown): StoreClosed => (isStoreMissing(error) ? error : keyringLocked(error) ? { _tag: "StoreLocked", keyringLocked: true } : { _tag: "StoreLocked" });
+const isKeyMissing = (error: unknown) => error instanceof StoreRefused && error.reason === "KeyMissing";
+
+export const lossOf = (error: unknown) => (isMalformed(error) ? "key_malformed" : isUnreadable(error) ? "unreadable" : isKeyMissing(error) ? "key_missing" : undefined);
+
+export const storeLockedBy = (error: unknown): StoreClosed => {
+  if (isStoreMissing(error)) return error;
+  const reason = lossOf(error);
+  if (reason !== undefined) return { _tag: "StoreRefused", reason };
+  return keyringLocked(error) ? { _tag: "StoreLocked", keyringLocked: true } : { _tag: "StoreLocked" };
+};
 
 export class Mirror extends Context.Service<Mirror, { readonly current: Effect.Effect<MirrorState>; readonly opened: Effect.Effect<void>; readonly ensure: Effect.Effect<StartedMirror, unknown> }>()("ownmcp/engine/Mirror") {}
 
@@ -151,6 +161,18 @@ export const hasAccounts = ({ known }: Pick<AccountRegistry, "known">) => Effect
 
 const registerMissing = storeMissing("accounts");
 
+const tellingLostKeys = (acquire: ReturnType<Stores["mirror"]>): typeof acquire => {
+  const told = new Set<string>();
+  return (key: HandleKey) =>
+    Effect.tapError(acquire(key), (error) =>
+      Effect.suspend(() => {
+        if (!isKeyMissing(error) || told.has(key.account)) return Effect.void;
+        told.add(key.account);
+        return Effect.logWarning(`The saved data of account ${key.account} cannot be opened, because its key is no longer on this device. OwnMCP reads from the site and saves nothing for this account.`);
+      }),
+    );
+};
+
 const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltServices, check: FenceCheck | undefined) =>
   Effect.gen(function* () {
     const fresh = !(yield* hasFence(place.installation));
@@ -164,7 +186,7 @@ const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltSer
         yield* settledAtOpening(fence, registry, (account, generation) => existsSync(layout.fileOf(account, generation)));
         const rows = yield* fence.lifetimes;
         const growth = yield* volumeGrowth([place.installation]);
-        const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: place.stores.mirror(layout.fileOf, growth, check) });
+        const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: tellingLostKeys(place.stores.mirror(layout.fileOf, growth, check)) });
         const storage = yield* storageAt(handles, fence, place.installation);
         return { _tag: "Started", fence, handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation, registry) } satisfies StartedMirror;
       }),

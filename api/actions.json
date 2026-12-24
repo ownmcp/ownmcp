@@ -12364,7 +12364,8 @@
                       "enum": [
                         "journal",
                         "settings",
-                        "accounts"
+                        "accounts",
+                        "account_list"
                       ]
                     },
                     "outcome": {
@@ -12589,7 +12590,8 @@
                           "unattributed",
                           "profile",
                           "staging",
-                          "media"
+                          "media",
+                          "kept"
                         ]
                       },
                       "files": {
@@ -12967,6 +12969,78 @@
         }
       }
     },
+    "storage check": {
+      "effect": "read",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "stores": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "store": {
+                  "type": "string",
+                  "enum": [
+                    "journal",
+                    "settings",
+                    "accounts",
+                    "account_list"
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "ready",
+                    "locked",
+                    "missing",
+                    "key_missing",
+                    "key_malformed",
+                    "unreadable",
+                    "unknown"
+                  ]
+                },
+                "restartFirst": {
+                  "type": "boolean"
+                },
+                "canRenew": {
+                  "type": "boolean"
+                },
+                "renewedAt": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "store",
+                "state",
+                "restartFirst",
+                "canRenew",
+                "renewedAt"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "stores"
+        ],
+        "additionalProperties": false
+      }
+    },
     "storage reclaim": {
       "effect": "write",
       "mcp": "desktopControl",
@@ -13112,7 +13186,8 @@
             "enum": [
               "journal",
               "settings",
-              "accounts"
+              "accounts",
+              "account_list"
             ]
           }
         },
@@ -13128,7 +13203,8 @@
                 "enum": [
                   "journal",
                   "settings",
-                  "accounts"
+                  "accounts",
+                  "account_list"
                 ]
               },
               {
@@ -13146,13 +13222,26 @@
                   "enum": [
                     "journal",
                     "settings",
-                    "accounts"
+                    "accounts",
+                    "account_list"
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "missing",
+                    "key_missing",
+                    "key_malformed",
+                    "unreadable"
                   ]
                 },
                 "file": {
                   "type": "string"
                 },
                 "restartFirst": {
+                  "type": "boolean"
+                },
+                "canRenew": {
                   "type": "boolean"
                 },
                 "lost": {
@@ -13168,15 +13257,18 @@
                       "own_limits",
                       "working_times",
                       "earlier_settings",
-                      "sign_ins"
+                      "sign_ins",
+                      "account_states"
                     ]
                   }
                 }
               },
               "required": [
                 "store",
+                "state",
                 "file",
                 "restartFirst",
+                "canRenew",
                 "lost"
               ],
               "additionalProperties": false
@@ -13210,6 +13302,25 @@
                     }
                   ]
                 },
+                "label": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "window": {
+                  "type": "string",
+                  "enum": [
+                    "minute",
+                    "day",
+                    "utcDay",
+                    "utcWeek"
+                  ]
+                },
                 "until": {
                   "type": "string"
                 }
@@ -13219,6 +13330,8 @@
                 "integration",
                 "key",
                 "name",
+                "label",
+                "window",
                 "until"
               ],
               "additionalProperties": false
