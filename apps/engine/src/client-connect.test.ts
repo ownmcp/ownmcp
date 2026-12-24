@@ -14,7 +14,7 @@ import { scratch } from "../test/harness.ts";
 import { layerActionsFor } from "./actions.ts";
 import { ClientConfigurator, type Configurator } from "./clients/configurator.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
-import { closedGrant, freshGrant, layerProfiles, owner, stdio } from "./profiles.ts";
+import { closedGrant, type Entries, freshGrant, layerProfiles, owner, stdio } from "./profiles.ts";
 
 const connected = Effect.gen(function* () {
   const onRequest = yield* wholeWrite(actions);
@@ -33,10 +33,10 @@ const answered = <A, E>(file: string, configurator: Configurator, program: (clie
     Effect.provideService(ClientConfigurator, Effect.succeed(configurator)),
   );
 
-const served = async <A, E>(file: string, program: (client: Client) => Effect.Effect<A, E>, inEntry?: string) => {
+const served = async <A, E>(file: string, program: (client: Client) => Effect.Effect<A, E>, entries: Entries = {}) => {
   const launched: [string, string][] = [];
   const configurator: Configurator = {
-    profileIn: () => Effect.succeed(inEntry),
+    profileIn: ({ id }) => Effect.succeed(entries[id]),
     connect: ({ client, profile, ready = Effect.void }) => Effect.as(ready, (launched.push([client.id, profile]), { state: "already_configured" as const, destination: "" })),
     undo: () => Effect.succeed({ state: "already_absent", destination: "" }),
     reconcile: Effect.void,
@@ -124,7 +124,7 @@ describe("client connect", () => {
           const { closedProfile } = yield* client["client undo"]({ client: "claude-code" });
           return { ended: yield* endedIn(client), closedProfile };
         }),
-      inEntry,
+      { "claude-code": inEntry },
     );
     expect(answer).toEqual({ ended, closedProfile: ended.includes("default") ? "default" : undefined });
   });
@@ -141,7 +141,7 @@ describe("client connect", () => {
           const { alsoDisconnected } = yield* client["client undo"]({ client: "claude-code", others: true });
           return { refused, before, alsoDisconnected, ended: yield* endedIn(client) };
         }),
-      "codex-cli",
+      { "claude-code": "codex-cli" },
     );
     expect(answer).toEqual({
       refused: expect.objectContaining({ _tag: "InputInvalid", paths: ["/others"], details: [{ origin: "core", text: expect.stringContaining("Codex (codex-cli)") }] }),
@@ -167,6 +167,67 @@ describe("client connect", () => {
       [["default", [], false], ["work", ["claude-code"], false]],
       [["default", [], false], ["work", ["codex-cli"], false]],
     ]);
+  });
+
+  test("an undo names an assistant that moved to another profile while its settings still name this one", async () => {
+    const { answer } = await served(
+      store(),
+      (client) =>
+        Effect.gen(function* () {
+          yield* connectsAs(client, "claude-code", "work");
+          yield* connectsAs(client, "codex-cli", "work");
+          yield* connectsAs(client, "codex-cli", "private");
+          return { refused: yield* Effect.flip(client["client undo"]({ client: "claude-code" })), ended: yield* endedIn(client) };
+        }),
+      { "claude-code": "work", "codex-cli": "work" },
+    );
+    expect(answer).toEqual({ refused: expect.objectContaining({ paths: ["/others"], details: [{ origin: "core", text: expect.stringContaining("Codex (codex-cli)") }] }), ended: [] });
+  });
+
+  test("an undo ends the profile from before a move also when the file has no list of the profiles yet", async () => {
+    const file = store();
+    fs.writeFileSync(file, JSON.stringify({ profiles: ["default", "claude-code"].map((id) => ({ id, desktopControl: true })), chosen: { "claude-code": "claude-code" } }));
+    const { answer } = await served(file, (client) => Effect.andThen(connectsAs(client, "claude-code", "work"), Effect.andThen(client["client undo"]({ client: "claude-code" }), endedIn(client))));
+    expect(answer).toEqual(["claude-code", "work"]);
+  });
+
+  test("a connect that would give a disconnected assistant its access back changes nothing and names it, until the caller says so", async () => {
+    const { answer } = await served(
+      store(),
+      (client) =>
+        Effect.gen(function* () {
+          yield* connectsAs(client, "claude-code", "work");
+          const shared = yield* connectsAs(client, "codex-cli", "work");
+          yield* client["client undo"]({ client: "claude-code", others: true });
+          const refused = yield* Effect.flip(connectsAs(client, "codex-cli", "work"));
+          const before = yield* endedIn(client);
+          const again = yield* client["client connect"]({ client: "codex-cli", profile: "work", others: true });
+          return { shared: shared.state, refused, before, again, after: yield* endedIn(client) };
+        }),
+      { "claude-code": "work" },
+    );
+    expect(answer).toEqual({
+      shared: "already_configured",
+      refused: expect.objectContaining({ _tag: "InputInvalid", paths: ["/others"], details: [{ origin: "core", text: expect.stringContaining("Claude Code (claude-code)") }] }),
+      before: ["work"],
+      again: expect.objectContaining({ state: "already_configured", alsoConnected: ["claude-code"] }),
+      after: [],
+    });
+  });
+
+  test("a connect of an assistant to its own closed profile asks nothing when no other settings name it", async () => {
+    const { answer } = await served(
+      store(),
+      (client) =>
+        Effect.gen(function* () {
+          yield* connectsAs(client, "claude-code", "work");
+          yield* client["client undo"]({ client: "claude-code" });
+          yield* connectsAs(client, "claude-code");
+          return yield* endedIn(client);
+        }),
+      { "claude-code": "work", "codex-cli": "codex-cli" },
+    );
+    expect(answer).toEqual([]);
   });
 
   test.each([

@@ -53,7 +53,7 @@ const fencedOver = (caller: Caller, over: Effect.Effect<Held, never, Accounts | 
     return region(gate.holding, read);
   });
 
-const owned: Connection = { during: () => (work) => work };
+const owned: Connection = { open: () => true, during: () => (work) => work };
 
 export const connectionFor = (caller: Caller): Effect.Effect<Connection> => (caller._tag === "Profile" ? Profiles.use(({ connectionOf }) => connectionOf(caller.profile)) : Effect.succeed(owned));
 

@@ -105,7 +105,10 @@ describe("the pause of an account", () => {
     });
   });
 
-  test("a client undo answers after the pause that its assistant began", async () => {
+  test.each([
+    ["the pause that its assistant began", false],
+    ["the pause that its assistant began and cancelled", true],
+  ])("a client undo answers after %s", async (_, cancels) => {
     const root = scratch("pause-undone");
     const [account = ""] = await joinedIn(root, 1);
     grantedIn(root, { [account]: "readWrite" });
@@ -114,11 +117,15 @@ describe("the pause of an account", () => {
     const site = fixtureSite();
     const atSite = gate();
     const { target, stateOf } = await startedAt(root, () => Effect.succeed({ ...site.executor, read: (request) => Effect.andThen(atSite.wait, site.executor.read(request)) } satisfies Executor));
-    const { outcome } = await assistantAt(target);
+    const { listed, notify, outcome } = await assistantAt(target);
     const byOwner = answerOf(actionOver(target, "tool call", { tool: "whoami", account, input: {} }));
     await atSite.reached;
     void outcome("ownmcp_account_pause", { account });
     const paused = await until(async () => (await stateOf(account)) === "paused");
+    if (cancels) {
+      notify("notifications/cancelled", { requestId: 1 });
+      await listed();
+    }
     let answered = false;
     const undone = callAction(target, "client undo", { client: "claude-code" }).then(() => {
       answered = true;
@@ -129,6 +136,56 @@ describe("the pause of an account", () => {
     atSite.open();
     await undone;
     expect({ paused, early, byOwner: await byOwner }).toEqual({ paused: true, early: false, byOwner: expect.anything() });
+  });
+
+  test("a client undo answers after the browser that starts for a cancelled call", async () => {
+    const root = scratch("undo-cancelled");
+    const [account = ""] = await joinedIn(root, 1);
+    grantedIn(root, { [account]: "readWrite" });
+    const profiles = path.join(root, "profiles.json");
+    fs.writeFileSync(profiles, JSON.stringify({ ...JSON.parse(fs.readFileSync(profiles, "utf8")), chosen: { "claude-code": "default" } }));
+    const site = fixtureSite();
+    const browser = gate();
+    const { target } = await startedAt(root, () => Effect.as(browser.wait, site.executor));
+    const { listed, notify, outcome } = await assistantAt(target);
+    void outcome("whoami", { account });
+    await browser.reached;
+    notify("notifications/cancelled", { requestId: 1 });
+    await listed();
+    let answered = false;
+    const undone = callAction(target, "client undo", { client: "claude-code" }).then(() => {
+      answered = true;
+    });
+    await until(async () => decodeProfiles(await callAction(target, "client list", {})).profiles.some(({ disconnected }) => disconnected === true));
+    for (let round = 0; round < 3; round += 1) await callAction(target, "client undo", { client: "codex-cli" });
+    const early = answered;
+    browser.open();
+    await undone;
+    expect({ early, requests: site.requests() }).toEqual({ early: false, requests: [] });
+  });
+
+  test("a pause answers after the browser that starts for a cancelled call", async () => {
+    const root = scratch("pause-cancelled");
+    const [account = ""] = await joinedIn(root, 1);
+    grantedIn(root, { [account]: "readWrite" });
+    const site = fixtureSite();
+    const browser = gate();
+    const { target, stateOf } = await startedAt(root, () => Effect.as(browser.wait, site.executor));
+    const { listed, notify, outcome } = await assistantAt(target);
+    void outcome("whoami", { account });
+    await browser.reached;
+    notify("notifications/cancelled", { requestId: 1 });
+    await listed();
+    let answered = false;
+    const pausing = callAction(target, "account pause", { account }).then(() => {
+      answered = true;
+    });
+    const paused = await until(async () => (await stateOf(account)) === "paused");
+    await callAction(target, "account list", {});
+    const early = answered;
+    browser.open();
+    await pausing;
+    expect({ paused, early, requests: site.requests() }).toEqual({ paused: true, early: false, requests: [] });
   });
 
   test("a pause is on disk while it still waits for a request, and holds after the next start", async () => {

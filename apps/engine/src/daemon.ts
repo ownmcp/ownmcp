@@ -294,7 +294,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
       dispatcher: {
         dispatch: (call) => {
           const work = Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile));
-          return provider(call.tool) ? work : connection.during(grantDenied)(work);
+          return provider(call.tool) ? work : Effect.flatMap(Effect.forkDetach(connection.during(grantDenied)(work)), Fiber.join);
         },
       },
       onClient: (name) => profiles.used(profile, name),

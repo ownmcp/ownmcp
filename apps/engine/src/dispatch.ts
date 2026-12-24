@@ -12,7 +12,7 @@ import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { compileRecipe, type CompiledTools } from "@ownmcp/core/recipe";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Context, Deferred, Effect, Exit, type Fiber, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry, AccountSource, type Enrolled } from "./accounts.ts";
 import { type Offer, Offered } from "./offered.ts";
@@ -113,7 +113,9 @@ type Kept = { readonly dispatch: (enrolled: Enrolled, recipe: CompiledRecipe, re
 
 const callsAtOnce = Number.MAX_SAFE_INTEGER;
 
-const CallConnection = Context.Reference<Connection>("ownmcp/engine/CallConnection", { defaultValue: () => ({ during: (refused) => () => Effect.fail(refused) }) });
+const CallConnection = Context.Reference<Connection>("ownmcp/engine/CallConnection", { defaultValue: () => ({ open: () => false, during: (refused) => () => Effect.fail(refused) }) });
+
+const inItsOwnFiber = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.flatMap(Effect.forkDetach(work), Fiber.join);
 
 export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
   Effect.gen(function* () {
@@ -144,7 +146,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
       const whileOpen = turns.whileOpen(account, open(enrolled));
       const inConnection: WhileOpen = (work) => Effect.flatMap(CallConnection, ({ during }) => during(new AccountPaused({ account }))(whileOpen(work)));
       return makeSession(journal, settings, { account, scope, ...rights, whileOpen: inConnection, unmarked: unmarked(account) }).pipe(
-        Effect.provideService(ExecutorLease, leases.leaseOf(account)),
+        Effect.provideService(ExecutorLease, { acquire: (origin) => inItsOwnFiber(inConnection(leases.leaseOf(account).acquire(origin))) }),
         Effect.provideService(MirrorAnswers, answers),
         Effect.provideService(MirrorPages, pages),
         Effect.provide(layerDispatch),
@@ -245,7 +247,10 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
               });
             return yield* sent();
           }),
-        ).pipe(explained(tool, chosen, afterSend));
+        ).pipe(
+          explained(tool, chosen, afterSend),
+          Effect.mapError((error) => (error._tag === "AccountPaused" && !connection.open() ? grantDenied : error)),
+        );
       });
 
     const definitionOf = (tool: string) => Effect.map(offered.current, (offers) => Option.fromUndefinedOr(definitionsIn(offers).find(({ name }) => name === tool)));

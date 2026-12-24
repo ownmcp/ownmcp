@@ -53,8 +53,10 @@ const connection = (result: Connected, { client }: typeof ConnectRequest.Type) =
 export const connectReport = (result: Connected, request: typeof ConnectRequest.Type) => {
   const text = connection(result, request);
   if (result.state === "unresolved") return text;
-  if (result.withoutAccess !== undefined) return paragraphs(text, `The ${result.withoutAccess} profile has no access to any accounts. Open OwnMCP, go to Assistants, and choose which accounts it can use.`);
-  return result.profile === undefined ? text : paragraphs(text, `${nameOf(request.client)} uses the ${result.profile} profile in OwnMCP.`);
+  const { alsoConnected = [], profile, withoutAccess } = result;
+  const again = alsoConnected.map((other) => `${nameOf(other)} uses the same profile, so it has its access back too.`);
+  if (withoutAccess !== undefined) return paragraphs(text, ...again, `The ${withoutAccess} profile has no access to any accounts. Open OwnMCP, go to Assistants, and choose which accounts it can use.`);
+  return paragraphs(text, ...again, ...(profile === undefined ? [] : [`${nameOf(request.client)} uses the ${profile} profile in OwnMCP.`]));
 };
 
 const entryLeft: { readonly [reason in LeftReason]: string } = {

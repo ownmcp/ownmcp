@@ -7,18 +7,20 @@ import { defaultProfile, ProfileId } from "@ownmcp/contracts/profile";
 import { type Entry, Grant, type GrantAccess, type GrantSave, type Level, type Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import { type CurrentTool, grantDenied, idOf, type Resource, resourceLevel } from "@ownmcp/core/grant";
 import { fullOf } from "@ownmcp/mirror/storage-authority";
-import { Context, Data, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
+import { Context, Data, DateTime, Effect, Layer, Option, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { Inventory } from "./accounts.ts";
 import { Accounts } from "./admission.ts";
 import { AuthorityGate, makeGate } from "./gate.ts";
 import { isAbsent, replaceFile } from "./staged-file.ts";
 import { during, idleTurn, quietWithin, type Turn } from "./turn.ts";
 
-export type Connection = { readonly during: <F>(refused: F) => <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | F, R> };
+export type Connection = { readonly open: () => boolean; readonly during: <F>(refused: F) => <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | F, R> };
 
-export type Ending = { readonly program: string; readonly named: string | undefined; readonly withOthers: boolean };
+export type Entries = { readonly [program: string]: string | undefined };
 
-export type Ended = { readonly profiles: ReadonlyArray<string>; readonly used: ReadonlyArray<string>; readonly others: ReadonlyArray<string>; readonly stray: string | undefined };
+export type Ending = { readonly program: string; readonly entries: Entries; readonly withOthers: boolean };
+
+export type Ended = { readonly profiles: ReadonlyArray<string>; readonly others: ReadonlyArray<string>; readonly stray: string | undefined };
 
 export class ProfileShared extends Data.TaggedError("ProfileShared")<{ readonly others: ReadonlyArray<string> }> {}
 
@@ -30,6 +32,7 @@ export type Profiles = {
   readonly open: (id: string, program: string) => Effect.Effect<void, CatalogError>;
   readonly connectionOf: (id: string) => Effect.Effect<Connection>;
   readonly programsOf: Effect.Effect<(id: string) => ReadonlyArray<string>>;
+  readonly returningWith: (id: string, program: string, entries: Entries) => Effect.Effect<ReadonlyArray<string>>;
   readonly disconnect: (ending: Ending) => Effect.Effect<Ended, CatalogError | ProfileShared>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
@@ -93,13 +96,19 @@ const reconnected = ({ disconnected: _, ...profile }: Profile): Profile => profi
 
 const connectedTo = (state: Held, program: string): ReadonlyArray<string> => state.connected?.[program] ?? [chosenIn(state, program)];
 
-const usersIn = (state: Held, id: string) => Object.entries(state.chosen ?? {}).flatMap(([program, chosen]) => (chosen === id && connectedTo(state, program).includes(id) ? [program] : []));
+const usersIn = (state: Held, id: string, entries: Entries = {}) => [
+  ...new Set([
+    ...Object.entries(state.chosen ?? {}).flatMap(([program, chosen]) => (chosen === id && connectedTo(state, program).includes(id) ? [program] : [])),
+    ...Object.entries(entries).flatMap(([program, named]) => (named === id ? [program] : [])),
+  ]),
+];
 
-const endingIn = (state: Held, { program, named }: Ending): Ended => {
+const endingIn = (state: Held, { program, entries }: Ending): Ended => {
   const given = connectedTo(state, program);
+  const named = entries[program];
   const profiles = unionOf(given, named === undefined ? [] : [named]).filter((id) => hasProfile(state, id) && !isDisconnected(state, id));
-  const others = unionOf(...profiles.map((id) => usersIn(state, id))).filter((other) => other !== program);
-  return { profiles, used: unionOf([chosenIn(state, program)], given, profiles), others, stray: profiles.find((id) => !given.includes(id) && usersIn(state, id).length === 0) };
+  const othersOn = (id: string) => usersIn(state, id, entries).filter((other) => other !== program);
+  return { profiles, others: unionOf(...profiles.map(othersOn)), stray: profiles.find((id) => !given.includes(id) && othersOn(id).length === 0) };
 };
 
 const endedIn = (state: Held, program: string, ended: ReadonlyArray<string>): Held =>
@@ -113,7 +122,7 @@ const chosenBy = (state: Held, id: string, program: string): Held => {
     ...held,
     profiles: held.profiles.map((profile) => (profile.id === id ? reconnected(profile) : profile)),
     chosen: { ...state.chosen, [program]: id },
-    connected: { ...state.connected, [program]: unionOf(state.connected?.[program] ?? [], [id]) },
+    connected: { ...state.connected, [program]: unionOf(state.chosen?.[program] === undefined ? [] : connectedTo(state, program), [id]) },
   };
 };
 
@@ -277,16 +286,23 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
   const grantOf = (state: Held, principal: GrantPrincipal) => state.grants.find((grant) => holds(grant, principal));
   const effective = (state: Held, principal: GrantPrincipal, closed: Grant) => (principal.entry === "stdio" && isDisconnected(state, principal.profile) ? closed : grantOf(state, principal));
   const admits = (state: Held, principal: GrantPrincipal) => principal.entry === "desktop" || state.profiles.some((profile) => profile.id === principal.profile);
-  const lines = new Map<string, Turn & { number: number }>();
-  const lineOf = (id: string) => {
-    const known = lines.get(id);
+  const turns = new Map<string, Turn>();
+  const leaving = new Map<string, ReadonlyArray<Turn>>();
+  const oneEnding = Semaphore.makeUnsafe(1);
+  const turnOf = (id: string) => {
+    const known = turns.get(id);
     if (known !== undefined) return known;
-    const made = { ...idleTurn(), number: 0 };
-    lines.set(id, made);
+    const made = idleTurn();
+    turns.set(id, made);
     return made;
   };
-  const quietOnes = (ids: ReadonlyArray<string>) =>
-    Effect.flatMap(SubscriptionRef.get(held), (state) => Effect.forEach(ids.filter((id) => isDisconnected(state, id)), (id) => lineOf(id).quiet.await, { discard: true }));
+  const dropped = (programs: ReadonlyArray<string>, ids: ReadonlyArray<string>) =>
+    Effect.sync(() => {
+      const ended = ids.map(turnOf);
+      for (const id of ids) turns.set(id, idleTurn());
+      for (const program of programs) leaving.set(program, [...(leaving.get(program) ?? []).filter(({ running }) => running > 0), ...ended]);
+    });
+  const quietOf = (program: string) => Effect.suspend(() => Effect.forEach(leaving.get(program) ?? [], ({ quiet }) => quiet.await, { discard: true }));
   const commit = <A, E = never>(id: string, update: (state: Held) => Effect.Effect<readonly [A, Held] | undefined, CatalogError | E>) =>
     Effect.uninterruptible(
       SubscriptionRef.modifyEffect(held, (state) =>
@@ -320,27 +336,24 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
       ),
     connectionOf: (id) =>
       Effect.suspend(() => {
-        const line = lineOf(id);
-        const { number } = line;
+        const turn = turnOf(id);
         return Effect.map(SubscriptionRef.get(held), (state): Connection => {
           const served = !isDisconnected(state, id);
-          return { during: (refused) => during(line, () => served && line.number === number, refused) };
+          const open = () => served && turns.get(id) === turn;
+          return { open, during: (refused) => during(turn, open, refused) };
         });
       }),
     programsOf: Effect.map(SubscriptionRef.get(held), (state) => (id) => usersIn(state, id)),
+    returningWith: (id, program, entries) => Effect.map(SubscriptionRef.get(held), (state) => (isDisconnected(state, id) ? usersIn(state, id, entries).filter((other) => other !== program) : [])),
     disconnect: (ending) =>
       Effect.gen(function* () {
         const { program, withOthers } = ending;
-        const allowed = (found: Ended) => (found.others.length > 0 && !withOthers ? Effect.fail(new ProfileShared({ others: found.others })) : Effect.succeed(found));
-        const now = yield* SubscriptionRef.get(held);
-        const seen = yield* allowed(endingIn(now, ending));
-        const settling = commit(program, (state) => Effect.map(allowed(endingIn(state, ending)), (found) => [found, endedIn(state, program, found.profiles)] as const));
-        const dropped = ({ profiles }: Ended) =>
-          Effect.sync(() => {
-            for (const id of profiles) lineOf(id).number += 1;
-          });
-        const ended = endedIn(now, program, seen.profiles) === now ? seen : yield* Effect.uninterruptible(Effect.tap(settling, dropped));
-        if (Option.isNone(yield* Effect.timeoutOption(quietOnes(ended.used), quietWithin))) yield* Effect.logWarning(`a call of ${program} still runs after its access ended`);
+        const settling = commit<Ended, ProfileShared>(program, (state) => {
+          const found = endingIn(state, ending);
+          return found.others.length > 0 && !withOthers ? Effect.fail(new ProfileShared({ others: found.others })) : Effect.succeed([found, endedIn(state, program, found.profiles)] as const);
+        });
+        const ended = yield* oneEnding.withPermit(Effect.uninterruptible(Effect.tap(settling, ({ profiles, others }) => dropped([program, ...others], profiles))));
+        if (Option.isNone(yield* Effect.timeoutOption(quietOf(program), quietWithin))) yield* Effect.logWarning(`a call of ${program} still runs after its access ended`);
         return ended;
       }),
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),

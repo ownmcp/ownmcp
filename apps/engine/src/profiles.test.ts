@@ -124,7 +124,7 @@ describe("grant storage", () => {
       const profiles = yield* Profiles;
       return { checked: yield* grantsOf(profiles), saved: (yield* profiles.access(stdio("work"))).grant };
     });
-    const ended = await opened(file, Effect.andThen(Effect.flatMap(Profiles, ({ disconnect }) => disconnect({ program: "claude-code", named: "work", withOthers: false })), rights));
+    const ended = await opened(file, Effect.andThen(Effect.flatMap(Profiles, ({ disconnect }) => disconnect({ program: "claude-code", entries: { "claude-code": "work" }, withOthers: false })), rights));
     const restarted = await opened(file, rights);
     const again = await opened(file, Effect.andThen(Effect.flatMap(Profiles, ({ open }) => open("work", "claude-code")), rights));
     const without = { checked: { default: closedGrant(stdio("default")), work: closedGrant(stdio("work")) }, saved: granted("work") };
@@ -143,7 +143,7 @@ describe("grant storage", () => {
         const step = yield* Effect.forkChild(before.during("refused")(Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(release))));
         yield* Deferred.await(begun);
         let ended = false;
-        const ending = yield* Effect.forkChild(Effect.tap(disconnect({ program: "claude-code", named: undefined, withOthers: false }), () => Effect.sync(() => (ended = true))));
+        const ending = yield* Effect.forkChild(Effect.tap(disconnect({ program: "claude-code", entries: {}, withOthers: false }), () => Effect.sync(() => (ended = true))));
         while ((yield* outcome(before)) === "ran") yield* Effect.sleep(5);
         yield* Effect.sleep(50);
         const whileItRuns = ended;
@@ -155,6 +155,38 @@ describe("grant storage", () => {
       }),
     );
     expect(seen).toEqual({ whileItRuns: false, before: "refused", next: "ran" });
+  });
+
+  test("a second end waits for a step on a former profile too, wherever the first one was interrupted", async () => {
+    const early: Array<number> = [];
+    for (let at = 0; at < 60; at += 1) {
+      const answeredEarly = await opened(
+        storeWith(withoutGrants),
+        Effect.gen(function* () {
+          const { connectionOf, disconnect, open } = yield* Profiles;
+          yield* open("default", "claude-code");
+          const former = yield* connectionOf("default");
+          yield* open("work", "claude-code");
+          const [begun, release] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+          yield* Effect.forkChild(former.during("refused")(Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(release))));
+          yield* Deferred.await(begun);
+          const ending = disconnect({ program: "claude-code", entries: {}, withOthers: false });
+          const first = yield* Effect.forkChild(ending);
+          if (at < 40) for (let turn = 0; turn < at; turn += 1) yield* Effect.yieldNow;
+          else yield* Effect.sleep(at - 39);
+          yield* Fiber.interrupt(first);
+          let ended = false;
+          const second = yield* Effect.forkChild(Effect.tap(ending, () => Effect.sync(() => (ended = true))));
+          yield* Effect.sleep(20);
+          const whileItRuns = ended;
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(second);
+          return whileItRuns || former.open();
+        }),
+      );
+      if (answeredEarly) early.push(at);
+    }
+    expect(early).toEqual([]);
   });
 
   test("a stored grant of a profile that does not exist is dropped, and an unreadable store grants no account", async () => {

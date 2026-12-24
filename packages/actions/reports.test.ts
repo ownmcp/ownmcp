@@ -29,6 +29,12 @@ describe("what the command line says about a connect", () => {
     expect(connectReport({ state: "already_configured", destination, profile: "work" }, { client: "claude-code" })).toBe(`Claude Code is already connected through ${destination}.\n\nClaude Code uses the work profile in OwnMCP.`);
   });
 
+  test("names an assistant that has its access back with it", () => {
+    expect(connectReport({ state: "already_configured", destination, alsoConnected: ["codex-cli"] }, { client: "claude-code" })).toBe(
+      `Claude Code is already connected through ${destination}.\n\nCodex uses the same profile, so it has its access back too.`,
+    );
+  });
+
   test("says that a profile has no access and where a person changes that", () => {
     expect(connectReport({ state: "already_configured", destination, profile: "work", withoutAccess: "work" }, { client: "claude-code" })).toBe(
       `Claude Code is already connected through ${destination}.\n\nThe work profile has no access to any accounts. Open OwnMCP, go to Assistants, and choose which accounts it can use.`,

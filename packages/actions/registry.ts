@@ -285,7 +285,7 @@ export const clientDetect = action("client detect", {
 
 export const clientConnect = action("client connect", {
   description:
-    "Adds an entry for OwnMCP to an assistant's settings file where OwnMCP can write it safely, leaving everything else as it is. Otherwise, OwnMCP leaves the settings file untouched and prints the command or entry to add by hand. Running this command again is safe.",
+    "Adds an entry for OwnMCP to an assistant's settings file where OwnMCP can write it safely, leaving everything else as it is. Otherwise, OwnMCP leaves the settings file untouched and prints the command or entry to add by hand. Running this command again is safe. When it would open a closed profile that the settings of another disconnected assistant still name, it changes nothing and names that assistant, unless others is true.",
   effect: "write",
   audience: "owner",
   mcp: "none",

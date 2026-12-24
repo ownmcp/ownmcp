@@ -582,6 +582,7 @@ export const mcpAt = async (target: Endpoint, profile: string, capabilities: Sch
     }
   })().catch(() => undefined);
   let next = 0;
+  const notify = (method: string, params: { readonly [key: string]: unknown }) => void duplex.write(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`));
   const request = (method: string, params: { readonly [key: string]: unknown } = {}) =>
     new Promise<McpReply>((resolve) => {
       next += 1;
@@ -602,7 +603,7 @@ export const mcpAt = async (target: Endpoint, profile: string, capabilities: Sch
   const called = (name: string, args: { readonly [key: string]: Schema.Json }) => request("tools/call", { name, arguments: args });
   const listen = () => void request("subscriptions/listen", { notifications: { toolsListChanged: true } });
   const changes = () => notices.filter((method) => method === "notifications/tools/list_changed").length;
-  return { request, tools, listed, accountSchemaOf, called, listen, changes, notices: (): ReadonlyArray<string> => [...notices], ended, close: () => duplex.destroy() };
+  return { request, notify, tools, listed, accountSchemaOf, called, listen, changes, notices: (): ReadonlyArray<string> => [...notices], ended, close: () => duplex.destroy() };
 };
 
 const engineEntry = path.join(import.meta.dir, "..", "src", "main.ts");

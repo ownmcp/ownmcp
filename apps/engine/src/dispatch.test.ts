@@ -233,7 +233,7 @@ describe("a profile that is disconnected and connected again", () => {
         const { disconnect, open } = yield* Profiles;
         const asked = Effect.map(call(profile, "whoami", { account: "a" }), (answer) => ({ answer, requests: site.requests().length }));
         const first = yield* asked;
-        yield* disconnect({ program: "claude-code", named: "default", withOthers: false });
+        yield* disconnect({ program: "claude-code", entries: { "claude-code": "default" }, withOthers: false });
         const between = yield* asked;
         yield* open("default", "claude-code");
         return { first, between, after: yield* asked };
@@ -241,6 +241,29 @@ describe("a profile that is disconnected and connected again", () => {
     );
     const once = seen.first.requests;
     expect({ ...seen, once: once > 0 }).toEqual({ first: { answer: { id: "a" }, requests: once }, between: { answer: { _tag: "GrantDenied" }, requests: once }, after: { answer: { id: "a" }, requests: 2 * once }, once: true });
+  });
+
+  test("denies a call from before the end that waits for its browser, also when it goes on after the next connection", async () => {
+    const site = fixtureSite();
+    const [waits, browser] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, grant } = yield* composed([enrolled("a")], () => Effect.as(Effect.andThen(Deferred.succeed(waits, undefined), Deferred.await(browser)), site.executor));
+        yield* grant(everyAccount);
+        const { connectionOf, disconnect, open } = yield* Profiles;
+        const old = yield* Effect.forkChild(call(profile, "send_message", message("hi", { account: "a", intentId: "i-1" })));
+        yield* Deferred.await(waits);
+        const before = yield* connectionOf("default");
+        const ending = yield* Effect.forkChild(disconnect({ program: "claude-code", entries: { "claude-code": "default" }, withOthers: false }));
+        while (before.open()) yield* Effect.sleep(5);
+        yield* open("default", "claude-code");
+        yield* Deferred.succeed(browser, undefined);
+        const answer = yield* Fiber.join(old);
+        yield* Fiber.join(ending);
+        return { answer, requests: site.requests() };
+      }),
+    );
+    expect(seen).toEqual({ answer: { _tag: "GrantDenied" }, requests: [] });
   });
 });
 

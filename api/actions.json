@@ -1239,6 +1239,10 @@
             "type": "string",
             "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
             "description": "Chooses a new or existing OwnMCP profile that sets what this assistant can use (defaults to its last profile, or the client name on first connect)."
+          },
+          "others": {
+            "type": "boolean",
+            "description": "Set to true to give disconnected assistants whose settings still name this profile their access back too. Otherwise nothing changes when there is one, and the answer names them."
           }
         },
         "required": [
@@ -1279,6 +1283,12 @@
               "withoutAccess": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "alsoConnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -1321,6 +1331,12 @@
               "withoutAccess": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "alsoConnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -1351,6 +1367,12 @@
               "withoutAccess": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "alsoConnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -1421,6 +1443,12 @@
               "withoutAccess": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "alsoConnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [

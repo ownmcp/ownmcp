@@ -399,6 +399,7 @@ export const qualifiedBuilds = (qualified: ReadonlyArray<QualifiedOperation>, wa
 export const ConnectRequest = Schema.Struct({
   client: LocalClientId,
   profile: Schema.optionalKey(ProfileId.annotate({ description: "Chooses a new or existing OwnMCP profile that sets what this assistant can use (defaults to its last profile, or the client name on first connect)." })),
+  others: Schema.optionalKey(Schema.Boolean.annotate({ description: "Set to true to give disconnected assistants whose settings still name this profile their access back too. Otherwise nothing changes when there is one, and the answer names them." })),
 });
 
 export const UndoRequest = Schema.Struct({
@@ -430,7 +431,7 @@ const Managed = { state: Schema.Literal("client_managed"), destination: Schema.S
 
 const Registered = { receipt: Schema.String, destination: Schema.String, readiness: Schema.Literal("unverified"), next: Schema.String };
 
-const Access = { profile: Schema.optionalKey(ProfileId), withoutAccess: Schema.optionalKey(ProfileId) };
+const Access = { profile: Schema.optionalKey(ProfileId), withoutAccess: Schema.optionalKey(ProfileId), alsoConnected: Schema.optionalKey(Schema.Array(Schema.String)) };
 
 export const Connected = Schema.Union([
   Schema.Struct({ state: Schema.Literal("applied"), ...Registered, ...Access }),

@@ -21,7 +21,7 @@ import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRe
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedOverKnown } from "./policy.ts";
 import { exportSettings, importSettings } from "./portable-settings.ts";
-import { type ActionCaller, actionCaller, desktop, opensNothing, owner, Principal, Profiles, stdio } from "./profiles.ts";
+import { type ActionCaller, actionCaller, desktop, type Entries, opensNothing, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
 import { reclaimStorage, showStorage } from "./storage-actions.ts";
@@ -54,13 +54,25 @@ const programOf = (client: LocalDefinition["id"]) => {
   return definition === undefined ? client : (readersOf(system, definition)[0] ?? client);
 };
 
+const entriesIn = ({ profileIn }: Configurator) =>
+  Effect.map(
+    Effect.forEach(
+      localClients.filter(({ id }) => programOf(id) === id),
+      (definition) => Effect.map(profileIn(definition), (named) => [definition.id, named] as const),
+    ),
+    (entries): Entries => Object.fromEntries(entries),
+  );
+
 const nameOf = (program: string) => localClients.find(({ id }) => id === program)?.name ?? program;
 
-const sharedWith = (others: ReadonlyArray<string>): CatalogError => ({
-  _tag: "InputInvalid",
-  details: [{ origin: "core", text: `The same profile belongs to ${others.map((other) => `${nameOf(other)} (${other})`).join(" and ")}, which would be disconnected too. Set others to true to disconnect all of them.` }],
-  paths: ["/others"],
-});
+const namesOf = (programs: ReadonlyArray<string>) => programs.map((program) => `${nameOf(program)} (${program})`).join(" and ");
+
+const askedFirst = (text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/others"] });
+
+const sharedWith = (others: ReadonlyArray<string>) => askedFirst(`The same profile belongs to ${namesOf(others)}, which would be disconnected too. Set others to true to disconnect all of them.`);
+
+const returningTo = (others: ReadonlyArray<string>) =>
+  askedFirst(`This profile is closed, and it also belongs to ${namesOf(others)}, which would get its access back too. Set others to true to connect all of them, or choose another profile.`);
 
 const leftBecause = (error: CatalogError): LeftReason => {
   if (error._tag === "ClientRegistrationChanged") return "changed";
@@ -174,7 +186,7 @@ const handlers = {
       (outcome) => ({ action: "client grant", target: request.grant.principal, outcome }),
     ),
   "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
-  "client connect": ({ client, profile }) =>
+  "client connect": ({ client, profile, others = false }) =>
     Effect.flatMap(profile === undefined ? Profiles.use(({ chosenFor }) => chosenFor(programOf(client))) : Effect.succeed(profile), (id) =>
       recorded(
         configured((configurator) =>
@@ -182,9 +194,16 @@ const handlers = {
             const definition = yield* definitionOf(client);
             const profiles = yield* Profiles;
             const program = programOf(client);
+            const returning = yield* profiles.returningWith(id, program, yield* entriesIn(configurator));
+            if (returning.length > 0 && !others) return yield* Effect.fail(returningTo(returning));
             const result = yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id, program) });
             if (result.state === "unresolved") return result;
-            return { ...result, ...(id === program ? {} : { profile: id }), ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}) };
+            return {
+              ...result,
+              ...(id === program ? {} : { profile: id }),
+              ...(returning.length === 0 ? {} : { alsoConnected: returning }),
+              ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}),
+            };
           }),
         ),
         endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),
@@ -196,15 +215,15 @@ const handlers = {
       Effect.gen(function* () {
         const definition = yield* definitionOf(client);
         const program = programOf(client);
-        const named = yield* Effect.catch(configured(({ profileIn }) => profileIn(definition)), (error) => (error._tag === "GrantDenied" ? Effect.fail(error) : Effect.succeed(undefined)));
+        const entries = yield* Effect.catch(configured(entriesIn), (error) => (error._tag === "GrantDenied" ? Effect.fail(error) : Effect.succeed({})));
         const profiles = yield* Profiles;
-        const ended = yield* Effect.catchTag(profiles.disconnect({ program, named, withOthers: others }), "ProfileShared", (shared) => Effect.fail(sharedWith(shared.others)));
+        const ended = yield* Effect.catchTag(profiles.disconnect({ program, entries, withOthers: others }), "ProfileShared", (shared) => Effect.fail(sharedWith(shared.others)));
         const undone = yield* Effect.catch(configured(({ undo }) => undo({ client: definition })), (error) => Effect.succeed({ state: "entry_left" as const, reason: leftBecause(error) }));
         return {
           ...undone,
           ...(ended.others.length === 0 ? {} : { alsoDisconnected: ended.others }),
           ...(ended.stray === undefined ? {} : { closedProfile: ended.stray }),
-          ...(usedByHand(yield* profiles.all, ended.used, yield* DateTime.now) ? { maybeByHand: defaultProfile } : {}),
+          ...(usedByHand(yield* profiles.all, [yield* profiles.chosenFor(program), ...ended.profiles], yield* DateTime.now) ? { maybeByHand: defaultProfile } : {}),
         };
       }),
       endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),
