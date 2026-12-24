@@ -7,7 +7,7 @@ import { Effect, Layer, Option, PubSub, Result } from "effect";
 import { inPage, type PageOutcome, type PageRequest } from "../../../packages/browser/page.ts";
 import { AccountRegistry, AccountSource } from "../src/accounts.ts";
 import { Candidates } from "../src/candidates.ts";
-import { AccountLease } from "../src/dispatch.ts";
+import { AccountLease, noPause } from "../src/dispatch.ts";
 import { reported } from "../src/identity.ts";
 import { askedBeside } from "../src/sign-in-check.ts";
 import { signInOrigin } from "../src/sign-in-finding.ts";
@@ -28,7 +28,7 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
   const script: { probe?: Effect.Effect<PageAnswer | undefined> | undefined; otherProbe?: PageAnswer | undefined; reply?: ((operation: string) => PageAnswer | undefined) | undefined; cookies: Array<{ readonly name: string; readonly httpOnly: boolean }> } = { cookies: [] };
   const known = new Map<string, SessionRequest>();
   const running = new Map<string, Running>();
-  let [starts, rests] = [0, 0];
+  let [starts, rests, tabsBeside] = [0, 0, 0];
 
   const pageAt = (origin: string, folder: string) =>
     Effect.gen(function* () {
@@ -109,11 +109,11 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
         if (proof === undefined) throw new Error(`The recipe declares no probe for ${origin}.`);
         return { origin, subject, proof, watching: watchingAt(origin, recipe, registry, account, Effect.sync(() => void (rests += 1))) };
       };
-      scripted.script.beside = (account) =>
+      scripted.script.beside = (account, pause) =>
         Effect.gen(function* () {
           const held = yield* Effect.orDie(heldOf(account));
           const generation = yield* pageAt(probed, held.folder);
-          return yield* askedBeside(bindingOf(held, probed), { generation, account, targetType: "page" }, { open: Effect.succeed({ targetId: "t" }), close: Effect.void });
+          return yield* askedBeside(bindingOf(held, probed), { generation, account, targetType: "page" }, { open: Effect.sync(() => (tabsBeside += 1, { targetId: "t" })), close: Effect.void }, pause);
         });
       const chromeOf = (account: string) =>
         Effect.gen(function* () {
@@ -151,11 +151,11 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
       return {
         ...inner,
         leaseOf: (account) => ({ acquire: (origin) => executorOf(account, origin) }),
-        window: (account, origin) => Effect.andThen(ended(account), inner.window(account, origin)),
-        identify: (account) =>
+        window: (account, origin, pause) => Effect.andThen(ended(account), inner.window(account, origin, pause)),
+        identify: (account, pause = noPause) =>
           Effect.flatMap(chromeOf(account), ({ tabs }) =>
             Effect.map(
-              Effect.forEach(tabs, ([origin, { identify }]) => Effect.map(reported(identify, new SessionUnavailable({ account })), (report) => [origin, report] as const)),
+              Effect.forEach(tabs, ([origin, { identify }]) => Effect.map(reported(identify(pause.at(origin)), new SessionUnavailable({ account })), (report) => [origin, report] as const)),
               (reports) => new Map(reports),
             ),
           ),
@@ -172,6 +172,7 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
     requests: (): ReadonlyArray<string> => [...requests],
     starts: () => starts,
     rests: () => rests,
+    tabsBeside: () => tabsBeside,
     endsChrome: () => running.clear(),
   };
 };

@@ -1,9 +1,9 @@
 import { ChromeRefused } from "@ownmcp/browser/errors";
 import { type Controls, readControlProperties } from "@ownmcp/contracts/controls";
-import type { ToolResultError } from "@ownmcp/contracts/errors";
+import { CatalogError, type ToolResultError } from "@ownmcp/contracts/errors";
 import { markOf } from "@ownmcp/core/account";
 import { type Binding, type Dispatched, type DispatcherOf, layerDispatch, makeSession, type Settings, SettingsUnavailable, type WhileOpen } from "@ownmcp/core/dispatcher";
-import { AccountMarked, AccountPaused, ConnectionReplaced, type Cooldown, ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
+import { AccountMarked, AccountPaused, ConnectionReplaced, type Cooldown, ExecutorLease, type SessionRequest, type SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, idOf, resourceLevel, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { said } from "@ownmcp/core/log";
@@ -30,7 +30,17 @@ export class ChromeMissing extends Schema.TaggedError<ChromeMissing>()("ChromeMi
 
 export class FolderKept extends Schema.TaggedError<FolderKept>()("FolderKept", { account: Schema.String }) {}
 
-export type WindowFailure = NoSignIn | WindowOpen | ChromeMissing | SessionUnavailable;
+export class SignInPaused extends Schema.TaggedError<SignInPaused>()("SignInPaused", { error: CatalogError }) {}
+
+export type SignInPause = {
+  readonly over: Effect.Effect<void, SignInPaused>;
+  readonly begins: Effect.Effect<Cooldown>;
+  readonly at: (origin: string) => Pick<SessionRequest, "unpaused" | "heard">;
+};
+
+export const noPause: SignInPause = { over: Effect.void, begins: Effect.never, at: () => ({}) };
+
+export type WindowFailure = NoSignIn | WindowOpen | ChromeMissing | SessionUnavailable | SignInPaused;
 
 export type WindowEnd = "personClosed" | "engineClosed" | "scopeClosed" | "chromeEnded" | "chromeSilent";
 
@@ -47,8 +57,8 @@ export class AccountLease extends Context.Service<
   AccountLease,
   {
     readonly leaseOf: (account: string) => ExecutorLease["Service"];
-    readonly window: (account: string, origin: string) => Effect.Effect<SignInWindow, WindowFailure, Scope.Scope>;
-    readonly identify: (account: string) => Effect.Effect<ReadonlyMap<string, SignInReport>, NoSignIn | SessionUnavailable>;
+    readonly window: (account: string, origin: string, pause?: SignInPause) => Effect.Effect<SignInWindow, WindowFailure, Scope.Scope>;
+    readonly identify: (account: string, pause?: SignInPause) => Effect.Effect<ReadonlyMap<string, SignInReport>, NoSignIn | SessionUnavailable>;
     readonly forget: (account: string) => Effect.Effect<void, FolderKept | SessionUnavailable>;
     readonly rest: (account: string) => Effect.Effect<void>;
     readonly retire: (account: string) => Effect.Effect<void>;
