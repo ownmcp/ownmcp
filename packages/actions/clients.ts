@@ -77,6 +77,7 @@ export type LocalClient = Shown & {
   readonly entries: Entries;
   readonly commands?: Commands;
   readonly version?: Version;
+  readonly unsupported?: { readonly through: string };
   readonly after: string;
   readonly systems: { readonly [S in System]: OsSetup<S> };
 };
@@ -267,6 +268,8 @@ export const clients = [
       add: { stdio: ({ command, args }) => ["grok", "mcp", "add", alias, "--", command, ...args], http: (url) => ["grok", "mcp", "add", "--transport", "http", alias, url] },
       remove: ["grok", "mcp", "remove", alias],
     },
+    version: { args: ["version"], build: /^grok (\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?) /mu },
+    unsupported: { through: "2.0.25" },
     after: "In grok, open /mcps and press r.",
     systems: {
       darwin: { signals: [...executables("grok", grokInstall, grokBin, localBin, ...packageManagerBins), { kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
@@ -469,6 +472,7 @@ export const Connected = Schema.Union([
   Schema.Struct({ state: Schema.Literal("applied"), ...Registered, ...Access }),
   Schema.Struct({ state: Schema.Literal("already_registered"), ...Registered, ...Access }),
   Schema.Struct({ state: Schema.Literal("already_configured"), destination: Schema.String, ...Access }),
+  Schema.Struct({ state: Schema.Literal("not_supported"), build: Schema.String }),
   Schema.Struct({ ...Managed, ...Access }),
   Unresolved,
 ]);

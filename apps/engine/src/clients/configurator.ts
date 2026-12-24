@@ -16,6 +16,7 @@ export type Settings = {
   readonly osUser: string;
   readonly installation: string;
   readonly command: string | undefined;
+  readonly unsupported: (client: LocalClient) => Effect.Effect<string | undefined>;
   readonly qualifies: (client: LocalClient, operation: FileOperation, destination: string) => Effect.Effect<boolean>;
   readonly reached?: (point: Point) => Effect.Effect<void>;
 };
@@ -209,7 +210,8 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       return yield* publish(client, planned, id, wanted, ready);
     });
 
-  const connect: Configurator["connect"] = (request) => Effect.tap(connecting(request), () => request.ready ?? Effect.void);
+  const connect: Configurator["connect"] = (request) =>
+    Effect.flatMap(settings.unsupported(request.client), (build) => (build === undefined ? Effect.tap(connecting(request), () => request.ready ?? Effect.void) : Effect.succeed({ state: "not_supported" as const, build })));
 
   const verifyAside = (client: LocalClient, file: string, id: string, receipt: Receipt): Effect.Effect<Undone, CatalogError> =>
     Effect.gen(function* () {

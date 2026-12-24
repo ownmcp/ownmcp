@@ -1118,6 +1118,58 @@
         }
       },
       "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51426557271",
+      "observedOn": "2026-12-23",
+      "build": "0.180.0",
+      "system": "linux",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "the entry of `client connect`, a scripted model",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "`codex mcp add` wrote the entry"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "server/discover"
+        },
+        "fixtureRead": {
+          "outcome": "passed",
+          "detail": "one read reached the fixture site and named the intended account"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-terminal",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51420856817",
+      "observedOn": "2026-12-23",
+      "build": "2.0.25",
+      "system": "linux",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "the entry of `client connect`, a scripted model",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "`grok mcp add` wrote the entry"
+        },
+        "firstMethod": {
+          "revision": "2025-11-25",
+          "detail": "initialize"
+        },
+        "list": {
+          "outcome": "failed",
+          "detail": "zero tools on a server that speaks only 2026-07-28"
+        }
+      },
+      "features": {}
     }
   ]
 }
