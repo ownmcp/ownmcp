@@ -12,6 +12,7 @@ describe("the route map", () => {
 
   test("derives each destination and its parameters from the location", () => {
     expect(parsed("/activity")?._tag).toBe("Activity");
+    expect(parsed("/activity/alex")).toMatchObject({ _tag: "AccountActivity", params: { account: "alex" } });
     expect(parsed("/accounts")?._tag).toBe("Accounts");
     expect(parsed("/accounts/a%2Fb")).toEqual(AppRoute.Account({ params: { selector: "a/b" } }));
     expect(parsed("/assistants")?._tag).toBe("Assistants");

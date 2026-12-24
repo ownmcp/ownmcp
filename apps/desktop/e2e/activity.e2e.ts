@@ -37,9 +37,9 @@ const change = (page: Page, next: Partial<Activity>) =>
     window.ownmcpShell.activity = { ...window.ownmcpShell.activity, ...next };
   }, next);
 
-const open = async (page: Page, activity: Partial<Activity>, accounts: MockedShell["access"]["accounts"] = [main]) => {
+const open = async (page: Page, activity: Partial<Activity>, accounts: MockedShell["access"]["accounts"] = [main], location = "/activity") => {
   await page.clock.install({ time: now });
-  await page.goto("/activity");
+  await page.goto(location);
   await enroll(page, accounts);
   await page.evaluate(() => {
     window.ownmcpShell.profiles = [{ id: "claude", label: "Claude", desktopControl: true }, { id: "chatgpt", label: "ChatGPT", desktopControl: false }];
@@ -237,6 +237,49 @@ for (const [why, refusal, text] of [
     await page.getByRole("button", { name: /^Restore:/u }).click();
     await expect(rows(page).first().getByRole("status")).toHaveText(text);
   });
+
+const two: Partial<Activity> = {
+  writes: [write("w-2", at(14, 12), "committed", { account: "consulting" }), write("w-1", at(14, 0))],
+  changes: { alex: [limitChange("c-1", at(13, 58), 10, 20)], consulting: [{ ...limitChange("c-2", at(13, 50), 30, 40), account: "consulting" }] },
+  device: [pause, { ...pause, id: "d-2", at: at(12, 0), target: "consulting" }, { id: "d-3", at: at(11, 0), by: { kind: "owner", face: "interface" }, action: "settings set", target: "autostart", wanted: true, outcome: { kind: "observed", value: true } }],
+};
+
+const names = (page: Page) => rows(page).evaluateAll((entries) => entries.map((entry) => entry.getAttribute("data-entry")));
+
+test("the menu of an account opens its activity and no dialog, with the entries of this account from all three sources", async ({ page }) => {
+  await open(page, two, [main, consulting]);
+  await page.getByRole("link", { name: "Accounts" }).first().click();
+  await page.locator("[data-location]").getByRole("link", { name: /alex-morgan-consulting/u }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Show activity" }).click();
+  await expect(page).toHaveURL(/\/activity\/consulting$/u);
+  await expect(rows(page)).toHaveCount(3);
+  expect(await names(page)).toEqual(["writes w-2", "settings consulting c-2", "device d-2"]);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("[data-part=account]")).toHaveText("LinkedIn, alex-morgan-consulting");
+  await expect(rows(page).getByText("alex-morgan-consulting")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Activity", exact: true })).toHaveAttribute("aria-current", "page");
+});
+
+test("the cross brings the entries of all accounts back, and focus stays on the page", async ({ page }) => {
+  await open(page, two, [main, consulting], "/activity/consulting");
+  await page.getByRole("link", { name: "Show the activity of all accounts" }).click();
+  await expect(rows(page)).toHaveCount(7);
+  await expect(page.locator("[data-part=account]")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Activity" })).toBeFocused();
+});
+
+test("an account that is gone says so, and keeps what was sent with it", async ({ page }) => {
+  await open(page, { ...two, writes: [write("w-9", at(14, 12), "committed", { account: "k3v9x2m7q4tz" })] }, [main], "/activity/k3v9x2m7q4tz");
+  await expect(page.getByText("This account is no longer in OwnMCP. What was sent with it stays in this list.")).toBeVisible();
+  expect(await names(page)).toEqual(["writes w-9"]);
+  await expect(page.locator("[data-part=account]")).toHaveText("An account that is no longer on this device");
+  await expect(page.getByText("k3v9x2m7q4tz")).toHaveCount(0);
+  await page.goto("/activity/nobody");
+  await running(page);
+  await expect(page.getByText("This account is no longer in OwnMCP.")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
 
 for (const width of [1120, 390]) {
   test(`a long page has no part outside a window of ${width} px`, async ({ page }) => {

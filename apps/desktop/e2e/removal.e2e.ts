@@ -19,6 +19,7 @@ const list = {
   part: (page: Page) => page.locator("[data-location]").getByRole("listitem").filter({ hasText: "alex-morgan" }),
   kept: (page: Page) => page.getByRole("link", { name: /alex-morgan/ }),
   keepsMenu: false,
+  above: 0,
 };
 
 const own = {
@@ -28,6 +29,7 @@ const own = {
   part: (page: Page) => page.locator("[data-location]"),
   kept: (page: Page) => page.locator("[data-part=use]"),
   keepsMenu: true,
+  above: 1,
 };
 
 type Place = typeof list | typeof own;
@@ -51,6 +53,12 @@ const open = async (page: Page, place: Place, state: AccountState = "active") =>
   await running(page);
   await expect(view(page, place).badge).toBeVisible();
   return view(page, place);
+};
+
+const reached = async (page: Page, place: Place) => {
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
+  for (let step = 0; step < place.above; step += 1) await page.keyboard.press("ArrowDown");
+  await expect(view(page, place).entry).toBeFocused();
 };
 
 const ask = async (page: Page, place: Place) => {
@@ -79,10 +87,10 @@ for (const place of [list, own]) {
     });
 
     test("by keyboard, Enter and Space right after the dialog opens remove nothing, and Escape leads back to the menu", async ({ page }) => {
-      const { more, entry, dialog, badge } = await open(page, place);
+      const { more, dialog, badge } = await open(page, place);
       await more.focus();
       await page.keyboard.press("Enter");
-      await expect(entry).toBeFocused();
+      await reached(page, place);
       await page.keyboard.press("Enter");
       await expect(dialog).toBeFocused();
       await page.keyboard.press("Enter");
@@ -242,7 +250,7 @@ for (const place of [list, own]) {
     test("a read leaves the open menu and its focus alone", async ({ page }) => {
       const { more, entry } = await open(page, place);
       await more.press("Enter");
-      await expect(entry).toBeFocused();
+      await reached(page, place);
       const before = await lists(page);
       await reread(page);
       await expect.poll(() => lists(page)).toBeGreaterThan(before);

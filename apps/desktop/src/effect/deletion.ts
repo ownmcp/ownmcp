@@ -10,7 +10,7 @@ import { accountCopy } from "./account-copy.ts";
 import { removable, type ShownState } from "./account-state.ts";
 import { failureText } from "./catalog.ts";
 import type { Deletion } from "./deletion-run.ts";
-import { CircleMinusIcon } from "./icons.ts";
+import { CircleMinusIcon, HistoryIcon } from "./icons.ts";
 import { Logo } from "./logo.ts";
 import type { RemovalStep } from "./removal.ts";
 import { sizeText } from "./storage.ts";
@@ -75,9 +75,19 @@ export const Entry = Schema.Literals(["remove", "removeAndDelete", "delete"]);
 
 export type Entry = typeof Entry.Type;
 
+export const Offer = Schema.Literals(["activity", ...Entry.literals]);
+
+export type Offer = typeof Offer.Type;
+
 export const entriesFor = (state: ShownState | null): ReadonlyArray<Entry> => (state === null ? [] : removable(state) ? ["remove", "removeAndDelete"] : state === "disconnected" ? ["delete"] : []);
 
+export const offersFor = (state: ShownState | null): ReadonlyArray<Offer> => {
+  const offered = entriesFor(state);
+  return offered.length === 0 ? [] : ["activity", ...offered];
+};
+
 const entries = {
+  activity: { value: "activity", label: accountCopy.activity, icon: HistoryIcon },
   remove: { value: "remove", label: accountCopy.remove, icon: CircleMinusIcon },
   removeAndDelete: { value: "removeAndDelete", label: copy.entry, icon: Trash2Icon, destructive: true },
   delete: { value: "delete", label: copy.entry, icon: Trash2Icon, destructive: true },
@@ -85,11 +95,11 @@ const entries = {
 
 export const AccountPageMenu = <Msg>(
   h: Html.H<Msg>,
-  { offers, step, onOpenChange, onPick }: { readonly offers: ReadonlyArray<Entry>; readonly step: RemovalStep; readonly onOpenChange: (open: boolean) => NoInfer<Msg>; readonly onPick: (entry: Entry) => NoInfer<Msg> },
+  { offers, step, onOpenChange, onPick }: { readonly offers: ReadonlyArray<Offer>; readonly step: RemovalStep; readonly onOpenChange: (open: boolean) => NoInfer<Msg>; readonly onPick: (offer: Offer) => NoInfer<Msg> },
 ) =>
   DropdownMenu(h, {
     key: "account-menu",
-    props: { open: step === "menu", items: offers.map((entry) => entries[entry]) },
+    props: { open: step === "menu", items: offers.map((offer) => entries[offer]) },
     align: "end",
     class: "w-auto whitespace-nowrap",
     trigger: (element) => Button(h, { variant: "ghost", size: "icon-sm", element }).attr("aria-label", accountCopy.more).children(Icon(h, MoreHorizontalIcon)),

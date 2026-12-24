@@ -8,7 +8,7 @@ import { accountCopy, changing } from "../account-copy.ts";
 import { inUse, removable, StateBadge, unmet } from "../account-state.ts";
 import { failureText, places } from "../catalog.ts";
 import { CopyButton, CopyText } from "../copy.ts";
-import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, offersRetry, seenIn, stoppedLine } from "../deletion.ts";
+import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, offersFor, offersRetry, seenIn, stoppedLine } from "../deletion.ts";
 import { DeleteData, Deletion, deletionOf, storedBytes } from "../deletion-run.ts";
 import { Hint } from "../hint.ts";
 import { AtSignIcon } from "../icons.ts";
@@ -54,7 +54,7 @@ const AccountMessage = UiSchema.TaggedEnum({
 });
 
 const AccountEvents = UiSchema.TaggedEnum({
-  Named: { label: Schema.NullOr(Schema.String), offers: Schema.Array(Entry) },
+  Named: { label: Schema.NullOr(Schema.String), offers: Schema.Array(Offer) },
   Asked: { entry: Entry },
   Dismissed: {},
 });
@@ -131,7 +131,7 @@ const standing = (refusal: Model["refusal"], { account }: Found) => (refusal !==
 
 const named = (model: Pick<Model, "found" | "pending" | "deletion">) => {
   const { account, state } = seenBy(model);
-  return AccountEvents.Named({ label: account === null ? null : (model.found?.site?.label ?? account.label), offers: entriesFor(state) });
+  return AccountEvents.Named({ label: account === null ? null : (model.found?.site?.label ?? account.label), offers: offersFor(state) });
 };
 
 const gone = <Msg>(h: Html.H<Msg>, dialog: DialogParts) =>

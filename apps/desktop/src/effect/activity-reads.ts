@@ -9,7 +9,7 @@ import { engine } from "$lib/shell.ts";
 import { listKnownAccounts, readSite, Site } from "./access/contract.ts";
 import { activityCopy, changeTold, deviceTold, type Names, writeTold } from "./activity-copy.ts";
 import { Setting, settingOf } from "./activity-restore.ts";
-import { failureText, places } from "./catalog.ts";
+import { failureText, missingAccount, places } from "./catalog.ts";
 import { readLimits } from "./limits.ts";
 
 const Kind = Schema.Literals(["site", "limit", "times", "restore", "pause", "resume", "account", "assistant", "device"]);
@@ -54,7 +54,7 @@ export const Known = Schema.Struct({
 
 export type Known = typeof Known.Type;
 
-export type Reach = { readonly depths: Readonly<Record<string, Depth>>; readonly further: string | null };
+export type Reach = { readonly depths: Readonly<Record<string, Depth>>; readonly further: string | null; readonly only: string | null };
 
 const firstPage = 20;
 
@@ -166,9 +166,9 @@ const connected: ReadonlySet<AccountList["accounts"][number]["state"]> = new Set
 
 export const settingsOf = (account: string) => `settings ${account}`;
 
-const listWrites = (journal: { since: number | null }) =>
+const listWrites = (journal: { since: number | null }, only: string | null) =>
   reading((limit, cursor) =>
-    Effect.map(asked((client) => client["activity writes"]({ limit, ...(cursor === undefined ? {} : { cursor }) })), ({ writes, cursor: next, journalSince }) => {
+    Effect.map(asked((client) => client["activity writes"]({ limit, ...(only === null ? {} : { account: only }), ...(cursor === undefined ? {} : { cursor }) })), ({ writes, cursor: next, journalSince }) => {
       journal.since = journalSince === undefined ? null : timeOf(journalSince);
       return { entries: writes.map((write) => ({ ...write, id: write.attemptId })), cursor: next };
     }),
@@ -201,17 +201,19 @@ const keyringLocked = (error: CatalogError) => error._tag === "StoreLocked" && e
 
 const shownFailure = (error: CatalogError, failed: string) => failureText(error, { ...places.account, failed });
 
-export const readActivity = ({ depths, further }: Reach): Effect.Effect<Known> =>
+const nothing: Held<Listed & { readonly id: string }> = { entries: [], cursor: null, stuck: false };
+
+export const readActivity = ({ depths, further, only }: Reach): Effect.Effect<Known> =>
   Effect.gen(function* () {
     const journal: { since: number | null } = { since: null };
     const [writes, device, accounts, profiles] = [
-      yield* Effect.result(anew(listWrites(journal), depths["writes"], further === "writes")),
-      yield* Effect.result(listDevice),
+      yield* Effect.result(Effect.catchIf(anew(listWrites(journal, only), depths["writes"], further === "writes"), (error) => only !== null && missingAccount(error), () => Effect.succeed(nothing))),
+      yield* Effect.result(Effect.map(listDevice, (attempts) => attempts.filter((attempt) => only === null || accountIn(attempt) === only))),
       yield* Effect.result(listKnownAccounts),
       yield* orNone(listProfiles),
     ];
     const known: AccountList["accounts"] = Result.getOrElse(accounts, () => []);
-    const settings = yield* Effect.forEach(known, ({ selector }) => Effect.map(Effect.result(anew(listChanges(selector), depths[settingsOf(selector)], further === settingsOf(selector))), (read) => ({ account: selector, read })));
+    const settings = yield* Effect.forEach(known.filter(({ selector }) => only === null || selector === only), ({ selector }) => Effect.map(Effect.result(anew(listChanges(selector), depths[settingsOf(selector)], further === settingsOf(selector))), (read) => ({ account: selector, read })));
     const written = Result.isSuccess(writes) ? writes.success.entries : [];
     const sites = yield* sitesOf([...new Set([...known.map(({ integration }) => integration), ...written.flatMap(({ integration }) => (integration === null ? [] : [integration]))])]);
     const limited = settings.flatMap(({ account, read }) => (Result.isSuccess(read) && read.success.entries.some(({ setting }) => setting === "limit") ? [account] : []));

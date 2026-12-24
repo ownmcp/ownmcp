@@ -9,10 +9,12 @@ import { places } from "../catalog.ts";
 import { AtSignIcon, CirclePauseIcon, CirclePlayIcon, ClockIcon, HistoryIcon, LimitIcon, PlugIcon, RestoreIcon } from "../icons.ts";
 import { LockedNotice, TryAgain } from "../locked.ts";
 import { Logo } from "../logo.ts";
-import { Button } from "../ui/button.ts";
+import { AppRoute } from "../routes.ts";
+import { Button, buttonVariants } from "../ui/button.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon, type IconData } from "../ui/icon.ts";
-import { BotIcon, ChevronDownIcon, ChevronUpIcon, SettingsIcon, UserIcon } from "../ui/icons.ts";
+import { BotIcon, ChevronDownIcon, ChevronUpIcon, SettingsIcon, UserIcon, XIcon } from "../ui/icons.ts";
+import { cn } from "../ui/utils.ts";
 import { failureLine, waitingOrFailure } from "./lines.ts";
 import { rereading, takingTurn } from "./reads.ts";
 
@@ -48,11 +50,11 @@ const Model = Schema.Struct({
 type Model = typeof Model.Type;
 
 class ReadActivity extends Command.Service<ReadActivity>()("ownmcp/ReadActivity", {
-  args: { depths: Schema.Record(Schema.String, Depth), further: Schema.NullOr(Schema.String), opens: Schema.Boolean },
+  args: { depths: Schema.Record(Schema.String, Depth), further: Schema.NullOr(Schema.String), only: Schema.NullOr(Schema.String), opens: Schema.Boolean },
   success: ActivityMessage,
 }) {
-  static readonly layer = this.toLayer(({ depths, further, opens }) =>
-    takingTurn(Effect.map(Effect.andThen(opens ? openStores : Effect.void, readActivity({ depths, further })), (known) => ActivityMessage.Read({ known, at: Date.now() }))),
+  static readonly layer = this.toLayer(({ depths, further, only, opens }) =>
+    takingTurn(Effect.map(Effect.andThen(opens ? openStores : Effect.void, readActivity({ depths, further, only })), (known) => ActivityMessage.Read({ known, at: Date.now() }))),
   );
 }
 
@@ -120,6 +122,22 @@ const noteOf = (row: Row, known: Known, { kind, text }: RestoreEnd, now: number)
 
 const undoIn = ({ accounts }: Known, { account, setting }: Row) => (account !== null && accounts[account]?.connected === true ? (setting?.undo ?? null) : null);
 
+const chosen = <Msg>(h: Html.H<Msg>, known: Known, account: string) => {
+  const held = known.accounts[account];
+  const site = held === undefined ? undefined : known.sites[held.integration];
+  return [
+    h.div.attr("data-part", "account").class("bg-muted flex h-8 max-w-full items-center gap-2 self-start rounded-full pr-1 pl-3 text-xs leading-4 font-medium").children(
+      site === undefined ? Icon(h, AtSignIcon, { class: "size-3.5 shrink-0" }) : Logo(h, site.logo, { class: "size-3.5 shrink-0" }),
+      h.span.class("min-w-0 truncate").children(held === undefined ? activityCopy.removedAccount : activityCopy.accountIs(site?.label ?? null, held.label)),
+      h.a
+        .class(cn(buttonVariants({ variant: "ghost-muted", size: "icon-xs" }), "rounded-full"))
+        .attrs({ href: AppRoute.Activity.href(), "aria-label": activityCopy.everyAccount })
+        .children(Icon(h, XIcon, { class: "size-3.5" })),
+    ),
+    held === undefined && known.unread.length === 0 && !known.locked ? h.p.class("text-muted-foreground text-sm").children(activityCopy.goneText) : null,
+  ];
+};
+
 const none = <Msg>(h: Html.H<Msg>) =>
   Empty(h, { class: "max-md:px-0" }).children(
     EmptyHeader(h).children(EmptyMedia(h, { variant: "icon" }).children(Icon(h, HistoryIcon)), EmptyTitle(h).children(activityCopy.empty.title), EmptyDescription(h).children(activityCopy.empty.text)),
@@ -127,14 +145,14 @@ const none = <Msg>(h: Html.H<Msg>) =>
 
 export const ActivityNoDeps = Html.component({
   name: "Activity",
-  props: Schema.Struct({ waiting: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({ waiting: Schema.NullOr(Schema.String), account: Schema.NullOr(Schema.String) }),
   model: Model,
   message: ActivityMessage,
 }).make({
   init: () => ({ known: null, failure: null, edges: [], open: [], now: Date.now(), reading: false, again: false, earlier: false, trying: false, restoring: null, end: null, note: null }),
   update: ($, message) => {
     const { model } = $;
-    const read = (change: Partial<Model>, further: string | null = null, opens = false) => $.evolve({ ...change, reading: true, again: false }).run(ReadActivity.make({ depths: depthsIn(model.known), further, opens }));
+    const read = (change: Partial<Model>, further: string | null = null, opens = false) => $.evolve({ ...change, reading: true, again: false }).run(ReadActivity.make({ depths: depthsIn(model.known), further, only: $.props.account, opens }));
     return ActivityMessage.match(message, {
       Due: ({ at }) => (model.reading ? $.evolve({ now: at, again: true }) : read({ now: at, failure: null })),
       Failed: ({ failure, at }) => $.evolve({ failure, now: at }),
@@ -145,7 +163,7 @@ export const ActivityNoDeps = Html.component({
         const text = pressed === undefined || model.end === null ? null : noteOf(pressed.entry, kept, model.end, at);
         const ended = model.again || model.end === null ? {} : { restoring: null, end: null, note: pressed === undefined || text === null ? null : { key: keyOf(pressed.place, pressed.entry), text } };
         const evolved = $.evolve({ known: kept, now: at, reading: model.again, again: false, earlier: false, trying: false, failure: null, ...ended });
-        const settled = model.again ? evolved.run(ReadActivity.make({ depths: depthsIn(kept), further: null, opens: false })) : evolved;
+        const settled = model.again ? evolved.run(ReadActivity.make({ depths: depthsIn(kept), further: null, only: $.props.account, opens: false })) : evolved;
         const restored = pressed === undefined ? undefined : order.entries.find(({ entry }) => entry.setting?.reverses === model.restoring?.change);
         const moved = restored ?? (pressed !== undefined && undoIn(kept, pressed.entry) === null ? pressed : undefined);
         if (moved !== undefined) return settled.run(HtmlCommand.focus(Details.at(keyOf(moved.place, moved.entry)), () => ActivityMessage.Focused()));
@@ -173,7 +191,7 @@ export const ActivityNoDeps = Html.component({
     ),
   ],
   view: (h, { known, failure, edges, open, now, earlier, trying, restoring, note }) => {
-    const { waiting } = h.props;
+    const { waiting, account } = h.props;
     if (known === null) return h.div.class("contents").children(waitingOrFailure(h, waiting, failure));
     const clock = deviceClock();
     const columns = clock.hourCycle === "h11" || clock.hourCycle === "h12" ? "grid-cols-[68px_16px_minmax(0,1fr)_24px]" : "grid-cols-[40px_16px_minmax(0,1fr)_24px]";
@@ -184,6 +202,7 @@ export const ActivityNoDeps = Html.component({
     const since = known.since === null || next !== null ? null : activityCopy.since(dayText(known.since, now));
     const lines = failure === null ? known.unread : [failure];
     return h.div.class("contents").children(
+      ...(account === null ? [] : chosen(h, known, account)),
       known.locked ? LockedNotice(h, { text: activityCopy.locked })(TryAgain(h, { trying, onPress: ActivityMessage.ClickedRetry() })) : null,
       ...lines.map((text) => failureLine(h, text)),
       entries.length === 0 && whole && since === null ? none(h) : null,
@@ -204,7 +223,7 @@ export const ActivityNoDeps = Html.component({
                 h.div.class("flex min-h-8 min-w-0 items-center justify-between gap-3 max-md:min-h-5 max-md:flex-col max-md:items-start max-md:gap-1").children(
                   h.div.class("min-w-0").children(
                     h.p.class("text-sm leading-5 text-pretty wrap-break-word").children(row.sentence),
-                    severalOf(known, row) ? h.p.class("text-muted-foreground text-xs leading-4 wrap-break-word").children(accountText(row, known)) : null,
+                    account === null && severalOf(known, row) ? h.p.class("text-muted-foreground text-xs leading-4 wrap-break-word").children(accountText(row, known)) : null,
                     note?.key === key ? h.p.attr("role", "status").class("text-muted-foreground mt-1 text-xs leading-4 text-pretty wrap-break-word").children(note.text) : null,
                   ),
                   row.word === null ? null : h.span.class("shrink-0 text-sm leading-5 font-medium whitespace-nowrap").children(row.word),

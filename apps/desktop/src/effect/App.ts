@@ -12,7 +12,7 @@ import { appById, installedApps } from "./apps.ts";
 import { signedOutCounts } from "./attention.ts";
 import { listCatalog, listedIn } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
-import { AccountPageMenu, Entry as AccountEntry } from "./deletion.ts";
+import { AccountPageMenu, Entry as AccountEntry, Offer } from "./deletion.ts";
 import { AtSignIcon, HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
 import { Account } from "./pages/Account.ts";
 import { Accounts } from "./pages/Accounts.ts";
@@ -57,9 +57,9 @@ const AppMessage = UiSchema.TaggedEnum({
   ChangedSidebar: { open: Schema.Boolean },
   FollowedLink: { location: Schema.String, replace: Schema.Boolean },
   NamedAssistant: { label: Schema.NullOr(Schema.String) },
-  NamedAccount: { label: Schema.NullOr(Schema.String), offers: Schema.Array(AccountEntry) },
+  NamedAccount: { label: Schema.NullOr(Schema.String), offers: Schema.Array(Offer) },
   ChangedMenu: { open: Schema.Boolean },
-  PickedEntry: { entry: AccountEntry },
+  PickedOffer: { offer: Offer },
   AskedEntry: { entry: AccountEntry },
   DismissedDialog: {},
   ChoseOpenLink: {},
@@ -195,6 +195,7 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     Inbox: () => "Inbox",
     Message: () => "Inbox",
     Activity: () => "Activity",
+    AccountActivity: () => "Activity",
     Accounts: () => accounts.label,
     Account: () => assistant ?? accountCopy.title,
     Assistants: () => "Assistants",
@@ -212,7 +213,7 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
   });
 
 const sectionOf = (route: AppRoute) =>
-  route._tag === "Message" ? "Inbox" : route._tag === "Access" || route._tag === "AccessIntegration" || route._tag === "Storage" ? "Settings" : route._tag === "Account" ? "Accounts" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
+  route._tag === "Message" ? "Inbox" : route._tag === "Access" || route._tag === "AccessIntegration" || route._tag === "Storage" ? "Settings" : route._tag === "Account" ? "Accounts" : route._tag === "AccountActivity" ? "Activity" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
 
 const parentOf = (route: AppRoute) => (route._tag === "Account" ? accounts : route._tag === "Access" || route._tag === "Storage" ? settings : null);
 
@@ -230,7 +231,7 @@ export const App = Html.component({
     location: Schema.String,
     assistant: Schema.NullOr(Schema.String),
     naming: Schema.Boolean,
-    offers: Schema.Array(AccountEntry),
+    offers: Schema.Array(Offer),
     removal: RemovalStep,
     entry: AccountEntry,
     arrivals: Schema.Number,
@@ -288,7 +289,11 @@ export const App = Html.component({
       NamedAssistant: ({ label }) => $.evolve({ assistant: label, naming: false }),
       NamedAccount: ({ label, offers }) => $.evolve({ assistant: label, naming: false, offers, removal: offers.length > 0 && ($.model.removal === "menu" || offers.includes($.model.entry)) ? $.model.removal : "closed" }),
       ChangedMenu: ({ open }) => $.evolve({ removal: menuStep($.model.removal, open) }),
-      PickedEntry: ({ entry }) => $.evolve({ entry, removal: "dialog" }),
+      PickedOffer: ({ offer }) => {
+        if (offer !== "activity") return $.evolve({ entry: offer, removal: "dialog" });
+        const closed = $.evolve({ removal: "closed" });
+        return $.model.route._tag === "Account" ? closed.run(Router.push(AppRoute, AppRoute.AccountActivity({ params: { account: $.model.route.params.selector } })).pipe(Command.asNoop)) : closed;
+      },
       AskedEntry: ({ entry }) => ($.model.removal === "closed" ? $.evolve({ entry, removal: "dialog" }) : $),
       DismissedDialog: () => $.evolve({ removal: "closed" }),
       ChoseOpenLink: () => $.evolve({}).run(HtmlCommand.focus(Heading, () => AppMessage.Focused())),
@@ -404,7 +409,7 @@ export const App = Html.component({
                         offers: model.offers,
                         step: model.removal,
                         onOpenChange: (open) => AppMessage.ChangedMenu({ open }),
-                        onPick: (entry) => AppMessage.PickedEntry({ entry }),
+                        onPick: (offer) => AppMessage.PickedOffer({ offer }),
                       }),
                     )
                   : null,
@@ -428,7 +433,8 @@ export const App = Html.component({
                     const app = appById(params.id);
                     return app === undefined ? h.p.class("text-muted-foreground text-sm").children("This app is not installed.") : AppSurface(h, app);
                   },
-                  Activity: () => Activity(h, { key: "/activity", props: { waiting } }),
+                  Activity: () => Activity(h, { key: "/activity", props: { waiting, account: null } }),
+                  AccountActivity: ({ params }) => Activity(h, { key: location, props: { waiting, account: params.account } }),
                   Accounts: () => Accounts(h, { key: "/accounts", props: { waiting } }),
                   Account: ({ params }) => Account(h, {
                       key: location,
