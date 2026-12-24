@@ -98,7 +98,7 @@ const running = async (place: MirrorPlace, classes: ReadonlyArray<ClassEraser> =
   const engine = Effect.scoped(
     Effect.gen(function* () {
       const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => undefined });
-      yield* daemonWith(makeToolbox({ tools: [], resources: [] }), target, Effect.void, layerActions.pipe(Layer.provideMerge(layerNoPlatform), Layer.provideMerge(stores))).pipe(
+      yield* daemonWith(makeToolbox({ tools: [] }), target, Effect.void, layerActions.pipe(Layer.provideMerge(layerNoPlatform), Layer.provideMerge(stores))).pipe(
         Effect.provideService(SupervisorChannel, channel),
         Effect.provideService(ShellControl, shell),
         Effect.provideService(ClassErasers, classes),

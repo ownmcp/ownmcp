@@ -1,7 +1,7 @@
 import { ChromeRefused } from "@ownmcp/browser/errors";
 import { type Controls, readControlProperties } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
-import { type Binding, type Dispatched, type Dispatcher, layerDispatch, makeDispatcher, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
+import { type Binding, type Dispatched, type DispatcherOf, layerDispatch, makeSession, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
 import { ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
@@ -18,6 +18,7 @@ import { DispatchJournal } from "./platform.ts";
 import { fencedFor, fencedOverKnown, principalFor } from "./policy.ts";
 import { SettingsStores } from "./settings.ts";
 import type { Caller } from "./profiles.ts";
+import { viewsOf, withView } from "./views.ts";
 
 export class NoSignIn extends Schema.TaggedError<NoSignIn>()("NoSignIn", { account: Schema.String }) {}
 
@@ -69,6 +70,8 @@ const compiled = (recipe: CompiledRecipe, account: string, device: string, subje
     onFailure: (failure) => Effect.die(new Error(`The recipe of ${recipe.document.id} does not compile: ${failure._tag}.`)),
   });
 
+type ToolBindings = { readonly [tool: string]: Binding };
+
 const boundFor = (enrolled: Enrolled, recipe: CompiledRecipe, device: string) =>
   Effect.gen(function* () {
     const subjectOf = (origin: string) => enrolled.bindings.find((binding) => binding.origin === origin)?.subject;
@@ -98,7 +101,11 @@ const selected = (choices: ReadonlyArray<string>, attempted: ReadonlyArray<strin
   return first === undefined && others.length === 0 ? Effect.succeed(only) : Effect.fail({ _tag: "AccountRequired", choices: offered });
 };
 
-type Kept = { readonly dispatch: Dispatcher["dispatch"]; readonly close: Effect.Effect<void> };
+type Request = { readonly tool: string; readonly input: Schema.Json };
+
+class SessionClosed extends Schema.TaggedError<SessionClosed>()("SessionClosed", {}) {}
+
+type Kept = { readonly dispatch: (enrolled: Enrolled, recipe: CompiledRecipe, request: Request) => Effect.Effect<Dispatched, ToolResultError | SessionClosed>; readonly close: Effect.Effect<void> };
 
 const callsAtOnce = Number.MAX_SAFE_INTEGER;
 
@@ -114,36 +121,60 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
     const turns = yield* AccountTurns;
     const lifetime = yield* Effect.scope;
     const policy = yield* Effect.context<Effect.Services<ReturnType<typeof fencedFor>>>();
-    const dispatchers = new Map<string, { readonly connection: number; readonly made: Deferred.Deferred<Kept> }>();
+    const sessions = new Map<string, { readonly connection: number; readonly made: Deferred.Deferred<Kept> }>();
 
     const open = ({ account, connection }: Enrolled) => Effect.map(source.current, (enrolled) => enrolled.some((held) => held.account === account && held.connection === connection && !held.paused));
 
-    const built = (enrolled: Enrolled, recipe: CompiledRecipe, scope: CallerScope, rights: { readonly authorities: Fenced; readonly afterSend: Fenced }, journal: Journal) =>
+    const opened = (enrolled: Enrolled, scope: CallerScope, rights: { readonly authorities: Fenced; readonly afterSend: Fenced }, journal: Journal) => {
+      const { account } = enrolled;
+      const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(stores.snapshot(account), () => new SettingsUnavailable()), use));
+      return makeSession(journal, settings, { account, scope, ...rights, whileOpen: turns.whileOpen(account, open(enrolled)) }).pipe(
+        Effect.provideService(ExecutorLease, leases.leaseOf(account)),
+        Effect.provideService(MirrorAnswers, answers),
+        Effect.provideService(MirrorPages, pages),
+        Effect.provide(layerDispatch),
+        Effect.orDie,
+      );
+    };
+
+    const bindingsIn = () => {
+      const kept = new WeakMap<CompiledRecipe, { readonly signedIn: string; readonly bindings: ToolBindings }>();
+      return (enrolled: Enrolled, recipe: CompiledRecipe) =>
+        Effect.gen(function* () {
+          const signedIn = JSON.stringify(enrolled.bindings);
+          const known = kept.get(recipe);
+          if (known?.signedIn === signedIn) return known.bindings;
+          const bindings = yield* boundFor(enrolled, recipe, source.device);
+          kept.set(recipe, { signedIn, bindings });
+          return bindings;
+        });
+    };
+
+    const keptOver = (connection: number, build: Effect.Effect<DispatcherOf, never, Scope.Scope>) =>
       Effect.gen(function* () {
-        const bindings = yield* boundFor(enrolled, recipe, source.device);
-        const settings: Settings = (use) => stores.permitted(enrolled.account, Effect.flatMap(Effect.mapError(stores.snapshot(enrolled.account), () => new SettingsUnavailable()), use));
-        return yield* makeDispatcher<never>(journal, settings, bindings, { account: enrolled.account, scope, ...rights, whileOpen: turns.whileOpen(enrolled.account, open(enrolled)) }).pipe(
-          Effect.provideService(ExecutorLease, leases.leaseOf(enrolled.account)),
-          Effect.provideService(MirrorAnswers, answers),
-          Effect.provideService(MirrorPages, pages),
-          Effect.provide(layerDispatch),
-          Effect.orDie,
-        );
+        const scope = yield* Scope.fork(lifetime, "sequential");
+        const dispatcherOf = yield* Scope.provide(build, scope);
+        const bindingsOf = bindingsIn();
+        const running = yield* Semaphore.make(callsAtOnce);
+        let closed = false;
+        const dispatch: Kept["dispatch"] = (enrolled, recipe, request) =>
+          running.withPermit(
+            Effect.suspend((): Effect.Effect<Dispatched, ToolResultError | SessionClosed> => (closed || enrolled.connection !== connection ? Effect.fail(new SessionClosed()) : Effect.flatMap(bindingsOf(enrolled, recipe), (bindings) => dispatcherOf<never>(bindings).dispatch(request)))),
+          );
+        const close = running.withPermits(callsAtOnce)(Effect.andThen(Effect.sync(() => (closed = true)), Scope.close(scope, Exit.void)));
+        return { dispatch, close } satisfies Kept;
       });
 
-    const dispatcherOf = (key: string, connection: number, build: Effect.Effect<Dispatcher, never, Scope.Scope>) =>
+    const sessionOf = (key: string, connection: number, build: Effect.Effect<DispatcherOf, never, Scope.Scope>) =>
       Effect.suspend(() => {
-        const known = dispatchers.get(key);
+        const known = sessions.get(key);
         if (known !== undefined && known.connection >= connection) return Deferred.await(known.made);
         const made = Deferred.makeUnsafe<Kept>();
-        dispatchers.set(key, { connection, made });
+        sessions.set(key, { connection, made });
         const building = Effect.gen(function* () {
           const former = known === undefined ? undefined : yield* Effect.exit(Deferred.await(known.made));
           if (former !== undefined && Exit.isSuccess(former)) yield* former.value.close;
-          const scope = yield* Scope.fork(lifetime, "sequential");
-          const { dispatch } = yield* Scope.provide(build, scope);
-          const running = yield* Semaphore.make(callsAtOnce);
-          return { dispatch: (request) => running.withPermit(dispatch(request)), close: running.withPermits(callsAtOnce)(Scope.close(scope, Exit.void)) } satisfies Kept;
+          return yield* keptOver(connection, build);
         });
         return Effect.andThen(Effect.forkIn(Effect.exit(Effect.onExit(building, (exit) => Deferred.done(made, exit))), lifetime), Deferred.await(made));
       });
@@ -174,9 +205,14 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         const chosen = account ?? (yield* accountFor(tool, controls.intentId, scope, fenced));
         return yield* journals.use((journal) =>
           Effect.gen(function* () {
-            const { enrolled, recipe } = yield* enrolledFor(chosen, tool);
-            const { dispatch } = yield* dispatcherOf(JSON.stringify([chosen, scope, principal.success]), enrolled.connection, built(enrolled, recipe, scope, { authorities: fenced, afterSend }, journal));
-            return yield* dispatch({ tool, input: { ...input, ...controls } });
+            const key = JSON.stringify([chosen, scope, principal.success]);
+            const sent = (): Effect.Effect<Dispatched, ToolResultError> =>
+              Effect.gen(function* () {
+                const { enrolled, recipe } = yield* enrolledFor(chosen, tool);
+                const session = yield* sessionOf(key, enrolled.connection, opened(enrolled, scope, { authorities: fenced, afterSend }, journal));
+                return yield* session.dispatch(enrolled, recipe, { tool, input: { ...input, ...controls } }).pipe(Effect.catchTag("SessionClosed", sent));
+              });
+            return yield* sent();
           }),
         );
       });
@@ -208,5 +244,9 @@ export const withoutAccount = <T extends ToolDefinition>(definition: T) => Effec
 export const platformDefinitions = Effect.gen(function* () {
   const offers = yield* (yield* Offered).current;
   const refused = offers.flatMap(({ integration, tools }) => (Result.isFailure(tools) ? [{ integration, reason: tools.failure }] : []));
-  return { definitions: yield* Effect.forEach(definitionsIn(offers), selectable), refused };
+  const served = offers.filter(({ tools }) => Result.isSuccess(tools));
+  const published = served.flatMap((offer) => definitionsIn([offer]).map((definition) => ({ recipe: offer.recipe, definition: withView(offer.recipe)(definition) })));
+  const refusedViews = served.flatMap(({ integration, recipe }) => viewsOf(recipe).refused.map((view) => ({ integration, ...view })));
+  const tools = yield* Effect.forEach(published, ({ recipe, definition }) => Effect.map(selectable(definition), (definition) => ({ recipe, definition })));
+  return { tools, refused, refusedViews };
 });

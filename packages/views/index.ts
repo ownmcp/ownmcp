@@ -1,10 +1,55 @@
-import { at, render, themer } from "./render.ts";
+import { at, render, sizer, textWithoutCard, themer } from "./render.ts";
 
 const protocolVersion = "2026-01-26";
 const initializeId = 1;
-const applyTheme = themer(document.documentElement.style);
+const setTheme = themer(document.documentElement.style);
 const fields = document.querySelectorAll<HTMLElement>("bdi[data-field]");
+const card = [...document.body.childNodes];
+const notice = document.createElement("p");
+notice.dir = "auto";
+Object.assign(notice.style, {
+  whiteSpace: "pre-wrap",
+  overflowWrap: "anywhere",
+  fontFamily: "var(--font-sans, system-ui, sans-serif)",
+  color: "var(--color-text-primary, CanvasText)",
+  background: "var(--color-background-primary, Canvas)",
+});
 let initialized = false;
+let changed = false;
+let afterResize = false;
+
+const contentChanged = () => {
+  changed = true;
+};
+
+const applyTheme = (variables: unknown) => {
+  setTheme(variables);
+  contentChanged();
+};
+
+const post = (message: object) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+
+const show = (result: unknown) => {
+  const text = textWithoutCard(result);
+  if (text === undefined) render(fields, result);
+  else notice.textContent = text;
+  if (notice.isConnected === (text === undefined)) document.body.replaceChildren(...(text === undefined ? card : [notice]));
+  contentChanged();
+};
+
+const reportSize = sizer((params) => post({ method: "ui/notifications/size-changed", params }));
+
+document.addEventListener("load", contentChanged, true);
+
+window.addEventListener("resize", () => {
+  afterResize = true;
+  requestAnimationFrame(() => requestAnimationFrame(() => (afterResize = false)));
+});
+
+const resized = new ResizeObserver(() => {
+  reportSize({ width: window.innerWidth, height: document.documentElement.getBoundingClientRect().height }, afterResize && !changed);
+  changed = false;
+});
 
 window.addEventListener("message", ({ source, data }: MessageEvent<unknown>) => {
   if (source !== window.parent || at(data, "jsonrpc") !== "2.0") return;
@@ -12,17 +57,16 @@ window.addEventListener("message", ({ source, data }: MessageEvent<unknown>) => 
     if (at(data, "result", "protocolVersion") !== protocolVersion) throw new Error(`The host answered ui/initialize with another protocol than ${protocolVersion}.`);
     applyTheme(at(data, "result", "hostContext", "styles", "variables"));
     initialized = true;
-    window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
+    post({ method: "ui/notifications/initialized" });
+    resized.observe(document.documentElement);
     return;
   }
   if (!initialized) return;
   const method = at(data, "method");
-  if (method === "ui/notifications/tool-result") render(fields, at(data, "params"));
+  if (method === "ui/notifications/tool-result") show(at(data, "params"));
+  if (method === "ui/resource-teardown") post({ id: at(data, "id"), result: {} });
   const variables = at(data, "params", "styles", "variables");
   if (method === "ui/notifications/host-context-changed" && variables !== undefined) applyTheme(variables);
 });
 
-window.parent.postMessage(
-  { jsonrpc: "2.0", id: initializeId, method: "ui/initialize", params: { protocolVersion, appInfo: { name: "OwnMCP view", version: "1" }, appCapabilities: {} } },
-  "*",
-);
+post({ id: initializeId, method: "ui/initialize", params: { protocolVersion, appInfo: { name: "OwnMCP view", version: "1" }, appCapabilities: {} } });

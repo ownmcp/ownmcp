@@ -29,9 +29,22 @@ type Described = {
   readonly revisionRead?: SettingsRead;
 };
 
-export type ReadTool = Described & { readonly annotations: ReadAnnotations };
+export type ViewRead = {
+  readonly contents: readonly [
+    {
+      readonly uri: string;
+      readonly mimeType: string;
+      readonly text: string;
+      readonly _meta: { readonly ui: { readonly csp: { readonly connectDomains: readonly []; readonly resourceDomains: readonly []; readonly frameDomains: readonly [] } } };
+    },
+  ];
+};
 
-export type WriteTool = Described & { readonly annotations: WriteAnnotations; readonly journaled?: true };
+export type View = { readonly name: string; readonly read: ViewRead; readonly meta: (output: Schema.Json) => Meta };
+
+export type ReadTool = Described & { readonly annotations: ReadAnnotations; readonly view?: View };
+
+export type WriteTool = Described & { readonly annotations: WriteAnnotations; readonly journaled?: true; readonly view?: never };
 
 export type ToolDefinition = ReadTool | WriteTool;
 
@@ -40,5 +53,7 @@ export const Receipt = Schema.Struct({ duplicateOf: Schema.String, outcome: Sche
 export type Receipt = typeof Receipt.Type;
 
 export const isJournaled = (tool: ToolDefinition): tool is WriteTool & { readonly journaled: true } => !tool.annotations.readOnlyHint && "journaled" in tool && tool.journaled === true;
+
+export const uriOf = (view: View) => view.read.contents[0].uri;
 
 export const outputOf = (tool: ToolDefinition): Schema.Codec<unknown, unknown> => (isJournaled(tool) ? Schema.Union([tool.output, Receipt]) : tool.output);

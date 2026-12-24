@@ -71,7 +71,7 @@ const composed = (root: string, gate: Gate, stalling: Stalling) =>
       ),
     );
     const tools = new Map<string, EngineTool>();
-    for (const definition of (yield* Effect.provideContext(platformDefinitions, services)).definitions) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
+    for (const { definition } of (yield* Effect.provideContext(platformDefinitions, services)).tools) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
     const send = (text: string, intentId: string) =>
       Effect.suspend(() => {
         const tool = tools.get("send_message");
