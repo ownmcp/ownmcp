@@ -2,11 +2,11 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 
-const mockedShell = async () => {
+export const bundled = async (entry: URL) => {
   const result = await build({
     configFile: false,
     logLevel: "silent",
-    build: { write: false, minify: false, lib: { entry: fileURLToPath(new URL("./ipc.ts", import.meta.url)), formats: ["iife"], name: "ownmcpIpc" } },
+    build: { write: false, minify: false, lib: { entry: fileURLToPath(entry), formats: ["iife"], name: "ownmcpIpc" } },
   });
   for (const output of Array.isArray(result) ? result : [result]) {
     if (!("output" in output)) continue;
@@ -17,7 +17,7 @@ const mockedShell = async () => {
 };
 
 export const test = base.extend<object, { ipc: string }>({
-  ipc: [async ({}, use) => use(await mockedShell()), { scope: "worker" }],
+  ipc: [async ({}, use) => use(await bundled(new URL("./ipc.ts", import.meta.url))), { scope: "worker" }],
   page: async ({ page, ipc }, use) => {
     await page.addInitScript({ content: ipc });
     await page.goto("/");
