@@ -27,6 +27,7 @@ import {
   verdict,
   within,
 } from "./harness.ts";
+import { stdioIn } from "./stdio-arguments.ts";
 
 await script(async () => {
   const work = scratch("boundary");
@@ -141,7 +142,7 @@ await script(async () => {
     const directory = plantedDirectory();
     const inEmpty = await status(env, empty);
     const inPlanted = await status(env, directory);
-    const raw = await run([engine, "stdio"], { env, cwd: directory, stdin: discover });
+    const raw = await run([engine, ...stdioIn(env)], { env, cwd: directory, stdin: discover });
     await daemon.stop();
     const markerSeen = `${raw.stdout}${raw.stderr}`.includes("planted-marker");
     return verdict(
@@ -381,19 +382,21 @@ await script(async () => {
   const inNamespace = (setup: string | undefined, command: readonly string[], stdin?: string) => asUser(setup, [engine, ...command], stdin);
 
   const daemonAndShim = [
-    'HOME="$2" "$1" daemon 2>"$2/daemon.log" & daemon=$!',
-    'until grep -q "listening on" "$2/daemon.log" || ! kill -0 "$daemon"; do sleep 0.1; done',
-    'HOME="$2" "$1" stdio; code=$?',
-    'cat "$2/daemon.log" >&2; kill "$daemon"; exit "$code"',
+    'engine=$1; export HOME="$2"; shift 2',
+    '"$engine" daemon 2>"$HOME/daemon.log" & daemon=$!',
+    'until grep -q "listening on" "$HOME/daemon.log" || ! kill -0 "$daemon"; do sleep 0.1; done',
+    '"$engine" "$@"; code=$?',
+    'cat "$HOME/daemon.log" >&2; kill "$daemon"; exit "$code"',
   ].join("\n");
 
   if (system === "linux" && onRunner) {
     await row("a daemon and a stdio shim start and answer while the login manager answers each of their calls after 2.5 s", async () => {
       const slow = scratch("slow-login-manager");
+      const home = scratch("slow-home");
       const bus = Bun.spawn([process.execPath, path.join(import.meta.dir, "slow-login-manager.ts"), path.join(slow, "system_bus_socket"), "2500", "GetUser", "RuntimePath"], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
       tracked(bus.pid);
       await bus.stdout.getReader().read();
-      const both = await asUser(`mount --bind "${slow}" /run/dbus`, ["sh", "-c", daemonAndShim, "sh", engine, scratch("slow-home")], discover);
+      const both = await asUser(`mount --bind "${slow}" /run/dbus`, ["sh", "-c", daemonAndShim, "sh", engine, home, ...stdioIn({ HOME: home })], discover);
       await stopPid(bus.pid);
       return verdict(both.exitCode === 0 && both.stdout.includes("2026-07-28") && both.ms >= 10_000, `exit ${both.exitCode} after ${both.ms} ms, stdout "${both.stdout.trim()}", stderr "${both.stderr.trim()}"`);
     });
@@ -407,7 +410,7 @@ await script(async () => {
           shim.exitCode === 7 &&
           shim.stdout === "" &&
           shim.stderr.includes("EndpointUnavailable: the runtime directory of user") &&
-          !shim.stderr.includes("starting the desktop app"),
+          !shim.stderr.includes("Starting OwnMCP."),
         observed,
       );
     });

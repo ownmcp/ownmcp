@@ -16,6 +16,7 @@ import { actionOver, callAction, fixtureRecipe, fixtureRecipes, integration, ope
 import { answerOf, assistantAt, closeAll, decodeAttempts, gate, grantedIn, inRegistry, until } from "../test/registered-accounts.ts";
 import { foldersIn, inFenceFile, keysIn, signedInAs, storesIn } from "../test/saved-accounts.ts";
 import { freshSelector } from "./account-registry.ts";
+import { installationIn } from "./clients/installation.ts";
 import { AccountTurns } from "./account-turns.ts";
 import type { AccountRegistry } from "./accounts.ts";
 import { layerActionsFor } from "./actions.ts";
@@ -67,7 +68,7 @@ const twoDisconnected = async (label: string) => {
 
 const directly = async (root: string, browser: ScriptedBrowser) => {
   const scope = Scope.makeUnsafe();
-  const context = await Effect.runPromise(Scope.provide(Layer.build(platformOf(platformAt(root).place, enrolmentWith(browser, [stableChrome])).pipe(Layer.provide(Logger.layer([])))), scope));
+  const context = await Effect.runPromise(Scope.provide(Layer.build(platformOf(platformAt(root).place, installationIn(root), enrolmentWith(browser, [stableChrome])).pipe(Layer.provide(Logger.layer([])))), scope));
   const connects = Context.get(context, Connects);
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= Effect.runPromise(Scope.close(scope, Exit.void)));

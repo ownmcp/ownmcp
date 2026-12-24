@@ -16,13 +16,13 @@ export class ActionFailed extends Schema.TaggedError<ActionFailed>()("ActionFail
 
 const isCatalogError = Schema.is(CatalogError);
 
-const Properties = Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ type: Schema.optionalKey(Schema.Json), enum: Schema.optionalKey(Schema.Array(Schema.Json)) })));
+const Properties = Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ type: Schema.optionalKey(Schema.Json), enum: Schema.optionalKey(Schema.Array(Schema.Json)), description: Schema.optionalKey(Schema.String) })));
 
 const Fields = Schema.Struct({ properties: Properties, anyOf: Schema.optionalKey(Schema.Array(Schema.Struct({ properties: Properties }))) });
 
 type Scalar = "string" | "boolean" | "number";
 
-type Field = { readonly name: string; readonly scalar: Scalar; readonly choices: ReadonlyArray<string> };
+type Field = { readonly name: string; readonly scalar: Scalar; readonly choices: ReadonlyArray<string>; readonly description: string | undefined };
 
 const scalarOf = (type: Schema.Json | undefined): Scalar | undefined => {
   if (type === "string") return "string";
@@ -37,7 +37,7 @@ const scalarFields = (rpc: Declared): ReadonlyArray<Field> => {
   const candidates = [properties, ...anyOf.map((member) => member.properties ?? {})].flatMap((held) =>
     Object.entries(held).flatMap(([name, property]) => {
       const scalar = scalarOf(property.type);
-      return scalar === undefined ? [] : [{ name, scalar, choices: scalar === "string" ? (property.enum ?? []).map(String) : [] }];
+      return scalar === undefined ? [] : [{ name, scalar, choices: scalar === "string" ? (property.enum ?? []).map(String) : [], description: property.description }];
     }),
   );
   const scalars = Map.groupBy(candidates, ({ name }) => name);
@@ -76,7 +76,8 @@ const valueOf = (field: Field, text: string): Effect.Effect<Schema.Json, ActionF
 const flagOf = (field: Field) => {
   const flag = Flag.String(field.name);
   const taken = takenBy(field);
-  return (taken === undefined ? flag : flag.pipe(Flag.withDescription(`Takes ${taken}.`))).pipe(Flag.optional);
+  const described = [field.description, taken === undefined ? undefined : `Takes ${taken}.`].filter((text) => text !== undefined).join(" ");
+  return (described === "" ? flag : flag.pipe(Flag.withDescription(described))).pipe(Flag.optional);
 };
 
 const controlsOf = (intentId: Option.Option<string>): Effect.Effect<Controls, ActionFailed> => {

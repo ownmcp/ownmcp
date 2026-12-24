@@ -8,6 +8,7 @@ import { version } from "../src/version.ts";
 import { givenBy } from "./client-entry.ts";
 import { buildEngine, type Environment, isolatedEnvironment, onFinish, open, requestLines, row, run, scratch, script, startDaemon, stopPid, tracked, until, verdict } from "./harness.ts";
 import { endAll, long, processCount, type Target, targets } from "./installed-targets.ts";
+import { dataIn, entryArguments, stdioIn } from "./stdio-arguments.ts";
 
 type Layout = {
   readonly label: string;
@@ -186,7 +187,7 @@ const commandRows = async (layout: Layout, env: Environment) => {
   });
 
   await row(name("the stdio entry answers ownmcp_status_show with the version and the command's resolved path"), async () => {
-    const ran = await run([layout.stdio], { env, cwd: unrelated("stdio"), stdin: statusCall, timeoutMs: 30_000 });
+    const ran = await run([layout.stdio, ...entryArguments(dataIn(env))], { env, cwd: unrelated("stdio"), stdin: statusCall, timeoutMs: 30_000 });
     const answer = JSON.stringify(answerTo(ran.stdout, 2));
     return verdict(ran.exitCode === 0 && answer.includes(`"structuredContent":${reportedBy(layout)}`), `${shown(ran)}, answer ${answer}`);
   });
@@ -245,13 +246,13 @@ const environmentRows = async (layout: Layout, env: Environment) => {
   });
 
   await row(name("the stdio entry removes BUN_BE_BUN before the engine starts"), async () => {
-    const ran = await run([layout.stdio], { env: bunBeBun, cwd: work, stdin: statusCall, timeoutMs: 30_000 });
+    const ran = await run([layout.stdio, ...entryArguments(dataIn(env))], { env: bunBeBun, cwd: work, stdin: statusCall, timeoutMs: 30_000 });
     return verdict(ran.exitCode === 0 && answerTo(ran.stdout, 2) !== undefined, shown(ran));
   });
 
   await row(name("the stdio entry removes BUN_OPTIONS before the engine starts"), async () => {
     preloaded();
-    const ran = await run([layout.stdio], { env: bunOptions, cwd: work, stdin: statusCall, timeoutMs: 30_000 });
+    const ran = await run([layout.stdio, ...entryArguments(dataIn(env))], { env: bunOptions, cwd: work, stdin: statusCall, timeoutMs: 30_000 });
     const ranPreload = preloaded();
     return verdict(ran.exitCode === 0 && answerTo(ran.stdout, 2) !== undefined && !ranPreload, `${shown(ran)}, preload ran ${ranPreload}`);
   });
@@ -381,7 +382,7 @@ const developmentRow = (fixture: Fixture) =>
     const daemon = await startDaemon(fixture.development, env);
     try {
       const status = await run([fixture.development, "cli", "status", "show", "--json"], { env, timeoutMs: 30_000 });
-      const stdio = await run([fixture.development, "stdio"], { env, stdin: statusCall, timeoutMs: 30_000 });
+      const stdio = await run([fixture.development, ...stdioIn(env)], { env, stdin: statusCall, timeoutMs: 30_000 });
       const answer = JSON.stringify(answerTo(stdio.stdout, 2));
       const expected = JSON.stringify({ version });
       return verdict(status.exitCode === 0 && status.stdout.trim() === expected && answer.includes(`"structuredContent":${expected}`), `cli ${shown(status)}, stdio answer ${answer}`);

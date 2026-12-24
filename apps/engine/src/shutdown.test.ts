@@ -4,6 +4,7 @@ import { preface } from "@ownmcp/protocol/interface";
 import { Clock, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { layerNoMirror, layerNoPlatform } from "../test/admission-seams.ts";
+import { installation, own } from "../test/own-installation.ts";
 import { layerActions } from "./actions.ts";
 import { daemon } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
@@ -59,7 +60,7 @@ describe("a daemon that gets a stop signal", () => {
     const called = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<void>();
     const toolbox = makeToolbox({ tools: [slowTool(called.resolve, answer.promise)] });
-    const fiber = Effect.runFork(daemon(toolbox, target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(60_000), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))));
+    const fiber = Effect.runFork(daemon(toolbox, own, target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(60_000), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))));
     cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
     let admitted: Duplex | undefined;
     for (const deadline = Date.now() + 5_000; admitted === undefined && Date.now() < deadline; await turn()) {
@@ -67,7 +68,7 @@ describe("a daemon that gets a stop signal", () => {
       if (attempt !== "absent") admitted = attempt;
     }
     if (admitted === undefined) throw new Error(`No daemon answered on ${target.path}.`);
-    for (const chunk of [preface("mcp"), discover, slowRequest]) await admitted.write(chunk);
+    for (const chunk of [preface("mcp", undefined, installation), discover, slowRequest]) await admitted.write(chunk);
     await within(called.promise);
     process.emit("SIGTERM");
     const late = await Effect.runPromiseExit(connect(target));
@@ -96,7 +97,7 @@ describe("a daemon that gets a stop signal", () => {
     const outcome = await Effect.gen(function* () {
       const clock = yield* Clock.Clock;
       const duplex: Duplex = {
-        readable: new ReadableStream<Uint8Array>({ start: (controller) => controller.enqueue(Buffer.concat([preface("mcp"), discover, largeRequest])) }),
+        readable: new ReadableStream<Uint8Array>({ start: (controller) => controller.enqueue(Buffer.concat([preface("mcp", undefined, installation), discover, largeRequest])) }),
         write: () => {
           writes += 1;
           if (destroyed !== undefined) writesAfterDestroy += 1;
@@ -109,7 +110,7 @@ describe("a daemon that gets a stop signal", () => {
         },
       };
       const fiber = yield* Effect.forkChild(
-        daemon(makeToolbox({ tools: [largeTool] }), socketIn("/nonexistent/ownmcp-shutdown-test")).pipe(Effect.provide(Layer.mergeAll(transport, SessionTransport.native(60_000), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))),
+        daemon(makeToolbox({ tools: [largeTool] }), own, socketIn("/nonexistent/ownmcp-shutdown-test")).pipe(Effect.provide(Layer.mergeAll(transport, SessionTransport.native(60_000), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))),
       );
       const accept = yield* Effect.promise(() => within(accepted.promise));
       accept(duplex);

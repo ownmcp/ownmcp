@@ -13,7 +13,7 @@ export type ByteStreams = {
   readonly writable: WritableStream<Uint8Array>;
 };
 
-export type Identity = { readonly name: string; readonly version: string };
+export type Identity = { readonly name: string; readonly version: string; readonly instructions?: string };
 
 export type Front = {
   readonly identity: Identity;
@@ -394,7 +394,11 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
     };
   });
 
-export const refuseConnection = (streams: ByteStreams, message: string): Effect.Effect<void> =>
+export type Refusal = { readonly message: string; readonly data?: { readonly code: string; readonly nextAction: { readonly kind: string } } };
+
+const methodNotFound = { code: -32601, message: "Method not found" };
+
+export const refuseConnection = (streams: ByteStreams, refusal: Refusal): Effect.Effect<void> =>
   Effect.scoped(
     Effect.gen(function* () {
       const writer = yield* Effect.acquireRelease(
@@ -408,7 +412,7 @@ export const refuseConnection = (streams: ByteStreams, message: string): Effect.
             onSome: ({ id, method }) =>
               method === undefined || id === undefined || id === null
                 ? Effect.void
-                : Effect.promise(() => writer.write(encoder.encode(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32602, message } })}\n`)).catch(() => undefined)),
+                : Effect.promise(() => writer.write(encoder.encode(`${JSON.stringify({ jsonrpc: "2.0", id, error: method === "server/discover" ? methodNotFound : { code: -32602, ...refusal } })}\n`)).catch(() => undefined)),
           }),
         ),
         Effect.ignore,

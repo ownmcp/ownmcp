@@ -1,6 +1,6 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { AccountConnectRequest, AccountConnectState } from "@ownmcp/contracts/connect";
-import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
+import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
@@ -94,7 +94,10 @@ const attemptedOn = ({ account, integration, attempt }: AccountConnectRequest) =
 type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };
 
 const handlers = {
-  schema: ({ action }) => (action === undefined ? Effect.succeed({ names: [...actions.requests.keys()] }) : describe(action)),
+  schema: ({ action }) =>
+    action === undefined
+      ? Principal.useSync((caller) => ({ names: [...actions.requests.values()].flatMap((rpc) => (caller._tag === "Owner" || mcpOf(rpc) !== "none" ? [rpc._tag] : [])) }))
+      : describe(action),
   "status show": showStatus,
   "settings show": ({ effectiveFor }) =>
     Effect.gen(function* () {
@@ -219,7 +222,7 @@ export const layerActionsFor = (caller: ActionCaller) => Layer.mergeAll(actions.
 export const layerActions = layerActionsFor(owner);
 
 const asToolError = (error: CatalogError): Effect.Effect<never, ToolResultError> =>
-  error._tag === "DesktopAppNotRunning" ? Effect.die(new Error("The engine runs without the desktop app.")) : Effect.fail(error);
+  isToolResultError(error) ? Effect.fail(error) : Effect.die(new Error(`${error._tag} is no result of a tool.`));
 
 const describedBy = (rpc: Rpc.Any) => Option.getOrElse(Context.getOption(rpc.annotations, OpenRpc.Description), () => rpc._tag);
 

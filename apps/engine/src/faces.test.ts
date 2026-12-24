@@ -8,6 +8,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Effect, Exit, Scope } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
 import { forget, hear, heard, within } from "../test/process-errors.ts";
+import { stdioIn } from "../test/stdio-arguments.ts";
 import { type Endpoint, endpointOn, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
 import { connectSocket } from "./socket.ts";
@@ -119,7 +120,7 @@ const cli = async (env: Environment, args: readonly string[], stdin?: string) =>
 };
 
 const mcp = async (env: Environment) => {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [entry, "stdio"], env, stderr: "pipe" });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [entry, ...stdioIn(env)], env, stderr: "pipe" });
   if (transport.stderr instanceof Readable) void hear("shim", transport.stderr);
   const client = new Client({ name: "ownmcp-faces", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await within(client.connect(transport));
@@ -295,6 +296,19 @@ describe("one action on every face", () => {
 });
 
 describe("the MCP tool list of a profile", () => {
+  test("schema names for an assistant exactly the actions it has as tools", async () => {
+    const shell = await desktop();
+    const client = await mcp(shell.env);
+    const listed = (await within(client.listTools())).tools.map((tool) => tool.name);
+    const { structuredContent } = await within(client.callTool({ name: "ownmcp_schema", arguments: {} }));
+    expect(Object(structuredContent).names.map((name: string) => `ownmcp_${name.replaceAll(/[ -]/gu, "_")}`)).toEqual(listed);
+  });
+
+  test("an assistant gets instructions that name the app as the place where the user adds an account", async () => {
+    const shell = await desktop();
+    expect((await mcp(shell.env)).getInstructions()).toContain("in the OwnMCP app");
+  });
+
   test("F5: holds attempt show and attempt list and none of client access, client grant, client group, integration actions, catalog list and catalog call", async () => {
     const shell = await desktop();
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => tool.name);
@@ -335,7 +349,7 @@ describe("the command line before it reaches the engine", () => {
       await cli(env, ["settings", "set", "--autostart", "yes", "--json"]),
       await cli(env, ["settings", "set", "--input", "-", "--json"], JSON.stringify({ autostart: true, extra: 1 })),
     ];
-    expect(outputs.map(({ exitCode, stdout, stderr }) => [exitCode, JSON.parse(stdout).error._tag, stderr.includes("starting the desktop app")])).toEqual([
+    expect(outputs.map(({ exitCode, stdout, stderr }) => [exitCode, JSON.parse(stdout).error._tag, stderr.includes("Starting OwnMCP.")])).toEqual([
       [1, "InputInvalid", false],
       [1, "InputInvalid", false],
     ]);

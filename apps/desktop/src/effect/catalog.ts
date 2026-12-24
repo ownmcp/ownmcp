@@ -78,6 +78,7 @@ export type Place = { readonly failed: string; readonly again: string; readonly 
 const reading = (failed: string): Place => ({ failed, again: "This page loads again every minute and when you return to the window." });
 
 export const places = {
+  accounts: reading("Your accounts could not be loaded."),
   assistants: reading("Your list of assistants did not load."),
   assistant: reading("This assistant or what it can use did not load."),
   appAccess: reading("What OwnMCP itself can use did not load."),
@@ -107,6 +108,12 @@ export const places = {
   runTool: { failed: "This tool did not finish running.", again: 'You can select "Run" to try again.' },
 } as const satisfies Readonly<Record<string, Place>>;
 
+export const resuming = (label: string): Place => ({
+  failed: `Resuming ${label} did not finish.`,
+  again: 'You can select "Resume" to try again.',
+  look: "The account may already be active again. This page shows its real state within a minute.",
+});
+
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 
 const timeOf = (until: DateTime.Utc) => {
@@ -132,6 +139,12 @@ const browserTexts: { readonly [R in Member<"BrowserMissing">["reason"]]: string
   absent: 'OwnMCP needs Google Chrome for the sign-in window, but could not find one it can use on your device. Install Google Chrome, then select "Try again".',
   version: 'Your version of Google Chrome is too old for OwnMCP. Update Google Chrome, then select "Try again".',
   channel: 'OwnMCP found a Beta, Dev, or Canary version of Google Chrome, but no normal version it can use. Install the normal version, then select "Try again": you can keep both on your device.',
+};
+
+const storeReasons: { readonly [R in NonNullable<Member<"StoreRefused">["reason"]>]: string } = {
+  key_missing:
+    "At least one password the operating system kept for your encrypted data is gone, so OwnMCP cannot open that data. The files are still on your device and OwnMCP deleted nothing, but trying again will not help.",
+  installation_unreadable: "OwnMCP cannot read the file named installation in its data folder, so check that you are allowed to open the file yourself. If the file is damaged, you can delete it without losing your accounts or data, then connect your assistants again.",
 };
 
 const texts: Texts = {
@@ -175,7 +188,7 @@ const texts: Texts = {
   StoreRefused: ({ reason }) =>
     reason === undefined
       ? "The data on your device does not match this version of OwnMCP. Update your copy of OwnMCP first."
-      : "At least one password the operating system kept for your encrypted data is gone, so OwnMCP cannot open that data. The files are still on your device and OwnMCP deleted nothing, but trying again will not help.",
+      : storeReasons[reason],
   UnicodeUnavailable: missingPart,
   CarrierUnavailable: missingPart,
   NetworkUnavailable: (_, { again }) => `OwnMCP could not connect, so check your internet connection first. ${again}`,
@@ -183,6 +196,7 @@ const texts: Texts = {
   SettingsConflict: (_, { again }) => `Your settings changed somewhere else, so check the current state first. ${again}`,
   SettingHistoryUnavailable: () => "There is no earlier value to go back to. You can set the value you want yourself.",
   DesktopAppNotRunning: () => "A part of OwnMCP is not running right now. Quit OwnMCP and open it again.",
+  InstallationUnavailable: () => "This assistant is set up for another installation of OwnMCP. Connect the assistant to OwnMCP again.",
   DeviceOffline: (_, { again }) => `Your device does not answer, so check that it is on and online. ${again}`,
   RecordingOff: () => "Recording is turned off, and this action needs it. This action works again once recording is on.",
   CaptureUnavailable: (_, { again }) => `OwnMCP cannot record this action right now. ${again}`,
