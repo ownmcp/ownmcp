@@ -40,11 +40,17 @@ const posted = async ({ get, repo }: Depot, head: string): Promise<Verdict> => {
   return { state: field(required, "state") === "success" ? "success" : "pending", summary: `required is ${String(field(required, "state"))}: ${String(field(required, "description"))}` };
 };
 
-const problemsOf = async ({ get, repo, base }: Depot, pull: Pull, head: string, judge: (head: string) => Promise<Verdict>): Promise<readonly string[]> => {
-  if (pull.state !== "open") return [`#${pull.number} is not open.`];
-  if (pull.draft) return [`#${pull.number} is a draft.`];
-  if (pull.base !== base) return [`#${pull.number} goes into ${String(pull.base)}.`];
-  if (pull.head !== head) return [`#${pull.number} has the head ${pull.head}, and not ${head}.`];
+const changeOf = ({ base }: Depot, pull: Pull, head: string): string | undefined => {
+  if (pull.state !== "open") return `#${pull.number} is not open.`;
+  if (pull.draft) return `#${pull.number} is a draft.`;
+  if (pull.base !== base) return `#${pull.number} goes into ${String(pull.base)}.`;
+  return pull.head === head ? undefined : `#${pull.number} has the head ${pull.head}, and not ${head}.`;
+};
+
+const problemsOf = async (depot: Depot, pull: Pull, head: string, judge: (head: string) => Promise<Verdict>): Promise<readonly string[]> => {
+  const { get, repo } = depot;
+  const change = changeOf(depot, pull, head);
+  if (change !== undefined) return [change];
   const verdict = await judge(head);
   const checks = await Promise.all(
     ownChecks.map(async (name) => {
@@ -75,7 +81,8 @@ const halfLanded = async (depot: Depot): Promise<readonly string[]> => {
   const main = await fetched(depot, trains.map(({ head }) => head));
   const found = await Promise.all(
     trains.map(async ({ number, head }) => {
-      const members = (await membersOf(folder, main, head)) ?? [];
+      const members = await membersOf(folder, main, head);
+      if (members === undefined) return [`The open train #${number} is not made of clean merges alone. Close it.`];
       const pulls = await Promise.all(members.map(async (member) => (await pages(get, `repos/${repo}/commits/${member}/pulls?per_page=100`)).filter((pull) => field(field(pull, "head"), "sha") === member && typeof field(pull, "merged_at") === "string")));
       return pulls.flat().map((pull) => `#${String(field(pull, "number"))} of the open train #${number} has landed. Land the rest of #${number} or close it.`);
     }),
@@ -125,7 +132,10 @@ const squashed = async (depot: Depot, pull: Pull, subject: string, body: string)
   const { get, put, repo, pause, print } = depot;
   for (let attempt = 1; ; attempt += 1) {
     try {
-      const { merged, landed } = attempt === 1 ? pull : await readPull(depot, pull.number);
+      const now = attempt === 1 ? pull : await readPull(depot, pull.number);
+      const { merged, landed } = now;
+      const change = merged ? undefined : changeOf(depot, now, pull.head);
+      if (change !== undefined) throw new TrainError(change);
       const commit = merged ? landed : String(field(await put(`repos/${repo}/pulls/${pull.number}/merge`, { merge_method: "squash", sha: pull.head, commit_title: subject, commit_message: body }), "sha"));
       return { commit, tree: String(field(field((await get(`repos/${repo}/git/commits/${commit}`)).body, "tree"), "sha")) };
     } catch (error) {
@@ -167,9 +177,10 @@ export const land = async (depot: Depot, number: number, texts: readonly Text[],
   for (const [index, { head, tree }] of steps.entries()) {
     const { pull, subject, body } = open.find((member) => member.head === head) ?? { pull: train, subject: "", body: "" };
     const landed = await squashed(depot, pull, subject, body).catch((error: unknown) => {
+      const [current, ...later] = steps.slice(index).map((step) => `#${open.find((member) => member.head === step.head)?.number}`);
+      if (error instanceof TrainError) throw new TrainError(`Stop: ${error.message} ${[current, ...later].join(", ")} of #${number} did not land. Close #${number} and build a new train.`);
       if (!(error instanceof GitHubError)) throw error;
-      const missing = steps.slice(index).map((step) => `#${open.find((member) => member.head === step.head)?.number}`);
-      throw new TrainError(`${error.message}\nStop: ${missing.join(", ")} of #${number} did not land. Run the same command again, it goes on from here.`);
+      throw new TrainError(`${error.message}\nStop: GitHub did not confirm ${current} of #${number}.${later.length > 0 ? ` ${later.join(", ")} did not land.` : ""} Run the same command again, it goes on from here.`);
     });
     print(`#${pull.number} ${landed.commit} tree ${landed.tree} ${now().toISOString()}`);
     if (landed.tree !== tree) throw new TrainError(`Stop: #${pull.number} landed on ${tip} with the tree ${landed.tree}, and ${tree} was expected.`);
