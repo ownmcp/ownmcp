@@ -3,9 +3,9 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import path from "node:path";
 import { Effect, Schema } from "effect";
 import { type Browser, compare, differing, leaksIn, redactRows, type Row, type Rule, type Signal, store } from "./compare.ts";
-import { known, notShown } from "./known.ts";
+import { asListed, deviations, knownInReadTab, knownInWindow, type Known, notShown } from "./known.ts";
 import { startSite, startWire, type Site, type WireServer } from "./servers.ts";
-import { type Fault, type Opened, ordinaryChrome, type Read, type Reader, readTab } from "./tabs.ts";
+import { type Fault, type Opened, ordinaryChrome, type Read, type Reader, readTab, signInWindow } from "./tabs.ts";
 import { toolsIn } from "./tools.ts";
 import { changedValues, firstLoad, type Judge, Wire, wireSignals, withHeader } from "./wire.ts";
 
@@ -33,9 +33,12 @@ const minutes = (count: number) => count * 60_000;
 
 const tolerances: Readonly<Record<string, number>> = { "100 ms timer": 5, "frames per second": 2 };
 
+const fromCommandLineOrTyped = [1, 2];
+
 const steadyClock = process.platform !== "darwin" || process.env["RUNNER_ENVIRONMENT"] !== "github-hosted";
 
 const ruleOf = (name: string): Rule => {
+  if (name === "history length") return { kind: "ordinary", values: fromCommandLineOrTyped };
   const distance = tolerances[name];
   if (distance === undefined) return { kind: "exact" };
   return steadyClock ? { kind: "within", distance } : { kind: "observed", reason: "Runs of the same Chrome on a hosted macOS runner differ by more than the tolerance" };
@@ -50,6 +53,7 @@ let reference: ReadonlyArray<Signal>;
 let referenceWire: Wire;
 const references: Array<{ readonly signals: ReadonlyArray<Signal>; readonly browsers: ReadonlyArray<Browser> }> = [];
 const baselines = new Map<Reader, ReadonlyArray<string>>();
+let windowBaseline: ReadonlyArray<string> | undefined;
 const summary: Array<string> = [];
 const repeats = new Map<string, ReadonlyArray<string>>();
 
@@ -89,11 +93,13 @@ const cells = (row: Row): ReadonlyArray<string> => {
   return row.outcome === "differs" ? line(quoted(row.reference), quoted(row.subject)) : [];
 };
 
-const table = (title: string, rows: ReadonlyArray<Row>) => {
+const listed = ({ id, reason, decision }: Known) => `- ${id}, ${decision}: ${reason}.`;
+
+const table = (title: string, rows: ReadonlyArray<Row>, known: ReadonlyArray<Known>) => {
   const differences = redactRows(rows).flatMap(cells);
   const equal = rows.filter(({ outcome }) => outcome === "equal").length;
   const skipped = rows.flatMap((row) => (row.outcome === "not compared" ? [`- Not compared: ${row.layer} ${row.signal}. ${row.reason}.`] : []));
-  summary.push(`### ${title}`, "", `${equal} signals equal, ${differences.length} differ, ${skipped.length} not compared.`, "", ...skipped, "", ...(differences.length === 0 ? [] : ["| Layer | Signal | Ordinary Chrome | Read tab |", "| --- | --- | --- | --- |", ...differences, ""]));
+  summary.push(`### ${title}`, "", `${equal} signals equal, ${differences.length} differ, ${skipped.length} not compared.`, "", ...known.map(listed), ...skipped, "", ...(differences.length === 0 ? [] : [`| Layer | Signal | Ordinary Chrome | ${title} |`, "| --- | --- | --- | --- |", ...differences, ""]));
 };
 
 beforeAll(async () => {
@@ -114,12 +120,12 @@ beforeAll(async () => {
 afterAll(async () => {
   await wire?.stop();
   await site?.stop();
-  const limits = (notShown[process.platform] ?? []).map((limit) => `- ${limit}`);
-  const text = [`## Read tab against ordinary Chrome ${tools.chromeVersion} on ${process.platform}`, "", ...summary, "### Loads taken again in a new Chrome after a network error", "", ...[...repeats].map(([subject, reasons]) => `- ${subject}: ${reasons.length}${reasons.map((reason) => `, ${reason}`).join("")}`), "", "### What this comparison cannot show", "", ...limits, ""].join("\n");
-  writeFileSync(path.join(output, "summary.md"), text);
-  const { GITHUB_STEP_SUMMARY: page } = process.env;
-  if (page !== undefined) appendFileSync(page, text);
 });
+
+const summarized = () => {
+  const limits = (notShown[process.platform] ?? []).map((limit) => `- ${limit}`);
+  return [`## Tabs of the engine against ordinary Chrome ${tools.chromeVersion} on ${process.platform}`, "", ...summary, "### Loads taken again in a new Chrome after a network error", "", ...[...repeats].map(([subject, reasons]) => `- ${subject}: ${reasons.length}${reasons.map((reason) => `, ${reason}`).join("")}`), "", "### What this comparison cannot show", "", ...limits, ""].join("\n");
+};
 
 describe("an ordinary Chrome", () => {
   test(`shows no difference between ${rounds} runs of itself`, () => {
@@ -138,13 +144,26 @@ describe("a read tab that the lease opened and the executor bound", () => {
       async () => {
         const rows = recorded(reader.replace(" ", "-"), await bothLayers(`read tab, ${reader}`, (tab) => readTab(reader, tab)));
         baselines.set(reader, differing(rows));
-        table(`Account: ${reader}`, rows);
-        expect(differing(rows)).toEqual((known[process.platform] ?? []).flatMap(({ signals }) => signals).toSorted());
+        const known = knownInReadTab[process.platform] ?? [];
+        table(`Read tab, account ${reader}`, rows, known);
+        expect(deviations(rows, known)).toEqual(asListed);
       },
       minutes(4),
     );
   }
 });
+
+test(
+  "the sign-in window of a new account differs from an ordinary Chrome in the known signals and in no other",
+  async () => {
+    const rows = recorded("sign-in-window", await bothLayers("sign-in window", signInWindow));
+    const known = knownInWindow[process.platform] ?? [];
+    table("Sign-in window", rows, known);
+    windowBaseline = differing(rows);
+    expect(deviations(rows, known)).toEqual(asListed);
+  },
+  minutes(4),
+);
 
 const swallowing: Fault = { call: (chrome) => (method, params, sessionId, within) => (method === "Emulation.setFocusEmulationEnabled" ? Effect.succeed({}) : chrome.call(method, params, sessionId, within)) };
 
@@ -166,8 +185,8 @@ const shellAsHiddenTarget: Fault["call"] = (chrome) => (method, params, sessionI
 
 const contexts = ["page", "dedicated worker", "service worker", "cross-origin iframe"];
 
-const caught = (rows: ReadonlyArray<Row>, named: ReadonlyArray<string>) => {
-  const [found, before] = [differing(rows), baselines.get("anonymous")];
+const caught = (rows: ReadonlyArray<Row>, named: ReadonlyArray<string>, before = baselines.get("anonymous")) => {
+  const found = differing(rows);
   return { red: named.filter((signal) => found.includes(signal)), alreadyRed: before === undefined ? "no baseline" : named.filter((signal) => before.includes(signal)) };
 };
 
@@ -202,6 +221,15 @@ describe("a planted fault", () => {
       minutes(4),
     );
   }
+
+  test(
+    "f-window turns the languages of the sign-in window red",
+    async () => {
+      const named = ["L1 navigation: header accept-language", "L2 page languages"];
+      expect(caught(recorded("f-window", await bothLayers("f-window", (tab) => signInWindow(tab, { arguments: ["--accept-lang=de"] }))), named, windowBaseline)).toEqual({ red: named, alreadyRed: [] });
+    },
+    minutes(4),
+  );
 
   test(
     "f-silent-worker: a visit fails when the dedicated worker sends no values",
@@ -245,23 +273,29 @@ describe("a planted fault", () => {
     });
   });
 
-  test("f-redaction: the scan of the stored files finds a planted address and a planted cookie value when the redaction is off, and neither when it is on", () => {
-    const planted = { address: "203.0.113.7", cookie: "planted-cookie-value" };
-    const captured = withHeader(withHeader(referenceWire, "navigation", "x-forwarded-for", planted.address), "navigation", "cookie", `session=${planted.cookie}`);
+  test("f-redaction: the scan of the stored files finds a planted address, cookie value and token when the redaction is off, and none when it is on", () => {
+    const planted = { address: "203.0.113.7", cookie: "planted-cookie-value", token: "planted-token-value" };
+    const headers = { "x-forwarded-for": planted.address, cookie: `session=${planted.cookie}`, authorization: `Bearer ${planted.token}` };
+    const captured = Object.entries(headers).reduce((held, [name, value]) => withHeader(held, "navigation", name, value), referenceWire);
     const rows = compare(wireSignals(referenceWire, judge), wireSignals(captured, judge));
     const leaks = (redaction?: Parameters<typeof store>[4]) => {
       const directory = mkdtempSync("/tmp/ownmcp-coherence-redaction-");
       try {
         store(directory, "planted", rows, [], redaction);
-        return leaksIn(directory, [planted.cookie]).map(({ leak }) => leak);
+        return leaksIn(directory, [planted.cookie, planted.token]).map(({ leak }) => leak);
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }
     };
-    expect({ off: leaks((_, value) => value), on: leaks() }).toEqual({ off: [planted.address, planted.cookie], on: [] });
+    expect({ off: leaks((_, value) => value), on: leaks() }).toEqual({ off: [planted.address, planted.cookie, planted.token], on: [] });
   });
 });
 
-test("the stored files hold no address and no host name other than localhost", () => {
+test("the stored files and the summary hold no address and no host name other than localhost", () => {
+  const text = summarized();
+  writeFileSync(path.join(output, "summary.md"), text);
   expect(leaksIn(output)).toEqual([]);
+  const { GITHUB_STEP_SUMMARY: page, GITHUB_OUTPUT: results } = process.env;
+  if (page !== undefined) appendFileSync(page, text);
+  if (results !== undefined) appendFileSync(results, "clean=true\n");
 });
