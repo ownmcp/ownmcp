@@ -31,7 +31,7 @@ OwnMCP encrypts:
 - your limits and active times
 - the names of your accounts
 
-The keys are in the Credential Manager on Windows and in your keyring on Linux. A program under your user account can read them there, on Linux while the keyring is unlocked.
+The keys are in your keychain on macOS, in the Credential Manager on Windows and in your keyring on Linux. A program under your user account can read them there, and no window asks you first. On macOS and Linux it can do so while the keychain or keyring is unlocked, which is normally the whole time you are logged in.
 
 OwnMCP does not encrypt the list of the sites and assistants you have connected, the rights of these assistants, the times of their last use, the latest changes you or an assistant made in OwnMCP, and its log.
 

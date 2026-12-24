@@ -22,7 +22,7 @@ import { heldInstallation } from "./clients/installation.ts";
 import { layerClientConfigurator } from "./clients/layer.ts";
 import { callEngine } from "./cli.ts";
 import { layerConnects } from "./connect.ts";
-import { Broken, daemonWith, type MirrorPlace, type OwnInstallation, storesFor } from "./daemon.ts";
+import { Broken, daemonWith, type MirrorPlace, type OwnInstallation, stores } from "./daemon.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
 import { AccountLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { dataDirectory, type Endpoint } from "./endpoint.ts";
@@ -102,7 +102,7 @@ const probing = () => process.env["OWNMCP_PROBE"] === "1";
 
 const installedMirror = (installation: string): MirrorPlace => {
   const journalServices = Layer.mergeAll(layerFor(), carrierInstalled, Reactivity.layer);
-  return { installation, stores: storesFor(process.platform), journalServices, unicode: unicodeInstalled };
+  return { installation, stores, journalServices, unicode: unicodeInstalled };
 };
 
 const fenceWait = Duration.seconds(15);

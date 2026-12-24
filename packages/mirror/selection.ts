@@ -1,31 +1,35 @@
 import { readFile } from "node:fs/promises";
 import { Schema } from "effect";
 
-export type Choice =
-  | { readonly state: "selected"; readonly target: string; readonly candidate: string; readonly run: number; readonly sha256: string }
-  | { readonly state: "held"; readonly block: "BLOCKED-MAC-CARRIER" };
+export interface Choice {
+  readonly target: string;
+  readonly candidate: string;
+  readonly run: number;
+  readonly sha256: string;
+}
 
 export const selection = {
   linux: {
-    state: "selected",
     target: "linux-x64",
     candidate: "31680612f13f692bfc681968418a58db51e7128d",
     run: 48429441538,
     sha256: "636cd2b50b2ff5cea472c46550211120c5ae54f466b021c71eb9ad6c6cfcc2e5",
   },
   win32: {
-    state: "selected",
     target: "win32-x64",
     candidate: "8244461fd16a6a7522b6008519d7f15c6e5ba4df",
     run: 49762080562,
     sha256: "dc24a072bd1bb6f6c6f463479bf646e4b9d14986f062e5e10cd381f066b4a9da",
   },
-  darwin: { state: "held", block: "BLOCKED-MAC-CARRIER" },
+  darwin: {
+    target: "darwin-arm64",
+    candidate: "ed87e3fe3549e5152501e9c869624c7d9afe25e1",
+    run: 51249271326,
+    sha256: "711494df2cc5cd6f1ce52b79b2a8fede3c1443198ddd0f9162a9fac5b397a9f5",
+  },
 } as const satisfies Readonly<Record<string, Choice>>;
 
 const choices: ReadonlyMap<string, Choice> = new Map(Object.entries(selection));
-
-export const choiceOf = (platform: string) => choices.get(platform);
 
 export interface UnicodeChoice {
   readonly target: string;
@@ -69,9 +73,8 @@ const UnicodeRecorded = Schema.Struct({ target: Schema.String, sha256: Schema.St
 
 export const checked = (record: typeof Recorded.Type) => {
   const [platform = ""] = record.target.split("-");
-  const choice = choiceOf(platform);
+  const choice = choices.get(platform);
   if (choice === undefined) return { passed: false, detail: `${record.target} has no selection` };
-  if (choice.state === "held") return { passed: true, detail: `${record.target} is held under ${choice.block}` };
   const passed = record.target === choice.target && record.sha256 === choice.sha256;
   return { passed, detail: `${record.target} builds ${record.sha256}, and the selection names ${choice.target} ${choice.sha256} from run ${choice.run} at ${choice.candidate}` };
 };

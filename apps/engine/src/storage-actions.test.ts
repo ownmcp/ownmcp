@@ -226,12 +226,10 @@ describe("the bytes storage show gives per account", () => {
   });
 });
 
-const held = process.platform === "darwin";
-
 const shown = (root: string) => served(root, (client) => client["storage show"]({}));
 
 describe("storage reclaim", () => {
-  test.skipIf(held)("returns a receipt with the completed selection, the selection whose intent cannot be written as remaining, an unknown id as skipped, and the available bytes of the destination that storage show names", async () => {
+  test("returns a receipt with the completed selection, the selection whose intent cannot be written as remaining, an unknown id as skipped, and the available bytes of the destination that storage show names", async () => {
     const root = await withCopy("a");
     const [first] = (await shown(root)).selections;
     expect((await prepared(root, "copy", "b", "copy")).stdout).toContain("killed-after-copy");
@@ -251,7 +249,7 @@ describe("storage reclaim", () => {
     expect({ a: copiesOf(root, "a").filter((file) => existsSync(file)).length, b: copiesOf(root, "b").filter((file) => existsSync(file)).length }).toEqual({ a: 0, b: 3 });
   });
 
-  test.skipIf(held)("retried after a reclaim killed after its first unlink, removes only the recorded files, keeps a repopulated path, a file added after the intent and the selected store", async () => {
+  test("retried after a reclaim killed after its first unlink, removes only the recorded files, keeps a repopulated path, a file added after the intent and the selected store", async () => {
     const root = await withCopy("a");
     const [selection] = (await shown(root)).selections;
     const id = selection?.id ?? "";
@@ -271,7 +269,7 @@ describe("storage reclaim", () => {
     expect(await Effect.runPromise(storedMarker(root, "a", "g1"))).toBe(markerBody("a"));
   });
 
-  test.skipIf(held)("completes a retry after startup recovery settled the killed reclaim, with a fresh capacity sample of the destination that storage show names", async () => {
+  test("completes a retry after startup recovery settled the killed reclaim, with a fresh capacity sample of the destination that storage show names", async () => {
     const root = await withCopy("a");
     const before = await shown(root);
     const id = before.selections[0]?.id ?? "";
@@ -319,7 +317,7 @@ describe("storage reclaim", () => {
     expect(seen).toEqual({ off: { _tag: "GrantDenied" }, left: 3, intents: 0, on: "receipt" });
   });
 
-  test.skipIf(held)("refuses a profile with readWrite on a alone a call that also selects the copy of b, before any intent or unlink, and the same profile reclaims the copy of a", async () => {
+  test("refuses a profile with readWrite on a alone a call that also selects the copy of b, before any intent or unlink, and the same profile reclaims the copy of a", async () => {
     const root = await withCopy("a");
     const [ofA] = (await shown(root)).selections;
     expect((await prepared(root, "copy", "b", "copy")).stdout).toContain("killed-after-copy");

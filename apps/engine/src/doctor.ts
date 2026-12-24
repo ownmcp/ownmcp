@@ -1,7 +1,6 @@
 import { AccountStore, Setup } from "@ownmcp/actions/clients";
 import { actions } from "@ownmcp/actions/registry";
 import { accountLayouts, legacyLayout, resetProfiles } from "@ownmcp/browser/profile";
-import { lockOf } from "@ownmcp/mirror/gate";
 import { plainReport, storageReport } from "@ownmcp/mirror/storage-doctor";
 import { Clock, Console, Duration, Effect, Option, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
@@ -100,14 +99,13 @@ const wordsOf = ({ clients, accounts = [], relay }: Setup) => ({
 
 const unobserved = { managed_registration: "unknown", provider_session: "unknown", store: "unknown", relay_link: "unknown" } as const;
 
-export const supportOf = (observation: Observation, setup: Option.Option<Setup> = Option.none(), platform: string = process.platform) =>
+export const supportOf = (observation: Observation, setup: Option.Option<Setup> = Option.none()) =>
   decodeSupport({
     format: "ownmcp-support@1",
     doctor_version: version,
     engine: observation.engine,
     engine_version: observation.engine === "answering" ? observation.release : null,
     ...Option.match(setup, { onNone: () => unobserved, onSome: wordsOf }),
-    ...(observation.engine === "answering" && lockOf(platform) !== undefined ? { store: "locked" } : {}),
   });
 
 const plainState = (observation: Observation) => {

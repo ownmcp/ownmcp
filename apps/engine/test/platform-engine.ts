@@ -20,7 +20,7 @@ import { Clock, Context, Duration, Effect, Fiber, Layer, Logger, Option, PubSub,
 import { Reactivity } from "effect/reactivity";
 import { AccountRegistry, AccountSource, type Enrolled, type Integration, type Known, Recipes, unreadRegistry } from "../src/accounts.ts";
 import { Candidates, layerCandidates } from "../src/candidates.ts";
-import { type MirrorPlace, type Stores, storesFor } from "../src/daemon.ts";
+import { type MirrorPlace, type Stores, stores } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
@@ -46,8 +46,6 @@ import { currentUserSid } from "../src/windows/pipe.ts";
 import { fileCredentials, keyFile, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
 import { installationAt, stdioAt } from "./stdio-arguments.ts";
 
-export const fixtureStores = storesFor("linux");
-
 export type Connection = Parameters<Carrier["Service"]["close"]>[0];
 
 type Statement = Parameters<Carrier["Service"]["all"]>[0];
@@ -55,7 +53,6 @@ type Statement = Parameters<Carrier["Service"]["all"]>[0];
 export type CommitFailure = "before" | "after";
 
 export interface FixtureOptions {
-  readonly platform?: string;
   readonly credentials?: Credentials["Service"];
   readonly unavailable?: (ref: CredentialRef) => boolean;
   readonly cause?: LockCause;
@@ -143,7 +140,6 @@ export const platformAt = (root: string, options: FixtureOptions = {}) => {
     Layer.effect(Credentials)(Effect.sync(() => ((builds.credentials += 1), credentials))),
     Reactivity.layer,
   );
-  const stores = storesFor(options.platform ?? "linux");
   const { beforePut } = options;
   const held: Stores =
     beforePut === undefined
@@ -213,7 +209,7 @@ export const withJournal = <A, E>(root: string, generation: "fresh" | "retained"
     Effect.scoped(
       Effect.gen(function* () {
         mkdirSync(path.dirname(journalFile(root)), { recursive: true });
-        return yield* use(makeJournal(yield* fixtureStores.journal(journalFile(root), existsSync(journalFile(root)) ? "retained" : generation)));
+        return yield* use(makeJournal(yield* stores.journal(journalFile(root), existsSync(journalFile(root)) ? "retained" : generation)));
       }),
     ).pipe(Effect.provide(servicesAt(root))),
   );
@@ -222,7 +218,7 @@ export const withSettings = <A, E>(root: string, use: (stores: SettingStores) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const sql = yield* fixtureStores.settings(settingsFile(root), "retained");
+        const sql = yield* stores.settings(settingsFile(root), "retained");
         return yield* use({ schedule: makeScheduleStore(sql, { rule: Rule, closedDates: Schedule.fields.closedDates }, { pairLimit: 32 }), limits: makeLimitStore(sql, { pairLimit: 32, boundsOf: boundsIn(fixtureRecipe.document.limits) }) });
       }),
     ).pipe(Effect.provide(servicesAt(root))),

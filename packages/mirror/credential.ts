@@ -107,16 +107,17 @@ export const storeStateOf = (exit: Exit.Exit<unknown, unknown>, current: boolean
   return "unknown";
 };
 
-const held = unavailable("BLOCKED-MAC-CARRIER");
+const absent = unavailable("ServiceAbsent");
 
-export const layerHeld = Layer.succeed(Credentials)({ lookup: () => Effect.succeed(held), create: () => Effect.succeed(held), remove: () => Effect.succeed(held), keyring: Effect.succeed(ready) });
+const layerAbsent = Layer.succeed(Credentials)({ lookup: () => Effect.succeed(absent), create: () => Effect.succeed(absent), remove: () => Effect.succeed(absent), keyring: Effect.succeed(absent) });
 
-export type Loaders = Readonly<Record<"linux" | "win32", () => Promise<Layer.Layer<Credentials>>>>;
+export type Loaders = Readonly<Record<"darwin" | "linux" | "win32", () => Promise<Layer.Layer<Credentials>>>>;
 
 const loaders: Loaders = {
+  darwin: async () => (await import("./credential-darwin.ts")).layerDarwin(),
   linux: async () => (await import("./credential-linux.ts")).layerLinux(),
   win32: async () => (await import("./credential-windows.ts")).layerWindows(),
 };
 
 export const layerFor = (platform: string = process.platform, load: Loaders = loaders) =>
-  platform === "linux" || platform === "win32" ? Layer.unwrap(Effect.promise(load[platform])) : layerHeld;
+  platform === "darwin" || platform === "linux" || platform === "win32" ? Layer.unwrap(Effect.promise(load[platform])) : layerAbsent;
