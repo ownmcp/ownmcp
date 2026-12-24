@@ -54,7 +54,7 @@ type Model = typeof Model.Type;
 const readAccount = (selector: string) =>
   Effect.flatMap(listKnownAccounts, (accounts): Effect.Effect<Found> => {
     const account = accounts.find((held) => held.selector === selector) ?? null;
-    return account === null ? Effect.succeed({ account, site: null }) : Effect.map(readSite(account.integration), (site) => ({ account, site }));
+    return account?.integrationInstalled !== true ? Effect.succeed({ account, site: null }) : Effect.map(readSite(account.integration), (site) => ({ account, site }));
   });
 
 const focusedPart = () => document.activeElement?.closest("[data-part]")?.getAttribute("data-part") ?? null;
@@ -122,7 +122,7 @@ export const AccountNoDeps = Html.component({
   update: ($, message) => {
     const { found: before, refusal, pending } = $.model;
     const show = (read: Found, focused: string | null, change: Partial<Model>) => {
-      const found = { account: read.account, site: read.site ?? before?.site ?? null };
+      const found = { account: read.account, site: read.account?.integrationInstalled === false ? null : (read.site ?? before?.site ?? null) };
       const evolved = $.evolve({ ...change, found, refusal: standing(change.refusal ?? refusal, found) }).emit(AccountEvents.Named({ label: nameOf(found) }));
       const settled = () => AccountMessage.Focused();
       if (found.account === null) return focused === null ? evolved : evolved.run(HtmlCommand.focus(Back, settled));
@@ -163,7 +163,7 @@ export const AccountNoDeps = Html.component({
         : h.div.key("head").class("flex items-center gap-3").children(
             h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
             texts(h).children(
-              h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? account.label), StateBadge(h, account.state)),
+              h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? account.label), StateBadge(h, account)),
               site === null ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(account.label),
             ),
           ),

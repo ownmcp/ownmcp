@@ -78,6 +78,36 @@ test.describe("the list", () => {
     await expect(failure).toHaveCount(0);
   });
 
+  for (const [state, button] of [
+    ["active", ""],
+    ["paused", "Resume"],
+    ["signedOut", ""],
+  ] as const) {
+    test(`an account that is ${state} without its integration is "Not in this version", with its label, an empty tile and ${button === "" ? "no button" : button}`, async ({ page }) => {
+      const { rows, failure } = await open(page, [account("old-1", "@alexmorgan", "old-site", state), account("linkedin-1", "alex-morgan", "linkedin", "active")]);
+      await expect(rows).toHaveText([`@alexmorganThis deviceNot in this version${button}`, "LinkedInalex-morganThis deviceConnected"]);
+      expect(await dotColour(rows.first())).toBe("grey");
+      await expect(rows.first().locator("[data-slot=integration-logo]")).toHaveCount(0);
+      expect(await page.evaluate(() => window.ownmcpShell.requests.filter((sent) => sent === "integration actions").length)).toBe(1);
+      await expect(failure).toHaveCount(0);
+    });
+  }
+
+  test("an account that is disconnected, deleting or not supported keeps its own word without its integration", async ({ page }) => {
+    const { rows } = await open(page, [account("old-1", "@alex", "old-site", "disconnected"), account("old-2", "@sam", "old-site", "deleting"), account("old-3", "@river", "old-site", "unsupported")]);
+    await expect(rows).toHaveText(["@alexThis deviceDisconnected", "@samThis deviceDeleting", "@riverThis deviceNot supported"]);
+  });
+
+  test("an account that loses its integration while the page is open loses the name and the logo", async ({ page }) => {
+    const accounts = [account("linkedin-1", "alex-morgan", "linkedin", "active")];
+    const { rows } = await open(page, accounts);
+    await expect(rows).toHaveText(["LinkedInalex-morganThis deviceConnected"]);
+    await enroll(page, accounts, {});
+    await reread(page);
+    await expect(rows).toHaveText(["alex-morganThis deviceNot in this version"]);
+    await expect(rows.locator("[data-slot=integration-logo]")).toHaveCount(0);
+  });
+
   test("an engine that pauses between the accounts and their sites leaves each name and logo in place", async ({ page }) => {
     const { rows } = await open(page, twoPaused.slice(0, 1));
     await expect(rows).toHaveText(["LinkedInalex-morganThis devicePausedResume"]);

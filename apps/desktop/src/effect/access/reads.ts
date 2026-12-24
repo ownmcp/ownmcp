@@ -96,5 +96,5 @@ export const accountRows = (draft: Draft, listed: ReadonlyArray<Listed>, offered
     if (entry === undefined && draft.grant.selection.kind !== "allAccounts") return [];
     const account: Account = { kind: "account", account: held.selector, integration: held.integration };
     const offering = offered[held.integration];
-    return [{ key: `${held.integration}/${held.selector}`, selector: held.selector, slug: held.integration, label: held.label, integration: offering?.label ?? held.integration, logo: offering?.logo ?? null, state: held.state, level: levelOf(draft.grant, account), off: (entry?.exceptions ?? []).filter((name) => offering?.actions.some((action) => action.name === name) === true).length }];
+    return [{ key: `${held.integration}/${held.selector}`, selector: held.selector, slug: held.integration, label: held.label, integration: offering?.label ?? held.integration, logo: offering?.logo ?? null, state: held.state, integrationInstalled: held.integrationInstalled, level: levelOf(draft.grant, account), off: (entry?.exceptions ?? []).filter((name) => offering?.actions.some((action) => action.name === name) === true).length }];
   });

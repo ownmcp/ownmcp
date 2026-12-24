@@ -75,6 +75,34 @@ test.describe("what the page shows", () => {
   });
 });
 
+test.describe("an account without its integration", () => {
+  test("is Not in this version, and its switch still resumes and pauses it", async ({ page }) => {
+    await page.goto(path);
+    await enroll(page, [alex("paused")], {});
+    await running(page);
+    const { heading, badge, use } = view(page);
+    await expect(heading).toHaveText("alex-morgan");
+    await expect(badge).toHaveText("Not in this version");
+    await expect(use).not.toBeChecked();
+    await use.click();
+    await expect(use).toBeChecked();
+    await expect(badge).toHaveText("Not in this version");
+    await use.click();
+    await expect(use).not.toBeChecked();
+    expect(await calls(page)).toEqual({ pauses: [selector], resumes: [selector] });
+  });
+
+  test("loses the name of its site while the page is open", async ({ page }) => {
+    const { heading, badge, panel } = await open(page, "active");
+    await expect(heading).toHaveText("LinkedIn");
+    await enroll(page, [alex("active")], {});
+    await reread(page);
+    await expect(badge).toHaveText("Not in this version");
+    await expect(heading).toHaveText("alex-morgan");
+    await expect(panel.locator("[data-slot=integration-logo]")).toHaveCount(0);
+  });
+});
+
 test.describe("the switch", () => {
   test("pauses and resumes the account of its page, and changes with the answer", async ({ page }) => {
     const { use, badge } = await open(page, "active");

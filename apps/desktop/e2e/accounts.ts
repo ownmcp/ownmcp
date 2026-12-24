@@ -6,16 +6,16 @@ const logo = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circl
 
 export const sites = { linkedin: { label: "LinkedIn", logo, actions: [] }, whatsapp: { label: "WhatsApp", logo, actions: [] } };
 
-export const account = (selector: string, label: string, integration: keyof typeof sites, state: AccountState) => ({ selector, label, integration, state });
+export const account = <Integration extends string>(selector: string, label: string, integration: Integration, state: AccountState) => ({ selector, label, integration, state });
 
 export const set = (page: Page, change: Partial<Pick<MockedShell, "accountsFailing" | "unreadableSites" | "resume" | "pause" | "holding">>) => page.evaluate((next) => void Object.assign(window.ownmcpShell, next), change);
 
-export const enroll = (page: Page, accounts: MockedShell["access"]["accounts"]) =>
+export const enroll = (page: Page, accounts: MockedShell["access"]["accounts"], integrations: MockedShell["access"]["integrations"] = sites) =>
   page.evaluate(
     ({ accounts, integrations }) => {
       window.ownmcpShell.access = { ...window.ownmcpShell.access, accounts, integrations };
     },
-    { accounts, integrations: sites },
+    { accounts, integrations },
   );
 
 export const enter = (page: Page, phase: string) =>

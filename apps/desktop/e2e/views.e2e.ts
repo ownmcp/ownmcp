@@ -508,6 +508,12 @@ test("an account whose integration is not installed keeps its row with the id of
   await expect(page.getByRole("alert")).toContainText("The integration for this tool was removed.");
 });
 
+test("a connected account whose integration is not installed says so in its row on the page of an assistant", async ({ page }) => {
+  await openWithLost(page, "active");
+  await expect(lostRow(page).locator("[data-slot=badge]")).toHaveText("Not in this version");
+  await expect(accountRow(page, "alex-morgan").locator("[data-slot=badge]")).toHaveCount(0);
+});
+
 for (const state of ["active", "disconnected"] as const)
   test(`a Save keeps the entry of an account whose integration is not installed as it was, while the account is ${state}`, async ({ page }) => {
     await openWithLost(page, state);

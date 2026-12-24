@@ -41,7 +41,7 @@ type Model = typeof Model.Type;
 const siteOf = (integration: string) => Effect.map(readSite(integration), (site) => (site === null ? [] : [[integration, site] as const]));
 
 const list = Effect.flatMap(listKnownAccounts, (accounts) =>
-  Effect.map(Effect.forEach([...new Set(accounts.map(({ integration }) => integration))], siteOf), (sites) => ({ accounts, sites: Object.fromEntries(sites.flat()) })),
+  Effect.map(Effect.forEach([...new Set(accounts.flatMap(({ integration, integrationInstalled }) => (integrationInstalled ? [integration] : [])))], siteOf), (sites) => ({ accounts, sites: Object.fromEntries(sites.flat()) })),
 );
 
 const focusedAccount = () => document.activeElement?.closest("[data-account]")?.getAttribute("data-account") ?? null;
@@ -118,8 +118,8 @@ export const AccountsNoDeps = Html.component({
         : accounts.length === 0
           ? none(h)
           : h.ul.attr("role", "list").class("bg-background @container divide-y overflow-hidden rounded-[10px] border").children(
-              accounts.map(({ selector, label, integration, state }) => {
-                const site = sites[integration];
+              accounts.map(({ selector, label, integration, integrationInstalled, state }) => {
+                const site = integrationInstalled ? sites[integration] : undefined;
                 return h.li.key(selector).attr("data-account", selector).class("relative flex min-h-16 items-center gap-3 px-4 py-2.5").children(
                   h.a
                     .ref(Row.at(selector))
@@ -134,7 +134,7 @@ export const AccountsNoDeps = Html.component({
                           site === undefined ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(label),
                         ),
                         h.span.class("text-muted-foreground hidden w-28 shrink-0 text-sm leading-5 @2xl:block").children("This device"),
-                        h.div.class("flex shrink-0 @2xl:w-32").children(StateBadge(h, state)),
+                        h.div.class("flex shrink-0 @2xl:w-36").children(StateBadge(h, { state, integrationInstalled })),
                       ),
                     ),
                   h.div.class("flex shrink-0 justify-end @2xl:w-28").children(
