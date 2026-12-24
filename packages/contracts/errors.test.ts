@@ -242,6 +242,7 @@ describe("the storage, network, session and settings classes", () => {
   test.each<[ToolResultError, string, Record<string, string>, string]>([
     [{ _tag: "StorageFull", store: "the mirror of account A", limit: "cannotGrow" }, "storage_full", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "StoreLocked" }, "store_locked", { kind: "ask_the_user" }, askTheUser],
+    [{ _tag: "StoreLocked", keyringLocked: true }, "store_locked", { kind: "unlock_keyring" }, "Engine advice: Ask the user to unlock the keychain or keyring on the device, then call again, no restart."],
     [{ _tag: "SessionChanged" }, "session_changed", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "SessionUnavailable" }, "session_unavailable", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "SettingsConflict", read: "limit show" }, "settings_conflict", { kind: "read_current_settings", read: "limit show" }, "Engine advice: Read the current settings through limit show, then edit from the revision it returns."],

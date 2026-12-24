@@ -21,7 +21,7 @@ const Snapshot = Schema.Struct({ shown: StorageShown, accounts: AccountList.fiel
 
 type Snapshot = typeof Snapshot.Type;
 
-const Note = Schema.Struct({ text: Schema.String, locked: Schema.Boolean });
+const Note = Schema.Struct({ text: Schema.String, locked: Schema.NullOr(Schema.Literals(["unlock", "restart"])) });
 
 const StorageMessage = UiSchema.TaggedEnum({
   ChangedEngine: { phase: Schema.String },
@@ -61,7 +61,7 @@ class ClearTemporaryFiles extends Command.Service<ClearTemporaryFiles>()("ownmcp
       Effect.gen(function* () {
         const results = yield* Effect.forEach(calls, (call) => Effect.result(reclaimStorage(call)));
         const note = noteOf(results);
-        if (note?.locked === true) return StorageMessage.Cleared({ note, snapshot: null, unread: null, focused: focusInRow() });
+        if (note !== null && note.locked !== null) return StorageMessage.Cleared({ note, snapshot: null, unread: null, focused: focusInRow() });
         const read = yield* Effect.result(readSnapshot);
         if (Result.isSuccess(read)) return StorageMessage.Cleared({ note, snapshot: read.success, unread: null, focused: focusInRow() });
         const outdated = results.some(Result.isSuccess) || read.failure._tag === "StoreLocked";
@@ -80,7 +80,7 @@ const unreadIn = ({ phase, snapshot, unread }: Model) =>
 
 const offers = ({ snapshot }: Model) => snapshot !== null && snapshot.shown.selections.length > 0;
 
-const clearable = (model: Model) => offers(model) && !model.clearing && model.note?.locked !== true && model.phase === "running";
+const clearable = (model: Model) => offers(model) && !model.clearing && model.note?.locked !== "restart" && model.phase === "running";
 
 const showsRows = ({ snapshot, unread }: Model) => snapshot !== null && unread === null && !isEmpty(snapshot.shown);
 
@@ -131,7 +131,7 @@ export const StorageNoDeps = Html.component({
       ChangedEngine: ({ phase }) => settle({ phase }),
       Read: ({ snapshot, focused }) => {
         const { note, snapshot: before } = $.model;
-        const holds = note !== null && !note.locked && before !== null && sameSelections(before.shown, snapshot.shown);
+        const holds = note !== null && note.locked === null && before !== null && sameSelections(before.shown, snapshot.shown);
         return settle({ snapshot, unread: null, note: holds ? note : null }, focused);
       },
       Failed: ({ unread, focused }) => ($.model.clearing ? $ : settle({ unread }, focused)),

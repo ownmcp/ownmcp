@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
-import { catalog } from "@ownmcp/contracts/errors";
+import { catalog, type CatalogError } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
@@ -13,7 +13,7 @@ import { type Front, openConnection, refuseConnection } from "@ownmcp/front/serv
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
 import { ClassErasers, makeEraser } from "@ownmcp/mirror/erase";
-import { lockOf, StoreLocked } from "@ownmcp/mirror/gate";
+import { keyringLocked, lockOf, StoreLocked } from "@ownmcp/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { type FenceCheck, mirrorMigrations } from "@ownmcp/mirror/mirror";
@@ -98,9 +98,11 @@ export type BuiltServices = Effect.Effect<Context.Context<JournalServices>, unkn
 
 export type StartedMirror = { readonly _tag: "Started"; readonly fence: Fence; readonly handles: Handles; readonly storage: Storage; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
 
-export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly locked: boolean } | StartedMirror;
+export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly lock: StoreLocked | undefined } | StartedMirror;
 
-const unavailableFor = (error: unknown): MirrorState => ({ _tag: "Unavailable", detail: described(error), locked: error instanceof StoreLocked });
+const unavailableFor = (error: unknown): MirrorState => ({ _tag: "Unavailable", detail: described(error), lock: error instanceof StoreLocked ? error : undefined });
+
+export const storeLockedBy = (error: unknown): Extract<CatalogError, { readonly _tag: "StoreLocked" }> => (keyringLocked(error) ? { _tag: "StoreLocked", keyringLocked: true } : { _tag: "StoreLocked" });
 
 export class Mirror extends Context.Service<Mirror, { readonly current: Effect.Effect<MirrorState>; readonly opened: Effect.Effect<void>; readonly ensure: Effect.Effect<StartedMirror, unknown> }>()("ownmcp/engine/Mirror") {}
 

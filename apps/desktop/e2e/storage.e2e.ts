@@ -207,6 +207,20 @@ test.describe("Clear", () => {
     await expect(status).toHaveText(leaves);
   });
 
+  test("a locked keyring on Clear keeps the sizes and the button, and the next Clear works after the unlock", async ({ page }) => {
+    const { status, clear, total, unread } = await open(page, { shown: stored({ ...both, selections: temporary }), refusals: { [device]: { _tag: "StoreLocked", keyringLocked: true } } });
+    await clear.click();
+    await expect(status).toHaveText('Nothing was cleared. Your device\'s keychain or keyring is locked, so unlock it first. You can select "Clear" to try again.');
+    await expect(total).toHaveText("OwnMCP uses 352 MB on this device.");
+    await expect(unread).toHaveCount(0);
+    await expect(clear).toBeEnabled();
+    await page.evaluate(() => {
+      window.ownmcpShell.storage = { ...window.ownmcpShell.storage, refusals: {} };
+    });
+    await clear.click();
+    await expect(status).toHaveText(nothing);
+  });
+
   test("a partial result stays through a reread of the same files and leaves once the files change", async ({ page }) => {
     const { status, clear, total } = await open(page, { shown: stored({ ...both, selections: temporary }), keeps: { [inUse]: "Leased" } });
     await clear.click();
@@ -222,6 +236,7 @@ test.describe("Clear", () => {
 test.describe("a page that cannot be read", () => {
   for (const [name, error, text] of [
     ["a locked store", { _tag: "StoreLocked" }, "OwnMCP cannot open your data. Quit OwnMCP and open it again."],
+    ["a locked keyring", { _tag: "StoreLocked", keyringLocked: true }, "Your device's keychain or keyring is locked, so unlock it first. This page loads again every minute and when you return to the window."],
     ["another error", { _tag: "CarrierUnavailable" }, "A part of OwnMCP is missing. Install OwnMCP again on your device."],
   ] as const) {
     test(`${name} shows its text in place of the sizes`, async ({ page }) => {

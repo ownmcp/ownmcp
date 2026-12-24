@@ -37,17 +37,17 @@ export const isEmpty = ({ accounts, other, selections }: StorageShown) =>
 export const reclaimCalls = ({ selections }: Pick<StorageShown, "selections">): ReadonlyArray<StorageReclaim> =>
   [...new Set(selections.map(({ destination }) => destination))].map((destination) => ({ selections: selections.filter((selection) => selection.destination === destination).map(({ id }) => id) }));
 
-export type Note = { readonly text: string; readonly locked: boolean };
+export type Note = { readonly text: string; readonly locked: "unlock" | "restart" | null };
 
 export const noteOf = (results: ReadonlyArray<Result.Result<ReclaimReceipt, CatalogError>>): Note | null => {
   const receipts = results.flatMap((result) => (Result.isSuccess(result) ? [result.success] : []));
   const failure = results.find(Result.isFailure)?.failure;
   if (failure !== undefined && receipts.length === 0)
     return failure._tag === "StoreLocked"
-      ? { text: failureText(failure, { ...places.clear, failed: "Nothing was cleared." }), locked: true }
-      : { text: failureText(failure, places.clear), locked: false };
-  if (receipts.some(({ skipped }) => skipped.some(({ reason }) => reason === "Leased"))) return { text: "Some files are still in use. You can clear them later.", locked: false };
-  if (failure !== undefined || receipts.some(({ remaining, skipped }) => remaining.length + skipped.length > 0)) return { text: "Some files could not be cleared.", locked: false };
+      ? { text: failureText(failure, { ...places.clear, failed: "Nothing was cleared." }), locked: failure.keyringLocked === true ? "unlock" : "restart" }
+      : { text: failureText(failure, places.clear), locked: null };
+  if (receipts.some(({ skipped }) => skipped.some(({ reason }) => reason === "Leased"))) return { text: "Some files are still in use. You can clear them later.", locked: null };
+  if (failure !== undefined || receipts.some(({ remaining, skipped }) => remaining.length + skipped.length > 0)) return { text: "Some files could not be cleared.", locked: null };
   return null;
 };
 
