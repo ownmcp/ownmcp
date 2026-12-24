@@ -40,7 +40,7 @@ export const currentState = async ({ tree, address, roots, firstRoot }: Place) =
   const [branch, host] = [fileReader(tree), webReader(address)];
   for (const [name, read] of [["branch served", branch], ["host", host]] as const) {
     const version = await unreviewedRoot(read, reviewed);
-    if (version !== undefined) throw new Error(`The ${name} holds a valid root ${version} that ${roots} does not hold. A device keeps it, so put its file back.`);
+    if (version !== undefined) throw new Error(`The ${name} holds a valid root ${version} that ${roots} does not hold. When this run is older than that root, start publish.yml again on main. Otherwise put the file back, since a device keeps the root.`);
   }
   const [held, open, whole] = await Promise.all([stateOf(branch, reviewed), stateOf(host, reviewed), isWhole(tree, reviewed)]);
   return { reviewed, held, open, whole, newest: newestOf(held, open) };

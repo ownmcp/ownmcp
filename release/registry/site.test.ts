@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { sha256, signed } from "../tuf/metadata.ts";
@@ -35,6 +36,13 @@ const serve = (answer: (name: string) => Response | Promise<Response>) => {
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => answer(new URL(request.url).pathname.replace(/^\/1\//u, "")) });
   cleanups.push(() => server.stop(true));
   return `http://127.0.0.1:${server.port}/1/`;
+};
+
+const cutOff = async () => {
+  const server = createServer((socket) => socket.on("error", () => undefined).on("data", () => socket.end("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{")));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => new Promise((resolve) => server.close(resolve)));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}/1/`;
 };
 
 const answerFrom = async (held: string, name: string) => {
@@ -78,8 +86,9 @@ describe("the served file", () => {
     const none = serve(() => new Response("Not found", { status: 404 }));
     const broken = serve((name) => (name === "metadata/timestamp.json" ? new Response("{}") : new Response("", { status: 404 })));
     const down = serve(() => new Response("", { status: 503 }));
+    const cut = await cutOff();
     const seen = await Promise.all(
-      Object.entries({ whole, none, broken, other, mixed, targets, snapshot, swapped, down }).map(async ([name, address]) => {
+      Object.entries({ whole, none, broken, other, mixed, targets, snapshot, swapped, down, cut }).map(async ([name, address]) => {
         const file = path.join(folder, `${name}.json`);
         const { exitCode } = await run("newest", path.join(folder, "nothing"), address, roots, first, file);
         return [name, exitCode, await readFile(file, "utf8").catch(() => "absent")];
@@ -95,6 +104,7 @@ describe("the served file", () => {
       ["snapshot", 0, "unreadable"],
       ["swapped", 0, "unreadable"],
       ["down", 1, "absent"],
+      ["cut", 1, "absent"],
     ]);
   });
 

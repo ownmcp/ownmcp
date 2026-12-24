@@ -76,12 +76,13 @@ export const webReader =
   (address: string): Reader =>
   async (name, limit) => {
     const url = new URL(name, address);
-    const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) }).catch((error: unknown) => {
-      throw new Unreachable(`${url} gives no answer: ${String(error)}`);
-    });
+    const unanswered = (error: unknown) => {
+      throw new Unreachable(`${url} gives no whole answer: ${String(error)}`);
+    };
+    const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30_000) }).catch(unanswered);
     if (response.status === 404) return undefined;
     if (!response.ok) throw new Unreachable(`${url} answers ${response.status}.`);
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const bytes = new Uint8Array(await response.arrayBuffer().catch(unanswered));
     if (bytes.byteLength > limit) throw new Error(`${name} has ${bytes.byteLength} bytes, above the limit of ${limit} bytes.`);
     return bytes;
   };
