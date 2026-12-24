@@ -13,7 +13,6 @@ export type Launched = {
   readonly closePipes: Effect.Effect<void>;
   readonly alive: Effect.Effect<boolean>;
   readonly members: Effect.Effect<number>;
-  readonly terminate: Effect.Effect<void>;
   readonly kill: Effect.Effect<void>;
 };
 
@@ -83,7 +82,6 @@ const posix = (executable: string, args: ReadonlyArray<string>, environment: Rea
       closePipes: requests.end,
       alive: Effect.orElseSucceed(handle.isRunning, () => false),
       members: groupMembers(pid),
-      terminate: signalled(pid, "SIGTERM"),
       kill: signalled(-pid, "SIGKILL"),
     };
     return launched;
@@ -125,7 +123,6 @@ const native = (executable: string, args: ReadonlyArray<string>, environment: Re
       closePipes: Effect.andThen(requests.end, Effect.sync(chrome.closePipes)),
       alive: Effect.sync(chrome.alive),
       members: Effect.sync(chrome.active),
-      terminate: Effect.void,
       kill: Effect.sync(chrome.terminate),
     };
     return launched;
