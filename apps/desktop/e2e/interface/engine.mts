@@ -7,10 +7,11 @@ import { gate } from "../../../engine/test/registered-accounts.ts";
 import { type Engine, engineAt, personOf, prepareFor } from "../../../engine/test/saved-accounts.ts";
 import { fixtureRecipe } from "../../../engine/test/platform-engine.ts";
 import { scratchDirectories } from "../../../engine/test/scratch-directories.ts";
+import { chromeOnSite } from "./chrome.mts";
 import type { Held, Listening, SeededState, Start } from "./start.ts";
 import { installationAt } from "../../../engine/test/stdio-arguments.ts";
 
-const { root, accounts }: Start = JSON.parse(process.argv[2] ?? "");
+const { root, accounts, chrome }: Start = JSON.parse(process.argv[2] ?? "");
 
 const seed = async (engine: Engine, label: string, state: SeededState) => {
   const published = await engine.run(engine.saved.publish(await prepareFor(root, engine, label), { ...personOf(label), bindings: [...fixtureRecipe.origins.keys()].map((origin) => ({ origin, subject: label })) }, "several", label));
@@ -79,13 +80,21 @@ if (seeds.length > 0) {
 }
 
 const requests = gates();
-const engine = await connectEngineAt(root, { lease: requests.through(scriptedBrowser(root).lease) });
+const site = chrome ? await chromeOnSite(root) : undefined;
+const engine = await connectEngineAt(root, site?.browser ?? { lease: requests.through(scriptedBrowser(root).lease) }, site?.options);
 console.log(JSON.stringify({ endpoint: engine.target.path, installation: installationAt(root) } satisfies Listening));
 for await (const line of console) {
   if (line === "release") requests.release();
   else if (line === "read" || line === "write") requests.hold(line);
+  else if (site !== undefined) {
+    if (line === "signed out") await site.signsOut();
+    if (line === "a minute later") site.pass(61);
+    if (line === "a" || line === "b" || line === "nobody") await site.signsIn(line);
+    console.log("done");
+  }
 }
 requests.release();
 await engine.stop();
+await site?.close();
 for (const directory of scratchDirectories) rmSync(directory, { recursive: true, force: true });
 process.exit(0);
