@@ -1,4 +1,4 @@
-import { Brand, Effect, Schema } from "effect";
+import { Brand, Effect, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { Migrations } from "./store.ts";
 
@@ -50,6 +50,7 @@ export interface IdentityScope {
   readonly recipe: string;
   readonly origin: string;
   readonly selector: string;
+  readonly probe: string;
 }
 
 export interface Person {
@@ -60,8 +61,11 @@ export interface Person {
 
 export interface AccountIdentity extends Pick<Person, "bindings"> {
   readonly account: string;
+  readonly label: string;
   readonly folder: string;
 }
+
+export type Comparison = "same" | "other" | "incomparable";
 
 export interface CandidateRow {
   readonly attempt: string;
@@ -83,7 +87,14 @@ export type Unnamed = Removal & Brand.Brand<"Unnamed">;
 
 const unnamed = Brand.nominal<Unnamed>();
 
-const scopeText = ({ recipe, origin, selector }: IdentityScope) => JSON.stringify([recipe, origin, selector]);
+const Scope = Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String, Schema.String, Schema.String]));
+const decodeScope = Schema.decodeUnknownOption(Scope);
+const encodeScope = Schema.encodeSync(Scope);
+
+const scopeText = ({ recipe, origin, selector, probe }: IdentityScope) => encodeScope([recipe, origin, selector, probe]);
+
+const probeUnder = (saved: string, { recipe, origin, selector }: IdentityScope) =>
+  Option.flatMap(decodeScope(saved), ([savedRecipe, savedOrigin, savedSelector, probe]) => (savedRecipe === recipe && savedOrigin === origin && savedSelector === selector ? Option.some(probe) : Option.none()));
 
 export const makeFence = (sql: SqlClient.SqlClient) => {
   const lifetimes = Effect.map(sql<object>`SELECT account, generation, epoch, state FROM lifetime ORDER BY account`, (rows) => rows.map((row) => decodeLifetime(row)));
@@ -143,12 +154,25 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const rotated = (account: string) => Effect.asVoid(sql`DELETE FROM rotation WHERE account = ${account}`);
 
-  const identities = Effect.map(sql<{ readonly account: string; readonly bindings: string; readonly folder: string }>`SELECT account, bindings, folder FROM identity ORDER BY account`, (rows) =>
+  const identities = Effect.map(sql<{ readonly account: string; readonly bindings: string; readonly folder: string; readonly label: string }>`SELECT account, bindings, folder, label FROM identity ORDER BY account`, (rows) =>
     rows.map((row): AccountIdentity => ({ ...row, bindings: decodeBindings(row.bindings) })),
   );
 
   const accountsOf = ({ scope, subject }: Pick<Person, "scope" | "subject">) =>
-    Effect.map(sql<{ readonly account: string }>`SELECT account FROM identity WHERE scope = ${scopeText(scope)} AND subject = ${subject} ORDER BY account`, (rows) => rows.map(({ account }) => account));
+    Effect.map(sql<{ readonly account: string; readonly scope: string }>`SELECT account, scope FROM identity WHERE subject = ${subject} ORDER BY account`, (rows) =>
+      rows.flatMap((row) => (Option.isSome(probeUnder(row.scope, scope)) ? [row.account] : [])),
+    );
+
+  const compared = (account: string, { scope, subject }: Pick<Person, "scope" | "subject">) =>
+    Effect.map(sql<{ readonly scope: string; readonly subject: string }>`SELECT scope, subject FROM identity WHERE account = ${account}`, ([saved]): Comparison => {
+      const probe = saved === undefined ? Option.none() : probeUnder(saved.scope, scope);
+      if (saved === undefined || Option.isNone(probe)) return "incomparable";
+      if (saved.subject === subject) return "same";
+      return probe.value === scope.probe ? "other" : "incomparable";
+    });
+
+  const reproven = (account: string, { scope, subject }: Pick<Person, "scope" | "subject">) =>
+    Effect.asVoid(sql`UPDATE identity SET scope = ${scopeText(scope)} WHERE account = ${account} AND subject = ${subject} AND scope <> ${scopeText(scope)}`);
 
   const candidates = sql<CandidateRow>`SELECT attempt, folder, generation, account, number, former FROM candidate ORDER BY attempt`;
 
@@ -158,26 +182,26 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const proposed = (attempt: string, folder: string, generation: string) => Effect.asVoid(sql`INSERT INTO candidate (attempt, folder, generation) VALUES (${attempt}, ${folder}, ${generation})`);
 
-  const claimed = (attempt: string, person: Person, beside: ReadonlyArray<string>) =>
+  const claimed = (attempt: string, person: Person, beside: ReadonlyArray<string>, label = "") =>
     sql.withTransaction(
       Effect.gen(function* () {
         const row = yield* candidate(attempt);
         if (row === undefined || row.account !== null) return "ended" as const;
         if ((yield* accountsOf(person)).some((account) => !beside.includes(account))) return "taken" as const;
-        yield* sql`INSERT INTO identity (account, scope, subject, bindings, label, folder) VALUES (${row.folder}, ${scopeText(person.scope)}, ${person.subject}, ${encodeBindings(person.bindings)}, '', ${row.folder})`;
+        yield* sql`INSERT INTO identity (account, scope, subject, bindings, label, folder) VALUES (${row.folder}, ${scopeText(person.scope)}, ${person.subject}, ${encodeBindings(person.bindings)}, ${label}, ${row.folder})`;
         yield* sql`INSERT INTO lifetime (account, generation, epoch, state) VALUES (${row.folder}, ${row.generation}, 1, 'open')`;
         yield* sql`UPDATE candidate SET account = ${row.folder}, number = 0 WHERE attempt = ${attempt}`;
         return "written" as const;
       }),
     );
 
-  const rejoined = (attempt: string, account: string, number: number) =>
+  const rejoined = (attempt: string, account: string, number: number, scope: IdentityScope) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const row = yield* candidate(attempt);
         const [former] = yield* sql<{ readonly folder: string }>`SELECT folder FROM identity WHERE account = ${account}`;
         if (row === undefined || row.account !== null || former === undefined) return "ended" as const;
-        yield* sql`UPDATE identity SET folder = ${row.folder} WHERE account = ${account}`;
+        yield* sql`UPDATE identity SET folder = ${row.folder}, scope = ${scopeText(scope)} WHERE account = ${account}`;
         yield* sql`UPDATE candidate SET account = ${account}, number = ${number}, former = ${former.folder} WHERE attempt = ${attempt}`;
         return "written" as const;
       }),
@@ -246,7 +270,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const removed = ({ folder }: Unnamed) => Effect.asVoid(sql`DELETE FROM removal WHERE folder = ${folder}`);
 
-  return { identities, accountsOf, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasing, intended, erased, rotating, rotations, rotated };
+  return { identities, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasing, intended, erased, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;

@@ -65,6 +65,13 @@ export const ResumeAttempt = accountAttempt("account resume");
 
 export const DisconnectAttempt = accountAttempt("account disconnect");
 
+export const AccountConnectAttempt = Schema.Struct({
+  ...attemptFields,
+  action: Schema.Literal("account connect"),
+  target: Schema.Union([Schema.Struct({ integration: Schema.String }), Schema.Struct({ account: Schema.String }), Schema.Struct({ attempt: Schema.String })]),
+  outcome: ended(Schema.Struct({ ...returned, state: Schema.Literals(["opening", "waiting", "checking", "connected", "cancelled"]) })),
+});
+
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const ReclaimAttempt = Schema.Struct({
@@ -77,7 +84,7 @@ export const ReclaimAttempt = Schema.Struct({
 
 export type AutostartAttempt = typeof AutostartAttempt.Type;
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, ReclaimAttempt]);
+export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, ReclaimAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
 
