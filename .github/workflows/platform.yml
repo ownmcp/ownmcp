@@ -1,0 +1,69 @@
+name: platform
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "43 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tested:
+    name: tested tree
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      macos: ${{ steps.decide.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - name: Compare the tree of the train with the tree under test
+        if: github.event_name == 'pull_request'
+        env:
+          MERGE: ${{ github.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ! git diff --quiet "$HEAD" "$MERGE" --; then
+            echo "::error::main has moved since this train was built. Build it again."
+            exit 1
+          fi
+      - name: Decide whether this tree needs a Mac
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            bun scripts/tested-trees.ts platform.yml 'platform / platform macos-latest' | tee -a "$GITHUB_OUTPUT"
+          else
+            echo macos=true | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  platform:
+    name: platform
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.macos != 'false' && (github.event_name != 'pull_request' || needs.tested.result == 'success') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      platform: true
