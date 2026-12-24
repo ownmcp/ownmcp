@@ -95,6 +95,7 @@ describe("the verdict on a train that asked for several Macs", () => {
     ["a Mac runs a step before it leaves", [tester(first), { name: second, conclusion: "failure", steps: [setUp, ["Test the shell", "success"], leaves("failure"), done] }, left(third)], `${first} ended with failure.`],
     ["a Mac fails without a step", [tester(first), { name: second, conclusion: "failure", steps: [] }, left(third)], `${first} ended with failure.`],
     ["a Mac fails right after a green first step", [tester(first), left(second, "skipped", leaves("success")), left(third)], `${first} ended with failure.`],
+    ["a Mac is cancelled while it leaves", [tester(first), { ...left(second), conclusion: "cancelled" }, left(third)], `${first} ended with cancelled.`],
     ["a Mac is skipped", [tester(first), { name: second, conclusion: "skipped", steps: [] }, left(third)], `${first} ended with skipped.`],
     ["the newest test of a Mac is red and another is green", [tester(first, "failure", before), tester(second), left(third)], `${first} ended with failure.`],
     ["a fourth Mac tests", [left(first), left(second), left(third), tester("platform 4 / platform macos-latest")], "holds the job platform 4 / platform macos-latest"],
@@ -109,11 +110,11 @@ describe("the verdict on a train that asked for several Macs", () => {
 });
 
 describe("the retry of a train that asked for several Macs", () => {
-  const retried = async (requests: readonly Listed[]) => {
+  const retried = async (requests: readonly Listed[], others = succeeded(["tested tree"])) => {
     const run = "repos/ownmcp/ownmcp/actions/runs/7";
     const answers: Readonly<Record<string, unknown>> = {
       [run]: { id: 7, name: "platform", status: "completed", run_attempt: 2, event: "pull_request", head_sha: "a", head_repository: { full_name: "ownmcp/ownmcp" }, pull_requests: [{ head: { sha: "a" } }] },
-      [`${run}/attempts/2/jobs?per_page=100`]: jobsPage([...succeeded(["tested tree"]), ...requests, ...besides]),
+      [`${run}/attempts/2/jobs?per_page=100`]: jobsPage([...others, ...requests, ...besides]),
     };
     const get: Get = async (url) => {
       if (/^repos\/ownmcp\/ownmcp\/check-runs\/\d+\/annotations\?per_page=100$/u.test(url)) return { body: [{ annotation_level: "failure", message: "The job was not acquired by Runner of type hosted even after multiple attempts" }], next: undefined };
@@ -134,6 +135,10 @@ describe("the retry of a train that asked for several Macs", () => {
     ["leaves the Macs alone that left the test", [tester(first), left(second), lost(third)], []],
   ])("%s", async (_, requests, expected) => {
     expect(await retried(requests)).toEqual([...expected]);
+  });
+
+  test("asks again for another lost job beside a green test", async () => {
+    expect(await retried([tester(first)], [lost("tested tree")])).toEqual(again);
   });
 });
 
