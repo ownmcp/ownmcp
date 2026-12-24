@@ -17,6 +17,7 @@
     "./journal": "./journal.ts",
     "./limit-store": "./limit-store.ts",
     "./limits": "./limits.ts",
+    "./log": "./log.ts",
     "./mirror-answers": "./mirror-answers.ts",
     "./mirror-pages": "./mirror-pages.ts",
     "./recipe": "./recipe.ts",

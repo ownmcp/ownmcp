@@ -14,6 +14,7 @@ const open = () => {
     CreateEventW: { args: [ptr, i32, i32, ptr], returns: u64 },
     CloseHandle: { args: [u64], returns: i32 },
     GetLastError: { args: [], returns: u32 },
+    GetShortPathNameW: { args: [ptr, ptr, u32], returns: u32 },
     GetNamedPipeServerProcessId: { args: [u64, ptr], returns: i32 },
     OpenProcess: { args: [u32, i32, u32], returns: u64 },
     GetCurrentProcess: { args: [], returns: u64 },

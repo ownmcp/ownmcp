@@ -1,3 +1,4 @@
+import { said } from "@ownmcp/core/log";
 import type { ByteStreams } from "@ownmcp/front/server";
 import { Context, Effect, Layer, type Scope } from "effect";
 
@@ -52,7 +53,7 @@ export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep)
   let fenced = false;
   let closing = false;
   const held = new Set<(error: Error) => void>();
-  const fenceError = () => new Error("The session ended before this write completed.");
+  const fenceError = () => said`The session ended before this write completed.`;
 
   const forceEnd = () => {
     if (fenced) return;
@@ -115,7 +116,7 @@ export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep)
     });
     if (completed) return;
     forceEnd();
-    throw new Error(`The peer completed no write for ${grace} ms.`);
+    throw said`The peer completed no write for ${grace} ms.`;
   };
 
   const writable = new WritableStream<Uint8Array>({
