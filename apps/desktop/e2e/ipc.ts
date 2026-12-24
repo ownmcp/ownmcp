@@ -1,6 +1,6 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Grant, Principal } from "@ownmcp/contracts/grant";
+import type { AccountState, Grant, Principal } from "@ownmcp/contracts/grant";
 import type { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { checkGrant, listed } from "@ownmcp/core/grant";
 import { Result } from "effect";
@@ -11,7 +11,7 @@ type Listener = { readonly onmessage: (message: unknown) => void };
 
 type Restart = { readonly episode: number; readonly settle: (accepted: boolean) => void };
 
-type Listed = { readonly selector: string; readonly label: string; readonly integration: string; readonly state: "active" | "paused" | "signedOut" | "disconnected" };
+type Listed = { readonly selector: string; readonly label: string; readonly integration: string; readonly state: AccountState };
 
 type Offered = { readonly name: string; readonly effect: "read" | "write"; readonly origins: readonly string[]; readonly group?: string; readonly entities: readonly { readonly id: string; readonly label?: string }[] };
 
@@ -47,8 +47,11 @@ export type MockedShell = {
   failing: CatalogError | null;
   settling: Settling | null;
   accountsFailing: CatalogError | null;
+  unreadableSites: readonly string[];
+  resume: { readonly state: AccountState } | { readonly refused: CatalogError };
   refusing: unknown;
   readonly saves: unknown[];
+  readonly resumes: string[];
   readonly requests: string[];
   readonly calls: CatalogCall[];
   readonly writes: CatalogCall[];
@@ -185,6 +188,21 @@ const reclaimed = (payload: unknown): ReclaimReceipt | { readonly refused: Catal
   };
 };
 
+const unknownIntegration = (integration: string): CatalogError => ({
+  _tag: "InputInvalid",
+  details: [{ origin: "core", text: "No installed integration has this name on this device." }, { origin: "caller", text: integration }],
+  paths: ["/integration"],
+});
+
+const resumed = (account: unknown): unknown => {
+  if (typeof account !== "string") return undefined;
+  const { access, resume, resumes } = window.ownmcpShell;
+  resumes.push(account);
+  if ("refused" in resume) return resume;
+  window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === account ? { ...held, state: resume.state } : held)) };
+  return { account, state: resume.state };
+};
+
 let revisions = 1;
 let attempts = 0;
 
@@ -209,8 +227,11 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return { profiles: window.ownmcpShell.profiles };
     case "account list":
       return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device" })) } : { refused: window.ownmcpShell.accountsFailing };
+    case "account resume":
+      return resumed(channelOf(payload, "account"));
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
+      if (typeof integration === "string" && window.ownmcpShell.unreadableSites.includes(integration)) return { refused: unknownIntegration(integration) };
       const offering = typeof integration === "string" ? access.integrations[integration] : undefined;
       return typeof integration === "string" && offering !== undefined ? { integration, ...offering } : undefined;
     }
@@ -318,8 +339,11 @@ window.ownmcpShell = {
   failing: null,
   settling: null,
   accountsFailing: null,
+  unreadableSites: [],
+  resume: { state: "active" },
   refusing: null,
   saves: [],
+  resumes: [],
   requests: [],
   calls: [],
   writes: [],
