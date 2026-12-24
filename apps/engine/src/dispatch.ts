@@ -3,7 +3,7 @@ import { type Controls, readControlProperties } from "@ownmcp/contracts/controls
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import { markOf } from "@ownmcp/core/account";
 import { type Binding, type Dispatched, type DispatcherOf, layerDispatch, makeSession, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
-import { AccountMarked, AccountPaused, ConnectionReplaced, ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
+import { AccountMarked, AccountPaused, ConnectionReplaced, type Cooldown, ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { said } from "@ownmcp/core/log";
@@ -34,7 +34,7 @@ export type WindowFailure = NoSignIn | WindowOpen | ChromeMissing | SessionUnava
 
 export type WindowEnd = "personClosed" | "engineClosed" | "scopeClosed" | "chromeEnded" | "chromeSilent";
 
-export type SignInRefusal = { readonly _tag: "Denied" } | { readonly _tag: "Throttled"; readonly until: number };
+export type SignInRefusal = { readonly _tag: "Denied" } | ({ readonly _tag: "Throttled" } & Cooldown);
 
 export type SignInWindow = { readonly ended: Effect.Effect<WindowEnd>; readonly asksNoMore: Effect.Effect<SignInRefusal | undefined>; readonly raise: Effect.Effect<void> };
 
