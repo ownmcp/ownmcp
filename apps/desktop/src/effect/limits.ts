@@ -106,9 +106,9 @@ export const LimitsNoDeps = Html.component({
     const write = (id: string, edit: Edit, change: Partial<Model> = {}) => $.evolve({ ...change, edits: { ...(change.edits ?? edits), [id]: edit } });
     const send = (id: string, edit: Edit, change: Partial<Model> = {}) => {
       const row = (change.limits ?? rows)?.find((limit) => idOf(limit) === id);
-      const { draft, sent } = edit;
+      const { draft } = edit;
       if (row === undefined || draft === null) return write(id, { ...edit, draft: null }, change);
-      if (sent !== null || draft.seen === null) return write(id, { ...edit, draft: { ...draft, step: "queued" } }, change);
+      if (draft.seen === null) return write(id, { ...edit, draft: { ...draft, step: "queued" } }, change);
       if (draft.value === draft.seen.limit) return write(id, { ...edit, draft: null }, change);
       return write(id, { draft: null, sent: { value: draft.value, seen: draft.seen }, note: null }, change).run(
         SaveLimit.make({ account: $.props.account, key: row.key, name: row.name, value: draft.value, revision: draft.seen.revision }),
