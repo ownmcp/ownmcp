@@ -39,6 +39,16 @@ test("the report on main counts exactly the macOS jobs of release.yml", async ()
   expect(jobs.map(({ name }) => name)).toEqual([...packageJobs]);
 });
 
+const heardBy = async (file: string): Promise<readonly string[]> => {
+  const names = field(field(field(Bun.YAML.parse(await Bun.file(new URL(file, workflows)).text()), "on"), "workflow_run"), "workflows");
+  if (!Array.isArray(names)) throw new Error(`${file} starts after no workflow.`);
+  return names.map(String).sort();
+};
+
+test("a lost job gets its next try in each workflow with jobs that the verdict counts", async () => {
+  expect(await heardBy("retry.yml")).toEqual((await heardBy("required.yml")).filter((name) => name !== "dependency review"));
+});
+
 test("only platform.yml calls ci.yml, and only after the job that knows a train and a tested tree", async () => {
   const names = (await readdir(workflows)).filter((name) => name.endsWith(".yml"));
   const called = await Promise.all(
