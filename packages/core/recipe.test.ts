@@ -20,7 +20,7 @@ import { MirrorPages } from "./mirror-pages.ts";
 import { type CompileFailure, type CompiledTools, compileRecipe, compileTools, type RecipeContext } from "./recipe.ts";
 import { layerZones } from "./schedule.ts";
 import { always, fencedBy, grantedFor, principal, session } from "./test/dispatch.ts";
-import { budgetOf, runAt, withJournal } from "./test/journal-store.ts";
+import { advance as elapse, budgetOf, runAt, start, withJournal } from "./test/journal-store.ts";
 import { outputOf, type ToolDefinition } from "./tool.ts";
 import { periodWindow } from "./windows.ts";
 
@@ -47,6 +47,14 @@ const accountSent = (operation: Operation): Operation => ({
   request: { ...operation.request, slots: { ...operation.request?.slots, subject: { from: "binding", value: "subject" } } },
 });
 const unmapped = validated({ ...source, auth: { ...source.auth, errors: [{ status: 401, error: "SignedOut" }] } });
+const withErrors = (errors: ReadonlyArray<{ readonly status: number; readonly error: string }>, refusing: ReadonlyArray<number> = [409, 429, 999]) =>
+  validated({
+    ...withOperation("sendMessage", (operation) => ({
+      ...operation,
+      outcomes: Array.isArray(operation["outcomes"]) ? operation["outcomes"].map((outcome: { readonly outcome: string }) => (outcome.outcome === "zeroEffect" ? { ...outcome, status: refusing } : outcome)) : [],
+    })),
+    auth: { ...source.auth, errors },
+  });
 const checkpointed = validated({ ...source, auth: { ...source.auth, checkpoint: [{ text: "Verify it is you" }, { selector: "#/challenge" }] } });
 const located = validated({ ...source, auth: { ...source.auth, checkpoint: [{ location: "/checkpoint/" }] } });
 const cases: ReadonlyArray<ReplayCase> = Result.getOrThrow(validateCases(readFileSync(new URL("cases.json", site)), recipe)).cases;
@@ -264,13 +272,39 @@ describe("the core replay of the fixture site recipe", () => {
     });
   });
 
-  test("a session reply with the text of a checkpoint gives AccountCheckpoint, and Cooldown with the status 429, in the format replay and through the compiled bindings", async () => {
+  test.each([
+    ["no error", [], "RequestDenied"],
+    ["RequestDenied", [{ status: 999, error: "RequestDenied" }], "RequestDenied"],
+    ["SignedOut", [{ status: 999, error: "SignedOut" }], "RequestDenied"],
+    ["UpstreamChanged", [{ status: 999, error: "UpstreamChanged" }], "RequestDenied"],
+    ["Cooldown", [{ status: 999, error: "Cooldown" }], "Cooldown"],
+    ["RateLimited", [{ status: 999, error: "RateLimited" }], "Cooldown"],
+  ])("a 999 that the recipe maps to %s gives the same error for a read and for a rejected write, in the format replay and through the compiled bindings", async (_, errors, error) => {
+    const mapping = withErrors(errors);
+    const answered = async (replayCase: ReplayCase) => {
+      const [format, core] = [await Effect.runPromise(runCase(mapping, replayCase)), await coreCalls(replayCase, mapping)];
+      return { format: JSON.parse(JSON.stringify(format.calls)), core: JSON.parse(JSON.stringify(core.calls)) };
+    };
+    const read = await answered(withReply(caseOf("get_conversation", "found"), 0, { status: 999 }));
+    const write = await answered(withReply(caseOf("send_message", "committed"), 2, { status: 999, json: { applied: false, token: "t-1" } }));
+    const outcome = { _tag: "error", error };
+    expect({ read, write }).toEqual({
+      read: { format: [{ outcome }], core: [{ outcome }] },
+      write: { format: [{ outcome, write: "rejected" }], core: [{ outcome, write: "rejected" }] },
+    });
+  });
+
+  test("a session reply with the text of a checkpoint gives AccountCheckpoint, Cooldown with the status 429 and RequestDenied with the status 999, in the format replay and through the compiled bindings", async () => {
     const answered = async (status: number) => {
       const replayCase = withReply(caseOf("whoami", "signed-in"), 0, { status, text: "Verify it is you" });
       const calls = [(await Effect.runPromise(runCase(checkpointed, replayCase))).calls, (await coreCalls(replayCase, checkpointed)).calls];
       return calls.flat().map(({ outcome }) => (outcome._tag === "error" ? outcome.error : outcome.value));
     };
-    expect({ denied: await answered(403), limited: await answered(429) }).toEqual({ denied: ["AccountCheckpoint", "AccountCheckpoint"], limited: ["Cooldown", "Cooldown"] });
+    expect({ checkpoint: await answered(403), limited: await answered(429), denied: await answered(999) }).toEqual({
+      checkpoint: ["AccountCheckpoint", "AccountCheckpoint"],
+      limited: ["Cooldown", "Cooldown"],
+      denied: ["RequestDenied", "RequestDenied"],
+    });
   });
 
   test("each recorded case gives the caller's own expectation through the compiled bindings", async () => {
@@ -897,6 +931,194 @@ describe("a 429 write under a recipe that maps no 429", () => {
       { first: { error: "Cooldown" }, claims: ["rejected"], later: { error: "Cooldown" } },
       { first: { error: "OutcomeUnknown" }, claims: ["maybe_committed"], later: { error: "Cooldown" } },
     ]);
+  });
+});
+
+describe("an account that the site answered with 999 or 429", () => {
+  const found = caseOf("get_conversation", "found");
+  const committed = caseOf("send_message", "committed");
+  const refused = { applied: false, token: "t-1" };
+
+  const thenServed = (replayCase: ReplayCase, index: number, reply: ReplayCase["exchanges"][number]["reply"]): ReplayCase => ({
+    ...replayCase,
+    exchanges: [...withReply(replayCase, index, reply).exchanges.slice(0, index + 1), ...replayCase.exchanges],
+  });
+
+  const heldUntil = (until: number, replayCase: ReplayCase, document: CompiledRecipe = recipe, controls: ReadonlyArray<Schema.JsonObject> = [{}]) =>
+    scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const origin = recorded(replayCase);
+          const tools = Result.getOrThrow(compileRecipe(document, context));
+          const answers = (generation: "fresh" | "retained", given: ReadonlyArray<Schema.JsonObject>) =>
+            withJournal(
+              file,
+              (journal) =>
+                Effect.gen(function* () {
+                  const before = origin.sent().length;
+                  const dispatcher = yield* dispatcherOf(journal, origin.executor, tools);
+                  const told = yield* Effect.forEach(given, (control) =>
+                    Effect.map(Effect.result(dispatcher.dispatch({ tool: replayCase.tool, input: { ...(isRecord(replayCase.input) ? replayCase.input : {}), ...control } })), (result) => {
+                      if (Result.isSuccess(result)) return "served";
+                      const { _meta, content } = toToolResult(result.failure);
+                      const { class: error, nextAction } = _meta[errorMeta];
+                      const at = nextAction.kind === "wait_until" ? nextAction.until : nextAction.kind === "ask_before_new_attempt" ? nextAction.after : undefined;
+                      const text = JSON.stringify(content);
+                      const [source = "without a source"] = nextAction.kind === "wait_until" ? (/The (?:provider reported|engine computed) this time\./u.exec(text) ?? []) : [""];
+                      return at === undefined ? error : [error, nextAction.kind, at, text.includes(at) ? source : "not in the text"].join(" ").trimEnd();
+                    }),
+                  );
+                  return { told, sent: origin.sent().length - before };
+                }),
+              { generation },
+            );
+          const first = yield* answers("fresh", controls.slice(0, 1));
+          const restarted = yield* answers("retained", controls);
+          yield* elapse(until - start - 1);
+          const last = yield* answers("retained", controls);
+          yield* elapse(1);
+          return { first, restarted, last, after: yield* answers("retained", controls.slice(0, 1)), strays: origin.strays() };
+        }),
+      ),
+    );
+
+  const hour = start + 3_600_000;
+
+  const [computed, reported] = ["The engine computed this time.", "The provider reported this time."];
+
+  test.each([
+    [999, "no Retry-After", {}, hour, computed],
+    [999, "a Retry-After that cannot be read", { "retry-after": "soon" }, hour, computed],
+    [999, "a Retry-After of 120 s", { "retry-after": "120" }, start + 120_000, reported],
+    [429, "no Retry-After", {}, start + 60_000, computed],
+    [429, "a Retry-After that cannot be read", { "retry-after": "soon" }, start + 60_000, computed],
+    [429, "a Retry-After of 120 s", { "retry-after": "120" }, start + 120_000, reported],
+  ])("is held after a %i with %s, by a read and by each read before a write, across a restart, with the source of the time, and the same call sends once when the hold ends", async (status, _, headers, until, source) => {
+    const observed = {
+      read: await heldUntil(until, thenServed(found, 0, { status, headers })),
+      live: await heldUntil(until, thenServed(committed, 0, { status, headers }), recipe, [{ intentId: "i-1" }]),
+      token: await heldUntil(until, thenServed(committed, 1, { status, headers }), recipe, [{ intentId: "i-1" }]),
+    };
+    const waiting = { told: [`Cooldown wait_until ${new Date(until).toISOString()} ${source}`], sent: 0 };
+    const expected = (denied: number, served: number) => ({ first: { told: status === 999 ? ["RequestDenied"] : waiting.told, sent: denied }, restarted: waiting, last: waiting, after: { told: ["served"], sent: served }, strays: [] });
+    expect(observed).toEqual({ read: expected(1, 1), live: expected(1, 3), token: expected(2, 3) });
+  });
+
+  test("is held after the reply to a write, which is never sent again, and an equal write gets the advice that it gets after a 429", async () => {
+    const intents = [{ intentId: "i-1" }, { intentId: "i-2" }];
+    const run = async (status: number, headers: Readonly<Record<string, string>>) => ({
+      undeclared: await heldUntil(hour, thenServed(committed, 2, { status, headers }), recipe, intents),
+      zeroEffect: await heldUntil(hour, thenServed(committed, 2, { status, headers, json: refused }), withErrors([]), intents),
+    });
+    const [denied, limited] = [await run(999, {}), await run(429, { "retry-after": "3600" })];
+    const advice = `Cooldown ask_before_new_attempt ${new Date(hour).toISOString()}`;
+    const expected = (first: string, again: string) => {
+      const held = { told: [again, advice], sent: 0 };
+      return { first: { told: [first], sent: 3 }, restarted: held, last: held, after: { told: [again], sent: 0 }, strays: [] };
+    };
+    expect({ denied, limited }).toEqual({
+      denied: { undeclared: expected("OutcomeUnknown", "OutcomeUnknown"), zeroEffect: expected("RequestDenied", "AttemptRejected") },
+      limited: { undeclared: expected("OutcomeUnknown", "OutcomeUnknown"), zeroEffect: expected(advice, "AttemptRejected") },
+    });
+  });
+
+  const stopped = (status: number, replayCase: ReplayCase, after: string, sentBefore: number) =>
+    inJournal((journal) =>
+      Effect.gen(function* () {
+        const origin = recorded({ ...replayCase, exchanges: [...replayCase.exchanges.slice(0, sentBefore), ...replayCase.exchanges] });
+        const [reached, opened] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const read: Executor["read"] = (request) => {
+          if (request.operation === "getConversation") return Effect.succeed({ status, headers: {}, body: "" });
+          const reply = origin.executor.read(request);
+          return request.operation === after ? Effect.tap(reply, () => Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened))) : reply;
+        };
+        const dispatcher = yield* dispatcherOf(journal, { ...origin.executor, read });
+        const called = (tool: string, input: Json) =>
+          Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool, input }), ({ value }) => value)), (result) => {
+            if (Result.isSuccess(result)) return isRecord(result.success) && "duplicateOf" in result.success ? "duplicate" : "served";
+            const { class: error, nextAction } = toToolResult(result.failure)._meta[errorMeta];
+            return nextAction.kind === "wait_until" ? `${error} until ${nextAction.until}` : error;
+          });
+        const input = { ...(isRecord(replayCase.input) ? replayCase.input : {}), ...(after === "composeToken" ? { intentId: "i-1" } : {}) };
+        const running = yield* Effect.forkChild(called(replayCase.tool, input));
+        yield* Deferred.await(reached);
+        const other = yield* called("get_conversation", found.input ?? {});
+        yield* Deferred.succeed(opened, undefined);
+        const answer = yield* Fiber.join(running);
+        const [sent, claims, history] = [origin.sent().length, yield* journal.claims, yield* journal.extract(session.account)];
+        yield* elapse(status === 999 ? 3_600_000 : 60_000);
+        const again = [yield* called(replayCase.tool, input), ...(after === "composeToken" ? [yield* called(replayCase.tool, input)] : [])];
+        return { other, answer, sent, claim: claims.find(({ operation }) => operation !== "getConversation")?.outcome, counted: history.map(({ requests }) => requests).toSorted(), again, sentAgain: origin.sent().length - sent, strays: origin.strays() };
+      }),
+    );
+
+  test.each([
+    [999, "RequestDenied", hour],
+    [429, `Cooldown until ${new Date(start + 60_000).toISOString()}`, start + 60_000],
+  ])("sends nothing more after a %i to another call, neither the next request of a running read nor a running write after its token, counts only what was sent, and sends the same call once after the hold", async (status, other, until) => {
+    const details = caseOf("list_conversation_details", "two-details");
+    const answer = `Cooldown until ${new Date(until).toISOString()}`;
+    expect({ read: await stopped(status, details, "listConversations", 1), write: await stopped(status, committed, "composeToken", 2) }).toEqual({
+      read: { other, answer, sent: 1, claim: "rejected", counted: [1, 1], again: ["served"], sentAgain: details.exchanges.length, strays: [] },
+      write: { other, answer, sent: 2, claim: "not_sent", counted: [1, 2], again: ["served", "duplicate"], sentAgain: 3, strays: [] },
+    });
+  });
+
+  test.each([
+    ["in its preparation", "preparation", { state: "not_sent", retry: "as_is" }],
+    ["between its marker and its send", "marker", { state: "rejected", retry: "as_is" }],
+    ["in Chrome right before its request", "chrome", { state: "rejected", retry: "as_is" }],
+  ] as const)("a write that a hold reaches %s is not sent and only told to wait, and the same call sends once after the hold", async (_, place, attempt) => {
+    const observed = await inJournal((journal) =>
+      Effect.gen(function* () {
+        const origin = recorded({ ...committed, exchanges: [...committed.exchanges.slice(0, 2), ...committed.exchanges] });
+        const holding = Effect.orDie(journal.coolDown(session.account, "http://127.0.0.1:8787", { until: hour, untilOrigin: "provider" }));
+        let armed = true;
+        const holdsAt = (at: typeof place) =>
+          Effect.suspend(() => {
+            if (!armed || at !== place) return Effect.void;
+            armed = false;
+            return holding;
+          });
+        const executor: Executor = {
+          ...origin.executor,
+          prepare: () => holdsAt("preparation"),
+          write: (request) => Effect.andThen(holdsAt("chrome"), Effect.andThen(request.unpaused ?? Effect.void, origin.executor.write(request))),
+        };
+        const store: Journal = { ...journal, handoff: (claim, send, ...rest) => journal.handoff(claim, Effect.andThen(holdsAt("marker"), send), ...rest) };
+        const dispatcher = yield* dispatcherOf(store, executor);
+        const call = Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool: "send_message", input: { conversation: "c-1", text: "hello", intentId: "i-1" } }), ({ value }) => value)), (result) =>
+          Result.isSuccess(result) ? (isRecord(result.success) && "duplicateOf" in result.success ? "duplicate" : "served") : toToolResult(result.failure)._meta[errorMeta].nextAction.kind,
+        );
+        const first = yield* call;
+        const [claim] = yield* journal.claims;
+        const stored = Option.getOrUndefined(yield* journal.attemptOf(claim?.id ?? ""));
+        const spent = (yield* journal.balances(session.account, budgetOf({ classWindow: periodWindow("utcWeek") }), { class: "message", route: "send" })).class.spent;
+        const [early, sent] = [yield* call, origin.sent().length];
+        yield* elapse(3_600_000);
+        return { first, stored, ...(place === "chrome" ? {} : { spent }), early, sent, second: yield* call, third: yield* call, sentAgain: origin.sent().length - sent, strays: origin.strays() };
+      }),
+    );
+    expect(observed).toEqual({ first: "wait_until", stored: attempt, ...(place === "chrome" ? {} : { spent: 0 }), early: "wait_until", sent: 2, second: "served", third: "duplicate", sentAgain: 3, strays: [] });
+  });
+
+  test("differs from one that got a 403 mapped to RequestDenied or a checkpoint page, where the next call reaches the site at once", async () => {
+    const denying = withErrors([{ status: 403, error: "RequestDenied" }], [409, 429, 403]);
+    const nextAt = async (replayCase: ReplayCase, document: CompiledRecipe, next: ReplayCase = replayCase) =>
+      inJournal((journal) =>
+        Effect.gen(function* () {
+          const origin = recorded(replayCase);
+          const dispatcher = yield* dispatcherOf(journal, origin.executor, Result.getOrThrow(compileRecipe(document, context)));
+          const called = ({ tool, input = {} }: ReplayCase) => Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool, input }), ({ value }) => value)), (result) => (Result.isSuccess(result) ? "served" : result.failure._tag));
+          return [yield* called(replayCase), yield* called(next), origin.sent().length];
+        }),
+      );
+    const observed = {
+      read: await nextAt(thenServed(found, 0, { status: 403 }), denying),
+      write: await nextAt({ ...committed, exchanges: [...withReply(committed, 2, { status: 403, json: refused }).exchanges, ...found.exchanges] }, denying, found),
+      checkpoint: await nextAt(thenServed(caseOf("whoami", "signed-in"), 0, { status: 200, text: "Verify it is you" }), checkpointed),
+    };
+    expect(observed).toEqual({ read: ["RequestDenied", "served", 2], write: ["RequestDenied", "served", 4], checkpoint: ["AccountCheckpoint", "served", 2] });
   });
 });
 

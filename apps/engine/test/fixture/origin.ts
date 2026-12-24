@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { validateRecipe } from "@ownmcp/format/document";
 import { Effect, Result } from "effect";
-import { storeRows } from "../platform-engine.ts";
+import { shifted, storeRows } from "../platform-engine.ts";
 import { composed, composedBehindFront, field, type Front, heldOnce, midweek, pausedCalls, recipeWithAuth, rewritten } from "./harness.ts";
 
 const composes = (expression: string) => expression.includes("/api/compose") && expression.includes('"send":true');
@@ -370,20 +370,40 @@ describe("a site that turns away a signed-in account", () => {
     });
   }, 120_000);
 
-  test("a read answered 999 gives RequestDenied after one request, and the next read reaches the site", async () => {
-    const recipe = recipeWithAuth({ errors: [{ status: 401, error: "SignedOut" }, { status: 429, error: "Cooldown" }, { status: 999, error: "RequestDenied" }] });
+  test("a read or its probe answered 999 gives RequestDenied, the next read names the time and sends nothing, also after a restart, and a read after one hour reaches the site", async () => {
+    const time = shifted();
+    const start = Date.parse("2100-03-10T10:00:00.000Z");
+    const minute = (count: number) => time.at(new Date(start + count * 60_000).toISOString());
+    minute(0);
     const denying = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: (socket) => void socket.end("HTTP/1.1 999 Request denied\r\ncontent-length: 0\r\nconnection: close\r\n\r\n") } });
     try {
-      const seen = await composedBehindFront({ recipe }, async ({ call }, front) => {
+      const seen = await composedBehindFront({ clock: time.clock }, async ({ call, site, restart }, front) => {
+        const sessions = async () => (await Effect.runPromise(site.count("session"))).requests;
         const read = async () => {
-          const { error, meta, result } = await call("get_conversation", { id: "c-1" });
-          return [error ?? field(result, "title"), field(field(meta, "nextAction"), "kind")];
+          const [requests, proofs] = [front.requests().length, await sessions()];
+          const { error, meta, result, text } = await call("get_conversation", { id: "c-1", fresh: true });
+          const until = field(field(meta, "nextAction"), "until");
+          return { answer: error ?? field(result, "title"), requests: front.requests().length - requests, proved: (await sessions()) > proofs, minutes: typeof until === "string" && text.includes(until) ? 5 * Math.floor((Date.parse(until) - start) / 300_000) : undefined };
         };
-        const denied = await front.during({ matches: (_, url) => url.pathname === "/api/conversations/c-1", answer: () => fetch(`http://127.0.0.1:${denying.port}/`) }, read);
-        const requests = front.requests().length;
-        return { denied, requests, next: await read(), after: front.requests().length };
+        const deniedAt = async (path: string, from: number) => {
+          minute(from);
+          const denied = await front.during({ matches: (_, url) => url.pathname === path, answer: () => fetch(`http://127.0.0.1:${denying.port}/`) }, read);
+          const held = await read();
+          await restart();
+          minute(from + 58);
+          const restarted = await read();
+          minute(from + 65);
+          return { denied, held, restarted, later: await read() };
+        };
+        return { read: await deniedAt("/api/conversations/c-1", 0), probe: await deniedAt("/session", 100) };
       });
-      expect(seen).toEqual({ denied: ["RequestDenied", "ask_the_user"], requests: 1, next: ["Pat and Ada", undefined], after: 2 });
+      const held = (minutes: number) => ({ answer: "Cooldown", requests: 0, proved: false, minutes });
+      const later = { answer: "Pat and Ada", requests: 1, proved: true, minutes: undefined };
+      const denied = { answer: "RequestDenied", minutes: undefined };
+      expect(seen).toEqual({
+        read: { denied: { ...denied, requests: 1, proved: true }, held: held(60), restarted: held(60), later },
+        probe: { denied: { ...denied, requests: 0, proved: false }, held: held(160), restarted: held(160), later },
+      });
     } finally {
       denying.stop(true);
     }

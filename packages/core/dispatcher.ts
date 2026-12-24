@@ -8,6 +8,7 @@ import {
   type AccountPaused,
   CeilingReached,
   type CommittedUnreadable,
+  type Cooldown,
   type DecodeFailure,
   type Executor,
   type ExecutorFailure,
@@ -32,7 +33,7 @@ import {
 import { type Authorities, authorize, type Effect as Access, Expired, type Fenced, grantDenied, type GrantDenied, isWrite as grantsWrite, type Scope, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import { spentClasses, type ToolSummary } from "@ownmcp/format/summary";
-import { type Admission, type Admitted, type Budget, type Claim, type HistoryResult, type Journal, type Keys, NotDispatchable, type Occurrence, type RoleReservation, type Settlement, type SpentClasses } from "./journal.ts";
+import { type Admission, type Admitted, type Budget, type Claim, type CoolingDown, type HistoryResult, type Journal, type Keys, NotDispatchable, type Occurrence, type RoleReservation, type Settlement, type SpentClasses } from "./journal.ts";
 import { admitTask, type Balances } from "./limits.ts";
 import { type Answer, type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule, scopeFenceOf } from "./mirror-answers.ts";
 import { MirrorPages, type Paged, type PageFill, type PageRule } from "./mirror-pages.ts";
@@ -52,6 +53,8 @@ export type Dispatcher = { readonly dispatch: (call: ToolCall) => Effect.Effect<
 export const ceilings = { bodyBytes: 786_432, rows: 5_000, resultBytes: 1_044_480, timeMs: 60_000 } as const;
 
 export const retryFallback = 60_000;
+
+const denialFallback = 3_600_000;
 
 type Json = Schema.Json;
 
@@ -210,16 +213,16 @@ const toolErrorOf = (failure: Failure, lost: ToolResultError = outcomeUnknown): 
   return failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure);
 };
 
-const cooldownOf = (failure: Failure) => {
-  if (failure._tag === "Withdrawn" || failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return undefined;
-  if (failure._tag === "Throttled") return failure.until;
-  return failure._tag === "ProofFailed" && failure.failure._tag === "Throttled" ? failure.failure.until : undefined;
+const cooldownOf = (failure: Failure): Cooldown | undefined => {
+  const found = failure._tag === "ProofFailed" ? failure.failure : failure;
+  if (found._tag === "Throttled") return { until: found.until, untilOrigin: found.untilOrigin };
+  return found._tag === "Rejected" ? found.cooldown : undefined;
 };
 
 const historyOf = (failure: Failure): HistoryResult => {
   if (failure._tag === "Withdrawn" || failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return "platformRefused";
   if (failure._tag === "ProofFailed") return historyOf(failure.failure);
-  if (failure._tag === "Throttled") return "cooldown";
+  if (failure._tag === "Throttled" || failure._tag === "CoolingDown") return "cooldown";
   if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "AccountPaused") return "sessionLost";
   return failure._tag === "ReplyLost" || failure._tag === "NotDispatchable" ? "outcomeUnknown" : "platformRefused";
 };
@@ -242,15 +245,19 @@ export const tooLarge = (value: Json, declaredRows = 0) => Math.max(listedIn(val
 const fitted = (value: Json, declared: ReadBinding["rows"] = () => []): Effect.Effect<Json, ToolResultError> => (tooLarge(value, declared(value).length) ? Effect.fail(resultTooLarge) : Effect.succeed(value));
 
 export const cooldownUntil = (reply: SessionReply) =>
-  Effect.map(Clock.currentTimeMillis, (receipt) => {
+  Effect.map(Clock.currentTimeMillis, (receipt): Cooldown => {
     const header = reply.headers["retry-after"];
-    return receipt + (header === undefined ? retryFallback : Result.match(retryAfter(header, receipt), { onSuccess: Duration.toMillis, onFailure: () => retryFallback }));
+    const told = header === undefined ? Option.none() : Result.getSuccess(retryAfter(header, receipt));
+    return Option.match(told, {
+      onNone: () => ({ until: receipt + (reply.status === 999 ? denialFallback : retryFallback), untilOrigin: "core" }),
+      onSome: (wait) => ({ until: receipt + Duration.toMillis(wait), untilOrigin: "provider" }),
+    });
   });
 
 const screened = (request: SessionRequest, reply: SessionReply, mutation: boolean) =>
   Effect.gen(function* () {
     if (reply.status === 429 && mutation) return reply;
-    if (reply.status === 429) return yield* new Throttled({ operation: request.operation, until: yield* cooldownUntil(reply), zeroEffect: false });
+    if (reply.status === 429) return yield* new Throttled({ operation: request.operation, ...(yield* cooldownUntil(reply)), zeroEffect: false });
     if (bytesOf(reply.body) > ceilings.bodyBytes) return yield* new CeilingReached({ operation: request.operation, ceiling: "body" });
     return reply;
   });
@@ -268,11 +275,13 @@ type Charge = { readonly role: string; readonly units: number };
 
 type Charging = { readonly chargeOf: (operation: string) => Charge; readonly spend: (charge: Charge) => Effect.Effect<void>; readonly performed: Map<string, number> };
 
-const gated = (inner: Executor, allowance: Allowance, charging: Charging, whileOpen: WhileOpen): Executor => {
+type Hold = { readonly over: Effect.Effect<void, CoolingDown>; readonly heard: (reply: SessionReply) => Effect.Effect<void> };
+
+const gated = (inner: Executor, allowance: Allowance, charging: Charging, whileOpen: WhileOpen, { over, heard }: Hold): Executor => {
   const spent = new Map<string, number>();
   const seen = new WeakSet<SessionRequest>();
   let total = 0;
-  const unpaused = whileOpen(Effect.void);
+  const watched = { unpaused: Effect.andThen(whileOpen(Effect.void), over), heard };
   const pass =
     <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>, mutation: boolean) =>
     (request: SessionRequest) =>
@@ -286,10 +295,15 @@ const gated = (inner: Executor, allowance: Allowance, charging: Charging, whileO
           seen.add(request);
           charging.performed.set(charge.role, (charging.performed.get(charge.role) ?? 0) + 1);
         }
-        return Effect.flatMap(Effect.andThen(mutation ? Effect.void : charging.spend(charge), timed(request, send({ ...request, unpaused }))), (reply) => screened(request, reply, mutation));
+        return Effect.flatMap(Effect.andThen(mutation ? Effect.void : charging.spend(charge), timed(request, send({ ...request, ...watched }))), (reply) => screened(request, reply, mutation));
       });
   const read = pass(inner.read, false);
-  return { prepare: (request) => whileOpen(inner.prepare({ ...request, unpaused })), read: (request) => whileOpen(read(request)), write: pass(inner.write, true) };
+  const write = pass(inner.write, true);
+  return {
+    prepare: (request) => whileOpen(inner.prepare({ ...request, ...watched })),
+    read: (request) => whileOpen(Effect.andThen(over, read(request))),
+    write: (request) => Effect.andThen(over, write(request)),
+  };
 };
 
 const reservationsOf = (binding: Bound<unknown>): ReadonlyArray<RoleReservation> =>
@@ -352,7 +366,7 @@ const receiptOf = (claim: Claim): Effect.Effect<Dispatched, ToolResultError> => 
   return Effect.fail(claim.outcome === "rejected" || claim.outcome === "not_sent" ? attemptRejected : outcomeUnknown);
 };
 
-const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "SessionUnavailable";
+const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "CoolingDown" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "SessionUnavailable";
 
 const provedUnchanged = (claim: Claim | undefined) => claim !== undefined && (claim.state === "claimed" || claim.outcome === "not_sent" || claim.outcome === "rejected");
 
@@ -451,11 +465,16 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const accepted = <A, E extends { readonly _tag: string }, R>(tool: string, effect: Access, claiming: Effect.Effect<A, E, R>) =>
       sorted(fenced(tool, effect, () => claiming).pipe(Effect.catchTag("Expired", () => Effect.fail(new Stalled()))));
 
-    const coolDown = (binding: Binding, until: number) => Effect.orDie(journal.coolDown(session.account, binding.origin, until));
+    const coolDown = (binding: Binding, cooldown: Cooldown) => Effect.orDie(journal.coolDown(session.account, binding.origin, cooldown));
+
+    const holdOf = (binding: Binding): Hold => ({
+      over: Effect.catchTag(journal.cooled(session.account, binding.origin), "SqlError", Effect.die),
+      heard: (reply) => (reply.status === 429 || reply.status === 999 ? Effect.flatMap(cooldownUntil(reply), (cooldown) => coolDown(binding, cooldown)) : Effect.void),
+    });
 
     const cooledDown = (binding: Binding, failure: Failure) => {
-      const until = cooldownOf(failure);
-      return until === undefined ? Effect.void : coolDown(binding, until);
+      const cooldown = cooldownOf(failure);
+      return cooldown === undefined ? Effect.void : coolDown(binding, cooldown);
     };
 
     const settled = (claim: string, settlement: Settlement, result: HistoryResult) => Effect.orDie(journal.settle(claim, settlement, result));
@@ -490,7 +509,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           if (Result.isFailure(acquired)) return yield* released(claim, acquired.failure);
           const performed = new Map<string, number>();
           const charging: Charging = { chargeOf: chargesOf(binding), spend: ({ role, units }) => Effect.orDie(journal.spend(claim, role, units)), performed };
-          return yield* use(gated(acquired.success, binding.allowance, charging, whileOpen), () => spentOf(binding, performed));
+          return yield* use(gated(acquired.success, binding.allowance, charging, whileOpen, holdOf(binding)), () => spentOf(binding, performed));
         }),
       );
 
@@ -597,14 +616,17 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         const handoff = <A, E>(sending: Effect.Effect<A, E, Admitted | SessionExecutor>) =>
           fenced(tool, "write", (notAfter) =>
             whileOpen(
-              handedOff(
-                claim,
-                Effect.suspend(() => {
-                  marker.set = true;
-                  return Effect.provideService(sending, SessionExecutor, { ...gate, write: (request) => gate.write({ ...request, notAfter }) });
-                }),
-                undefined,
-                tool,
+              Effect.andThen(
+                holdOf(binding).over,
+                handedOff(
+                  claim,
+                  Effect.suspend(() => {
+                    marker.set = true;
+                    return Effect.provideService(sending, SessionExecutor, { ...gate, write: (request) => gate.write({ ...request, notAfter }) });
+                  }),
+                  undefined,
+                  tool,
+                ),
               ),
             ),
           ).pipe(Effect.catchTag("Expired", () => expired));
@@ -637,15 +659,16 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           return yield* Effect.fail(toolErrorOf(failure));
         }
         if (failure._tag === "Throttled" && failure.zeroEffect) {
-          yield* settled(claim, withSpent({ outcome: "rejected", cooldownUntil: failure.until }, spent()), "cooldown");
-          return yield* Effect.fail<ToolResultError>({ _tag: "Cooldown", until: DateTime.makeUnsafe(failure.until), untilOrigin: "provider", attempted: true });
+          yield* settled(claim, withSpent({ outcome: "rejected", cooldown: failure }, spent()), "cooldown");
+          return yield* Effect.fail<ToolResultError>({ _tag: "Cooldown", until: DateTime.makeUnsafe(failure.until), untilOrigin: failure.untilOrigin, attempted: true });
         }
         if (failure._tag === "Throttled") {
-          yield* settled(claim, { outcome: "maybe_committed", cooldownUntil: failure.until }, "cooldown");
+          yield* settled(claim, { outcome: "maybe_committed", cooldown: failure }, "cooldown");
           return yield* Effect.fail(outcomeUnknown);
         }
         if (failure._tag === "Rejected" || failure._tag === "SessionChanged" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
-          yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), historyOf(failure));
+          const cooldown = cooldownOf(failure);
+          yield* settled(claim, withSpent({ outcome: "rejected", ...(cooldown === undefined ? {} : { cooldown }) }, spent()), historyOf(failure));
           return yield* Effect.fail(toolErrorOf(failure));
         }
         yield* settled(claim, { outcome: "maybe_committed" }, "outcomeUnknown");
