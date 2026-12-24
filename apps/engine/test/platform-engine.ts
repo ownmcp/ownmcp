@@ -390,6 +390,7 @@ export const scriptedLease = (acquire: (account: string) => ReturnType<ExecutorL
     forget: (account) => Effect.fail(new SessionUnavailable({ account })),
     rest: () => Effect.void,
     retire: () => Effect.void,
+    renew: (_, change) => Effect.sync(() => change?.()),
     fork: (_, work) => Effect.forkDetach(work),
   };
   return { lease, acquired: () => [...acquired] };

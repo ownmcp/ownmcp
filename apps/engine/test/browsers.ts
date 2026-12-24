@@ -2086,6 +2086,66 @@ describe("an account that rests or leaves", () => {
     expect(observed).toEqual({ left: { account, state: "disconnected" }, answer: "OutcomeUnknown", attempt: expect.objectContaining({ state: "maybe_committed" }), ended: true });
   }, 120_000);
 
+  const mutation = { account: "a", operation: "sendMessage", method: "POST", url: "/api/conversations/c-1/messages", body: JSON.stringify({ text: "beside a renewal" }), headers: { "content-type": "application/json" }, subject: { provider: "x-account", mismatch: 403 } };
+
+  const borrowing = (lease: AccountLease["Service"], origin: string) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      return { ...(yield* Scope.provide(lease.leaseOf("a").acquire(origin), scope)), done: Scope.close(scope, Exit.void) };
+    });
+
+  test("a renewed a keeps its Chrome until the write between its preparation and its send has ended, a second renewal joins the first, reads that come after it wait and share the next Chrome, and b keeps its own", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, read, running, starts } = yield* leased(site);
+        yield* read("b");
+        const call = yield* borrowing(lease, site.origin);
+        const prepared = outcomeOf(yield* Effect.exit(Effect.as(call.prepare(mutation), { status: 200, headers: {}, body: "" })));
+        const changes: Array<number> = [];
+        yield* lease.renew(["a"], () => void changes.push(starts()));
+        const waiting = yield* Effect.forkChild(Effect.all([read("a"), read("a")], { concurrency: 2 }));
+        yield* lease.renew(["a"], () => void changes.push(starts()));
+        yield* Effect.sleep("1 second");
+        const during = { running: running("a"), waits: waiting.pollUnsafe() === undefined, starts: starts() };
+        const sent = outcomeOf(yield* Effect.exit(call.read({ account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })));
+        yield* call.done;
+        return { prepared, changes, during, sent, next: yield* Fiber.join(waiting), starts: starts(), b: running("b") };
+      }),
+    );
+    expect(observed).toEqual({ prepared: 200, changes: [1, 1], during: { running: true, waits: true, starts: 1 }, sent: 200, next: [200, 200], starts: 2, b: true });
+  }, 120_000);
+
+  test("a renewal ends the Chrome of a at its limit under a read that does not end, a retirement ends it at once, and a change that fails leaves a as it was", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, read, running, starts } = yield* leased(site);
+        const stuck = (within: Duration.Input, ends: Effect.Effect<unknown>) =>
+          Effect.gen(function* () {
+            const hold = yield* site.hold("held", "before");
+            const reading = yield* Effect.forkChild(read("a"));
+            yield* hold.reached;
+            const before = starts();
+            const begun = yield* Clock.currentTimeMillis;
+            yield* lease.renew(["a"], undefined, Duration.fromInputUnsafe(within));
+            yield* ends;
+            const cut = yield* Fiber.join(reading);
+            const soon = (yield* Clock.currentTimeMillis) - begun < 20_000;
+            yield* hold.release;
+            return { cut, soon, next: yield* read("a"), started: starts() - before, running: running("a") };
+          });
+        const ends = [yield* stuck("2 seconds", Effect.void), yield* stuck("5 minutes", lease.retire("a"))];
+        const failed = Exit.isFailure(yield* Effect.exit(lease.renew(["a"], () => {
+          throw new Error("The change failed.");
+        })));
+        return { ends, failed, kept: yield* read("a"), starts: starts() };
+      }),
+    );
+    const ended = { cut: expect.stringMatching(/^Session(Changed|Unavailable)$/), soon: true, next: 200, started: 1, running: true };
+    expect(observed).toEqual({ ends: [ended, ended], failed: true, kept: 200, starts: 3 });
+  }, 120_000);
+
   test("a that leaves between two reads loses its Chrome and gets no new one, and b keeps its own", async () => {
     const observed = await withSite(
       Effect.gen(function* () {

@@ -12,7 +12,7 @@ import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { compileRecipe, type CompiledTools } from "@ownmcp/core/recipe";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Context, Deferred, Effect, Exit, Fiber, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
+import { Context, Deferred, type Duration, Effect, Exit, Fiber, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry, AccountSource, type Enrolled } from "./accounts.ts";
 import { type Offer, Offered } from "./offered.ts";
@@ -52,6 +52,7 @@ export class AccountLease extends Context.Service<
     readonly forget: (account: string) => Effect.Effect<void, FolderKept | SessionUnavailable>;
     readonly rest: (account: string) => Effect.Effect<void>;
     readonly retire: (account: string) => Effect.Effect<void>;
+    readonly renew: (accounts: ReadonlyArray<string>, change?: () => void, within?: Duration.Duration) => Effect.Effect<void>;
     readonly fork: <A, E>(account: string, work: Effect.Effect<A, E>) => Effect.Effect<Fiber.Fiber<A, E>>;
   }
 >()("ownmcp/engine/AccountLease") {}
