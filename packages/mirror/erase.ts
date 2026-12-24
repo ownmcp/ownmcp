@@ -166,7 +166,7 @@ export const makeEraser = (options: EraseOptions) => {
       if (outcomes.some(({ _tag }) => _tag === "Held")) return outcomes;
       const removed = outcomes.reduce((total, outcome) => total + (outcome._tag === "Erased" ? outcome.removed : 0), 0);
       const next = selection.some((name) => name === mirrorClass || parts.has(name)) ? freshGeneration() : generation;
-      yield* Effect.uninterruptible(Effect.andThen(fence.erased(account, generation, removed, next), renew(generation, next)));
+      yield* Effect.ignore(Effect.uninterruptible(Effect.andThen(fence.erased(account, generation, removed, next), renew(generation, next))));
       return outcomes;
     });
 
@@ -200,5 +200,5 @@ export const makeEraser = (options: EraseOptions) => {
     Effect.forEach(pending, ({ account, generation }) => handles.exclusive(account, (release, _reopen, _settle, renew) => completed(account, release, renew, fence.erasure(account, generation)))),
   );
 
-  return { erase, left, recovered };
+  return { erase, left, recovered, names: known.map(({ name }) => name) };
 };
