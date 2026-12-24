@@ -5,13 +5,15 @@ import { accountLayout } from "@ownmcp/browser/profile";
 import { accountConnect, accountList, actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { AccountConnectRequest, ConnectPhase } from "@ownmcp/contracts/connect";
 import type { CompiledRecipe } from "@ownmcp/format/document";
+import { ready, unavailable } from "@ownmcp/mirror/credential";
 import { Context, Effect, Exit, Layer, Logger, Result, Schema, Scope } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, enrolmentWith, heldClock, type Reply, scriptedBrowser, type ScriptedBrowser, stableChrome } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
+import { type Disk, onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
-import { keyFile } from "../test/mirror-start.ts";
+import { fileCredentials, keyFile } from "../test/mirror-start.ts";
 import { actionOver, callAction, fixtureRecipe, fixtureRecipes, integration, openIntegration, platformAt, seedAccounts, shifted, storeRows } from "../test/platform-engine.ts";
 import { answerOf, assistantAt, closeAll, decodeAttempts, gate, grantedIn, inRegistry, until } from "../test/registered-accounts.ts";
 import { foldersIn, inFenceFile, keysIn, signedInAs, storesIn } from "../test/saved-accounts.ts";
@@ -518,6 +520,106 @@ describe("a person who repairs an account", () => {
     const rested = await until(async () => browser.rested.length > rests);
     expect({ rested, answers, list, alone, ended, probes: browser.asked.length - (before[0] ?? 0), after: await again.list() }).toEqual({ rested: true, answers: ["AccountPaused", { accounts }], list: { accounts }, alone: before, ended: "connected", probes: 1, after: { accounts } });
   });
+
+  test("whose keyring is locked at the start has the saved label in account list after the unlock, without a restart", async () => {
+    const { root, engine, browser, account } = await withAnn("locked-label");
+    await engine.stop();
+    let locked = true;
+    const again = await startedOn(root, browser, { fixture: { unavailable: () => locked, cause: "ItemLocked" } });
+    const labels = async () => (await again.list()).accounts.map(({ selector, label }) => [selector, label]);
+    const whileLocked = await labels();
+    locked = false;
+    expect({ whileLocked, unlocked: await labels() }).toEqual({ whileLocked: [[account, `${fixtureRecipe.document.name} 1`]], unlocked: [[account, "Work"]] });
+  });
+
+  const slowlyUnlocked = async (label: string) => {
+    const { root, engine, browser, account } = await withAnn(label);
+    await engine.stop();
+    const service = { locked: true, asked: 0 };
+    const { clock, pass, due } = heldClock(500);
+    const keyring = Effect.suspend(() => {
+      service.asked += 1;
+      return Effect.as(Effect.sleep("60 seconds"), service.locked ? unavailable("DefaultLocked") : ready);
+    });
+    const again = await startedOn(root, browser, { clock, fixture: { credentials: { ...fileCredentials(root), keyring }, unavailable: () => service.locked, cause: "ItemLocked" } });
+    const labels = async () => (await again.list()).accounts.map(({ label }) => label);
+    return { account, again, service, pass, limited: (calls: number) => until(async () => service.asked > 0 && due(0.5) === calls), listed: () => within(labels(), 5_000) };
+  };
+
+  const numbered = [`${fixtureRecipe.document.name} 1`];
+
+  test("whose key service does not answer has the accounts by their number after half a second", async () => {
+    const { limited, pass, listed } = await slowlyUnlocked("silent-service");
+    const list = listed();
+    const inTime = await limited(1);
+    await pass(0.5);
+    expect({ inTime, list: await list }).toEqual({ inTime: true, list: numbered });
+  });
+
+  test("whose key service is slow has it asked once by all calls that arrive before its answer", async () => {
+    const { account, again, service, limited, pass, listed } = await slowlyUnlocked("one-look");
+    const together = [listed(), listed(), listed()];
+    const attempts = actionOver(again.target, "attempt list", { tool: "send_message", account });
+    await limited(3);
+    await pass(0.5);
+    const lists = await Promise.all(together);
+    const later = listed();
+    await limited(1);
+    await pass(0.5);
+    const seen = { lists, later: await later, asked: service.asked };
+    await pass(60);
+    expect({ ...seen, attempts: Result.isFailure(await attempts) }).toEqual({ lists: [numbered, numbered, numbered], later: numbered, asked: 1, attempts: true });
+  });
+
+  test("whose key service answers after the limit has the saved label in the next account list", async () => {
+    const { service, limited, pass, listed } = await slowlyUnlocked("late-answer");
+    service.locked = false;
+    const first = listed();
+    await limited(1);
+    await pass(0.5);
+    const early = await first;
+    await pass(60);
+    expect({ early, next: await listed() }).toEqual({ early: numbered, next: ["Work"] });
+  });
+
+  const unlockedWhenFull = async (disk: Disk, clock?: ConnectOptions["clock"]) => {
+    const browser = scriptedBrowser(disk.root);
+    const first = await startedOn(disk.root, browser, { fixture: { carrier: disk.carrier } });
+    const account = await connectedAs(first, browser, "ann", "Work");
+    await first.stop();
+    let locked = true;
+    const keyring = Effect.sync(() => (locked ? unavailable("DefaultLocked") : ready));
+    const again = await startedOn(disk.root, browser, { ...(clock === undefined ? {} : { clock }), fixture: { carrier: disk.carrier, credentials: { ...fileCredentials(disk.root), keyring }, unavailable: () => locked, cause: "ItemLocked" } });
+    disk.fill();
+    locked = false;
+    return {
+      stop: again.stop,
+      labels: async () => (await again.list()).accounts.map(({ label }) => label),
+      attempts: () => answerOf(actionOver(again.target, "attempt list", { tool: "send_message", account })),
+    };
+  };
+
+  test("whose disk is full when the keyring is unlocked has the accounts by their number, and the saved label once there is space", () =>
+    onDisk("full-label", async (disk) => {
+      const { stop, labels, attempts } = await unlockedWhenFull(disk);
+      const [list, beside] = await Promise.all([labels(), attempts()]);
+      disk.free();
+      const after = await labels();
+      await stop();
+      expect({ list, beside, after }).toEqual({ list: numbered, beside: "StorageFull", after: ["Work"] });
+    }));
+
+  test("whose look at the key service failed on a full disk gets a new one with the next call, although the system clock went back", () =>
+    onDisk("full-again", async (disk) => {
+      const { clock, at } = shifted();
+      const { stop, attempts } = await unlockedWhenFull(disk, clock);
+      const refused = await attempts();
+      at(new Date(Date.now() - 3_600_000).toISOString());
+      disk.free();
+      const after = await attempts();
+      await stop();
+      expect({ refused, after }).toEqual({ refused: "StorageFull", after: { attempts: [] } });
+    }));
 
   test("whose key is gone learns that OwnMCP cannot open the data", async () => {
     const { root, engine, browser, account } = await withAnn("key");
