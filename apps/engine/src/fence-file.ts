@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { Clock, Duration, Effect, type Scope } from "effect";
 import { lockError } from "./posix/ffi.ts";
-import { flags, invalidHandle, win32 } from "./windows/ffi.ts";
+import { flags, handleOf, win32 } from "./windows/ffi.ts";
 
 export type Fence = { readonly _tag: "Taken" } | { readonly _tag: "Held" } | { readonly _tag: "Unknown"; readonly reason: string };
 
@@ -19,9 +19,8 @@ export const fenceIn = (data: string) => path.join(data, "engine.fence");
 const takeNative = (file: string): Attempt => {
   const api = win32();
   const name = Buffer.from(`${file}\0`, "utf16le");
-  const handle = api.CreateFileW(name, flags.genericReadWrite, 0, null, openAlways, normalFile, 0n);
-  if (handle !== invalidHandle) return [{ _tag: "Taken" }, () => void api.CloseHandle(handle)];
-  const error = api.GetLastError();
+  const { handle, error } = handleOf(() => api.CreateFileW(name, flags.genericReadWrite, 0, null, openAlways, normalFile, 0n));
+  if (error === undefined) return [{ _tag: "Taken" }, () => void api.CloseHandle(handle)];
   return [error === sharingViolation ? { _tag: "Held" } : { _tag: "Unknown", reason: `CreateFileW failed with error ${error}` }, kept];
 };
 
