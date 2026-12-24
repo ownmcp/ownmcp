@@ -50,7 +50,9 @@ const endIn = async (root: string, engine: Engine, account: string, other: strin
   return { state: await stateIn(engine, account), there: isThere(root, account), persons: identities.map((row) => row.account), removals: removals.length, pending: await engine.inFence((fence) => fence.pending), other: [await stateIn(engine, other), signedInAs(root, other)] };
 };
 
-type Ending = "the retry" | "the same call";
+const endings = ["the retry", "a restart", "a restart on the full disk", "the same call"] as const;
+
+type Ending = (typeof endings)[number];
 
 type State = Awaited<ReturnType<typeof stateIn>>;
 
@@ -63,23 +65,29 @@ const deletions: ReadonlyArray<readonly [string, ReadonlyArray<DataClass>, State
 const deletedAtWrite = (count: number, classes: ReadonlyArray<DataClass>, state: State, ending: Ending) =>
   onDisk("full-delete", async (disk) => {
     const { root } = disk;
-    const { engine, account, other } = await startedIn(root, { fixture: { carrier: disk.carrier }, ...(ending === "the retry" ? { retry } : {}) });
+    const seams: Seams = { fixture: { carrier: disk.carrier }, ...(ending === "the same call" ? {} : { retry }) };
+    const { engine: first, account, other } = await startedIn(root, seams);
     disk.fillAtWrite(count);
-    const answer = await answerOf(engine, account, classes);
+    const answer = await answerOf(first, account, classes);
     const there = isThere(root, account);
-    const listed = await stateIn(engine, account);
-    const waits = (await engine.inFence((fence) => fence.pending)).length > 0;
+    const listed = await stateIn(first, account);
+    const restarts = ending === "a restart" || ending === "a restart on the full disk";
+    if (restarts) await first.close();
+    if (ending === "a restart") disk.free();
+    const engine = restarts ? await engineAt(root, seams) : first;
+    closers.push(engine.close);
+    if (ending === "the retry" || ending === "a restart on the full disk") await Bun.sleep(5 * Duration.toMillis(retry));
     disk.free();
-    const again = ending === "the retry" && waits ? undefined : await answerOf(engine, account, classes);
+    const again = ending !== "the same call" && answer.done ? undefined : await answerOf(engine, account, classes);
     const isOver = async () => (await stateIn(engine, account)) === state && classes.every((name) => !isThere(root, account)[name]) && (await engine.inFence((fence) => fence.pending)).length === 0;
-    const over = await until(isOver);
+    const over = await until(() => isOver().catch(() => false));
     const end = await endIn(root, engine, account, other);
     await engine.close();
     return { met: disk.met(), step: { count, answer, there, listed, again: again?.said, over, end } };
   });
 
 describe("the deletion of the data of an account", () => {
-  test.each(deletions.flatMap(([what, classes, state]) => (["the retry", "the same call"] as const).map((ending) => [what, ending, classes, state] as const)))(
+  test.each(deletions.flatMap(([what, classes, state]) => endings.map((ending) => [what, ending, classes, state] as const)))(
     "%s on a disk that gets full at any write names no class wrongly, and ends by %s once there is space",
     async (what, ending, classes, state) => {
       const steps = [];
@@ -91,6 +99,8 @@ describe("the deletion of the data of an account", () => {
       console.log(`The disk got full at ${steps.length} writes of a deletion ${what}, which ends by ${ending}:`);
       for (const { count, answer, there, listed, again, over, end } of steps) console.log(`  write ${count}: ${answer.said}; left ${both.filter((name) => there[name]).join(" and ") || "nothing"}, listed ${listed}${again === undefined ? "" : `; the same call then ${again}`}; ${over ? "over" : "NOT over"}: ${JSON.stringify(end)}`);
       expect(steps.filter(({ answer, there }) => !isTrue(answer, there)).map(({ count, answer, there }) => ({ count, answer, there }))).toEqual([]);
+      expect(steps.filter(({ answer, there }) => !answer.done && classes.some((name) => !there[name]))).toEqual([]);
+      expect(steps.filter(({ answer, listed }) => answer.said.startsWith("erased") && listed !== "Erased")).toEqual([]);
       expect(steps.map(({ over, end }) => ({ over, state: end.state, there: end.there, pending: end.pending, other: end.other }))).toEqual(
         steps.map(() => ({ over: true, state, there: { browser: !classes.includes("browser"), mirror: !classes.includes("mirror") }, pending: [], other: ["Active", "bob"] })),
       );

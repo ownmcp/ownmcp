@@ -127,6 +127,8 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const erasures = Effect.map(sql<{ readonly account: string }>`SELECT DISTINCT account FROM erasure ORDER BY account`, (rows) => rows.map(({ account }) => account));
 
+  const selectionsOf = (account: string) => Effect.map(sql<{ readonly selection: string }>`SELECT selection FROM erasure WHERE account = ${account}`, (rows) => rows.map(({ selection }) => decodeSelection(selection)));
+
   const erasing = (account: string) => Effect.map(pending, (rows) => rows.some((row) => row.account === account));
 
   const intended = (account: string, generation: string, selection: ReadonlyArray<string>) =>
@@ -149,6 +151,8 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
         ),
       ),
     );
+
+  const superseded = (account: string) => Effect.asVoid(sql`DELETE FROM erasure WHERE account = ${account} AND removed IS NOT NULL`);
 
   const rotating = (account: string, source: string, target: string) => Effect.asVoid(sql`INSERT INTO rotation (account, source, target) VALUES (${account}, ${source}, ${target})`);
 
@@ -282,7 +286,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const removed = ({ folder }: Unnamed) => Effect.asVoid(sql`DELETE FROM removal WHERE folder = ${folder}`);
 
-  return { identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, erasing, intended, erased, rotating, rotations, rotated };
+  return { identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, selectionsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;

@@ -33,9 +33,13 @@ export const CancelledBy = Schema.Literals(["caller", "window", "engine"]);
 
 export type CancelledBy = typeof CancelledBy.Type;
 
+export const ConnectFinish = Schema.Literals(["automatic", "close_window"]);
+
+export type ConnectFinish = typeof ConnectFinish.Type;
+
 export const AccountConnectState = Schema.Union([
   Schema.Struct({ state: Schema.Literal("opening"), ...attempt, wait: Schema.optionalKey(Schema.Literal("running_action")) }),
-  Schema.Struct({ state: Schema.Literal("waiting"), ...attempt, finish: Schema.Literal("close_window") }),
+  Schema.Struct({ state: Schema.Literal("waiting"), ...attempt, finish: ConnectFinish }),
   Schema.Struct({ state: Schema.Literal("checking"), ...attempt }),
   Schema.Struct({ state: Schema.Literal("connected"), ...attempt, account: Schema.String }),
   Schema.Struct({ state: Schema.Literal("cancelled"), ...attempt, by: CancelledBy }),

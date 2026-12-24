@@ -12,7 +12,7 @@ import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { compileRecipe, type CompiledTools } from "@ownmcp/core/recipe";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Context, Deferred, Effect, Exit, type Fiber, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry, AccountSource, type Enrolled } from "./accounts.ts";
 import { type Offer, Offered } from "./offered.ts";
@@ -32,14 +32,16 @@ export class FolderKept extends Schema.TaggedError<FolderKept>()("FolderKept", {
 
 export type WindowFailure = NoSignIn | WindowOpen | ChromeMissing | SessionUnavailable;
 
-export type WindowEnd = "personClosed" | "scopeClosed" | "chromeEnded";
+export type WindowEnd = "personClosed" | "engineClosed" | "scopeClosed" | "chromeEnded" | "chromeSilent";
 
-export type SignInWindow = { readonly ended: Effect.Effect<WindowEnd>; readonly raise: Effect.Effect<void> };
+export type SignInRefusal = { readonly _tag: "Denied" } | { readonly _tag: "Throttled"; readonly until: number };
+
+export type SignInWindow = { readonly ended: Effect.Effect<WindowEnd>; readonly asksNoMore: Effect.Effect<SignInRefusal | undefined>; readonly raise: Effect.Effect<void> };
 
 export type SignInReport =
   | { readonly _tag: "Subject"; readonly subject: string }
-  | { readonly _tag: "SignedOut" | "Checkpoint" | "NoSubject" | "Changed" | "Denied" }
-  | { readonly _tag: "Throttled"; readonly until: number };
+  | { readonly _tag: "SignedOut" | "Checkpoint" | "NoSubject" | "Changed" }
+  | SignInRefusal;
 
 export class AccountLease extends Context.Service<
   AccountLease,
@@ -144,8 +146,10 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
     const opened = (enrolled: Enrolled, scope: CallerScope, rights: { readonly authorities: Fenced; readonly afterSend: Fenced }, journal: Journal) => {
       const { account } = enrolled;
       const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(stores.snapshot(account), () => new SettingsUnavailable()), use));
-      return makeSession(journal, settings, { account, scope, ...rights, whileOpen: turns.whileOpen(account, open(enrolled)), unmarked: unmarked(account) }).pipe(
-        Effect.provideService(ExecutorLease, leases.leaseOf(account)),
+      const whileOpen = turns.whileOpen(account, open(enrolled));
+      const started = (origin: string) => Effect.flatMap(Effect.forkDetach(whileOpen(leases.leaseOf(account).acquire(origin))), Fiber.join);
+      return makeSession(journal, settings, { account, scope, ...rights, whileOpen, unmarked: unmarked(account) }).pipe(
+        Effect.provideService(ExecutorLease, { acquire: started }),
         Effect.provideService(MirrorAnswers, answers),
         Effect.provideService(MirrorPages, pages),
         Effect.provide(layerDispatch),

@@ -6,16 +6,19 @@ import type { Endpoint } from "../src/endpoint.ts";
 import { fencedDaemon, runCommand } from "../src/engine.ts";
 import { ShellControl, SupervisorChannel, supervisorChannel } from "../src/supervised.ts";
 import { type EngineTool, makeToolbox } from "../src/tools.ts";
+import { Transport } from "../src/transport.ts";
+import { failNextPipes, overwriteLastError } from "./pipe-failure.ts";
 import { enrolled, enrolmentOf, fixtureSite, platformAt, scriptedLease, sourceWith } from "./platform-engine.ts";
 
 export type Setup = { readonly writeMs?: number; readonly within?: number; readonly stopHangs?: true; readonly breaksAtStart?: true };
 
-export const Break = Schema.Struct({ how: Schema.Literals(["exception", "rejection", "socket"]), after: Schema.Array(Schema.Number) });
+export const Break = Schema.Struct({ how: Schema.Literals(["exception", "rejection", "socket", "pipe"]), after: Schema.Array(Schema.Number) });
 
 const servers: net.Server[] = [];
 
 const breaking = (how: typeof Break.Type.how) => () => {
   if (how === "socket") return servers.forEach((server) => void server.emit("error", new RangeError("broken")));
+  if (how === "pipe") return failNextPipes();
   if (how === "rejection") return void Promise.reject(new RangeError("broken"));
   throw new RangeError("broken");
 };
@@ -51,7 +54,9 @@ if (import.meta.main) {
     Effect.never,
   );
   const toolbox = setup.breaksAtStart === true ? starting : Effect.flatMap(actionTools, (tools) => makeToolbox({ tools: [...tools, breakTool] }));
-  const daemon = fencedDaemon(toolbox, platformAt(root).place, { target, enrolment: Layer.provideMerge(enrolment, hanging) });
+  const daemon = Effect.updateService(fencedDaemon(toolbox, platformAt(root).place, { target, enrolment: Layer.provideMerge(enrolment, hanging) }), Transport, (transport) =>
+    process.platform === "win32" ? { ...transport, listen: (endpoint, accept, report) => transport.listen(endpoint, (duplex) => (accept(duplex), overwriteLastError()), report) } : transport,
+  );
   await runCommand(
     Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon.pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell)))),
     ["daemon"],

@@ -101,6 +101,30 @@ describe("the pause of an account", () => {
     });
   });
 
+  test("a pause answers after the browser that starts for a cancelled call", async () => {
+    const root = scratch("pause-cancelled");
+    const [account = ""] = await joinedIn(root, 1);
+    grantedIn(root, { [account]: "readWrite" });
+    const site = fixtureSite();
+    const browser = gate();
+    const { target, stateOf } = await startedAt(root, () => Effect.as(browser.wait, site.executor));
+    const { listed, notify, outcome } = await assistantAt(target);
+    void outcome("whoami", { account });
+    await browser.reached;
+    notify("notifications/cancelled", { requestId: 1 });
+    await listed();
+    let answered = false;
+    const pausing = callAction(target, "account pause", { account }).then(() => {
+      answered = true;
+    });
+    const paused = await until(async () => (await stateOf(account)) === "paused");
+    await callAction(target, "account list", {});
+    const early = answered;
+    browser.open();
+    await pausing;
+    expect({ paused, early, requests: site.requests() }).toEqual({ paused: true, early: false, requests: [] });
+  });
+
   test("a pause is on disk while it still waits for a request, and holds after the next start", async () => {
     const root = scratch("pause-stopped");
     const [account = ""] = await joinedIn(root, 1);

@@ -9,12 +9,13 @@ import { AccountRegistry, AccountSource } from "../src/accounts.ts";
 import { Candidates } from "../src/candidates.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { reported } from "../src/identity.ts";
+import { askedBeside } from "../src/sign-in-check.ts";
 import { signInOrigin } from "../src/sign-in-finding.ts";
 import { watchingAt } from "../src/witness.ts";
 import { scriptedBrowser } from "./connect-engine.ts";
 import { signedInAs } from "./saved-accounts.ts";
 
-export type PageAnswer = { readonly status: number; readonly body?: string } | { readonly redirect: string } | { readonly cookie: string; readonly header: string };
+export type PageAnswer = { readonly status: number; readonly body?: string; readonly headers?: Readonly<Record<string, string>> } | { readonly redirect: string } | { readonly cookie: string; readonly header: string };
 
 type Running = { readonly tabs: ReadonlyMap<string, AppChromeTab>; readonly subjects: ReadonlyMap<string, string | undefined> };
 
@@ -35,7 +36,7 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
       const outcomeOf = (request: PageRequest, answer: PageAnswer): Effect.Effect<PageOutcome> => {
         if ("cookie" in answer) return Effect.succeed({ kind: "cookie", name: answer.cookie, header: answer.header, url: request.url });
         requests.push(`${request.method} ${origin === probed ? "" : origin}${new URL(request.url).pathname}`);
-        if ("status" in answer) return Effect.succeed({ kind: "reply", status: answer.status, headers: {}, body: answer.body ?? "{}" });
+        if ("status" in answer) return Effect.succeed({ kind: "reply", status: answer.status, headers: answer.headers ?? {}, body: answer.body ?? "{}" });
         const to = new URL(answer.redirect, origin).href;
         return Effect.as(PubSub.publish(events, { method: "Network.requestWillBeSent", sessionId: "s", params: { request: { url: to }, redirectResponse: { url: request.url, status: 302 } } }), { kind: "redirected" });
       };
@@ -97,23 +98,37 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
       const candidates = yield* Candidates;
       const registry = yield* AccountRegistry;
       running.clear();
+      const heldOf = (account: string) =>
+        Effect.gen(function* () {
+          const held = [...(yield* source.current), ...(yield* candidates.current)].find((one) => one.account === account);
+          return held?.folder === undefined ? yield* new SessionUnavailable({ account }) : { ...held, folder: held.folder };
+        });
+      const bindingOf = ({ account, bindings }: Effect.Success<ReturnType<typeof heldOf>>, origin: string) => {
+        const subject = bindings.find((binding) => binding.origin === origin)?.subject;
+        const proof = Result.getOrThrow(compileRecipe(recipe, { account, device: source.device, generation: 0, subject })).probes[origin];
+        if (proof === undefined) throw new Error(`The recipe declares no probe for ${origin}.`);
+        return { origin, subject, proof, watching: watchingAt(origin, recipe, registry, account, Effect.sync(() => void (rests += 1))) };
+      };
+      scripted.script.beside = (account) =>
+        Effect.gen(function* () {
+          const held = yield* Effect.orDie(heldOf(account));
+          const generation = yield* pageAt(probed, held.folder);
+          return yield* askedBeside(bindingOf(held, probed), { generation, account, targetType: "page" }, { open: Effect.succeed({ targetId: "t" }), close: Effect.void });
+        });
       const chromeOf = (account: string) =>
         Effect.gen(function* () {
           const found = running.get(account);
           if (found !== undefined) return found;
-          const held = [...(yield* source.current), ...(yield* candidates.current)].find((one) => one.account === account);
-          if (held?.folder === undefined) return yield* new SessionUnavailable({ account });
+          const held = yield* heldOf(account);
           starts += 1;
           const tabs = new Map<string, AppChromeTab>();
           const subjects = new Map<string, string | undefined>();
           const made: Running = { tabs, subjects };
           for (const origin of recipe.origins.keys()) {
-            const subject = held.bindings.find((binding) => binding.origin === origin)?.subject;
-            const proof = Result.getOrThrow(compileRecipe(recipe, { account, device: source.device, generation: 0, subject })).probes[origin];
-            if (proof === undefined) return yield* Effect.die(new Error(`The recipe declares no probe for ${origin}.`));
+            const { subject, proof, watching } = bindingOf(held, origin);
             const generation = yield* pageAt(origin, held.folder);
             const current = Effect.sync(() => (running.get(account) === made ? Option.some(generation) : Option.none()));
-            tabs.set(origin, yield* Effect.orDie(bindAppChromeTab({ generation, current, target: "t", targetType: "page", account, origin, proof, ...watchingAt(origin, recipe, registry, account, Effect.sync(() => void (rests += 1))) })));
+            tabs.set(origin, yield* Effect.orDie(bindAppChromeTab({ generation, current, target: "t", targetType: "page", account, origin, proof, ...watching })));
             subjects.set(origin, subject);
           }
           running.set(account, made);

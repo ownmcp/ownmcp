@@ -4,14 +4,17 @@ import path from "node:path";
 import { descriptor, future, type Json, past, type Role, root, sha256, type Signer, signed, signerOf, type Target } from "./metadata.ts";
 
 const names = ["root1", "root2", "root3", "root4", "targets", "snapshot", "timestamp", "timestamp2", "releases", "rogue"] as const;
-type Name = (typeof names)[number];
+const registryNames = ["registryRoot1", "registryRoot2", "registryRoot3", "registryTargets", "registrySnapshot", "registrySnapshot2", "registryTimestamp", "registryTimestamp2"] as const;
+type Name = (typeof names)[number] | (typeof registryNames)[number];
+
+const created = (name: Name) => (name.startsWith("registryRoot") ? generateKeyPairSync("ec", { namedCurve: "P-256" }) : generateKeyPairSync("ed25519")).privateKey;
 
 const loadKeys = (directory: string): Record<Name, Signer> => {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   return Object.fromEntries(
-    names.map((name) => {
+    [...names, ...registryNames].map((name) => {
       const file = path.join(directory, `${name}.pem`);
-      if (!existsSync(file)) writeFileSync(file, generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }), { mode: 0o600 });
+      if (!existsSync(file)) writeFileSync(file, created(name).export({ format: "pem", type: "pkcs8" }), { mode: 0o600 });
       return [name, signerOf(createPrivateKey(readFileSync(file)))];
     }),
   ) as Record<Name, Signer>;
@@ -86,6 +89,36 @@ const write = (directory: string, repository: Repository, keys: Record<Name, Sig
   }
 };
 
+type Registry = {
+  readonly roots: readonly { readonly version: number; readonly text: string }[];
+  readonly versions: Readonly<Record<"targets" | "snapshot" | "timestamp", number>>;
+  readonly signers: Readonly<Record<"targets" | "snapshot" | "timestamp", Signer>>;
+  readonly recipes: string;
+  readonly length?: number;
+};
+
+const writeRegistry = (directory: string, { roots, versions, signers, recipes, length }: Registry) => {
+  rmSync(directory, { recursive: true, force: true });
+  const metadata = path.join(directory, "metadata");
+  const files = path.join(directory, "targets");
+  mkdirSync(metadata, { recursive: true });
+  mkdirSync(files, { recursive: true });
+  const bytes = new Uint8Array(Buffer.from(recipes));
+  const target: Target = { name: "recipes.json", bytes, custom: {} };
+  const common = { spec_version: "1.0.0", expires: future };
+  const targets = signed({ _type: "targets", ...common, version: versions.targets, targets: { [target.name]: descriptor(target, length === undefined ? 0 : length - bytes.length) } }, [signers.targets]);
+  const snapshot = signed({ _type: "snapshot", ...common, version: versions.snapshot, meta: { "targets.json": { version: versions.targets } } }, [signers.snapshot]);
+  const timestamp = signed(
+    { _type: "timestamp", ...common, version: versions.timestamp, meta: { "snapshot.json": { version: versions.snapshot, length: Buffer.byteLength(snapshot), hashes: { sha256: sha256(snapshot) } } } },
+    [signers.timestamp],
+  );
+  for (const { version, text } of roots) writeFileSync(path.join(metadata, `${version}.root.json`), text);
+  writeFileSync(path.join(metadata, `${versions.targets}.targets.json`), targets);
+  writeFileSync(path.join(metadata, `${versions.snapshot}.snapshot.json`), snapshot);
+  writeFileSync(path.join(metadata, "timestamp.json"), timestamp);
+  writeFileSync(path.join(files, `${sha256(bytes)}.${target.name}`), bytes);
+};
+
 const [keysDirectory, output] = process.argv.slice(2);
 if (keysDirectory === undefined || output === undefined) {
   console.error("Usage: bun release/tuf/generate.ts <private key directory outside the repository> <fixture directory>");
@@ -138,4 +171,29 @@ write(
   { ...base, payload: (target) => (target.name.startsWith("releases/") ? new Uint8Array(Buffer.from(Buffer.from(target.bytes).toString().replace("package", "packagf"))) : target.bytes) },
   keys,
 );
+
+const registrySigners = { targets: keys.registryTargets, snapshot: keys.registrySnapshot, timestamp: keys.registryTimestamp };
+const registryRoot = (version: number, signers: typeof registrySigners, by: readonly Signer[]) => ({
+  version,
+  text: signed(
+    root(version, { root: offline(keys.registryRoot1, keys.registryRoot2, keys.registryRoot3), targets: one(signers.targets), snapshot: one(signers.snapshot), timestamp: one(signers.timestamp) }, future, true),
+    by,
+  ),
+});
+const quorum = [keys.registryRoot1, keys.registryRoot3];
+const timestampReplaced = { ...registrySigners, timestamp: keys.registryTimestamp2 };
+const snapshotReplaced = { ...registrySigners, snapshot: keys.registrySnapshot2 };
+const registryFirst = registryRoot(1, registrySigners, quorum);
+const recipes = '{"format":1,"recipes":[],"withdrawn":[]}\n';
+const news = '{"format":1,"recipes":[],"withdrawn":[{"id":"fixture","from":"1.0.0","through":"1.0.3","reason":"Synthetic: Zoë’s entry"}]}\n';
+const registry: Registry = { roots: [registryFirst], versions: { targets: 1, snapshot: 1000, timestamp: 1000 }, signers: registrySigners, recipes };
+const next = { targets: 2, snapshot: 1001, timestamp: 1001 };
+
+writeFileSync(path.join(output, "registry-root.json"), registryFirst.text);
+writeRegistry(path.join(output, "registry-first"), registry);
+writeRegistry(path.join(output, "registry-news"), { ...registry, versions: next, recipes: news });
+writeRegistry(path.join(output, "registry-large"), { ...registry, versions: next, recipes: news, length: 4_000_001 });
+writeRegistry(path.join(output, "registry-timestamp-key"), { ...registry, roots: [registryFirst, registryRoot(2, timestampReplaced, quorum)], versions: { targets: 1, snapshot: 1000, timestamp: 2 }, signers: timestampReplaced });
+writeRegistry(path.join(output, "registry-snapshot-key"), { ...registry, roots: [registryFirst, registryRoot(2, snapshotReplaced, quorum)], versions: { targets: 1, snapshot: 3, timestamp: 1001 }, signers: snapshotReplaced });
+writeRegistry(path.join(output, "registry-one-signature"), { ...registry, roots: [registryFirst, registryRoot(2, timestampReplaced, [keys.registryRoot1])], versions: { ...next, timestamp: 1002 }, signers: timestampReplaced });
 console.log(`Wrote fixtures to ${output}`);

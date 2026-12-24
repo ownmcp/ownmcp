@@ -25,23 +25,17 @@ describe("the error catalog", () => {
       OriginDenied: "origin_denied",
       UpstreamChanged: "upstream_changed",
       OutcomeUnknown: "outcome_unknown",
-      DeviceOffline: "device_offline",
-      RecordingOff: "recording_off",
+      AnswerUnreadable: "answer_unreadable",
       Redirected: "redirected",
       GrantDenied: "grant_denied",
       RecipeRemoved: "recipe_removed",
-      BridgeIncompatible: "bridge_incompatible",
       ResultTooLarge: "result_too_large",
       DesktopAppNotRunning: "desktop_app_not_running",
       InstallationUnavailable: "installation_unavailable",
-      CaptureUnavailable: "capture_unavailable",
       AccountPaused: "account_paused",
       AccountDisconnected: "account_disconnected",
       AccountRequired: "account_required",
-      IntegrationDisabled: "integration_disabled",
-      CapabilityNotGranted: "capability_not_granted",
       CursorExpired: "cursor_expired",
-      ProviderOrderViolation: "provider_order_violation",
       SettingRefused: "setting_refused",
       StorageFull: "storage_full",
       StoreLocked: "store_locked",
@@ -83,6 +77,7 @@ describe("the mapping to tool results", () => {
     [{ _tag: "OutsideSchedule", reason: "noRule" }, { kind: "ask_the_user" }],
     [{ _tag: "UpstreamChanged" }, { kind: "repair_integration" }],
     [{ _tag: "OutcomeUnknown" }, { kind: "check_outcome" }],
+    [{ _tag: "AnswerUnreadable" }, { kind: "ask_the_user" }],
     [{ _tag: "NotSaved" }, { kind: "call_again" }],
     [{ _tag: "AccountPaused" }, { kind: "ask_the_user" }],
   ])("maps %o to its code and next action", (error, nextAction) => {
@@ -184,12 +179,9 @@ describe("the advice of a refusal by grant, scope, pause or limit", () => {
 
   test.each<[ToolResultError, string]>([
     [{ _tag: "GrantDenied" }, askTheUser],
-    [{ _tag: "CapabilityNotGranted" }, "Correct the input, then call again."],
     [{ _tag: "OriginDenied" }, "The integration needs a repair. Do not call it again until it is updated."],
-    [{ _tag: "RecordingOff" }, askTheUser],
     [{ _tag: "AccountPaused" }, askTheUser],
     [{ _tag: "AccountDisconnected", accounts: ["a"] }, askTheUser],
-    [{ _tag: "IntegrationDisabled" }, askTheUser],
     [{ _tag: "OutsideSchedule", reason: "noRule" }, askTheUser],
     [{ _tag: "OutsideSchedule", reason: "noJointOpening" }, askTheUser],
     [{ _tag: "RateLimited", reason: "shareExpired" }, askTheUser],
@@ -213,7 +205,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(52 * 52);
+    expect(pairs).toHaveLength(46 * 46);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable")
@@ -250,6 +242,7 @@ describe("the storage, network, session and settings classes", () => {
     [{ _tag: "StoreLocked", keyringLocked: true }, "store_locked", { kind: "unlock_keyring" }, "Engine advice: Ask the user to unlock the keychain or keyring on the device, then call again, no restart."],
     [{ _tag: "SessionChanged" }, "session_changed", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "SessionUnavailable" }, "session_unavailable", { kind: "ask_the_user" }, askTheUser],
+    [{ _tag: "SessionUnavailable", signIn: true }, "session_unavailable", { kind: "sign_in_again" }, "Engine advice: Ask the user to sign in again at the device, then call again."],
     [{ _tag: "SettingsConflict", read: "limit show" }, "settings_conflict", { kind: "read_current_settings", read: "limit show" }, "Engine advice: Read the current settings through limit show, then edit from the revision it returns."],
     [{ _tag: "SettingHistoryUnavailable", read: "schedule show" }, "setting_history_unavailable", { kind: "read_current_settings", read: "schedule show" }, "Engine advice: Read the current settings through schedule show, then edit from the revision it returns."],
   ])("maps %o to its code, its next action and one advice line", (error, code, nextAction, advice) => {

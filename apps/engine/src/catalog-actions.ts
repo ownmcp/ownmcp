@@ -6,6 +6,7 @@ import { summarize, type ToolSummary } from "@ownmcp/format/summary";
 import { Effect, Option, Order, Result } from "effect";
 import { Installed, type Known } from "./accounts.ts";
 import { Connects } from "./connect.ts";
+import { resumed } from "./platform.ts";
 import { Principal, Profiles, stdio } from "./profiles.ts";
 
 const byText = Order.String;
@@ -23,7 +24,10 @@ export const visibleTo = (known: ReadonlyArray<Known>) =>
     return known.filter(({ account, integration }) => resourceLevel(grant, { kind: "account", account, integration }) !== "none");
   });
 
+const longestLook = "500 millis";
+
 export const listAccounts = Effect.gen(function* () {
+  yield* Effect.timeoutOption(Effect.ignore(resumed), longestLook);
   const installed = yield* Installed;
   const nameOf = (integration: string) => Option.match(installed.integrationOf(integration), { onNone: () => integration, onSome: ({ recipe }) => recipe.document.name });
   const known = yield* visibleTo(yield* installed.known);
