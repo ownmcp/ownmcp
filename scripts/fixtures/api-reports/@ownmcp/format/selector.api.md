@@ -10,12 +10,17 @@ import { Schema } from 'effect';
 // @public (undocumented)
 export interface Body {
     // (undocumented)
+    readonly ambiguous: ReadonlySet<string>;
+    // (undocumented)
     readonly duplicates: ReadonlySet<string>;
     // (undocumented)
     readonly lossy: ReadonlySet<string>;
     // (undocumented)
     readonly value: Json;
 }
+
+// @public (undocumented)
+export const bodyOf: (value: Json) => Body;
 
 // @public (undocumented)
 export const compileSelector: (fragment: string) => Result.Result<Selector, string>;
@@ -25,6 +30,8 @@ export const evaluate: (projection: Projection, text: string, output: Schema.Cod
 
 // @public (undocumented)
 export interface Field {
+    // (undocumented)
+    readonly each?: ReadonlyArray<Field>;
     // (undocumented)
     readonly name: string;
     // (undocumented)
@@ -40,13 +47,17 @@ export type Projection = {
 } | {
     readonly _tag: "fields";
     readonly fields: ReadonlyArray<Field>;
+} | {
+    readonly _tag: "each";
+    readonly selector: Selector;
+    readonly each: ReadonlyArray<Field>;
 };
 
 // @public (undocumented)
 export const readBody: (text: string) => Body | undefined;
 
 // @public (undocumented)
-export const select: (body: Body, selector: Selector) => Result.Result<Json | undefined, SelectionCause>;
+export const select: (body: Body, input: Pick<Selector, "path">) => Result.Result<Json | undefined, SelectionCause>;
 
 // @public (undocumented)
 export type SelectionCause = "malformed" | "ambiguous" | "illTyped" | "missing" | "contract";

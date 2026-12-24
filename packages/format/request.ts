@@ -17,6 +17,17 @@ export type BuildFailure = { readonly _tag: "MissingSlot"; readonly slot: string
 const whole = /^\{([^{}]*)\}$/u;
 const embedded = /\{([^{}]*)\}/gu;
 
+const pair = (name: string, value: string) => new URLSearchParams([[name, value]]).toString();
+const escaped = (text: string) => encodeURIComponent(text.toWellFormed()).replaceAll(/[!'()*]/gu, (mark) => `%${mark.charCodeAt(0).toString(16).toUpperCase()}`);
+const piecesOf = ({ search }: URL) => search.slice(1).split("&").filter((piece) => piece !== "");
+
+const extended = (url: URL, pieces: ReadonlyArray<string>) => {
+  url.search = [...piecesOf(url), ...pieces].join("&");
+  return url;
+};
+
+export const withValues = (url: string, values: ReadonlyArray<{ readonly name: string; readonly value: string }>) => extended(new URL(url), values.map(({ name, value }) => pair(name, value)));
+
 class Missing {
   constructor(readonly slot: string) {}
 }
@@ -53,11 +64,18 @@ export const buildRequest = (operation: Operation, origin: string, valueOf: (slo
   try {
     const route = routeOf(origin, operation.path, required);
     if (Result.isFailure(route)) return Result.fail(route.failure);
-    const url = route.success;
-    for (const { name, value } of operation.request?.query ?? []) {
-      const filled = optional(value);
-      if (filled !== undefined) url.searchParams.append(name, filled);
-    }
+    const pieces = (operation.request?.query ?? []).flatMap((entry) => {
+      if ("value" in entry) {
+        const filled = optional(entry.value);
+        return filled === undefined ? [] : [pair(entry.name, filled)];
+      }
+      const variables = Object.entries(entry.tuple).flatMap(([name, template]) => {
+        const filled = optional(template);
+        return filled === undefined ? [] : [`${name}:${escaped(filled)}`];
+      });
+      return [`${escaped(entry.name)}=(${variables.join(",")})`];
+    });
+    const url = extended(route.success, pieces);
     const headers = Object.fromEntries(
       Object.entries(operation.request?.headers ?? {}).flatMap(([name, template]) => {
         const filled = optional(template);
@@ -89,11 +107,21 @@ export const caseRepeats = (headers: Readonly<Record<string, string>> = {}) => {
 
 export const sameJson = (left: Json, right: Json) => canonicalJson(left) === canonicalJson(right);
 
+const isTuple = (piece: string) => /^[^=]*=\(/u.test(piece);
+const entryOf = (piece: string) => [...new URLSearchParams(piece)];
+
+const sameQuery = (expected: ReadonlyArray<string>, observed: ReadonlyArray<string>) =>
+  expected.length === observed.length &&
+  observed.every((piece, index) => {
+    const recorded = expected[index] ?? "";
+    return isTuple(piece) || isTuple(recorded) ? recorded === piece : sameJson(entryOf(recorded), entryOf(piece));
+  });
+
 const sameUrl = (expected: string, observed: string) => {
   if (!URL.canParse(expected)) return false;
   const left = new URL(expected);
   const right = new URL(observed);
-  return left.origin === right.origin && left.pathname === right.pathname && sameJson([...left.searchParams], [...right.searchParams]);
+  return left.origin === right.origin && left.pathname === right.pathname && sameQuery(piecesOf(left), piecesOf(right));
 };
 
 const sameHeaders = (expected: Readonly<Record<string, string>>, observed: Readonly<Record<string, string>>) =>
