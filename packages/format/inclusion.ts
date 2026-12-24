@@ -91,6 +91,14 @@ const typesOf = (schema: JsonObject): ReadonlySet<Base> => {
 
 const lengthOf = (value: string) => [...value].length;
 
+const choiceSets = new WeakMap<ReadonlyArray<Json>, ReadonlySet<Json>>();
+const holds = (choices: ReadonlyArray<Json>, value: Json) => {
+  if (typeof value === "object" && value !== null) return choices.some((choice) => sameJson(choice, value));
+  const known = choiceSets.get(choices) ?? new Set(choices);
+  choiceSets.set(choices, known);
+  return known.has(value);
+};
+
 export const admits = (schema: Json, definitions: JsonObject, value: Json): boolean => {
   const resolved = resolve(schema, definitions);
   if (resolved === true) return true;
@@ -98,7 +106,7 @@ export const admits = (schema: Json, definitions: JsonObject, value: Json): bool
   const constant = own(resolved, "const");
   if (constant !== undefined && !sameJson(constant, value)) return false;
   const choices = own(resolved, "enum");
-  if (Array.isArray(choices) && !choices.some((choice) => sameJson(choice, value))) return false;
+  if (Array.isArray(choices) && !holds(choices, value)) return false;
   const types = typesOf(resolved);
   const between = (measure: number, low: string, high: string) => measure >= (numberAt(resolved, low) ?? -Infinity) && measure <= (numberAt(resolved, high) ?? Infinity);
   if (value === null) return types.has("null");

@@ -560,6 +560,23 @@ describe("runCase with the format mechanisms", () => {
     ]);
   });
 
+  test("returns the declared fields of each row of a page, and UpstreamChanged for a row without a required one", async () => {
+    const listed = compiled((document) => {
+      declareMechanisms(document);
+      at(document, "operations", "listMessages", "output", "schema", "items", "properties").authors = { type: "array", items: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } };
+      at(document, "operations", "listMessages").projection = { each: "#/messages", fields: { id: "#/id", text: "#/body/text", authors: { each: "#/authors", fields: { name: "#/profile/name" } } } };
+    });
+    const page = (messages: ReadonlyArray<Node>, expected: Node): Node => ({ id: "messages", tool: "list_messages", binding: { subject: "me" }, input: { conversation: "c1" }, expect: expected, exchanges: [exchange("/api/conversations/c1/messages", { messages })] });
+    const verdicts = [
+      await replayed(page([{ id: "m1", body: { text: "a", draft: "b" }, authors: [{ profile: { name: "Ada" }, phone: "2" }], phone: "1" }, { id: "m2" }], { result: { items: [{ id: "m1", text: "a", authors: [{ name: "Ada" }] }, { id: "m2" }] } }), listed),
+      await replayed(page([{ id: "m1" }, { body: { text: "a" } }], { error: "UpstreamChanged" }), listed),
+    ];
+    expect(verdicts.map(summary)).toEqual([
+      { passed: true, attempts: 1, claims: 1, failures: [] },
+      { passed: true, attempts: 1, claims: 1, failures: [] },
+    ]);
+  });
+
   describe("a next link", () => {
     const bound = (values: ReadonlyArray<Node>, input: Node = { conversation: "c1" }, generation = 0) => continuationOf("listMessages", JSON.stringify({ account: "", device: "", generation, input, values }));
     const first = (next: string | undefined, input: Node = { conversation: "c1" }, extra: Node = {}): Node => ({
@@ -1104,5 +1121,58 @@ describe("a denial and a checkpoint by the site", () => {
       { passed: true, failures: [], outcome: "result" },
       { passed: true, failures: [], outcome: "Redirected" },
     ]);
+  });
+});
+
+describe("a query variable that the recipe declares as a tuple", () => {
+  const origin = "http://127.0.0.1:8787";
+  const paged = compiled(
+    (document) =>
+      void (at(document, "operations", "listConversations", "request").query = [
+        { name: "variables", tuple: { count: "{limit}", cursor: "{cursor}" } },
+        { name: "queryId", value: "conversations.1" },
+      ]),
+  );
+  const listed = (id: string, query: string) => caseOf(id, (replayCase) => void (at(replayCase, "exchanges", 0, "request").url = `${origin}/api/conversations?${query}`));
+
+  test("goes out with raw brackets, colons and commas, and without the variable of an empty slot", async () => {
+    const verdicts = await Promise.all([run(listed("first-page", "variables=(count:2)&queryId=conversations.1"), paged), run(listed("second-page", "variables=(count:2,cursor:2)&queryId=conversations.1"), paged)]);
+    expect(verdicts.map(({ passed, failures }) => ({ passed, failures }))).toEqual(verdicts.map(() => ({ passed: true, failures: [] })));
+  });
+
+  test("fails a case that records it with escaped brackets", async () => {
+    const verdict = await run(listed("first-page", "variables=%28count%3A2%29&queryId=conversations.1"), paged);
+    expect({ passed: verdict.passed, kinds: verdict.failures.map(({ kind }) => kind) }).toEqual({ passed: false, kinds: expect.arrayContaining(["mismatch"]) });
+  });
+
+  test("keeps a value with brackets, a colon and a comma as one value", async () => {
+    const found = compiled((document) => {
+      const operation = at(document, "operations", "getConversation");
+      operation.path = "/api/conversations/found";
+      at(operation, "request").query = [{ name: "variables", tuple: { key: "{id}", size: "20" } }];
+    });
+    const verdict = await run(
+      caseOf("found", (replayCase) => {
+        replayCase.input = { id: "a),size:(9" };
+        at(replayCase, "exchanges", 0, "request").url = `${origin}/api/conversations/found?variables=(key:a%29%2Csize%3A%289,size:20)`;
+      }),
+      found,
+    );
+    expect({ passed: verdict.passed, failures: verdict.failures }).toEqual({ passed: true, failures: [] });
+  });
+
+  test("stays raw when the paging value of a next link follows it", async () => {
+    const linked = compiled((document) => void (at(document, "operations", "listMessages", "request").query = [{ name: "variables", tuple: { mailbox: "{conversation}" } }]));
+    const verdict = await run(
+      caseOf("thread-complete", (replayCase) => {
+        const [first, second] = [at(replayCase, "exchanges", 0), at(replayCase, "exchanges", 1)];
+        const messages = `${origin}/api/conversations/c-1/messages?variables=(mailbox:c-1)`;
+        at(first, "request").url = messages;
+        at(first, "reply", "json").next = "messages?variables=(mailbox:c-1)&after=c-1-m2";
+        at(second, "request").url = `${messages}&after=c-1-m2`;
+      }),
+      linked,
+    );
+    expect({ passed: verdict.passed, failures: verdict.failures }).toEqual({ passed: true, failures: [] });
   });
 });

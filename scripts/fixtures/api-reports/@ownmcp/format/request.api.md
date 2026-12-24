@@ -41,6 +41,12 @@ export const matches: (expected: RecordedRequest, observed: ConcreteRequest) => 
 // @public (undocumented)
 export const sameJson: (left: Json, right: Json) => boolean;
 
+// @public (undocumented)
+export const withValues: (url: string, values: ReadonlyArray<{
+    readonly name: string;
+    readonly value: string;
+}>) => URL;
+
 // (No @packageDocumentation comment for this package)
 
 ```
