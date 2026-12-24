@@ -276,6 +276,7 @@ export const darwinTree = (options: Payloads = {}): Tree => {
     ["Contents/Resources/icudt79l.dat", file(synthetic("darwin icu data"))],
     ["Contents/Resources/repair.txt", file(synthetic("darwin repair text"))],
     ["Contents/Resources/guides/local.txt", file(synthetic("darwin setup guide"))],
+    ["Contents/Resources/guides/start-fresh.txt", file(synthetic("darwin fresh start guide"))],
     ["Contents/Resources/bridge.lock.json", file(options.lock ?? lockFixture)],
     ["Contents/Resources/mappings/whatsapp.mjs", file(mappingFixture)],
   ]);
@@ -292,6 +293,7 @@ export const windowsTree = (options: Payloads = {}): Tree =>
     ["icudt79l.dat", file(synthetic("windows icu data"))],
     ["repair.txt", file(synthetic("windows repair text"))],
     ["guides/local.txt", file(synthetic("windows setup guide"))],
+    ["guides/start-fresh.txt", file(synthetic("windows fresh start guide"))],
     ["bridge.lock.json", file(options.lock ?? lockFixture)],
     ["mappings/whatsapp.mjs", file(mappingFixture)],
   ]);
@@ -308,6 +310,7 @@ export const linuxTree = (options: Payloads = {}): Tree =>
     [gstPlugin.member, file(synthetic("linux gstreamer plugin"))],
     ["usr/lib/ownmcp/repair.txt", file(synthetic("linux repair text"))],
     ["usr/lib/ownmcp/guides/local.txt", file(synthetic("linux setup guide"))],
+    ["usr/lib/ownmcp/guides/start-fresh.txt", file(synthetic("linux fresh start guide"))],
     ["usr/share/applications/ownmcp.desktop", file(synthetic("linux desktop entry"))],
     ["usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png", file(synthetic("linux icon 32"))],
     ["usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png", file(synthetic("linux icon 128"))],
