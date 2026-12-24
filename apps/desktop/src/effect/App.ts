@@ -26,6 +26,7 @@ import { Storage } from "./pages/Storage.ts";
 import { Tool } from "./pages/Tool.ts";
 import { AppRoute, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
 import { save, SavedView } from "./saved.ts";
+import { Scrolled } from "./scrolled.ts";
 import { storageCopy } from "./storage.ts";
 import { Icon, type IconData } from "./ui/icon.ts";
 import { ChevronRightIcon, InboxIcon, LayoutGridIcon, SettingsIcon } from "./ui/icons.ts";
@@ -381,7 +382,7 @@ export const App = Html.component({
                 h.h1.ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parent !== null ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
               ),
               Separator(h),
-              h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location, "data-visit": String(model.visit), "data-arrivals": String(model.arrivals) }).children(
+              Scrolled(h, { location, visit: model.visit, arrivals: model.arrivals })(
                 AppRoute.match(model.route, {
                   Inbox: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),
                   Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id, visit: model.visit } }),
