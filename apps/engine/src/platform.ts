@@ -22,7 +22,7 @@ import { type Deletions, deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { WriteJournal } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
-import { described, isStorageFull, type JournalServices, layerMirror, lostOnceSeen, Mirror, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror, storeLockedBy } from "./daemon.ts";
+import { described, isStorageFull, type JournalServices, layerMirror, lostOnceSeen, Mirror, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror, type StoreClosed, storeLockedBy } from "./daemon.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 
 export const journalFile = (installation: string) => path.join(installation, "storage", "dispatch.sqlite");
@@ -35,21 +35,19 @@ export type Readiness = StoreState | "absent";
 
 export type JournalStatus = { readonly readiness: Readiness; readonly cause?: unknown };
 
-type StoreLocked = Extract<LookupFailure, { readonly _tag: "StoreLocked" }>;
-
-const storeLocked: StoreLocked = { _tag: "StoreLocked" };
+const storeLocked: StoreClosed = { _tag: "StoreLocked" };
 
 const outcomeUnknown: LookupFailure = { _tag: "OutcomeUnknown" };
 
 type Use<S, Refusal> = <A, E, R>(work: (store: S) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | Refusal, R>;
 
-type Held<S, Refusal = StoreLocked> = { readonly status: Effect.Effect<JournalStatus>; readonly use: Use<S, Refusal> };
+type Held<S, Refusal = StoreClosed> = { readonly status: Effect.Effect<JournalStatus>; readonly use: Use<S, Refusal> };
 
 export class DeviceJournal extends Context.Service<DeviceJournal, Held<Journal>>()("ownmcp/engine/DeviceJournal") {}
 
-export class SettingsFile extends Context.Service<SettingsFile, Held<SqlClient.SqlClient, StoreLocked | StorageFull>>()("ownmcp/engine/SettingsFile") {}
+export class SettingsFile extends Context.Service<SettingsFile, Held<SqlClient.SqlClient, StoreClosed | StorageFull>>()("ownmcp/engine/SettingsFile") {}
 
-export class DispatchJournal extends Context.Service<DispatchJournal, { readonly use: Use<Journal, StoreLocked | StorageFull> }>()("ownmcp/engine/DispatchJournal") {}
+export class DispatchJournal extends Context.Service<DispatchJournal, { readonly use: Use<Journal, StoreClosed | StorageFull> }>()("ownmcp/engine/DispatchJournal") {}
 
 export class DeviceStores extends Context.Service<
   DeviceStores,
@@ -114,7 +112,7 @@ const deviceOf = <S>(file: string, exit: Exit.Exit<S, unknown>, identity: Identi
     opened: Exit.isSuccess(exit),
     status,
     use: <A, E, R>(work: (store: S) => Effect.Effect<A, E, R>) =>
-      Effect.flatMap(status, ({ readiness, cause }): Effect.Effect<A, E | StoreLocked, R> => (readiness === "ready" && Exit.isSuccess(exit) ? work(exit.value) : Effect.fail(storeLockedBy(cause)))),
+      Effect.flatMap(status, ({ readiness, cause }): Effect.Effect<A, E | StoreClosed, R> => (readiness === "ready" && Exit.isSuccess(exit) ? work(exit.value) : Effect.fail(storeLockedBy(cause)))),
   };
 };
 

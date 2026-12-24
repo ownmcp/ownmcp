@@ -129,7 +129,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
 
     const opened = (enrolled: Enrolled, scope: CallerScope, rights: { readonly authorities: Fenced; readonly afterSend: Fenced }, journal: Journal) => {
       const { account } = enrolled;
-      const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(stores.snapshot(account), () => new SettingsUnavailable()), use));
+      const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(stores.snapshot(account), (error) => new SettingsUnavailable(error._tag === "StoreMissing" ? { missing: true } : {})), use));
       return makeSession(journal, settings, { account, scope, ...rights, whileOpen: turns.whileOpen(account, open(enrolled)) }).pipe(
         Effect.provideService(ExecutorLease, leases.leaseOf(account)),
         Effect.provideService(MirrorAnswers, answers),

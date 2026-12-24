@@ -41,6 +41,7 @@ describe("the error catalog", () => {
       SettingRefused: "setting_refused",
       StorageFull: "storage_full",
       StoreLocked: "store_locked",
+      StoreMissing: "store_missing",
       NetworkUnavailable: "network_unavailable",
       SettingsConflict: "settings_conflict",
       SettingHistoryUnavailable: "setting_history_unavailable",
@@ -208,7 +209,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(50 * 50);
+    expect(pairs).toHaveLength(51 * 51);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning")
@@ -243,6 +244,7 @@ describe("the storage, network, session and settings classes", () => {
     [{ _tag: "StorageFull", store: "the mirror of account A", limit: "cannotGrow" }, "storage_full", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "StoreLocked" }, "store_locked", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "StoreLocked", keyringLocked: true }, "store_locked", { kind: "unlock_keyring" }, "Engine advice: Ask the user to unlock the keychain or keyring on the device, then call again, no restart."],
+    [{ _tag: "StoreMissing", store: "journal" }, "store_missing", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "SessionChanged" }, "session_changed", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "SessionUnavailable" }, "session_unavailable", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "SettingsConflict", read: "limit show" }, "settings_conflict", { kind: "read_current_settings", read: "limit show" }, "Engine advice: Read the current settings through limit show, then edit from the revision it returns."],
@@ -318,6 +320,12 @@ describe("the storage, network, session and settings classes", () => {
       meta: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: ["/expectedRevision"], read: "schedule show" } },
       diagnostics: ['Engine diagnostic: "expectedRevision is missing."', 'Engine diagnostic: "schedule show returns the current revision."'],
     });
+  });
+
+  test("names the missing file to a caller, and no command that a program with a shell could run", () => {
+    const shown = (["journal", "settings", "accounts"] as const).map((store) => lines({ _tag: "StoreMissing", store }).join(" "));
+    expect(shown.map((text) => /\S+\/\S+\.(?:sqlite|db)/u.exec(text)?.[0])).toEqual(["storage/dispatch.sqlite", "storage/settings.sqlite", "fence/fence.db"]);
+    expect(shown.filter((text) => /renew|command/iu.test(text))).toEqual([]);
   });
 
   test("does not send a person whose key is gone to another version of ownmcp", () => {

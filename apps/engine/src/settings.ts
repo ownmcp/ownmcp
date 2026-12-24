@@ -14,6 +14,7 @@ import type { StorageFull } from "@ownmcp/mirror/storage-authority";
 import { Clock, Context, DateTime, Effect, Layer, Option, Semaphore } from "effect";
 import type { SqlClient, SqlError } from "effect/sql";
 import { AccountSource, Recipes } from "./accounts.ts";
+import type { StoreClosed } from "./daemon.ts";
 import { DispatchJournal, SettingsFile } from "./platform.ts";
 
 export type RecipeLimits = RecipeDocument["limits"];
@@ -25,7 +26,7 @@ export interface Stores {
 
 export type StoreLocked = Extract<CatalogError, { readonly _tag: "StoreLocked" }>;
 
-type Unusable = StoreLocked | StorageFull;
+type Unusable = StoreClosed | StorageFull;
 
 const storeLocked: StoreLocked = { _tag: "StoreLocked" };
 

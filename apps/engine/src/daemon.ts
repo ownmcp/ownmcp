@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
-import { catalog, type CatalogError } from "@ownmcp/contracts/errors";
+import { catalog, type CatalogError, type StoreName } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
@@ -103,7 +103,15 @@ export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavai
 
 const unavailableFor = (error: unknown): MirrorState => ({ _tag: "Unavailable", detail: described(error), cause: error });
 
-export const storeLockedBy = (error: unknown): Extract<CatalogError, { readonly _tag: "StoreLocked" }> => (keyringLocked(error) ? { _tag: "StoreLocked", keyringLocked: true } : { _tag: "StoreLocked" });
+type StoreMissing = Extract<CatalogError, { readonly _tag: "StoreMissing" }>;
+
+export type StoreClosed = StoreMissing | Extract<CatalogError, { readonly _tag: "StoreLocked" }>;
+
+export const storeMissing = (store: StoreName): StoreMissing => ({ _tag: "StoreMissing", store });
+
+export const isStoreMissing = (error: unknown): error is StoreMissing => typeof error === "object" && error !== null && "_tag" in error && error._tag === "StoreMissing";
+
+export const storeLockedBy = (error: unknown): StoreClosed => (isStoreMissing(error) ? error : keyringLocked(error) ? { _tag: "StoreLocked", keyringLocked: true } : { _tag: "StoreLocked" });
 
 export class Mirror extends Context.Service<Mirror, { readonly current: Effect.Effect<MirrorState>; readonly opened: Effect.Effect<void>; readonly ensure: Effect.Effect<StartedMirror, unknown> }>()("ownmcp/engine/Mirror") {}
 
@@ -165,6 +173,7 @@ export const isStorageFull = (error: unknown): error is StorageFull => typeof er
 const projected = (error: unknown) => {
   if (error instanceof UnicodeUnavailable || error instanceof CarrierUnavailable || error instanceof StoreRefused) return { tag: error._tag, code: catalog[error._tag].code, reason: error.reason };
   if (error instanceof StoreLocked) return { tag: error._tag, code: catalog.StoreLocked.code, reason: error.cause };
+  if (isStoreMissing(error)) return { tag: error._tag, code: catalog.StoreMissing.code, reason: error.store };
   if (isStorageFull(error)) return { tag: error._tag, code: catalog.StorageFull.code, reason: error.limit };
   return { tag: typeof error === "object" && error !== null && "_tag" in error && typeof error._tag === "string" ? error._tag : "Defect", code: undefined, reason: undefined };
 };

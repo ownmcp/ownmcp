@@ -171,6 +171,7 @@ const texts: Texts = {
       : `The answer was too big for OwnMCP to show. ${look}`,
   OriginDenied: () => "OwnMCP stopped this tool from reaching a site it is not made for. An OwnMCP update can fix this.",
   StoreLocked: ({ keyringLocked }, { again }) => (keyringLocked === true ? `Your device's keychain or keyring is locked, so unlock it first. ${again}` : "OwnMCP cannot open your data. Quit OwnMCP and open it again."),
+  StoreMissing: () => "A file with your OwnMCP data is missing from your device. If you moved it or have a backup, put it back.",
   StorageFull: (_, { again }) => `Your device has no room to save this, so make space first. ${again}`,
   StoreRefused: ({ reason }) =>
     reason === undefined

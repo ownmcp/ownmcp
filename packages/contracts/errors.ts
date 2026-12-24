@@ -26,6 +26,10 @@ export type InputInvalidReason = typeof InputInvalidReason.Type;
 
 const ReadCurrent = { read: SettingsRead };
 
+export const StoreName = Schema.Literals(["journal", "settings", "accounts"]);
+
+export type StoreName = typeof StoreName.Type;
+
 const Unpaused = { accountRuns: Schema.optionalKey(Schema.Literal(true)) };
 
 export const NextAction = Schema.Union([
@@ -74,6 +78,7 @@ export const CatalogError = Schema.Union([
     SettingRefused: { setting: Schema.String },
     StorageFull: { store: Schema.String, limit: Schema.Literals(["volume", "quota", "pageCeiling", "cannotGrow"]), ...Unpaused },
     StoreLocked: { keyringLocked: Schema.optionalKey(Schema.Literal(true)) },
+    StoreMissing: { store: StoreName },
     NetworkUnavailable: {},
     SettingsConflict: ReadCurrent,
     SettingHistoryUnavailable: ReadCurrent,
@@ -137,6 +142,12 @@ const storageLimits: { readonly [L in Member<"StorageFull">["limit"]]: (store: s
   quota: (store) => `The disk quota that covers ${store} is reached. Free space under that quota or raise it; storage show lists the bytes of each store.`,
   pageCeiling: (store) => `${store} reached its configured page ceiling, and its volume may still have space. The store cannot grow past that ceiling; storage show lists its reusable bytes.`,
   cannotGrow: (store) => `${store} could not grow. Free space at its destination; storage show lists the space of each destination.`,
+};
+
+const missingFiles: { readonly [S in StoreName]: string } = {
+  journal: "The file storage/dispatch.sqlite is missing. OwnMCP records there what it sent, so without it OwnMCP cannot say whether an earlier message was sent.",
+  settings: "The file storage/settings.sqlite is missing. OwnMCP keeps the limits and working times of the accounts there.",
+  accounts: "The file fence/fence.db is missing. OwnMCP keeps there which sign-in and which stored data belong to each account.",
 };
 
 const unpaused = ({ accountRuns }: { readonly accountRuns?: true }) => (accountRuns === undefined ? [] : engineText("The account is not paused, so assistants can still use it."));
@@ -216,6 +227,7 @@ export const catalog = {
   SettingRefused: { code: "setting_refused", summary: "The operating system refused a setting of the desktop app.", details: (error) => [{ origin: "core", text: `The setting is ${error.setting}.` }], next: askTheUser },
   StorageFull: { code: "storage_full", summary: "A store could not grow to hold this change.", details: (error) => [...engineText(storageLimits[error.limit](error.store)), ...unpaused(error)], next: askTheUser },
   StoreLocked: { code: "store_locked", summary: "A store this call needs is locked.", next: ({ keyringLocked }): NextAction => (keyringLocked === true ? { kind: "unlock_keyring" } : askTheUser()) },
+  StoreMissing: { code: "store_missing", summary: "A file of OwnMCP that this call needs is missing on this device.", details: ({ store }) => engineText(missingFiles[store]), next: askTheUser },
   NetworkUnavailable: { code: "network_unavailable", summary: "The site gave no answer, and the call had no effect. The user can check the device's internet connection or the site.", next: callAgain },
   SettingsConflict: { code: "settings_conflict", summary: "The edit names a revision that is no longer current or belongs to another target.", next: readCurrentSettings },
   SettingHistoryUnavailable: { code: "setting_history_unavailable", summary: "No earlier value of this setting is kept for the restore.", next: readCurrentSettings },

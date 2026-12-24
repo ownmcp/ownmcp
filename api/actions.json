@@ -11601,17 +11601,5 @@
         }
       }
     }
-  },
-  "breaking": {
-    "base": "sha256:a9902e2d8cb153d1e253e0b82c26a36834178d66742432c6698b662f4696f397",
-    "candidate": "sha256:d06a7df22408faf204b6db837a58f78fe7d2e50a884ba2774ef102cc658f2d23",
-    "names": [
-      "activity device",
-      "account list",
-      "account pause",
-      "account resume",
-      "account disconnect",
-      "settings show"
-    ]
   }
 }
