@@ -5,10 +5,12 @@ import path from "node:path";
 import { GrantAccess } from "@ownmcp/contracts/grant";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Logger, Option, Result, Schema, Scope, Stream } from "effect";
+import { onDisk } from "../test/full-disk.ts";
 import { noEdit } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
 import { unicode } from "../test/mirror-start.ts";
 import { callAction, fixtureLogo, fixtureRecipes, fixtureSite, integration, layerFenceOpen, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../test/platform-engine.ts";
+import { whileHeld } from "../test/registered-accounts.ts";
 import { freshSelector, layerAccountRegistry, layerRegistered, registryFile } from "./account-registry.ts";
 import { AccountRegistry, AccountSource, layerAccounts, Recipes, type Registered } from "./accounts.ts";
 import { PlatformTools } from "./admission.ts";
@@ -332,6 +334,58 @@ process.kill(process.pid, "SIGKILL");
     const version = versionOf(root);
     expect({ version, opened: await within(root, ({ registry }) => rowsOf(registry)), after: versionOf(root) }).toEqual({ version: 1, opened: taken, after: 2 });
   });
+
+  const answerIn = (registry: AccountRegistry) => Effect.runPromise(Effect.match(registry.known, { onFailure: ({ _tag }) => _tag, onSuccess: (rows) => rows }));
+
+  const upgradedAtWrite = (count: number) =>
+    onDisk(`registry-upgrade-${count}`, async (disk) => {
+      versionOne(disk.root);
+      disk.fillAtWrite(count);
+      const step = await within(disk.root, async ({ registry }) => {
+        const first = await answerIn(registry);
+        disk.free();
+        return { first, next: await answerIn(registry) };
+      });
+      return { met: disk.met(), step: { ...step, version: versionOf(disk.root) } };
+    });
+
+  test("one of the first version on a disk that gets full at any write of its upgrade names the full disk, and opens with its accounts as they were in the same run once there is space", async () => {
+    const steps = [];
+    for (let count = 1; ; count += 1) {
+      const { met, step } = await upgradedAtWrite(count);
+      if (!met) break;
+      steps.push(step);
+    }
+    expect(steps.length).toBeGreaterThan(0);
+    expect(steps).toEqual(steps.map(({ first }) => ({ first: first === "StorageFull" ? first : taken, next: taken, version: 2 })));
+    expect(steps.some(({ first }) => first === "StorageFull")).toBe(true);
+  }, 60_000);
+
+  test("one of the first version that a full disk and then another process keep from its upgrade stays as it was, and opens with its accounts as they were in the same run", () =>
+    onDisk("registry-kept", async (disk) => {
+      versionOne(disk.root);
+      disk.fill();
+      const seen = await within(disk.root, async ({ registry }) => {
+        const full = await answerIn(registry);
+        disk.free();
+        const held = await whileHeld(disk.root, () => answerIn(registry));
+        return { full, held, version: versionOf(disk.root), opened: await answerIn(registry) };
+      });
+      expect({ ...seen, after: versionOf(disk.root) }).toEqual({ full: "StorageFull", held: "StoreRefused", version: 1, opened: taken, after: 2 });
+    }));
+
+  test("an event that changes nothing is answered on a full disk, and one that does names the full disk and works once there is space", () =>
+    onDisk("registry-event", async (disk) => {
+      const seen = await within(disk.root, async ({ registry }) => {
+        const account = await enrolledIn(registry);
+        const answerTo = (kind: "SignedInSeen" | "CheckpointSeen") => Effect.runPromise(Effect.match(registry.apply(account, { _tag: kind, connection: 1 }), { onFailure: ({ _tag }) => _tag, onSuccess: ({ _tag }) => _tag }));
+        disk.fill();
+        const full = [await answerTo("SignedInSeen"), await answerTo("CheckpointSeen")];
+        disk.free();
+        return { full, free: [await answerTo("CheckpointSeen"), await answerTo("CheckpointSeen")] };
+      });
+      expect(seen).toEqual({ full: ["Unchanged", "StorageFull"], free: ["Moved", "Unchanged"] });
+    }));
 
   test("a new one takes no account from the log of a lost one", async () => {
     const [lost, root] = [scratch("registry-lost"), scratch("registry-anew")];
