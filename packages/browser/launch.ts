@@ -125,7 +125,7 @@ const native = (executable: string, args: ReadonlyArray<string>, environment: Re
       closePipes: Effect.andThen(requests.end, Effect.sync(chrome.closePipes)),
       alive: Effect.sync(chrome.alive),
       members: Effect.sync(chrome.active),
-      terminate: Effect.sync(chrome.terminate),
+      terminate: Effect.void,
       kill: Effect.sync(chrome.terminate),
     };
     return launched;

@@ -18,6 +18,8 @@ const stopsOf = (executable: string, layout: Layout) =>
     }),
   );
 
+const endingStep = process.platform === "win32" ? 3 : 2;
+
 const posixOnly = test.skipIf(process.platform === "win32");
 
 const held = (directory: string) => {
@@ -112,10 +114,10 @@ describe("ChromeSupervisor with a stand-in browser", () => {
     });
   }, 40_000);
 
-  test("a browser that ignores Browser.close and the closed pipe is ended by step 2 after 5 s, and its helper that outlives it is ended too", async () => {
+  test("a browser that ignores Browser.close and the closed pipe is ended after 5 s, by step 2 or on Windows by step 3, and its helper that outlives it is ended too", async () => {
     await withData(async (data, layout) => {
       const stopped = await stopsOf(standInExecutable(data, "ignores-close"), layout);
-      expect({ ...shape(stopped), afterFirstStep: (stopped.leaderMs ?? 0) >= 5000, left: await holders(layout) }).toEqual({ step: 2, helpersKilled: process.platform !== "win32", zero: true, afterFirstStep: true, left: [] });
+      expect({ ...shape(stopped), afterFirstStep: (stopped.leaderMs ?? 0) >= 5000, left: await holders(layout) }).toEqual({ step: endingStep, helpersKilled: process.platform !== "win32", zero: true, afterFirstStep: true, left: [] });
     });
   }, 60_000);
 
@@ -198,7 +200,7 @@ describe("ChromeSupervisor with a stand-in browser", () => {
     });
   }, 40_000);
 
-  test("a browser that stops reading its requests fails a call over the pipe buffer within the call deadline, and the stop reaches step 2 on time", async () => {
+  test("a browser that stops reading its requests fails a call over the pipe buffer within the call deadline, and the stop ends the browser on time", async () => {
     await withData(async (data, layout) => {
       const observed = await run(
         Effect.gen(function* () {
@@ -212,10 +214,10 @@ describe("ChromeSupervisor with a stand-in browser", () => {
             }),
           );
           const stopped = yield* held.opened.stopped;
-          return { failure: held.failure, withinCall: held.callMs < 4000, step: stopped.step, leaderOnTime: (stopped.leaderMs ?? Infinity) < 10_000, resolved: stopped.resolved };
+          return { failure: held.failure, withinCall: held.callMs < 4000, step: stopped.step, leaderOnTime: (stopped.leaderMs ?? Infinity) < endingStep * 5_000, resolved: stopped.resolved };
         }),
       );
-      expect(observed).toEqual({ failure: "NoAnswer", withinCall: true, step: 2, leaderOnTime: true, resolved: true });
+      expect(observed).toEqual({ failure: "NoAnswer", withinCall: true, step: endingStep, leaderOnTime: true, resolved: true });
     });
   }, 60_000);
 

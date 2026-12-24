@@ -438,7 +438,7 @@ describe("the installed Google Chrome Stable", () => {
     });
   }, 120_000);
 
-  test.skipIf(process.platform === "win32")("a cookie set just before Chrome hangs for 8 s is there after the stop ends Chrome at step 2 and Chrome starts again", async () => {
+  test("a cookie set just before Chrome hangs for 8 s is there after the stop ends Chrome at step 2 and Chrome starts again", async () => {
     await withData(async (_data, layout) => {
       const cookie = { name: "signed-in", value: crypto.randomUUID(), domain: "example.test", path: "/" };
       const ended = await run(
@@ -473,6 +473,19 @@ describe("the installed Google Chrome Stable", () => {
       expect({ step: ended.step, resolved: ended.resolved, kept }).toEqual({ step: 2, resolved: true, kept: [cookie.value] });
     });
   }, 180_000);
+
+  test("a Chrome that hangs for good is ended at step 3 within 35 s, and no process of the profile is left", async () => {
+    await withData(async (_data, layout) => {
+      const ended = await run(
+        Effect.gen(function* () {
+          const opened = yield* Effect.scoped(Effect.tap(generation({ executable, layout, admission: Effect.void }), ({ pid }) => Effect.sync(() => suspend(pid))));
+          return yield* opened.stopped;
+        }),
+      );
+      console.log(`stop of a Chrome that hangs for good: ${JSON.stringify(ended)}`);
+      expect({ step: ended.step, within: (ended.zeroMs ?? Infinity) <= fullStopBudgetMs, left: await holders(layout) }).toEqual({ step: 3, within: true, left: [] });
+    });
+  }, 120_000);
 
   test("a reply frame over the budget fails the generation, and no process of the profile remains", async () => {
     await withData(async (_data, layout) => {
