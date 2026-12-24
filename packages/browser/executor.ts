@@ -40,6 +40,7 @@ export type Binding = {
   readonly proof: ProbeRole;
   readonly bodyCeiling?: number;
   readonly timeLimit?: number;
+  readonly keepsDownloads?: boolean;
   readonly moved?: Effect.Effect<void>;
   readonly witness?: Witness;
 };
@@ -167,7 +168,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
 
     const info = (yield* target).targetInfo;
     if (info.type !== binding.targetType || info.subtype !== undefined) return yield* unavailable;
-    yield* Effect.mapError(browser("Browser.setDownloadBehavior", { behavior: "deny" }), () => unavailable);
+    if (binding.keepsDownloads !== true) yield* Effect.mapError(browser("Browser.setDownloadBehavior", { behavior: "deny" }), () => unavailable);
     const top = yield* topFrame;
     if (originOf(top.url) !== binding.origin) return yield* unavailable;
     const context = yield* world(top.id);

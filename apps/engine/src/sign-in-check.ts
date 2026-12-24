@@ -1,0 +1,29 @@
+import type { Refused } from "@ownmcp/browser/errors";
+import { type Binding, bindAppChromeTab } from "@ownmcp/browser/executor";
+import type { Generation } from "@ownmcp/browser/supervisor";
+import { SessionUnavailable } from "@ownmcp/core/executor";
+import { Duration, Effect } from "effect";
+import { reported } from "./identity.ts";
+import type { CheckAnswer } from "./sign-in-arrival.ts";
+
+const answersWithin = Duration.seconds(1);
+
+const timeLimit = Duration.toMillis(Duration.seconds(15));
+
+const answersAtAll = (chrome: Generation) =>
+  Effect.match(chrome.call("Browser.getVersion", undefined, undefined, answersWithin), { onFailure: ({ _tag }) => _tag === "Refused", onSuccess: () => true });
+
+type Beside = Pick<Binding, "generation" | "account" | "targetType">;
+
+export type HiddenTab = { readonly open: Effect.Effect<{ readonly targetId: string }, SessionUnavailable | Refused>; readonly close: Effect.Effect<void> };
+
+export const askedBeside = (binding: Pick<Binding, "origin" | "proof">, beside: Beside, { open, close }: HiddenTab): Effect.Effect<CheckAnswer> => {
+  const { origin, proof } = binding;
+  const { generation } = beside;
+  const unavailable = new SessionUnavailable({ account: beside.account });
+  const ready = Effect.flatMap(open, ({ targetId }) => bindAppChromeTab({ ...beside, origin, proof, target: targetId, timeLimit, keepsDownloads: true, current: Effect.succeedSome(generation) }));
+  const failed = (probed: boolean) => ({ _tag }: { readonly _tag: string }) =>
+    Effect.map(answersAtAll(generation), (answers): CheckAnswer => (answers ? { _tag: _tag === "Refused" ? "Unopened" : "Unanswered" } : { _tag: "Silent", probed }));
+  const asked = Effect.matchEffect(ready, { onFailure: failed(false), onSuccess: ({ identify }) => Effect.catch(reported(identify, unavailable), failed(true)) });
+  return Effect.ensuring(asked, close);
+};

@@ -1,20 +1,23 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
-import { Effect, Layer, Logger, ManagedRuntime } from "effect";
+import { Duration, Effect, Layer, Logger, ManagedRuntime, Result, Schema } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { AccountId } from "../../../../fixtures/site/state.ts";
 import { holdersOf, processTable } from "../../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../../packages/browser/profile.ts";
-import { chromeBrowser, type ConnectEngine, connectEngineAt, type ConnectOptions } from "../connect-engine.ts";
+import type { Generation } from "../../../../packages/browser/supervisor.ts";
+import { onScreen } from "../../../../packages/browser/test/on-screen.ts";
+import type { Instrument } from "../../src/lease.ts";
+import { chromeBrowser, type ConnectEngine, connectEngineAt, type ConnectOptions, decodeState } from "../connect-engine.ts";
 import { siteRecipeWith } from "../edited-recipe.ts";
 import { scratch } from "../harness.ts";
-import { actionOver, callAction, integration, testEndpoint, watching } from "../platform-engine.ts";
+import { actionOver, callAction, integration, pagesIn, testEndpoint, watching } from "../platform-engine.ts";
 import { answerOf, gate, until } from "../registered-accounts.ts";
-import type { Instrument } from "../../src/lease.ts";
 import { foldersIn, inFenceFile, keysIn, storesIn } from "../saved-accounts.ts";
-import { behindFront, type Front, heldOnce, pausedCalls } from "./harness.ts";
+import { behindFront, type Front, heldOnce, pausedCalls, withheldOnce } from "./harness.ts";
 import { closeByPerson, evaluateIn, settles, signedInAs } from "./person.ts";
+import { windowRecord } from "./window-record.ts";
 
 const closers: Array<() => Promise<unknown>> = [];
 
@@ -28,10 +31,11 @@ const siteRunning = async () => {
   return runtime.runPromise(FixtureSite);
 };
 
-type Beside = { readonly intercept?: Parameters<typeof watching>[0]; readonly around?: Instrument };
+type Beside = { readonly root?: string | undefined; readonly intercept?: Parameters<typeof watching>[0]; readonly around?: Instrument };
 
-const worldAt = async (label: string, origin: string, recipes?: ConnectOptions["recipes"], { intercept, around = (_, chrome) => Effect.succeed(chrome) }: Beside = {}) => {
-  const root = scratch(`connect-chrome-${label}`);
+const plain: Instrument = (_, chrome) => Effect.succeed(chrome);
+
+const worldAt = async (label: string, origin: string, recipes?: ConnectOptions["recipes"], { root = scratch(`connect-chrome-${label}`), intercept, around = plain }: Beside = {}) => {
   const watch = watching(intercept);
   const engine = await connectEngineAt(root, chromeBrowser(root, (account, chrome) => Effect.flatMap(around(account, chrome), (held) => watch.instrument(account, held))), { chromes: "installed", ...(recipes === undefined ? {} : { recipes }) });
   closers.push(engine.stop);
@@ -262,6 +266,327 @@ describe("account connect with Chrome", () => {
     const engine = await connectEngineAt(root, chromeBrowser(root), { chromes: "installed" });
     closers.push(engine.stop);
     expect({ open, left: await settledIn(root), holders: await holdersIn(root, folder), listed: await engine.list() }).toEqual({ open: [true, 1, 1], left: nothing, holders: 0, listed: { accounts: [] } });
+  }, 120_000);
+});
+
+describe("a sign-in that the engine notices", () => {
+  const recipes = new Map([[integration, siteRecipeWith({ "auth.checkpoint": [{ location: "/checkpoint/challenge" }], "auth.signedOut": [{ location: "/login" }] })]]);
+
+  type World = Awaited<ReturnType<typeof worldAt>>;
+
+  type At = Awaited<ReturnType<World["windowOf"]>>;
+
+  const goes = async (at: At, address: string) => {
+    await evaluateIn(at, `void (location.href = ${JSON.stringify(address)})`);
+    await settles(async () => (await evaluateIn(at, "document.readyState === 'complete' && location.pathname + location.search")) === address, `The page ${address}`);
+  };
+
+  const throughStandstill = 45_000;
+
+  const signals = process.platform !== "win32";
+
+  const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ type: Schema.String, url: Schema.String })) });
+
+  const hiddenIn = async ({ generation }: At) =>
+    Schema.decodeUnknownSync(Targets)(await Effect.runPromise(generation.chrome.call("Target.getTargets", { filter: [{}] }))).targetInfos.filter(({ type, url }) => type === "other" && /^(?:about:blank|https?:.*)$/u.test(url)).length;
+
+  const probesAt = (site: Awaited<ReturnType<typeof siteRunning>>) => Effect.runPromise(site.requestsAt("origin", "session"));
+
+  const signsInAt = async ({ engine, windowOf }: World, attempt: string, query: string, reaches: (step: string) => void = () => {}, within?: number) => {
+    const at = await windowOf(attempt);
+    reaches("the login page loads");
+    await goes(at, "/login");
+    reaches("the person signs in");
+    await evaluateIn(at, `void (location.href = "/login/finish?${query}")`);
+    reaches("the window closes by itself and the account connects");
+    return engine.ends(attempt, within);
+  };
+
+  const signedOutIn = async ({ watch, call }: World, account: string) => {
+    await call("whoami", account);
+    const generation = watch.watched().at(-1);
+    const page = generation?.made[0];
+    if (generation === undefined || page === undefined) throw new Error("No Chrome reads for the account.");
+    await evaluateIn({ generation, page }, `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`);
+  };
+
+  const accountIn = (end: Awaited<ReturnType<ConnectEngine["ends"]>>) => {
+    if (!("account" in end)) throw new Error(`The account did not connect: ${JSON.stringify(end)}.`);
+    return end.account;
+  };
+
+  test.each([
+    ["with a navigation", `location.href = "/login/finish?account=a"`],
+    ["in a popup", `open("/login/finish?account=a&popup", "sign-in", "popup,width=480,height=640")`],
+  ])("%s connects the account without a click by the person, and the next call gets its answer", async (_, signIn) => {
+    const { engine, windowOf, call } = await worldOf("noticed", recipes);
+    const attempt = await engine.start({ integration });
+    const at = await windowOf(attempt);
+    await goes(at, "/login");
+    await evaluateIn(at, `void (${signIn})`);
+    const account = accountIn(await engine.ends(attempt));
+    expect(await call("whoami", account)).toEqual(expect.objectContaining({ result: { id: "a" } }));
+  }, 120_000);
+
+  const isAda = (answer: unknown) => Reflect.get(Object(Reflect.get(Object(answer), "result")), "id") === "a";
+
+  const rounds = Number(process.env["OWNMCP_SIGN_IN_ROUNDS"] ?? 1);
+
+  const lostIn = async (site: Awaited<ReturnType<typeof siteRunning>>, round: number) => {
+    const record = windowRecord();
+    const probes = await probesAt(site);
+    let [cookie, step] = ["without an end", ""];
+    const reaches = (next: string) => {
+      step = next;
+      record.notes(`-- the cookie ${cookie}: ${next}`);
+    };
+    const started = (root?: string) => worldAt(`kept-${round}`, site.origin, recipes, { root, around: record.over(plain) });
+    let world = await started();
+    const told = async (what: string) =>
+      [
+        `Round ${round}, the cookie ${cookie}, at the step "${step}": ${what}`,
+        `Probes at the site in this round: ${(await probesAt(site)) - probes}`,
+        "Replies of the engine:",
+        ...world.engine.replies.slice(-12),
+        "Log of the engine:",
+        ...world.engine.logs,
+        ...(await record.report()),
+      ].join("\n");
+    const restarts = async (account: string) => {
+      reaches("the engine starts again");
+      await world.engine.stop();
+      world = await started(world.root);
+      reaches("the next call answers");
+      return world.call("whoami", account);
+    };
+    const signsIn = async (target: Parameters<ConnectEngine["start"]>[0], query: string) => {
+      reaches("the window opens");
+      const end = await signsInAt(world, await world.engine.start(target), query, reaches, throughStandstill);
+      const answer = "account" in end ? await restarts(end.account) : undefined;
+      return { account: "account" in end && isAda(answer) ? end.account : undefined, seen: JSON.stringify({ end, answer }) };
+    };
+    try {
+      const first = await signsIn({ integration }, "account=a");
+      if (first.account === undefined) return [await told(first.seen)];
+      cookie = "with an end";
+      reaches("the person signs out");
+      await signedOutIn(world, first.account);
+      const second = await signsIn({ account: first.account }, "account=a&lasting");
+      return second.account === undefined ? [await told(second.seen)] : [];
+    } catch (cause) {
+      throw new Error(await told(cause instanceof Error ? cause.message : String(cause)), { cause });
+    } finally {
+      await world.engine.stop();
+    }
+  };
+
+  test(`is still there after the engine closed the window and has started again, with a cookie without an end and with one that has an end, ${rounds} times`, async () => {
+    const site = await siteRunning();
+    const lost: Array<string> = [];
+    for (let round = 1; round <= rounds; round++) lost.push(...(await lostIn(site, round)));
+    expect(lost).toEqual([]);
+  }, 60_000 + rounds * 60_000);
+
+  test.skipIf(!signals).each([8, 20])("connects although Chrome stands still for %i seconds right after the sign-in, and the session is still there after a restart of the engine", async (seconds) => {
+    const { root, site, engine, windowOf } = await worldOf(`stands-still-${seconds}`, recipes);
+    const attempt = await engine.start({ integration });
+    const at = await windowOf(attempt);
+    await goes(at, "/login");
+    await evaluateIn(at, `void (location.href = "/login/finish?account=a")`);
+    await settles(async () => (await evaluateIn(at, "location.pathname")) === "/home", "The page after the sign-in");
+    process.kill(at.generation.pid, "SIGSTOP");
+    try {
+      await Bun.sleep(seconds * 1_000);
+    } finally {
+      process.kill(at.generation.pid, "SIGCONT");
+    }
+    const account = accountIn(await engine.ends(attempt, throughStandstill));
+    await engine.stop();
+    const again = await worldAt("stood-still", site.origin, recipes, { root });
+    expect(isAda(await again.call("whoami", account))).toBe(true);
+  }, 120_000);
+
+  test("closes a hidden tab that Chrome names only 8 seconds later, and the one of the next check too", async () => {
+    const site = await siteRunning();
+    let delays = false;
+    const late: Instrument = (_, chrome) => {
+      const call: Generation["call"] = (method, params, sessionId, within) =>
+        Effect.suspend(() => {
+          const answered = chrome.call(method, params, sessionId, within);
+          if (!delays || method !== "Target.createTarget") return answered;
+          delays = false;
+          return Effect.tap(answered, () => Effect.sleep(Duration.seconds(8)));
+        });
+      return Effect.succeed({ ...chrome, call });
+    };
+    const { engine, windowOf } = await worldAt("late-tab", site.origin, recipes, { around: late });
+    const attempt = await engine.start({ integration });
+    const at = await windowOf(attempt);
+    const [tabs, probes] = [await hiddenIn(at), await probesAt(site)];
+    delays = true;
+    await goes(at, "/home");
+    await Bun.sleep(5_000);
+    const during = await hiddenIn(at);
+    await settles(async () => (await probesAt(site)) > probes, "The next check");
+    await Bun.sleep(1_000);
+    expect({ during: during - tabs, after: (await hiddenIn(at)) - tabs, state: stateOf(await engine.follow(attempt)) }).toEqual({ during: 1, after: 0, state: "waiting" });
+  }, 120_000);
+
+  test.skipIf(!signals || rounds < 2)("goes on after the computer slept for 120 seconds during a check, and connects the person who then signs in", async () => {
+    const seen = await behindFront(async (front) => {
+      const root = scratch("connect-chrome-slept");
+      const target = testEndpoint(scratch("connect-chrome-endpoint"));
+      const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "..", "connect-engine.ts"), root, JSON.stringify(target)], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+      closers.push(async () => {
+        child.kill("SIGKILL");
+        await child.exited;
+      });
+      const output = child.stdout.getReader();
+      const line = async () => new TextDecoder().decode((await output.read()).value).trim();
+      await line();
+      const evaluated = (expression: string) => {
+        child.stdin.write(`${expression}\n`);
+        child.stdin.flush();
+        return line();
+      };
+      const { attempt } = decodeState(await callAction(target, "account connect", { integration }));
+      const stateNow = async () => {
+        const reply = await actionOver(target, "account connect", { form: "follow", attempt });
+        if (Result.isFailure(reply)) return reply.failure._tag;
+        const state = decodeState(reply.success);
+        return state.state === "waiting" ? `waiting, ${state.finish}` : state.state;
+      };
+      await settles(async () => (await stateNow()).startsWith("waiting"), "The sign-in window");
+      await settles(async () => (await evaluated("location.origin")) === frontOrigin, "The page of the sign-in window");
+      const { rule, reachedBy, release } = withheldOnce((method, url) => method === "GET" && url.pathname === "/session");
+      return front.during(rule, async () => {
+        await evaluated(`void (location.href = "/next")`);
+        await reachedBy(new Promise(() => {}));
+        const [folder = ""] = foldersIn(root);
+        const { pid }: { readonly pid: number } = JSON.parse(readFileSync(accountLayout(root, folder).record, "utf8"));
+        process.kill(-pid, "SIGSTOP");
+        try {
+          process.kill(child.pid, "SIGSTOP");
+          await Bun.sleep(120_000);
+          process.kill(child.pid, "SIGCONT");
+          await Bun.sleep(3_000);
+        } finally {
+          process.kill(child.pid, "SIGCONT");
+          process.kill(-pid, "SIGCONT");
+        }
+        release();
+        await Bun.sleep(10_000);
+        const awake = await stateNow();
+        await evaluated(`void (location.href = "/login/finish?account=a")`);
+        let end = await stateNow();
+        for (const deadline = Date.now() + throughStandstill; Date.now() < deadline && (end.startsWith("waiting") || end === "checking"); end = await stateNow()) await Bun.sleep(500);
+        return { awake, end };
+      });
+    });
+    expect(seen).toEqual({ awake: "waiting, automatic", end: "connected" });
+  }, 300_000);
+
+  test("waits at a security check with no request, and connects once the person has passed it", async () => {
+    const { site, engine, windowOf } = await worldOf("noticed-check", recipes);
+    const attempt = await engine.start({ integration });
+    const at = await windowOf(attempt);
+    const before = await probesAt(site);
+    await goes(at, "/login");
+    await goes(at, "/checkpoint/challenge/1");
+    await Bun.sleep(3_000);
+    const during = [stateOf(await engine.follow(attempt)), (await probesAt(site)) - before];
+    await evaluateIn(at, `void (location.href = "/login/finish?account=a")`);
+    expect({ during, end: stateOf(await engine.ends(attempt)) }).toEqual({ during: ["waiting", 0], end: "connected" });
+  }, 120_000);
+
+  test("of another person during a repair closes the window too, and ends with AccountIdentityMismatch", async () => {
+    const world = await worldOf("noticed-other", recipes);
+    const account = accountIn(await signsInAt(world, await world.engine.start({ integration }), "account=a"));
+    await signedOutIn(world, account);
+    expect(await signsInAt(world, await world.engine.start({ account }), "account=b")).toEqual({ error: "AccountIdentityMismatch" });
+  }, 120_000);
+
+  test("is asked for in a tab that nobody sees: one window is on the screen during a check, and a click on its cross cancels the sign-in", async () => {
+    const seen = await behindFront(async (front) => {
+      const { engine, windowOf, closes } = await worldAt("noticed-hidden", frontOrigin, recipes);
+      const attempt = await engine.start({ integration });
+      const at = await windowOf(attempt);
+      const { rule, reachedBy, release } = withheldOnce((method, url) => method === "GET" && url.pathname === "/session");
+      const during = await front.during(rule, () =>
+        onScreen(async ({ mostOf }) => {
+          await goes(at, "/home");
+          await reachedBy(engine.ends(attempt));
+          await Bun.sleep(1_000);
+          return { windows: await mostOf(at.generation.pid), pages: (await pagesIn(at.generation)).length };
+        }),
+      );
+      release();
+      return { during, end: await closes(attempt, at), attempt };
+    });
+    expect(seen).toEqual({ during: { windows: 1, pages: 1 }, end: { state: "cancelled", attempt: seen.attempt, by: "window" }, attempt: seen.attempt });
+  }, 120_000);
+
+  test.each([
+    ["signed out", (forward: () => Promise<Response>) => forward()],
+    ["a 429", async () => new Response("{}", { status: 429, headers: { "retry-after": "600" } })],
+  ] as const)("asks the site nothing more after an answer with %s, although its start page asks by itself", async (_, answer) => {
+    const seen = await behindFront(async (front) => {
+      const { engine, windowOf } = await worldAt("noticed-polls", frontOrigin, recipes);
+      const attempt = await engine.start({ integration });
+      const at = await windowOf(attempt);
+      let [loads, news, probes] = [0, 0, 0];
+      const start: Rule = { matches: (method, url) => method === "GET" && url.pathname === "/", answer: () => ((loads += 1), new Response(`<!doctype html><title>News</title><script>setInterval(() => fetch("/news"), 100)</script>`, { headers: { "content-type": "text/html" } })) };
+      const told: Rule = { matches: (_method, url) => url.pathname === "/news", answer: () => ((news += 1), new Response(null, { status: 204 })) };
+      const probe: Rule = { matches: (method, url) => method === "GET" && url.pathname === "/session", answer: (forward) => ((probes += 1), answer(forward)) };
+      return front.during(start, () =>
+        front.during(told, () =>
+          front.during(probe, async () => {
+            await goes(at, "/home");
+            await settles(async () => probes > 0, "The check beside the window");
+            await Bun.sleep(1_500);
+            const before = news;
+            await Bun.sleep(3_000);
+            await engine.cancel(attempt);
+            return { loads, probes, later: news - before };
+          }),
+        ),
+      );
+    });
+    expect(seen).toEqual({ loads: 1, probes: 1, later: 0 });
+  }, 120_000);
+
+  test.skipIf(process.platform === "darwin")("leaves the downloads of the person as they are after a check", async () => {
+    const { site, engine, windowOf } = await worldOf("noticed-download", recipes);
+    const folder = scratch("connect-chrome-downloads");
+    const attempt = await engine.start({ integration });
+    const at = await windowOf(attempt);
+    await Effect.runPromise(at.generation.chrome.call("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: folder }));
+    const before = await probesAt(site);
+    await goes(at, "/home");
+    await settles(async () => (await probesAt(site)) > before, "The check beside the window");
+    await Bun.sleep(1_000);
+    await evaluateIn(at, `void (location.href = "/download")`);
+    await until(async () => existsSync(path.join(folder, "file.txt")));
+    expect(readdirSync(folder)).toEqual(["file.txt"]);
+  }, 120_000);
+
+  test("leaves no Chrome when the person cancels during a check, also while the site has not answered yet", async () => {
+    const seen = await behindFront(async (front) => {
+      const { root, engine, windowOf } = await worldAt("noticed-cancel", frontOrigin, recipes);
+      const attempt = await engine.start({ integration });
+      const at = await windowOf(attempt);
+      const [folder = ""] = foldersIn(root);
+      const { rule, reachedBy, release } = withheldOnce((method, url) => method === "GET" && url.pathname === "/session");
+      return front.during(rule, async () => {
+        await goes(at, "/home");
+        await reachedBy(engine.ends(attempt));
+        const cancelled = stateOf(await engine.cancel(attempt));
+        const ended = await until(async () => (await holdersIn(root, folder)) === 0);
+        release();
+        return { cancelled, ended, left: await settledIn(root) };
+      });
+    });
+    expect(seen).toEqual({ cancelled: "cancelled", ended: true, left: nothing });
   }, 120_000);
 });
 

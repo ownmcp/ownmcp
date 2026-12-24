@@ -856,12 +856,11 @@ describe("the sign-in window of an account", () => {
     }
   };
 
-  const requestsAt = (site: FixtureSite["Service"], operation: "page" | "seen" | "session" | "status") => Effect.runPromise(Effect.map(site.count(operation), ({ requests }) => requests));
+  const requestsAt = (site: FixtureSite["Service"], operation: "page" | "session" | "status") => Effect.runPromise(Effect.map(site.count(operation), ({ requests }) => requests));
 
   const signInAt = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }) => {
     await settles(async () => (await evaluateIn(generation, page, "location.origin")) === site.origin, "The page of the sign-in window");
-    await evaluateIn(generation, page, `void (location.href = "/open/sign-in")`);
-    await settles(async () => (await requestsAt(site, "seen")) > 0, "The sign-in");
+    await evaluateIn(generation, page, `fetch("/open/sign-in").then(({ status }) => status)`);
   };
 
   const sessionInWindow = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }, account = "a") => {
@@ -871,8 +870,7 @@ describe("the sign-in window of an account", () => {
 
   const signInFromAway = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }) => {
     await settles(async () => (await evaluateIn(generation, page, "location.origin")) === site.secondOrigin, "The page on the other origin");
-    await evaluateIn(generation, page, `void (location.href = ${JSON.stringify(`${site.origin}/open/sign-in`)})`);
-    await settles(async () => (await requestsAt(site, "seen")) > 0, "The sign-in");
+    await evaluateIn(generation, page, `fetch(${JSON.stringify(`${site.origin}/open/sign-in`)}, { mode: "no-cors", credentials: "include" }).then(({ type }) => type)`);
   };
 
   const windowInOwnChrome = async ({ time, window, signInPage }: Pick<AccountEngine, "time"> & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {

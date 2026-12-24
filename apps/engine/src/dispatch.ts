@@ -32,14 +32,16 @@ export class FolderKept extends Schema.TaggedError<FolderKept>()("FolderKept", {
 
 export type WindowFailure = NoSignIn | WindowOpen | ChromeMissing | SessionUnavailable;
 
-export type WindowEnd = "personClosed" | "scopeClosed" | "chromeEnded";
+export type WindowEnd = "personClosed" | "engineClosed" | "scopeClosed" | "chromeEnded" | "chromeSilent";
 
-export type SignInWindow = { readonly ended: Effect.Effect<WindowEnd>; readonly raise: Effect.Effect<void> };
+export type SignInRefusal = { readonly _tag: "Denied" } | { readonly _tag: "Throttled"; readonly until: number };
+
+export type SignInWindow = { readonly ended: Effect.Effect<WindowEnd>; readonly asksNoMore: Effect.Effect<SignInRefusal | undefined>; readonly raise: Effect.Effect<void> };
 
 export type SignInReport =
   | { readonly _tag: "Subject"; readonly subject: string }
-  | { readonly _tag: "SignedOut" | "Checkpoint" | "NoSubject" | "Changed" | "Denied" }
-  | { readonly _tag: "Throttled"; readonly until: number };
+  | { readonly _tag: "SignedOut" | "Checkpoint" | "NoSubject" | "Changed" }
+  | SignInRefusal;
 
 export class AccountLease extends Context.Service<
   AccountLease,
