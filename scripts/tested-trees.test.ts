@@ -64,19 +64,78 @@ test.each<[string, Run]>([
   expect(await found(run)).toBeUndefined();
 });
 
-const comparison = async (): Promise<string> => {
-  const workflow = Bun.YAML.parse(await Bun.file(new URL("../.github/workflows/release.yml", import.meta.url)).text());
-  const steps = field(field(field(workflow, "jobs"), "inputs"), "steps");
-  const script = Array.isArray(steps) ? field(steps.find((step) => field(step, "name") === "Compare the tree of the train with the tree under test"), "run") : undefined;
-  if (typeof script !== "string") throw new Error("release.yml compares no trees.");
-  return script;
+const root = join(import.meta.dir, "..");
+const workflow = async (file: string): Promise<unknown> => Bun.YAML.parse(await Bun.file(join(root, ".github/workflows", file)).text());
+const inputs = async (): Promise<unknown> => field(field(await workflow("release.yml"), "jobs"), "inputs");
+const stepOf = async (name: string): Promise<{ readonly run: string; readonly condition: unknown }> => {
+  const steps = field(await inputs(), "steps");
+  const step: unknown = Array.isArray(steps) ? steps.find((listed) => field(listed, "name") === name) : undefined;
+  const run = field(step, "run");
+  if (typeof run !== "string") throw new Error(`The package inputs job has no step ${name}.`);
+  return { run, condition: field(step, "if") };
 };
+
+const decision = async (event: string, answers: () => Response | undefined, drill: string) => {
+  const { run } = await stepOf("Decide whether the macOS packages need a run");
+  const folder = await mkdtemp(join(tmpdir(), "tested-tree-"));
+  const landed = (await $`git rev-parse HEAD^{tree}`.cwd(root).text()).trim();
+  let requests = 0;
+  const server = Bun.serve({
+    port: 0,
+    fetch: ({ url }) => {
+      requests += 1;
+      const refused = answers();
+      if (refused) return refused;
+      const { pathname } = new URL(url);
+      if (pathname.endsWith("/workflows/release.yml/runs")) return Response.json({ workflow_runs: [{ id: 1, conclusion: "success", head_sha: "a", head_branch: "train/1", head_repository: { full_name: repo }, head_commit: { tree_id: landed } }] });
+      if (pathname.endsWith("/pulls")) return Response.json([{ head: { sha: "a" }, base: { ref: "main" } }]);
+      if (pathname.endsWith("/runs/1/jobs")) return Response.json({ jobs: [{ name: "package macos-latest", conclusion: "success" }, { name: "update drill macos-latest", conclusion: drill }] });
+      return new Response("{}", { status: 404 });
+    },
+  });
+  try {
+    const output = join(folder, "output");
+    const { exitCode } = await $`bash -e -c ${run}`.cwd(root).env({ ...process.env, EVENT: event, GH_TOKEN: "token", GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.port}`, GITHUB_OUTPUT: output, MERGE: "", HEAD: "" }).quiet().nothrow();
+    return { exitCode, output: (await Bun.file(output).text()).trim(), asked: requests > 0 };
+  } finally {
+    await server.stop(true);
+    await rm(folder, { recursive: true, force: true });
+  }
+};
+
+test.each<[string, string, () => Response | undefined, string, string, boolean]>([
+  ["skips the macOS packages of a push whose tree a train tested", "push", () => undefined, "success", "macos=false", true],
+  ["runs them when the train had no green update drill", "push", () => undefined, "cancelled", "macos=true", true],
+  ["runs them when GitHub does not answer", "push", () => new Response("{}", { status: 502 }), "success", "macos=true", true],
+  ["runs them every night without a question", "schedule", () => undefined, "success", "macos=true", false],
+  ["runs them for a run by hand without a question", "workflow_dispatch", () => undefined, "success", "macos=true", false],
+])("the package inputs job %s", async (_, event, answers, drill, output, asked) => {
+  expect(await decision(event, answers, drill)).toEqual({ exitCode: 0, output, asked });
+});
+
+test("the package inputs job may read runs and pull requests, and compares the tree of a train alone", async () => {
+  expect(field(await inputs(), "permissions")).toEqual({ actions: "read", contents: "read", "pull-requests": "read" });
+  expect((await stepOf("Compare the tree of the train with the tree under test")).condition).toBe("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')");
+});
+
+const imported = async (file: string, known = new Set<string>()): Promise<ReadonlySet<string>> => {
+  if (known.has(file)) return known;
+  known.add(file);
+  for (const [, next] of (await Bun.file(join(root, "scripts", file)).text()).matchAll(/ from "\.\/([^"]+)";/gu)) if (next !== undefined) await imported(next, known);
+  return known;
+};
+
+test("the report on main checks out every script that it imports", async () => {
+  const steps = field(field(field(await workflow("main-packages.yml"), "jobs"), "report"), "steps");
+  const listed = Array.isArray(steps) ? steps.map((step) => field(field(step, "with"), "sparse-checkout")).find((paths) => typeof paths === "string") : undefined;
+  expect(String(listed).trim().split("\n").sort()).toEqual([...(await imported("main-packages.ts"))].map((file) => `scripts/${file}`).sort());
+});
 
 test.each<[string, Readonly<Record<string, string>>, number]>([
   ["passes a train on the newest main", {}, 0],
   ["stops a train after main moved", { "other.txt": "other\n" }, 1],
 ])("the package inputs job %s", async (_, moved, expected) => {
-  const script = await comparison();
+  const { run: script } = await stepOf("Compare the tree of the train with the tree under test");
   const folder = await mkdtemp(join(tmpdir(), "tested-tree-"));
   try {
     const git = async (...args: readonly string[]) => (await $`git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false ${args}`.cwd(folder).quiet().text()).trim();
