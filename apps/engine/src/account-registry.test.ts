@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { GrantAccess } from "@ownmcp/contracts/grant";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Logger, Option, Result, Schema, Scope, Stream } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Logger, Result, Schema, Scope, Stream } from "effect";
 import { onDisk } from "../test/full-disk.ts";
 import { noEdit } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";

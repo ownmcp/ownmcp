@@ -8,13 +8,14 @@ import { accountLayout } from "@ownmcp/browser/profile";
 import type { Generation } from "@ownmcp/browser/supervisor";
 import type { SessionRequest } from "@ownmcp/core/executor";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
-import { Context, Effect, Layer, Option, Result, type Scope, Stream } from "effect";
+import { Context, Effect, Layer, Result, type Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { AccountSource, type Enrolled } from "../../src/accounts.ts";
 import { layerCandidates } from "../../src/candidates.ts";
 import { AccountLease } from "../../src/dispatch.ts";
 import { type Instrument, layerChromeLease } from "../../src/lease.ts";
 import { FenceStore } from "../../src/platform.ts";
+import { recipesFrom } from "../platform-engine.ts";
 import type { Browser, Layer as Reading } from "./compare.ts";
 import { probePath, probeSubject, reported, type Visit } from "./servers.ts";
 

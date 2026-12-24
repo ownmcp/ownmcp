@@ -9,7 +9,7 @@ import { accountLayout, type ProcessTable, writeRecord } from "@ownmcp/browser/p
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { removedWith } from "@ownmcp/mirror/credential";
 import { makeEraser, mirrorClass } from "@ownmcp/mirror/erase";
-import { Deferred, Effect, Exit, Fiber, Layer, Option, Result } from "effect";
+import { Deferred, Effect, Exit, Fiber, Layer, Result } from "effect";
 import { budgetOf, writeOf } from "../../../packages/core/test/journal-store.ts";
 import { scratch } from "../test/harness.ts";
 import { fileCredentials, markerBody } from "../test/mirror-start.ts";
