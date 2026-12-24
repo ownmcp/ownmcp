@@ -198,12 +198,11 @@ export const land = async (depot: Depot, number: number, texts: readonly Text[],
   print(`${base} ${after} has the expected tree ${expected}. #${number} is closed.`);
 };
 
-const reviewedAgain = async (depot: Depot, train: number, { number, head }: Open, all: boolean): Promise<readonly string[]> => {
+const reviewedAgain = async (depot: Depot, train: number, { number, head }: Open): Promise<readonly string[]> => {
   const { get, post, repo, print } = depot;
   try {
     const { state, summary } = await posted(depot, head);
-    const green = state === "success";
-    if (green ? !summary.startsWith(`required is success: Train #${train}:`) : !all) return [];
+    if (state === "success" && !summary.startsWith(`required is success: Train #${train}:`)) return [];
     const runs = field((await get(`repos/${repo}/actions/workflows/dependency-review.yml/runs?head_sha=${head}&per_page=1`)).body, "workflow_runs");
     const run: unknown = Array.isArray(runs) ? runs[0] : undefined;
     const id = field(run, "id");
@@ -226,21 +225,16 @@ const branchLeft = async ({ remote, folder }: Depot, { branch, head }: Pull): Pr
 };
 
 export const close = async (depot: Depot, number: number): Promise<void> => {
-  const { patch, tested, repo, base, folder, print } = depot;
+  const { patch, repo, base, folder, print } = depot;
   const train = await readPull(depot, number);
   if (train.base !== base || !isTrain(repo, train.branch, train.repository)) throw new TrainError(`#${number} is no train into ${base}.`);
   const main = await fetched(depot, [train.head]);
   const merges = (await $`git log --first-parent --merges --format=%P ${`${main}..${train.head}`}`.cwd(folder).text()).split("\n").filter(Boolean);
   const held = new Set(merges.flatMap((parents) => parents.split(" ").slice(1)));
-  const open = train.state === "open";
-  if (open) await patch(`repos/${repo}/pulls/${number}`, { state: "closed" });
-  print(`#${number} is closed.`);
-  const all = open && (await tested(train.head).then(({ state }) => state === "success", (error: unknown) => {
-    if (!(error instanceof GitHubError)) throw error;
-    return true;
-  }));
   const members = (await openPulls(depot)).filter(({ head }) => held.has(head)).toSorted((a, b) => a.number - b.number);
-  const problems = [...(await Promise.all(members.map((member) => reviewedAgain(depot, number, member, all)))).flat(), ...(await branchLeft(depot, train))];
+  if (train.state === "open") await patch(`repos/${repo}/pulls/${number}`, { state: "closed" });
+  print(`#${number} is closed.`);
+  const problems = [...(await Promise.all(members.map((member) => reviewedAgain(depot, number, member)))).flat(), ...(await branchLeft(depot, train))];
   if (problems.length > 0) throw new TrainError([...problems, "Run the same command again, it goes on from here."].join("\n"));
 };
 

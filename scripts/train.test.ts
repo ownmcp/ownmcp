@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
@@ -364,8 +364,8 @@ describe("landing a train", () => {
 
 describe("closing a train", () => {
   const byTrain = (verdict: Verdict["state"], ...heads: readonly string[]) => heads.forEach((head) => state.verdicts.set(head, { state: verdict, summary: "Train #440: ci, dependency review and release succeeded on 2 pull requests." }));
-  const judged = (verdict: Verdict["state"]) => state.verdicts.set(state.pulls.get(440)?.head ?? "", { state: verdict, summary: "the train" });
   const afterClose = (...numbers: readonly number[]) => numbers.map((number) => ({ number, train: "closed" }));
+  const denyDeletes = (deny: boolean) => state.git(state.remote, "config", "receive.denyDeletes", String(deny));
 
   beforeEach(async () => {
     await build(state.depot, both(), day);
@@ -384,56 +384,48 @@ describe("closing a train", () => {
   test("asks for a new verdict on the members of a train that somebody pushed to", async () => {
     await state.git(join(root, "work"), "fetch", "-q", state.remote, `train/${day}-1`);
     Object.assign(state.pulls.get(440) ?? {}, { head: await state.push(`train/${day}-1`, state.pulls.get(440)?.head ?? "", { "repair.txt": "repair\n" }) });
-    judged("failure");
     await close(state.depot, 440);
     expect(state.restarted).toEqual(afterClose(1, 2));
     expect(await state.branches()).toEqual([]);
   });
 
-  test("asks for a new verdict on a member of a green train whose status is still on its way", async () => {
-    byTrain("pending", first);
+  test.each<Verdict["state"]>(["pending", "failure"])("asks for a new verdict on a member with the status %s, because a green one can be on its way", async (status) => {
+    byTrain(status, first);
     await close(state.depot, 440);
     expect(state.restarted).toEqual(afterClose(1, 2));
   });
 
-  test("asks for a new verdict on each member when GitHub does not answer for the train", async () => {
-    byTrain("pending", first);
-    await close({ ...state.depot, tested: () => Promise.reject(new GitHubError("GitHub answered 502.")) }, 440);
-    expect(state.restarted).toEqual(afterClose(1, 2));
-  });
-
   test.each<[string, () => void]>([
-    ["waits for the train", () => byTrain("pending", first)],
-    ["is red by the train", () => byTrain("failure", first)],
     ["is green by another train", () => state.verdicts.set(first, { state: "success", summary: "Train #4401: ci succeeded." })],
     ["is green by its own tests", () => state.verdicts.set(first, { state: "success", summary: "ci and dependency review succeeded." })],
     ["has a dependency review in progress", () => state.reviewing.add(1)],
     ["has landed", () => Object.assign(state.pulls.get(1) ?? {}, { state: "closed", merged: true })],
     ["has a new head", () => Object.assign(state.pulls.get(1) ?? {}, { head: "f".repeat(40) })],
-  ])("starts nothing again for a member of an unfinished train that %s", async (_, change) => {
-    judged("pending");
+  ])("starts nothing again for a member that %s", async (_, change) => {
     change();
     await close(state.depot, 440);
     expect(state.restarted).toEqual(afterClose(2));
   });
 
-  test("leaves a member of a green train alone that is green by another train", async () => {
-    state.verdicts.set(first, { state: "success", summary: "Train #4401: ci succeeded." });
-    await close(state.depot, 440);
-    expect(state.restarted).toEqual(afterClose(2));
+  test("changes nothing when GitHub does not list the open pull requests", async () => {
+    const get: Get = (url) => (url.includes("/pulls?state=open") ? Promise.reject(new GitHubError("GitHub answered 502.")) : state.depot.get(url));
+    await expect(close({ ...state.depot, get }, 440)).rejects.toThrow("GitHub answered 502.");
+    expect(state.pulls.get(440)?.state).toBe("open");
+    expect(state.restarted).toEqual([]);
+    expect(await state.branches()).toEqual([`train/${day}-1`]);
   });
 
-  test("goes on after a member that GitHub refuses, names it, and finishes it in a second run", async () => {
+  test("goes on after a member that GitHub refuses, names it, and starts it in a second run, also with its status on its way", async () => {
     state.refused.add(1);
+    byTrain("pending", first);
     const stopped = close(state.depot, 440);
     await expect(stopped).rejects.toThrow("#1 can still be green by #440: GitHub answered 502");
     await expect(stopped).rejects.toThrow("Run the same command again, it goes on from here.");
     expect(state.restarted).toEqual(afterClose(2));
     expect(state.pulls.get(440)?.state).toBe("closed");
     state.refused.clear();
-    byTrain("pending", second);
     await close(state.depot, 440);
-    expect(state.restarted).toEqual(afterClose(2, 1));
+    expect(state.restarted.slice(1)).toEqual(afterClose(1, 2));
   });
 
   test("names a member without a dependency review", async () => {
@@ -442,17 +434,29 @@ describe("closing a train", () => {
     expect(state.restarted).toEqual(afterClose(2));
   });
 
-  test("names the green member and the branch when GitHub refuses both, and cleans up in a second run", async () => {
+  test("names the branch that GitHub kept, and cleans up in a second run", async () => {
+    await denyDeletes(true);
+    await expect(close(state.depot, 440)).rejects.toThrow(`The branch train/${day}-1 is still there:`);
+    await denyDeletes(false);
+    await close(state.depot, 440);
+    expect(await state.branches()).toEqual([]);
+  });
+
+  test("names the green member and the branch when GitHub refuses both", async () => {
     state.refused.add(1);
-    await state.git(state.remote, "config", "receive.denyDeletes", "true");
+    await denyDeletes(true);
     const stopped = close(state.depot, 440);
     await expect(stopped).rejects.toThrow("#1 can still be green by #440: GitHub answered 502");
     await expect(stopped).rejects.toThrow(`The branch train/${day}-1 is still there:`);
-    state.refused.clear();
-    await state.git(state.remote, "config", "receive.denyDeletes", "false");
-    await close(state.depot, 440);
-    expect(state.restarted.map(({ number }) => number)).toContain(1);
-    expect(await state.branches()).toEqual([]);
+  });
+
+  test("names the branch when the remote is gone after the close", async () => {
+    const patch: Depot["patch"] = async (url, body) => {
+      await rename(state.remote, `${state.remote}.gone`);
+      return state.depot.patch(url, body);
+    };
+    await expect(close({ ...state.depot, patch }, 440)).rejects.toThrow(`The branch train/${day}-1 is still there:`);
+    expect(state.restarted).toEqual(afterClose(1, 2));
   });
 
   test("leaves a newer train alone that has the branch name of the closed one", async () => {
