@@ -6,22 +6,27 @@ type Fault = { readonly name: string; readonly changes: ReadonlyArray<readonly [
 const display = "packages/browser/display.ts";
 const tests = "packages/browser/display.test.ts";
 
-const free = "!(existsSync(lockOf(number)) ? isRunning(holderOf(number)) : existsSync(socketOf(number))) && socketsAt(number).length === 0";
-const once: Fault["changes"][number] = [display, "const starts = 10;", "const starts = 1;"];
+const held = "lock === undefined ? existsSync(socketOf(number)) : lock.uid !== process.getuid?.() || isRunning(holderOf(number));";
+const once: Fault["changes"][number] = [display, 'server.state === "silent" || !isHeld(number)', "true"];
 const systems: ReadonlyArray<NodeJS.Platform> = ["linux"];
 
 const faults: Array<Fault> = [
-  { name: "a socket file is not looked at", changes: [[display, free, "!(existsSync(lockOf(number)) && isRunning(holderOf(number))) && !socketsAt(number).some((line) => line.endsWith(` @${socketOf(number)}`))"]], test: tests, pattern: "desktop with a socket file alone", systems },
-  { name: "an abstract name is not looked at", changes: [[display, free, "!(existsSync(lockOf(number)) ? isRunning(holderOf(number)) : existsSync(socketOf(number)))"], once], test: tests, pattern: "desktop with an abstract name alone", systems },
-  { name: "the lock file of a running desktop is not looked at", changes: [[display, free, "!existsSync(socketOf(number)) && socketsAt(number).length === 0"], once], test: tests, pattern: "leaves the lock file of a running desktop alone", systems },
+  { name: "a socket file is not looked at", changes: [[display, held, "lock !== undefined && isRunning(holderOf(number));"], [display, "return held || socketsAt(number).length > 0;", "return held || socketsAt(number).some((line) => line.endsWith(` @${socketOf(number)}`));"]], test: tests, pattern: "desktop with a socket file alone", systems },
+  { name: "an abstract name is not looked at", changes: [[display, "return held || socketsAt(number).length > 0;", "return held;"]], test: tests, pattern: "desktop with an abstract name alone", systems },
+  { name: "the lock file of a running desktop is not looked at", changes: [[display, held, "lock === undefined && existsSync(socketOf(number));"]], test: tests, pattern: "leaves the lock file of a running desktop alone", systems },
+  { name: "the owner of a lock file is not looked at", changes: [[display, "lock.uid !== process.getuid?.() || ", ""]], test: tests, pattern: "leaves the lock file of another user alone", systems },
+  { name: "a lock file that is being written is not looked at", changes: [[display, " && !existsSync(draftOf(number))", ""]], test: tests, pattern: "passes over a number whose lock file", systems },
+  { name: "a begun lock file counts as a lost number", changes: [[display, "|| !isHeld(number)", "|| isFree(number)"]], test: tests, pattern: "ends the first start at a full disk", systems },
+  { name: "a begun lock file stays after a failed start", changes: [[display, "rmSync(draftOf(number), { force: true })", "undefined"]], test: tests, pattern: "ends the first start at a full disk", systems },
   { name: "a number that is taken in between ends the start", changes: [once], test: tests, pattern: "takes the next number when a desktop takes", systems },
-  { name: "engines that start at once do not try again", changes: [once], test: tests, pattern: "four engines that start at once a display of its own, over nothing", systems },
-  { name: "the files of a crash keep their number", changes: [[display, "existsSync(lockOf(number)) ? isRunning(holderOf(number)) : existsSync(socketOf(number))", "existsSync(lockOf(number)) || existsSync(socketOf(number))"]], test: tests, pattern: "takes its own number again after each crash", systems },
-  { name: "an Xvfb that lost its number removes the files of another display at its end", changes: [[display, "(held ? Effect.void : Effect.ignore(handle.kill({ killSignal: \"SIGKILL\" })))", "(held ? Effect.void : Effect.void)"]], test: tests, pattern: "by the time it ends", systems },
-  { name: "the cleaning removes the files of another display", changes: [[display, "hasLostItsNumber(row) ? \"SIGKILL\" : signal", "hasLostItsNumber(row) ? signal : signal"]], test: tests, pattern: "is cleared after a crash of its engine", systems },
+  { name: "the starts end after ten numbers", changes: [[display, "    let left = numbers;", "    let left = numbers.slice(0, 10);"]], test: tests, pattern: "engines that start at once a display of its own, over nothing", systems },
+  { name: "the files of a crash keep their number", changes: [[display, "lock.uid !== process.getuid?.() || isRunning(holderOf(number));", "true;"]], test: tests, pattern: "takes its own number again after each crash", systems },
+  { name: "an Xvfb that lost its number removes the files of another display at its end", changes: [[display, '(held ? Effect.void : Effect.ignore(server.handle.kill({ killSignal: "SIGKILL" })))', "(held ? Effect.void : Effect.void)"]], test: tests, pattern: "by the time it ends", systems },
+  { name: "the cleaning removes the files of another display", changes: [[display, 'hasLostItsNumber(row) ? "SIGKILL" : signal', "hasLostItsNumber(row) ? signal : signal"]], test: tests, pattern: "is cleared after a crash of its engine", systems },
   { name: "the last words of Xvfb are lost", changes: [[display, 'said === "" ? "" :', 'said !== "" ? "" :']], test: tests, pattern: "names the last words of an Xvfb that ends", systems },
   { name: "the last words name the folder", changes: [[display, 'said.replaceAll(layout.root, "[folder]")', "said"]], test: tests, pattern: "names the last words of an Xvfb that ends", systems },
-  { name: "each line of openbox counts as ready", changes: [[display, 'text === "ready"', 'text !== ""']], test: tests, pattern: "listens and then finds no keymap", systems },
+  { name: "the words of openbox on stdout are lost", changes: [[display, "Stream.decodeText(handle.all)", "Stream.decodeText(handle.stderr)"]], test: tests, pattern: "names the last words of an openbox", systems },
+  { name: "each line of openbox counts as ready", changes: [[display, 'line === "ready"', 'line !== ""']], test: tests, pattern: "names the last words of an openbox", systems },
   { name: "the words of openbox stand for those of Xvfb", changes: [[display, "Option.isSome(ended) ? yield* server.failure : failure", "failure"]], test: tests, pattern: "listens and then finds no keymap", systems },
 ];
 
