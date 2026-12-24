@@ -14,6 +14,7 @@
     "./evidence": "./evidence.ts",
     "./json": "./json.ts",
     "./profile": "./profile.ts",
+    "./registry": "./registry.ts",
     "./replay": "./replay.ts",
     "./request": "./request.ts",
     "./route": "./route.ts",

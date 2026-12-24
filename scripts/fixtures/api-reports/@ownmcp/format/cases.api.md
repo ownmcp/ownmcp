@@ -64,7 +64,7 @@ export const Coverage: Schema.Struct<{
 export type Coverage = typeof Coverage.Type;
 
 // @public (undocumented)
-export const decodedFile: <S extends Schema.ConstraintDecoder<unknown>>(name: string, schema: S) => (bytes: Uint8Array) => Result.Result<S["Type"], Refusals>;
+export const decodedFile: <S extends Schema.ConstraintDecoder<unknown>>(name: string, schema: S, onExcessProperty?: "error" | "ignore") => (bytes: Uint8Array) => Result.Result<S["Type"], Refusals>;
 
 // @public (undocumented)
 export const ErrorClass: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AttemptRejected" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "NotSaved" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable")[]>;

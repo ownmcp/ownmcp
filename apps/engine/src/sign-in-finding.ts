@@ -1,8 +1,7 @@
-import { createHash } from "node:crypto";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Finding } from "@ownmcp/core/connect";
 import { type CompiledRecipe, normalizeOrigin, probePartsOf } from "@ownmcp/format/document";
-import { canonicalJson } from "@ownmcp/format/json";
+import { signInDigest } from "@ownmcp/format/registry";
 import type { Comparison, Person } from "@ownmcp/mirror/fence";
 import { Brand, DateTime } from "effect";
 import type { AccountLease, SignInReport, SignInWindow } from "./dispatch.ts";
@@ -26,7 +25,7 @@ export const signInOrigin = ({ document }: CompiledRecipe) => normalizeOrigin(do
 const scopeIn = (recipe: CompiledRecipe): Person["scope"] => {
   const origin = signInOrigin(recipe);
   const parts = probePartsOf(recipe, origin);
-  return { recipe: recipe.document.id, origin, selector: parts?.subject ?? "", probe: createHash("sha256").update(canonicalJson(parts ?? null)).digest("hex") };
+  return { recipe: recipe.document.id, origin, selector: parts?.subject ?? "", probe: signInDigest(recipe) };
 };
 
 const personIn = (recipe: CompiledRecipe, reports: Reports, subject: string): Person => ({
