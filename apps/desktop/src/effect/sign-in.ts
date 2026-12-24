@@ -276,4 +276,3 @@ export const AddButton = Html.component({
       shown ? Button(h, { variant: "outline", size: "sm", props: { disabled: h.props.waiting, focusableWhenDisabled: true }, onPress: AddMessage.Clicked() }).children(Icon(h, PlusIcon), connectCopy.add) : null,
     ),
 });
-

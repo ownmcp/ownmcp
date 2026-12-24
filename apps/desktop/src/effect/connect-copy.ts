@@ -77,7 +77,7 @@ const errorText = (error: CatalogError, { site, label, holder }: Named) => {
     case "Cooldown":
       return `${site} asked OwnMCP to slow down. You can sign in again at ${timeOf(error.until)}.`;
     case "InputInvalid":
-      if (error.reason === "dataDeleting") return 'OwnMCP is still deleting data of this account. That ends by itself, so select "Try again" in a minute.';
+      if (error.reason === "dataDeleting") return 'OwnMCP is still deleting data of this account. You can select "Try again" in a minute.';
       return error.reason === "accountDeleting" ? 'This account is being deleted. Select "Add account" to connect it as a new one.' : 'This account is no longer on your device. Select "Add account" to connect it as a new one.';
     case "NetworkUnavailable":
       return "OwnMCP could not connect. Check your internet connection.";
