@@ -5,7 +5,7 @@ import { Clock, Effect, Option, Result, Semaphore, Stream, SubscriptionRef } fro
 import { rereads, waitingText } from "$lib/current.ts";
 import { allowEngineFront, engine, enginePhases, openedEngine } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
-import { answered, begun, cancelling, cooled, coolsUntil, type FollowEnd, followed, type Known, type Listed, noted, nothingKnown, phaseOf, read, refused, signInOf, type Started, startedBetween, type Target, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
+import { answered, begun, cancelling, cooled, coolsUntil, type FollowEnd, followed, type Known, type Listed, noted, nothingKnown, phaseOf, read, refused, shownSignIn, signInOf, type Started, startedBetween, type Target, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
 import { takingTurn } from "./pages/reads.ts";
 
 const store = Effect.runSync(SubscriptionRef.make(nothingKnown));
@@ -60,26 +60,25 @@ const leaves = Stream.runHead(Stream.filter(enginePhases, (phase) => phase !== "
 
 const runsAgain = Effect.map(Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running" || phase === "stopped")), (phase) => Option.contains(phase, "running"));
 
-const afterPause = (pause: number) => Effect.andThen(Effect.raceFirst(Effect.sleep(pause), leaves), runsAgain);
+const afterPause = (pause: number) =>
+  Effect.gen(function* () {
+    const left = yield* Effect.raceFirst(Effect.as(Effect.sleep(pause), false), Effect.as(leaves, true));
+    if (!(yield* runsAgain)) return "stopped";
+    return left ? "restarted" : "same";
+  });
 
 const noResult: CatalogError = { _tag: "ReceiptUnavailable" };
 
-const readFirst: ReadonlySet<CatalogError["_tag"]> = new Set(["ReceiptUnavailable", "AccountLimitReached"]);
+const showsInList = (end: FollowEnd) => (end._tag === "Answer" ? end.answer.state === "connected" : end.error._tag === "ReceiptUnavailable" || end.error._tag === "AccountLimitReached");
 
-const isConnected = (end: FollowEnd) => end._tag === "Answer" && end.answer.state === "connected";
+const arrived = (attempt: string, end: FollowEnd) => Effect.andThen(showsInList(end) ? Effect.ignore(readAccounts) : Effect.void, change((held) => followed(held, attempt, end)));
 
-const arrived = (attempt: string, end: FollowEnd) =>
-  Effect.gen(function* () {
-    const missed = isConnected(end) || (end._tag === "Failure" && readFirst.has(end.error._tag)) ? Result.isFailure(yield* Effect.result(readAccounts)) : false;
-    yield* change((held) => {
-      const next = followed(held, attempt, end);
-      return missed && isConnected(end) ? { ...next, behind: true } : next;
-    });
-  });
+const running = Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running"));
 
 export const catchUp = Effect.gen(function* () {
   for (let pause = firstPause; now().behind; pause = longer(pause)) {
-    if (!(yield* afterPause(pause))) return;
+    yield* Effect.sleep(pause);
+    yield* running;
     yield* Effect.ignore(readAccounts);
   }
 });
@@ -98,8 +97,9 @@ export const follow = (attempt: string) =>
         lost = reply._tag === "Failure" && reply.error._tag === "OutcomeUnknown" ? lost + 1 : 0;
       }
       if (reply._tag === "Unsent" || (lost > 0 && lost < triesUnanswered)) {
-        if (!(yield* afterPause(pause))) yield* arrived(attempt, { _tag: "Failure", error: noResult });
-        pause = longer(pause);
+        const engine = yield* afterPause(pause);
+        if (engine === "stopped") yield* arrived(attempt, { _tag: "Failure", error: noResult });
+        pause = engine === "same" ? longer(pause) : firstPause;
         phase = undefined;
         continue;
       }
@@ -113,14 +113,21 @@ const cancelAttempt = (attempt: string) =>
   Effect.gen(function* () {
     yield* change((held) => unsent(held, attempt, null));
     const reply = yield* ask({ form: "cancel", attempt });
-    if (reply._tag === "Unsent") return yield* change((held) => unsent(held, attempt, "cancel"));
-    if (reply._tag === "Answer") return yield* arrived(attempt, reply);
-    if (reply.error._tag !== "ReceiptUnavailable") return;
-    yield* Effect.ignore(readAccounts);
-    yield* change((held) => {
-      const over = held.signIns.find((one) => one.attempt === attempt);
-      return over === undefined ? held : withdrawn(held, over);
-    });
+    if (reply._tag === "Unsent") yield* change((held) => unsent(held, attempt, "cancel"));
+    if (reply._tag === "Answer") yield* arrived(attempt, reply);
+    if (reply._tag === "Failure" && reply.error._tag === "ReceiptUnavailable") {
+      yield* Effect.ignore(readAccounts);
+      yield* change((held) => {
+        const over = held.signIns.find((one) => one.attempt === attempt);
+        return over === undefined ? held : withdrawn(held, over);
+      });
+    }
+    return reply._tag !== "Unsent";
+  });
+
+const cancelInTheEnd = (attempt: string) =>
+  Effect.gen(function* () {
+    for (let pause = firstPause; !(yield* cancelAttempt(attempt)) && shownSignIn(now())?.attempt !== attempt; pause = longer(pause)) if ((yield* afterPause(pause)) !== "same") return;
   });
 
 const runningFor = ({ integration, account }: Target, { attempts }: Listed) =>
@@ -132,13 +139,22 @@ const took = (started: Started, answer: AccountConnectState) =>
   Effect.gen(function* () {
     const cancels = wantsCancel(now(), started);
     yield* change((held) => answered(held, started, answer));
-    if (cancels) yield* cancelAttempt(answer.attempt);
+    if (cancels) yield* cancelInTheEnd(answer.attempt);
   });
 
 const lost = (started: Started, error: CatalogError) =>
   Effect.gen(function* () {
-    if (!(yield* afterPause(firstPause))) return yield* change((held) => refused(held, started, noResult));
-    const listed = yield* Effect.result(readAccounts);
+    const engine = yield* afterPause(firstPause);
+    if (engine === "stopped") return yield* change((held) => refused(held, started, noResult));
+    let listed = yield* Effect.result(readAccounts);
+    if (wantsCancel(now(), started)) {
+      if (engine === "restarted") return yield* change((held) => refused(held, started, error));
+      for (let pause = firstPause; Result.isFailure(listed); pause = longer(pause)) {
+        yield* change((held) => refused(held, started, error));
+        if ((yield* afterPause(pause)) !== "same") return;
+        listed = yield* Effect.result(readAccounts);
+      }
+    }
     const found = Result.isSuccess(listed) ? runningFor(started, listed.success) : undefined;
     yield* found === undefined ? change((held) => refused(held, started, error)) : took(started, listedPhase(found));
   });

@@ -216,8 +216,8 @@ const withoutResult = (known: Known, held: SignIn, error: CatalogError): Known =
 };
 
 const connectedIn = (known: Known, account: string): Known => {
-  if (known.accounts === null || usable(stateOf(known, account))) return known;
-  return known.accounts.length === 0 ? { ...known, accounts: null } : noted(known, account, "active");
+  if (usable(stateOf(known, account))) return known;
+  return known.accounts?.length === 0 ? { ...known, accounts: null, behind: true } : { ...noted(known, account, "active"), behind: true };
 };
 
 export const followed = (known: Known, attempt: string, end: FollowEnd): Known => {

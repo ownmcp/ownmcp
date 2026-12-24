@@ -746,37 +746,47 @@ test.describe("an engine that cannot be reached", () => {
     expect((await calls(page)).starts).toHaveLength(1);
   });
 
-  test("before it answered the start lets Cancel close the dialog at once, and cancels the sign-in when a list shows it later", async ({ page }) => {
+  test("before it answered the start lets Cancel close the dialog at once, and leaves the sign-in of another program alone", async ({ page }) => {
     const { step, press, dialog, badge } = await open(page, [alex("signedOut")]);
     await set(page, { holding: ["account connect"] });
     await step("alex-morgan").click();
     await press("Sign in").click();
     await expect.poll(() => heldReplies(page)).toBe(1);
-    const attempts = await page.evaluate(() => window.ownmcpShell.runningAttempts());
-    await enter(page, "restarting");
-    await page.evaluate(() => window.ownmcpShell.cutConnections());
+    await page.evaluate(() => window.ownmcpShell.restartEngine());
     await press("Cancel").click();
     await expect(dialog).toHaveCount(0);
-    await set(page, { holding: [] });
-    await running(page);
-    await expect.poll(async () => (await calls(page)).cancels).toEqual(attempts);
     await expect(badge("alex-morgan")).toHaveText("Signed out");
+    await set(page, { holding: [] });
+    await startedElsewhere(page, { integration: "linkedin", account: "linkedin-1" });
+    await running(page);
+    await expect(badge("alex-morgan")).toHaveText("Signing in");
+    await page.waitForTimeout(1_500);
+    expect((await calls(page)).cancels).toEqual([]);
     await expect(dialog).toHaveCount(0);
   });
 
-  test("whose answer to the start was lost gets the Cancel of the person when a list shows the sign-in", async ({ page }) => {
-    const { step, press, dialog } = await open(page, [alex("signedOut")]);
-    await set(page, { holding: ["account connect"] });
-    await step("alex-morgan").click();
-    await press("Sign in").click();
-    await expect.poll(() => heldReplies(page)).toBe(1);
-    const attempts = await page.evaluate(() => window.ownmcpShell.runningAttempts());
-    await press("Cancel").click();
-    await set(page, { holding: [] });
-    await page.evaluate(() => window.ownmcpShell.cutConnections());
-    await expect.poll(async () => (await calls(page)).cancels).toEqual(attempts);
-    await expect(dialog).toHaveCount(0);
-  });
+  for (const [when, failing] of [
+    ["", null],
+    [" again after it could not be read", { _tag: "StoreLocked" }],
+  ] as const) {
+    test(`whose answer to the start was lost gets the Cancel of the person when a list shows the sign-in${when}`, async ({ page }) => {
+      const { step, press, dialog, badge } = await open(page, [alex("signedOut")]);
+      await set(page, { holding: ["account connect"] });
+      await step("alex-morgan").click();
+      await press("Sign in").click();
+      await expect.poll(() => heldReplies(page)).toBe(1);
+      const attempts = await page.evaluate(() => window.ownmcpShell.runningAttempts());
+      const read = await lists(page);
+      await press("Cancel").click();
+      await set(page, { holding: [], accountsFailing: failing });
+      await page.evaluate(() => window.ownmcpShell.cutConnections());
+      await expect.poll(() => lists(page)).toBeGreaterThan(read);
+      await expect(dialog).toHaveCount(0);
+      await set(page, { accountsFailing: null });
+      await expect.poll(async () => (await calls(page)).cancels).toEqual(attempts);
+      await expect(badge("alex-morgan")).toHaveText("Signed out");
+    });
+  }
 });
 
 test.describe("an engine that stops in order", () => {
