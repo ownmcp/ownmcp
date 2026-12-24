@@ -157,6 +157,15 @@ describe("the command line projected from declarations", () => {
     expect((await spawned(["clock", "alarm"])).stderr).toContain('InputInvalid (input_invalid): The input is invalid.\n"\\u001b[2Jcleared"\n');
   });
 
+  test("names a locked keyring and the unlock, and adds nothing for a store that is locked for another reason", async () => {
+    const outputs = await Promise.all([spawned(["clock", "wind", "--cause", "keyring"]), spawned(["clock", "wind", "--cause", "file"])]);
+    const summary = "called clock wind\nStoreLocked (store_locked): A store this call needs is locked.\n";
+    expect(outputs.map(({ exitCode, stderr }) => [exitCode, stderr])).toEqual([
+      [1, `${summary}Your device's keychain or keyring is locked, so unlock it first.\n`],
+      [1, summary],
+    ]);
+  });
+
   test("prints the report of an action for a person, and its result with --json", async () => {
     const outputs = await Promise.all([spawned(["clock", "face", "--face", "round"]), spawned(["clock", "face", "--face", "round", "--json"])]);
     expect(outputs.map(({ exitCode, stdout }) => [exitCode, stdout])).toEqual([
