@@ -1,6 +1,6 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Duration, Effect, Option, Stream } from "effect";
+import { Deferred, Duration, Effect, Exit, Fiber, Option, Result, Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { SetupFailed } from "./errors.ts";
 import { canonical, identityOf, processTable, type Row } from "./processes.ts";
@@ -14,12 +14,43 @@ const answerWithin = Duration.seconds(10);
 
 const endWithin = Duration.seconds(2);
 
+const lastWordsWithin = Duration.seconds(1);
+
+const numbers = Array.from({ length: 1000 }, (_, index) => 99 + index);
+
 const filesOf = (layout: Layout) => {
   const directory = path.join(layout.root, "display");
   return { directory, authority: path.join(directory, "xauth"), config: path.join(directory, "openbox.xml") };
 };
 
 const failed = (setup: string) => (cause: unknown) => new SetupFailed({ setup, detail: cause instanceof Error ? cause.message : String(cause) });
+
+const lockOf = (number: number) => `/tmp/.X${number}-lock`;
+
+const draftOf = (number: number) => `/tmp/.tX${number}-lock`;
+
+const socketOf = (number: number) => `/tmp/.X11-unix/X${number}`;
+
+const textOf = (file: string) => Result.getOrElse(Result.try(() => readFileSync(file, "utf8")), () => "");
+
+const holderOf = (number: number) => Number(textOf(lockOf(number)));
+
+const socketsAt = (number: number) =>
+  textOf("/proc/net/unix")
+    .split("\n")
+    .filter((line) => line.endsWith(socketOf(number)));
+
+const isListening = (number: number) => socketsAt(number).some((line) => line.includes(" 00010000 ") && line.endsWith(` ${socketOf(number)}`));
+
+const isRunning = (pid: number) => Result.match(Result.try(() => process.kill(pid, 0)), { onFailure: (cause) => !(cause instanceof Error && "code" in cause && cause.code === "ESRCH"), onSuccess: () => true });
+
+const isHeld = (number: number) => {
+  const lock = statSync(lockOf(number), { throwIfNoEntry: false });
+  const held = lock === undefined ? existsSync(socketOf(number)) : lock.uid !== process.getuid?.() || isRunning(holderOf(number));
+  return held || socketsAt(number).length > 0;
+};
+
+const isFree = (number: number) => !isHeld(number) && !existsSync(draftOf(number));
 
 const helpersIn = (rows: ReadonlyArray<Row>, layout: Layout) => {
   const { authority, config } = filesOf(layout);
@@ -33,11 +64,16 @@ const helpersIn = (rows: ReadonlyArray<Row>, layout: Layout) => {
   });
 };
 
+const hasLostItsNumber = ({ pid, args = [] }: Row) => {
+  const [, number] = /^:(\d+)$/.exec(args[1] ?? "") ?? [];
+  return number !== undefined && holderOf(Number(number)) !== pid;
+};
+
 export const clearDisplay = (layout: Layout, table: ProcessTable = processTable()) =>
   Effect.gen(function* () {
     let left = helpersIn(yield* table, layout);
     for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-      for (const { pid, created } of left) if ((yield* identityOf("linux", pid)) === created) yield* Effect.ignore(Effect.try(() => process.kill(pid, signal)));
+      for (const row of left) if ((yield* identityOf("linux", row.pid)) === row.created) yield* Effect.ignore(Effect.try(() => process.kill(row.pid, hasLostItsNumber(row) ? "SIGKILL" : signal)));
       for (let waited = 0; left.length > 0 && waited < Duration.toMillis(endWithin); waited += 50) {
         yield* Effect.sleep(Duration.millis(50));
         left = helpersIn(yield* processTable(), layout);
@@ -46,13 +82,23 @@ export const clearDisplay = (layout: Layout, table: ProcessTable = processTable(
     if (left.length > 0) return yield* new SetupFailed({ setup: "the display", detail: `the processes ${left.map(({ pid }) => pid).join(", ")} of an earlier display did not end` });
   });
 
-const answered = (program: string, args: ReadonlyArray<string>, env: Readonly<Record<string, string>> = {}) =>
+const launched = (program: string, args: ReadonlyArray<string>, layout: Layout, env: Readonly<Record<string, string>> = {}) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const command = ChildProcess.make(program, [...args], { env, extendEnv: true, stdin: "ignore", stdout: "pipe", stderr: "ignore", killSignal: "SIGTERM", forceKillAfter: endWithin });
-    const { stdout } = yield* Effect.mapError(spawner.spawn(command), failed(program));
-    const line = yield* stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead, Effect.timeoutOption(answerWithin), Effect.mapError(failed(program)));
-    return yield* Option.match(Option.flatten(line), { onNone: () => Effect.fail(new SetupFailed({ setup: program, detail: "no answer" })), onSome: Effect.succeed });
+    const command = ChildProcess.make(program, [...args], { env, extendEnv: true, stdin: "ignore", stdout: "pipe", stderr: "pipe", killSignal: "SIGTERM", forceKillAfter: endWithin });
+    const handle = yield* Effect.mapError(spawner.spawn(command), failed(program));
+    let said = "";
+    const ready = yield* Deferred.make<void>();
+    const listening = yield* Effect.forkScoped(
+      Stream.runForEach(Stream.splitLines(Stream.decodeText(handle.all)), (line) => {
+        said = line.replaceAll("(EE)", "").trim() || said;
+        return line === "ready" ? Deferred.succeed(ready, undefined) : Effect.void;
+      }),
+    );
+    const failure = Effect.map(Effect.timeoutOption(Fiber.await(listening), lastWordsWithin), () => new SetupFailed({ setup: program, detail: `no answer${said === "" ? "" : `: ${said.replaceAll(layout.root, "[folder]")}`}` }));
+    const ended = Effect.as(Effect.exit(handle.exitCode), "ended" as const);
+    const stateOnce = (answers: Effect.Effect<void>) => Effect.map(Effect.timeoutOption(Effect.raceFirst(Effect.as(answers, "ready" as const), ended), answerWithin), Option.getOrElse(() => "silent" as const));
+    return { handle, ready: Deferred.await(ready), stateOnce, failure, ended };
   });
 
 const authorized = (authority: string, display: string, cookie: string) =>
@@ -61,6 +107,37 @@ const authorized = (authority: string, display: string, cookie: string) =>
     const entry = Stream.make(new TextEncoder().encode(`add ${display} . ${cookie}\n`));
     const code = yield* Effect.mapError(spawner.exitCode(ChildProcess.make("xauth", ["-f", authority, "source", "-"], { stdin: entry, stdout: "ignore", stderr: "ignore" })), failed("xauth"));
     if (code !== 0) return yield* new SetupFailed({ setup: "xauth", detail: `exit code ${code}` });
+  });
+
+const serverOn = (number: number, layout: Layout) =>
+  Effect.gen(function* () {
+    const server = yield* launched("Xvfb", [`:${number}`, "-screen", "0", screen, "-nolisten", "tcp", "-auth", filesOf(layout).authority], layout);
+    const holds = Effect.sync(() => holderOf(number) === server.handle.pid);
+    yield* Effect.addFinalizer(() => Effect.flatMap(holds, (held) => (held ? Effect.void : Effect.ignore(server.handle.kill({ killSignal: "SIGKILL" })))));
+    const listens = Effect.gen(function* () {
+      while (!((yield* holds) && isListening(number))) yield* Effect.sleep(Duration.millis(10));
+    });
+    return { ...server, state: yield* server.stateOnce(listens) };
+  });
+
+const serverFor = (layout: Layout, cookie: string) =>
+  Effect.gen(function* () {
+    const attempts = yield* Effect.scope;
+    let left = numbers;
+    for (;;) {
+      const number = left.find(isFree);
+      if (number === undefined) return yield* new SetupFailed({ setup: "Xvfb", detail: "no free display number" });
+      yield* authorized(filesOf(layout).authority, `:${number}`, cookie);
+      const attempt = yield* Scope.fork(attempts);
+      const server = yield* Scope.provide(serverOn(number, layout), attempt);
+      if (server.state === "ready") return { ...server, display: `:${number}` };
+      if (server.state === "silent" || !isHeld(number)) {
+        yield* Effect.ignore(Effect.try(() => rmSync(draftOf(number), { force: true })));
+        return yield* yield* server.failure;
+      }
+      yield* Scope.close(attempt, Exit.void);
+      left = left.filter((other) => other > number);
+    }
   });
 
 export const privateDisplay = (layout: Layout) =>
@@ -76,10 +153,11 @@ export const privateDisplay = (layout: Layout) =>
       catch: failed("the display directory"),
     });
     const cookie = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex");
-    yield* authorized(authority, ":0", cookie);
-    const number = yield* answered("Xvfb", ["-displayfd", "1", "-screen", "0", screen, "-nolisten", "tcp", "-auth", authority]);
-    const environment = { DISPLAY: `:${number.trim()}`, XAUTHORITY: authority };
-    yield* authorized(authority, environment.DISPLAY, cookie);
-    yield* answered("openbox", ["--sm-disable", "--config-file", config, "--startup", "echo ready"], environment);
-    return environment;
+    const server = yield* serverFor(layout, cookie);
+    const environment = { DISPLAY: server.display, XAUTHORITY: authority };
+    const manager = yield* launched("openbox", ["--sm-disable", "--config-file", config, "--startup", "echo ready"], layout, environment);
+    if ((yield* manager.stateOnce(manager.ready)) === "ready") return environment;
+    const failure = yield* manager.failure;
+    const ended = yield* Effect.timeoutOption(server.ended, lastWordsWithin);
+    return yield* Option.isSome(ended) ? yield* server.failure : failure;
   });
