@@ -251,7 +251,7 @@ jobs:
     name: browser windows-latest
     if: *own-checks
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - *checkout
       - *verify
