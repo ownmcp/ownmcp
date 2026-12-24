@@ -447,21 +447,28 @@ describe("the report", () => {
   });
 });
 
-test.each<[string, string | undefined, number, readonly string[]]>([
-  ["reports on the packages and on the tests", undefined, 0, [macosPackages.title, macosTests.title]],
-  ["still reports on the tests when GitHub refuses the runs of the packages", macosPackages.workflow, 1, [macosTests.title]],
-])("the command %s", async (_, refused, expected, titles) => {
+const refuses = (): Response => new Response("{}", { status: 502 });
+const breaksOff = (): Response => new Response(new ReadableStream({ start: (stream) => stream.error(new Error("The connection is gone.")) }));
+
+test.each<[string, string, string | undefined, () => Response, readonly string[], string]>([
+  ["reports on the packages and on the tests", "token", undefined, refuses, [macosPackages.title, macosTests.title], ""],
+  ["still reports on the tests when GitHub refuses the runs of the packages", "token", macosPackages.workflow, refuses, [macosTests.title], "macOS packages on main: GitHub answered 502"],
+  ["still reports on the tests when the answer on the packages breaks off", "token", macosPackages.workflow, breaksOff, [macosTests.title], "macOS packages on main: "],
+  ["is red when GitHub refuses the runs of the tests", "token", macosTests.workflow, refuses, [macosPackages.title], "macOS tests on main: GitHub answered 502"],
+  ["is red without a token", "", undefined, refuses, [], "macOS packages on main: Set GH_TOKEN and GITHUB_REPOSITORY"],
+])("the command %s", async (_, token, refused, refusal, titles, reason) => {
   const server = Bun.serve({
     port: 0,
     fetch: ({ url }) => {
       const { pathname } = new URL(url);
-      if (pathname.endsWith(`/workflows/${refused}/runs`)) return new Response("{}", { status: 502 });
+      if (pathname.endsWith(`/workflows/${refused}/runs`)) return refusal();
       return Response.json(pathname.endsWith("/runs") ? { total_count: 0, workflow_runs: [] } : []);
     },
   });
   try {
-    const { exitCode, stdout } = await $`bun scripts/main-packages.ts`.cwd(join(import.meta.dir, "..")).env({ ...process.env, GH_TOKEN: "token", GITHUB_REPOSITORY: "ownmcp/ownmcp", GITHUB_API_URL: `http://127.0.0.1:${server.port}` }).quiet().nothrow();
-    expect({ exitCode, printed: stdout.toString() }).toEqual({ exitCode: expected, printed: titles.map((title) => `${title}: clear, last tested commit: none\n`).join("") });
+    const { exitCode, stdout, stderr } = await $`bun scripts/main-packages.ts`.cwd(join(import.meta.dir, "..")).env({ ...process.env, GH_TOKEN: token, GITHUB_REPOSITORY: "ownmcp/ownmcp", GITHUB_API_URL: `http://127.0.0.1:${server.port}` }).quiet().nothrow();
+    expect(stderr.toString()).toStartWith(reason);
+    expect({ exitCode, printed: stdout.toString() }).toEqual({ exitCode: reason === "" ? 0 : 1, printed: titles.map((title) => `${title}: clear, last tested commit: none\n`).join("") });
   } finally {
     await server.stop(true);
   }
