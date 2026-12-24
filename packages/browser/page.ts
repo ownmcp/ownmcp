@@ -50,9 +50,10 @@ export const inPage = async (request: PageRequest): Promise<PageOutcome> => {
   const settable = new Request(target.href, { headers, mode: "same-origin" }).headers;
   for (const [header, value] of headers) if (settable.get(header) !== value) return { kind: "header", header };
   if (!request.send) return { kind: "ready" };
-  const signal = AbortSignal.timeout(request.timeLimit);
+  const left = Math.min(request.timeLimit, (request.notAfter ?? Infinity) - Date.now());
+  if (left <= 0) return { kind: "timeout" };
+  const signal = AbortSignal.timeout(left);
   const lost = (error: unknown): PageOutcome => (signal.aborted ? { kind: "timeout" } : { kind: "failed", message: String(error) });
-  if (request.notAfter !== undefined && Date.now() >= request.notAfter) return { kind: "timeout" };
   let response: Response;
   try {
     response = await fetch(target.href, { method: request.method, headers, body: request.body, mode: "same-origin", credentials: "include", redirect: "manual", cache: "no-store", signal });

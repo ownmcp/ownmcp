@@ -447,7 +447,7 @@ describe("the installed Google Chrome Stable", () => {
             const outer = yield* Effect.scope;
             const opened = yield* Effect.scoped(
               Effect.gen(function* () {
-                const started = yield* generation({ executable, layout, admission: Effect.void, steps: { ...stopSteps, terminate: Duration.seconds(60) } });
+                const started = yield* generation({ executable, layout, admission: Effect.void, steps: Effect.succeed({ ...stopSteps, terminate: Duration.seconds(60) }) });
                 yield* started.call("Target.createTarget", { url: "about:blank", background: true });
                 yield* preferencesWritten(layout);
                 yield* started.call("Storage.setCookies", { cookies: [{ ...cookie, expires: Date.now() / 1000 + 86_400 }] });
