@@ -467,6 +467,18 @@ test("an account row names a paused or signed-out account", async ({ page }) => 
   await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Paused");
 });
 
+test("an account row at a security check says Check needed beside a red dot", async ({ page }) => {
+  await page.goto("/assistant/claude-desktop");
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan" ? { ...held, state: "checkpoint" as const } : { ...held, state: "signedOut" as const })) };
+  });
+  await running(page);
+  const colorOf = (account: string, word: string) => accountRow(page, account).getByText(word, { exact: true }).locator("span[aria-hidden]").evaluate((dot) => getComputedStyle(dot).backgroundColor);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Check needed");
+  expect(await colorOf("alex-morgan", "Check needed")).toBe(await colorOf("alex-morgan-consulting", "Signed out"));
+});
+
 test("an account row shows its integration by name and draws the logo as a mask", async ({ page }) => {
   await openAssistant(page);
   const row = accountRow(page, "alex-morgan");

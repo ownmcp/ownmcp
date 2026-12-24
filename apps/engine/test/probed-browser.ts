@@ -27,7 +27,7 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
   const script: { probe?: Effect.Effect<PageAnswer | undefined> | undefined; otherProbe?: PageAnswer | undefined; reply?: ((operation: string) => PageAnswer | undefined) | undefined; cookies: Array<{ readonly name: string; readonly httpOnly: boolean }> } = { cookies: [] };
   const known = new Map<string, SessionRequest>();
   const running = new Map<string, Running>();
-  let starts = 0;
+  let [starts, rests] = [0, 0];
 
   const pageAt = (origin: string, folder: string) =>
     Effect.gen(function* () {
@@ -112,7 +112,7 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
             if (proof === undefined) return yield* Effect.die(new Error(`The recipe declares no probe for ${origin}.`));
             const generation = yield* pageAt(origin, held.folder);
             const current = Effect.sync(() => (running.get(account) === made ? Option.some(generation) : Option.none()));
-            tabs.set(origin, yield* Effect.orDie(bindAppChromeTab({ generation, current, target: "t", targetType: "page", account, origin, proof, ...watchingAt(origin, recipe, registry, account) })));
+            tabs.set(origin, yield* Effect.orDie(bindAppChromeTab({ generation, current, target: "t", targetType: "page", account, origin, proof, ...watchingAt(origin, recipe, registry, account, Effect.sync(() => void (rests += 1))) })));
             subjects.set(origin, subject);
           }
           running.set(account, made);
@@ -155,6 +155,7 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
     script,
     requests: (): ReadonlyArray<string> => [...requests],
     starts: () => starts,
+    rests: () => rests,
     endsChrome: () => running.clear(),
   };
 };

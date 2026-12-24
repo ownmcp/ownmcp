@@ -236,8 +236,9 @@ const make = Effect.gen(function* () {
   const repairing = ({ account, integration, recipe, connection }: Repair, former: ReadonlyArray<Held>): Way => {
     const rowOf = Effect.map(registry.known, (rows) => rows.find((row) => row.account === account));
     const resting = Effect.flatMap(Effect.orElseSucceed(rowOf, () => undefined), (row) => {
-      if (row?.held?._tag === "Active") return Effect.void;
-      return row?.held?._tag === "Paused" ? leases.rest(account) : leases.retire(account);
+      const held = row?.held;
+      if (held?._tag !== "Active" && held?._tag !== "Paused") return leases.retire(account);
+      return held._tag === "Paused" || markOf(held) !== undefined ? leases.rest(account) : Effect.void;
     });
     return {
       key: account,

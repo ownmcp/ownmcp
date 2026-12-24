@@ -6,6 +6,7 @@ import { locate } from "@ownmcp/browser/locator";
 import { processTable } from "@ownmcp/browser/processes";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, resetProfiles, settledRows } from "@ownmcp/browser/profile";
 import { type Generation, generation, type Place } from "@ownmcp/browser/supervisor";
+import { markOf } from "@ownmcp/core/account";
 import { type Executor, type ExecutorFailure, type Identity, type LeaseFailure, SessionUnavailable } from "@ownmcp/core/executor";
 import { compileRecipe } from "@ownmcp/core/recipe";
 import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
@@ -307,7 +308,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               const proof = compiled.success.probes[origin];
               if (proof === undefined) return yield* Effect.die(new Error(`The recipe of ${recipe.value.document.id} declares no probe for ${origin}.`));
               const identity: Identity | undefined = anonymous ? { _tag: "Anonymous" } : subject === undefined ? undefined : { _tag: "Subject", subject };
-              return { origin, identity, proof, watching: watchingAt(origin, recipe.value, registry, account) };
+              return { origin, identity, proof, watching: watchingAt(origin, recipe.value, registry, account, Effect.asVoid(resting(account))) };
             }),
           );
           return { anonymous, bindings, layout: accountLayout(data, known.folder) };
@@ -421,11 +422,15 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
 
       const isPaused = (account: string) => Effect.map(Effect.orElseSucceed(source.known, () => []), (rows) => rows.some((row) => row.account === account && row.state === "paused"));
 
-      const endedWhilePaused = (account: string, chrome: Chrome) =>
+      const isMarked = (account: string) => Effect.map(Effect.orElseSucceed(registry.known, () => []), (rows) => markOf(rows.find((row) => row.account === account)?.held) !== undefined);
+
+      const endedWhile = (stopped: Effect.Effect<boolean>, account: string, chrome: Chrome) =>
         Effect.andThen(
           chrome.idle,
-          Effect.flatMap(isPaused(account), (paused) => (paused && !windows.has(account) ? chrome.end : Effect.void)),
+          Effect.flatMap(stopped, (ends) => (ends && !windows.has(account) ? chrome.end : Effect.void)),
         );
+
+      const endedWhilePaused = (account: string, chrome: Chrome) => endedWhile(isPaused(account), account, chrome);
 
       const signInWindow = (account: string, origin: string): Effect.Effect<SignInWindow, WindowFailure, Scope.Scope> =>
         Effect.gen(function* () {
@@ -441,6 +446,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             if ((yield* knownAs(account)) === undefined) return yield* unavailable;
             if (windows.has(account)) return yield* new WindowOpen({ account });
             if (barred(account)) return yield* unavailable;
+            if (live.get(account) !== read?.generation) read = undefined;
             windows.set(account, read?.generation);
             const held = yield* Scope.fork(scopeOf(account), "sequential");
             yield* Scope.addFinalizer(
@@ -513,14 +519,13 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
 
       const endedIdle = (chrome: Chrome) => Effect.andThen(chrome.idle, chrome.end);
 
-      const rest = (account: string) =>
-        Effect.flatMap(
-          Effect.forkIn(
-            withChrome(account, (chrome) => endedWhilePaused(account, chrome)),
-            lifetime,
-          ),
-          Fiber.join,
+      const resting = (account: string) =>
+        Effect.forkIn(
+          withChrome(account, (chrome) => endedWhile(Effect.flatMap(isPaused(account), (paused) => (paused ? Effect.succeed(true) : isMarked(account))), account, chrome)),
+          lifetime,
         );
+
+      const rest = (account: string) => Effect.flatMap(resting(account), Fiber.join);
 
       const retire = (account: string) => {
         const closed = Effect.suspend(() => closers.get(account) ?? Effect.void);

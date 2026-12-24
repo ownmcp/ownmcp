@@ -7,7 +7,7 @@ import { chromeBrowser, connectEngineAt, savedWithoutChrome } from "../connect-e
 import { scratch } from "../harness.ts";
 import { actionOver, integration, shifted, storeRows, watching } from "../platform-engine.ts";
 import { answerOf } from "../registered-accounts.ts";
-import { signedInAs } from "./person.ts";
+import { settles, signedInAs } from "./person.ts";
 import { behindFront, composed, composedBehindFront, field, type Front, heldOnce, midweek, pausedCalls, recipeWithAuth, rewritten } from "./harness.ts";
 
 const composes = (expression: string) => expression.includes("/api/compose") && expression.includes('"send":true');
@@ -391,6 +391,36 @@ describe("a site that turns away a signed-in account", () => {
       login: { ...stopped("SignedOut", "signedOut"), window: "not opened", before: 0 },
     });
   }, 240_000);
+
+  test("a read whose request is out while another call meets the security check gets its answer, and then Chrome ends", async () => {
+    const recipes = new Map([[integration, recipeWithAuth({ checkpoint: [{ location: "/checkpoint/challenge" }] })]]);
+    const root = scratch("read-at-check-chrome");
+    const seen = await behindFront(async (front) => {
+      const account = await savedWithoutChrome(root, "a", recipes);
+      const watch = watching();
+      const engine = await connectEngineAt(root, chromeBrowser(root, watch.instrument, ({ evaluate }) => Effect.asVoid(evaluate(signedInAs("a")))), { chromes: "installed", recipes });
+      const read = (id: string) => answerOf(actionOver(engine.target, "tool call", { tool: "get_conversation", account, input: { id } }));
+      const stopped = () => watch.watched().map((chrome) => chrome.stopped);
+      const held = heldOnce((_, url) => url.pathname === "/api/conversations/c-1");
+      try {
+        return await front.during(held.rule, async () => {
+          const first = read("c-1");
+          await held.reachedBy(first);
+          const second = await front.during({ matches: asksSession, answer: () => new Response(null, { status: 302, headers: { location: "/checkpoint/challenge" } }) }, () => read("c-2"));
+          await Bun.sleep(1_000);
+          const beside = stopped();
+          held.release();
+          const answer = await first;
+          await settles(async () => stopped().every(Boolean), "The end of Chrome");
+          return { second, beside, answer, chromes: stopped().length };
+        });
+      } finally {
+        held.release();
+        await engine.stop();
+      }
+    });
+    expect(seen).toEqual({ second: "AccountCheckpoint", beside: [false], answer: expect.objectContaining({ result: expect.objectContaining({ id: "c-1" }) }), chromes: 1 });
+  }, 120_000);
 
   test("a read or its probe answered 999 gives RequestDenied, the next read names the time and sends nothing, also after a restart, and a read after one hour reaches the site", async () => {
     const time = shifted();

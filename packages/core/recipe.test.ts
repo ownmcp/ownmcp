@@ -724,7 +724,7 @@ describe("a probe redirect to a declared location", () => {
     });
   });
 
-  test("carries a sign for a declared page and for a bare 401, and none for a 403, a 429 or a 999, whatever text they hold", async () => {
+  test("carries a sign for a declared page and for a bare 401, and none for a bare 403, a 429 or a 999", async () => {
     const guarded = validated({ ...source, auth: { ...source.auth, checkpoint: [{ location: "/checkpoint/" }, { text: "Verify it is you" }, { selector: "#/challenge" }], signedOut: [{ location: "/login" }], errors: [{ status: 401, error: "SignedOut" }, { status: 403, error: "SignedOut" }, { status: 429, error: "Cooldown" }] } });
     const signOf = (reply: Partial<SessionReply>) =>
       runAt(
