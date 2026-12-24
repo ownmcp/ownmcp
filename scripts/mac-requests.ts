@@ -33,4 +33,4 @@ export const testedOnce = (jobs: readonly unknown[]): readonly unknown[] => {
   return [...jobs.filter((job) => !isRequest(job)), ...(isObject(result) ? [{ ...result, name: macRequests[0] }] : [])];
 };
 
-export const passedOnce = (jobs: readonly unknown[]): boolean => jobs.some((job) => isRequest(job) && field(job, "conclusion") === "success");
+export const stillWanted = (lost: readonly unknown[], jobs: readonly unknown[]): readonly unknown[] => (jobs.some((job) => isRequest(job) && field(job, "conclusion") === "success") ? lost.filter((job) => !isRequest(job)) : lost);
