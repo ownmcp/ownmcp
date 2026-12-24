@@ -26,6 +26,7 @@ const events: { readonly [name: string]: AccountEvent } = {
   delete: { _tag: "Delete" },
   forget: { _tag: "Forget" },
   erase: { _tag: "Erase" },
+  "new recipe": { _tag: "RecipeReplaced" },
   connect: { _tag: "Connect", connection: 4 },
   "signed out": { _tag: "SignedOutSeen", connection: 4 },
   "at a check": { _tag: "CheckpointSeen", connection: 4 },
@@ -58,15 +59,15 @@ const rows = (over: { readonly [name: string]: AccountEvent }) =>
 
 test("each event of the present connection moves an account as the table says", () => {
   expect(rows(events)).toEqual({
-    active: { pause: "Paused 4", resume: "unchanged", disconnect: "Disconnected 5", delete: "refused: connected", forget: "stale", erase: "stale", connect: "Active 5", "signed out": "Active 4, signed out", "at a check": "Active 4, at a check", "a 401": "Active 4, 401 at 11", "signed in": "unchanged" },
-    "active after one 401": { pause: "Paused 4, 401 at 10", resume: "unchanged", disconnect: "Disconnected 5", delete: "refused: connected", forget: "stale", erase: "stale", connect: "Active 5", "signed out": "Active 4, signed out", "at a check": "Active 4, at a check, 401 at 10", "a 401": "Active 4, signed out", "signed in": "Active 4" },
-    "active, signed out": { pause: "Paused 4, signed out", resume: "unchanged", disconnect: "Disconnected 5", delete: "refused: connected", forget: "stale", erase: "stale", connect: "Active 5", "signed out": "unchanged", "at a check": "Active 4, signed out, at a check", "a 401": "unchanged", "signed in": "unchanged" },
-    "active, at a check": { pause: "Paused 4, at a check", resume: "unchanged", disconnect: "Disconnected 5", delete: "refused: connected", forget: "stale", erase: "stale", connect: "Active 5", "signed out": "Active 4, signed out, at a check", "at a check": "unchanged", "a 401": "Active 4, at a check, 401 at 11", "signed in": "unchanged" },
-    paused: { pause: "unchanged", resume: "Active 4", disconnect: "Disconnected 5", delete: "refused: connected", forget: "stale", erase: "stale", connect: "Paused 5", "signed out": "Paused 4, signed out", "at a check": "Paused 4, at a check", "a 401": "Paused 4, 401 at 11", "signed in": "unchanged" },
-    "paused, signed out": { pause: "unchanged", resume: "Active 4, signed out", disconnect: "Disconnected 5", delete: "refused: connected", forget: "stale", erase: "stale", connect: "Paused 5", "signed out": "unchanged", "at a check": "Paused 4, signed out, at a check", "a 401": "unchanged", "signed in": "unchanged" },
-    disconnected: { pause: "refused: disconnected", resume: "refused: disconnected", disconnect: "unchanged", delete: "Disconnected 5", forget: "Deleting 4", erase: "Erased 4", connect: "Active 5", "signed out": "stale", "at a check": "stale", "a 401": "stale", "signed in": "stale" },
-    deleting: { pause: "refused: deleting", resume: "refused: deleting", disconnect: "refused: deleting", delete: "unchanged", forget: "unchanged", erase: "Erased 4", connect: "stale", "signed out": "stale", "at a check": "stale", "a 401": "stale", "signed in": "stale" },
-    erased: { pause: "refused: erased", resume: "refused: erased", disconnect: "refused: erased", delete: "refused: erased", forget: "refused: erased", erase: "refused: erased", connect: "stale", "signed out": "stale", "at a check": "stale", "a 401": "stale", "signed in": "stale" },
+    active: { pause: "Paused 4", resume: "unchanged", disconnect: "Disconnected 5", delete: "refused: connected", forget: "stale", erase: "stale", "new recipe": "unchanged", connect: "Active 5", "signed out": "Active 4, signed out", "at a check": "Active 4, at a check", "a 401": "Active 4, 401 at 11", "signed in": "unchanged" },
+    "active after one 401": { pause: "Paused 4, 401 at 10", resume: "unchanged", disconnect: "Disconnected 5", delete: "refused: connected", forget: "stale", erase: "stale", "new recipe": "Active 4", connect: "Active 5", "signed out": "Active 4, signed out", "at a check": "Active 4, at a check, 401 at 10", "a 401": "Active 4, signed out", "signed in": "Active 4" },
+    "active, signed out": { pause: "Paused 4, signed out", resume: "unchanged", disconnect: "Disconnected 5", delete: "refused: connected", forget: "stale", erase: "stale", "new recipe": "Active 4", connect: "Active 5", "signed out": "unchanged", "at a check": "Active 4, signed out, at a check", "a 401": "unchanged", "signed in": "unchanged" },
+    "active, at a check": { pause: "Paused 4, at a check", resume: "unchanged", disconnect: "Disconnected 5", delete: "refused: connected", forget: "stale", erase: "stale", "new recipe": "Active 4", connect: "Active 5", "signed out": "Active 4, signed out, at a check", "at a check": "unchanged", "a 401": "Active 4, at a check, 401 at 11", "signed in": "unchanged" },
+    paused: { pause: "unchanged", resume: "Active 4", disconnect: "Disconnected 5", delete: "refused: connected", forget: "stale", erase: "stale", "new recipe": "unchanged", connect: "Paused 5", "signed out": "Paused 4, signed out", "at a check": "Paused 4, at a check", "a 401": "Paused 4, 401 at 11", "signed in": "unchanged" },
+    "paused, signed out": { pause: "unchanged", resume: "Active 4, signed out", disconnect: "Disconnected 5", delete: "refused: connected", forget: "stale", erase: "stale", "new recipe": "Paused 4", connect: "Paused 5", "signed out": "unchanged", "at a check": "Paused 4, signed out, at a check", "a 401": "unchanged", "signed in": "unchanged" },
+    disconnected: { pause: "refused: disconnected", resume: "refused: disconnected", disconnect: "unchanged", delete: "Disconnected 5", forget: "Deleting 4", erase: "Erased 4", "new recipe": "unchanged", connect: "Active 5", "signed out": "stale", "at a check": "stale", "a 401": "stale", "signed in": "stale" },
+    deleting: { pause: "refused: deleting", resume: "refused: deleting", disconnect: "refused: deleting", delete: "unchanged", forget: "unchanged", erase: "Erased 4", "new recipe": "unchanged", connect: "stale", "signed out": "stale", "at a check": "stale", "a 401": "stale", "signed in": "stale" },
+    erased: { pause: "refused: erased", resume: "refused: erased", disconnect: "refused: erased", delete: "refused: erased", forget: "refused: erased", erase: "refused: erased", "new recipe": "refused: erased", connect: "stale", "signed out": "stale", "at a check": "stale", "a 401": "stale", "signed in": "stale" },
   });
 });
 

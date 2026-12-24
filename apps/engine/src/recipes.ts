@@ -16,7 +16,7 @@ const refusalsNamed = 5;
 
 export const refusalLine = ({ file, pointer, reason }: FileRefusal) => oneLine(`${file}${pointer === "" ? "" : ` ${pointer}`}: ${reason}`, refusalLength);
 
-const named = (refusals: ReadonlyArray<FileRefusal>) =>
+export const named = (refusals: ReadonlyArray<FileRefusal>) =>
   [...refusals.slice(0, refusalsNamed).map(refusalLine), ...(refusals.length > refusalsNamed ? [`and ${refusals.length - refusalsNamed} more`] : [])].join("; ");
 
 const joined = (former: ReadonlyArray<CurrentTool>, tools: ReadonlyArray<CurrentTool>) => [...tools, ...former.filter(({ name }) => !tools.some((tool) => tool.name === name))];
@@ -25,18 +25,24 @@ export const makeRecipes = Effect.gen(function* () {
   const installed = new Map<string, Integration>();
   const known = new Map<string, KnownIntegration>();
   const withdrawn = new WeakSet<CompiledRecipe>();
+  const sameIds = new WeakMap<CompiledRecipe, ReadonlyArray<string>>();
   const changed = yield* SubscriptionRef.make(0);
   const heldBy = (integration: string) => Option.fromUndefinedOr(installed.get(integration));
+  const remember = (integration: string, { name, tools }: KnownIntegration) => void known.set(integration, { name, tools: joined(known.get(integration)?.tools ?? [], tools) });
   return Recipes.of({
     ids: () => [...installed.keys()],
     of: (integration) => Option.map(heldBy(integration), ({ recipe }) => recipe),
     logoOf: (integration) => Option.map(heldBy(integration), ({ logo }) => logo),
     known: (integration) => Option.fromUndefinedOr(known.get(integration)),
+    sameIdOf: (recipe) => sameIds.get(recipe) ?? [],
     isWithdrawn: (recipe) => withdrawn.has(recipe),
+    missing: () => ({ _tag: "RecipeRemoved" }),
+    remember,
     install: (integration, next) => {
       withdrawn.delete(next.recipe);
       installed.set(integration, next);
-      known.set(integration, { name: next.recipe.document.name, tools: joined(known.get(integration)?.tools ?? [], toolsOf(integration, next.recipe)) });
+      sameIds.set(next.recipe, next.sameId ?? []);
+      remember(integration, { name: next.recipe.document.name, tools: toolsOf(integration, next.recipe) });
     },
     withdraw: (recipes) => {
       for (const recipe of recipes) withdrawn.add(recipe);

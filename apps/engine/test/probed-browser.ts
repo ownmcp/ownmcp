@@ -105,11 +105,12 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
           const held = [...(yield* source.current), ...(yield* candidates.current)].find((one) => one.account === account);
           return held?.folder === undefined ? yield* new SessionUnavailable({ account }) : { ...held, folder: held.folder };
         });
-      const bindingOf = ({ account, bindings }: Effect.Success<ReturnType<typeof heldOf>>, origin: string) => {
+      const bindingOf = ({ account, integration, bindings }: Effect.Success<ReturnType<typeof heldOf>>, origin: string) => {
+        const current = Option.getOrElse(recipes.of(integration), () => recipe);
         const subject = bindings.find((binding) => binding.origin === origin)?.subject;
-        const proof = Result.getOrThrow(compileRecipe(recipe, { account, device: source.device, generation: 0, subject })).probes[origin];
+        const proof = Result.getOrThrow(compileRecipe(current, { account, device: source.device, generation: 0, subject })).probes[origin];
         if (proof === undefined) throw new Error(`The recipe declares no probe for ${origin}.`);
-        return { origin, subject, proof, watching: watchingAt(origin, recipe, recipes, registry, account, Effect.sync(() => void (rests += 1))) };
+        return { origin, subject, proof, watching: watchingAt(origin, current, recipes, registry, account, Effect.sync(() => void (rests += 1))) };
       };
       scripted.script.beside = (account, pause) =>
         Effect.gen(function* () {

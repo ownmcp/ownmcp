@@ -88,7 +88,7 @@ export const joined = (fence: Fence, account: string, folder = account) =>
   Effect.gen(function* () {
     const attempt = Bun.randomUUIDv7();
     yield* fence.proposed(attempt, account, "g1");
-    yield* fence.claimed(attempt, { scope: seedScope, subject: account, bindings: [] }, []);
+    yield* fence.claimed(attempt, { scope: seedScope, sameId: [], subject: account, bindings: [] }, []);
     yield* fence.finished(attempt);
     if (folder === account) return;
     const next = Bun.randomUUIDv7();

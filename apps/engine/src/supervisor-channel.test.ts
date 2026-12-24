@@ -15,7 +15,9 @@ const settle = Effect.promise(async () => {
   for (let step = 0; step < 20; step += 1) await turn();
 });
 
-const shellSide = Effect.gen(function* () {
+const announcement = "ready /run/engine.sock";
+
+const silentSide = Effect.gen(function* () {
   const feed = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
   const input = new ReadableStream<Uint8Array>({ start: (controller) => feed.resolve(controller) });
   const written: string[] = [];
@@ -33,6 +35,8 @@ const shellSide = Effect.gen(function* () {
   };
 });
 
+const shellSide = Effect.tap(silentSide, ({ channel }) => channel.announce("/run/engine.sock"));
+
 const outcome = <A, E>(effect: Effect.Effect<A, E>) => Effect.match(effect, { onFailure: (error): unknown => error, onSuccess: (value): unknown => value });
 
 describe("the control frames of the supervisor channel", () => {
@@ -44,7 +48,7 @@ describe("the control frames of the supervisor channel", () => {
       yield* settle;
       return side.lines();
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
-    expect(lines).toEqual(["pong", effectPing]);
+    expect(lines).toEqual([announcement, "pong", effectPing]);
   });
 
   test.each([
@@ -88,6 +92,20 @@ describe("the control frames of the supervisor channel", () => {
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
     expect(seen).toEqual({ written: true, ended: false });
   });
+});
+
+test.each(["autostart", "registry", "refreshRegistry"] as const)("the shell reads the endpoint of the engine before a request for %s that came first", async (method) => {
+  const seen = await Effect.gen(function* () {
+    const side = yield* silentSide;
+    const request: Effect.Effect<unknown, unknown> = side.shell[method];
+    yield* Effect.forkChild(outcome(request));
+    yield* settle;
+    const early = side.lines();
+    yield* side.channel.announce("/run/engine.sock");
+    yield* settle;
+    return { early, first: side.lines()[0], asks: side.request() !== undefined };
+  }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
+  expect(seen).toEqual({ early: [], first: announcement, asks: true });
 });
 
 describe("a reply of the shell that the end of its output cuts", () => {
