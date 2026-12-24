@@ -1,8 +1,9 @@
-import { at, render, sizer, textWithoutCard, themer } from "./render.ts";
+import { at, render, schemer, sizer, textWithoutCard, themer } from "./render.ts";
 
 const protocolVersion = "2026-01-26";
 const initializeId = 1;
-const setTheme = themer(document.documentElement.style);
+const setVariables = themer(document.documentElement.style);
+const setTheme = schemer(document.documentElement.style);
 const fields = document.querySelectorAll<HTMLElement>("bdi[data-field]");
 const card = [...document.body.childNodes];
 const notice = document.createElement("p");
@@ -22,8 +23,11 @@ const contentChanged = () => {
   changed = true;
 };
 
-const applyTheme = (variables: unknown) => {
-  setTheme(variables);
+const applyContext = (context: unknown) => {
+  setTheme(at(context, "theme"));
+  const variables = at(context, "styles", "variables");
+  if (variables === undefined) return;
+  setVariables(variables);
   contentChanged();
 };
 
@@ -55,7 +59,7 @@ window.addEventListener("message", ({ source, data }: MessageEvent<unknown>) => 
   if (source !== window.parent || at(data, "jsonrpc") !== "2.0") return;
   if (!initialized && at(data, "id") === initializeId) {
     if (at(data, "result", "protocolVersion") !== protocolVersion) throw new Error(`The host answered ui/initialize with another protocol than ${protocolVersion}.`);
-    applyTheme(at(data, "result", "hostContext", "styles", "variables"));
+    applyContext(at(data, "result", "hostContext"));
     initialized = true;
     post({ method: "ui/notifications/initialized" });
     resized.observe(document.documentElement);
@@ -65,8 +69,7 @@ window.addEventListener("message", ({ source, data }: MessageEvent<unknown>) => 
   const method = at(data, "method");
   if (method === "ui/notifications/tool-result") show(at(data, "params"));
   if (method === "ui/resource-teardown") post({ id: at(data, "id"), result: {} });
-  const variables = at(data, "params", "styles", "variables");
-  if (method === "ui/notifications/host-context-changed" && variables !== undefined) applyTheme(variables);
+  if (method === "ui/notifications/host-context-changed") applyContext(at(data, "params"));
 });
 
 post({ id: initializeId, method: "ui/initialize", params: { protocolVersion, appInfo: { name: "OwnMCP view", version: "1" }, appCapabilities: {} } });

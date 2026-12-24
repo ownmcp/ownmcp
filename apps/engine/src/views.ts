@@ -18,7 +18,7 @@ export const viewsOf = (recipe: CompiledRecipe): RecipeViews => {
   const refused: Array<RefusedView> = [];
   for (const [entity, { html, css = "", bindings = {} }] of Object.entries(views)) {
     const view = rejectionOf(() => buildView({ recipe: id, template: html, css, bindings }, endpoint));
-    if (Result.isSuccess(view)) built.set(entity, { name: entity, read: view.success.read, meta: view.success.meta });
+    if (Result.isSuccess(view)) built.set(entity, { name: entity, read: view.success.read, meta: view.success.meta, refusal: view.success.refusal });
     else refused.push({ entity, reason: view.failure });
   }
   const made = { built, refused };

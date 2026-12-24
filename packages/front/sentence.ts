@@ -1,0 +1,60 @@
+import type { ToolResultError } from "@ownmcp/contracts/errors";
+import { sentences, type Wording } from "@ownmcp/core/sentences";
+import { DateTime } from "effect";
+
+type Tag = ToolResultError["_tag"];
+
+type Sentences = { readonly [T in Tag]: (error: Extract<ToolResultError, { readonly _tag: T }>, wording: Wording) => string };
+
+const wording: Wording = {
+  again: "You can ask your assistant to try again.",
+  timeOf: (until) => {
+    const at = DateTime.toEpochMillis(until);
+    const written = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", options).format(at);
+    return `${written({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" })} on ${written({ day: "numeric", month: "short" })}`;
+  },
+};
+
+const assistantKnows = () => "OwnMCP has no result to show here. Your assistant has the reason, so ask it what to do next.";
+
+const viewSentences: Sentences = {
+  ...sentences,
+  GrantDenied: () => 'OwnMCP refused this. Either this assistant is not allowed to do it, or the account is no longer on this device. Check the pages "Assistants" and "Accounts" in OwnMCP.',
+  SignedOut: () => "Your account is signed out in OwnMCP. Sign in again in OwnMCP, because a sign-in in your own browser does not help.",
+  AccountPaused: () => "Your account is paused in OwnMCP. This works again after you resume it there.",
+  AccountDisconnected: () => "Your account is disconnected in OwnMCP. Connect it again there.",
+  AccountCheckpoint: () => "The site wants a security check for your account. Sign in again in OwnMCP, because a sign-in in your own browser does not help.",
+  InputInvalid: assistantKnows,
+  CursorExpired: assistantKnows,
+  AccountRequired: assistantKnows,
+  RecipeRemoved: assistantKnows,
+  ResultTooLarge: assistantKnows,
+  UpstreamChanged: assistantKnows,
+  OutcomeUnknown: assistantKnows,
+  AnswerUnreadable: assistantKnows,
+  AttemptRejected: assistantKnows,
+  Redirected: assistantKnows,
+  SettingRefused: assistantKnows,
+  SettingsConflict: assistantKnows,
+  SettingHistoryUnavailable: assistantKnows,
+  NameInUse: assistantKnows,
+  InvalidConfig: assistantKnows,
+  ConfigUnreadable: assistantKnows,
+  ReadOnly: assistantKnows,
+  NotSaved: assistantKnows,
+  InstalledCommandMissing: assistantKnows,
+  ClientRegistrationChanged: assistantKnows,
+  ClientRegistrationBusy: assistantKnows,
+  AccountIdentityMismatch: assistantKnows,
+  AccountIdentityUnverified: assistantKnows,
+  AccountLimitReached: assistantKnows,
+  BrowserMissing: assistantKnows,
+  ReceiptUnavailable: assistantKnows,
+};
+
+const written = <T extends Tag>(error: Extract<ToolResultError, { readonly _tag: T }>) => {
+  const text: Sentences[T] = viewSentences[error._tag];
+  return text(error, wording);
+};
+
+export const viewSentence = (error: ToolResultError) => written(error);

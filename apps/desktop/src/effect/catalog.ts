@@ -1,5 +1,6 @@
 import { catalogList } from "@ownmcp/actions/registry";
 import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
+import { sentences, type Wording } from "@ownmcp/core/sentences";
 import { DateTime, Effect, JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
 import { clock } from "$lib/recovery.ts";
 import { engine } from "$lib/shell.ts";
@@ -122,8 +123,6 @@ const timeOf = (until: DateTime.Utc) => {
   return new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${clock(at)} on ${day.format(at)}`;
 };
 
-const at = (until: DateTime.Utc) => `You can try this again at ${timeOf(until)}.`;
-
 const missingAssistant = new Set(["/principal/profile", "/grant/principal/profile", "/id"]);
 
 const inputNames = (paths: ReadonlyArray<string>) => new Set(paths.map((path) => path.split("/")[2]?.replaceAll("~1", "/").replaceAll("~0", "~")));
@@ -132,9 +131,7 @@ type Tag = CatalogError["_tag"];
 
 type Member<T extends Tag> = Extract<CatalogError, { readonly _tag: T }>;
 
-type Texts = { readonly [T in Tag]: (error: Member<T>, place: Place, shown: ReadonlyArray<string>) => string };
-
-const missingPart = () => "A part of OwnMCP is missing. Install OwnMCP again on your device.";
+type Texts = { readonly [T in Tag]: (error: Member<T>, place: Place & Wording, shown: ReadonlyArray<string>) => string };
 
 const browserTexts: { readonly [R in Member<"BrowserMissing">["reason"]]: string } = {
   absent: 'OwnMCP needs Google Chrome for the sign-in window, but could not find one it can use on your device. Install Google Chrome, then select "Try again".',
@@ -142,13 +139,8 @@ const browserTexts: { readonly [R in Member<"BrowserMissing">["reason"]]: string
   channel: 'OwnMCP found a Beta, Dev, or Canary version of Google Chrome, but no normal version it can use. Install the normal version, then select "Try again": you can keep both on your device.',
 };
 
-const storeReasons: { readonly [R in NonNullable<Member<"StoreRefused">["reason"]>]: string } = {
-  key_missing:
-    "At least one password the operating system kept for your encrypted data is gone, so OwnMCP cannot open that data. The files are still on your device and OwnMCP deleted nothing, but trying again will not help.",
-  installation_unreadable: "OwnMCP cannot read the file named installation in its data folder, so check that you are allowed to open the file yourself. If the file is damaged, you can delete it without losing your accounts or data, then connect your assistants again.",
-};
-
 const texts: Texts = {
+  ...sentences,
   OutcomeUnknown: (_, { again, look }) => (look === undefined ? `OwnMCP got no answer. ${again} Quit and reopen OwnMCP if this keeps happening.` : `OwnMCP did not get an answer. ${look}`),
   AnswerUnreadable: () => "OwnMCP could not read the answer. It may have been updated while it was open, so quit OwnMCP and open it again.",
   AttemptRejected: (_, { again }) => `Your earlier try was refused, so OwnMCP did not repeat it. ${again}`,
@@ -158,23 +150,6 @@ const texts: Texts = {
   AccountPaused: () => "Your account is paused right now. This tool works again once your account is active.",
   AccountDisconnected: () => "Your account is disconnected. Choose another account on this page to run this tool.",
   AccountCheckpoint: () => "The site wants a security check for your account. Sign in to your account so this tool works again.",
-  SessionChanged: (_, { again }) => `The browser signed in to your account changed while this tool ran. ${again}`,
-  SessionUnavailable: (_, { again }) => `OwnMCP could not reach the browser signed in to your account. ${again}`,
-  RequestDenied: () => "The site refused what this tool asked for. Check on the site whether your account is allowed to do this.",
-  Cooldown: ({ attempted, until }) =>
-    attempted === true
-      ? `The site asked OwnMCP to slow down, so check there whether your change arrived. If it is missing, you can try again at ${timeOf(until)}.`
-      : `The site asked OwnMCP to slow down. ${at(until)}`,
-  RateLimited: (error) => {
-    if ("until" in error) return `The limit for this kind of action has been reached. ${at(error.until)}`;
-    return error.reason === "requestAllowance"
-      ? "This tool needs more requests than OwnMCP allows in one run. Running it again does not help, but an OwnMCP update can fix it."
-      : "Your device's time to use its part of the account limit is over. Trying again does not help until your device has a new part.";
-  },
-  OutsideSchedule: (error) =>
-    "opensAt" in error
-      ? `This is outside the working times set for this kind of action. ${at(error.opensAt.until)}`
-      : "The current working times leave no time for this action to run. An assistant that may change OwnMCP settings can update them.",
   GrantDenied: () => 'OwnMCP itself is not allowed to do this. You can change this in Settings on the "App access" page.',
   InputInvalid: ({ paths = [] }, { again }, shown) => {
     if (paths.some((path) => missingAssistant.has(path))) return "This assistant is no longer on your device. You can choose another assistant in Assistants.";
@@ -185,17 +160,6 @@ const texts: Texts = {
     look === undefined
       ? "The answer was too big to show, so running it unchanged will fail again. If this tool lets you narrow your request, ask for less instead."
       : `The answer was too big for OwnMCP to show. ${look}`,
-  OriginDenied: () => "OwnMCP stopped this tool from reaching a site it is not made for. An OwnMCP update can fix this.",
-  StoreLocked: ({ keyringLocked }, { again }) => (keyringLocked === true ? `Your device's keychain or keyring is locked, so unlock it first. ${again}` : "OwnMCP cannot open your data. Quit OwnMCP and open it again."),
-  StoreMissing: () => "A file with your OwnMCP data is missing from your device. If you moved it, put it back, then quit OwnMCP and open it again.",
-  StorageFull: (_, { again }) => `Your device has no room to save this, so make space first. ${again}`,
-  StoreRefused: ({ reason }) =>
-    reason === undefined
-      ? "The data on your device does not match this version of OwnMCP. Update your copy of OwnMCP first."
-      : storeReasons[reason],
-  UnicodeUnavailable: missingPart,
-  CarrierUnavailable: missingPart,
-  NetworkUnavailable: (_, { again }) => `OwnMCP could not connect, so check your internet connection first. ${again}`,
   SettingRefused: () => "Your device refused to make this change. Check login items in your device settings.",
   SettingsConflict: (_, { again }) => `Your settings changed somewhere else, so check the current state first. ${again}`,
   SettingHistoryUnavailable: () => "There is no earlier value to go back to. You can set the value you want yourself.",
@@ -222,7 +186,7 @@ const texts: Texts = {
 
 const textOf = <T extends Tag>(error: Member<T>, place: Place, shown: ReadonlyArray<string>) => {
   const text: Texts[T] = texts[error._tag];
-  return text(error, place, shown);
+  return text(error, { ...place, timeOf }, shown);
 };
 
 export const failureText = (error: CatalogError, place: Place, shown: ReadonlyArray<string> = []) => [place.failed, textOf(error, place, shown)].filter((part) => part !== "").join(" ");

@@ -88,6 +88,11 @@ describe("the text of an error", () => {
     expect(errors.map((error) => failureText(error, places.runTool)).filter((text) => text.includes("hidden"))).toEqual([]);
   });
 
+  test("ends a sentence that a view shares with the next try of the place", () => {
+    expect(failureText({ _tag: "StoreLocked", keyringLocked: true }, places.saveAccess)).toBe('Saving your access changes did not finish. Your device\'s keychain or keyring is locked, so unlock it first. Your changes are still here, so select "Save" to try again.');
+    expect(failureText({ _tag: "NetworkUnavailable" }, places.accounts)).toBe("Your accounts could not be loaded. OwnMCP could not connect, so check your internet connection first. This page loads again every minute and when you return to the window.");
+  });
+
   test("tells an absent, an old and a preview Chrome apart, and a store whose key is gone, an unreadable installation file and a store of another version", () => {
     const errors: ReadonlyArray<CatalogError> = [...(["absent", "version", "channel"] as const).map((reason) => ({ _tag: "BrowserMissing" as const, reason })), { _tag: "StoreRefused" }, { _tag: "StoreRefused", reason: "key_missing" }, { _tag: "StoreRefused", reason: "installation_unreadable" }];
     expect(new Set(errors.map((error) => failureText(error, places.storage))).size).toBe(errors.length);

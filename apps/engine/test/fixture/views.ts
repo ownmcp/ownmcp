@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { BunServices } from "@effect/platform-bun";
 import type { AppBridge, PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge";
+import { validateRecipe } from "@ownmcp/format/document";
 import { type StyleTable, styleTable } from "@ownmcp/views/style";
 import { viewMime } from "@ownmcp/views/view";
-import { Duration, Effect, Schema } from "effect";
+import { Duration, Effect, Result as Outcome, Schema } from "effect";
 import { data, started, tabOpened } from "../../../../packages/browser/test/chrome.ts";
 import type { Generation } from "../../../../packages/browser/supervisor.ts";
 import { composed, composedBehindFront, type Engine, field, type Front, listIn, rewritten } from "./harness.ts";
@@ -157,6 +159,7 @@ const inView = {
     addEventListener("message", ({ data }) => { if (data?.id === id) resolve(data.error === undefined ? "answered" : "refused"); });
     parent.postMessage({ jsonrpc: "2.0", id, method: "tools/call", params: ${JSON.stringify({ name, arguments: input })} }, "*");
   })`,
+  look: `(({ body, documentElement: root }) => ({ font: getComputedStyle(root).fontFamily, color: getComputedStyle(body).color, background: getComputedStyle(body).backgroundColor, root: getComputedStyle(root).backgroundColor }))(document)`,
   variables: (names: ReadonlyArray<string>) => `Object.fromEntries(${JSON.stringify(names)}.map((name) => [name, getComputedStyle(document.documentElement).getPropertyValue(name)]))`,
 };
 
@@ -237,6 +240,10 @@ const hosting = <A>(engine: Engine, use: (host: Host) => Promise<A>, { capabilit
   );
 
 const read = "get_conversation";
+
+const fixtureRecipe = JSON.parse(readFileSync(new URL("../../../../fixtures/site/recipe/recipe.json", import.meta.url), "utf8"));
+
+const styled = (css: string) => Outcome.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify({ ...fixtureRecipe, views: { conversation: { html: "<h1>{{ title }}</h1>", css, bindings: { title: "#/title" } } } }))));
 
 const heading = (text: string, elements = 0) => [{ field: "title", text, elements }];
 
@@ -335,7 +342,7 @@ describe("the view of a recipe in a host in Chrome", () => {
     ]);
   }, 120_000);
 
-  test("a mounted view shows a refused call as its text with the next action, and the fields of the next good result", async () => {
+  test("a mounted view shows a refused call as a sentence for a person, whose result keeps the text for the assistant, and the fields of the next good result", async () => {
     const shown = await composed({}, (engine) =>
       hosting(engine, async (host) => {
         const view = await host.mounted(read);
@@ -344,8 +351,8 @@ describe("the view of a recipe in a host in Chrome", () => {
         await engine.granted("default", "none");
         const refusal = await resultOf(host.client, read, { id: "c-2" });
         await host.send(refusal);
-        await seen(view, "GrantDenied");
-        const refused = { text: await view(inView.text), bindings: await view(inView.bindings) };
+        await seen(view, "not allowed");
+        const refused = { content: textOf(refusal), text: await view(inView.text), bindings: await view(inView.bindings) };
         await engine.granted("default", "readWrite");
         await host.send(await resultOf(host.client, read, { id: "c-2" }));
         await seen(view, "Lee and Ada");
@@ -353,7 +360,7 @@ describe("the view of a recipe in a host in Chrome", () => {
       }),
     );
     expect(shown).toEqual({
-      refused: { text: "GrantDenied (grant_denied): OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Accounts page adds an account, and the page of this assistant under Assistants allows it.\nEngine advice: Ask the user to act at the device, then call again.", bindings: [] },
+      refused: { content: "GrantDenied (grant_denied): OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Accounts page adds an account, and the page of this assistant under Assistants allows it.\nEngine advice: Ask the user to act at the device, then call again.", text: 'OwnMCP refused this. Either this assistant is not allowed to do it, or the account is no longer on this device. Check the pages "Assistants" and "Accounts" in OwnMCP.', bindings: [] },
       again: { text: "Lee and Ada", bindings: heading("Lee and Ada") },
     });
   }, 120_000);
@@ -385,6 +392,53 @@ describe("the view of a recipe in a host in Chrome", () => {
     const sparse = { "--color-text-primary": "rgb(7, 8, 9)", "--color-background-primary": "" };
     expect(shown).toEqual({ light: tables.light, dark: tables.dark, sparse, unstyled: sparse });
   }, 120_000);
+
+  test("a view without a style takes font, text color and background from the host, or from the system in the theme of the host, also after a change in the open view", async () => {
+    const variables = (color: string, background: string) => styleTable({ "--font-sans": "monospace", "--color-text-primary": color, "--color-background-primary": background });
+    const shown = await composed({ recipe: styled("") }, (engine) =>
+      hosting(engine, async (host) => {
+        const view = await host.mounted(read, { context: { theme: "dark" } });
+        const dark = await view(inView.look);
+        const turned = async (context: Context) => {
+          const before = JSON.stringify(await view(inView.look));
+          await host.inHost(`host.turn(${JSON.stringify(context)})`);
+          return until("A new look", () => view(inView.look), (look) => JSON.stringify(look) !== before);
+        };
+        const light = await turned({ theme: "light" });
+        const darkAgain = await turned({ theme: "dark" });
+        const fromHost = await turned({ theme: "dark", styles: { variables: variables("rgb(240, 241, 242)", "rgb(4, 5, 6)") } });
+        const withoutColors = await turned({ theme: "dark", styles: { variables: {} } });
+        const started = await (await host.mounted(read, { context: { theme: "light", styles: { variables: variables("rgb(1, 2, 3)", "rgb(250, 251, 252)") } } }))(inView.look);
+        return { dark, light, darkAgain, fromHost, withoutColors, started };
+      }),
+    );
+    const root = "rgba(0, 0, 0, 0)";
+    const system = { font: "system-ui, sans-serif", root };
+    const dark = { ...system, color: "rgb(255, 255, 255)", background: "rgb(18, 18, 18)" };
+    expect(shown).toEqual({
+      dark,
+      light: { ...system, color: "rgb(0, 0, 0)", background: "rgb(255, 255, 255)" },
+      darkAgain: dark,
+      fromHost: { font: "monospace", color: "rgb(240, 241, 242)", background: "rgb(4, 5, 6)", root },
+      withoutColors: dark,
+      started: { font: "monospace", color: "rgb(1, 2, 3)", background: "rgb(250, 251, 252)", root },
+    });
+  }, 120_000);
+
+  test("a plain rule of the recipe for everything or for the body wins over the host in font, text color and background", async () => {
+    const own = "font-family: cursive; color: rgb(9, 8, 7); background: rgb(6, 5, 4);";
+    const looks: Array<Schema.Json | undefined> = [];
+    for (const selector of ["*", "body"]) {
+      await composed({ recipe: styled(`${selector} { ${own} }`) }, (engine) =>
+        hosting(engine, async (host) => {
+          const view = await host.mounted(read, { context: { theme: "dark", styles: { variables: styleTable({ "--font-sans": "monospace", "--color-text-primary": "rgb(240, 241, 242)", "--color-background-primary": "rgb(1, 1, 1)" }) } } });
+          looks.push(await view(`(({ fontFamily, color, backgroundColor }) => ({ fontFamily, color, backgroundColor }))(getComputedStyle(document.body))`));
+        }),
+      );
+    }
+    const wins = { fontFamily: "cursive", color: "rgb(9, 8, 7)", backgroundColor: "rgb(6, 5, 4)" };
+    expect(looks).toEqual([wins, wins]);
+  }, 180_000);
 
   test("the host learns the height of the view, learns it again after a longer result, and gets an answer to its teardown", async () => {
     const shown = await composedBehindFront({}, (engine, front) =>
