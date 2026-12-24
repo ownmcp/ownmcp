@@ -93,6 +93,8 @@ describe("the verdict on a train that asked for several Macs", () => {
     ["a Mac fails at a step with a similar name", [tester(first), left(second, "skipped", ["Leave the test to the first Macs", "failure"]), left(third)], `${first} ended with failure.`],
     ["a Mac fails before the step", [tester(first), { name: second, conclusion: "failure", steps: [["Set up job", "failure"], leaves("failure"), done] }, left(third)], `${first} ended with failure.`],
     ["a Mac runs a step before it leaves", [tester(first), { name: second, conclusion: "failure", steps: [setUp, ["Test the shell", "success"], leaves("failure"), done] }, left(third)], `${first} ended with failure.`],
+    ["a Mac fails without a step", [tester(first), { name: second, conclusion: "failure", steps: [] }, left(third)], `${first} ended with failure.`],
+    ["a Mac fails right after a green first step", [tester(first), left(second, "skipped", leaves("success")), left(third)], `${first} ended with failure.`],
     ["a Mac is skipped", [tester(first), { name: second, conclusion: "skipped", steps: [] }, left(third)], `${first} ended with skipped.`],
     ["the newest test of a Mac is red and another is green", [tester(first, "failure", before), tester(second), left(third)], `${first} ended with failure.`],
     ["a fourth Mac tests", [left(first), left(second), left(third), tester("platform 4 / platform macos-latest")], "holds the job platform 4 / platform macos-latest"],
