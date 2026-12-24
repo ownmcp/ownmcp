@@ -25,6 +25,7 @@ describe("the error catalog", () => {
       OriginDenied: "origin_denied",
       UpstreamChanged: "upstream_changed",
       OutcomeUnknown: "outcome_unknown",
+      AnswerUnreadable: "answer_unreadable",
       DeviceOffline: "device_offline",
       RecordingOff: "recording_off",
       Redirected: "redirected",
@@ -83,6 +84,7 @@ describe("the mapping to tool results", () => {
     [{ _tag: "OutsideSchedule", reason: "noRule" }, { kind: "ask_the_user" }],
     [{ _tag: "UpstreamChanged" }, { kind: "repair_integration" }],
     [{ _tag: "OutcomeUnknown" }, { kind: "check_outcome" }],
+    [{ _tag: "AnswerUnreadable" }, { kind: "ask_the_user" }],
     [{ _tag: "NotSaved" }, { kind: "call_again" }],
     [{ _tag: "AccountPaused" }, { kind: "ask_the_user" }],
   ])("maps %o to its code and next action", (error, nextAction) => {
@@ -213,7 +215,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(52 * 52);
+    expect(pairs).toHaveLength(53 * 53);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable")
