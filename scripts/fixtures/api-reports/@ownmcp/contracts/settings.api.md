@@ -349,6 +349,8 @@ export const LimitRestore: Schema.Struct<{
 export const LimitRow: Schema.Struct<{
     readonly key: Schema.Literals<readonly ["class", "route", "day"]>;
     readonly name: Schema.NullOr<Schema.String>;
+    readonly label: Schema.NullOr<Schema.String>;
+    readonly window: Schema.Literals<readonly ["minute", "day", "utcDay", "utcWeek"]>;
     readonly configured: Schema.Struct<{
         readonly limit: Schema.Int;
         readonly revision: Schema.String;
@@ -395,6 +397,8 @@ export const LimitShown: Schema.Struct<{
     readonly limits: Schema.$Array<Schema.Struct<{
         readonly key: Schema.Literals<readonly ["class", "route", "day"]>;
         readonly name: Schema.NullOr<Schema.String>;
+        readonly label: Schema.NullOr<Schema.String>;
+        readonly window: Schema.Literals<readonly ["minute", "day", "utcDay", "utcWeek"]>;
         readonly configured: Schema.Struct<{
             readonly limit: Schema.Int;
             readonly revision: Schema.String;
@@ -421,6 +425,12 @@ export const LocalInstant: Schema.Struct<{
 
 // @public (undocumented)
 export type MadeBy = typeof MadeBy_2.Type;
+
+// @public (undocumented)
+export const Period: Schema.Literals<readonly ["utcDay", "utcWeek"]>;
+
+// @public (undocumented)
+export type Period = typeof Period.Type;
 
 // @public (undocumented)
 export const RuleEntry: Schema.Struct<{

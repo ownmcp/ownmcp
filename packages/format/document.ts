@@ -1,5 +1,6 @@
 import { CoreType, coreVersion, resemblingCoreTypes } from "@ownmcp/contracts/core";
 import { pointerOf } from "@ownmcp/contracts/errors";
+import { Period } from "@ownmcp/contracts/settings";
 import { JsonPointer, Result, Schema, SchemaIssue } from "effect";
 import { BrandColor, logoFile } from "./brand.ts";
 import { coreGaps } from "./conformance.ts";
@@ -177,8 +178,8 @@ const Auth = Schema.Union([
 ]).pipe(Schema.toTaggedUnion("kind"));
 
 const Limits = Schema.Struct({
-  classes: Schema.Record(Name, Schema.Struct({ window: Schema.Literals(["utcDay", "utcWeek"]), recommended: Positive, maximum: Positive })),
-  routes: Schema.Record(Name, Schema.Struct({ perMinute: Positive })),
+  classes: Schema.Record(Name, Schema.Struct({ label: Schema.optionalKey(Schema.NonEmptyString), window: Period, recommended: Positive, maximum: Positive })),
+  routes: Schema.Record(Name, Schema.Struct({ label: Schema.optionalKey(Schema.NonEmptyString), perMinute: Positive })),
   accountPerDay: Positive,
 });
 
