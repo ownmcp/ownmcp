@@ -23,6 +23,11 @@ const run = (command: ReadonlyArray<string>) => paragraphs("Run this command:", 
 
 const addition = ({ command, entry = "" }: Step, destination: string) => (command === undefined ? paragraphs(`Add this entry to ${destination} and keep any existing entries. If the file does not exist yet, create it with this content:`, indented(entry)) : run(command));
 
+const replacement = ({ commandBefore, command, key, entry = "" }: Step, destination: string) =>
+  commandBefore === undefined || command === undefined
+    ? paragraphs(`Replace ${key} in ${destination} with this:`, indented(entry))
+    : paragraphs("Run these two commands, one after the other:", indented([commandBefore, command].map((each) => each.map(quoted).join(" ")).join("\n")));
+
 const removal = ({ command, key }: Step, destination: string) => (command === undefined ? `Remove ${key} from ${destination}.` : run(command));
 
 const observations = {
@@ -31,9 +36,12 @@ const observations = {
   foreign_entry: "The file has another entry with the name ownmcp.",
 } as const;
 
-const unfinished = ({ destination, observed }: Extract<Connected, { readonly state: "unresolved" }>) => paragraphs(`The last change of ${destination} did not finish. ${observations[observed]}`, "Run the same command again.");
+const affected = ({ changed = [], destination }: { readonly changed?: ReadonlyArray<string>; readonly destination: string }) =>
+  changed.length === 0 ? [] : [`Something else in ${destination} changed or disappeared at the same moment: ${allOf(changed)}. Check it in the file. OwnMCP keeps no copy.`];
 
-const connection = (result: Connected, { client }: typeof ConnectRequest.Type) => {
+const unfinished = ({ destination, observed }: Extract<Connected, { readonly state: "unresolved" }>) => observed === "unreadable" ? `OwnMCP cannot read ${destination} any more. Repair it in an editor, then run the same command again.` : paragraphs(`The last change of ${destination} did not finish. ${observations[observed]}`, "Run the same command again.");
+
+const connected = (result: Connected, { client }: typeof ConnectRequest.Type) => {
   const name = nameOf(client);
   switch (result.state) {
     case "applied":
@@ -44,13 +52,15 @@ const connection = (result: Connected, { client }: typeof ConnectRequest.Type) =
       return `${name} is already connected through ${result.destination}.`;
     case "client_managed": {
       const { step, destination, reason } = result;
-      if (reason === "replacement") return paragraphs(`${name} still has an older entry for OwnMCP.`, paragraphs(`Replace ${step.key} in ${destination} with this:`, indented(step.entry ?? "")), step.after);
+      if (reason === "replacement") return paragraphs(`${name} still has an older entry for OwnMCP.`, replacement(step, destination), step.after);
       return paragraphs(`${name} is not connected yet.`, addition(step, destination), step.after);
     }
     case "unresolved":
       return unfinished(result);
   }
 };
+
+const connection = (result: Connected, request: typeof ConnectRequest.Type) => paragraphs(connected(result, request), ...affected(result));
 
 export const connectReport = (result: Connected, request: typeof ConnectRequest.Type) => {
   const text = connection(result, request);
@@ -71,7 +81,7 @@ const undoing = (result: Disconnected, name: string) => {
   const ended = `${name} is disconnected from OwnMCP.`;
   switch (result.state) {
     case "removed":
-      return `${ended} ${result.destination} is gone, it had only the entry for OwnMCP.`;
+      return `${ended} The entry for OwnMCP is gone from ${result.destination}.`;
     case "already_absent":
       return `${ended} ${result.destination} has no entry for OwnMCP.`;
     case "client_managed":
@@ -87,6 +97,7 @@ export const undoReport = (result: Disconnected, { client }: typeof UndoRequest.
   const { alsoDisconnected = [], closedProfile, maybeByHand } = result;
   return paragraphs(
     undoing(result, nameOf(client)),
+    ...(result.state === "entry_left" ? [] : affected(result)),
     ...alsoDisconnected.map((other) => `${nameOf(other)} used the same profile, so it is disconnected too.`),
     ...(closedProfile === undefined ? [] : [`The settings of ${nameOf(client)} named the ${closedProfile} profile, so OwnMCP ended the access of that profile too.`]),
     ...(maybeByHand === undefined ? [] : [`A program that gives the same name used the ${maybeByHand} profile in the last 30 days. It may be a second setup that was made by hand, for example in a project folder, and it may still have access. To end that access, open OwnMCP, go to Assistants, and set its accounts and "New accounts" to "No access".`]),

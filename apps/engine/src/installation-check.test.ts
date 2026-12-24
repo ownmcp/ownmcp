@@ -7,15 +7,18 @@ import { preface } from "@ownmcp/protocol/interface";
 import { Deferred, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect";
 import { layerNoMirror, layerNoPlatform } from "../test/admission-seams.ts";
 import { launchIn } from "../test/client-entry.ts";
-import { definition, destinationIn, outcomeOf, prepareDirectory, privateOnWindows, rootIn, using } from "../test/configurator-fixture.ts";
+import { configuratorIn, definition, destinationIn, outcomeOf, prepareDirectory, privateOnWindows, rootIn, using } from "../test/configurator-fixture.ts";
 import { type Environment, isolatedEnvironment, type Message, requestLines, run, scratch, until, within } from "../test/harness.ts";
-import { callAction, fixtureSite, platformAt, runDaemon, testEndpoint } from "../test/platform-engine.ts";
+import { callAction, fixtureSite, mcpAt, platformAt, runDaemon, servesFrom, testEndpoint } from "../test/platform-engine.ts";
 import { assistantAt, closeAll, grantedIn, joinedIn, startedAt } from "../test/registered-accounts.ts";
 import { dataIn, entryArguments, installationAt } from "../test/stdio-arguments.ts";
 import { layerActions } from "./actions.ts";
+import { ClientConfigurator } from "./clients/configurator.ts";
 import { installationFile } from "./clients/installation.ts";
+import { ownTest } from "./clients/programs.ts";
 import { Broken, daemon } from "./daemon.ts";
 import type { Endpoint } from "./endpoint.ts";
+import { layerProfiles } from "./profiles.ts";
 import { SessionTransport } from "./session.ts";
 import { makeToolbox } from "./tools.ts";
 import { connect, Transport } from "./transport.ts";
@@ -331,6 +334,62 @@ describe("a raw connection to the engine", () => {
     const started = daemon(makeToolbox({ tools: [] }), Effect.andThen(Deferred.succeed(reading, undefined), read), target).pipe(Effect.provideService(Broken, breaks ? Deferred.await(reading) : Effect.never), Effect.provide(services));
     const exit = await Effect.runPromiseExit(Effect.timeoutOption(started, 10_000));
     expect({ ended: Exit.isFailure(exit), listens: await listens(target), refused: logs.filter((line) => line.includes("every assistant is refused")) }).toEqual({ ended: true, listens: false, refused: [] });
+  });
+
+  test("of OwnMCP's own test is served and leaves the last use of the profile as it was, and an assistant moves it", async () => {
+    const root = scratch("installation-check-own-test");
+    const { target, used } = await engineIn(root);
+    const opening = preface("mcp", "default", installationAt(root));
+    const tested = { answers: await answersTo(target, opening, servedRequests.replaceAll("ownmcp-e2e", ownTest)), used: await used() };
+    await answersTo(target, opening, servedRequests);
+    expect({ tested, used: await used() }).toEqual({ tested: { answers: [undefined, undefined, undefined], used: [] }, used: ["default"] });
+  });
+
+  test.each(["ownmcp-own-test", `${ownTest}0`, ownTest.slice(0, -1)])("of an assistant that calls itself %s moves the last use of its profile", async (name) => {
+    const root = scratch("installation-check-own-name");
+    const { target, used } = await engineIn(root);
+    await answersTo(target, preface("mcp", "default", installationAt(root)), servedRequests.replaceAll("ownmcp-e2e", name));
+    expect({ used: await used(), random: ownTest.length > "ownmcp-own-test".length + 30 }).toEqual({ used: ["default"], random: true });
+  });
+
+  test.each([
+    ["a disconnected profile", { profiles: [{ id: "default", desktopControl: true }, { id: "work", desktopControl: true, disconnected: true }], chosen: { "codex-cli": "work" }, connected: { "codex-cli": [] } }, "AssistantDisconnected"],
+    ["a profile that the connect makes", { profiles: [{ id: "default", desktopControl: true }] }, "No client profile is named work"],
+  ])("that gets into %s during a connect ends with the connect that fails, and the next one is refused", async (_, stored, refusal) => {
+    const where = rootIn("installation-check-meanwhile");
+    prepareDirectory(where, definition("codex-cli"));
+    const file = path.join(where.data, "profiles.json");
+    fs.writeFileSync(file, JSON.stringify(stored));
+    const target = testEndpoint(scratch("installation-meanwhile-endpoint"));
+    servesFrom(target, where.data);
+    const [opened, release] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const answers = () =>
+      Effect.promise(async () => {
+        opened.resolve();
+        await release.promise;
+        return false;
+      });
+    const profiles = layerProfiles(file).pipe(Layer.provide(layerNoPlatform));
+    const services = Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), layerActions.pipe(Layer.provideMerge(Layer.mergeAll(profiles, layerNoPlatform))), layerNoMirror, Logger.layer([]));
+    const engine = Effect.scoped(
+      Effect.flatMap(configuratorIn(where, { answers }), (configurator) =>
+        daemon(makeToolbox({ tools: [] }), Effect.succeed(installationAt(where.data)), target).pipe(Effect.provide(services), Effect.provideService(ClientConfigurator, Effect.succeed(configurator))),
+      ),
+    );
+    const fiber = Effect.runFork(engine);
+    closers.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
+    await until(() => listens(target), 10_000, "The start of the daemon");
+    const connecting = callAction(target, "client connect", { client: "codex-cli", profile: "work" }).then(() => "connected", (error: unknown) => String(error));
+    await opened.promise;
+    const session = await mcpAt(target, "work");
+    const served = (await session.request("tools/list")).error === undefined;
+    release.resolve();
+    const outcome = await connecting;
+    await within(session.ended, 10_000, "The end of the session");
+    const next = await mcpAt(target, "work");
+    const refused = (await next.request("tools/list")).error;
+    next.close();
+    expect({ served, failed: outcome !== "connected", refused }).toEqual({ served: true, failed: true, refused: expect.objectContaining({ message: expect.stringContaining(refusal) }) });
   });
 
   test("with the id that the engine read at its start is served, and an id written under the running engine is refused", async () => {

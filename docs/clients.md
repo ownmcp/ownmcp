@@ -6,7 +6,13 @@
 
 `<ownmcp-stdio>` stands for the absolute path of the installed `ownmcp-stdio` program, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.
 
-`client connect` creates a missing personal file only where every copy of the program that it finds reports a build with an observed row of a passing `creation` on that system and filesystem, and `client undo` removes its own file only where every copy has one of a passing `removal`. Everywhere else both return the documented step for the user. A copy is an executable at a place that this page lists, or the first one in an absolute folder on the login path. A copy at any other place, such as an nvm folder, stays unseen.
+`client connect` creates a missing personal file only where every copy of the program that it finds reports a build with an observed row of a passing `creation` on that system and filesystem, and `client undo` removes its own file only where every copy has one of a passing `removal`. In every other case both let the program change its own settings: Claude Code through `claude mcp add` and `claude mcp remove`, Codex through `codex app-server`. That needs an observed row of a passing `vendorWrite` on that system. A pass counts for its build and every later one. OwnMCP first tests its own command, reads the file again after each change, and names every other entry that is missing or different. Without such a row, and where the write changes nothing, both return the documented step for the user. They also return it for a settings file that this user may not write, for a Codex file that has its servers in an inline table or in dotted keys at the top, and for an own entry in Codex that is an inline table or holds a table or a comment. `client undo` returns it too when the own entry holds more than OwnMCP writes. A copy is an executable at a place that this page lists, or the first one in an absolute folder on the login path. A copy at any other place, such as an nvm folder, stays unseen.
+
+Known behaviour of the programs, measured on 24 December 2026:
+
+- `claude mcp remove` removes the entry that has the name when the command runs, whatever it holds. It took 50 to 600 ms. OwnMCP looks at the entry right before it, so an entry that takes the name in between is removed.
+- Claude Code keeps copies of its own settings file in the folder `~/.claude/backups`, the 5 newest. OwnMCP keeps none.
+- Codex writes `config.toml` with LF line ends and without a byte order mark, also when the file had CRLF or one before.
 
 ## Claude, Desktop app
 
@@ -83,6 +89,9 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 2.1.356 | Windows | not recorded | For coding | WinGet | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 2.1.358 | Windows | not recorded | For coding | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, made by the installation | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 2.1.358 | Windows | not recorded | For coding | npm | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139) | 2.1.358 | Linux | not recorded | For coding | npm | localStdio | not recorded | not recorded | a home folder made for the test | vendorWrite, passed, 20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139) | 2.1.358 | Windows | not recorded | For coding | npm | localStdio | not recorded | not recorded | a home folder made for the test | vendorWrite, passed, 20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139) | 2.1.358 | macOS | not recorded | For coding | npm | localStdio | not recorded | not recorded | a home folder made for the test | vendorWrite, passed, 20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -221,6 +230,9 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 0.180.0 | Windows | not recorded | Terminal | WinGet | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 0.180.0 | Windows | not recorded | Terminal | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 0.180.0 | Windows | not recorded | Terminal | npm | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139) | 0.180.0 | Linux | not recorded | Terminal | npm | localStdio | not recorded | not recorded | a home folder made for the test | vendorWrite, passed, 20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was, and the file had the same bytes after the undo | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139) | 0.180.0 | Windows | not recorded | Terminal | npm | localStdio | not recorded | not recorded | a home folder made for the test | vendorWrite, passed, 20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was, and the file had the same bytes after the undo | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139) | 0.180.0 | macOS | not recorded | Terminal | npm | localStdio | not recorded | not recorded | a home folder made for the test | vendorWrite, passed, 20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was, and the file had the same bytes after the undo | none |
 
 The entry is `mcp_servers.ownmcp` in TOML.
 
@@ -245,9 +257,7 @@ HTTP entry:
 url = "<address>/installations/<installation>/mcp"
 ```
 
-- Add for local stdio: `codex mcp add ownmcp -- <ownmcp-stdio> --client-profile <profile> --installation <installation>`
-- Add for HTTP: `codex mcp add ownmcp --url <address>/installations/<installation>/mcp`
-- Remove: `codex mcp remove ownmcp`
+OwnMCP writes and removes this entry through the program's app server. `codex mcp add` overwrites an entry of the same name, so OwnMCP shows the entry for the file instead.
 
 After a write: Start a new Codex session.
 

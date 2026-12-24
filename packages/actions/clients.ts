@@ -23,7 +23,7 @@ type Located<S extends System> =
   | (S extends "darwin" ? { readonly kind: "bundle"; readonly at: Place<S> } : never)
   | (S extends "win32" ? { readonly kind: "package"; readonly at: Place<S> } : never)
   | { readonly kind: "executable"; readonly at: Place<S> }
-  | { readonly kind: "loginPath"; readonly name: string };
+  | { readonly kind: "loginPath"; readonly name: string; readonly behind?: ReadonlyArray<string> };
 
 export type Signal<S extends System = System> = Located<S> & { readonly installPage?: `https://${string}` };
 
@@ -76,6 +76,7 @@ export type LocalClient = Shown & {
   readonly format: Format;
   readonly entries: Entries;
   readonly commands?: Commands;
+  readonly writer?: "commands" | "appServer";
   readonly version?: Version;
   readonly after: string;
   readonly systems: { readonly [S in System]: OsSetup<S> };
@@ -116,6 +117,10 @@ const winGetLinks = ["localAppData", "Microsoft", "WinGet", "Links"] as const;
 const claudeCodeSetup = "https://code.claude.com/docs/en/setup";
 
 const codexReadme = "https://github.com/openai/codex/blob/main/README.md";
+
+const codexPrograms = ["node_modules/@openai/codex/node_modules/@openai", "node_modules/@openai"].flatMap((folder) =>
+  [["x64", "x86_64"], ["arm64", "aarch64"]].map(([arch, target]) => `${folder}/codex-win32-${arch}/vendor/${target}-pc-windows-msvc/bin/codex.exe`),
+);
 
 const grokInstall = "https://docs.grok.com/build/overview";
 
@@ -163,6 +168,7 @@ export const clients = [
       },
       remove: ["claude", "mcp", "remove", alias, "--scope", "user"],
     },
+    writer: "commands",
     version: { args: ["--version"], build: /^(\S+) \(Claude Code\)$/mu },
     after: "Start a new Claude Code session, then run /mcp to see OwnMCP.",
     systems: {
@@ -175,7 +181,7 @@ export const clients = [
         destination: { at: ["home", ".claude.json"], override: { variable: "CLAUDE_CONFIG_DIR", file: ".claude.json" } },
       },
       win32: {
-        signals: [{ kind: "executable", at: ["home", ".local", "bin", "claude.exe"] }, { kind: "executable", at: [...winGetLinks, "claude.exe"] }, { kind: "loginPath", name: "claude.exe" }, { kind: "loginPath", name: "claude.cmd" }],
+        signals: [{ kind: "executable", at: ["home", ".local", "bin", "claude.exe"] }, { kind: "executable", at: [...winGetLinks, "claude.exe"] }, { kind: "loginPath", name: "claude.exe" }, { kind: "loginPath", name: "claude.cmd", behind: ["node_modules/@anthropic-ai/claude-code/bin/claude.exe"] }],
         destination: { at: ["home", ".claude.json"], override: { variable: "CLAUDE_CONFIG_DIR", file: ".claude.json" } },
       },
     },
@@ -216,10 +222,7 @@ export const clients = [
     offer: "none",
     format: toml,
     entries: { stdio: commandAndArgs, http: urlOnly },
-    commands: {
-      add: { stdio: ({ command, args }) => ["codex", "mcp", "add", alias, "--", command, ...args], http: (url) => ["codex", "mcp", "add", alias, "--url", url] },
-      remove: ["codex", "mcp", "remove", alias],
-    },
+    writer: "appServer",
     version: { args: ["--version"], build: /^codex-cli (\S+)$/mu },
     after: "Start a new Codex session.",
     systems: {
@@ -230,7 +233,7 @@ export const clients = [
           { kind: "executable", at: ["localAppData", "Programs", "OpenAI", "Codex", "bin", "codex.exe"] },
           { kind: "executable", at: [...winGetLinks, "codex.exe"] },
           { kind: "loginPath", name: "codex.exe" },
-          { kind: "loginPath", name: "codex.cmd" },
+          { kind: "loginPath", name: "codex.cmd", behind: codexPrograms },
         ],
         destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } },
       },
@@ -320,6 +323,7 @@ const Observations = Schema.Struct({
   configuration: unobserved,
   creation: unobserved,
   removal: unobserved,
+  vendorWrite: unobserved,
   attach: unobserved,
   oauthIdentity: unobserved,
   firstMethod: unobserved,
@@ -397,16 +401,16 @@ export const checkedSignalsIn = ({ rows }: Evidence): ReadonlyArray<CheckedSigna
 
 export const fileOperations = ["creation", "removal"] as const;
 
-export type FileOperation = (typeof fileOperations)[number];
+export type Operation = (typeof fileOperations)[number] | "vendorWrite";
 
 export const QualifiedOperation = Schema.Struct({
   client: LocalClientId,
   build: Schema.String,
   system: Schema.Literals(systems),
-  filesystem: Schema.String,
+  filesystem: Schema.optionalKey(Schema.String),
   route: Schema.Literal("localStdio"),
   scope: Schema.Literal("personal"),
-  operation: Schema.Literals(fileOperations),
+  operation: Schema.Literals([...fileOperations, "vendorWrite"]),
   date: Day,
 });
 
@@ -417,11 +421,13 @@ export const unknownFilesystem = "unknown";
 const isQualified = Schema.is(QualifiedOperation);
 
 export const qualifiedIn = ({ rows }: Evidence): ReadonlyArray<QualifiedOperation> =>
-  rows.flatMap(({ client, build, system, filesystem, route, scope, observedOn: date, observations, class: kind }) =>
-    kind === "observed" && filesystem !== unknownFilesystem
-      ? fileOperations.flatMap((operation) => (observations[operation]?.outcome === "passed" ? [{ client, build, system, filesystem, route, scope, operation, date }] : [])).filter(isQualified)
-      : [],
-  );
+  rows
+    .filter((row) => row.class === "observed")
+    .flatMap(({ client, build, system, filesystem, route, scope, observedOn: date, observations }) => [
+      ...(filesystem === undefined || filesystem === unknownFilesystem ? [] : fileOperations.flatMap((operation) => (observations[operation]?.outcome === "passed" ? [{ client, build, system, filesystem, route, scope, operation, date }] : []))),
+      ...(observations.vendorWrite?.outcome === "passed" ? [{ client, build, system, route, scope, operation: "vendorWrite", date }] : []),
+    ])
+    .filter(isQualified);
 
 export const qualifiedBuilds = (qualified: ReadonlyArray<QualifiedOperation>, wanted: Omit<QualifiedOperation, "client" | "build" | "date"> & { readonly client: string }) =>
   qualified.flatMap((row) =>
@@ -443,13 +449,14 @@ export const Step = Schema.Struct({
   kind: Schema.Literals(["add", "remove"]),
   key: Schema.String,
   entry: Schema.optionalKey(Schema.String),
+  commandBefore: Schema.optionalKey(Schema.Array(Schema.String)),
   command: Schema.optionalKey(Schema.Array(Schema.String)),
   after: Schema.String,
 });
 
 export type Step = typeof Step.Type;
 
-export const observedKinds = ["absent", "own_fingerprint", "foreign_entry"] as const;
+export const observedKinds = ["absent", "own_fingerprint", "foreign_entry", "unreadable"] as const;
 
 export type ObservedKind = (typeof observedKinds)[number];
 
@@ -457,16 +464,18 @@ export const managedReasons = ["existing_file", "missing_directory", "no_qualifi
 
 export type ManagedReason = (typeof managedReasons)[number];
 
-const Unresolved = Schema.Struct({ state: Schema.Literal("unresolved"), operation: Schema.String, destination: Schema.String, observed: Schema.Literals(observedKinds), step: Step });
+const Affected = { changed: Schema.optionalKey(Schema.Array(Schema.String)) };
 
-const Managed = { state: Schema.Literal("client_managed"), destination: Schema.String, reason: Schema.Literals(managedReasons), step: Step };
+const Unresolved = Schema.Struct({ state: Schema.Literal("unresolved"), operation: Schema.String, destination: Schema.String, observed: Schema.Literals(observedKinds), step: Step, ...Affected });
+
+const Managed = { state: Schema.Literal("client_managed"), destination: Schema.String, reason: Schema.Literals(managedReasons), step: Step, ...Affected };
 
 const Registered = { receipt: Schema.String, destination: Schema.String, readiness: Schema.Literal("unverified"), next: Schema.String };
 
 const Access = { profile: Schema.optionalKey(ProfileId), withoutAccess: Schema.optionalKey(ProfileId), alsoConnected: Schema.optionalKey(Schema.Array(Schema.String)) };
 
 export const Connected = Schema.Union([
-  Schema.Struct({ state: Schema.Literal("applied"), ...Registered, ...Access }),
+  Schema.Struct({ state: Schema.Literal("applied"), ...Registered, ...Access, ...Affected }),
   Schema.Struct({ state: Schema.Literal("already_registered"), ...Registered, ...Access }),
   Schema.Struct({ state: Schema.Literal("already_configured"), destination: Schema.String, ...Access }),
   Schema.Struct({ ...Managed, ...Access }),
@@ -475,7 +484,7 @@ export const Connected = Schema.Union([
 
 export type Connected = typeof Connected.Type;
 
-const removed = { state: Schema.Literal("removed"), receipt: Schema.String, destination: Schema.String };
+const removed = { state: Schema.Literal("removed"), receipt: Schema.optionalKey(Schema.String), destination: Schema.String, ...Affected };
 
 const alreadyAbsent = { state: Schema.Literal("already_absent"), destination: Schema.String, receipt: Schema.optionalKey(Schema.String) };
 

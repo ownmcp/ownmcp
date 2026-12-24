@@ -39,6 +39,18 @@ const read = (file: string): Observed => {
   }
 };
 
+export const mayWrite = (file: string) =>
+  Effect.sync(() => {
+    if (!fs.existsSync(file)) return true;
+    try {
+      const real = fs.realpathSync(file);
+      for (const place of [real, path.dirname(real)]) fs.accessSync(place, fs.constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
 export const observe = (file: string) => Effect.sync(() => read(file));
 
 export const stageOf = (file: string, operation: string) => path.join(path.dirname(file), `.${path.basename(file)}.${operation}.ownmcp-stage`);

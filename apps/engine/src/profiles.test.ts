@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import promises from "node:fs/promises";
 import path from "node:path";
+import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Stream } from "effect";
 import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
@@ -212,6 +213,189 @@ describe("grant storage", () => {
       }),
     );
     expect(answers).toEqual({ whileItRuns: [], after: ["claude-code", "codex-cli"] });
+  });
+
+  const failed = Effect.fail<CatalogError>({ _tag: "NameInUse" });
+
+  const closedStore = { ...withoutGrants, profiles: [{ id: "default", desktopControl: true }, { id: "work", desktopControl: true, disconnected: true }], grants: [granted("work")], chosen: { "claude-code": "work", "codex-cli": "work" }, connected: { "claude-code": [], "codex-cli": ["work"] } };
+
+  const tried = <A, E>(profiles: Profiles, program: string, work: (ready: Effect.Effect<void, CatalogError>) => Effect.Effect<A, E>) => Effect.flatMap(profiles.trying("work", program), (trial) => trial(work, () => true));
+
+  const during = (connection: Connection) => Effect.map(Effect.result(connection.during("refused")(Effect.succeed("ran"))), Result.merge);
+
+  const stateIn = Effect.gen(function* () {
+    const profiles = yield* Profiles;
+    const all = yield* profiles.all;
+    return { profiles: all.map(({ id, disconnected = false }) => [id, disconnected]), work: (yield* profiles.grant(stdio("work"))).selection.kind, chosen: yield* profiles.chosenFor("claude-code"), program: (yield* profiles.programsOf)("work") };
+  });
+
+  test("a connect that fails closes a profile that was closed before, refuses the connection that got in, and each end after it waits for the running step", async () => {
+    const file = storeWith(closedStore);
+    const seen = await opened(
+      file,
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        const { connectionOf, disconnect } = profiles;
+        const [begun, release] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const before = yield* stateIn;
+        let connection: Connection | undefined;
+        const outcome = yield* Effect.result(
+          tried(profiles, "claude-code", (ready) =>
+            Effect.gen(function* () {
+              yield* ready;
+              connection = yield* connectionOf("work");
+              yield* Effect.forkDetach(connection.during("refused")(Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(release))));
+              yield* Deferred.await(begun);
+              return yield* failed;
+            }),
+          ),
+        );
+        const after = yield* stateIn;
+        const refused = connection === undefined ? "none" : yield* during(connection);
+        const answered: Array<string> = [];
+        const ending = (program: string) => Effect.forkChild(Effect.tap(disconnect({ program, entries: {}, withOthers: true }), () => Effect.sync(() => answered.push(program))));
+        const fibers = [yield* ending("claude-code"), yield* ending("codex-cli")];
+        yield* Effect.sleep(20);
+        const whileItRuns = [...answered];
+        yield* Deferred.succeed(release, undefined);
+        yield* Effect.forEach(fibers, Fiber.join);
+        return { failed: tagOf(outcome), restored: JSON.stringify(after) === JSON.stringify(before), work: after.work, refused, whileItRuns };
+      }),
+    );
+    expect(seen).toEqual({ failed: "NameInUse", restored: true, work: "namedAccounts", refused: "refused", whileItRuns: [] });
+  });
+
+  test("a connect that fails leaves a profile that was open before open, with its connection and its former choice", async () => {
+    const seen = await opened(
+      storeWith(withoutGrants),
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        const { open, connectionOf } = profiles;
+        yield* open("work", "codex-cli");
+        yield* open("default", "claude-code");
+        const connection = yield* connectionOf("work");
+        const before = yield* stateIn;
+        yield* Effect.result(tried(profiles, "claude-code", (ready) => Effect.andThen(ready, failed)));
+        return { restored: JSON.stringify(yield* stateIn) === JSON.stringify(before), connection: yield* during(connection) };
+      }),
+    );
+    expect(seen).toEqual({ restored: true, connection: "ran" });
+  });
+
+  test("a profile that was closed stays closed in the file until its connect succeeds, so an engine that stops before leaves no access", async () => {
+    const file = storeWith(closedStore);
+    const openIn = () => opened(file, Effect.map(stateIn, ({ profiles }) => profiles.some(([id, disconnected]) => id === "work" && disconnected === false)));
+    let whileConnecting: boolean | undefined;
+    await opened(
+      file,
+      Effect.flatMap(Profiles, (profiles) =>
+        tried(profiles, "claude-code", (ready) =>
+          Effect.gen(function* () {
+            yield* ready;
+            whileConnecting = yield* Effect.promise(openIn);
+          }),
+        ),
+      ),
+    );
+    expect({ whileConnecting, after: await openIn() }).toEqual({ whileConnecting: false, after: true });
+  });
+
+  test("a connect that fails closes the profile also when the file cannot be saved any more", async () => {
+    const seen = await opened(
+      storeWith(closedStore),
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        let refusal: { readonly mockRestore: () => void } | undefined;
+        const unwritable = Effect.sync(() => (refusal = spyOn(promises, "rename").mockRejectedValue(Object.assign(new Error("EBUSY: resource busy or locked, rename"), { code: "EBUSY" }))));
+        yield* Effect.ensuring(Effect.result(tried(profiles, "claude-code", (ready) => Effect.andThen(ready, Effect.andThen(unwritable, failed)))), Effect.sync(() => refusal?.mockRestore()));
+        return (yield* stateIn).work;
+      }),
+    );
+    expect(seen).toBe("namedAccounts");
+  });
+
+  test("an end of access during a connect stays, whether the connect succeeds or fails", async () => {
+    const endedDuring = (last: Effect.Effect<void, CatalogError>) =>
+      opened(
+        storeWith(withoutGrants),
+        Effect.gen(function* () {
+          const profiles = yield* Profiles;
+          yield* Effect.result(tried(profiles, "claude-code", (ready) => Effect.andThen(ready, Effect.andThen(profiles.disconnect({ program: "claude-code", entries: {}, withOthers: false }), Effect.andThen(last, ready)))));
+          return (yield* stateIn).profiles;
+        }),
+      );
+    const ended = [["default", false], ["work", true]];
+    expect(await Promise.all([endedDuring(Effect.void), endedDuring(failed)])).toEqual([ended, ended]);
+  });
+
+  const both = { ...closedStore, profiles: withoutGrants.profiles, connected: { "claude-code": ["work"], "codex-cli": ["work"] } };
+
+  test.each<readonly [string, object, { readonly program: string; readonly withOthers: boolean }, string, boolean]>([
+    ["of the assistant itself wins over the connect", closedStore, { program: "claude-code", withOthers: true }, "ConnectionEnded", true],
+    ["of another assistant on the open profile wins over the connect", both, { program: "codex-cli", withOthers: true }, "ConnectionEnded", true],
+    ["of another assistant on the closed profile wins over the connect", closedStore, { program: "codex-cli", withOthers: true }, "ConnectionEnded", true],
+    ["that is refused because another assistant shares the profile leaves the connect", both, { program: "codex-cli", withOthers: false }, "saved", false],
+    ["of an assistant on another profile leaves the connect", closedStore, { program: "grok-build", withOthers: true }, "saved", false],
+  ])("an end %s that was asked for before it", async (_, stored, { program, withOthers }, expected, closed) => {
+    const seen = await opened(
+      storeWith(stored),
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        const trial = yield* profiles.trying("work", "claude-code");
+        yield* Effect.result(profiles.disconnect({ program, entries: {}, withOthers }));
+        const outcome = tagOf(yield* Effect.result(trial((ready) => ready, () => true)));
+        const ended = (yield* stateIn).profiles;
+        const next = tagOf(yield* Effect.result(tried(profiles, "claude-code", (ready) => ready)));
+        return { outcome, ended, next, after: (yield* stateIn).profiles };
+      }),
+    );
+    const open = [["default", false], ["work", false]];
+    expect(seen).toEqual({ outcome: expected, ended: [["default", false], ["work", closed]], next: "saved", after: open });
+  });
+
+  test("a connect that opens the profile while an end is being saved waits for the end and then opens nothing", async () => {
+    const seen = await opened(
+      storeWith(withoutGrants),
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        yield* profiles.open("work", "claude-code");
+        const [saving, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+        const rename = promises.rename;
+        const slow = spyOn(promises, "rename").mockImplementationOnce(async (from, to) => {
+          saving.resolve();
+          await go.promise;
+          await rename(from, to);
+        });
+        const outcome = yield* tried(profiles, "claude-code", (ready) =>
+          Effect.gen(function* () {
+            const ending = yield* Effect.forkChild(profiles.disconnect({ program: "claude-code", entries: {}, withOthers: false }));
+            yield* Effect.promise(() => saving.promise);
+            const opening = yield* Effect.forkChild(Effect.result(ready));
+            yield* Effect.sleep(20);
+            go.resolve();
+            yield* Fiber.join(ending);
+            return tagOf(yield* Fiber.join(opening));
+          }),
+        ).pipe(Effect.ensuring(Effect.sync(() => slow.mockRestore())));
+        return { outcome, profiles: (yield* stateIn).profiles };
+      }),
+    );
+    expect(seen).toEqual({ outcome: "ConnectionEnded", profiles: [["default", false], ["work", true]] });
+  });
+
+  test("two connects to one closed profile at the same time that both fail leave it closed", async () => {
+    const seen = await opened(
+      storeWith(closedStore),
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        const begun = yield* Deferred.make<void>();
+        const first = tried(profiles, "claude-code", (ready) => ready.pipe(Effect.andThen(Deferred.succeed(begun, undefined)), Effect.andThen(Effect.sleep(20)), Effect.andThen(failed)));
+        const second = tried(profiles, "codex-cli", (ready) => Effect.sleep(60).pipe(Effect.andThen(ready), Effect.andThen(failed)));
+        yield* Effect.all([Effect.result(first), Effect.andThen(Deferred.await(begun), Effect.result(second))], { concurrency: "unbounded" });
+        return (yield* stateIn).work;
+      }),
+    );
+    expect(seen).toBe("namedAccounts");
   });
 
   test("a stored grant of a profile that does not exist is dropped, and an unreadable store grants no account", async () => {

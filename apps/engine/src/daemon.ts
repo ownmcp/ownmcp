@@ -26,6 +26,7 @@ import type { Reactivity } from "effect/reactivity";
 import { deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
+import { ownTest } from "./clients/programs.ts";
 import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { limitedConnection, limitedEngine } from "./log.ts";
@@ -311,7 +312,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           return provider(call.tool) ? work : Effect.flatMap(Effect.forkDetach(connection.during(grantDenied)(work)), Fiber.join);
         },
       },
-      onClient: (name) => profiles.used(profile, name),
+      onClient: (name) => (Option.contains(name, ownTest) ? Effect.void : profiles.used(profile, name)),
       visible: allowed(profile),
     });
 
