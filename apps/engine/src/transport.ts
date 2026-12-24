@@ -14,7 +14,7 @@ type Service = {
 const native: Service = {
   attempt: (endpoint) => (endpoint.kind === "socket" ? connectSocket(endpoint) : connectPipe(endpoint)),
   listen: (endpoint, accept, report) => {
-    const listening: Effect.Effect<Listener, EngineError> = endpoint.kind === "socket" ? listenSocket(endpoint, accept) : listenPipe(endpoint, accept, report);
+    const listening: Effect.Effect<Listener, EngineError> = endpoint.kind === "socket" ? listenSocket(endpoint, accept, report) : listenPipe(endpoint, accept, report);
     return Effect.asVoid(Effect.acquireRelease(listening, (listener) => Effect.sync(listener.close)));
   },
 };
