@@ -30,17 +30,18 @@ export const signerOf = (privateKey: KeyObject, extra: Readonly<Record<string, J
   return { keyid: sha256(canonical(key)), key, private: privateKey };
 };
 
-export type Role = { readonly signers: readonly Signer[]; readonly threshold: number };
+export type Role = { readonly signers: readonly Pick<Signer, "keyid" | "key">[]; readonly threshold: number };
 
-const isExpiry = (text: string) => {
+export const checkExpiry = (text: string) => {
   const date = new Date(text);
-  return text < "9999" && !Number.isNaN(date.getTime()) && date.toISOString() === `${text.slice(0, -1)}.000Z`;
+  if (text < "9999" && !Number.isNaN(date.getTime()) && date.toISOString() === `${text.slice(0, -1)}.000Z`) return;
+  throw new Error(`An expiry date is a real date before the year 9999 in whole seconds, as ${future}, and ${text} is none.`);
 };
 
 export type Body = { readonly [field: string]: Json; readonly expires: string };
 
 export const signed = (body: Body, signers: readonly Signer[]) => {
-  if (!isExpiry(body.expires)) throw new Error(`An expiry date is a real date before the year 9999 in whole seconds, as ${future}, and ${body.expires} is none.`);
+  checkExpiry(body.expires);
   const bytes = Buffer.from(canonical(body));
   return `${JSON.stringify({ signed: body, signatures: signers.map((signer) => ({ keyid: signer.keyid, sig: sign(signer.private.asymmetricKeyType === "ed25519" ? null : "sha256", bytes, signer.private).toString("hex") })) }, null, 2)}\n`;
 };
