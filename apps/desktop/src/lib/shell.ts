@@ -26,6 +26,8 @@ export const enginePhases = Stream.map(engineStates, (state) => state.phase);
 
 export const restartEngine = (episode: number) => invoke<null>("restart", { episode });
 
+export const allowEngineFront = () => invoke<null>("engine_front").catch(() => null);
+
 const opened = (cause: unknown) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) });
 
 const engineStreams = Effect.acquireRelease(
