@@ -29,7 +29,7 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                 readonly result: Json_2;
                 readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
             } | {
-                readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AttemptRejected" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "NotSaved" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable";
+                readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AttemptRejected" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "NotSaved" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable";
                 readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
             };
             readonly exchanges: readonly {
@@ -51,8 +51,8 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     };
                 };
                 readonly repeat?: {
-                    readonly json: Json_2;
                     readonly status: number;
+                    readonly json: Json_2;
                     readonly headers?: {
                         readonly [x: string]: string;
                     };
@@ -72,8 +72,8 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     readonly redirect?: string;
                 };
                 readonly reply?: {
-                    readonly json: Json_2;
                     readonly status: number;
+                    readonly json: Json_2;
                     readonly headers?: {
                         readonly [x: string]: string;
                     };
@@ -94,8 +94,8 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                 };
             }[];
             readonly binding?: {
-                readonly subject?: string;
                 readonly account?: string;
+                readonly subject?: string;
                 readonly device?: string;
                 readonly generation?: number;
             };
@@ -104,13 +104,13 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     readonly result: Json_2;
                     readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
                 } | {
-                    readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AttemptRejected" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "NotSaved" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable";
+                    readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AttemptRejected" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "NotSaved" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable";
                     readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
                 };
                 readonly input?: Json_2;
                 readonly binding?: {
-                    readonly subject?: string;
                     readonly account?: string;
+                    readonly subject?: string;
                     readonly device?: string;
                     readonly generation?: number;
                 };

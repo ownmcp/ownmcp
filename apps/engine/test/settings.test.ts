@@ -10,8 +10,9 @@ import { journalFile, settingsFile } from "../src/platform.ts";
 import type { Executor } from "@ownmcp/core/executor";
 import { makeJournal } from "@ownmcp/core/journal";
 import { makeSettings } from "../src/settings.ts";
+import { siteRecipeWith } from "./edited-recipe.ts";
 import { servicesAt } from "./mirror-start.ts";
-import { actionOver, callAction, grantOver, enrolled, enrolmentOf, errorClassOf, fixtureRecipe, fixtureSite, fixtureStores, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, sourceWith, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
+import { actionOver, callAction, grantOver, enrolled, enrolmentOf, errorClassOf, fixtureRecipe, fixtureRecipes, fixtureSite, fixtureStores, integration, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, sourceWith, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -35,10 +36,10 @@ const installed = async () => {
   return root;
 };
 
-const engineAt = async (root: string, site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock, options: Parameters<typeof platformAt>[1] = {}, executor: Executor = site.executor) => {
+const engineAt = async (root: string, site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock, options: Parameters<typeof platformAt>[1] = {}, executor: Executor = site.executor, recipes = fixtureRecipes) => {
   const target = testEndpoint(made());
   const { lease } = scriptedLease(() => Effect.succeed(executor));
-  const daemon = runDaemon(platformAt(root, options).place, target, undefined, enrolmentOf(sourceWith([enrolled("a")]), lease), clock);
+  const daemon = runDaemon(platformAt(root, options).place, target, undefined, enrolmentOf(sourceWith([enrolled("a")]), lease, recipes), clock);
   await daemon.announced;
   let stopped = false;
   const stop = async () => {
@@ -164,6 +165,32 @@ const rowsOf = (answer: Answer) => {
 };
 
 describe("the limits limit show names", () => {
+  const wordsWith = async (edits: Parameters<typeof siteRecipeWith>[0]) => {
+    const engine = await engineAt(await installed(), fixtureSite(), undefined, {}, undefined, new Map([[integration, siteRecipeWith(edits)]]));
+    const rows = rowsOf(await actionOver(engine.target, "limit show", { account: "a" }));
+    return Array.isArray(rows) ? rows.map((row: unknown) => ["key", "name", "label", "window"].map((field) => fieldOf(row, field))) : rows;
+  };
+
+  test("a class and a route with a label show it beside their name, and each row shows its window", async () => {
+    expect(await wordsWith({ "limits.classes.message.label": "Messages", "limits.routes.api.label": "Requests" })).toEqual([
+      ["class", "read", "read", "utcDay"],
+      ["class", "message", "Messages", "utcWeek"],
+      ["route", "api", "Requests", "minute"],
+      ["route", "send", "send", "minute"],
+      ["day", null, null, "day"],
+    ]);
+  });
+
+  test("a recipe without labels shows the name of each class and route as its label", async () => {
+    expect(await wordsWith({})).toEqual([
+      ["class", "read", "read", "utcDay"],
+      ["class", "message", "message", "utcWeek"],
+      ["route", "api", "api", "minute"],
+      ["route", "send", "send", "minute"],
+      ["day", null, null, "day"],
+    ]);
+  });
+
   test("a half share of a class limit set to 8 shows per key the configured limit with its revision, the maximum, the effective 4, the spent count and the scope install, also after a restart", async () => {
     const root = await installed();
     const site = fixtureSite();
@@ -182,7 +209,7 @@ describe("the limits limit show names", () => {
     const keyed = (rows: unknown) => (Array.isArray(rows) ? rows.map((row: unknown) => [fieldOf(row, "key"), fieldOf(row, "name"), fieldOf(row, "effective"), fieldOf(row, "spent"), fieldOf(row, "scope")]) : rows);
     const seen: unknown = { read: Array.isArray(before) ? before[0] : before, keys: keyed(before), same: after };
     expect(seen).toEqual({
-      read: { key: "class", name: "read", configured: { limit: 8, revision }, maximum: 1000, effective: 4, shared: true, spent: 2, remaining: 2, scope: "install", resetAt: "2027-03-11T00:00:00.000Z" },
+      read: { key: "class", name: "read", label: "read", window: "utcDay", configured: { limit: 8, revision }, maximum: 1000, effective: 4, shared: true, spent: 2, remaining: 2, scope: "install", resetAt: "2027-03-11T00:00:00.000Z" },
       keys: [
         ["class", "read", 4, 2, "install"],
         ["class", "message", 20, 0, "install"],

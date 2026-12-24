@@ -17,10 +17,11 @@ import { AccountSource, layerAccounts, layerNoRecipes, Recipes } from "./account
 import { layerActions, platformToolOf } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
 import { type Candidates, layerCandidates } from "./candidates.ts";
+import { heldInstallation } from "./clients/installation.ts";
 import { layerClientConfigurator } from "./clients/layer.ts";
 import { callEngine } from "./cli.ts";
 import { layerConnects } from "./connect.ts";
-import { daemonWith, type MirrorPlace, storesFor } from "./daemon.ts";
+import { daemonWith, type MirrorPlace, type OwnInstallation, storesFor } from "./daemon.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
 import { AccountLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { dataDirectory, type Endpoint } from "./endpoint.ts";
@@ -42,6 +43,7 @@ import { layerSettings } from "./settings.ts";
 import { recipe } from "./recipe.ts";
 import { stdio } from "./shim.ts";
 import { ShellControl, SupervisorChannel, supervisorChannel } from "./supervised.ts";
+import { escapingConsole } from "./terminal.ts";
 import type { Toolbox } from "./tools.ts";
 import { Transport } from "./transport.ts";
 import { version } from "./version.ts";
@@ -135,10 +137,10 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
     return held;
   });
 
-export const platformOf = (place: MirrorPlace, enrolment: Enrolment) =>
+export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment) =>
   Layer.merge(layerActions, layerPlatformDispatcher).pipe(
     Layer.provideMerge(Layer.mergeAll(layerProfiles(path.join(place.installation, "profiles.json")), layerDeviceActivity(path.join(place.installation, "activity.json")), Layer.provideMerge(layerAccountData, layerConnects))),
-    Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation))),
+    Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.provideMerge(enrolment, Layer.merge(layerPlatform(place), layerCandidates))),
     Layer.provideMerge(layerAccountRegistry(place.installation)),
@@ -149,9 +151,9 @@ export const fencedDaemon = (
   place: MirrorPlace,
   options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment } = {},
 ) =>
-  daemonWith(withPlatformTools(toolbox), options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, options.enrolment ?? registered(place.installation))).pipe(
-    Effect.provide(options.daemonLayer ?? Layer.empty),
-  );
+  Effect.flatMap(heldInstallation(place.installation), (installation) =>
+    daemonWith(withPlatformTools(toolbox), installation, options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, installation, options.enrolment ?? registered(place.installation))),
+  ).pipe(Effect.provide(options.daemonLayer ?? Layer.empty));
 
 const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
   Command.make("ownmcp-engine").pipe(
@@ -173,7 +175,7 @@ const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<
     ]),
   );
 
-const publicCommand = (commands: Commands) => Command.make("ownmcp").pipe(Command.withSubcommands([...commands, recipe]));
+const publicCommand = (commands: Commands) => Command.make("ownmcp").pipe(Command.withSubcommands([...commands, recipe]), Command.provideEffect(Console.Console, escapingConsole));
 
 const reported = (cause: Cause.Cause<unknown>) => {
   if (Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))) return Effect.void;

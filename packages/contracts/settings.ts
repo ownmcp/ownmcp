@@ -158,9 +158,15 @@ export type ScheduleShown = typeof ScheduleShown.Type;
 
 export const LimitShow = Schema.Struct({ account: Account });
 
+export const Period = Schema.Literals(["utcDay", "utcWeek"]);
+
+export type Period = typeof Period.Type;
+
 export const LimitRow = Schema.Struct({
   key: LimitKey,
   name: Schema.NullOr(Schema.String),
+  label: Schema.NullOr(Schema.String),
+  window: Schema.Literals(["minute", "day", ...Period.literals]),
   configured: Schema.Struct({ limit: Limit, revision: Revision }),
   maximum: Limit,
   effective: Count,

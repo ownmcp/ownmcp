@@ -42,7 +42,7 @@ describe("the setup of assistants on a full disk", () => {
         Effect.scoped(
           Effect.gen(function* () {
             yield* Effect.sync(() => disk.fill(code));
-            const configurator = Context.get(yield* Layer.build(layerClientConfigurator(directory)), ClientConfigurator);
+            const configurator = Context.get(yield* Layer.build(layerClientConfigurator(directory, installationIn(directory))), ClientConfigurator);
             const refused = yield* answerOf(configurator);
             const left = { open: holdsOpen(directory), staged: fs.readdirSync(directory).filter((name) => name.startsWith("installation.")) };
             yield* Effect.sync(disk.free);

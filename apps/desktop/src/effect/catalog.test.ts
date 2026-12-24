@@ -88,8 +88,8 @@ describe("the text of an error", () => {
     expect(errors.map((error) => failureText(error, places.runTool)).filter((text) => text.includes("hidden"))).toEqual([]);
   });
 
-  test("tells an absent, an old and a preview Chrome apart, and a store whose key is gone from one of another version", () => {
-    const errors: ReadonlyArray<CatalogError> = [...(["absent", "version", "channel"] as const).map((reason) => ({ _tag: "BrowserMissing" as const, reason })), { _tag: "StoreRefused" }, { _tag: "StoreRefused", reason: "key_missing" }];
+  test("tells an absent, an old and a preview Chrome apart, and a store whose key is gone, an unreadable installation file and a store of another version", () => {
+    const errors: ReadonlyArray<CatalogError> = [...(["absent", "version", "channel"] as const).map((reason) => ({ _tag: "BrowserMissing" as const, reason })), { _tag: "StoreRefused" }, { _tag: "StoreRefused", reason: "key_missing" }, { _tag: "StoreRefused", reason: "installation_unreadable" }];
     expect(new Set(errors.map((error) => failureText(error, places.storage))).size).toBe(errors.length);
   });
 

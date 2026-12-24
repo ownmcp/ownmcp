@@ -5,8 +5,10 @@ import { catalog, CatalogError, ErrorMeta, errorMeta, InputInvalidReason, invali
 type Equals<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Holds<T extends true> = T;
 
-export type DesktopAppNotRunningHasNoToolResult = Holds<Equals<Extract<Parameters<typeof toToolResult>[0], { readonly _tag: "DesktopAppNotRunning" }>, never>>;
-export type EveryOtherClassHasAToolResult = Holds<Equals<Exclude<CatalogError, { readonly _tag: "DesktopAppNotRunning" }>, Parameters<typeof toToolResult>[0]>>;
+type WithoutToolResult = { readonly _tag: "DesktopAppNotRunning" | "InstallationUnavailable" };
+
+export type TheEngineAndItsInstallationHaveNoToolResult = Holds<Equals<Extract<Parameters<typeof toToolResult>[0], WithoutToolResult>, never>>;
+export type EveryOtherClassHasAToolResult = Holds<Equals<Exclude<CatalogError, WithoutToolResult>, Parameters<typeof toToolResult>[0]>>;
 
 const until = DateTime.makeUnsafe("2026-11-27T09:30:00Z");
 
@@ -31,6 +33,7 @@ describe("the error catalog", () => {
       BridgeIncompatible: "bridge_incompatible",
       ResultTooLarge: "result_too_large",
       DesktopAppNotRunning: "desktop_app_not_running",
+      InstallationUnavailable: "installation_unavailable",
       CaptureUnavailable: "capture_unavailable",
       AccountPaused: "account_paused",
       AccountRequired: "account_required",
@@ -208,10 +211,10 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(50 * 50);
+    expect(pairs).toHaveLength(51 * 51);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
-        .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning")
+        .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable")
         .map(([errorClass, { code }]) => [errorClass, code]),
     );
   });
@@ -323,6 +326,11 @@ describe("the storage, network, session and settings classes", () => {
   test("does not send a person whose key is gone to another version of ownmcp", () => {
     const [, detail = "", ...rest] = lines({ _tag: "StoreRefused", reason: "key_missing" });
     expect({ key: detail.includes("key"), version: detail.includes("version"), lines: rest.length }).toEqual({ key: true, version: false, lines: 1 });
+  });
+
+  test("tells an unreadable installation file from a store whose key is gone and from one of another version", () => {
+    const refusals: ReadonlyArray<ToolResultError> = [{ _tag: "StoreRefused" }, { _tag: "StoreRefused", reason: "key_missing" }, { _tag: "StoreRefused", reason: "installation_unreadable" }];
+    expect(new Set(refusals.map((error) => lines(error)[1])).size).toBe(refusals.length);
   });
 
   test("names the version for a store that is refused without a reason", () => {

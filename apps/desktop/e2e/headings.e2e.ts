@@ -1,9 +1,10 @@
 import type { Page } from "@playwright/test";
-import { expect, settle, test } from "./fixture.ts";
+import { expect, resize, settle, test } from "./fixture.ts";
 
 const pages = [
   { path: "/inbox", name: "Inbox" },
   { path: "/activity", name: "Activity" },
+  { path: "/accounts", name: "Accounts" },
   { path: "/assistants", name: "Assistants" },
   { path: "/settings", name: "Settings" },
   { path: "/settings/storage", name: "Storage" },
@@ -86,7 +87,7 @@ test("a docked sidebar link focuses only the heading of the page it opens, and a
 });
 
 test("a page chosen in the floating sidebar closes it and takes focus on its heading", async ({ page }) => {
-  await page.setViewportSize({ width: 600, height: 720 });
+  await resize(page, { width: 600, height: 720 });
   await page.getByRole("button", { name: "Sidebar" }).click();
   await page.getByRole("link", { name: "Settings" }).click();
   await settle(page);
@@ -106,7 +107,7 @@ test("the heading of the first page leaves focus on a link that the user reaches
   await page.goto("/settings");
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
   await settle(page);
-  await expect(page.getByRole("link", { name: "Assistants" })).toBeFocused();
+  await expect(page.getByRole("link", { name: "Accounts", exact: true })).toBeFocused();
 });
 
 test("a page the shell opens at launch takes focus on its heading, as every launch does", async ({ page }) => {
