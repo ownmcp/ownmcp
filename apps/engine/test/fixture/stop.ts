@@ -19,7 +19,7 @@ import { installationIn } from "../../src/clients/installation.ts";
 import { platformOf } from "../../src/engine.ts";
 import type { Instrument, SignIn } from "../../src/lease.ts";
 import { isConnected } from "../../src/publication-rule.ts";
-import { chromeBrowser, connectedAs, connectEngineAt, enrolmentWith, scriptedBrowser } from "../connect-engine.ts";
+import { chromeBrowser, connectEngineAt, enrolmentWith, savedWithoutChrome } from "../connect-engine.ts";
 import { actionOver, chromeEnrolment, enrolled, enrolledOpen, errorClassOf, type FixtureOptions, fixtureRecipe, grantOver, integration, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching } from "../platform-engine.ts";
 import { inRegistry } from "../registered-accounts.ts";
 import { foldersIn, inFenceFile, keysIn, storesIn } from "../saved-accounts.ts";
@@ -393,15 +393,6 @@ describe("the stop of an engine while a person signs in", () => {
     [others.b, siteRecipeWith({ tools: { whoami_of_b: fixtureRecipe.document.tools["whoami"] } })],
   ]);
 
-  const savedWithoutChrome = async (root: string, person: keyof typeof others, site: string = integration) => {
-    const browser = scriptedBrowser(root);
-    const engine = await connectEngineAt(root, browser, { recipes });
-    const account = await connectedAs(engine, browser, person, undefined, site);
-    await engine.stop();
-    rmSync(accountLayout(root, account).root, { recursive: true, force: true });
-    return account;
-  };
-
   const signInOf: SignIn = ({ subject, evaluate }) => (subject === "a" || subject === "b" ? Effect.asVoid(evaluate(signedInAs(subject))) : Effect.void);
 
   const signsIn = async (seen: ReturnType<typeof timed>, origin: string) => {
@@ -436,7 +427,7 @@ describe("the stop of an engine while a person signs in", () => {
 
   test.each(["an account is added", "an account is repaired"] as const)("with an open window while %s answers follow before a Chrome that hangs has ended, asks that Chrome for nothing and leaves only what was saved", async (purpose) => {
     const root = temporary();
-    const repaired = purpose === "an account is repaired" ? await savedWithoutChrome(root, "a") : undefined;
+    const repaired = purpose === "an account is repaired" ? await savedWithoutChrome(root, "a", recipes) : undefined;
     const before = repaired === undefined ? undefined : await savedOf(root);
     const seen = timed();
     const observed = await onSite(
@@ -457,13 +448,13 @@ describe("the stop of an engine while a person signs in", () => {
     );
     const files = repaired === undefined ? nothing : onlyOf(repaired);
     expect(observed).toEqual({ end: { state: "cancelled", by: "engine" }, early: true, asked: [], left: [], files, next: files });
-    if (before !== undefined) expect(await savedOf(root)).toEqual(before);
+    if (before !== undefined) expect<unknown>(await savedOf(root)).toEqual({ ...before, rows: before.rows.map((row) => ({ ...row, held: { ...row.held, unauthorizedAt: expect.any(Number) } })) });
   }, 240_000);
 
   test("ends its Chrome beside the Chromes of two other accounts that hang, although a write is still open", async () => {
     const root = temporary();
-    const a = await savedWithoutChrome(root, "a", others.a);
-    const b = await savedWithoutChrome(root, "b", others.b);
+    const a = await savedWithoutChrome(root, "a", recipes, others.a);
+    const b = await savedWithoutChrome(root, "b", recipes, others.b);
     const seen = timed();
     const observed = await onSite(
       Effect.gen(function* () {

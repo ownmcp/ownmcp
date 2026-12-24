@@ -236,6 +236,15 @@ export const connectedAs = async (engine: ConnectEngine, browser: ScriptedBrowse
   return reply.account;
 };
 
+export const savedWithoutChrome = async (root: string, person: string, recipes = fixtureRecipes, site = integration) => {
+  const browser = scriptedBrowser(root);
+  const engine = await connectEngineAt(root, browser, { recipes });
+  const account = await connectedAs(engine, browser, person, undefined, site);
+  await engine.stop();
+  rmSync(accountLayout(root, account).root, { recursive: true, force: true });
+  return account;
+};
+
 if (import.meta.main) {
   const [root, given] = process.argv.slice(2);
   if (root === undefined || given === undefined) process.exit(2);
