@@ -75,7 +75,7 @@ const mcp = (name: string, input: Schema.Json, caller: ActionCaller = actingAs("
 const heldAccounts = Layer.mergeAll(
   accountsOf([{ kind: "account", account: "a", integration: "site" }, { kind: "account", account: "b", integration: "site" }]),
   Layer.succeed(PlatformTools)({ current: Effect.succeed([]) }),
-  Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
+  Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]), renewedAt: Effect.succeed(undefined) }),
 );
 
 const twoAccounts = Effect.succeed(["a", "b"].map((account, at) => ({ account, integration: "site", number: at + 1, placement: "device", state: "active" as const })));

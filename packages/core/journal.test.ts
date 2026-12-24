@@ -7,9 +7,10 @@ import { Cause, Effect, Exit, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import type { Cooldown } from "./executor.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
-import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type ListedAttempt, type RoleReservation, type Step } from "./journal.ts";
+import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, type Step } from "./journal.ts";
 import { advance, budgetOf, day, hour, migrationsBefore, readOf, runAt, start, withJournal, withSql, writeOf } from "./test/journal-store.ts";
-import { periodWindow } from "./windows.ts";
+import { dataVersion, offsetAt, offsetChanges, type TimeZone } from "./time.ts";
+import { periodWindow, zonedBudget } from "./windows.ts";
 
 const scratch = async <A>(use: (file: string) => Promise<A>) => {
   const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-journal-test-"));
@@ -1493,16 +1494,124 @@ describe("fence readers", () => {
   });
 });
 
+describe("a renewed journal", () => {
+  const names = { class: "message", route: "send" };
+  const renewedAt = (file: string) => withSql(file, journalMigrations, markRenewed, "fresh");
+  const asked = (journal: Journal, budget: Budget, account: string) =>
+    Effect.map(Effect.result(journal.admit(budget, writeOf({ account, identity: crypto.randomUUID() }))), (result) => (Result.isFailure(result) ? [result.failure._tag, "resetAt" in result.failure ? result.failure.resetAt - start : undefined] : result.success._tag));
+
+  test("refuses each account until the window that began before it ends and the next one is an hour old, and counts from zero then", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* advance(50 * 60_000);
+          yield* renewedAt(file);
+          const budget = budgetOf({ classLimit: 2, dayWindow: periodWindow("utcDay") });
+          const observed = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              const shown = Effect.map(journal.balances("account-a", budget, names), ({ class: inClass, route, day: inDay }) => ({ class: [inClass.spent, inClass.renewedUntil], route: route.spent, day: [inDay.spent, inDay.renewedUntil] }));
+              const first = [yield* asked(journal, budget, "account-a"), yield* asked(journal, budget, "account-b"), yield* shown];
+              yield* advance(hour - 1);
+              const raised = yield* asked(journal, budgetOf({ classLimit: 100, dayLimit: 1_000, dayWindow: periodWindow("utcDay") }), "account-a");
+              yield* advance(1);
+              const byDay = [yield* asked(journal, budget, "account-a"), yield* shown];
+              yield* advance(day - 9 * hour - 110 * 60_000);
+              return { first, raised, byDay, next: [yield* asked(journal, budget, "account-a"), yield* asked(journal, budget, "account-a"), yield* asked(journal, budget, "account-a"), yield* shown] };
+            }),
+          );
+          const [hold, midnight] = [110 * 60_000, day - 9 * hour];
+          expect(observed).toEqual({
+            first: [["LimitReached", hold], ["LimitReached", hold], { class: [2, start + hold], route: 0, day: [100, start + midnight] }],
+            raised: ["LimitReached", hold],
+            byDay: [["LimitReached", midnight], { class: [0, undefined], route: 0, day: [100, start + midnight] }],
+            next: ["Claimed", "Claimed", ["LimitReached", midnight + hour], { class: [2, undefined], route: 2, day: [2, undefined] }],
+          });
+        }),
+      ),
+    );
+  });
+
+  test("refuses a day until it ends in the time zone of the device, also in a zone that the device changed to since", async () => {
+    const reader = { dataVersion, offsetAt, offsetChanges };
+    const inZone = (zone: TimeZone) => zonedBudget(reader, zone, { classLimit: 5, classPeriod: "utcDay", routeLimit: 5, dayLimit: 5 });
+    const waits = (journal: Journal, zone: TimeZone, account: string) =>
+      Effect.gen(function* () {
+        const found: Array<string> = [];
+        while (true) {
+          const answer = yield* asked(journal, inZone(zone), account);
+          if (typeof answer === "string") return [...found, answer];
+          const reset = start + Number(answer[1]);
+          found.push(new Date(reset).toISOString().slice(0, 13));
+          yield* TestClock.setTime(reset);
+        }
+      });
+    const observed = await Promise.all(
+      ([["Etc/UTC"], ["America/Los_Angeles"], ["Etc/UTC", "America/Los_Angeles"]] as const).map((zones) =>
+        scratch((file) =>
+          runAt(
+            Effect.andThen(
+              renewedAt(file),
+              withJournal(file, (journal) =>
+                Effect.gen(function* () {
+                  const found = [];
+                  for (const zone of zones) found.push(yield* waits(journal, zone, zone));
+                  return found;
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(observed).toEqual([[["2026-12-11T00", "Claimed"]], [["2026-12-11T00", "2026-12-11T08", "Claimed"]], [["2026-12-11T00", "Claimed"], ["2026-12-11T08", "Claimed"]]]);
+  });
+
+  test("is not what a journal from before renewals becomes: it keeps what each account has spent and taken over, and counts on", async () => {
+    const before = migrationsBefore("9_renewal");
+    const observed = await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* withSql(file, before, (sql) => sql`INSERT INTO counter (account, kind, name, starts, spent, taken) VALUES ('account-a', 'class', 'message', ${start}, 3, 2), ('account-a', 'day', '', ${start - 9 * hour}, 5, 4)`, "fresh");
+          const shown = (journal: Journal) => Effect.map(journal.balances("account-a", budgetOf(), names), ({ class: inClass, day: inDay }) => [inClass.spent, inClass.taken, inDay.spent, inDay.taken]);
+          const first = yield* withJournal(file, (journal) => Effect.all([journal.renewedAt, shown(journal), asked(journal, budgetOf(), "account-a")]));
+          return { first, again: yield* withJournal(file, (journal) => Effect.all([journal.renewedAt, shown(journal)])) };
+        }),
+      ),
+    );
+    expect(observed).toEqual({ first: [undefined, [3, 2, 5, 4], "Claimed"], again: [undefined, [4, 2, 6, 4]] });
+  });
+
+  test("gives every entity a fence that no earlier journal gave", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* renewedAt(file);
+          yield* advance(2 * day);
+          const observed = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              const before = [yield* journal.fenceOf("account-a", "message:k"), ...(yield* journal.fences([{ account: "account-b", entity: "message" }])).map(({ epoch }) => epoch)];
+              const { claim } = yield* journal.admit(budgetOf(), writeOf({ invalidates: ["message:k"] }));
+              yield* sent(journal, claim.id);
+              return { before, after: yield* journal.fenceOf("account-a", "message:k") };
+            }),
+          );
+          expect(observed).toEqual({ before: [start, start], after: start + 1 });
+        }),
+      ),
+    );
+  });
+});
+
 describe("the scope fence migration", () => {
   test("a write claimed before the migration raises the scope fence of its entity when it is marked", async () => {
     await scratch((file) =>
       runAt(
         Effect.gen(function* () {
           const before = migrationsBefore("6_scope_fence");
-          yield* withSql(file, before, (sql) => Effect.andThen(sql`ALTER TABLE cooldown ADD COLUMN until_origin TEXT`, sql`ALTER TABLE counter ADD COLUMN taken INTEGER NOT NULL DEFAULT 0`), "fresh");
+          yield* withSql(file, before, (sql) => Effect.all([sql`ALTER TABLE cooldown ADD COLUMN until_origin TEXT`, sql`ALTER TABLE counter ADD COLUMN taken INTEGER NOT NULL DEFAULT 0`, sql`CREATE TABLE renewal (id INTEGER PRIMARY KEY, at INTEGER NOT NULL)`], { discard: true }), "fresh");
           const claim = yield* withJournal(file, (journal) => Effect.map(journal.admit(budgetOf(), writeOf({ invalidates: ["message:k"] })), ({ claim }) => claim.id), { migrations: before });
           yield* withSql(file, before, (sql) =>
-            Effect.all([sql`ALTER TABLE cooldown DROP COLUMN until_origin`, sql`ALTER TABLE counter DROP COLUMN taken`, sql`DELETE FROM invalidation WHERE instr(entity, ':') = 0`], { discard: true }),
+            Effect.all([sql`ALTER TABLE cooldown DROP COLUMN until_origin`, sql`ALTER TABLE counter DROP COLUMN taken`, sql`DROP TABLE renewal`, sql`DELETE FROM invalidation WHERE instr(entity, ':') = 0`], { discard: true }),
           );
           const observed = yield* withJournal(file, (journal) =>
             Effect.gen(function* () {

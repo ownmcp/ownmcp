@@ -1,5 +1,5 @@
 import { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
-import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contracts/attempt";
+import { AttemptId, AttemptRequest, AttemptState, IntentId, JournalStart } from "@ownmcp/contracts/attempt";
 import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp/contracts/connect";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
@@ -8,11 +8,11 @@ import { PortableSettings, SettingsImported } from "@ownmcp/contracts/portable-s
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
 import { ActivityList, ActivityPage, LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
-import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
+import { ReclaimReceipt, StorageReclaim, StorageRenew, StorageRenewal, StorageShown } from "@ownmcp/contracts/storage";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 import { ConnectRequest, Connected, Detected, Disconnected, UndoRequest } from "./clients.ts";
-import { connectReport, deletionReport, integrationReport, undoReport } from "./reports.ts";
+import { connectReport, deletionReport, integrationReport, renewalReport, undoReport } from "./reports.ts";
 
 export type EffectClass = "read" | "write";
 
@@ -398,7 +398,7 @@ export const integrationActions = action("integration actions", {
 });
 
 export const attemptShow = action("attempt show", {
-  description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform.",
+  description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform. journalSince says that OwnMCP started a new journal at that time. A write from before it is unknown here and may have reached the site, so ask the user before you send it again.",
   effect: "read",
   audience: "client",
   mcp: "client",
@@ -409,12 +409,12 @@ export const attemptShow = action("attempt show", {
 
 export const attemptList = action("attempt list", {
   description:
-    "Lists the caller's writes of one tool on one account, newest first, each with its attempt id and state, at most limit of them (20 when limit is absent). The caller needs its current write grant for the tool and account, and the read sends nothing to a platform.",
+    "Lists the caller's writes of one tool on one account, newest first, each with its attempt id and state, at most limit of them (20 when limit is absent). The caller needs its current write grant for the tool and account, and the read sends nothing to a platform. journalSince says that OwnMCP started a new journal at that time. A write from before it is unknown here and may have reached the site, so ask the user before you send it again.",
   effect: "read",
   audience: "client",
   mcp: "client",
   payload: Schema.Struct({ tool: Schema.String, account: Schema.String, limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))) }),
-  success: Schema.Struct({ attempts: Schema.Array(Schema.Struct({ attemptId: AttemptId, state: Schema.Literals(["pending", "not_sent", "maybe_committed", "committed", "rejected"]) })) }),
+  success: Schema.Struct({ attempts: Schema.Array(Schema.Struct({ attemptId: AttemptId, state: Schema.Literals(["pending", "not_sent", "maybe_committed", "committed", "rejected"]) })), ...JournalStart.fields }),
   error: CatalogError,
 });
 
@@ -424,7 +424,7 @@ const ToolInput = Schema.Record(Schema.String, Schema.Json);
 
 export const toolCall = action("tool call", {
   description:
-    "Calls one tool of a connected site with its input, on the named account or on the one account that can run it. A write takes an intent id: a retry with the same id and input sends only if no earlier attempt could have reached the site. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result. fresh: true skips the stored answer and reads the site.",
+    "Calls one tool of a connected site with its input, on the named account or on the one account that can run it. A write takes an intent id: a retry with the same id and input sends only if no earlier attempt since the start of the journal could have reached the site. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result. fresh: true skips the stored answer and reads the site.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -447,7 +447,7 @@ export const catalogList = action("catalog list", {
 
 export const catalogCall = action("catalog call", {
   description:
-    "Calls one tool that catalog list shows, as the desktop, with its input on the named account. A write takes an intent id: a retry with the same id, account and input sends only if no earlier attempt could have reached the site. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result.",
+    "Calls one tool that catalog list shows, as the desktop, with its input on the named account. A write takes an intent id: a retry with the same id, account and input sends only if no earlier attempt since the start of the journal could have reached the site. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -493,7 +493,7 @@ export const scheduleOff = action("schedule off", {
 
 export const limitShow = action("limit show", {
   description:
-    "Returns per action class, route and the day total of one account its label and window, the configured limit with its revision, the integration's maximum, the effective limit after any share, the spent and remaining count in the current window, its reset and the scope install. The spentReason deleted_account says that a new account counts what a deleted account of the same site has spent in this window.",
+    "Returns per action class, route and the day total of one account its label and window, the configured limit with its revision, the integration's maximum, the effective limit after any share, the spent and remaining count in the current window, its reset and the scope install. The spentReason deleted_account says that a new account counts what a deleted account of the same site has spent in this window, and journal_renewed says that OwnMCP started a new journal and counts this limit as used up until its reset.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -549,7 +549,7 @@ export const activityList = action("activity list", {
 
 export const activityDevice = action("activity device", {
   description:
-    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data and storage reclaim. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
+    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, storage reclaim and storage renew with a store. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -578,7 +578,19 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, storageShow, storageReclaim);
+export const storageRenew = action("storage renew", {
+  description:
+    "Starts a new journal or settings store after its file went missing. Without store it changes nothing and returns each missing file with what a new one loses. With store journal or settings it creates that file. It refuses a file that is there, a file that went missing while OwnMCP ran until OwnMCP is started again, and accounts, which this version cannot renew. A new journal knows no earlier message, so a message that was already sent can be sent a second time once the limits are free again. All day and class limits of every account then count as used up until they reset, at the earliest after one hour, and no stored answer is used again.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  payload: StorageRenew,
+  success: StorageRenewal,
+  error: CatalogError,
+  report: renewalReport,
+});
+
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, storageShow, storageReclaim, storageRenew);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 
