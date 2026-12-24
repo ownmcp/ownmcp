@@ -104,11 +104,12 @@ describe("a clear", () => {
     ["a remaining selection", [receipt({ remaining: [idOf("a")] })], partly],
     ["one failed call of two", [receipt({ completed: [idOf("a")] }), refused({ _tag: "StoreLocked" })], partly],
   ])("names %s", (_, results, text) => {
-    expect(noteOf(results)).toEqual({ text, locked: false });
+    expect(noteOf(results)).toEqual({ text, locked: null });
   });
 
-  test("without a successful call says why, and only a locked store ends the clear", () => {
-    expect(noteOf([refused({ _tag: "StoreLocked" })])).toEqual({ text: "Nothing was cleared. OwnMCP cannot open your data. Quit OwnMCP and open it again.", locked: true });
-    expect(noteOf([refused({ _tag: "GrantDenied" }), refused({ _tag: "StoreLocked" })])).toEqual({ text: 'Clearing temporary files did not finish. OwnMCP itself is not allowed to do this. You can change this in Settings on the "App access" page.', locked: false });
+  test("without a successful call says why, and a locked store ends the clear until the restart or the unlock", () => {
+    expect(noteOf([refused({ _tag: "StoreLocked" })])).toEqual({ text: "Nothing was cleared. OwnMCP cannot open your data. Quit OwnMCP and open it again.", locked: "restart" });
+    expect(noteOf([refused({ _tag: "StoreLocked", keyringLocked: true })])).toEqual({ text: 'Nothing was cleared. Your device\'s keychain or keyring is locked, so unlock it first. You can select "Clear" to try again.', locked: "unlock" });
+    expect(noteOf([refused({ _tag: "GrantDenied" }), refused({ _tag: "StoreLocked" })])).toEqual({ text: 'Clearing temporary files did not finish. OwnMCP itself is not allowed to do this. You can change this in Settings on the "App access" page.', locked: null });
   });
 });

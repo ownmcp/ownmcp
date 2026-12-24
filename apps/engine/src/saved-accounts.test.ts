@@ -586,6 +586,22 @@ describe("the person of a removed account", () => {
     expect({ answer, held: await connectionOf(again, x) }).toEqual({ answer: { _tag: "Connected", account: x, connection: 4 }, held: 4 });
   });
 
+  test("learns that the keyring is locked, and gets the account back after the unlock without a restart", async () => {
+    const root = scratch("saved-named-lock");
+    const { engine, x } = await removedX(root);
+    await engine.close();
+    let locked = true;
+    const again = await started(root, { fixture: { unavailable: () => locked, cause: "ItemLocked" } });
+    const confirm = () => again.run(Effect.result(again.saved.confirm(x, 2, "several")));
+    const whileLocked = await confirm();
+    locked = false;
+    expect({ whileLocked, unlocked: await confirm(), message: await again.messageIn(x) }).toEqual({
+      whileLocked: Result.fail({ _tag: "StoreLocked", keyringLocked: true }),
+      unlocked: Result.succeed({ _tag: "Connected", account: x, connection: 3 }),
+      message: markerBody(x),
+    });
+  });
+
   test("learns the class of a store that does not open, and the account stays connected", async () => {
     const root = scratch("saved-unopened");
     const { engine, x } = await removedX(root);

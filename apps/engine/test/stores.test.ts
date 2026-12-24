@@ -38,6 +38,7 @@ import { actingAs, layerProfiles, owner, Principal, Profiles } from "../src/prof
 import { fileCredentials, keyFile, markerBody, markerId, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
 import {
   cacheRow,
+  actionOver,
   callAction,
   type Connection,
   enrolled,
@@ -810,15 +811,17 @@ describe("a running engine creates the stores of its first account", () => {
       yield* stores.admit(account, "g1");
     });
 
-  const asking = (context: Platform) =>
+  const replying = (context: Platform) =>
     Effect.map(
       dispatcherOver(
         context,
         [enrolled("a")],
         scriptedLease(() => Effect.succeed(fixtureSite().executor)).lease,
       ),
-      ({ call }) => Effect.map(Effect.result(Effect.map(call(whoamiOn("a"), owner), ({ value }) => value)), answerOf),
+      ({ call }) => Effect.result(Effect.map(call(whoamiOn("a"), owner), ({ value }) => value)),
     );
+
+  const asking = (context: Platform) => Effect.map(replying(context), (reply) => Effect.map(reply, answerOf));
 
   const answered = (fixture: Fixture) => built(fixture, (context) => Effect.flatten(asking(context)));
 
@@ -1002,6 +1005,7 @@ describe("a running engine creates the stores of its first account", () => {
     const fixture = platformAt(root, {
       ...options,
       unavailable: () => service.locked,
+      cause: "ItemLocked",
       credentials: {
         ...keys,
         lookup: (ref) => Effect.andThen(Effect.promise(() => beforeLookup(ref)), keys.lookup(ref)),
@@ -1070,10 +1074,10 @@ describe("a running engine creates the stores of its first account", () => {
       const seen = await built(fixture, (context) =>
         Effect.gen(function* () {
           const lookups = fixture.keyLookups();
-          return { answer: yield* Effect.flatten(asking(context)), lookups: fixture.keyLookups() - lookups };
+          return { answer: yield* Effect.flatten(replying(context)), lookups: fixture.keyLookups() - lookups };
         }),
       );
-      expect({ ...seen, asked: service.asked, keys: fixture.createdKeys() }).toEqual({ answer: "StoreLocked", lookups: 0, asked: 0, keys: [] });
+      expect({ ...seen, asked: service.asked, keys: fixture.createdKeys() }).toEqual({ answer: Result.fail({ _tag: "StoreLocked" }), lookups: 0, asked: 0, keys: [] });
     });
 
   test("S26: a call that arrives while another one opens the stores waits for them", async () => {
@@ -1113,5 +1117,40 @@ describe("a running engine creates the stores of its first account", () => {
       }),
     );
     expect(seen).toEqual({ before: "StoreLocked", after: { id: "a" } });
+  });
+
+  const calls: Readonly<Record<string, readonly [name: string, input: object]>> = {
+    "a tool call": ["tool call", { tool: "whoami", account: "a", input: {} }],
+    "a look at the settings": ["schedule show", { account: "a" }],
+    "a look at the attempts": ["attempt list", { tool: "send_message", account: "a" }],
+    "a look at the storage": ["storage show", {}],
+    "a clear of the storage": ["storage reclaim", { selections: [`${"A".repeat(22)}.${"A".repeat(22)}`] }],
+  };
+
+  for (const [name, [action, input]] of Object.entries(calls))
+    test(`S28: ${name} says that the keyring is locked, and works after the unlock without a restart`, async () => {
+      const { service, fixture } = await lockable(installation());
+      const target = testEndpoint(installation());
+      const { lease } = scriptedLease(() => Effect.succeed(fixtureSite().executor));
+      const daemon = runDaemon(fixture.place, target, undefined, enrolmentOf(sourceWith([enrolled("a")]), lease));
+      await daemon.announced;
+      const whileLocked = await actionOver(target, action, input);
+      service.locked = false;
+      const unlocked = await actionOver(target, action, input);
+      await daemon.stop();
+      expect({ whileLocked, unlocked: Result.isSuccess(unlocked) }).toEqual({ whileLocked: Result.fail({ _tag: "StoreLocked", keyringLocked: true }), unlocked: true });
+    });
+
+  test("S29: a key service that is not locked but gives no key is not called locked", async () => {
+    const causes = ["Denied", "PromptRequired", "ServiceAbsent", "Indeterminate"] as const;
+    const replies = await Promise.all(
+      causes.map(async (cause) => {
+        const root = installation();
+        await seedAccounts(root, ["a"]);
+        await built(platformAt(root), () => Effect.void);
+        return built(platformAt(root, { unavailable: () => true, cause }), (context) => Effect.flatten(replying(context)));
+      }),
+    );
+    expect(replies).toEqual(causes.map(() => Result.fail({ _tag: "StoreLocked" })));
   });
 });

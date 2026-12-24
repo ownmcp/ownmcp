@@ -1,3 +1,4 @@
+import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { ActivityPage, LimitRow } from "@ownmcp/contracts/settings";
 import { type ActivityRequest, type CursorExpired, makeActivity } from "@ownmcp/core/activity";
 import type { Limits, Snapshot } from "@ownmcp/core/dispatcher";
@@ -21,7 +22,7 @@ export interface Stores {
   readonly limits: LimitStore;
 }
 
-export type StoreLocked = { readonly _tag: "StoreLocked" };
+export type StoreLocked = Extract<CatalogError, { readonly _tag: "StoreLocked" }>;
 
 const storeLocked: StoreLocked = { _tag: "StoreLocked" };
 
