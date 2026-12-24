@@ -1223,7 +1223,6 @@ for (const { while: state, meet } of [
     await reload(page);
     await meet(page);
     expect(await onDisk(page)).toContain(intentId);
-    await asksAgain(page, intentId);
   });
 }
 

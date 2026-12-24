@@ -901,13 +901,17 @@ test("a link back to an open write after another write of the tool succeeds open
   expect(retried).toEqual(lost);
 });
 
-test("a reopened tool takes the account of the latest open write of the form it shows, and asks for one when that form has none", async ({ page }) => {
+const openTool = async (page: Page) => {
   await listenForLinks(page);
   await load(page, "/settings");
   await page.evaluate((state) => window.ownmcpShell.phase(state), running);
   await grantSend(page, both);
   await losing(page, true);
   await deliver(page, ...sendLink("conversation=c-1&text=hi"));
+};
+
+test("a reopened tool takes the account of the latest open write of the form it shows", async ({ page }) => {
+  await openTool(page);
   await pick(page, "alex-morgan-consulting");
   await press(page, 2);
   await pick(page, "alex-morgan");
@@ -918,16 +922,25 @@ test("a reopened tool takes the account of the latest open write of the form it 
   await press(page, 6);
   await reopen(page, "conversation=c-1&text=hi");
   await expect(account(page)).toHaveText("alex-morgan-consulting");
+  const [first, , second, , retried] = await sentCalls(page);
+  expect([first?.account, second?.account]).toEqual(["alex-morgan-consulting", "alex-morgan"]);
+  expect(retried).toEqual(first);
+  expect(second?.intentId).not.toBe(first?.intentId);
+});
+
+test("a reopened tool asks for an account when the form it shows has no open write, and each form keeps its own", async ({ page }) => {
+  await openTool(page);
+  await pick(page, "alex-morgan-consulting");
+  await press(page, 2);
   await reopen(page, "conversation=c-1&text=bye");
   await expect(account(page)).toHaveText("Choose an account");
   await pick(page, "alex-morgan");
-  await press(page, 8);
+  await press(page, 4);
   await reopen(page, "conversation=c-1&text=hi");
   await expect(account(page)).toHaveText("alex-morgan-consulting");
   await reopen(page, "conversation=c-1&text=bye");
   await expect(account(page)).toHaveText("alex-morgan");
-  const [first, , second, , retried, , other] = await sentCalls(page);
-  expect([first?.account, second?.account, retried?.account, other?.account]).toEqual(["alex-morgan-consulting", "alex-morgan", "alex-morgan-consulting", "alex-morgan"]);
-  expect(retried).toEqual(first);
-  expect(new Set([first?.intentId, second?.intentId, other?.intentId]).size).toBe(3);
+  const [first, , other] = await sentCalls(page);
+  expect([first?.account, other?.account]).toEqual(["alex-morgan-consulting", "alex-morgan"]);
+  expect(other?.intentId).not.toBe(first?.intentId);
 });
