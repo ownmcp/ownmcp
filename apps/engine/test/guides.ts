@@ -7,7 +7,7 @@ export const guides = readdirSync(folder)
   .filter((name) => name.endsWith(".md"))
   .map((name) => ({ name: name.replace(/\.md$/u, ".txt"), bytes: readFileSync(path.join(folder, name)) }));
 
-const terminals = { "alias ": "darwin", "Set-Alias ": "win32" } as const;
+const terminals = { "alias ": "darwin", "mv ": "linux", "Set-Alias ": "win32" } as const;
 
 const terminalOf = (line: string) => Object.entries(terminals).find(([start]) => line.startsWith(start))?.[1];
 
