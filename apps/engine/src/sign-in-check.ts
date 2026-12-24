@@ -2,7 +2,7 @@ import type { Refused } from "@ownmcp/browser/errors";
 import { type Binding, bindAppChromeTab } from "@ownmcp/browser/executor";
 import type { Generation } from "@ownmcp/browser/supervisor";
 import { SessionUnavailable } from "@ownmcp/core/executor";
-import { Duration, Effect, Exit } from "effect";
+import { Duration, Effect } from "effect";
 import { reported } from "./identity.ts";
 import type { CheckAnswer } from "./sign-in-arrival.ts";
 
@@ -25,5 +25,8 @@ export const askedBeside = (binding: Pick<Binding, "origin" | "proof">, beside: 
   const failed = (probed: boolean) => ({ _tag }: { readonly _tag: string }) =>
     Effect.map(answersAtAll(generation), (answers): CheckAnswer => (answers ? { _tag: _tag === "Refused" ? "Unopened" : "Unanswered" } : { _tag: "Silent", probed }));
   const asked = Effect.matchEffect(ready, { onFailure: failed(false), onSuccess: ({ identify }) => Effect.catch(reported(identify, unavailable), failed(true)) });
-  return Effect.onExit(asked, (exit) => (Exit.hasInterrupts(exit) ? Effect.asVoid(Effect.forkDetach(close, { startImmediately: true })) : close));
+  return Effect.onInterrupt(
+    Effect.tap(asked, () => close),
+    () => Effect.asVoid(Effect.forkDetach(close, { startImmediately: true })),
+  );
 };

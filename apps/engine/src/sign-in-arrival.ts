@@ -53,7 +53,7 @@ export const signInArrivals = (document: RecipeDocument, origin: string) => {
     Effect.map(Clock.currentTimeMillis, (since) => {
       const left = pages.get(page);
       pages.delete(page);
-      if (left?.away === true) for (const [id, held] of pages) if (held.unmoved || held.asked > 0) pages.set(id, { ...held, since, unmoved: false, asked: 0 });
+      if (left?.away === true) for (const [id, held] of pages) pages.set(id, { ...held, since, unmoved: false, asked: 0 });
       changed.openUnsafe();
     });
 

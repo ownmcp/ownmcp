@@ -140,16 +140,20 @@ describe("a check beside the sign-in window", () => {
     expect(await watched({ probe: "nobody" })).toEqual({ opens: 3, probes: 3, tabs: 0 });
   });
 
-  test("closes its tab when the person cancels during a check, and the cancel waits for no answer of Chrome", async () => {
+  test("closes its tab when the person cancels during a check or while the tab closes, and the cancel waits for no answer of Chrome", async () => {
     const seen = await Effect.runPromise(
       Effect.gen(function* () {
         if (proof === undefined) return yield* Effect.die(new Error("The recipe declares no probe."));
         const cancelled = [];
-        for (const standsStill of [[0, 0], [2, 20]] as const) {
+        for (const { standsStill, cancels } of [
+          { standsStill: [0, 0], cancels: 3 },
+          { standsStill: [2, 20], cancels: 3 },
+          { standsStill: [10, 40], cancels: 18 },
+        ] as const) {
           const began = yield* Clock.currentTimeMillis;
           const { generation, tabs } = yield* chromeThat({ standsStill: [began / 1_000 + standsStill[0], began / 1_000 + standsStill[1]], probe: "timeout" });
           const checking = yield* Effect.forkChild(askedBeside({ origin, proof }, { generation, account: "a", targetType: "other" }, yield* besideTab(generation, origin, new SessionUnavailable({ account: "a" }))));
-          yield* TestClock.adjust(Duration.seconds(3));
+          yield* TestClock.adjust(Duration.seconds(cancels));
           const before = tabs.size;
           const cancelling = yield* Effect.forkChild(Fiber.interrupt(checking));
           yield* TestClock.adjust(Duration.millis(1));
@@ -160,7 +164,7 @@ describe("a check beside the sign-in window", () => {
         return cancelled;
       }).pipe(Effect.provide(TestClock.layer())),
     );
-    expect(seen).toEqual([{ before: 1, atOnce: true, after: 0 }, { before: 1, atOnce: true, after: 0 }]);
+    expect(seen).toEqual(Array.from({ length: 3 }, () => ({ before: 1, atOnce: true, after: 0 })));
   });
 
   test("has closed its tab by the time the person learns that the site limits the requests", async () => {

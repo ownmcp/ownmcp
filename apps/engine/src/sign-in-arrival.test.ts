@@ -12,12 +12,13 @@ const signedOut: CheckAnswer = { _tag: "SignedOut" };
 
 type Window = { readonly goes: (address: string, page?: string) => Effect.Effect<void>; readonly gone: (page: string) => Effect.Effect<void>; readonly after: (seconds: number) => Effect.Effect<void>; readonly checks: () => ReadonlyArray<number> };
 
-const seenIn = (use: (window: Window) => Effect.Effect<unknown>, answer: (check: number) => CheckAnswer = () => signedOut) =>
+const seenIn = (use: (window: Window) => Effect.Effect<unknown>, answer: (check: number) => CheckAnswer = () => signedOut, lasts = 0) =>
   Effect.runPromise(
     Effect.gen(function* () {
       const { shows, gone, verdict } = signInArrivals(document, origin);
       const checks: Array<number> = [];
-      const check = Effect.map(Clock.currentTimeMillis, (now) => answer(checks.push(now / 1_000)));
+      const answered = Effect.map(Clock.currentTimeMillis, (now) => answer(checks.push(now / 1_000)));
+      const check = lasts === 0 ? answered : Effect.tap(answered, () => Effect.sleep(Duration.seconds(lasts)));
       const watching = yield* Effect.forkChild(verdict(check));
       const goes = (address: string, page = "first") => shows(page, URL.parse(address, origin)?.href ?? address);
       yield* goes("/");
@@ -99,6 +100,22 @@ describe("a page of the sign-in window", () => {
       }),
     );
     expect(seen.checks).toEqual([1, 15, 41, 55, 100]);
+  });
+
+  test("that is being checked when a popup from another site closes is checked again 5 seconds after that check", async () => {
+    const seen = await seenIn(
+      ({ goes, gone, after }) =>
+        Effect.gen(function* () {
+          yield* goes("/en/");
+          yield* goes("https://accounts.example/", "popup");
+          yield* after(1.5);
+          yield* gone("popup");
+          yield* after(10);
+        }),
+      () => signedOut,
+      2,
+    );
+    expect(seen.checks).toEqual([1, 8]);
   });
 
   test("that stays at the start page is checked after a popup that came back to the start page from another site has closed", async () => {
