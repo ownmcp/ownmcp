@@ -58,7 +58,7 @@ describe("a daemon that gets a stop signal", () => {
     const target = await testEndpoint();
     const called = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<void>();
-    const toolbox = makeToolbox({ tools: [slowTool(called.resolve, answer.promise)], resources: [] });
+    const toolbox = makeToolbox({ tools: [slowTool(called.resolve, answer.promise)] });
     const fiber = Effect.runFork(daemon(toolbox, target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(60_000), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))));
     cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
     let admitted: Duplex | undefined;
@@ -109,7 +109,7 @@ describe("a daemon that gets a stop signal", () => {
         },
       };
       const fiber = yield* Effect.forkChild(
-        daemon(makeToolbox({ tools: [largeTool], resources: [] }), socketIn("/nonexistent/ownmcp-shutdown-test")).pipe(Effect.provide(Layer.mergeAll(transport, SessionTransport.native(60_000), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))),
+        daemon(makeToolbox({ tools: [largeTool] }), socketIn("/nonexistent/ownmcp-shutdown-test")).pipe(Effect.provide(Layer.mergeAll(transport, SessionTransport.native(60_000), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))),
       );
       const accept = yield* Effect.promise(() => within(accepted.promise));
       accept(duplex);

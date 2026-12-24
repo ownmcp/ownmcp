@@ -1,19 +1,11 @@
 import { Effect, type Schema, Stream, SubscriptionRef } from "effect";
-import { isJournaled, type Meta, type ReadTool, type ToolDefinition, type WriteTool } from "./tool.ts";
-
-export type Resource = {
-  readonly uri: `ui://${string}`;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly text: string;
-};
+import { isJournaled, type Meta, type ReadTool, type ToolDefinition, uriOf, type WriteTool } from "./tool.ts";
 
 export type PublishedTool = WriteTool | (ReadTool & { readonly annotations: { readonly destructiveHint: false } });
 
 export type Tools = ReadonlyMap<string, PublishedTool>;
 
 export type Catalog = {
-  readonly resources: readonly Resource[];
   readonly tools: Stream.Stream<Tools>;
   readonly change: (change: { readonly added: readonly ToolDefinition[]; readonly removed: readonly string[] }) => Effect.Effect<void>;
   readonly add: (tool: ToolDefinition) => Effect.Effect<void>;
@@ -29,27 +21,33 @@ const copied = (value: Schema.Json): Schema.Json => {
   return isList(value) ? value.map(copied) : copiedMeta(value);
 };
 
+const withUi = (meta: Meta | undefined, ui: Meta): Meta => {
+  const declared = meta?.["ui"];
+  return { ...meta, ui: { ...(typeof declared === "object" && declared !== null && !isList(declared) ? declared : {}), ...ui } };
+};
+
 const published = (tool: ToolDefinition): readonly [string, PublishedTool] => {
-  const { name, title, description, input, output, annotations, meta, revisionRead } = tool;
+  const { name, title, description, input, output, annotations, meta: declared, revisionRead, view } = tool;
   const { readOnlyHint, idempotentHint, openWorldHint } = annotations;
-  const described = { name, ...(title === undefined ? {} : { title }), description, input, output, ...(meta === undefined ? {} : { meta: copiedMeta(meta) }), ...(revisionRead === undefined ? {} : { revisionRead }) };
+  const meta = declared === undefined ? undefined : copiedMeta(declared);
+  const described = { name, ...(title === undefined ? {} : { title }), description, input, output, ...(revisionRead === undefined ? {} : { revisionRead }) };
   const idempotent = idempotentHint === undefined ? {} : { idempotentHint };
   if (readOnlyHint === true) {
     const read = { readOnlyHint, destructiveHint: false as const, ...idempotent, ...(openWorldHint === undefined ? {} : { openWorldHint }) };
-    return [name, { ...described, annotations: read }];
+    if (view !== undefined) return [name, { ...described, annotations: read, meta: withUi(meta, { resourceUri: uriOf(view) }), view }];
+    return [name, { ...described, annotations: read, ...(meta === undefined ? {} : { meta }) }];
   }
   const write = { readOnlyHint: false, destructiveHint: true, openWorldHint: true, ...idempotent } as const;
-  return [name, { ...described, annotations: write, ...(isJournaled(tool) ? { journaled: true as const } : {}) }];
+  return [name, { ...described, annotations: write, meta: withUi(meta, { visibility: ["model"] }), ...(isJournaled(tool) ? { journaled: true as const } : {}) }];
 };
 
-export const makeCatalog = Effect.fnUntraced(function* (contents: { readonly tools: readonly ToolDefinition[]; readonly resources: readonly Resource[] }) {
+export const makeCatalog = Effect.fnUntraced(function* (contents: { readonly tools: readonly ToolDefinition[] }) {
   const tools = yield* SubscriptionRef.make<Tools>(new Map(contents.tools.map(published)));
   const change: Catalog["change"] = ({ added, removed }) => {
     const gone = new Set(removed);
     return SubscriptionRef.update(tools, (current) => new Map([...[...current].filter(([name]) => !gone.has(name)), ...added.map(published)]));
   };
   const catalog: Catalog = {
-    resources: contents.resources.map(({ uri, name, mimeType, text }) => ({ uri, name, mimeType, text })),
     tools: SubscriptionRef.changes(tools),
     change,
     add: (tool) => change({ added: [tool], removed: [] }),

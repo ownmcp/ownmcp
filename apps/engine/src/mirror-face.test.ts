@@ -139,7 +139,7 @@ const composedWith = ({ accounts = ["a"], seeded = false, platform = (root) => p
     ),
   );
   const tools = new Map<string, EngineTool>();
-  for (const definition of (yield* Effect.provideContext(platformDefinitions, services)).definitions) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
+  for (const { definition } of (yield* Effect.provideContext(platformDefinitions, services)).tools) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
   const read = (id: string) =>
     Effect.suspend(() => {
       const tool = tools.get("get_conversation");
@@ -162,7 +162,7 @@ const composedWith = ({ accounts = ["a"], seeded = false, platform = (root) => p
     return yield* Effect.provideContext(setSchedule({ account: "a", rules: [{ rule: { ...never, weekdays: [...never.weekdays] } }], on: true, expectedRevision }), Context.add(services, Principal, owner));
   });
   const stored = () => storeRows(root, "a", "SELECT id FROM entity WHERE kind = 'conversation' ORDER BY id");
-  const toolbox = yield* makeToolbox({ tools: [...tools.values()], resources: [] });
+  const toolbox = yield* makeToolbox({ tools: [...tools.values()] });
   const front: Front = { identity: { name: "test", version: "1.0.0" }, catalog: toolbox.catalog, dispatcher: { dispatch: (call) => Effect.provideService(toolbox.dispatcher.dispatch(call), Principal, profile) } };
   const mcp = (name: string, args: Schema.JsonObject) => Effect.promise(() => mcpCall(front, name, args));
   const client = yield* Effect.provide(rpcClient, layerActionsFor(owner).pipe(Layer.provide(Layer.merge(layerNoPlatform, Layer.succeedContext(services)))));

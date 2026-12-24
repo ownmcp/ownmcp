@@ -283,13 +283,14 @@ export interface Options {
   readonly intercept?: Intercept;
   readonly killable?: boolean;
   readonly entries?: boolean;
+  readonly desktopControl?: boolean;
   readonly stores?: FixtureOptions;
   readonly recipe?: CompiledRecipe;
 }
 
-const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, intercept, stores, killable = false, entries = false, recipe }: Options, stopSite: () => Promise<void>) => {
+const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, intercept, stores, killable = false, entries = false, desktopControl = false, recipe }: Options, stopSite: () => Promise<void>) => {
   await seedAccounts(root, accounts);
-  writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [...entryProfiles, "second"].map((id) => ({ id, desktopControl: false })) }));
+  writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [...entryProfiles, "second"].map((id) => ({ id, desktopControl })) }));
   const home = entries ? path.join(root, "home") : undefined;
   if (home !== undefined) mkdirSync(home);
   const clients: Array<Client> = [];
@@ -320,6 +321,14 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
       paused: async (account: string, state = true) => {
         if (running.source === undefined) throw new Error("The accounts of an engine process are fixed.");
         await Effect.runPromise(SubscriptionRef.update(running.source, (held) => held.map((entry) => (entry.account === account ? enrolled(account, state) : entry))));
+      },
+      declaring: async <A>(capabilities: Schema.JsonObject, use: (client: Awaited<ReturnType<typeof mcpAt>>) => Promise<A>) => {
+        const client = await mcpAt(running.target, "default", capabilities);
+        try {
+          return await use(client);
+        } finally {
+          client.close();
+        }
       },
       stdio: async (profile: string) => {
         const client = await stdioChild(environment(), profile);

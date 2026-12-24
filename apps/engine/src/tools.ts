@@ -1,5 +1,5 @@
 import { invalidInputFor, type ToolResultError } from "@ownmcp/contracts/errors";
-import { type Catalog, makeCatalog, type Resource } from "@ownmcp/core/catalog";
+import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import type { Dispatched, ToolCall } from "@ownmcp/core/dispatcher";
 import type { ToolDefinition } from "@ownmcp/core/tool";
 import { Effect, Schema } from "effect";
@@ -39,8 +39,8 @@ export type Toolbox = {
   readonly provider: (name: string) => boolean;
 };
 
-export const makeToolbox = Effect.fnUntraced(function* (contents: { readonly tools: readonly EngineTool[]; readonly resources: readonly Resource[] }) {
-  const catalog = yield* makeCatalog({ tools: contents.tools.map((tool) => tool.definition), resources: contents.resources });
+export const makeToolbox = Effect.fnUntraced(function* (contents: { readonly tools: readonly EngineTool[] }) {
+  const catalog = yield* makeCatalog({ tools: contents.tools.map((tool) => tool.definition) });
   const handlers = new Map(contents.tools.map((tool) => [tool.definition.name, tool.run]));
   const controlled = new Set(contents.tools.filter((tool) => tool.desktopControl).map((tool) => tool.definition.name));
   const providers = new Set(contents.tools.filter((tool) => tool.provider).map((tool) => tool.definition.name));

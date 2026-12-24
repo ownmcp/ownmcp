@@ -61,7 +61,7 @@ await script(async () => {
 
   await row(`${era.name}: the ui:// resource reads back`, async () => {
     const contents = (await client.readResource(viewUri)).contents;
-    return verdict(same(contents, [{ uri: viewUri, mimeType: viewMime, text: viewHtml }]), JSON.stringify(contents));
+    return verdict(same(contents, [{ uri: viewUri, mimeType: viewMime, text: viewHtml, _meta: { ui: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [] } } } }]), JSON.stringify(contents));
   });
 
   await row(`${era.name}: a server/discover with no initialize before it negotiates 2026-07-28 and advertises the tool list change`, async () => {
