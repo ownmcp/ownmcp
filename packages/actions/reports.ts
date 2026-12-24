@@ -120,7 +120,10 @@ const minute = 60_000;
 const timeText = (until: DateTime.Utc) => `${new Date(Math.ceil(DateTime.toEpochMillis(until) / minute) * minute).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
 const usedText = (limits: ReadonlyArray<UsedLimit>) =>
-  [...Map.groupBy(limits, ({ account }) => account)].map(([account, held]) => `${held[0]?.integration} (${account}): ${held.map(({ name, until }) => `${name === null ? "all actions of a day" : name} until ${timeText(until)}`).join(", ")}`);
+  [...new Set(limits.map(({ account, integration }) => `${integration} (${account})`))].map((holder) => {
+    const held = limits.filter(({ account, integration }) => holder === `${integration} (${account})`);
+    return `${holder}: ${held.map(({ name, until }) => `${name ?? "all actions of a day"} until ${timeText(until)}`).join(", ")}`;
+  });
 
 const wayOn = ({ store, restartFirst }: MissingStore) => {
   if (store === "accounts") return "This version of OwnMCP cannot start a new one.";
