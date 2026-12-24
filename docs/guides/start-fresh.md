@@ -127,6 +127,8 @@ This is the entry to remove, depending on what OwnMCP cannot open:
 
 On another desktop, or when two entries have the same details, remove nothing and ask us first: https://github.com/ownmcp/ownmcp/issues
 
+Strangers can answer there too, and some post harmful commands. Run a command or open a download only when the answer is from the account stickerdaniel.
+
 Never send anyone the password that an entry shows, and do not put it in a picture.
 
 ### After you removed the entry
