@@ -18,8 +18,6 @@ const stopsOf = (executable: string, layout: Layout) =>
     }),
   );
 
-const endingStep = process.platform === "win32" ? 3 : 2;
-
 const posixOnly = test.skipIf(process.platform === "win32");
 
 const held = (directory: string) => {
@@ -47,7 +45,6 @@ const scripted = (alive: () => boolean, members: () => number): Launched => ({
   closePipes: Effect.void,
   alive: Effect.sync(alive),
   members: Effect.sync(members),
-  terminate: Effect.void,
   kill: Effect.void,
 });
 
@@ -114,10 +111,10 @@ describe("ChromeSupervisor with a stand-in browser", () => {
     });
   }, 40_000);
 
-  test("a browser that ignores Browser.close and the closed pipe is ended after 5 s, by step 2 or on Windows by step 3, and its helper that outlives it is ended too", async () => {
+  test("a browser that ignores Browser.close and the closed pipe gets no signal before step 3 ends it after 10 s together with its helper", async () => {
     await withData(async (data, layout) => {
       const stopped = await stopsOf(standInExecutable(data, "ignores-close"), layout);
-      expect({ ...shape(stopped), afterFirstStep: (stopped.leaderMs ?? 0) >= 5000, left: await holders(layout) }).toEqual({ step: endingStep, helpersKilled: process.platform !== "win32", zero: true, afterFirstStep: true, left: [] });
+      expect({ ...shape(stopped), afterBothWaits: (stopped.leaderMs ?? 0) >= 10_000, left: await holders(layout) }).toEqual({ step: 3, helpersKilled: false, zero: true, afterBothWaits: true, left: [] });
     });
   }, 60_000);
 
@@ -139,13 +136,6 @@ describe("ChromeSupervisor with a stand-in browser", () => {
     await withData(async (data, layout) => {
       const stopped = await stopsOf(standInExecutable(data, "leaves-zombie"), layout);
       expect({ helpersKilled: stopped.helpersKilled, resolved: stopped.resolved, left: await holders(layout) }).toEqual({ helpersKilled: true, resolved: true, left: [] });
-    });
-  }, 60_000);
-
-  posixOnly("a browser and its helper that ignore SIGTERM are ended by step 3", async () => {
-    await withData(async (data, layout) => {
-      const stopped = await stopsOf(standInExecutable(data, "ignores-terminate"), layout);
-      expect({ ...shape(stopped), left: await holders(layout) }).toEqual({ step: 3, helpersKilled: false, zero: true, left: [] });
     });
   }, 60_000);
 
@@ -214,10 +204,10 @@ describe("ChromeSupervisor with a stand-in browser", () => {
             }),
           );
           const stopped = yield* held.opened.stopped;
-          return { failure: held.failure, withinCall: held.callMs < 4000, step: stopped.step, leaderOnTime: (stopped.leaderMs ?? Infinity) < endingStep * 5_000, resolved: stopped.resolved };
+          return { failure: held.failure, withinCall: held.callMs < 4000, step: stopped.step, leaderOnTime: (stopped.leaderMs ?? Infinity) < 15_000, resolved: stopped.resolved };
         }),
       );
-      expect(observed).toEqual({ failure: "NoAnswer", withinCall: true, step: endingStep, leaderOnTime: true, resolved: true });
+      expect(observed).toEqual({ failure: "NoAnswer", withinCall: true, step: 3, leaderOnTime: true, resolved: true });
     });
   }, 60_000);
 

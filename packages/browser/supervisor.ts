@@ -97,7 +97,6 @@ export const stopBrowser = (launched: Launched, released: Effect.Effect<boolean>
     if (leaderMs === undefined) {
       step = 2;
       yield* launched.closePipes;
-      yield* launched.terminate;
       leaderMs = yield* waitFor(gone, yield* after(steps.terminate), started);
     }
     if (leaderMs === undefined) {
