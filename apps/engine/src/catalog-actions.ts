@@ -1,6 +1,7 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountList, IntegrationAction, IntegrationActions, IntegrationActionsRequest } from "@ownmcp/contracts/grant";
 import { resourceLevel } from "@ownmcp/core/grant";
+import { said } from "@ownmcp/core/log";
 import { summarize, type ToolSummary } from "@ownmcp/format/summary";
 import { Effect, Option, Order, Result } from "effect";
 import { Installed, type Known } from "./accounts.ts";
@@ -51,6 +52,6 @@ export const showIntegrationActions = ({ integration }: IntegrationActionsReques
     if (Option.isNone(installed)) return yield* Effect.fail(unknownIntegration(integration));
     const { recipe, logo } = installed.value;
     const summaries = summarize(recipe);
-    if (Result.isFailure(summaries)) return yield* Effect.die(new Error(`The recipe of ${integration} does not summarize: ${summaries.failure._tag}.`));
+    if (Result.isFailure(summaries)) return yield* Effect.die(said`The recipe does not summarize`.because({ _tag: summaries.failure._tag }));
     return { integration, label: recipe.document.name, logo, actions: summaries.success.map(actionOf).toSorted(Order.mapInput(byText, ({ name }: IntegrationAction) => name)) } satisfies IntegrationActions;
   });

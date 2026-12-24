@@ -3,6 +3,7 @@ import path from "node:path";
 import { type FileOperation, type LocalClient, qualifiedBuilds, type QualifiedOperation, type Signal, type System, unknownFilesystem } from "@ownmcp/actions/clients";
 import { qualifiedOperations } from "@ownmcp/actions/qualified";
 import type { CatalogError } from "@ownmcp/contracts/errors";
+import { classOf } from "@ownmcp/core/log";
 import { Cause, Duration, Effect, Exit, Layer, Option, Scope, SynchronizedRef } from "effect";
 import { stdioBeside } from "../status.ts";
 import { system } from "../system.ts";
@@ -79,12 +80,6 @@ export const osUserOf = (on: System) => (on === "win32" ? currentUserSid() : `ui
 
 export const journalIn = (directory: string) => path.join(directory, "clients.sqlite");
 
-const reasonOf = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
-  if (typeof error === "object" && error !== null && "_tag" in error) return String(error._tag);
-  return error instanceof Error ? error.name : "unknown";
-};
-
 const openIn = (directory: string, own: Effect.Effect<string, CatalogError>) =>
   Effect.gen(function* () {
     const installation = yield* own;
@@ -117,7 +112,7 @@ export const layerClientConfigurator = (directory: string, own: Effect.Effect<st
         );
       });
       const configurator = SynchronizedRef.modifyEffect(held, (present) => Effect.map(Option.isSome(present) ? Effect.succeed(present.value) : attempt, (opened) => [opened, Option.some(opened)] as const));
-      yield* Effect.catchCause(configurator, (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning(`client configurator unavailable: ${reasonOf(cause)}`)));
+      yield* Effect.catchCause(configurator, (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning(`client configurator unavailable: ${classOf(Cause.squash(cause))}`)));
       return Effect.catchDefect(configurator, () => Effect.fail(refused));
     }),
   );

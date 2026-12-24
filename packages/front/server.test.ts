@@ -9,11 +9,11 @@ import { errorMeta, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import { writeControls } from "@ownmcp/core/describe";
 import { type Dispatcher, makeDispatcher, settingsOf, type ToolCall } from "@ownmcp/core/dispatcher";
+import { traceOf } from "@ownmcp/core/log";
 import { compileRecipe } from "@ownmcp/core/recipe";
 import type { JsonObject, ToolDefinition, View, WriteTool } from "@ownmcp/core/tool";
-import { Clock, Effect, Fiber, Layer, Metric, Result, Schema, SchemaGetter, Stream } from "effect";
+import { Effect, Fiber, Layer, Metric, Result, Schema, SchemaGetter, Stream } from "effect";
 import { Digest } from "effect/crypto";
-import { TestClock } from "effect/testing";
 import { ExecutorLease, fixedLease } from "../core/executor.ts";
 import { layerZones } from "../core/schedule.ts";
 import { always, limitsOf, send, session, site, writeBinding } from "../core/test/dispatch.ts";
@@ -21,7 +21,7 @@ import { withJournal } from "../core/test/journal-store.ts";
 import { makeOrigin } from "../core/test/origin.ts";
 import { validateRecipe } from "../format/document.ts";
 import { maxLineBytes } from "./lines.ts";
-import { type ByteStreams, type Connection, errorBurst, errorLength, errorWindow, type Front, maxOpenRequests, openConnection, serveConnection, viewReads } from "./server.ts";
+import { type ByteStreams, type Connection, type Front, maxOpenRequests, openConnection, serveConnection, viewReads } from "./server.ts";
 
 type Message = { readonly [key: string]: unknown };
 
@@ -653,6 +653,30 @@ describe("the results of a tool registered from the catalog", () => {
       { ...unknown, attempt: { attemptId: "h-listed_as_read" }, named: true },
     ]);
     expect(errors.map((error) => error.split(":")[0])).toEqual(["write", "throwing", "local", "listed_as_read"].map((name) => `The tool ${name} returned a value outside its output schema`));
+    expect(errors.filter((error) => error.includes("The schema throws."))).toEqual([]);
+  });
+
+  test("report a value outside the output schema with its expectation and never the value", async () => {
+    const outputs = { long: Schema.String.check(Schema.isMaxLength(5)), choice: Schema.Literals(["in", "out"]), transformed: Schema.DateTimeUtcFromString };
+    const tools = Object.entries(outputs).map(([name, field]) => ({ ...writeTool, name, output: Schema.Struct({ field }) }));
+    const errors: string[] = [];
+    const connected = await open(await Effect.runPromise(makeCatalog({ tools })), { dispatch: () => Effect.succeed({ value: { field: "SECRET-VALUE" } }) }, (error) => void errors.push(error.message));
+    for (const { name } of tools) await connected.callTool(name, { value: "hello" });
+    expect({ paths: errors.filter((error) => error.endsWith(' at ["field"]')).length, leaked: errors.filter((error) => error.includes("SECRET")) }).toEqual({ paths: tools.length, leaked: [] });
+  });
+
+  test("report a view that fails on a value with its class and place, and never with its text", async () => {
+    const failing: View = {
+      ...viewOf(viewUri),
+      meta: () => {
+        throw new Error("SECRET-VALUE");
+      },
+    };
+    const errors: string[] = [];
+    const connected = await open(await Effect.runPromise(makeCatalog({ tools: [readTool("card", failing)] })), fixtureDispatcher().dispatcher, (error) => void errors.push(traceOf(error)));
+    expect(await connected.callTool("card", {}).then(() => "answered", () => "failed")).toBe("failed");
+    expect(errors).toEqual([expect.stringMatching(/^The tool card returned a value outside its output schema: the schema or the view failed, caused by Error at .*server\.test\.ts:\d+:\d+/)]);
+    expect(errors.filter((error) => error.includes("SECRET"))).toEqual([]);
   });
 
   test("return a transformed field of the output in its encoded form", async () => {
@@ -814,6 +838,51 @@ describe("the end of a connection", () => {
     await within(Effect.runPromise(Fiber.await(fiber)));
     expect(errors.map((error) => error.message)).toEqual(["The sink failed."]);
     expect(writable.locked).toBe(false);
+  });
+
+  const lostAfter = async (requests: readonly Uint8Array[]) => {
+    const source = input(requests);
+    let gone = false;
+    const acknowledged = Promise.withResolvers<void>();
+    const writable = new WritableStream<Uint8Array>({
+      write: async (chunk) => {
+        if (gone) throw new Error("The client is gone.");
+        if (new TextDecoder().decode(chunk).includes("notifications/subscriptions/acknowledged")) acknowledged.resolve();
+      },
+    });
+    const fixture = await gatedHost();
+    const fiber = Effect.runFork(serveConnection(fixture.front, { readable: source.readable, writable }));
+    running.push(fiber);
+    await within(acknowledged.promise);
+    const lost = async (then: () => unknown) => {
+      gone = true;
+      await then();
+      await within(Effect.runPromise(Fiber.await(fiber)));
+      return fixture.errors();
+    };
+    return { ...fixture, end: source.end, lost };
+  };
+  const subscribe = request("listen", "subscriptions/listen", { notifications: { toolsListChanged: true } });
+
+  test("reports nothing when a client with an open subscription and no open call goes away", async () => {
+    const { end, lost } = await lostAfter([request(1, "tools/list"), subscribe]);
+    expect(await lost(end)).toEqual([]);
+  });
+
+  test("reports the failed write when a client goes away in the middle of a call", async () => {
+    const { started, release, end, lost } = await lostAfter([request(1, "tools/call", { name: "never", arguments: {} }), subscribe]);
+    await within(started("never"));
+    expect(
+      await lost(() => {
+        end();
+        release("never");
+      }),
+    ).toEqual(["The client is gone."]);
+  });
+
+  test("reports the failed write of a list change to a client that did not end its input", async () => {
+    const { catalog, lost } = await lostAfter([subscribe]);
+    expect(await lost(() => Effect.runPromise(catalog.add(readTool("added"))))).toEqual(["The client is gone."]);
   });
 
   test("ends the connection after a failed write when the error callback throws", async () => {
@@ -1005,7 +1074,7 @@ describe("the open requests of a connection", () => {
     expect({ answers: sink.answers(2), dispatched: fixture.dispatched(), errors: fixture.errors() }).toEqual({
       answers: [{ tool: "first" }],
       dispatched: ["first"],
-      errors: ["Dropped a tools/call request with the live id 2."],
+      errors: ["Dropped a request with a live id."],
     });
   });
 
@@ -1020,90 +1089,6 @@ describe("the open requests of a connection", () => {
     release("second");
     await within(sink.closed);
     expect(sink.answers(2)).toEqual([{ tool: "first" }, { tool: "second" }]);
-  });
-
-  const duplicate = "Dropped a tools/call request with the live id 2.";
-  const burst = Array.from({ length: errorBurst }, () => duplicate);
-
-  test("report 10 errors of a connection and, at its end, how many more it left out", async () => {
-    const more = 11_990;
-    const { started, release, errors, sink, source, ended } = await served([call(2, "first"), ...Array.from({ length: errorBurst + more }, () => call(2, "second")), call(3, "second")]);
-    await within(started("second"), 10_000);
-    source.end();
-    release("first");
-    release("second");
-    await within(ended(), 10_000);
-    expect({ answers: sink.answers(2), errors: errors() }).toEqual({ answers: [{ tool: "first" }], errors: [...burst, `Left out ${more} more errors of this connection.`] });
-  });
-
-  test("report, 5 s after the first error on the connection's clock and with no further one, how many errors it left out, and report errors again from then on", async () => {
-    const fixture = await gatedHost();
-    const sink = recordingSink();
-    const source = input([opening[0] ?? new Uint8Array(), call(2, "first"), ...Array.from({ length: errorBurst + 2 }, () => call(2, "second")), call(3, "second")]);
-    const leftOut = "Left out 2 more errors of this connection.";
-    const seen = await within(
-      Effect.runPromise(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const clock = yield* TestClock.make();
-            yield* Effect.forkScoped(Effect.provideService(serveConnection(fixture.front, { readable: source.readable, writable: sink.writable }), Clock.Clock, clock));
-            yield* Effect.promise(() => fixture.started("second"));
-            yield* clock.adjust(errorWindow - 1);
-            const before = fixture.errors();
-            const closed = fixture.reported();
-            yield* clock.adjust(1);
-            yield* Effect.promise(() => closed);
-            const atItsEnd = fixture.errors();
-            const again = fixture.reported();
-            source.push(call(2, "second"));
-            yield* Effect.promise(() => again);
-            const after = fixture.errors();
-            source.end();
-            fixture.release("first");
-            fixture.release("second");
-            return { before, atItsEnd, after };
-          }),
-        ),
-      ),
-    );
-    expect(seen).toEqual({ before: burst, atItsEnd: [...burst, leftOut], after: [...burst, leftOut, duplicate] });
-  });
-
-  const dropped = (method: string, id: string | number) => `Dropped a ${method} request with the live id ${JSON.stringify(id)}.`;
-  const longId = "i".repeat(2 * errorLength);
-  const straddling = `${dropped("tools/call", "").indexOf('"') % 2 === 0 ? "" : "i"}${"\u{1f600}".repeat(errorLength)}`;
-  const filled = (room: number) => "m".repeat(errorLength - "Dropped a ".length - room);
-
-  test.each([
-    ["at 1,024 UTF-16 code units", "tools/call", longId, dropped("tools/call", longId), errorLength],
-    ["one code unit earlier where the 1,024th is the first half of a character", "tools/call", straddling, dropped("tools/call", straddling), errorLength - 1],
-    ["before the escape of a control character that has 2 code units of room", `${filled(2)}\u0085`, 2, dropped(`${filled(2)}\\u0085`, 2), errorLength - 2],
-    ["before the escape of half a surrogate pair that has 1 code unit of room", `${filled(1)}\ud800`, 2, dropped(`${filled(1)}\\ud800`, 2), errorLength - 1],
-  ])("cut the text of an error %s and report its length", async (_, method, id, text, end) => {
-    const fixture = await gatedHost();
-    const reported = fixture.reported();
-    const sink = recordingSink();
-    const source = input([opening[0] ?? new Uint8Array(), request(id, "tools/call", { name: "first", arguments: {} }), request(id, method, { name: "second", arguments: {} })]);
-    running.push(Effect.runFork(serveConnection(fixture.front, { readable: source.readable, writable: sink.writable })));
-    await within(Promise.all([fixture.started("first"), reported]));
-    source.end();
-    fixture.release("first");
-    await within(sink.closed);
-    expect(fixture.errors()).toEqual([`${text.slice(0, end)} (cut from ${text.length} UTF-16 code units)`]);
-  });
-
-  test("report an error whose text holds a line break, a line separator and half of a surrogate pair as one line", async () => {
-    const fixture = await gatedHost();
-    const reported = fixture.reported();
-    const sink = recordingSink();
-    const forged = request(2, "tools/call\n2026-11-27T00:00:00.000Z Started. \udc00", { name: "second", arguments: {} });
-    const source = input([opening[0] ?? new Uint8Array(), call(2, "first"), forged]);
-    running.push(Effect.runFork(serveConnection(fixture.front, { readable: source.readable, writable: sink.writable })));
-    await within(Promise.all([fixture.started("first"), reported]));
-    source.end();
-    fixture.release("first");
-    await within(sink.closed);
-    expect(fixture.errors()).toEqual(["Dropped a tools/call\\n2026-11-27T00:00:00.000Z Started.\\u2028\\udc00 request with the live id 2."]);
   });
 
   test("change nothing for a cancellation that arrives after the response of its call", async () => {
@@ -1208,7 +1193,7 @@ describe("the live listen of a client in the 2026-07-28 era", () => {
     await within(changed);
     expect({ closed: await state(subscription.closed), errors: errors() }).toEqual({
       closed: "pending",
-      errors: [`Dropped a tools/list request with the live id ${JSON.stringify(listen?.id)}.`],
+      errors: ["Dropped a request with a live id."],
     });
   });
 
@@ -1224,6 +1209,6 @@ describe("the live listen of a client in the 2026-07-28 era", () => {
       answer: (await within(answer)).structuredContent,
       acknowledged: wire.received.filter((message) => message.method === "notifications/subscriptions/acknowledged").length,
       errors: errors(),
-    }).toEqual({ answer: { tool: "never" }, acknowledged: 1, errors: [`Dropped a subscriptions/listen request with the live id ${JSON.stringify(pending?.id)}.`] });
+    }).toEqual({ answer: { tool: "never" }, acknowledged: 1, errors: ["Dropped a request with a live id."] });
   });
 });

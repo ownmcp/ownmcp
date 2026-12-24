@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { accountList, actions, integrationActions, wholeWrite } from "@ownmcp/actions/registry";
 import type { Grant, IntegrationActions } from "@ownmcp/contracts/grant";
+import { traceOf } from "@ownmcp/core/log";
 import type { ToolDefinition } from "@ownmcp/core/tool";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Cause, Effect, Exit, Layer, Option, Result, Schema } from "effect";
@@ -11,6 +12,7 @@ import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";
 import { Installed, type Known } from "./accounts.ts";
 import { layerActionsFor } from "./actions.ts";
+import { showIntegrationActions } from "./catalog-actions.ts";
 import { runTool } from "./catalog-projection.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner } from "./profiles.ts";
@@ -73,6 +75,14 @@ const served = <A, E>(caller: ActionCaller, grants: ReadonlyArray<Grant>, catalo
   const layer = Layer.mergeAll(layerActionsFor(caller).pipe(Layer.provide(seams)), layerProfiles(store(grants)).pipe(Layer.provide(seams)));
   return Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.merge(layer, catalog))));
 };
+
+test("a recipe that does not summarize leaves the class of its failure in the log text", async () => {
+  const vast = recipeWith((document) => {
+    at(document, "tools", "list_conversation_details", "task").cap = Number.MAX_SAFE_INTEGER;
+  });
+  const exit = await Effect.runPromiseExit(showIntegrationActions({ integration: "site" }).pipe(Effect.provide(installed([], { site: vast }))));
+  expect(Exit.isFailure(exit) && traceOf(Cause.squash(exit.cause))).toBe("The recipe does not summarize, caused by CountOverflow");
+});
 
 const wire = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: S["Type"]): S["Type"] =>
   Schema.decodeUnknownSync(schema)(JSON.parse(JSON.stringify(Schema.encodeUnknownSync(schema)(value, { onExcessProperty: "error" }))), { onExcessProperty: "error" });
@@ -180,7 +190,11 @@ describe("tool call", () => {
   const called = (definition: ToolDefinition, attemptId?: string) =>
     Effect.runPromiseExit(
       runTool(owner, { tool: "tool", input: {}, intentId: "k1" }).pipe(
-        Effect.provideService(PlatformDispatcher, { definitionOf: () => Effect.succeedSome(definition), call: () => Effect.succeed({ value: { message: "m-1" }, ...(attemptId === undefined ? {} : { attemptId }) }) }),
+        Effect.provideService(PlatformDispatcher, {
+          definitionOf: () => Effect.succeedSome(definition),
+          refusalOf: () => Effect.succeed({ _tag: "GrantDenied" }),
+          call: () => Effect.succeed({ value: { message: "m-1" }, ...(attemptId === undefined ? {} : { attemptId }) }),
+        }),
       ),
     );
 

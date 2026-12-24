@@ -7,7 +7,8 @@ import type { Grant } from "@ownmcp/contracts/grant";
 import { layerDispatch, makeDispatcher, region, settingsOf, type WriteBinding } from "@ownmcp/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp/core/executor";
 import { type Authority, checkGrant, isWrite, principalOf, profileOf, scopeOf } from "@ownmcp/core/grant";
-import type { Journal } from "@ownmcp/core/journal";
+import { type Journal, makeJournal } from "@ownmcp/core/journal";
+import { traceOf } from "@ownmcp/core/log";
 import { filled, MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { compileRecipe } from "@ownmcp/core/recipe";
@@ -45,6 +46,7 @@ import {
   enrolmentOf,
   fixtureRecipe,
   fixtureSite,
+  fixtureStores,
   platformAt,
   registryOf,
   runDaemon,
@@ -521,6 +523,27 @@ describe("the engine opens its stores behind the fence", () => {
     expect({ readiness: full.status.readiness, cause: full.status.cause, used: full.used }).toEqual({ readiness: "unknown", cause: { _tag: "StorageFull", store: "the device journal", limit: "pageCeiling" }, used: locked });
     expect({ readiness: broken.status.readiness, storageFull: tagOf(broken.status.cause) === "StorageFull", used: broken.used }).toEqual({ readiness: "unknown", storageFull: false, used: locked });
   });
+});
+
+test("the log text of a full journal and of a journal without a table tells which is which", async () => {
+  const traced = (statement: string) => {
+    const root = installation();
+    return withJournal(root, "fresh", () => Effect.void).then(() =>
+      Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const sql = yield* fixtureStores.journal(journalFile(root), "retained");
+            yield* sql.unsafe(statement);
+            const journal = makeJournal(sql);
+            const failed = yield* Effect.exit(Effect.forEach(Array.from({ length: 200 }, (_, index) => `i-${index}`), (intent) => Effect.flatMap(claimed(journal, intent), (id) => journal.handoff(id, Effect.void))));
+            return traceOf(errorOf(failed));
+          }),
+        ).pipe(Effect.provide(servicesAt(root))),
+      ),
+    );
+  };
+  const [full, broken] = [await traced("PRAGMA max_page_count = 1"), await traced("DROP TABLE cooldown")];
+  expect({ full, broken }).toEqual({ full: expect.stringMatching(/ code 13 errno 13 osErrno \d+ operation \w+/), broken: expect.stringMatching(/ code 1 errno 1 osErrno \d+ operation prepare/) });
 });
 
 const sealable = process.platform !== "win32" && process.getuid?.() !== 0;

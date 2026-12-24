@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { type Account, firstConnection, next } from "@ownmcp/core/account";
+import { said, traceOf } from "@ownmcp/core/log";
 import type { AccountIdentity } from "@ownmcp/mirror/fence";
 import { nodeHost } from "@ownmcp/mirror/storage";
 import { Effect, Layer, Result, Stream, SubscriptionRef } from "effect";
@@ -97,14 +98,14 @@ const create = (file: string) => {
 const openAt = (installation: string) => {
   const file = registryFile(installation);
   if ((fs.lstatSync(file, { throwIfNoEntry: false })?.size ?? 0) === 0) {
-    if (fs.lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined) throw new Error("it is missing or empty beside the stores of this device");
+    if (fs.lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined) throw said`it is missing or empty beside the stores of this device`;
     create(file);
   }
   const db = new Database(file, { readwrite: true, strict: true });
   try {
     db.exec("PRAGMA busy_timeout = 10000");
     const found = db.query<{ readonly user_version: number }, []>("PRAGMA user_version").get()?.user_version;
-    if (found !== version) throw new Error(`it has version ${found}, and this engine reads version ${version}`);
+    if (found !== version) throw said`it has version ${found ?? 0}, and this engine reads version ${version}`;
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA synchronous = FULL");
     return db;
@@ -113,8 +114,6 @@ const openAt = (installation: string) => {
     throw error;
   }
 };
-
-const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const prepared = (db: Database) => {
   const all = db.query<Row, []>("SELECT * FROM account ORDER BY integration, number");
@@ -130,11 +129,11 @@ const prepared = (db: Database) => {
 
 const registryOver = (db: Database) =>
   Effect.gen(function* () {
-    const { find, connectedOn, insert, update, read, first } = yield* Effect.try({ try: () => prepared(db), catch: reasonOf });
+    const { find, connectedOn, insert, update, read, first } = yield* Effect.try({ try: () => prepared(db), catch: traceOf });
     const rows = yield* SubscriptionRef.make<Result.Result<ReadonlyArray<Registered>, string>>(Result.succeed(first));
     const changing = <A>(work: () => A) =>
       Effect.uninterruptible(
-        SubscriptionRef.modifyEffect(rows, () => Effect.sync(() => [Result.try(() => db.transaction(work).immediate()), Result.try({ try: read, catch: reasonOf })] as const)),
+        SubscriptionRef.modifyEffect(rows, () => Effect.sync(() => [Result.try(() => db.transaction(work).immediate()), Result.try({ try: read, catch: traceOf })] as const)),
       );
     const full = (integration: string, limit: AccountLimit) => limit === "one" && (connectedOn.get(integration, states.Active, states.Paused)?.held ?? 0) > 0;
     const publishing = (work: () => Publication) => Effect.map(changing(work), Result.getOrElse(() => unclear));
@@ -205,7 +204,7 @@ export const layerRegistered = Layer.effect(AccountSource)(
 
 export const layerAccountRegistry = (installation: string) =>
   Layer.effect(AccountRegistry)(
-    Effect.acquireRelease(Effect.try({ try: () => openAt(installation), catch: reasonOf }), (db) => Effect.sync(() => db.close())).pipe(
+    Effect.acquireRelease(Effect.try({ try: () => openAt(installation), catch: traceOf }), (db) => Effect.sync(() => db.close())).pipe(
       Effect.flatMap(registryOver),
       Effect.catch((reason) => Effect.as(Effect.logWarning(`The accounts in ${registryFile(installation)} cannot be read, so no account is active: ${reason}.`), unreadRegistry)),
     ),

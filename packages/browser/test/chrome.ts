@@ -8,7 +8,7 @@ import { compileRecipe } from "../../core/recipe.ts";
 import { validateRecipe } from "../../format/document.ts";
 import { accountHeader, FixtureSite, layerWith, type SiteOptions } from "@ownmcp/fixture-site";
 import { Clock, Duration, Effect, Exit, Layer, Option, PubSub, Result, Schedule, Schema, type Scope } from "effect";
-import type { NoAnswer } from "../errors.ts";
+import { NoAnswer } from "../errors.ts";
 import { type Binding, bindAppChrome } from "../executor.ts";
 import { locate } from "../locator.ts";
 import { legacyLayout } from "../profile.ts";
@@ -97,6 +97,20 @@ export const waitFor = <A, E>(step: string, read: Effect.Effect<A, E>, holds: (v
     ),
   );
 
+export const after = <A, E>(browser: Generation, sessionId: string, trigger: Effect.Effect<A, E>, method: string, matches: (params: unknown) => boolean, within: Duration.Duration) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const events = yield* browser.events;
+      yield* trigger;
+      return yield* Effect.gen(function* () {
+        for (;;) {
+          const event = yield* PubSub.take(events);
+          if (event.sessionId === sessionId && event.method === method && matches(event.params)) return;
+        }
+      }).pipe(Effect.timeoutOption(within), Effect.flatMap(Option.match({ onNone: () => Effect.fail(new NoAnswer({ method })), onSome: Effect.succeed })));
+    }),
+  );
+
 const callGraphOf = (report: string) => report.slice(Math.max(0, report.indexOf("Call graph:"))).split("\n").slice(0, 200).join("\n");
 
 const sampled = (pid: number) =>
@@ -162,16 +176,17 @@ export const opened = (browser: Generation, origin: string) =>
 
 export const hiddenOpened = (browser: Generation, origin: string) =>
   Effect.gen(function* () {
-    const created = yield* browser.call("Target.createTarget", { url: `${origin}/`, background: true, hidden: true }).pipe(
+    const created = yield* browser.call("Target.createTarget", { url: "about:blank", background: true, hidden: true }).pipe(
       Effect.retry({ while: (failure) => failure._tag === "Refused", schedule: Schedule.spaced(Duration.millis(25)) }),
       Effect.timeoutOption(Duration.seconds(5)),
       Effect.flatMap(Option.match({ onNone: () => Effect.die(new Error(`Chrome refused a hidden target for ${origin}/ for 5 s.`)), onSome: Schema.decodeUnknownEffect(Created) })),
     );
     return yield* attachedTo(browser, origin, created.targetId, (sessionId) =>
-      Effect.andThen(
-        browser.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId),
-        browser.call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 0, mobile: false }, sessionId),
-      ),
+      Effect.gen(function* () {
+        yield* browser.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+        yield* browser.call("Emulation.setVisibleSize", { width: 1280, height: 720 }, sessionId);
+        yield* browser.call("Page.navigate", { url: `${origin}/` }, sessionId);
+      }),
     );
   });
 

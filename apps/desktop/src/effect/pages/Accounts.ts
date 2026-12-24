@@ -1,20 +1,21 @@
 import { AccountList, AccountState } from "@ownmcp/contracts/grant";
 import { Effect, Schema, Stream } from "effect";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
-import { listKnownAccounts, readOffering } from "../access/contract.ts";
+import { listKnownAccounts, readSite, Site } from "../access/contract.ts";
 import { StateBadge } from "../account-state.ts";
 import { places, resuming } from "../catalog.ts";
 import { AtSignIcon } from "../icons.ts";
 import { Logo } from "../logo.ts";
+import { AppRoute } from "../routes.ts";
 import { Button } from "../ui/button.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon } from "../ui/icon.ts";
 import { waitingOrFailure } from "./lines.ts";
 import { inTurn, rereading } from "./reads.ts";
 
-const Sites = Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, logo: Schema.String }));
+const Sites = Schema.Record(Schema.String, Site);
 
 const Focused = Schema.NullOr(Schema.String);
 
@@ -37,8 +38,7 @@ const Model = Schema.Struct({
 
 type Model = typeof Model.Type;
 
-const siteOf = (integration: string) =>
-  Effect.match(readOffering(integration), { onFailure: () => [], onSuccess: ({ label, logo }) => [[integration, { label, logo }] as const] });
+const siteOf = (integration: string) => Effect.map(readSite(integration), (site) => (site === null ? [] : [[integration, site] as const]));
 
 const list = Effect.flatMap(listKnownAccounts, (accounts) =>
   Effect.map(Effect.forEach([...new Set(accounts.map(({ integration }) => integration))], siteOf), (sites) => ({ accounts, sites: Object.fromEntries(sites.flat()) })),
@@ -57,7 +57,16 @@ class ResumeAccount extends Command.Service<ResumeAccount>()("ownmcp/ResumeAccou
   );
 }
 
-const Row = Html.ref("Accounts.row", "li");
+const Row = Html.ref("Accounts.row", "a");
+
+const IgnoreSecondClick = Mount.make("ownmcp/IgnoreSecondClick", {}, (link: HTMLElement) =>
+  Effect.sync(() => {
+    link.addEventListener("click", (event) => {
+      if (event.detail > 1) event.preventDefault();
+    });
+    return Component.noop;
+  }),
+);
 
 const none = <Msg>(h: Html.H<Msg>) =>
   Empty(h, { class: "max-md:px-0" }).children(
@@ -111,21 +120,30 @@ export const AccountsNoDeps = Html.component({
           : h.ul.attr("role", "list").class("bg-background @container divide-y overflow-hidden rounded-[10px] border").children(
               accounts.map(({ selector, label, integration, state }) => {
                 const site = sites[integration];
-                return h.li.key(selector).ref(Row.at(selector)).class("flex min-h-16 items-center gap-3 px-4 py-2.5 outline-none").attrs({ "data-account": selector, tabindex: "-1" }).children(
-                  h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === undefined ? null : Logo(h, site.logo, { class: "size-5" })),
-                  h.div.class("flex min-w-0 grow flex-col gap-1 @2xl:flex-row @2xl:items-center @2xl:gap-3").children(
-                    h.div.class("flex min-w-0 grow flex-col").children(
-                      h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? label),
-                      site === undefined ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(label),
+                return h.li.key(selector).attr("data-account", selector).class("relative flex min-h-16 items-center gap-3 px-4 py-2.5").children(
+                  h.a
+                    .ref(Row.at(selector))
+                    .onMount(IgnoreSecondClick())
+                    .attr("href", AppRoute.Account.href({ params: { selector } }))
+                    .class("flex min-w-0 grow items-center gap-3 outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset")
+                    .children(
+                      h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === undefined ? null : Logo(h, site.logo, { class: "size-5" })),
+                      h.div.class("flex min-w-0 grow flex-col gap-1 @2xl:flex-row @2xl:items-center @2xl:gap-3").children(
+                        h.div.class("flex min-w-0 grow flex-col").children(
+                          h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? label),
+                          site === undefined ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(label),
+                        ),
+                        h.span.class("text-muted-foreground hidden w-28 shrink-0 text-sm leading-5 @2xl:block").children("This device"),
+                        h.div.class("flex shrink-0 @2xl:w-32").children(StateBadge(h, state)),
+                      ),
                     ),
-                    h.span.class("text-muted-foreground hidden w-28 shrink-0 text-sm leading-5 @2xl:block").children("This device"),
-                    h.div.class("flex shrink-0 @2xl:w-32").children(StateBadge(h, state)),
-                  ),
                   h.div.class("flex shrink-0 justify-end @2xl:w-28").children(
                     state === "paused"
-                      ? Button(h, { variant: "outline", size: "sm", props: { disabled: pending.includes(selector) || waiting !== null, focusableWhenDisabled: true }, onPress: AccountsMessage.ClickedResume({ account: selector, label }) })
-                          .attr("aria-label", `Resume ${label}`)
-                          .children("Resume")
+                      ? h.span.class("relative").children(
+                          Button(h, { variant: "outline", size: "sm", props: { disabled: pending.includes(selector) || waiting !== null, focusableWhenDisabled: true }, onPress: AccountsMessage.ClickedResume({ account: selector, label }) })
+                            .attr("aria-label", `Resume ${label}`)
+                            .children("Resume"),
+                        )
                       : null,
                   ),
                 );

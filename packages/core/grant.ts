@@ -109,8 +109,13 @@ export const managesAccount = (grant: Grant, resources: ReadonlyArray<Resource>,
 export const listed = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>): ReadonlyArray<CurrentTool> =>
   tools.filter((tool) => resources.some((resource) => holderOf(grant, resources, idOf(resource), tool) !== undefined));
 
+const toolFor = (tools: ReadonlyArray<CurrentTool>, resources: ReadonlyArray<Resource>, { tool, account }: Call) => {
+  const named = tools.filter(({ name }) => name === tool);
+  return named.find(({ integration }) => resources.some((resource) => idOf(resource) === account && resource.integration === integration)) ?? named[0];
+};
+
 export const checkGrant = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>, call: Call): Result.Result<Authority, Unlisted | GrantDenied> => {
-  const tool = listed(grant, resources, tools).find(({ name }) => name === call.tool);
+  const tool = toolFor(listed(grant, resources, tools), resources, call);
   if (tool === undefined) return Result.fail(unlisted);
   if (!grants(levelFor(grant, resources, call.account, tool), "execute", tool.effect)) return Result.fail(grantDenied);
   return Result.map(principalOf(grant.principal), (principal) => ({ [authorized]: tool.effect, principal, account: call.account, integration: tool.integration, tool: tool.name }));
@@ -121,7 +126,7 @@ type Held = { readonly accounts: ReadonlyArray<Resource>; readonly tools: Readon
 export type Authorities = (Held & { readonly principal: Owner }) | (Held & { readonly principal: Granted; readonly grant: Grant });
 
 const owned = (current: Held & { readonly principal: Owner }, call: Call): Result.Result<Authority, Unlisted | GrantDenied> => {
-  const tool = current.tools.find(({ name }) => name === call.tool);
+  const tool = toolFor(current.tools, current.accounts, call);
   if (tool === undefined) return Result.fail(unlisted);
   const held = current.accounts.filter((resource) => idOf(resource) === call.account && resource.integration === tool.integration);
   return held.length === 1 ? Result.succeed({ [authorized]: tool.effect, principal: current.principal, account: call.account, integration: tool.integration, tool: tool.name }) : Result.fail(grantDenied);

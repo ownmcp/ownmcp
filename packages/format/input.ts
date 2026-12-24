@@ -6,7 +6,9 @@ export type JsonObject = { readonly [name: string]: Json };
 
 export const isObject = (value: Json | undefined): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const declaredOf = (schema: Json) => (isObject(schema) && isObject(schema["properties"]) ? Object.keys(schema["properties"]) : []);
+export const declaredOf = (schema: Json) => (isObject(schema) && isObject(schema["properties"]) ? Object.keys(schema["properties"]) : []);
+
+export const requiredOf = (schema: Json) => (isObject(schema) && Array.isArray(schema["required"]) ? schema["required"].filter((name): name is string => typeof name === "string") : []);
 
 const constrainsExtras = (schema: Json) => {
   const extras = isObject(schema) ? schema["additionalProperties"] : undefined;

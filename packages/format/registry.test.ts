@@ -1,0 +1,326 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { Result, Schema } from "effect";
+import { type CompiledRecipe, validateRecipe } from "./document.ts";
+import { compareVersions, nameCheck, RecipeVersion, type Registry, registrySizeLimit, signInCheck, signInDigest, validateRegistry, withdrawnBy } from "./registry.ts";
+
+type Node = { [name: string]: unknown };
+type Edit = (document: Node) => void;
+
+const source = readFileSync(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url), "utf8");
+const openSource = readFileSync(new URL("../../fixtures/site/open/recipe.json", import.meta.url), "utf8");
+const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+const at = (node: Node, ...path: ReadonlyArray<string>) => path.reduce<Node>((current, key) => current[key] as Node, node);
+const recipeWith = (...edits: ReadonlyArray<Edit>): CompiledRecipe => {
+  const document = JSON.parse(source) as Node;
+  for (const edit of edits) edit(document);
+  return Result.match(validateRecipe(encode(document)), {
+    onSuccess: (recipe) => recipe,
+    onFailure: (refusals) => {
+      throw new Error(refusals.map(({ pointer, reason }) => `${pointer} ${reason}`).join(", "));
+    },
+  });
+};
+const renamed = (node: Node, from: string, to: string) => {
+  node[to] = node[from];
+  delete node[from];
+};
+
+const version = Schema.decodeUnknownSync(RecipeVersion);
+const oldDigest = "a".repeat(64);
+const entry = { id: "linkedin", version: "1.0.0", sameId: [oldDigest], name: "LinkedIn", logo: "<svg/>", recipe: source };
+const withdrawal = { id: "linkedin", from: "1.0.0", through: "1.0.3", reason: "It sent twice." };
+const registry = { format: 1, recipes: [entry], withdrawn: [withdrawal] };
+const refusalsOf = (value: unknown) => Result.match(validateRegistry(encode(value)), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => ({ pointer, reason })) });
+const placesOf = (value: unknown) => refusalsOf(value).map(({ pointer }) => pointer);
+
+describe("validateRegistry", () => {
+  test("reads the entries and withdrawals, and keeps the text of a recipe as it is", () => {
+    const read: Registry = Result.getOrThrow(validateRegistry(encode(registry)));
+    expect({ format: read.format, recipe: read.recipes[0]?.recipe === source, sameId: read.recipes[0]?.sameId, withdrawn: read.withdrawn.map(({ reason }) => reason) }).toEqual({ format: 1, recipe: true, sameId: [oldDigest], withdrawn: ["It sent twice."] });
+  });
+
+  test("accepts unknown fields at the top, in an entry and in a withdrawal", () => {
+    expect(refusalsOf({ ...registry, line: 2, recipes: [{ ...entry, homepage: "https://example.com" }], withdrawn: [{ ...withdrawal, since: 1 }] })).toEqual([]);
+  });
+
+  test("refuses another format by name alone, whatever else the file holds", () => {
+    expect(refusalsOf({ format: 2, recipes: "moved" })).toEqual([{ pointer: "/format", reason: "this version of OwnMCP reads the registry format 1 alone" }]);
+  });
+
+  test("refuses a repeated id, a version outside three numbers and a wrong withdrawal at their place", () => {
+    const { from: _, ...endless } = withdrawal;
+    const versioned = (text: string) => placesOf({ ...registry, recipes: [{ ...entry, version: text }] });
+    expect({
+      repeated: placesOf({ ...registry, recipes: [entry, { ...entry, version: "1.0.1" }] }),
+      short: versioned("1.0"),
+      prerelease: versioned("1.0.0-rc.1"),
+      build: versioned("1.0.0+1"),
+      withoutFrom: placesOf({ ...registry, withdrawn: [endless] }),
+      reversed: placesOf({ ...registry, withdrawn: [withdrawal, { ...withdrawal, from: "1.10.0", through: "1.9.0" }] }),
+      digest: placesOf({ ...registry, recipes: [{ ...entry, sameId: ["abc"] }] }),
+    }).toEqual({
+      repeated: ["/recipes/1/id"],
+      short: ["/recipes/0/version"],
+      prerelease: ["/recipes/0/version"],
+      build: ["/recipes/0/version"],
+      withoutFrom: ["/withdrawn/0/from"],
+      reversed: ["/withdrawn/1/from"],
+      digest: ["/recipes/0/sameId/0"],
+    });
+  });
+
+  test("reads a file of 4,000,000 bytes and refuses a larger one by its size", () => {
+    const sized = (size: number) => new TextEncoder().encode(JSON.stringify(registry).padEnd(size));
+    const reasons = (size: number) => Result.match(validateRegistry(sized(size)), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ reason }) => reason) });
+    expect({ atLimit: reasons(registrySizeLimit), above: reasons(registrySizeLimit + 1) }).toEqual({ atLimit: [], above: ["the registry has 4000001 bytes, above the limit of 4000000 bytes"] });
+  });
+});
+
+describe("versions", () => {
+  test("1.9.0 is lower than 1.10.0", () => {
+    expect([compareVersions(version("1.9.0"), version("1.10.0")), compareVersions(version("1.10.0"), version("1.9.0")), compareVersions(version("1.10.0"), version("1.10.0"))]).toEqual([-1, 1, 0]);
+  });
+
+  test("a withdrawal covers its first and last version, the versions between them and its own recipe alone", () => {
+    const { withdrawn } = Result.getOrThrow(validateRegistry(encode({ ...registry, withdrawn: [{ ...withdrawal, from: "1.9.0", through: "1.10.0" }, { ...withdrawal, from: "999.0.0", through: "999.0.0" }] })));
+    const covered = (id: string, text: string): string | undefined => withdrawnBy({ withdrawn }, { id, version: version(text) })?.through;
+    expect(["1.8.9", "1.9.0", "1.9.5", "1.10.0", "1.10.1", "999.0.0"].map((text) => covered("linkedin", text))).toEqual([undefined, "1.10.0", "1.10.0", "1.10.0", undefined, "999.0.0"]);
+    expect(covered("other", "1.9.5")).toBeUndefined();
+  });
+});
+
+const site = "http://127.0.0.1:8787";
+const transport = "http://127.0.0.1:8788";
+const moved = "http://127.0.0.1:8789";
+
+describe("signInCheck", () => {
+  const recipe = recipeWith();
+  const digest = signInDigest(recipe);
+  const saved = { origins: [site, transport], digests: [digest] };
+  const otherRequest = recipeWith((document) => void (at(document, "operations", "session").path = "/session/me"));
+
+  test("the digest of the fixture recipe is the one that a device has saved", () => {
+    expect(signInDigest(recipe)).toBe("585b705d18840d9b867a6d6be539deb315759b19d7c04040a8bcbf276cb03e47");
+  });
+
+  test("passes for the same request, and for an earlier request that the version lists", () => {
+    expect({ same: signInCheck(recipe, [], saved), listed: signInCheck(otherRequest, [oldDigest, digest], saved) }).toEqual({ same: [], listed: [] });
+  });
+
+  test("names another request, also when a later version no longer lists the earlier one", () => {
+    const changed = [{ _tag: "SignInRequestChanged" as const, saved: [digest], digest: signInDigest(otherRequest) }];
+    expect({ unlisted: signInCheck(otherRequest, [], saved), leftOut: signInCheck(otherRequest, [oldDigest], saved) }).toEqual({ unlisted: changed, leftOut: changed });
+  });
+
+  test("passes for an account with several saved requests when one of them fits, and names all of them when none fits", () => {
+    const [unknown, further] = ["b".repeat(64), "c".repeat(64)];
+    const holding = (...digests: ReadonlyArray<string>) => ({ ...saved, digests });
+    expect({
+      current: signInCheck(recipe, [], holding(unknown, digest)),
+      listed: signInCheck(otherRequest, [digest], holding(digest, unknown)),
+      none: signInCheck(recipe, [oldDigest], holding(unknown, further)),
+    }).toEqual({ current: [], listed: [], none: [{ _tag: "SignInRequestChanged", saved: [unknown, further], digest }] });
+  });
+
+  test("names the request for an account that has no saved request", () => {
+    expect(signInCheck(recipe, [digest], { ...saved, digests: [] })).toEqual([{ _tag: "SignInRequestChanged", saved: [], digest }]);
+  });
+
+  test("names an added, a removed and a changed origin, also when the version lists the request", () => {
+    const listed = [digest];
+    const elsewhere = recipeWith((document) => {
+      for (const operation of Object.values(at(document, "operations")) as Node[]) if (operation.origin === transport) operation.origin = moved;
+      renamed(at(document, "auth", "origins"), transport, moved);
+    });
+    expect({
+      added: signInCheck(recipe, listed, { ...saved, origins: [site] }),
+      removed: signInCheck(recipe, listed, { ...saved, origins: [site, transport, moved] }),
+      changed: signInCheck(elsewhere, listed, saved),
+    }).toEqual({
+      added: [{ _tag: "OriginAdded", origin: transport }],
+      removed: [{ _tag: "OriginRemoved", origin: moved }],
+      changed: [
+        { _tag: "OriginAdded", origin: moved },
+        { _tag: "OriginRemoved", origin: transport },
+      ],
+    });
+  });
+
+  test("names a recipe that needs no sign-in", () => {
+    const open = Result.getOrThrow(validateRecipe(new TextEncoder().encode(openSource)));
+    expect(signInCheck(open, [digest], saved)).toEqual([{ _tag: "SignInMissing" }]);
+  });
+});
+
+describe("nameCheck", () => {
+  const released = recipeWith();
+  const changesOf = (...edits: ReadonlyArray<Edit>) => nameCheck(released, recipeWith(...edits));
+  const tool = (document: Node, name: string) => at(document, "tools", name);
+  const operation = (document: Node, name: string) => at(document, "operations", name);
+  const classes = (document: Node) => at(document, "limits", "classes");
+  const routes = (document: Node) => at(document, "limits", "routes");
+  const copied = (document: Node, from: string, to: string, edit: Edit = () => {}) => {
+    const copy = structuredClone(operation(document, from));
+    edit(copy);
+    at(document, "operations")[to] = copy;
+  };
+  const transportField = (from: string, to: string): Edit => (document) => {
+    for (const id of ["liveTransport", "transportToken", "transportWrite"]) {
+      const declared = operation(document, id);
+      renamed(at(declared, "input", "properties"), from, to);
+      at(declared, "input").required = (at(declared, "input").required as unknown as string[]).map((name) => (name === from ? to : name));
+      const text = JSON.stringify(declared).replaceAll(`"from":"input","field":"${from}"`, `"from":"input","field":"${to}"`).replaceAll(`"key":"${from}"`, `"key":"${to}"`);
+      at(document, "operations")[id] = JSON.parse(text);
+    }
+  };
+
+  test("names a removed and a renamed tool", () => {
+    expect({
+      removed: changesOf((document) => void delete at(document, "tools")["whoami"]),
+      renamed: changesOf((document) => renamed(at(document, "tools"), "whoami", "who_am_i")),
+    }).toEqual({ removed: [{ _tag: "ToolMissing", tool: "whoami" }], renamed: [{ _tag: "ToolMissing", tool: "whoami" }] });
+  });
+
+  test("names a write tool whose write operation has a new name, and one that sends through a second write operation while the first one stays", () => {
+    const through = (id: string): Edit => (document) => void (at(tool(document, "send_transport"), "task").write = id);
+    const changed = [{ _tag: "WriteOperationChanged" as const, tool: "send_transport", from: "transportWrite", to: "secondWrite" }];
+    expect({
+      renamed: changesOf((document) => renamed(at(document, "operations"), "transportWrite", "secondWrite"), through("secondWrite")),
+      second: changesOf((document) => copied(document, "transportWrite", "secondWrite"), through("secondWrite")),
+    }).toEqual({ renamed: changed, second: changed });
+  });
+
+  test("names a field of a write tool with a new name, a new alias or without its alias", () => {
+    const aliased = (aliases: Node): Edit => (document) => void (tool(document, "post_message").aliases = aliases);
+    expect({
+      field: changesOf(transportField("text", "body")),
+      alias: changesOf(aliased({ thread: "conversation", message: "text" })),
+      dropped: changesOf(aliased({ thread: "conversation" })),
+      gained: changesOf((document) => void (tool(document, "send_transport").aliases = { body: "text" })),
+    }).toEqual({
+      field: [
+        { _tag: "WriteFieldChanged", tool: "send_transport", field: "text" },
+        { _tag: "WriteFieldRequired", tool: "send_transport", field: "body" },
+      ],
+      alias: [{ _tag: "WriteFieldChanged", tool: "post_message", field: "text" }],
+      dropped: [{ _tag: "WriteFieldChanged", tool: "post_message", field: "text" }],
+      gained: [{ _tag: "WriteFieldChanged", tool: "send_transport", field: "text" }],
+    });
+  });
+
+  test("names a new required field of a write tool and an optional one that becomes required, and passes a new optional one", () => {
+    const declared = (required: ReadonlyArray<string>): Edit => (document) => {
+      at(operation(document, "transportWrite"), "input", "properties")["priority"] = { type: "string" };
+      at(operation(document, "transportWrite"), "input").required = required;
+    };
+    const optional = recipeWith(declared(["conversation", "text"]));
+    const required = recipeWith(declared(["conversation", "text", "priority"]));
+    const named = [{ _tag: "WriteFieldRequired" as const, tool: "send_transport", field: "priority" }];
+    expect({ added: nameCheck(released, required), tightened: nameCheck(optional, required), optional: nameCheck(released, optional) }).toEqual({ added: named, tightened: named, optional: [] });
+  });
+
+  test("names each class and route that a tool did not use before its task got another kind, and passes another kind alone", () => {
+    const single: Edit = (document) => void (tool(document, "list_messages").task = { kind: "single", operation: "listMessages" });
+    const counted: Edit = (document) => void Object.assign(operation(document, "listMessages"), { class: "message", route: "send" });
+    expect({ counted: changesOf(single, counted), alone: changesOf(single) }).toEqual({
+      counted: [
+        { _tag: "ToolClassAdded", tool: "list_messages", class: "message" },
+        { _tag: "ToolRouteAdded", tool: "list_messages", route: "send" },
+      ],
+      alone: [],
+    });
+  });
+
+  test("names a tool that turns from a read into a write, and from a write into a read", () => {
+    const task = (name: string, value: Node): Edit => (document) => void (tool(document, name).task = value);
+    const reads = { kind: "single", operation: "liveTransport" };
+    const writes = { kind: "tokenThenWrite", live: "liveTransport", token: "transportToken", write: "transportWrite" };
+    expect({ toWrite: changesOf(task("read_receipt", writes)), toRead: changesOf(task("send_transport", reads)) }).toEqual({
+      toWrite: [
+        { _tag: "ToolEffectChanged", tool: "read_receipt", from: "read", to: "write" },
+        { _tag: "ToolClassAdded", tool: "read_receipt", class: "message" },
+        { _tag: "ToolRouteAdded", tool: "read_receipt", route: "send" },
+      ],
+      toRead: [{ _tag: "ToolEffectChanged", tool: "send_transport", from: "write", to: "read" }],
+    });
+  });
+
+  test("names an operation that turns from a read into a write, and from a write into a read, under its old name", () => {
+    const swapped: Edit = (document) => {
+      const operations = at(document, "operations");
+      [operations["readReceipt"], operations["transportWrite"]] = [operations["transportWrite"], operations["readReceipt"]];
+      at(tool(document, "send_transport"), "task").write = "readReceipt";
+      at(tool(document, "read_receipt"), "task").operation = "transportWrite";
+    };
+    expect(changesOf(swapped).filter(({ _tag }) => _tag === "OperationEffectChanged")).toEqual([
+      { _tag: "OperationEffectChanged", operation: "transportWrite", from: "write", to: "read" },
+      { _tag: "OperationEffectChanged", operation: "readReceipt", from: "read", to: "write" },
+    ]);
+  });
+
+  test("names a class and a route that are gone, that have a new name, and a class with another window", () => {
+    const before = recipeWith((document) => {
+      classes(document)["spare"] = { window: "utcDay", recommended: 1, maximum: 2 };
+      routes(document)["spare"] = { perMinute: 1 };
+    });
+    const everywhere = (part: "class" | "route", from: string, to: string): Edit => (document) => {
+      for (const declared of Object.values(at(document, "operations")) as Node[]) if (declared[part] === from) declared[part] = to;
+      renamed(part === "class" ? classes(document) : routes(document), from, to);
+    };
+    const missing = (...edits: ReadonlyArray<Edit>) => changesOf(...edits).filter(({ _tag }) => _tag === "ClassMissing" || _tag === "RouteMissing");
+    expect({
+      gone: nameCheck(before, released),
+      renamedClass: missing(everywhere("class", "message", "letter")),
+      renamedRoute: missing(everywhere("route", "send", "post")),
+      window: changesOf((document) => void (at(classes(document), "message").window = "utcDay")),
+    }).toEqual({
+      gone: [
+        { _tag: "ClassMissing", class: "spare" },
+        { _tag: "RouteMissing", route: "spare" },
+      ],
+      renamedClass: [{ _tag: "ClassMissing", class: "message" }],
+      renamedRoute: [{ _tag: "RouteMissing", route: "send" }],
+      window: [{ _tag: "ClassWindowChanged", class: "message", from: "utcWeek", to: "utcDay" }],
+    });
+  });
+
+  test("names each role of a tool that counts in another class or route", () => {
+    expect({
+      class: changesOf((document) => void (operation(document, "transportWrite").class = "read")),
+      route: changesOf((document) => void (operation(document, "transportToken").route = "send")),
+    }).toEqual({
+      class: [{ _tag: "RoleClassChanged", tool: "send_transport", role: "write", from: "message", to: "read" }],
+      route: [{ _tag: "RoleRouteChanged", tool: "send_transport", role: "token", from: "api", to: "send" }],
+    });
+  });
+});
+
+test("both checks pass for every change that keeps the names, the limits and the sign-in", () => {
+  const released = recipeWith();
+  const saved = { origins: [...released.origins.keys()], digests: [signInDigest(released)] };
+  const passing: { readonly [change: string]: Edit } = {
+    "new tool": (document) => void (at(document, "tools")["whoami_again"] = structuredClone(at(document, "tools", "whoami"))),
+    "renamed read operation": (document) => {
+      renamed(at(document, "operations"), "readReceipt", "receiptById");
+      at(document, "tools", "read_receipt", "task").operation = "receiptById";
+    },
+    "new class and route": (document) => {
+      at(document, "limits", "classes")["extra"] = { window: "utcDay", recommended: 1, maximum: 2 };
+      at(document, "limits", "routes")["extra"] = { perMinute: 1 };
+    },
+    "new limit values": (document) => {
+      Object.assign(at(document, "limits", "classes", "message"), { recommended: 5, maximum: 10 });
+      at(document, "limits", "routes", "send").perMinute = 5;
+      at(document, "limits").accountPerDay = 1000;
+    },
+    "new description": (document) => void (at(document, "tools", "send_message").description = "Sends one message."),
+    "new checkpoint marks": (document) => void (at(document, "auth").checkpoint = [{ location: "/checkpoint/" }]),
+  };
+  const refused = Object.entries(passing).flatMap(([change, edit]) => {
+    const candidate = recipeWith(edit);
+    const changes = [...nameCheck(released, candidate), ...signInCheck(candidate, [], saved)];
+    return changes.length === 0 ? [] : [{ change, changes }];
+  });
+  expect(refused).toEqual([]);
+});

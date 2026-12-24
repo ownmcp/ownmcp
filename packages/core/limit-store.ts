@@ -188,7 +188,12 @@ export const makeLimitStore = (sql: SqlClient.SqlClient, options: LimitStoreOpti
 
   const pairOf = (change: string) => Effect.map(sql<{ readonly prior: number; readonly next: number }>`SELECT prior, next FROM limit_pair WHERE change = ${change}`, ([row]) => row);
 
-  return { show, set, restore, receipts, pairOf };
+  const saved = (account: string) =>
+    Effect.map(sql<{ readonly key: LimitKey; readonly name: string; readonly limit: number }>`SELECT key, name, value AS "limit" FROM limit_setting WHERE account = ${account}`, (rows) =>
+      rows.map(({ key, name, limit }) => ({ key, name: name === "" ? null : name, limit })),
+    );
+
+  return { show, saved, set, restore, receipts, pairOf };
 };
 
 export type LimitStore = ReturnType<typeof makeLimitStore>;

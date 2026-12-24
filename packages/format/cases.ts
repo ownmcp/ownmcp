@@ -119,13 +119,13 @@ export const fileRefusals = (name: string) => {
   return { refusalAt, failed };
 };
 
-export const decodedFile = <S extends Schema.ConstraintDecoder<unknown>>(name: string, schema: S) => {
+export const decodedFile = <S extends Schema.ConstraintDecoder<unknown>>(name: string, schema: S, onExcessProperty: "error" | "ignore" = "error") => {
   const decode = Schema.decodeUnknownResult(schema);
   const { refusalAt, failed } = fileRefusals(name);
   return (bytes: Uint8Array): Result.Result<S["Type"], Refusals> => {
     const source = checkSource(bytes);
     if (Result.isFailure(source)) return failed(source.failure.map(({ kind, place }) => ({ declaration: name, field: "", pointer: place.pointer, reason: `${kind} at line ${place.line}, column ${place.column}` })));
-    const decoded = decode(source.success, { errors: "all", onExcessProperty: "error" });
+    const decoded = decode(source.success, { errors: "all", onExcessProperty });
     if (Result.isSuccess(decoded)) return Result.succeed(decoded.success);
     return failed(located(decoded.failure.issue).issues.map(({ path = [], message }) => refusalAt(path.map((key) => String(typeof key === "object" ? key.key : key)), message)));
   };

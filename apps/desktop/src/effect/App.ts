@@ -7,11 +7,13 @@ import { mac } from "$lib/platform.ts";
 import { deviceName, enginePhases, linksApplied, listenForLinks, shown } from "$lib/shell.ts";
 import { desktop, stdio } from "./access/contract.ts";
 import { desktopCopy } from "./access/copy.ts";
+import { accountCopy } from "./account-copy.ts";
 import { appById, installedApps } from "./apps.ts";
 import { signedOutCounts } from "./attention.ts";
 import { listCatalog, listedIn } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
 import { AtSignIcon, HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
+import { Account } from "./pages/Account.ts";
 import { Accounts } from "./pages/Accounts.ts";
 import { Activity } from "./pages/Activity.ts";
 import { AppSurface, Launcher } from "./pages/Apps.ts";
@@ -87,7 +89,7 @@ class Navigate extends Command.Service<Navigate>()("ownmcp/Navigate", {
   static readonly layer = this.toLayer(Effect.map(Router.Router, (router) => ({ href, replace }: { readonly href: string; readonly replace: boolean }) => router.navigate(href, { replace })));
 }
 
-const named = (route: AppRoute) => route._tag === "Assistant" || route._tag === "AssistantIntegration" || route._tag === "AccessIntegration";
+const named = (route: AppRoute) => route._tag === "Account" || route._tag === "Assistant" || route._tag === "AssistantIntegration" || route._tag === "AccessIntegration";
 
 const page = () => document.querySelector<HTMLElement>("[data-location]")?.dataset;
 
@@ -159,8 +161,10 @@ const links = Stream.callback<typeof AppMessage.Type>((queue) => {
 
 type Entry = { readonly tag: string; readonly label: string; readonly icon: IconData; readonly href: string; readonly app?: string };
 
+const accounts: Entry = { tag: "Accounts", label: "Accounts", icon: AtSignIcon, href: AppRoute.Accounts.href() };
+
 const sections: ReadonlyArray<Entry> = [
-  { tag: "Accounts", label: "Accounts", icon: AtSignIcon, href: AppRoute.Accounts.href() },
+  accounts,
   { tag: "Assistants", label: "Assistants", icon: PlugIcon, href: AppRoute.Assistants.href() },
   { tag: "Activity", label: "Activity", icon: HistoryIcon, href: AppRoute.Activity.href() },
 ];
@@ -183,7 +187,8 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     Inbox: () => "Inbox",
     Message: () => "Inbox",
     Activity: () => "Activity",
-    Accounts: () => "Accounts",
+    Accounts: () => accounts.label,
+    Account: () => assistant ?? accountCopy.title,
     Assistants: () => "Assistants",
     Assistant: () => assistant ?? "Assistant",
     AssistantIntegration: ({ params }) => assistant ?? params.integration,
@@ -199,7 +204,9 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
   });
 
 const sectionOf = (route: AppRoute) =>
-  route._tag === "Message" ? "Inbox" : route._tag === "Access" || route._tag === "AccessIntegration" || route._tag === "Storage" ? "Settings" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
+  route._tag === "Message" ? "Inbox" : route._tag === "Access" || route._tag === "AccessIntegration" || route._tag === "Storage" ? "Settings" : route._tag === "Account" ? "Accounts" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
+
+const parentOf = (route: AppRoute) => (route._tag === "Account" ? accounts : route._tag === "Access" || route._tag === "Storage" ? settings : null);
 
 const sidebarOpen = (model: { readonly route: AppRoute; readonly sidebar: boolean; readonly apps: Readonly<Record<string, boolean>> }) => {
   if (model.route._tag !== "OpenApp") return model.sidebar;
@@ -286,7 +293,7 @@ export const App = Html.component({
     const section = sectionOf(model.route);
     const { location, waiting } = model;
     const title = titleOf(model.route, location, model.assistant);
-    const nested = model.route._tag === "Storage";
+    const parent = parentOf(model.route);
     const entry = (item: Entry, link: SidebarParts["link"], openLink: SidebarParts["openLink"]) =>
       SidebarMenuItem(h)
         .key(item.tag)
@@ -365,13 +372,13 @@ export const App = Html.component({
                           .attrs({ "data-slot": "sidebar-attention", "aria-hidden": "true" }),
                 }).attrs({ "aria-label": signedOutName(shown ? 0 : model.signedOut), "aria-controls": "sidebar" }),
                 Separator(h, { orientation: "vertical", class: "data-[orientation=vertical]:h-4 self-center" }),
-                nested
+                parent !== null
                   ? h.div.class("-mr-0.5 flex shrink-0 items-center gap-1.5 pl-2 text-sm").children(
-                      h.a.class("text-muted-foreground hover:text-foreground rounded-sm").attr("href", settings.href).children(settings.label),
+                      h.a.class("text-muted-foreground hover:text-foreground rounded-sm").attr("href", parent.href).children(parent.label),
                       Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-3.5 shrink-0" }),
                     )
                   : null,
-                h.h1.ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", nested ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
+                h.h1.ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parent !== null ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
               ),
               Separator(h),
               h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location, "data-visit": String(model.visit), "data-arrivals": String(model.arrivals) }).children(
@@ -394,6 +401,7 @@ export const App = Html.component({
                   },
                   Activity: () => Activity(h),
                   Accounts: () => Accounts(h, { key: "/accounts", props: { waiting } }),
+                  Account: ({ params }) => Account(h, { key: location, props: { selector: params.selector, waiting }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
                   Assistants: () => Assistants(h, { key: "/assistants", props: { waiting } }),
                   Assistant: ({ params }) => Assistant(h, { key: location, props: { principal: stdio(params.id), waiting }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
                   AssistantIntegration: ({ params }) =>

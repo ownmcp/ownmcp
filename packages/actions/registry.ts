@@ -4,6 +4,7 @@ import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ow
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
 import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import { PortableSettings, SettingsImported } from "@ownmcp/contracts/portable-settings";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
 import { ActivityList, ActivityPage, LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
@@ -340,7 +341,7 @@ export const accountResume = action("account resume", {
 
 export const accountDisconnect = action("account disconnect", {
   description:
-    "Disconnects one account and returns it with its state. Requests that are already at the site have 5 seconds to end, then the browser of the account and its sign-in window close. A read that still runs ends with GrantDenied. A write that ends in this time answers as usual, a later one with OutcomeUnknown, and attempt show says what became of it. From then on the account has no tools and no calls. Its stored data, its grants, its limits and working times stay. A call on a disconnected account changes nothing.",
+    "Disconnects one account and returns it with its state. Requests that are already at the site have 5 seconds to end, then the browser of the account and its sign-in window close. A read that still runs ends with AccountDisconnected. A write that ends in this time answers as usual, a later one with OutcomeUnknown, and attempt show says what became of it. From then on no tool runs on the account, and a call on it ends with the error AccountDisconnected. Its stored data, its grants, its limits and working times stay. A call on a disconnected account changes nothing. The tools of a site with no connected account leave the tool list.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",
@@ -500,6 +501,28 @@ export const limitSet = action("limit set", {
   error: CatalogError,
 });
 
+export const settingsExport = action("settings export", {
+  description:
+    "Returns the limits and working times that someone set on the connected accounts, as one JSON object for settings import. Each account has its selector, integration and label. The object holds no sign-in, grant, client, history or path. A limit or schedule that nobody changed is left out. An account whose integration is not loaded is listed without limits and schedule.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({}),
+  success: PortableSettings,
+  error: CatalogError,
+});
+
+export const settingsImport = action("settings import", {
+  description:
+    "Sets limits and working times from the JSON object that settings export returns, on the accounts with the same selectors. The answer says for each limit and schedule whether it was applied, unchanged, skipped or refused. An imported schedule replaces the current one without an undo. Run settings export first to keep the old state. An object with another format, a newer version, an unknown field or an account named twice changes nothing.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Record(Schema.String, Schema.Json),
+  success: SettingsImported,
+  error: CatalogError,
+});
+
 export const activityList = action("activity list", {
   description:
     "Lists the committed changes of the limits and working times of one account, newest first, at most limit of them (20 when limit is absent), and the cursor of the next page, which is null on the last one. A change with retained history has its values before and after and says whether it is the current one of its setting. A limit set or schedule set takes its change id as reverses to restore the value before it. An assistant sees which changes the owner, itself or another assistant made, the last without a name.",
@@ -542,7 +565,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, activityDevice, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 
