@@ -117,7 +117,7 @@ const leased = async (name: string, reader: Reader, tab: Opened, fault: Fault, v
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(AccountSource)({ device: "coherence", known: Effect.succeed([]), current: Effect.succeed([enrolled]), changes: Stream.make([enrolled]) }),
-        Layer.succeed(Recipes)({ of: () => Option.some(recipe), logoOf: () => Option.none() }),
+        Layer.succeed(Recipes)({ ids: () => [], of: () => Option.some(recipe), logoOf: () => Option.none() }),
         Layer.succeed(FenceStore)({ open: Effect.succeed(true), opened: Effect.void, use: () => Effect.fail({ _tag: "StoreLocked" }) }),
         layerCandidates,
         spawnerWith([...tab.arguments, ...(fault.arguments ?? [])], fault.executable, display, (executable, args) => (browser = { name, layer: tab.layer, executable, arguments: args })),

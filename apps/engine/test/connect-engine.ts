@@ -179,7 +179,7 @@ const phaseIn = (reply: Reply) => ("state" in reply && (reply.state === "opening
 const isRunning = (reply: Reply) => phaseIn(reply) !== undefined;
 
 export const enrolmentWith = ({ lease }: Lease, chromes: NonNullable<ConnectOptions["chromes"]>, recipes = fixtureRecipes): Enrolment => {
-  const registered = Layer.merge(layerRegistered, Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: () => Option.some(fixtureLogo) }));
+  const registered = Layer.merge(layerRegistered, Layer.succeed(Recipes)({ ids: () => [...recipes.keys()], of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: () => Option.some(fixtureLogo) }));
   return lease.pipe(Layer.provideMerge(chromes === "installed" ? registered : Layer.merge(registered, Layer.succeed(InstalledChromes)(Effect.succeed(chromes)))));
 };
 
