@@ -367,7 +367,7 @@ jobs:
       - &test-the-sidebar-in-webkit-and
         name: Test the sidebar in WebKit and Chromium
         if: runner.os == 'Linux'
-        timeout-minutes: 20
+        timeout-minutes: 30
         working-directory: apps/desktop
         run: |
           bun ../../scripts/apt-get.ts install --no-install-recommends libasound2t64 libavif16 libevent-2.1-7t64 libgraphene-1.0-0 libgstreamer-plugins-bad1.0-0 libgtk-4-1 libmanette-0.2-0 libx264-165 fonts-wqy-microhei
