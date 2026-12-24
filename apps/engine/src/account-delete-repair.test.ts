@@ -86,9 +86,9 @@ const messagesGone = { _tag: "Done", state: "disconnected", classes: [{ name: "m
 
 const cancelled = (attempt: string) => ({ state: "cancelled", attempt, by: "engine" });
 
-const refusedWith = (text: string) => expect.objectContaining({ _tag: "InputInvalid", paths: ["/account"], details: expect.arrayContaining([{ origin: "core", text }]) });
+const refusedWith = (text: string, reason?: string) => expect.objectContaining({ _tag: "InputInvalid", paths: ["/account"], details: expect.arrayContaining([{ origin: "core", text }]), ...(reason === undefined ? {} : { reason }) });
 
-const beingDeleted = refusedWith("This account is being deleted. A new sign-in adds a new account.");
+const beingDeleted = refusedWith("This account is being deleted. A new sign-in adds a new account.", "accountDeleting");
 
 const unknown = refusedWith("No account of this name is connected on this device.");
 
@@ -234,6 +234,24 @@ describe("a repair that meets a deletion of its account", () => {
     });
   });
 
+  test("starts after the browser data alone was deleted, opens a window, and the account comes back with its stored content", async () => {
+    const { root, browser, account, disconnect, start, waits, ends, erase } = await worldOf("browser-gone");
+    await disconnect();
+    const windows = browser.windows.length;
+    const deleted = await erase(["browser"]);
+    const attempt = await start();
+    await waits(attempt);
+    browser.signsIn("ann");
+    browser.closes();
+    expect({ deleted, end: await ends(attempt), windows: browser.windows.length - windows, stores: filledStoresIn(root), signedIn: signedInAs(root, folderOf(root, account)) }).toEqual({
+      deleted: { _tag: "Done", state: "disconnected", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "retained" }] },
+      end: { state: "connected", attempt, account },
+      windows: 1,
+      stores: [account],
+      signedIn: "ann",
+    });
+  });
+
   test("has read the account before a deletion and begins after it, starts no Chrome and opens no window, and the next one signs the account in again", async () => {
     const locating = gate();
     const { root, browser, account, disconnect, start, ends, erase } = await worldOf("stale", { locating });
@@ -291,7 +309,7 @@ describe("a repair that meets a deletion of its account", () => {
     const fresh = await ends(attempt);
     expect({ part, beside, again, rest, state, refused, gone, shown, fresh, unnamed: unnamedIn(root) }).toEqual({
       part: { _tag: "Done", state: "disconnected", classes: [{ name: "mirror", result: "held", cause: "fileError" }, { name: "browser", result: "retained" }] },
-      beside: refusedWith("OwnMCP still deletes data of this account. Try again once that is done."),
+      beside: refusedWith("OwnMCP still deletes data of this account. Try again once that is done.", "dataDeleting"),
       again: { state: "connected", attempt: expect.any(String), account },
       rest: { _tag: "Done", state: "deleting", classes: [{ name: "mirror", result: "held", cause: "fileError" }, { name: "browser", result: "erased" }] },
       state: "Deleting",

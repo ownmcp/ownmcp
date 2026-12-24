@@ -2131,6 +2131,7 @@
               "finish": {
                 "type": "string",
                 "enum": [
+                  "automatic",
                   "close_window"
                 ]
               }
@@ -11658,17 +11659,5 @@
         }
       }
     }
-  },
-  "breaking": {
-    "base": "sha256:a9902e2d8cb153d1e253e0b82c26a36834178d66742432c6698b662f4696f397",
-    "candidate": "sha256:9414e9ce9be7988721150cca2e399e1fbd562430ea85c3c63c8e1c38a8d03078",
-    "names": [
-      "activity device",
-      "account list",
-      "account pause",
-      "account resume",
-      "account disconnect",
-      "settings show"
-    ]
   }
 }
