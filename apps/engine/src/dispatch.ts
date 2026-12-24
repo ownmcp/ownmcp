@@ -2,7 +2,7 @@ import { ChromeRefused } from "@ownmcp/browser/errors";
 import { type Controls, readControlProperties } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import { markOf } from "@ownmcp/core/account";
-import { type Binding, type Dispatched, type DispatcherOf, layerDispatch, makeSession, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
+import { type Binding, type Dispatched, type DispatcherOf, layerDispatch, makeSession, type Settings, SettingsUnavailable, type WhileOpen } from "@ownmcp/core/dispatcher";
 import { AccountMarked, AccountPaused, ConnectionReplaced, ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
@@ -17,9 +17,9 @@ import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry, AccountSource, type Enrolled } from "./accounts.ts";
 import { type Offer, Offered } from "./offered.ts";
 import { DispatchJournal } from "./platform.ts";
-import { fencedFor, fencedOverKnown, principalFor } from "./policy.ts";
+import { connectionFor, fencedFor, fencedOverKnown, principalFor } from "./policy.ts";
 import { SettingsStores } from "./settings.ts";
-import type { Caller } from "./profiles.ts";
+import type { Caller, Connection } from "./profiles.ts";
 import { viewsOf, withView } from "./views.ts";
 
 export class NoSignIn extends Schema.TaggedError<NoSignIn>()("NoSignIn", { account: Schema.String }) {}
@@ -115,6 +115,10 @@ type Kept = { readonly dispatch: (enrolled: Enrolled, recipe: CompiledRecipe, re
 
 const callsAtOnce = Number.MAX_SAFE_INTEGER;
 
+const CallConnection = Context.Reference<Connection>("ownmcp/engine/CallConnection", { defaultValue: () => ({ open: () => false, during: (refused) => () => Effect.fail(refused) }) });
+
+const inItsOwnFiber = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.flatMap(Effect.forkDetach(work), Fiber.join);
+
 export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
   Effect.gen(function* () {
     const source = yield* AccountSource;
@@ -147,9 +151,9 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
       const { account } = enrolled;
       const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(stores.snapshot(account), () => new SettingsUnavailable()), use));
       const whileOpen = turns.whileOpen(account, open(enrolled));
-      const started = (origin: string) => Effect.flatMap(Effect.forkDetach(whileOpen(leases.leaseOf(account).acquire(origin))), Fiber.join);
-      return makeSession(journal, settings, { account, scope, ...rights, whileOpen, unmarked: unmarked(account) }).pipe(
-        Effect.provideService(ExecutorLease, { acquire: started }),
+      const inConnection: WhileOpen = (work) => Effect.flatMap(CallConnection, ({ during }) => during(new AccountPaused({ account }))(whileOpen(work)));
+      return makeSession(journal, settings, { account, scope, ...rights, whileOpen: inConnection, unmarked: unmarked(account) }).pipe(
+        Effect.provideService(ExecutorLease, { acquire: (origin) => inItsOwnFiber(inConnection(leases.leaseOf(account).acquire(origin))) }),
         Effect.provideService(MirrorAnswers, answers),
         Effect.provideService(MirrorPages, pages),
         Effect.provide(layerDispatch),
@@ -237,6 +241,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         const scope = scopeOf(principal.success);
         const afterSend = yield* Effect.provideContext(fencedOverKnown(caller), policy);
         const fenced = yield* Effect.provideContext(fencedFor(caller), policy);
+        const connection = yield* Effect.provideContext(connectionFor(caller), policy);
         const chosen = account ?? (yield* accountFor(tool, controls.intentId, scope, fenced).pipe(explained(tool, undefined, afterSend)));
         return yield* journals.use((journal) =>
           Effect.gen(function* () {
@@ -245,11 +250,14 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
               Effect.gen(function* () {
                 const { enrolled, recipe } = yield* enrolledFor(chosen, tool);
                 const session = yield* sessionOf(key, enrolled.connection, opened(enrolled, scope, { authorities: fenced, afterSend }, journal));
-                return yield* session.dispatch(enrolled, recipe, { tool, input: { ...input, ...controls } }).pipe(Effect.catchTag("SessionClosed", sent));
+                return yield* session.dispatch(enrolled, recipe, { tool, input: { ...input, ...controls } }).pipe(Effect.provideService(CallConnection, connection), Effect.catchTag("SessionClosed", sent));
               });
             return yield* sent();
           }),
-        ).pipe(explained(tool, chosen, afterSend));
+        ).pipe(
+          explained(tool, chosen, afterSend),
+          Effect.mapError((error) => (error._tag === "AccountPaused" && !connection.open() ? grantDenied : error)),
+        );
       });
 
     const definitionOf = (tool: string) => Effect.map(offered.current, (offers) => Option.fromUndefinedOr(definitionsIn(offers).find(({ name }) => name === tool)));
