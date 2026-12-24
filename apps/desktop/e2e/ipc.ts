@@ -481,7 +481,11 @@ mockIPC((command, payload) => {
       }
       opened += 1;
       connections.set(opened, incoming);
-      return opened;
+      const id = opened;
+      if (!window.ownmcpShell.holding.includes(command)) return id;
+      return new Promise<number>((resolve) => {
+        held = [...held, { tag: command, send: () => resolve(id) }];
+      });
     }
     default:
       return Promise.reject(`The shell has no command ${command}.`);

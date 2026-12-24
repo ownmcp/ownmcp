@@ -338,6 +338,63 @@ test.describe("the keyboard", () => {
   });
 });
 
+test.describe("a change whose page or drag ends early", () => {
+  test("is saved when a person clicks on another page before the keyboard rests", async ({ page }) => {
+    await open(page);
+    await set(page, { holding: ["rpc_open"] });
+    await limit(page, "Messages").slider.press("ArrowRight");
+    await page.getByRole("link", { name: "Assistants", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Limits" })).toHaveCount(0);
+    expect(await stored(page, "Messages")).toBe(20);
+    await release(page, "rpc_open");
+    await expect.poll(() => stored(page, "Messages")).toBe(21);
+    await page.goBack();
+    await expect(limit(page, "Messages").row).toHaveText("Messages21 a day");
+    expect((await sent(page)).map(({ limit }) => limit)).toEqual([21]);
+  });
+
+  test("is saved when a person goes back before the keyboard rests", async ({ page }) => {
+    await page.goto("/accounts");
+    await enroll(page, [alex("active")]);
+    await running(page);
+    const link = page.locator(`a[href="/accounts/${selector}"]`);
+    await link.click();
+    await limit(page, "Messages").slider.press("ArrowRight");
+    await page.goBack();
+    await expect(link).toBeVisible();
+    await expect.poll(() => stored(page, "Messages")).toBe(21);
+    await link.click();
+    await expect(limit(page, "Messages").row).toHaveText("Messages21 a day");
+    expect((await sent(page)).map(({ limit }) => limit)).toEqual([21]);
+  });
+
+  test("is saved at once when the person lets go outside the window", async ({ page }) => {
+    await page.clock.install();
+    await open(page);
+    await expect(limit(page, "Messages").row).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 60_000);
+    await grab(page, "Messages");
+    await dragTo(page, "Messages", 40);
+    await page.mouse.move(1400, 900);
+    await page.mouse.up();
+    await expect.poll(() => sentAfter(page, 10)).toEqual([50]);
+    await expect(limit(page, "Messages").row).toHaveText("Messages50 a day");
+  });
+
+  test("is saved at once when the system cancels the drag", async ({ page }) => {
+    await page.clock.install();
+    await open(page);
+    await expect(limit(page, "Messages").row).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 60_000);
+    await grab(page, "Messages");
+    await dragTo(page, "Messages", 40);
+    await limit(page, "Messages").track.dispatchEvent("pointercancel", { pointerId: 1 });
+    await expect.poll(() => sentAfter(page, 10)).toEqual([40]);
+    await expect(limit(page, "Messages").row).toHaveText("Messages40 a day");
+    await page.mouse.up();
+  });
+});
+
 for (const { width, across } of [
   { width: 390, across: false },
   { width: 600, across: true },

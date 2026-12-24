@@ -35,7 +35,7 @@ export const Slider = <Msg>(
     },
     view: (slider) =>
       slider
-        .root(slider.control(h.div.class(cn(sliderClass, "h-6 px-2", options.class)).on("pointerup", options.onLetGo)))
+        .root(slider.control(h.div.class(cn(sliderClass, "h-6 px-2", options.class)).on("pointerup", options.onLetGo).on("pointercancel", options.onLetGo)))
         .attr("data-slot", "slider")
         .children(
           slider
