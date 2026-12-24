@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Schema } from "effect";
-import { type Environment, onFinish, open, row, run, scratch, script, startDaemon, until, verdict } from "./harness.ts";
+import { type Environment, onFinish, open, row, run, scratch, script, startDaemon, verdict } from "./harness.ts";
+import { deletionRows } from "./installed-deletion.ts";
 import { identifier, type Ran, shown, type Target, targets } from "./installed-targets.ts";
+import { keyringLock, unlockedKeyring } from "./login-keyring.ts";
 
 const variants = ["rcmap", "scope"] as const;
 
@@ -86,17 +88,6 @@ const StartCheck = Schema.Struct({
 });
 
 const startChild = path.join(import.meta.dir, "mirror-start-child.ts");
-
-const unlockedKeyring = async (env: Environment, home: string) => {
-  fs.mkdirSync(home, { recursive: true });
-  const daemon = Bun.spawn(["gnome-keyring-daemon", "--unlock", "--components=secrets"], { env: { ...env, HOME: home, XDG_DATA_HOME: path.join(home, "share") }, stdin: new TextEncoder().encode("ownmcp-ci"), stdout: "ignore", stderr: "ignore" });
-  await daemon.exited;
-  await until(
-    async () => (await run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", "org.freedesktop.secrets"], { env })).stdout.includes("true"),
-    10_000,
-    "The unlocked keyring on the session bus",
-  );
-};
 
 const rotationHalts = ["credential", "exported", "reopened", "verified", "renamed", "published", "removed"] as const;
 
@@ -272,7 +263,8 @@ await script(async () => {
     await row(startRow, async () => open("BLOCKED-MAC-CARRIER: the macOS credential layer holds no key"));
     return;
   }
-  if (process.platform === "linux") await unlockedKeyring(env, path.join(work, "keyring-home"));
+  const keyringHome = path.join(work, "keyring-home");
+  if (process.platform === "linux") await unlockedKeyring(env, keyringHome);
   const startHome = dataHome(work, "start-home");
   const childEnv: Environment = { ...env, ...startHome.env, OWNMCP_START_CREDENTIALS: "system", OWNMCP_TEST_ADDON: target.addon };
   const child = (...args: ReadonlyArray<string>) => run([process.execPath, startChild, startHome.data, ...args], { env: childEnv, cwd: work, timeoutMs: 120_000 });
@@ -300,4 +292,7 @@ await script(async () => {
       `before ${JSON.stringify(before.state)}, after ${JSON.stringify(after.state)}, clean ${cleaned.stdout.trim()}, prepared ${prepared.map((ran) => `${ran.exitCode} ${ran.stdout.trim().slice(-200)} ${ran.stderr.trim().slice(-400)}`).join(" | ")}, check ${shown(after.ran)}`,
     ),
   );
+
+  const deletionHome = dataHome(work, "deletion-home");
+  await deletionRows({ target, env: { ...env, ...deletionHome.env }, data: deletionHome.data, work, ...(process.platform === "linux" ? { keyLock: keyringLock(env, keyringHome) } : {}) });
 });
