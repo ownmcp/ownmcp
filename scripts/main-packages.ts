@@ -217,16 +217,16 @@ export const report = async ({ patch, post, countedFrom, ...source }: Source & {
 };
 
 if (import.meta.main) {
-  try {
-    const { GH_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: root } = process.env;
-    if (!token || !repo) throw new GitHubError("Set GH_TOKEN and GITHUB_REPOSITORY, as a job does.");
-    for (const watched of [macosPackages, macosTests]) {
+  const { GH_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: root } = process.env;
+  for (const watched of [macosPackages, macosTests]) {
+    try {
+      if (!token || !repo) throw new GitHubError("Set GH_TOKEN and GITHUB_REPOSITORY, as a job does.");
       const state = await report({ ...client(token, root), repo, branch: "main", now: Date.now(), countedFrom: Date.parse(watched.countedFrom), watched });
       console.log(workflowText(`${watched.title}: ${state.name}${"commit" in state ? ` since ${state.commit.sha}` : ""}, last tested commit: ${state.tested ?? "none"}`));
+    } catch (error) {
+      if (!(error instanceof GitHubError)) throw error;
+      console.error(workflowText(`${watched.title}: ${error.message}`));
+      process.exitCode = 1;
     }
-  } catch (error) {
-    if (!(error instanceof GitHubError)) throw error;
-    console.error(workflowText(error.message));
-    process.exit(1);
   }
 }

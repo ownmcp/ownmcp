@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { field, isObject } from "./github.ts";
-import { packageJobs } from "./main-packages.ts";
+import { macosPackages, macosTests, packageJobs } from "./main-packages.ts";
 import { cacheRequest } from "./tested-trees.ts";
 
 const workflows = new URL("../.github/workflows/", import.meta.url);
@@ -47,6 +47,12 @@ const heardBy = async (file: string): Promise<readonly string[]> => {
 
 test("a lost job gets its next try in each workflow with jobs that the verdict counts", async () => {
   expect(await heardBy("retry.yml")).toEqual((await heardBy("required.yml")).filter((name) => name !== "dependency review"));
+});
+
+test("the report on main starts after each workflow that it counts, and each has a nightly run", async () => {
+  const counted = await Promise.all([macosPackages, macosTests].map(async ({ workflow }): Promise<unknown> => Bun.YAML.parse(await Bun.file(new URL(workflow, workflows)).text())));
+  expect(await heardBy("main-packages.yml")).toEqual(counted.map((workflow) => String(field(workflow, "name"))).sort());
+  for (const workflow of counted) expect(field(field(workflow, "on"), "schedule")).toHaveLength(1);
 });
 
 test("only platform.yml calls ci.yml, and only after the job that knows a train and a tested tree", async () => {
