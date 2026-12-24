@@ -2383,7 +2383,7 @@
     },
     "account delete-data": {
       "effect": "write",
-      "mcp": "desktopControl",
+      "mcp": "none",
       "audience": "owner",
       "input": {
         "type": "object",
