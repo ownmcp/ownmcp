@@ -1,6 +1,7 @@
 import type { ListedWrite } from "@ownmcp/contracts/attempt";
 import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
 import type { ActivityChange, LimitRow } from "@ownmcp/contracts/settings";
+import { keyStore } from "$lib/platform.ts";
 import { actionTitle } from "./access/actions.ts";
 import { amountText } from "./limits.ts";
 
@@ -28,6 +29,12 @@ export const activityCopy = {
   noValues: "OwnMCP did not keep the values of this change.",
   empty: { title: "Nothing yet", text: "When an assistant sends or changes something, it shows up here." },
   earlier: "Show earlier",
+  unreadEarlier: "Earlier entries did not load.",
+  unread: { writes: "Sent messages and other actions did not load.", settings: "Changes of limits and active times did not load.", device: "Changes on this device did not load." },
+  locked: `Your ${keyStore} is locked. Unlock it, then try again to see messages and changes of settings.`,
+  since: (day: string) => `OwnMCP started this list anew on ${day}. Earlier messages are not in it.`,
+  details: (sentence: string) => `Details: ${sentence}`,
+  facts: { account: "Account", action: "Action", result: "Result", ended: "Ended" },
   restore: "Restore",
 } as const;
 
@@ -67,7 +74,7 @@ export const writeTold = ({ tool, integration, state }: Pick<ListedWrite, "tool"
 const limitSentence = (change: Extract<ActivityChange, { readonly setting: "limit" }>, names: Names) => {
   const site = names.siteOf(change.account);
   const held = names.limit(change);
-  const what = change.key === "day" ? "all actions" : (held?.label ?? change.name ?? "all actions");
+  const what = held?.label ?? change.name ?? "all actions";
   const limit = `the ${site === null ? "" : `${site} `}limit for ${what}`;
   const verb = change.action === "restore" ? "Restored" : "Changed";
   if (change.history !== "retained") return `${verb} ${limit}`;

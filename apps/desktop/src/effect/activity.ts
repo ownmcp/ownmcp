@@ -16,7 +16,7 @@ const compared = (one: Place, other: Place) => {
   return one.index - other.index;
 };
 
-const isBelow = (place: Place, edge: Place) => compared(place, edge) > 0;
+export const isBelow = (place: Place, edge: Place) => compared(place, edge) > 0;
 
 const placedIn = <E extends Entry>({ name, entries }: Source<E>): ReadonlyArray<Placed<E>> => {
   let time = Number.POSITIVE_INFINITY;

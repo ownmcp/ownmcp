@@ -428,7 +428,7 @@ export const App = Html.component({
                     const app = appById(params.id);
                     return app === undefined ? h.p.class("text-muted-foreground text-sm").children("This app is not installed.") : AppSurface(h, app);
                   },
-                  Activity: () => Activity(h),
+                  Activity: () => Activity(h, { key: "/activity", props: { waiting } }),
                   Accounts: () => Accounts(h, { key: "/accounts", props: { waiting } }),
                   Account: ({ params }) => Account(h, {
                       key: location,

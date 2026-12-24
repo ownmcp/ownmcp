@@ -1,13 +1,201 @@
-import type { Html } from "effect/ui/html";
-import { HistoryIcon } from "../icons.ts";
+import { Effect, Schema, Stream } from "effect";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
+import { type ClockStyle, dayText, deviceClock, edgeBelow, groupsOf, isBelow, orderOf, type Place, timeText } from "../activity.ts";
+import { activityCopy } from "../activity-copy.ts";
+import { Depth, Known, openStores, readActivity, type Row, you } from "../activity-reads.ts";
+import { places } from "../catalog.ts";
+import { AtSignIcon, CirclePauseIcon, CirclePlayIcon, ClockIcon, HistoryIcon, LimitIcon, PlugIcon, RestoreIcon } from "../icons.ts";
+import { LockedNotice, TryAgain } from "../locked.ts";
+import { Logo } from "../logo.ts";
+import { Button } from "../ui/button.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
-import { Icon } from "../ui/icon.ts";
+import { Icon, type IconData } from "../ui/icon.ts";
+import { BotIcon, ChevronDownIcon, ChevronUpIcon, SettingsIcon, UserIcon } from "../ui/icons.ts";
+import { failureLine, waitingOrFailure } from "./lines.ts";
+import { rereading, takingTurn } from "./reads.ts";
 
-export const Activity = <Msg>(h: Html.H<Msg>) =>
-  Empty(h).children(
-    EmptyHeader(h).children(
-      EmptyMedia(h, { variant: "icon" }).children(Icon(h, HistoryIcon)),
-      EmptyTitle(h).children("Nothing yet"),
-      EmptyDescription(h).children("When an assistant reads or changes something in your accounts, it shows up here."),
-    ),
+const Edge = Schema.Struct({ time: Schema.Number, source: Schema.String, index: Schema.Number });
+
+const ActivityMessage = UiSchema.TaggedEnum({
+  Due: { at: Schema.Number },
+  Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
+  Read: { known: Known, at: Schema.Number },
+  ClickedEarlier: {},
+  ClickedRetry: {},
+  ClickedDetails: { key: Schema.String },
+  Focused: {},
+});
+
+const Model = Schema.Struct({
+  known: Schema.NullOr(Known),
+  failure: Schema.NullOr(Schema.String),
+  edges: Schema.Array(Edge),
+  open: Schema.Array(Schema.String),
+  now: Schema.Number,
+  reading: Schema.Boolean,
+  again: Schema.Boolean,
+  earlier: Schema.Boolean,
+  trying: Schema.Boolean,
+});
+
+type Model = typeof Model.Type;
+
+class ReadActivity extends Command.Service<ReadActivity>()("ownmcp/ReadActivity", {
+  args: { depths: Schema.Record(Schema.String, Depth), further: Schema.NullOr(Schema.String), opens: Schema.Boolean },
+  success: ActivityMessage,
+}) {
+  static readonly layer = this.toLayer(({ depths, further, opens }) =>
+    takingTurn(Effect.map(Effect.andThen(opens ? openStores : Effect.void, readActivity({ depths, further })), (known) => ActivityMessage.Read({ known, at: Date.now() }))),
   );
+}
+
+const sourcesIn = (known: Known | null) => Object.entries(known?.sources ?? {}).map(([name, { entries, cursor }]) => ({ name, entries, more: cursor !== null }));
+
+const depthsIn = (known: Known | null): Readonly<Record<string, Depth>> =>
+  Object.fromEntries(
+    Object.entries(known?.sources ?? {}).flatMap(([name, { entries }]) => {
+      const last = entries.at(-1);
+      return last === undefined ? [] : [[name, { count: entries.length, last: last.id }]];
+    }),
+  );
+
+const joined = (before: Known | null, known: Known): Known => {
+  if (before === null || (known.unread.length === 0 && !known.locked)) return known;
+  return { ...known, sources: { ...before.sources, ...known.sources }, accounts: { ...before.accounts, ...known.accounts }, sites: { ...before.sites, ...known.sites }, callers: { ...before.callers, ...known.callers } };
+};
+
+const keyOf = ({ source }: Place, { id }: Row) => `${source} ${id}`;
+
+const Details = Html.ref("Activity.details", "button");
+
+const icons: { readonly [K in Exclude<Row["kind"], "site">]: IconData } = { limit: LimitIcon, times: ClockIcon, restore: RestoreIcon, pause: CirclePauseIcon, resume: CirclePlayIcon, account: AtSignIcon, assistant: PlugIcon, device: SettingsIcon };
+
+const iconOf = <Msg>(h: Html.H<Msg>, { kind, site }: Row, sites: Known["sites"]) => {
+  const logo = site === null ? undefined : sites[site]?.logo;
+  if (kind !== "site") return Icon(h, icons[kind], { class: "size-4" });
+  return logo === undefined ? Icon(h, HistoryIcon, { class: "size-4" }) : Logo(h, logo, { class: "size-4" });
+};
+
+const accountText = ({ account }: Row, { accounts }: Known) => (account === null ? null : (accounts[account]?.label ?? activityCopy.goneAccount));
+
+const severalOf = ({ accounts }: Known, { account }: Row) => {
+  const integration = account === null ? undefined : accounts[account]?.integration;
+  return integration !== undefined && Object.values(accounts).filter((held) => held.integration === integration).length > 1;
+};
+
+const factsOf = (row: Row, known: Known, clock: ClockStyle, now: number) => {
+  const { facts } = activityCopy;
+  const moment = (at: number) => `${dayText(at, now)}, ${timeText(at, clock)}`;
+  const ended = row.ended !== null && dayText(row.ended, now) !== dayText(row.at, now) ? moment(row.ended) : null;
+  return ([[facts.account, accountText(row, known)], [facts.action, row.action === "" ? null : row.action], [facts.result, row.result], [facts.ended, ended]] as const).flatMap(([term, text]) => (text === null ? [] : [{ term, text }]));
+};
+
+const none = <Msg>(h: Html.H<Msg>) =>
+  Empty(h, { class: "max-md:px-0" }).children(
+    EmptyHeader(h).children(EmptyMedia(h, { variant: "icon" }).children(Icon(h, HistoryIcon)), EmptyTitle(h).children(activityCopy.empty.title), EmptyDescription(h).children(activityCopy.empty.text)),
+  );
+
+export const ActivityNoDeps = Html.component({
+  name: "Activity",
+  props: Schema.Struct({ waiting: Schema.NullOr(Schema.String) }),
+  model: Model,
+  message: ActivityMessage,
+}).make({
+  init: () => ({ known: null, failure: null, edges: [], open: [], now: Date.now(), reading: false, again: false, earlier: false, trying: false }),
+  update: ($, message) => {
+    const { model } = $;
+    const read = (change: Partial<Model>, further: string | null = null, opens = false) => $.evolve({ ...change, reading: true, again: false }).run(ReadActivity.make({ depths: depthsIn(model.known), further, opens }));
+    return ActivityMessage.match(message, {
+      Due: ({ at }) => (model.reading ? $.evolve({ now: at, again: true }) : read({ now: at, failure: null })),
+      Failed: ({ failure, at }) => $.evolve({ failure, now: at }),
+      Read: ({ known, at }) => {
+        const kept = joined(model.known, known);
+        const evolved = $.evolve({ known: kept, now: at, reading: model.again, again: false, earlier: false, trying: false, failure: null });
+        const settled = model.again ? evolved.run(ReadActivity.make({ depths: depthsIn(kept), further: null, opens: false })) : evolved;
+        const order = orderOf(sourcesIn(kept));
+        const edge = model.edges.at(-1);
+        const first = !model.earlier || order.next !== null || edge === undefined ? undefined : order.entries.find(({ place }) => isBelow(place, edge));
+        return first === undefined ? settled : settled.run(HtmlCommand.focus(Details.at(keyOf(first.place, first.entry)), () => ActivityMessage.Focused()));
+      },
+      ClickedEarlier: () => {
+        const { entries, next } = orderOf(sourcesIn(model.known));
+        const edge = edgeBelow(entries);
+        if (next === null || edge === null || model.reading) return $;
+        return read({ edges: model.known?.stuck === true ? model.edges : [...model.edges, edge], earlier: true }, next);
+      },
+      ClickedRetry: () => (model.reading ? $ : read({ trying: true }, null, true)),
+      ClickedDetails: ({ key }) => $.evolve({ open: model.open.includes(key) ? model.open.filter((held) => held !== key) : [...model.open, key] }),
+      Focused: () => $,
+    });
+  },
+  subscriptions: () => [
+    Subscription.make(
+      "activity",
+      rereading(Effect.void, places.account).pipe(Stream.map((due) => ("failure" in due ? ActivityMessage.Failed({ failure: due.failure, at: due.at }) : ActivityMessage.Due({ at: due.at })))),
+    ),
+  ],
+  view: (h, { known, failure, edges, open, now, earlier, trying }) => {
+    const { waiting } = h.props;
+    if (known === null) return h.div.class("contents").children(waitingOrFailure(h, waiting, failure));
+    const clock = deviceClock();
+    const { entries, next } = orderOf(sourcesIn(known));
+    const groups = groupsOf(entries, edges, (at) => dayText(at, now));
+    const keys = new Map(entries.map(({ entry, place }) => [entry, keyOf(place, entry)]));
+    const whole = known.unread.length === 0 && !known.locked;
+    const since = known.since === null || next !== null ? null : activityCopy.since(dayText(known.since, now));
+    const lines = failure === null ? known.unread : [failure];
+    return h.div.class("contents").children(
+      known.locked ? LockedNotice(h, { text: activityCopy.locked })(TryAgain(h, { trying, onPress: ActivityMessage.ClickedRetry() })) : null,
+      ...lines.map((text) => failureLine(h, text)),
+      entries.length === 0 && whole && since === null ? none(h) : null,
+      ...groups.map(({ caller, day, entries: rows }) =>
+        h.section.key(rows.map((row) => keys.get(row)).at(-1) ?? caller).attr("data-part", "group").class("flex flex-col gap-2").children(
+          h.h2.class("text-muted-foreground flex items-center gap-2 text-xs leading-4 font-medium").children(
+            Icon(h, caller === you ? UserIcon : BotIcon, { class: "size-3.5" }),
+            `${caller === you ? activityCopy.you : (known.callers[caller] ?? activityCopy.goneAssistant)}, ${day}`,
+          ),
+          h.ul.attr("role", "list").class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
+            rows.map((row) => {
+              const key = keys.get(row) ?? row.id;
+              const shown = open.includes(key);
+              return h.li.key(key).attr("data-entry", key).class("grid min-h-12 grid-cols-[minmax(40px,max-content)_16px_minmax(0,1fr)_24px] content-center gap-x-3 px-4 py-2 max-md:py-3").children(
+                h.span.class("text-muted-foreground flex min-h-5 items-center self-center text-sm leading-5 tabular-nums max-md:self-start").children(timeText(row.at, clock)),
+                h.span.class("flex min-h-5 items-center self-center max-md:self-start").children(iconOf(h, row, known.sites)),
+                h.div.class("flex min-h-8 min-w-0 items-center justify-between gap-3 max-md:min-h-5 max-md:flex-col max-md:items-start max-md:gap-1").children(
+                  h.div.class("min-w-0").children(
+                    h.p.class("text-sm leading-5 text-pretty wrap-break-word").children(row.sentence),
+                    severalOf(known, row) ? h.p.class("text-muted-foreground text-xs leading-4 wrap-break-word").children(accountText(row, known)) : null,
+                  ),
+                  row.word === null ? null : h.span.class("shrink-0 text-sm leading-5 font-medium whitespace-nowrap").children(row.word),
+                ),
+                Button(h, { variant: "ghost-muted", size: "icon-xs", onPress: ActivityMessage.ClickedDetails({ key }) })
+                  .ref(Details.at(key))
+                  .attrs({ "aria-expanded": shown ? "true" : "false", "aria-label": activityCopy.details(row.sentence) })
+                  .class("self-center max-md:self-start")
+                  .children(Icon(h, shown ? ChevronUpIcon : ChevronDownIcon, { class: "size-4" })),
+                shown
+                  ? h.dl.class("col-span-2 col-start-3 mt-1 grid grid-cols-[56px_minmax(0,1fr)] gap-y-1 pb-1 text-xs leading-4").children(
+                      factsOf(row, known, clock, now).flatMap(({ term, text }) => [
+                        h.dt.class("text-muted-foreground").children(term),
+                        h.dd.class(term === activityCopy.facts.action ? "font-mono wrap-break-word" : "text-pretty wrap-break-word").children(text),
+                      ]),
+                    )
+                  : null,
+              );
+            }),
+          ),
+        ),
+      ),
+      known.stuck ? failureLine(h, activityCopy.unreadEarlier) : null,
+      next === null
+        ? null
+        : h.div.class("flex justify-center").children(
+            Button(h, { variant: "outline", size: "sm", props: { disabled: earlier || waiting !== null, focusableWhenDisabled: true }, onPress: ActivityMessage.ClickedEarlier() }).children(activityCopy.earlier),
+          ),
+      since === null ? null : h.p.class("text-muted-foreground text-center text-xs leading-4 text-pretty").children(since),
+    );
+  },
+});
+
+export const Activity = ActivityNoDeps.pipe(Component.provide([ReadActivity.layer]));
