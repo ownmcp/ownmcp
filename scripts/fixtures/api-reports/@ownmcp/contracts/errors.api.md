@@ -203,6 +203,11 @@ export const catalog: {
         readonly summary: "This assistant is set up for another installation of OwnMCP. Run `ownmcp client connect` for it and change its entry as shown.";
         readonly next: () => NextAction;
     };
+    readonly AssistantDisconnected: {
+        readonly code: "assistant_disconnected";
+        readonly summary: "The user disconnected this assistant from OwnMCP on purpose. This is no fault, so do not try again. Only the user can connect it again, in the OwnMCP app under Assistants.";
+        readonly next: () => NextAction;
+    };
     readonly AccountPaused: {
         readonly code: "account_paused";
         readonly summary: "The account is paused.";
@@ -483,6 +488,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly ResultTooLarge: Schema.TaggedStruct<"ResultTooLarge", {}>;
     readonly DesktopAppNotRunning: Schema.TaggedStruct<"DesktopAppNotRunning", {}>;
     readonly InstallationUnavailable: Schema.TaggedStruct<"InstallationUnavailable", {}>;
+    readonly AssistantDisconnected: Schema.TaggedStruct<"AssistantDisconnected", {}>;
     readonly AccountPaused: Schema.TaggedStruct<"AccountPaused", {}>;
     readonly AccountDisconnected: Schema.TaggedStruct<"AccountDisconnected", {
         readonly accounts: Schema.NonEmptyArray<Schema.String>;
@@ -714,7 +720,7 @@ export type ToolResultError = Exclude<CatalogError, {
 export const toRefusal: (error: CatalogError) => {
     message: string;
     data: {
-        code: "signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "answer_unreadable" | "attempt_rejected" | "redirected" | "grant_denied" | "recipe_removed" | "result_too_large" | "desktop_app_not_running" | "installation_unavailable" | "account_paused" | "account_disconnected" | "account_required" | "cursor_expired" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "not_saved" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable";
+        code: "signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "answer_unreadable" | "attempt_rejected" | "redirected" | "grant_denied" | "recipe_removed" | "result_too_large" | "desktop_app_not_running" | "installation_unavailable" | "assistant_disconnected" | "account_paused" | "account_disconnected" | "account_required" | "cursor_expired" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "not_saved" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable";
         nextAction: {
             readonly kind: "sign_in_again";
         } | {

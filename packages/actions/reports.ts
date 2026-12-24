@@ -1,6 +1,6 @@
 import type { ClassResult, DataDeletion, HeldCause } from "@ownmcp/contracts/account-data";
 import type { IntegrationList } from "@ownmcp/contracts/grant";
-import { type Connected, type ConnectRequest, localClients, type Step, type Undone, type UndoRequest } from "./clients.ts";
+import { type Connected, type ConnectRequest, type Disconnected, type LeftReason, localClients, type Step, type UndoRequest } from "./clients.ts";
 
 const plain = /^[\w@%+=:,./\\-]+$/u;
 
@@ -53,22 +53,42 @@ const connection = (result: Connected, { client }: typeof ConnectRequest.Type) =
 export const connectReport = (result: Connected, request: typeof ConnectRequest.Type) => {
   const text = connection(result, request);
   if (result.state === "unresolved") return text;
-  if (result.withoutAccess !== undefined) return paragraphs(text, `The ${result.withoutAccess} profile has no access to any accounts. Open OwnMCP, go to Assistants, and choose which accounts it can use.`);
-  return result.profile === undefined ? text : paragraphs(text, `${nameOf(request.client)} uses the ${result.profile} profile in OwnMCP.`);
+  const { alsoConnected = [], profile, withoutAccess } = result;
+  const again = alsoConnected.map((other) => `${nameOf(other)} uses the same profile, so it has its access back too.`);
+  if (withoutAccess !== undefined) return paragraphs(text, ...again, `The ${withoutAccess} profile has no access to any accounts. Open OwnMCP, go to Assistants, and choose which accounts it can use.`);
+  return paragraphs(text, ...again, ...(profile === undefined ? [] : [`${nameOf(request.client)} uses the ${profile} profile in OwnMCP.`]));
 };
 
-export const undoReport = (result: Undone, { client }: typeof UndoRequest.Type) => {
-  const name = nameOf(client);
+const entryLeft: { readonly [reason in LeftReason]: string } = {
+  changed: "The entry for OwnMCP in its settings was changed, so OwnMCP left it as it is.",
+  unreadable: "OwnMCP cannot read its settings, so the entry for OwnMCP may still be there.",
+  failed: "OwnMCP could not remove the entry from its settings. Run the same command again to remove it.",
+};
+
+const undoing = (result: Disconnected, name: string) => {
+  const ended = `${name} is disconnected from OwnMCP.`;
   switch (result.state) {
     case "removed":
-      return `${name} is no longer connected. ${result.destination} is gone, it had only the entry for OwnMCP.`;
+      return `${ended} ${result.destination} is gone, it had only the entry for OwnMCP.`;
     case "already_absent":
-      return `${name} is not connected. ${result.destination} has no entry for OwnMCP.`;
+      return `${ended} ${result.destination} has no entry for OwnMCP.`;
     case "client_managed":
-      return paragraphs(`${name} is still connected.`, removal(result.step, result.destination), result.step.after);
+      return paragraphs(`${ended} Its settings still have the entry for OwnMCP.`, removal(result.step, result.destination), result.step.after);
     case "unresolved":
-      return unfinished(result);
+      return paragraphs(ended, unfinished(result));
+    case "entry_left":
+      return `${ended} ${entryLeft[result.reason]}`;
   }
+};
+
+export const undoReport = (result: Disconnected, { client }: typeof UndoRequest.Type) => {
+  const { alsoDisconnected = [], closedProfile, maybeByHand } = result;
+  return paragraphs(
+    undoing(result, nameOf(client)),
+    ...alsoDisconnected.map((other) => `${nameOf(other)} used the same profile, so it is disconnected too.`),
+    ...(closedProfile === undefined ? [] : [`The settings of ${nameOf(client)} named the ${closedProfile} profile, so OwnMCP ended the access of that profile too.`]),
+    ...(maybeByHand === undefined ? [] : [`A program that gives the same name used the ${maybeByHand} profile in the last 30 days. It may be a second setup that was made by hand, for example in a project folder, and it may still have access. To end that access, open OwnMCP, go to Assistants, and set its accounts and "New accounts" to "No access".`]),
+  );
 };
 
 const dataNames: { readonly [name: string]: string } = { browser: "the browser folder with its sign-in", mirror: "the stored messages" };

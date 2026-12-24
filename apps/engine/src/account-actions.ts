@@ -79,7 +79,8 @@ export const connectAccount = (request: AccountConnectRequest) =>
 export const deleteAccountData = ({ account, classes }: DataDeletionRequest) =>
   Effect.gen(function* () {
     yield* managed(account);
-    const answer = yield* (yield* AccountData).erase(account, classes);
+    const permitted = Effect.provideContext(Effect.asVoid(managed(account)), yield* Effect.context<Effect.Services<ReturnType<typeof managed>>>());
+    const answer = yield* (yield* AccountData).erase(account, classes, permitted);
     switch (answer._tag) {
       case "Refused":
         return yield* Effect.fail(answer.reason === "connected" ? refusedAt("This account is connected. Disconnect it before you delete its data.") : unknownAccount(account));
