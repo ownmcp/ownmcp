@@ -8,6 +8,7 @@ import { accountCopy, changing } from "../account-copy.ts";
 import { inUse, removable, StateBadge, unmet } from "../account-state.ts";
 import { failureText, places } from "../catalog.ts";
 import { AtSignIcon } from "../icons.ts";
+import { Limits } from "../limits.ts";
 import { Logo } from "../logo.ts";
 import { RemovalContent } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
@@ -137,7 +138,7 @@ export const AccountNoDeps = Html.component({
       const evolved = $.evolve({ ...change, found, refusal: standing(change.refusal ?? refusal, found) }).emit(named(found, change.pending === undefined ? pending : change.pending));
       const settled = () => AccountMessage.Focused();
       if (found.account === null) return focused === null ? evolved : evolved.run(HtmlCommand.focus(Back, settled));
-      return (focused === "use" || focused === "more") && !removable(found.account.state) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
+      return (focused === "use" || focused === "more" || focused === "limits") && !removable(found.account.state) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
     };
     const begin = (account: AccountList["accounts"][number], change: typeof Change.Type) =>
       $.evolve({ pending: change, late: false, refusal: null }).run(ChangeAccount.make({ account: account.selector, label: account.label, change }));
@@ -206,6 +207,7 @@ export const AccountNoDeps = Html.component({
                       }).attr("id", "account-use"),
                     ),
             ),
+        account === null || site === null ? null : Limits(h, { key: `limits ${account.selector}`, props: { account: account.selector, state: account.state } }),
         account === null
           ? null
           : h.section.key("details").attrs({ "aria-labelledby": "account-details", "data-part": "details" }).class("flex flex-col gap-2").children(
