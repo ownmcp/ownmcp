@@ -341,6 +341,7 @@ test.describe("the keyboard", () => {
 test.describe("a change whose page or drag ends early", () => {
   test("is saved when a person clicks on another page before the keyboard rests", async ({ page }) => {
     await open(page);
+    await expect(limit(page, "Messages").row).toBeVisible();
     await set(page, { holding: ["rpc_open"] });
     await limit(page, "Messages").slider.press("ArrowRight");
     await page.getByRole("link", { name: "Assistants", exact: true }).click();
