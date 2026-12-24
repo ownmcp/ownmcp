@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { offlineKey, onlineKey, type Ring, ringOf, rootOf, writeRoots, writeSource } from "../../release/registry/keys.fixture.ts";
 import { release, renew } from "../../release/registry/sign.ts";
-import { baseOf, sizeLimit, targetName } from "../../release/registry/site.ts";
+import { sizeLimit, targetName } from "../../release/registry/site.ts";
 import { sha256 } from "../../release/tuf/metadata.ts";
 
 const [reader] = process.argv.slice(2);
@@ -48,7 +48,7 @@ try {
   await writeRoots(at("roots"), roots);
   const publish = async (text: string, second = nextSecond()) => {
     const recipes = await writeSource(folder, text);
-    await release({ tree, registry: folder, sha256: sha256(recipes), base: await baseOf(tree), keys: { recipes: ring.recipes.signer, freshness: ring.freshness.signer }, now: second });
+    await release({ tree, registry: folder, sha256: sha256(recipes), keys: { recipes: ring.recipes.signer, freshness: ring.freshness.signer }, now: second });
     return sha256(recipes);
   };
   const rotate = async (next: Ring) => {

@@ -5,7 +5,7 @@ import path from "node:path";
 import { sha256, signed } from "../tuf/metadata.ts";
 import { onlineKey, type Ring, ringOf, rootOf, writeRoots, writeSource } from "./keys.fixture.ts";
 import { release, renew } from "./sign.ts";
-import { baseOf, sizeLimit } from "./site.ts";
+import { sizeLimit } from "./site.ts";
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -22,11 +22,11 @@ const registry = async () => {
   await writeRoots(roots, [first]);
   const next = rootOf(2, ring, [ring.root[0], ring.root[1]], now, first);
   const recipes = await writeSource(folder, "Synthetic.");
-  const publish = async (at = now) => release({ tree, registry: folder, sha256: sha256(recipes), base: await baseOf(tree), keys: { recipes: ring.recipes.signer, freshness: ring.freshness.signer }, now: at });
+  const publish = async (at = now) => release({ tree, registry: folder, sha256: sha256(recipes), keys: { recipes: ring.recipes.signer, freshness: ring.freshness.signer }, now: at });
   const replace = async () => {
     const other: Ring = { ...ring, recipes: onlineKey(), freshness: onlineKey() };
     await writeRoots(roots, [first, rootOf(2, other, [ring.root[0], ring.root[1]], now, first)]);
-    await release({ tree, registry: folder, sha256: sha256(recipes), base: await baseOf(tree), keys: { recipes: other.recipes.signer, freshness: other.freshness.signer }, now });
+    await release({ tree, registry: folder, sha256: sha256(recipes), keys: { recipes: other.recipes.signer, freshness: other.freshness.signer }, now });
   };
   return { folder, tree, roots, recipes, replace, publish, freshness: ring.freshness.signer, rotate: () => writeRoots(roots, [first, next]) };
 };
@@ -76,7 +76,7 @@ describe("the served file", () => {
     const seen = await Promise.all(
       Object.entries({ whole, none, broken, other, mixed, targets, snapshot, swapped, down }).map(async ([name, address]) => {
         const file = path.join(folder, `${name}.json`);
-        const { exitCode } = await run("download", address, roots, file);
+        const { exitCode } = await run("newest", path.join(folder, "nothing"), address, roots, file);
         return [name, exitCode, await readFile(file, "utf8").catch(() => "absent")];
       }),
     );
@@ -98,9 +98,41 @@ describe("the served file", () => {
     await publish();
     const address = serve(async (name) => (name.startsWith("targets/") ? new Response(new Uint8Array(sizeLimit + 1)) : new Response(Bun.file(path.join(tree, "1", name)))));
     const file = path.join(folder, "large.json");
-    const { exitCode } = await run("download", address, roots, file);
+    const { exitCode } = await run("newest", path.join(folder, "nothing"), address, roots, file);
     expect({ exitCode, text: await readFile(file, "utf8") }).toEqual({ exitCode: 0, text: "unreadable" });
   });
+});
+
+test("the newest signed state is the one of the branch or of the host, and an unsigned one never counts", async () => {
+  const [{ folder, tree, roots, publish }, foreign] = await Promise.all([registry(), registry()]);
+  const [earlier, none, changed] = ["earlier", "none", "changed"].map((name) => path.join(folder, name));
+  await publish(Date.now() - 60_000);
+  await cp(tree, earlier ?? "", { recursive: true });
+  await publish(Date.now() - 30_000);
+  await foreign.publish();
+  await cp(tree, changed ?? "", { recursive: true });
+  await writeFile(path.join(changed ?? "", "1", "metadata", "1.root.json"), "{}");
+  const from = (held = "") =>
+    serve(async (name) => {
+      const file = Bun.file(path.join(held, "1", name));
+      return (await file.exists()) ? new Response(file) : new Response("Not found", { status: 404 });
+    });
+  const baseOf = async (held = "") => {
+    const text = await readFile(path.join(held, "1", "metadata", "timestamp.json"), "utf8");
+    const version = (JSON.parse(text) as { signed: { meta: { "snapshot.json": { version: number } } } }).signed.meta["snapshot.json"].version;
+    return `base=${sha256(await readFile(path.join(held, "1", "metadata", `${version}.targets.json`)))}\n`;
+  };
+  const newest = async (held = "", open = "") => (await run("newest", held, from(open), roots)).stdout;
+  const [first, second] = await Promise.all([baseOf(earlier), baseOf(tree)]);
+  expect({
+    hostBehind: await newest(tree, earlier),
+    branchBehind: await newest(earlier, tree),
+    foreignBranch: await newest(foreign.tree, earlier),
+    foreignHost: await newest(earlier, foreign.tree),
+    otherFirstRoot: await newest(earlier, changed),
+    nothing: await newest(none, none),
+    foreignAlone: await newest(foreign.tree, none),
+  }).toEqual({ hostBehind: second, branchBehind: second, foreignBranch: first, foreignHost: first, otherFirstRoot: second, nothing: "base=none\n", foreignAlone: "base=unreadable\n" });
 });
 
 test("a timestamp is too old three days after its signature", async () => {
@@ -118,14 +150,14 @@ test("a candidate is news before the first release, with another file and with a
   const [same, other] = [path.join(folder, "same.json"), path.join(folder, "other.json")];
   await Promise.all([Bun.write(same, recipes), Bun.write(other, `${Buffer.from(recipes).toString()}\n`)]);
   const news = async (file: string) => (await run("news", tree, roots, file)).stdout;
-  const before = [(await run("base", tree)).stdout, await news(same)];
+  const before = await news(same);
   await publish();
   const after = [await news(same), await news(other)];
   await rotate();
-  expect({ before, after, rotated: await news(same) }).toEqual({ before: ["base=none\n", "news=true\n"], after: ["news=false\n", "news=true\n"], rotated: "news=true\n" });
+  expect({ before, after, rotated: await news(same) }).toEqual({ before: "news=true\n", after: ["news=false\n", "news=true\n"], rotated: "news=true\n" });
 });
 
-test("a tree with a change that no key signed is news, and has a base of its own while it is unreadable", async () => {
+test("a tree with a change that no key signed is news", async () => {
   const { folder, tree, roots, recipes, publish } = await registry();
   await publish();
   const same = path.join(folder, "same.json");
@@ -138,7 +170,7 @@ test("a tree with a change that no key signed is news, and has a base of its own
   await writeFile(snapshot, text.replace('"expires"', '"expired"'));
   const changed = await news();
   await writeFile(snapshot, "{");
-  expect({ whole, changed, unreadable: [await news(), (await run("base", tree)).stdout] }).toEqual({ whole: "news=false\n", changed: "news=true\n", unreadable: ["news=true\n", "base=unreadable\n"] });
+  expect({ whole, changed, unreadable: await news() }).toEqual({ whole: "news=false\n", changed: "news=true\n", unreadable: "news=true\n" });
 });
 
 test("a tree that is older than the public state or not whole is neither renewed nor deployed, and only a release repairs a public state that nobody signed", async () => {

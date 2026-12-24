@@ -7,7 +7,7 @@ import { sha256 } from "../tuf/metadata.ts";
 import { bytesOf, stateIn } from "./bytes.ts";
 import { onlineKey, type Ring, ringOf, rootOf, writeRoots } from "./keys.fixture.ts";
 import { release } from "./sign.ts";
-import { baseOf, isWhole, rootsIn, servedIn } from "./site.ts";
+import { isWhole, rootsIn, servedIn } from "./site.ts";
 
 type Step = { readonly name?: string; readonly run?: string };
 type Workflow = { readonly env: Readonly<Record<string, string>>; readonly jobs: Readonly<Record<string, { readonly steps: readonly Step[] }>> };
@@ -52,13 +52,14 @@ const history = async () => {
   const tree = path.join(folder, "served");
   const state = await stateIn(registry);
   if (state === undefined) throw new Error("The registry was not written.");
-  const publish = () => release({ tree, registry, sha256: sha256(bytesOf(state)), base: "none", keys: { recipes: ring.recipes.signer, freshness: ring.freshness.signer }, now });
+  const publish = () => release({ tree, registry, sha256: sha256(bytesOf(state)), keys: { recipes: ring.recipes.signer, freshness: ring.freshness.signer }, now });
   const file = path.join(recipe, "recipe.json");
+  let host = tree;
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     fetch: async (request) => {
-      const served = Bun.file(path.join(tree, new URL(request.url).pathname));
+      const served = Bun.file(path.join(host, new URL(request.url).pathname));
       return (await served.exists()) ? new Response(served) : new Response("Not found", { status: 404 });
     },
   });
@@ -80,7 +81,7 @@ const history = async () => {
     await version("999.0.0", ["1.0.0 998.0.0"], place);
     const held = await stateIn(place);
     if (held === undefined) throw new Error("The foreign registry was not written.");
-    await release({ tree, registry: place, sha256: sha256(bytesOf(held)), base: "none", keys: { recipes: keys.recipes.signer, freshness: keys.freshness.signer }, now: now + 300 * 86_400_000 });
+    await release({ tree, registry: place, sha256: sha256(bytesOf(held)), keys: { recipes: keys.recipes.signer, freshness: keys.freshness.signer }, now: now + 300 * 86_400_000 });
   };
   const steal = () => intrude(ring, first);
   const squat = async () => {
@@ -97,7 +98,7 @@ const history = async () => {
       const held = await stateIn(registry);
       if (held === undefined) throw new Error("The registry was not written.");
       const bytes = bytesOf(held);
-      await release({ tree, registry, sha256: sha256(bytes), base: await baseOf(tree), keys: { recipes: next.recipes.signer, freshness: next.freshness.signer }, now: now + 1000 });
+      await release({ tree, registry, sha256: sha256(bytes), keys: { recipes: next.recipes.signer, freshness: next.freshness.signer }, now: now + 1000 });
       const [served, reviewed] = await Promise.all([servedIn(tree), rootsIn(path.join(registry, "roots"))]);
       return { hash: served?.targets.signed.targets?.["recipes.json"]?.hashes.sha256 === sha256(bytes), version: served?.timestamp.signed.version === Math.floor((now + 1000) / 1000), whole: await isWhole(tree, reviewed) };
     };
@@ -107,7 +108,7 @@ const history = async () => {
     const second = (by: Parameters<typeof rootOf>[2]) => rootOf(2, next, by, now, first);
     const roots = path.join(registry, "roots");
     await writeRoots(roots, [first, second(ring.root)]);
-    await release({ tree, registry, sha256: sha256(bytesOf(state)), base: "none", keys: { recipes: next.recipes.signer, freshness: next.freshness.signer }, now });
+    await release({ tree, registry, sha256: sha256(bytesOf(state)), keys: { recipes: next.recipes.signer, freshness: next.freshness.signer }, now });
     await commit("feat: Replace a key");
     const merge = async () => {
       await writeFile(file, (await readFile(file, "utf8")).replaceAll("http://127.0.0.1:8788", "http://127.0.0.1:8789"));
@@ -129,11 +130,36 @@ const history = async () => {
     await writeRoots(path.join(registry, "roots"), [rootOf(1, own, [own.root[0], own.root[1]], now)]);
     await change();
   };
-  const build = async (workflow: string, job: string, summaries: Readonly<Record<string, string>> = {}) => {
-    const { env: declared, jobs } = await workflowOf(workflow);
+  const advance = async () => {
+    const before = path.join(folder, "before");
+    await cp(tree, before, { recursive: true });
+    await writeFile(file, (await readFile(file, "utf8")).replace(firstText, "Returns the account of the site."));
+    await version("1.1.0");
+    await commit("feat: Change the recipe once more");
+    const held = await stateIn(registry);
+    if (held === undefined) throw new Error("The registry was not written.");
+    await release({ tree, registry, sha256: sha256(bytesOf(held)), keys: { recipes: ring.recipes.signer, freshness: ring.freshness.signer }, now: now + 2000 });
+    return before;
+  };
+  const show = (place: string) => void (host = place);
+  const prepared = async (branch: string) => {
     const place = await mkdtemp(path.join(folder, "run-"));
     await $`git clone -q ${registry} ${path.join(place, "registry")}`.env(env).quiet();
     await symlink(root, path.join(place, "ownmcp"), "junction");
+    await mkdir(path.join(place, "served"));
+    await cp(branch, path.join(place, "served"), { recursive: true }).catch(() => undefined);
+    return { place, set: { FIRST_ROOT: path.join(folder, "app-root.json"), ADDRESS: `http://127.0.0.1:${server.port}/1/`, GITHUB_OUTPUT: path.join(place, "output") } };
+  };
+  const compare = async (base: string, branch: string) => {
+    const { jobs } = await workflowOf("publish.yml");
+    const { place, set } = await prepared(branch);
+    const run = jobs["sign"]?.steps.find(({ name }) => name === "Compare the newest signed state with the one that the build compared with")?.run ?? "exit 1";
+    await $`bash -eo pipefail -c ${run}`.cwd(place).env({ ...env, ...set, BASE: base }).quiet();
+    return readFile(set.GITHUB_OUTPUT, "utf8");
+  };
+  const build = async (workflow: string, job: string, summaries: Readonly<Record<string, string>> = {}, branch = tree) => {
+    const { env: declared, jobs } = await workflowOf(workflow);
+    const { place, set } = await prepared(branch);
     const texts: string[] = [];
     for (const name of [candidateStep, valuesStep]) {
       const run = jobs[job]?.steps.find((step) => step.name === name)?.run;
@@ -142,15 +168,16 @@ const history = async () => {
       await writeFile(file, summaries[name] ?? "");
       const { exitCode, stderr } = await $`bash -eo pipefail -c ${run}`
         .cwd(place)
-        .env({ ...env, ...declared, FIRST_ROOT: path.join(folder, "app-root.json"), ADDRESS: `http://127.0.0.1:${server.port}/1/`, GITHUB_OUTPUT: path.join(place, "output"), GITHUB_STEP_SUMMARY: file })
+        .env({ ...env, ...declared, ...set, GITHUB_STEP_SUMMARY: file })
         .quiet()
         .nothrow();
-      if (exitCode !== 0) return { exitCode, failed: name, stderr: stderr.toString(), text: "" };
+      if (exitCode !== 0) return { exitCode, failed: name, stderr: stderr.toString(), text: "", base: "" };
       texts.push(await readFile(file, "utf8"));
     }
-    return { exitCode: 0, failed: undefined, stderr: "", text: texts.join("\n") };
+    const base = /^base=(.*)$/mu.exec(await readFile(set.GITHUB_OUTPUT, "utf8"))?.[1] ?? "";
+    return { exitCode: 0, failed: undefined, stderr: "", text: texts.join("\n"), base };
   };
-  return { publish, change, build, steal, squat, repair, forge, rotated };
+  return { tree, publish, change, build, advance, show, compare, steal, squat, repair, forge, rotated };
 };
 
 const shown = ({ exitCode, text }: { readonly exitCode: number; readonly text: string }) => ({ exitCode, change: /^\| fixture-site \|.*\| ([^|]+) \| [^|]+ \|$/mu.exec(text)?.[1], old: text.includes(`- "${firstText}"`), new: text.includes(`+ "${secondText}"`), source: text.includes(`| ownmcp-integrations/fixture@${"a".repeat(40)} |`) });
@@ -198,6 +225,25 @@ describe("the summary that a release is approved with", () => {
     await (await removed.rotated()).remove();
     const [again, gone] = await Promise.all([signed.build("publish.yml", "build"), removed.build("publish.yml", "build")]);
     expect({ again: again.stderr.includes("OriginAdded"), gone: gone.stderr.includes("The host serves a valid root 2 that registry/roots does not hold."), failed: [again.failed, gone.failed] }).toEqual({ again: true, gone: true, failed: [candidateStep, candidateStep] });
+  });
+
+  test("compares with a signed release that the host does not show yet", async () => {
+    const { publish, change, build, advance, show } = await history();
+    await publish();
+    show(await advance());
+    await change();
+    const { failed, stderr } = await build("publish.yml", "build");
+    expect({ failed, named: stderr.includes("ServedVersionHigher") }).toEqual({ failed: candidateStep, named: true });
+  });
+
+  test("goes stale with a release after its build, also when the branch is set back to the state of the build", async () => {
+    const { tree, publish, change, build, advance, compare } = await history();
+    await publish();
+    await change();
+    const { base } = await build("publish.yml", "build");
+    const early = await compare(base, tree);
+    const before = await advance();
+    expect({ early, late: await compare(base, tree), setBack: await compare(base, before) }).toEqual({ early: "state=current\n", late: "state=stale\n", setBack: "state=stale\n" });
   });
 
   test("is not blocked by a registry on the host that no reviewed root vouches for, and does not take it for the last state", async () => {

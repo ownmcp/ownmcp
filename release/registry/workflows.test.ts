@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { $ } from "bun";
 
-type Step = { readonly name?: string; readonly uses?: string; readonly run?: string; readonly env?: Readonly<Record<string, string>>; readonly with?: Readonly<Record<string, unknown>> };
+type Step = { readonly name?: string; readonly if?: string; readonly uses?: string; readonly run?: string; readonly env?: Readonly<Record<string, string>>; readonly with?: Readonly<Record<string, unknown>> };
 type Job = { readonly environment?: string; readonly if?: string; readonly permissions?: Readonly<Record<string, string>>; readonly steps: readonly Step[] };
 type Workflow = { readonly on: unknown; readonly env: Readonly<Record<string, string>>; readonly permissions: Readonly<Record<string, string>>; readonly jobs: Readonly<Record<string, Job>> };
 
@@ -33,8 +33,9 @@ describe("the keys of the registry", () => {
       ["bun", "--no-install", "ownmcp/release/registry/sign.ts", "release"],
       ["bun", "--no-install", "ownmcp/release/registry/sign.ts", "renew"],
     ]);
+    expect(workflows.get("publish.yml")?.jobs.sign?.steps.filter(holdsKey).map((step) => step.if)).toEqual(["steps.newest.outputs.state == 'current'"]);
     expect(steps.flatMap(({ run = "" }) => run.match(/\b(?:bun (?:install|add|x)|bunx|npm|npx|cargo|pip|curl|wget)\b/gu) ?? [])).toEqual([]);
-    expect(jobs.find(({ place }) => place === "refresh.yml renew")?.job.steps.flatMap(({ run }) => run?.match(/registry\/(?:sign|site)\.ts \w+/gu) ?? [])).toEqual(["registry/site.ts check", "registry/sign.ts renew"]);
+    expect(jobs.find(({ place }) => place === "refresh.yml renew")?.job.steps.flatMap(({ run }) => run?.match(/registry\/(?:sign|site|root)\.ts \w+/gu) ?? [])).toEqual(["registry/root.ts check", "registry/site.ts check", "registry/sign.ts renew"]);
     expect(holders.filter(({ job }) => !job.if?.startsWith("github.ref == 'refs/heads/main'")).map(({ place }) => place)).toEqual([]);
   });
 
@@ -57,7 +58,7 @@ test("a pull request and a release run the same build", () => {
 test("each deployment uploads the tree that it has checked, without another checkout between", () => {
   const deployments = jobs.filter(({ job }) => job.environment === "github-pages");
   expect(deployments.map(({ place, job }) => [place, ...job.steps.slice(-3).map(({ run, uses, with: input }) => run ?? [uses?.split("@")[0], input?.path])])).toEqual(
-    ["publish.yml deploy", "refresh.yml deploy"].map((place) => [place, 'bun --no-install ownmcp/release/registry/site.ts check deploy served "$ADDRESS" registry/roots', ["actions/upload-pages-artifact", "served"], ["actions/deploy-pages", undefined]]),
+    ["publish.yml deploy", "refresh.yml deploy"].map((place) => [place, 'bun --no-install ownmcp/release/registry/root.ts check registry/roots "$FIRST_ROOT" "$ADDRESS"\nbun --no-install ownmcp/release/registry/site.ts check deploy served "$ADDRESS" registry/roots\n', ["actions/upload-pages-artifact", "served"], ["actions/deploy-pages", undefined]]),
   );
 });
 
@@ -70,7 +71,7 @@ test("each action has a full commit, each workflow the same tools, and only the 
   const uses = jobs.flatMap(({ job }) => job.steps.flatMap((step) => step.uses ?? []));
   expect(uses.filter((name) => !/^[\w-]+\/[\w-]+@[0-9a-f]{40}$/u.test(name))).toEqual([]);
   expect(new Set([...workflows.values()].map(({ env }) => env.OWNMCP_SHA)).size).toBe(1);
-  expect(new Set([...workflows.values()].map(({ env }) => env.ADDRESS)).size).toBe(1);
+  for (const name of ["ADDRESS", "FIRST_ROOT"]) expect(new Set([...workflows.values()].map(({ env }) => env[name]))).toEqual(new Set([workflows.get("check.yml")?.env[name] ?? "absent"]));
   expect([...workflows.values()].map(({ permissions }) => permissions)).toEqual(names.map(() => ({ contents: "read" })));
   const pages = { contents: "read", pages: "write", "id-token": "write" };
   expect(jobs.flatMap(({ place, job }) => (job.permissions === undefined ? [] : [[place, job.permissions]]))).toEqual([

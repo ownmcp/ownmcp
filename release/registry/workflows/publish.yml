@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       sha256: ${{ steps.candidate.outputs.sha256 }}
-      base: ${{ steps.state.outputs.base }}
+      base: ${{ steps.candidate.outputs.base }}
       news: ${{ steps.state.outputs.news }}
     steps:
       - name: Check out the change and the reviewed state before it
@@ -63,12 +63,18 @@ jobs:
       - name: Install the packages of the tools
         working-directory: ownmcp
         run: bun install --frozen-lockfile --ignore-scripts
+      - name: Check out the served tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: served
+          path: served
+          persist-credentials: false
       - name: Build the candidate
         id: candidate
         run: |
           bun ownmcp/release/registry/root.ts check registry/roots "$FIRST_ROOT" "$ADDRESS"
           git -C registry worktree add --quiet --detach ../reviewed HEAD^1
-          bun ownmcp/release/registry/site.ts download "$ADDRESS" registry/roots served.json
+          bun ownmcp/release/registry/site.ts newest served "$ADDRESS" registry/roots served.json | tee -a "$GITHUB_OUTPUT"
           bun ownmcp/release/registry/candidate.ts registry reviewed served.json "$AGAINST" candidate | tee -a "$GITHUB_OUTPUT"
           cat candidate/summary.md >> "$GITHUB_STEP_SUMMARY"
           if [ "$(wc -c < "$GITHUB_STEP_SUMMARY")" -gt 1000000 ]; then
@@ -92,17 +98,9 @@ jobs:
             echo "::error::This summary has more than 1,000,000 bytes. GitHub drops a summary above 1 MiB."
             exit 1
           fi
-      - name: Check out the served tree
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: served
-          path: served
-          persist-credentials: false
       - name: Compare the candidate with the served tree
         id: state
-        run: |
-          bun ownmcp/release/registry/site.ts base served | tee -a "$GITHUB_OUTPUT"
-          bun ownmcp/release/registry/site.ts news served registry/roots candidate/recipes.json | tee -a "$GITHUB_OUTPUT"
+        run: bun ownmcp/release/registry/site.ts news served registry/roots candidate/recipes.json | tee -a "$GITHUB_OUTPUT"
 
   sign:
     name: sign
@@ -138,14 +136,22 @@ jobs:
         with:
           bun-version: 1.4.5
           no-cache: true
+      - name: Compare the newest signed state with the one that the build compared with
+        id: newest
+        env:
+          BASE: ${{ needs.build.outputs.base }}
+        run: |
+          now=$(bun --no-install ownmcp/release/registry/site.ts newest served "$ADDRESS" registry/roots)
+          if [ "$now" = "base=$BASE" ]; then state=current; else state=stale; fi
+          echo "state=$state" | tee -a "$GITHUB_OUTPUT"
       - name: Build recipes.json again and sign it when its hash is the one of the build
         id: sign
+        if: steps.newest.outputs.state == 'current'
         env:
           SHA256: ${{ needs.build.outputs.sha256 }}
-          BASE: ${{ needs.build.outputs.base }}
           REGISTRY_RECIPES_KEY: ${{ secrets.REGISTRY_RECIPES_KEY }}
           REGISTRY_FRESHNESS_KEY: ${{ secrets.REGISTRY_FRESHNESS_KEY }}
-        run: bun --no-install ownmcp/release/registry/sign.ts release served registry "$SHA256" "$BASE" | tee -a "$GITHUB_OUTPUT"
+        run: bun --no-install ownmcp/release/registry/sign.ts release served registry "$SHA256" | tee -a "$GITHUB_OUTPUT"
       - name: Push the signed tree
         id: push
         env:
@@ -219,7 +225,9 @@ jobs:
           bun-version: 1.4.5
           no-cache: true
       - name: Refuse a served tree that no release signed or that is older than the public one
-        run: bun --no-install ownmcp/release/registry/site.ts check deploy served "$ADDRESS" registry/roots
+        run: |
+          bun --no-install ownmcp/release/registry/root.ts check registry/roots "$FIRST_ROOT" "$ADDRESS"
+          bun --no-install ownmcp/release/registry/site.ts check deploy served "$ADDRESS" registry/roots
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: served

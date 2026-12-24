@@ -1,5 +1,3 @@
-import { readdir, readFile } from "node:fs/promises";
-import path from "node:path";
 import { $ } from "bun";
 import { client, GitHubError, keepIssue, workflowText } from "./github.ts";
 
@@ -9,6 +7,7 @@ export const issueTitle = "Workflows of the recipe registry";
 const registry = "ownmcp-integrations/registry";
 const templates = "release/registry/workflows";
 const unset = "0".repeat(40);
+const shownDifferences = 50;
 
 export const differences = async (held: Files, templatesAt: (pin: string) => Promise<Files | undefined>): Promise<readonly string[]> => {
   const pin = /^ {2}OWNMCP_SHA: "([0-9a-f]{40})"$/mu.exec(held.get("publish.yml") ?? "")?.[1];
@@ -27,28 +26,39 @@ export const issueBody = (found: readonly string[]) =>
   [
     `The workflows of [${registry}](https://github.com/${registry}/commits/main/.github) are not the templates in \`${templates}\`.`,
     "",
-    ...found.map((text) => `- ${text}`),
+    ...found.slice(0, shownDifferences).map((text) => `- ${text}`),
+    ...(found.length > shownDifferences ? [`- ${found.length - shownDifferences} more`] : []),
     "",
     "The workflows hold the keys of the registry and show what a release changes. Approve no release before the reason is known.",
     "",
   ].join("\n");
 
+const regular: ReadonlySet<string | undefined> = new Set(["100644", "100755"]);
+
+const filesAt = async (repository: string, commit: string, directory: string): Promise<Files | undefined> => {
+  const git = (...args: readonly string[]) => $`git ${args}`.cwd(repository).quiet().nothrow();
+  const listed = await git("ls-tree", "-z", `${commit}:${directory}`);
+  if (listed.exitCode !== 0) return undefined;
+  const entries = listed.text().split("\0").filter(Boolean);
+  return new Map(
+    await Promise.all(
+      entries.map(async (entry) => {
+        const [mode, , object = ""] = entry.split("\t")[0]?.split(" ") ?? [];
+        const name = entry.slice(entry.indexOf("\t") + 1);
+        return [name, regular.has(mode) ? (await git("cat-file", "blob", object)).stdout.toString("latin1") : "no regular file"] as const;
+      }),
+    ),
+  );
+};
+
 export const templatesIn =
   (repository: string) =>
   async (pin: string): Promise<Files | undefined> => {
-    const git = (...args: readonly string[]) => $`git ${args}`.cwd(repository).quiet().nothrow();
-    if ((await git("merge-base", "--is-ancestor", pin, "HEAD")).exitCode !== 0) return undefined;
-    const listed = await git("ls-tree", "--name-only", `${pin}:${templates}`);
-    if (listed.exitCode !== 0) return undefined;
-    const names = listed.text().split("\n").filter(Boolean);
-    return new Map(await Promise.all(names.map(async (name) => [name, (await git("show", `${pin}:${templates}/${name}`)).text()] as const)));
+    const known = await $`git merge-base --is-ancestor ${pin} HEAD`.cwd(repository).quiet().nothrow();
+    return known.exitCode === 0 ? filesAt(repository, pin, templates) : undefined;
   };
 
-export const workflowsIn = async (checkout: string): Promise<Files> => {
-  const directory = path.join(checkout, ".github", "workflows");
-  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
-  return new Map(await Promise.all(entries.map(async (entry) => [entry.name, entry.isFile() ? await readFile(path.join(directory, entry.name), "utf8") : "no regular file"] as const)));
-};
+export const workflowsIn = async (checkout: string): Promise<Files> => (await filesAt(checkout, "HEAD", ".github/workflows")) ?? new Map();
 
 if (import.meta.main) {
   const [checkout] = process.argv.slice(2);

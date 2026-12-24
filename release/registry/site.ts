@@ -129,18 +129,11 @@ export const bodyOf = (text: string) => {
 const readBy = async (read: Reader, reviewed: readonly Root[]) => {
   const served = await servedBy(read);
   if (served === undefined) return undefined;
-  const held = await Promise.all(reviewed.map(async ({ name, text }) => bodyOf(Buffer.from((await read(`metadata/${name}`, metadataLimit)) ?? []).toString("utf8")) === bodyOf(text)));
-  const other = held.indexOf(false);
-  const root = reviewed.at(other === -1 ? -1 : other - 1);
-  if (other === 0 || root === undefined || !isReadable(served, root)) throw new Error("No reviewed root that it serves names the keys that signed it.");
+  const held = await Promise.all(reviewed.slice(1).map(async ({ name, text }) => bodyOf(Buffer.from((await read(`metadata/${name}`, metadataLimit)) ?? []).toString("utf8")) === bodyOf(text)));
+  const root = reviewed.at(held.indexOf(false));
+  if (root === undefined || !isReadable(served, root)) throw new Error("No reviewed root that it serves names the keys that signed it.");
   return { ...served, root };
 };
-
-export const baseOf = (tree: string) =>
-  servedIn(tree).then(
-    (served) => (served === undefined ? "none" : sha256(served.targets.text)),
-    () => "unreadable",
-  );
 
 const rootName = /^([1-9]\d*)\.root\.json$/u;
 
@@ -252,26 +245,6 @@ const isNews = async (tree: string, roots: string, recipes: string) => {
   return served === undefined || hashIn(served.targets) !== sha256(bytes) || reviewed.length !== held.length;
 };
 
-const download = async (address: string, roots: string, output: string) => {
-  const read = webReader(address);
-  const reviewed = await rootsIn(roots);
-  const loaded = async () => {
-    const served = await readBy(read, reviewed);
-    if (served === undefined) return new Uint8Array();
-    const hash = hashIn(served.targets);
-    const recipes = await read(`targets/${hash}.${targetName}`, sizeLimit);
-    if (recipes === undefined || sha256(recipes) !== hash) throw new Error(`${targetName} is not the signed one.`);
-    return recipes;
-  };
-  const recipes = await loaded().catch((error: unknown) => {
-    if (error instanceof Unreachable) throw error;
-    console.error(`No reviewed root vouches for the state on the host: ${JSON.stringify(String(error)).slice(0, 500)}`);
-    return new Uint8Array(Buffer.from("unreadable"));
-  });
-  await writeFile(output, recipes);
-  console.error(recipes.byteLength === 0 ? "The host serves no registry." : `The host serves ${sha256(recipes)}.`);
-};
-
 type State = Served & { readonly root: Document };
 
 const isOlder = (held: State, open: State) => {
@@ -279,6 +252,36 @@ const isOlder = (held: State, open: State) => {
   if (!isReadable(open, held.root)) return false;
   const [snapshots, timestamps] = [held.snapshot.signed.version - open.snapshot.signed.version, held.timestamp.signed.version - open.timestamp.signed.version];
   return snapshots < 0 || (snapshots === 0 && timestamps < 0);
+};
+
+const stateOf = async (read: Reader, reviewed: readonly Root[]) => {
+  try {
+    const state = await readBy(read, reviewed);
+    if (state === undefined) return "none";
+    const hash = hashIn(state.targets);
+    const recipes = await read(`targets/${hash}.${targetName}`, sizeLimit);
+    if (recipes === undefined || sha256(recipes) !== hash) throw new Error(`${targetName} is not the signed one.`);
+    return { ...state, recipes };
+  } catch (error) {
+    if (error instanceof Unreachable) throw error;
+    console.error(`No reviewed root vouches for this state: ${JSON.stringify(String(error)).slice(0, 500)}`);
+    return "unreadable";
+  }
+};
+
+const newestOf = async (tree: string, address: string, roots: string) => {
+  const reviewed = await rootsIn(roots);
+  const [held, open] = await Promise.all([stateOf(fileReader(tree), reviewed), stateOf(webReader(address), reviewed)]);
+  if (typeof held !== "string" && (typeof open === "string" || !isOlder(held, open))) return held;
+  if (typeof open !== "string") return open;
+  return held === "unreadable" ? held : open;
+};
+
+const newest = async (tree: string, address: string, roots: string, output: string | undefined) => {
+  const state = await newestOf(tree, address, roots);
+  const [base, recipes] = typeof state === "string" ? [state, state === "none" ? "" : state] : [sha256(state.targets.text), state.recipes];
+  if (output !== undefined) await writeFile(output, recipes);
+  console.log(`base=${base}`);
 };
 
 const publicState = (address: string, reviewed: readonly Root[]) =>
@@ -315,20 +318,19 @@ const ageOf = async (address: string, now: number) => {
 
 if (import.meta.main) {
   const [command, first, second, third, fourth] = process.argv.slice(2);
-  if (command === "download" && first !== undefined && second !== undefined && third !== undefined) await download(first, second, third);
+  if (command === "newest" && first !== undefined && second !== undefined && third !== undefined) await newest(first, second, third, fourth);
   else if (command === "check" && (first === "renew" || first === "deploy") && second !== undefined && third !== undefined && fourth !== undefined) {
     const refusal = await refusalOf(first, second, third, fourth);
     if (refusal !== undefined) console.error(`::error::${refusal}`);
     process.exitCode = refusal === undefined ? 0 : 1;
-  } else if (command === "base" && first !== undefined) console.log(`base=${await baseOf(first)}`);
-  else if (command === "news" && first !== undefined && second !== undefined && third !== undefined) console.log(`news=${await isNews(first, second, third)}`);
+  } else if (command === "news" && first !== undefined && second !== undefined && third !== undefined) console.log(`news=${await isNews(first, second, third)}`);
   else if (command === "left" && first !== undefined && second !== undefined && third !== undefined) console.log(await acceptance(first, second, third, Date.now()));
   else if (command === "age" && first !== undefined && second !== undefined) {
     const age = await ageOf(first, Date.now());
     console.log(`timestamp.json is ${age.toFixed(1)} days old.`);
     process.exitCode = age <= Number(second) ? 0 : 1;
   } else {
-    console.error("Usage: bun release/registry/site.ts download <address that ends with /> <reviewed roots> <output file>\n       bun release/registry/site.ts check <renew | deploy> <served tree> <address that ends with /> <reviewed roots>\n       bun release/registry/site.ts base <served tree>\n       bun release/registry/site.ts news <served tree> <reviewed roots> <recipes.json>\n       bun release/registry/site.ts left <served tree> <address that ends with /> <reviewed roots>\n       bun release/registry/site.ts age <address that ends with /> <most days>");
+    console.error("Usage: bun release/registry/site.ts newest <served tree> <address that ends with /> <reviewed roots> [<output file for its recipes.json>]\n       bun release/registry/site.ts check <renew | deploy> <served tree> <address that ends with /> <reviewed roots>\n       bun release/registry/site.ts news <served tree> <reviewed roots> <recipes.json>\n       bun release/registry/site.ts left <served tree> <address that ends with /> <reviewed roots>\n       bun release/registry/site.ts age <address that ends with /> <most days>");
     process.exitCode = 2;
   }
 }

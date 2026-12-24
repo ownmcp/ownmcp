@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { $ } from "bun";
 import { type Get, keepIssue } from "./github.ts";
-import { differences, templatesIn, workflowsIn } from "./registry-workflows.ts";
+import { differences, issueBody, templatesIn, workflowsIn } from "./registry-workflows.ts";
 
 const pin = "a".repeat(40);
 const template = (name: string, commit = "0".repeat(40)) => `name: ${name}\nenv:\n  OWNMCP_SHA: "${commit}"\n`;
@@ -40,31 +40,46 @@ afterEach(async () => {
   await Promise.all(folders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
 });
 
-test("the templates come from the named commit, and from none beside main", async () => {
+test("the workflows and their templates come from the commits, whatever a checkout shows", async () => {
   const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-registry-workflows-"));
   folders.push(folder);
   const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(folder, "none"), GIT_CONFIG_NOSYSTEM: "1" };
   const [repository, registry] = [path.join(folder, "ownmcp"), path.join(folder, "registry")];
-  const place = path.join(repository, "release", "registry", "workflows");
-  await Promise.all([mkdir(place, { recursive: true }), mkdir(path.join(registry, ".github", "workflows"), { recursive: true })]);
-  await $`git init -q -b main`.cwd(repository).env(env);
-  const commit = async (text: string) => {
-    await writeFile(path.join(place, "publish.yml"), `${template("publish.yml")}# ${text}\n`);
-    await $`git add --all && git -c user.name=test -c user.email=test@example.com commit -q -m ${text}`.cwd(repository).env(env);
-    return (await $`git rev-parse HEAD`.cwd(repository).env(env).text()).trim();
+  const [templatePlace, workflowPlace] = [path.join(repository, "release", "registry", "workflows"), path.join(registry, ".github", "workflows")];
+  await Promise.all([mkdir(templatePlace, { recursive: true }), mkdir(workflowPlace, { recursive: true })]);
+  for (const place of [repository, registry]) await $`git init -q -b main`.cwd(place).env(env);
+  const commit = async (place: string) => {
+    await $`git add --all && git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m change`.cwd(place).env(env);
+    return (await $`git rev-parse HEAD`.cwd(place).env(env).text()).trim();
   };
-  const first = await commit("first");
-  await commit("second");
+  const addTemplate = async (text: string) => {
+    await writeFile(path.join(templatePlace, "publish.yml"), `${template("publish.yml")}# ${text}\n`);
+    return commit(repository);
+  };
+  const first = await addTemplate("one/");
+  await addTemplate("second");
   await $`git switch -q -c side`.cwd(repository).env(env);
-  const side = await commit("side");
+  const side = await addTemplate("side");
   await $`git switch -q main`.cwd(repository).env(env);
   const found = async (sha: string, text: string) => {
-    await writeFile(path.join(registry, ".github", "workflows", "publish.yml"), `${template("publish.yml", sha)}# ${text}\n`);
+    await writeFile(path.join(workflowPlace, "publish.yml"), `${template("publish.yml", sha)}# ${text}\n`);
+    await commit(registry);
     return differences(await workflowsIn(registry), templatesIn(repository));
   };
-  const seen = [await found(first, "first"), await found(first, "second"), await found(side, "side")];
-  await mkdir(path.join(registry, ".github", "workflows", "folder.yml"));
-  expect([...seen, await found(first, "first")]).toEqual([[], [`\`publish.yml\` differs from its template at ${first}.`], [`The commit ${side} is not on \`main\` of \`ownmcp/ownmcp\`.`], [`\`folder.yml\` has no template at ${first}.`]]);
+  const differs = [`\`publish.yml\` differs from its template at ${first}.`];
+  expect([await found(first, "one/"), await found(first, "second"), await found(first, "one\u2215"), await found(side, "side")]).toEqual([[], differs, differs, [`The commit ${side} is not on \`main\` of \`ownmcp/ownmcp\`.`]]);
+  await found(first, "one\u2215");
+  await writeFile(path.join(workflowPlace, "publish.yml"), `${template("publish.yml", first)}# one/\n`);
+  await mkdir(path.join(workflowPlace, "folder.yml"));
+  await writeFile(path.join(workflowPlace, "folder.yml", "file"), "");
+  const shownByCheckout = await differences(await workflowsIn(registry), templatesIn(repository));
+  await commit(registry);
+  expect({ shownByCheckout, folder: await differences(await workflowsIn(registry), templatesIn(repository)) }).toEqual({ shownByCheckout: differs, folder: [`\`folder.yml\` has no template at ${first}.`] });
+});
+
+test("the text of the issue stays short with many differences", () => {
+  const body = issueBody(Array.from({ length: 300 }, (_, index) => `\`${"a".repeat(200)}${index}\` has no template at ${pin}.`));
+  expect({ short: body.length < 60_000, rest: body.includes("- 250 more") }).toEqual({ short: true, rest: true });
 });
 
 test("one issue is opened, kept up to date and closed", async () => {

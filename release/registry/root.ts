@@ -97,7 +97,7 @@ const follows = (text: string, previous: string) => {
 };
 
 export const unreviewedRoot = async (read: Reader, reviewed: readonly string[]) => {
-  for (let version = 1; ; version += 1) {
+  for (let version = 2; ; version += 1) {
     const bytes = await read(`metadata/${version}.root.json`, metadataLimit);
     if (bytes === undefined) return undefined;
     const text = Buffer.from(bytes).toString("utf8");

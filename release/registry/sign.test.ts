@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { canonical, type Json, sha256, signed } from "../tuf/metadata.ts";
 import { onlineKey, type Pair, type Ring, ringOf, rootOf, writeRoots, writeSource } from "./keys.fixture.ts";
-import { expiring, release, renew, Stale } from "./sign.ts";
-import { baseOf, servedIn } from "./site.ts";
+import { expiring, release, renew } from "./sign.ts";
+import { servedIn } from "./site.ts";
 
 const day = 86_400_000;
 const now = Date.parse("2027-01-10T00:00:00Z");
@@ -26,9 +26,9 @@ const registry = async (ring: Ring = ringOf()) => {
   const [tree, roots] = [path.join(folder, "served"), path.join(folder, "roots")];
   const first = rootOf(1, ring, [ring.root[0], ring.root[2]], now);
   await writeRoots(roots, [first]);
-  const publish = async (text: string, { at = now, keys = ring, base, hash }: { readonly at?: number; readonly keys?: Pick<Ring, "recipes" | "freshness">; readonly base?: string; readonly hash?: string } = {}) => {
+  const publish = async (text: string, { at = now, keys = ring, hash }: { readonly at?: number; readonly keys?: Pick<Ring, "recipes" | "freshness">; readonly hash?: string } = {}) => {
     const recipes = await writeSource(folder, text);
-    await release({ tree, registry: folder, sha256: hash ?? sha256(recipes), base: base ?? (await baseOf(tree)), keys: { recipes: keys.recipes.signer, freshness: keys.freshness.signer }, now: at });
+    await release({ tree, registry: folder, sha256: hash ?? sha256(recipes), keys: { recipes: keys.recipes.signer, freshness: keys.freshness.signer }, now: at });
   };
   return { folder, tree, roots, ring, first, publish };
 };
@@ -69,14 +69,12 @@ describe("a release", () => {
     expect({ refusal: await refusalOf(publish("changed", { hash: sha256(recipesOf("one")) })), files: await filesIn(tree) }).toEqual({ refusal: `The reviewed commit gives a recipes.json with the SHA-256 ${sha256(recipesOf("changed"))}, and the build reported ${sha256(recipesOf("one"))}.`, files: [] });
   });
 
-  test("takes each version from the clock, keeps the objects of the release before and is stale after another release", async () => {
+  test("takes each version from the clock, and keeps the objects of the release before", async () => {
     const { tree, publish } = await registry();
     await publish("one");
-    const base = await baseOf(tree);
     await publish("two", { at: now + 5000 });
     const files = await filesIn(tree);
-    const late = await publish("three", { base, at: now + 9000 }).then(() => undefined, (error: unknown) => error);
-    expect({ stale: late instanceof Stale, versions: await versionsIn(tree), files: await filesIn(tree) }).toEqual({ stale: true, versions: [versionAfter(5), versionAfter(5), versionAfter(5)], files });
+    expect(await versionsIn(tree)).toEqual([versionAfter(5), versionAfter(5), versionAfter(5)]);
     expect(files).toEqual(expect.arrayContaining([`${versionAfter(0)}.targets.json`, `${versionAfter(5)}.targets.json`, `${sha256(recipesOf("one"))}.recipes.json`, `${sha256(recipesOf("two"))}.recipes.json`]));
   });
 
