@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { CompiledRecipe } from "@ownmcp/format/document";
+import { DateTime } from "effect";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { foundIn, signInOrigin } from "./sign-in-finding.ts";
 
@@ -32,6 +33,13 @@ const scopeIn = (recipe: CompiledRecipe) => {
 };
 
 const digestWith = (edits: Parameters<typeof siteRecipeWith>[0]) => scopeIn(siteRecipeWith({ ...fixed, ...edits })).probe;
+
+test("the wait after a 429 names the site as the source of its time only if the site gave the time", () => {
+  const recipe = siteRecipeWith(fixed);
+  const until = Date.parse("2026-12-24T12:00:00.000Z");
+  const errors = (["provider", "core"] as const).map((untilOrigin) => foundIn(recipe, new Map([[signInOrigin(recipe), { _tag: "Throttled", until, untilOrigin }]])));
+  expect(errors).toEqual((["provider", "core"] as const).map((untilOrigin) => ({ _tag: "Unknown", error: { _tag: "Cooldown", until: DateTime.makeUnsafe(until), untilOrigin } })));
+});
 
 test("the digest of a fixed probe is the one that stands on the disk of every device", () => {
   expect(scopeIn(siteRecipeWith(fixed))).toEqual({ recipe: "fixture-site", origin: "http://127.0.0.1:8787", selector: "#/account/id", probe: "73950a3ce4bd9354f5a8c762b4c708c8ec7537cd74b0756f9053450f424eed2a" });
