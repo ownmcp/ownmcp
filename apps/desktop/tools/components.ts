@@ -8,6 +8,7 @@ import { scrollAreaClass, scrollAreaScrollbarClass, scrollAreaThumbClass, scroll
 import { selectContentClass, selectIconClass, selectItemClass, selectItemIndicatorClass, selectTriggerClass, selectViewportClass } from "../src/effect/ui/select.ts";
 import { sidebarContainerClass, sidebarGapClass, sidebarInnerClass, sidebarInsetClass, sidebarWrapperClass } from "../src/effect/ui/sidebar.ts";
 import { sliderClass, sliderRangeClass, sliderThumbClass, sliderTrackClass } from "../src/effect/ui/slider.ts";
+import { tooltipContentClass } from "../src/effect/ui/tooltip.ts";
 
 export type Components = Readonly<Record<string, string>>;
 
@@ -62,6 +63,7 @@ const starterButton = (svelte: string): Components => {
 const kitNames: ReadonlyArray<readonly [string, string]> = [
   ["--bits-select-anchor-width", "--anchor-width"],
   ["--bits-dropdown-menu-anchor-width", "--anchor-width"],
+  ["--bits-tooltip-content-transform-origin", "--transform-origin"],
 ];
 
 type Difference = { readonly starter: ReadonlySet<string>; readonly desktop: ReadonlySet<string> };
@@ -141,6 +143,7 @@ const slots: ReadonlyArray<readonly [name: string, file: string, marker: string,
   ["sidebar-container", "sidebar/sidebar.svelte", 'data-slot="sidebar-container"', sidebarContainerClass],
   ["sidebar-inner", "sidebar/sidebar.svelte", 'data-slot="sidebar-inner"', sidebarInnerClass],
   ["sidebar-inset", "sidebar/sidebar-inset.svelte", 'data-slot="sidebar-inset"', sidebarInsetClass],
+  ["tooltip-content", "tooltip/tooltip-content.svelte", 'data-slot="tooltip-content"', tooltipContentClass],
 ];
 
 export const starterComponents = async (read: (file: string) => Promise<string>): Promise<Components> => {

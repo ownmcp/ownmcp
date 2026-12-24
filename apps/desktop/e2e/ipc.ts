@@ -54,8 +54,10 @@ export type MockedShell = {
   answering: boolean;
   holding: readonly string[];
   links: readonly Link[];
-  profiles: ReadonlyArray<{ readonly id: string; readonly label?: string; readonly usedAt?: string; readonly desktopControl: boolean }>;
+  profiles: ReadonlyArray<{ readonly id: string; readonly label?: string; readonly usedAt?: string; readonly desktopControl: boolean; readonly disconnected?: true }>;
   access: Access;
+  grants: Readonly<Record<string, Grant>>;
+  unreadableGrants: readonly string[];
   storage: Stored;
   tools: readonly Installed[];
   results: Readonly<Record<string, Json>>;
@@ -124,8 +126,13 @@ const closed = (principal: Principal): Grant => ({ principal, selection: { kind:
 const rowOf = (access: Access, principal: unknown): Row | undefined => {
   if (typeof principal !== "object" || principal === null || !("entry" in principal)) return undefined;
   if (principal.entry === "desktop") return access.desktop ?? { grant: closed({ entry: "desktop" }), revision: "r0" };
+  if (!("profile" in principal) || typeof principal.profile !== "string") return undefined;
+  const { profile } = principal;
+  const { grants, profiles, unreadableGrants } = window.ownmcpShell;
   const own = access.grant.principal;
-  return own.entry === "stdio" && "profile" in principal && principal.profile === own.profile ? { grant: access.grant, revision: access.revision } : undefined;
+  if (unreadableGrants.includes(profile)) return undefined;
+  if (own.entry === "stdio" && profile === own.profile && grants[profile] === undefined) return { grant: access.grant, revision: access.revision };
+  return profiles.some(({ id }) => id === profile) ? { grant: grants[profile] ?? closed({ entry: "stdio", profile }), revision: "r0" } : undefined;
 };
 
 const unknownProfile: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }], paths: ["/principal"] };
@@ -340,7 +347,9 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       window.ownmcpShell.saves.push(payload);
       revisions += 1;
       const saved = { grant: payload.grant, revision: `r${revisions}` };
-      window.ownmcpShell.access = payload.grant.principal.entry === "desktop" ? { ...access, desktop: saved } : { ...access, ...saved };
+      const { principal } = payload.grant;
+      if (principal.entry === "stdio" && window.ownmcpShell.grants[principal.profile] !== undefined) window.ownmcpShell.grants = { ...window.ownmcpShell.grants, [principal.profile]: payload.grant };
+      else window.ownmcpShell.access = principal.entry === "desktop" ? { ...access, desktop: saved } : { ...access, ...saved };
       return saved;
     }
     default:
@@ -433,6 +442,8 @@ window.ownmcpShell = {
     send_message: { id: "c-1-m2" },
   },
   profiles: [{ id: "claude-desktop", label: "Claude Desktop", desktopControl: false }],
+  grants: {},
+  unreadableGrants: [],
   storage: { shown: null, unread: null, keeps: {}, refusals: {} },
   failing: null,
   settling: null,
