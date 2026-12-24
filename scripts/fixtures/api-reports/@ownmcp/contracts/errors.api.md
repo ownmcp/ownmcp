@@ -277,31 +277,7 @@ export const catalog: {
         readonly next: (input: {
             readonly _tag: "StoreLocked";
             readonly keyringLocked?: true;
-        }) => {
-            readonly kind: "sign_in_again";
-        } | {
-            readonly kind: "correct_input";
-        } | {
-            readonly until: DateTime.Utc;
-            readonly untilOrigin: "integration" | "core" | "provider" | "caller" | "unknown";
-            readonly kind: "wait_until";
-        } | {
-            readonly kind: "repair_integration";
-        } | {
-            readonly kind: "check_outcome";
-        } | {
-            readonly kind: "call_again";
-        } | {
-            readonly kind: "ask_the_user";
-        } | {
-            readonly kind: "ask_before_new_attempt";
-            readonly after?: DateTime.Utc;
-        } | {
-            readonly kind: "unlock_keyring";
-        } | {
-            readonly read: "schedule show" | "limit show" | "client access";
-            readonly kind: "read_current_settings";
-        };
+        }) => NextAction;
     };
     readonly NetworkUnavailable: {
         readonly code: "network_unavailable";
