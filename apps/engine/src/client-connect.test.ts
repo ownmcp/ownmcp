@@ -14,7 +14,7 @@ import { scratch } from "../test/harness.ts";
 import { layerActionsFor } from "./actions.ts";
 import { ClientConfigurator, type Configurator } from "./clients/configurator.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
-import { closedGrant, freshGrant, layerProfiles, owner, stdio } from "./profiles.ts";
+import { closedGrant, type Entries, freshGrant, layerProfiles, owner, stdio } from "./profiles.ts";
 
 const connected = Effect.gen(function* () {
   const onRequest = yield* wholeWrite(actions);
@@ -33,9 +33,10 @@ const answered = <A, E>(file: string, configurator: Configurator, program: (clie
     Effect.provideService(ClientConfigurator, Effect.succeed(configurator)),
   );
 
-const served = async <A, E>(file: string, program: (client: Client) => Effect.Effect<A, E>) => {
+const served = async <A, E>(file: string, program: (client: Client) => Effect.Effect<A, E>, entries: Entries = {}) => {
   const launched: [string, string][] = [];
   const configurator: Configurator = {
+    profileIn: ({ id }) => Effect.succeed(entries[id]),
     connect: ({ client, profile, ready = Effect.void }) => Effect.as(ready, (launched.push([client.id, profile]), { state: "already_configured" as const, destination: "" })),
     undo: () => Effect.succeed({ state: "already_absent", destination: "" }),
     reconcile: Effect.void,
@@ -102,6 +103,195 @@ describe("client connect", () => {
       codex: freshGrant(stdio("codex-cli")),
     });
     expect((await served(file, listed)).answer).toEqual(answer.profiles);
+  });
+
+  const endedIn = (client: Client) => Effect.map(client["client list"]({}), ({ profiles }) => profiles.filter(({ disconnected }) => disconnected === true).map(({ id }) => id));
+
+  const connectsAs = (client: Client, id: "claude-code" | "codex-cli" | "codex-desktop", profile?: string) => client["client connect"]({ client: id, ...(profile === undefined ? {} : { profile }) });
+
+  test.each([
+    ["the entry names a profile that nobody has", "ghost", ["claude-code", "work"]],
+    ["the entry names no profile", undefined, ["claude-code", "work"]],
+    ["the entry names a profile that no assistant got", "default", ["default", "claude-code", "work"]],
+  ])("an undo ends every profile the assistant got since its last undo when %s", async (_, inEntry, ended) => {
+    const { answer } = await served(
+      store(),
+      (client) =>
+        Effect.gen(function* () {
+          yield* connectsAs(client, "claude-code");
+          yield* connectsAs(client, "claude-code", "work");
+          yield* connectsAs(client, "codex-cli");
+          const { closedProfile } = yield* client["client undo"]({ client: "claude-code" });
+          return { ended: yield* endedIn(client), closedProfile };
+        }),
+      { "claude-code": inEntry },
+    );
+    expect(answer).toEqual({ ended, closedProfile: ended.includes("default") ? "default" : undefined });
+  });
+
+  test("an undo changes nothing and names the other assistant on the profile, and ends both once the caller says so", async () => {
+    const { answer } = await served(
+      store(),
+      (client) =>
+        Effect.gen(function* () {
+          yield* connectsAs(client, "claude-code");
+          yield* connectsAs(client, "codex-cli");
+          const refused = yield* Effect.flip(client["client undo"]({ client: "claude-code" }));
+          const before = yield* endedIn(client);
+          const { alsoDisconnected } = yield* client["client undo"]({ client: "claude-code", others: true });
+          return { refused, before, alsoDisconnected, ended: yield* endedIn(client) };
+        }),
+      { "claude-code": "codex-cli" },
+    );
+    expect(answer).toEqual({
+      refused: expect.objectContaining({ _tag: "InputInvalid", paths: ["/others"], details: [{ origin: "core", text: expect.stringContaining("Codex (codex-cli)") }] }),
+      before: [],
+      alsoDisconnected: ["codex-cli"],
+      ended: ["claude-code", "codex-cli"],
+    });
+  });
+
+  test("an undo leaves a profile that the assistant gave up in an earlier undo, and the list names who has each profile now", async () => {
+    const { answer } = await served(store(), (client) =>
+      Effect.gen(function* () {
+        yield* connectsAs(client, "claude-code", "work");
+        const first = yield* client["client list"]({});
+        yield* client["client undo"]({ client: "claude-code" });
+        yield* connectsAs(client, "codex-cli", "work");
+        yield* client["client undo"]({ client: "claude-code" });
+        const second = yield* client["client list"]({});
+        return [first, second].map(({ profiles }) => profiles.map(({ id, programs = [], disconnected = false }) => [id, programs, disconnected]));
+      }),
+    );
+    expect(answer).toEqual([
+      [["default", [], false], ["work", ["claude-code"], false]],
+      [["default", [], false], ["work", ["codex-cli"], false]],
+    ]);
+  });
+
+  test("an undo names an assistant that moved to another profile while its settings still name this one", async () => {
+    const { answer } = await served(
+      store(),
+      (client) =>
+        Effect.gen(function* () {
+          yield* connectsAs(client, "claude-code", "work");
+          yield* connectsAs(client, "codex-cli", "work");
+          yield* connectsAs(client, "codex-cli", "private");
+          return { refused: yield* Effect.flip(client["client undo"]({ client: "claude-code" })), ended: yield* endedIn(client) };
+        }),
+      { "claude-code": "work", "codex-cli": "work" },
+    );
+    expect(answer).toEqual({ refused: expect.objectContaining({ paths: ["/others"], details: [{ origin: "core", text: expect.stringContaining("Codex (codex-cli)") }] }), ended: [] });
+  });
+
+  test("an undo ends the profile from before a move also when the file has no list of the profiles yet", async () => {
+    const file = store();
+    fs.writeFileSync(file, JSON.stringify({ profiles: ["default", "claude-code"].map((id) => ({ id, desktopControl: true })), chosen: { "claude-code": "claude-code" } }));
+    const { answer } = await served(file, (client) => Effect.andThen(connectsAs(client, "claude-code", "work"), Effect.andThen(client["client undo"]({ client: "claude-code" }), endedIn(client))));
+    expect(answer).toEqual(["claude-code", "work"]);
+  });
+
+  test("a connect that would give a disconnected assistant its access back changes nothing and names it, until the caller says so", async () => {
+    const { answer } = await served(
+      store(),
+      (client) =>
+        Effect.gen(function* () {
+          yield* connectsAs(client, "claude-code", "work");
+          const shared = yield* connectsAs(client, "codex-cli", "work");
+          yield* client["client undo"]({ client: "claude-code", others: true });
+          const refused = yield* Effect.flip(connectsAs(client, "codex-cli", "work"));
+          const before = yield* endedIn(client);
+          const again = yield* client["client connect"]({ client: "codex-cli", profile: "work", others: true });
+          return { shared: shared.state, refused, before, again, after: yield* endedIn(client) };
+        }),
+      { "claude-code": "work" },
+    );
+    expect(answer).toEqual({
+      shared: "already_configured",
+      refused: expect.objectContaining({ _tag: "InputInvalid", paths: ["/others"], details: [{ origin: "core", text: expect.stringContaining("Claude Code (claude-code)") }] }),
+      before: ["work"],
+      again: expect.objectContaining({ state: "already_configured", alsoConnected: ["claude-code"] }),
+      after: [],
+    });
+  });
+
+  const grokOn = (where: Root, profile: string) => `"mcpServers": { "ownmcp": ${JSON.stringify({ command: where.command, args: ["--client-profile", profile, "--installation", installationOf(where)] })} }`;
+
+  test.each([
+    ["names an assistant whose settings cannot be read", () => "{ not json", "OwnMCP cannot read the settings of Grok Build (grok-build). If Grok Build still uses this profile, it gets its access back too."],
+    ["names an assistant whose settings have comments and name the profile", (where: Root) => `{ // mine\n ${grokOn(where, "work")}, }`, "it also belongs to Grok Build (grok-build), which would get its access back too."],
+    ["asks nothing when settings with comments name another profile", (where: Root) => `{ // mine\n ${grokOn(where, "grok-build")}, }`, undefined],
+    ["asks nothing when settings with comments have no entry", () => "{ // mine\n }", undefined],
+    ["asks nothing when a settings file is empty", () => "", undefined],
+  ])("a connect to a closed profile %s, and asks nothing once the profile is open", async (_, settings, question) => {
+    const where = rootIn("client-connect-others");
+    const file = destinationIn(where, definition("grok-build"));
+    for (const id of ["grok-build", "claude-code"] as const) prepareDirectory(where, definition(id));
+    fs.writeFileSync(file, `{ ${grokOn(where, "work")} }`);
+    const seen = await onDevice(where, (client) =>
+      Effect.gen(function* () {
+        yield* connectsAs(client, "claude-code", "work");
+        yield* client["client connect"]({ client: "grok-build", profile: "work" });
+        yield* client["client undo"]({ client: "grok-build", others: true });
+        fs.writeFileSync(file, settings(where));
+        const asked = yield* Effect.result(connectsAs(client, "claude-code", "work"));
+        const whileAsked = yield* endedIn(client);
+        if (Result.isFailure(asked)) yield* client["client connect"]({ client: "claude-code", profile: "work", others: true });
+        yield* connectsAs(client, "claude-code", "work");
+        return { refusal: Result.isFailure(asked) ? asked.failure : undefined, whileAsked, after: yield* endedIn(client) };
+      }),
+    );
+    expect(seen).toEqual({
+      refusal: question === undefined ? undefined : expect.objectContaining({ _tag: "InputInvalid", paths: ["/others"], details: [{ origin: "core", text: expect.stringContaining(`${question} Nothing was changed.`) }] }),
+      whileAsked: question === undefined ? [] : ["work"],
+      after: [],
+    });
+  });
+
+  test("a connect of an assistant to its own closed profile asks nothing when no other settings name it", async () => {
+    const { answer } = await served(
+      store(),
+      (client) =>
+        Effect.gen(function* () {
+          yield* connectsAs(client, "claude-code", "work");
+          yield* client["client undo"]({ client: "claude-code" });
+          yield* connectsAs(client, "claude-code");
+          return yield* endedIn(client);
+        }),
+      { "claude-code": "work", "codex-cli": "codex-cli" },
+    );
+    expect(answer).toEqual([]);
+  });
+
+  test.each([
+    ["a program with the same name used it yesterday", "claude-code", 1, "default"],
+    ["another program used it yesterday", "codex-mcp-client", 1, undefined],
+    ["a program with the same name used it last 31 days ago", "claude-code", 31, undefined],
+  ])("an undo hints at the default profile when %s: %s, %i days", async (_, label, days, maybeByHand) => {
+    const file = store();
+    const usedAt = new Date(Date.now() - days * 86_400_000).toISOString();
+    const profiles = [
+      { id: "default", label, usedAt, desktopControl: true },
+      { id: "claude-code", label: "claude-code", usedAt, desktopControl: true },
+    ];
+    fs.writeFileSync(file, JSON.stringify({ profiles, chosen: { "claude-code": "claude-code" } }));
+    const { answer } = await served(file, (client) => Effect.all({ undone: client["client undo"]({ client: "claude-code" }), ended: endedIn(client) }));
+    expect({ hint: answer.undone.maybeByHand, ended: answer.ended }).toEqual({ hint: maybeByHand, ended: ["claude-code"] });
+  });
+
+  test("an undo ends the access also when the settings of the assistant cannot be read, and says what is left", async () => {
+    const where = rootIn("client-undo-unreadable");
+    prepareDirectory(where, definition("grok-build"));
+    const file = destinationIn(where, definition("grok-build"));
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { ownmcp: { command: where.command, args: ["--client-profile", "grok-build", "--installation", installationOf(where)] } } }));
+    const seen = await onDevice(where, (client) =>
+      Effect.gen(function* () {
+        yield* client["client connect"]({ client: "grok-build" });
+        fs.writeFileSync(file, "{ not json");
+        return { undone: yield* client["client undo"]({ client: "grok-build" }), ended: yield* endedIn(client) };
+      }),
+    );
+    expect(seen).toEqual({ undone: { state: "entry_left", reason: "unreadable" }, ended: ["grok-build"] });
   });
 
   test("keeps the profile of a connected assistant when the next connect names none, also from another program that reads the file", async () => {

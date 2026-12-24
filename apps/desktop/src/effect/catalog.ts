@@ -200,6 +200,7 @@ const texts: Texts = {
   SettingHistoryUnavailable: () => "There is no earlier value to go back to. You can set the value you want yourself.",
   DesktopAppNotRunning: () => "A part of OwnMCP is not running right now. Quit OwnMCP and open it again.",
   InstallationUnavailable: () => "This assistant is set up for another installation of OwnMCP. Connect the assistant to OwnMCP again.",
+  AssistantDisconnected: () => "This assistant is disconnected from OwnMCP. Connect it again to use it.",
   RecipeRemoved: () => "The integration for this tool was removed. You can use another tool instead.",
   CursorExpired: () => "This list is out of date, so start from the beginning.",
   AccountRequired: (_, { again }) => `More than one of your accounts fits, so choose one first. ${again}`,

@@ -11,7 +11,7 @@ import { ActivityList, ActivityPage, LimitChange, LimitSet, LimitShow, LimitShow
 import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
-import { ConnectRequest, Connected, Detected, Undone, UndoRequest } from "./clients.ts";
+import { ConnectRequest, Connected, Detected, Disconnected, UndoRequest } from "./clients.ts";
 import { connectReport, deletionReport, integrationReport, undoReport } from "./reports.ts";
 
 export type EffectClass = "read" | "write";
@@ -226,17 +226,18 @@ export const settingsSet = action("settings set", {
   error: CatalogError,
 });
 
-export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.optionalKey(Schema.String), usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), desktopControl: Schema.Boolean });
+export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.optionalKey(Schema.String), usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), desktopControl: Schema.Boolean, disconnected: Schema.optionalKey(Schema.Literal(true)) });
 
 export type ClientProfile = typeof ClientProfile.Type;
 
 export const clientList = action("client list", {
-  description: "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use and its desktop-control switch.",
+  description:
+    "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use and its desktop-control switch, and for the owner the assistant programs that client connect gave it to.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
   payload: Schema.Struct({}),
-  success: Schema.Struct({ profiles: Schema.Array(ClientProfile) }),
+  success: Schema.Struct({ profiles: Schema.Array(Schema.Struct({ ...ClientProfile.fields, programs: Schema.optionalKey(Schema.Array(Schema.String)) })) }),
   error: CatalogError,
 });
 
@@ -284,7 +285,7 @@ export const clientDetect = action("client detect", {
 
 export const clientConnect = action("client connect", {
   description:
-    "Adds an entry for OwnMCP to an assistant's settings file where OwnMCP can write it safely, leaving everything else as it is. Otherwise, OwnMCP leaves the settings file untouched and prints the command or entry to add by hand. Running this command again is safe.",
+    "Adds an entry for OwnMCP to an assistant's settings file where OwnMCP can write it safely, leaving everything else as it is. Otherwise, OwnMCP leaves the settings file untouched and prints the command or entry to add by hand. Running this command again is safe. When it would open a closed profile that the settings of another disconnected assistant still name, it changes nothing and names that assistant, unless others is true.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -296,12 +297,12 @@ export const clientConnect = action("client connect", {
 
 export const clientUndo = action("client undo", {
   description:
-    "Removes the registration that client connect made for one assistant program, by its receipt, only while the entry still matches the receipt and only where a dated result qualifies the removal. Otherwise it returns the documented step and leaves the file as it is.",
+    "Ends the access of one assistant program: every profile that client connect gave it since its last undo, and the one its settings name, is closed until client connect opens it again with the rights it had. Its running sessions end, no waiting call of it is sent, and the answer comes once no step of it runs any more, after 60 seconds at most. When another assistant uses one of these profiles, it changes nothing and names it, unless others is true. It names the default profile when a program that gave the same name used it in the last 30 days, which is a hint at a setup by hand and no proof. Then it removes the registration that client connect made, by its receipt, only while the entry still matches the receipt and only where a dated result qualifies the removal. Otherwise it returns the documented step and leaves the file as it is.",
   effect: "write",
   audience: "owner",
   mcp: "none",
   payload: UndoRequest,
-  success: Undone,
+  success: Disconnected,
   error: CatalogError,
   report: undoReport,
 });

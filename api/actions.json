@@ -256,6 +256,18 @@
                 },
                 "desktopControl": {
                   "type": "boolean"
+                },
+                "disconnected": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "programs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
@@ -308,6 +320,12 @@
           },
           "desktopControl": {
             "type": "boolean"
+          },
+          "disconnected": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
           }
         },
         "required": [
@@ -1221,6 +1239,10 @@
             "type": "string",
             "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$",
             "description": "Chooses a new or existing OwnMCP profile that sets what this assistant can use (defaults to its last profile, or the client name on first connect)."
+          },
+          "others": {
+            "type": "boolean",
+            "description": "Set to true to give disconnected assistants whose settings still name this profile, or cannot be read, their access back too. Otherwise nothing changes when there is one, and the answer names them."
           }
         },
         "required": [
@@ -1261,6 +1283,12 @@
               "withoutAccess": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "alsoConnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -1303,6 +1331,12 @@
               "withoutAccess": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "alsoConnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -1333,6 +1367,12 @@
               "withoutAccess": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "alsoConnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -1403,6 +1443,12 @@
               "withoutAccess": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "alsoConnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -1499,6 +1545,10 @@
               "codex-desktop",
               "grok-terminal"
             ]
+          },
+          "others": {
+            "type": "boolean",
+            "description": "Set to true to disconnect the other assistants on the same profile too. Otherwise nothing changes when there is one, and the answer names them."
           }
         },
         "required": [
@@ -1522,6 +1572,20 @@
               },
               "destination": {
                 "type": "string"
+              },
+              "alsoDisconnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "closedProfile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "maybeByHand": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
               }
             },
             "required": [
@@ -1545,6 +1609,20 @@
               },
               "receipt": {
                 "type": "string"
+              },
+              "alsoDisconnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "closedProfile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "maybeByHand": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
               }
             },
             "required": [
@@ -1610,6 +1688,20 @@
               },
               "receipt": {
                 "type": "string"
+              },
+              "alsoDisconnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "closedProfile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "maybeByHand": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
               }
             },
             "required": [
@@ -1675,6 +1767,20 @@
                   "after"
                 ],
                 "additionalProperties": false
+              },
+              "alsoDisconnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "closedProfile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "maybeByHand": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
               }
             },
             "required": [
@@ -1683,6 +1789,44 @@
               "destination",
               "observed",
               "step"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "entry_left"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "changed",
+                  "unreadable",
+                  "failed"
+                ]
+              },
+              "alsoDisconnected": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "closedProfile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "maybeByHand": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              }
+            },
+            "required": [
+              "state",
+              "reason"
             ],
             "additionalProperties": false
           }
@@ -11085,7 +11229,8 @@
                               "enum": [
                                 "removed",
                                 "already_absent",
-                                "unresolved"
+                                "unresolved",
+                                "entry_left"
                               ]
                             }
                           },

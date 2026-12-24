@@ -89,9 +89,9 @@ const requestsAs = (principal: ActionCaller) => {
 };
 
 describe("client connect and client undo without a configurator", () => {
-  test("answer the owner with StoreRefused, and a profile with GrantDenied", async () => {
+  test("answer the owner with StoreRefused on a connect, end the access on an undo, and answer a profile with GrantDenied", async () => {
     expect(await Promise.all([requestsAs(owner), requestsAs(actingAs("default"))])).toEqual([
-      ["StoreRefused", "StoreRefused"],
+      ["StoreRefused", "answered"],
       ["GrantDenied", "GrantDenied"],
     ]);
   });
