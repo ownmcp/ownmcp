@@ -1,7 +1,7 @@
 import { ClientProfile } from "@ownmcp/actions/registry";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { GrantAccess, GrantSave, type IntegrationAction, Principal } from "@ownmcp/contracts/grant";
-import { Effect, Result, Schema, Stream } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { actionOf, commonOrigin, matches, ownOrigins, siteOf, touches } from "../access/actions.ts";
@@ -31,7 +31,7 @@ const IntegrationMessage = UiSchema.TaggedEnum({
   Read: { profile: ClientProfile },
   Failed: { failure: Schema.NullOr(Schema.String) },
   AccessRead: { snapshot: Snapshot },
-  AccessFailed: { error: Schema.NullOr(CatalogError) },
+  AccessFailed: { failure: Schema.NullOr(Schema.String) },
   PickedAccount: { key: Schema.String, checked: Schema.Boolean },
   PickedAll: { checked: Schema.Boolean },
   FocusedChip: { key: Schema.String },
@@ -143,8 +143,8 @@ export const AssistantIntegrationNoDeps = Html.component({
         const evolved = $.evolve({ access: next, accessFailure: null, accessUnread: null });
         return holder($.model.profile) !== null && (access === null || label(access) !== label(next)) ? evolved.emit(named($.model.profile, next)) : evolved;
       },
-      AccessFailed: ({ error }) => {
-        const evolved = $.evolve({ accessUnread: error === null ? null : failureText(error, accessPlace($.props.principal)) });
+      AccessFailed: ({ failure }) => {
+        const evolved = $.evolve({ accessUnread: failure });
         return holder($.model.profile) !== null && access === null ? evolved.emit(named($.model.profile, access)) : evolved;
       },
       PickedAccount: ({ key, checked }) =>
@@ -177,7 +177,7 @@ export const AssistantIntegrationNoDeps = Html.component({
       : []),
     Subscription.make(
       `access ${principal.profile ?? principal.entry}`,
-      accessReads(principal).pipe(Stream.map((result) => (Result.isSuccess(result) ? IntegrationMessage.AccessRead({ snapshot: result.success }) : IntegrationMessage.AccessFailed({ error: result.failure })))),
+      accessReads(principal, accessPlace(principal)).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.AccessFailed(read) : IntegrationMessage.AccessRead({ snapshot: read.answer })))),
     ),
   ],
   view: (h, model) => {
