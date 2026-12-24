@@ -1,9 +1,10 @@
 import type { Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import type { LookupFailure } from "@ownmcp/core/attempt";
 import { region } from "@ownmcp/core/dispatcher";
-import { type Authorities, type Fenced, grantDenied, type GrantDenied, owner, type Principal, profileOf } from "@ownmcp/core/grant";
+import { type Authorities, type CurrentTool, type Fenced, grantDenied, type GrantDenied, idOf, managesAccount, owner, type Principal, profileOf, scopeOf } from "@ownmcp/core/grant";
 import { Effect, Result } from "effect";
 import { inventory } from "./accounts.ts";
-import { Accounts, PlatformTools } from "./admission.ts";
+import { Accounts, PlatformTools, type Written, WrittenTools } from "./admission.ts";
 import { AuthorityGate } from "./gate.ts";
 import { type Caller, type Connection, Profiles, stdio } from "./profiles.ts";
 
@@ -60,3 +61,32 @@ export const connectionFor = (caller: Caller): Effect.Effect<Connection> => (cal
 export const fencedFor = (caller: Caller) => fencedOver(caller, present);
 
 export const fencedOverKnown = (caller: Caller) => fencedOver(caller, everKnown);
+
+const storeLocked: LookupFailure = { _tag: "StoreLocked" };
+
+const writable = (current: Authorities) => current.accounts.map(idOf).filter((account) => !("grant" in current) || managesAccount(current.grant, current.accounts, account));
+
+const withWritten = ({ accounts }: Held, written: ReadonlyArray<Written>): Held => ({
+  accounts,
+  tools: written.flatMap(({ account, tool }) => accounts.flatMap((resource): ReadonlyArray<CurrentTool> => (idOf(resource) === account ? [{ name: tool, effect: "write", integration: resource.integration }] : []))),
+});
+
+const writtenBy = (caller: Caller) =>
+  Effect.gen(function* () {
+    const principal = principalFor(caller);
+    if (Result.isFailure(principal)) return [];
+    const known = yield* fencedOverKnown(caller);
+    const accounts = yield* known((current) => Effect.succeed(writable(current))).pipe(Effect.catchTag("Expired", () => Effect.fail(storeLocked)));
+    return accounts.length === 0 ? [] : yield* (yield* WrittenTools)(scopeOf(principal.success), accounts);
+  });
+
+export const readingWrites = <A>(caller: Caller, read: (fenced: Fenced) => Effect.Effect<A, GrantDenied | LookupFailure>) =>
+  Effect.gen(function* () {
+    return yield* Effect.catchTag(read(yield* fencedOverKnown(caller)), "GrantDenied", (denied) =>
+      Effect.gen(function* () {
+        const written = yield* writtenBy(caller);
+        if (written.length === 0) return yield* Effect.fail(denied);
+        return yield* read(yield* fencedOver(caller, Effect.map(everKnown, (held) => withWritten(held, written))));
+      }),
+    );
+  });
