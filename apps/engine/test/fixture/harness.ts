@@ -317,9 +317,9 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
       listed: () => running.client.listed(),
       granted: (profile: string, level: Level, held: ReadonlyArray<{ readonly account: string; readonly level: Level; readonly exceptions: ReadonlyArray<string> }> = []) =>
         grantOver(running.target, { ...levelled(profile, level), entries: held.map((entry) => ({ kind: "account", integration, ...entry })) }, accounts),
-      paused: async (account: string) => {
+      paused: async (account: string, state = true) => {
         if (running.source === undefined) throw new Error("The accounts of an engine process are fixed.");
-        await Effect.runPromise(SubscriptionRef.update(running.source, (held) => held.map((entry) => (entry.account === account ? enrolled(account, true) : entry))));
+        await Effect.runPromise(SubscriptionRef.update(running.source, (held) => held.map((entry) => (entry.account === account ? enrolled(account, state) : entry))));
       },
       stdio: async (profile: string) => {
         const client = await stdioChild(environment(), profile);

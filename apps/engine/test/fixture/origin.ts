@@ -1,13 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { validateRecipe } from "@ownmcp/format/document";
+import { Effect, Result } from "effect";
 import { storeRows } from "../platform-engine.ts";
-import { composed, composedBehindFront, field, heldOnce, pausedCalls, recipeWithAuth, rewritten } from "./harness.ts";
+import { composed, composedBehindFront, field, type Front, heldOnce, pausedCalls, recipeWithAuth, rewritten } from "./harness.ts";
 
 const composes = (expression: string) => expression.includes("/api/compose") && expression.includes('"send":true');
 
-const readsConversation = (expression: string) => expression.includes('"url":"http://127.0.0.1:8787/api/conversations/c-1"') && expression.includes('"send":true');
+const readsConversation = (id: string) => (expression: string) => expression.includes(`"url":"http://127.0.0.1:8787/api/conversations/${id}"`) && expression.includes('"send":true');
 
 const sends = (expression: string) => expression.includes('"method":"POST"') && expression.includes('"send":true');
+
+const unnamedConversation = () => {
+  const document = JSON.parse(readFileSync(path.join(import.meta.dir, "..", "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8")) as { readonly operations: { readonly getConversation: { subject?: string } } };
+  delete document.operations.getConversation.subject;
+  return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
+};
+
+const asksSession = (method: string, url: URL) => method === "GET" && url.pathname === "/session";
 
 describe("the origin rules of a signed-in account through its Chrome", () => {
   test("a redirect of a read or a write by 302, 307 or a chain gives Redirected after one request, reaches no second origin, and the same write again sends nothing", async () => {
@@ -145,7 +156,7 @@ describe("the origin rules of a signed-in account through its Chrome", () => {
     const seen = await composed({ intercept: paused.intercept }, async ({ call, sent, killChrome, chromeStarts, outcomes }) => {
       await call("whoami", {});
       const { value, requests } = await sent(async () => {
-        const stop = paused.after(readsConversation);
+        const stop = paused.after(readsConversation("c-1"));
         const writing = call("send_message", { conversation: "c-1", text: "hello", intentId: "i-1" });
         await stop.reachedBy(writing);
         killChrome();
@@ -224,6 +235,84 @@ describe("the origin rules of a signed-in account through its Chrome", () => {
     const seeded = ["Message 1", "Message 2", "Message 3"];
     expect(seen).toEqual({ positive: [{ id: "c-1-m4" }, "Pat and Ada"], read: "SessionChanged", write: "SessionChanged", a: [...seeded, "first"], b: seeded, stored: [] });
   }, 120_000);
+
+  test("a read whose reply names no account returns and stores its result only while a stays signed in from the first proof to the second", async () => {
+    type Rule = Parameters<Front["during"]>[0];
+    const paused = pausedCalls();
+    const untouched: Rule = { matches: () => false, answer: (forward) => forward() };
+    const seen = await composedBehindFront({ intercept: paused.intercept }, async ({ call, inTabs, paused: setPaused, replaceDocuments, restart, root, sent }, front) => {
+      await restart(undefined, { recipe: unnamedConversation() });
+      const storedIds = () => storeRows(root, "a", "SELECT id FROM entity WHERE kind = 'conversation' AND id LIKE 'c-%' ORDER BY id");
+      const signInAsB = () => inTabs(`fetch("/session", { method: "POST", body: JSON.stringify({ account: "b" }) }).then((response) => response.status)`);
+      const read = async (id: string, rule: Rule, meanwhile: (running: Promise<unknown>) => Promise<unknown> = async () => undefined) => {
+        await call("whoami", {});
+        let proofs = 0;
+        const counting: Rule = { matches: (method, url) => (asksSession(method, url) && (proofs += 1), false), answer: (forward) => forward() };
+        const { value, requests } = await front.during(rule, () =>
+          front.during(counting, () =>
+            sent(async () => {
+              const running = call("get_conversation", { id });
+              await meanwhile(running);
+              return running;
+            }),
+          ),
+        );
+        return { answer: value.error ?? field(value.result, "title"), proofs, reads: requests.conversation };
+      };
+      const switchedDuring = (id: string, stop: Pick<ReturnType<typeof heldOnce>, "reachedBy" | "release">, rule = untouched) =>
+        read(id, rule, async (running) => {
+          await stop.reachedBy(running);
+          await signInAsB();
+          stop.release();
+        });
+      const switchedAt = (id: string, matches: Rule["matches"]) => {
+        const held = heldOnce(matches);
+        return switchedDuring(id, held, held.rule);
+      };
+      const atSecondProof = (id: string, answer: Rule["answer"]) => {
+        let proofs = 0;
+        return read(id, { matches: (method, url) => asksSession(method, url) && (proofs += 1) === 2, answer });
+      };
+      const pausedDuring = async (id: string) => {
+        const held = heldOnce((method, url) => method === "GET" && url.pathname === `/api/conversations/${id}`);
+        const cut = await read(id, held.rule, async (running) => {
+          await held.reachedBy(running);
+          await setPaused("a");
+          held.release();
+        });
+        const stored = storedIds();
+        await setPaused("a", false);
+        return { ...cut, stored };
+      };
+      const observed = {
+        unchanged: await atSecondProof("c-1", (forward) => forward()),
+        beforeRequest: await switchedAt("c-2", asksSession),
+        beforeReply: await switchedAt("c-2", (method, url) => method === "GET" && url.pathname === "/api/conversations/c-2"),
+        beforeSecondProof: await switchedDuring("c-2", paused.after(readsConversation("c-2"))),
+        replacedDocument: await atSecondProof("c-2", async (forward) => (await replaceDocuments("location.reload()"), forward())),
+        pausedBeforeSecondProof: await pausedDuring("c-3"),
+        resumed: await read("c-3", untouched),
+        redirected: await atSecondProof("c-2", () => new Response(null, { status: 302, headers: { location: "/login" } })),
+        throttled: await atSecondProof("c-2", () => new Response("{}", { status: 429, headers: { "retry-after": "600" } })),
+      };
+      const next = await sent(() => call("get_conversation", { id: "c-2" }));
+      return { ...observed, next: { answer: next.value.error, requests: next.requests }, stored: storedIds() };
+    });
+    const refused = (answer: string) => ({ answer, proofs: 2, reads: 1 });
+    expect(seen).toEqual({
+      unchanged: { answer: "Pat and Ada", proofs: 2, reads: 1 },
+      beforeRequest: refused("SessionChanged"),
+      beforeReply: refused("SessionChanged"),
+      beforeSecondProof: refused("SessionChanged"),
+      replacedDocument: refused("SessionChanged"),
+      pausedBeforeSecondProof: { answer: "AccountPaused", proofs: 1, reads: 1, stored: [["c-1"]] },
+      resumed: { answer: "Kim and Ada", proofs: 2, reads: 1 },
+      redirected: refused("Redirected"),
+      throttled: refused("Cooldown"),
+      next: { answer: "Cooldown", requests: {} },
+      stored: [["c-1"], ["c-3"]],
+    });
+  }, 180_000);
 
   test("when Chrome dies with one write waiting and one applied at the site, the waiting one is never sent, both stay unknown, and neither is sent again", async () => {
     const paused = pausedCalls();

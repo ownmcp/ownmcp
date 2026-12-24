@@ -102,8 +102,6 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
   const probes = new Set([...recipe.origins.values()].map(({ probe }) => probe));
   const none: ReadonlyMap<RoleName, Json> = new Map();
 
-  const qualified = (operation: CompiledOperation) => operation.declaration.subject !== undefined || Object.values(operation.declaration.request?.slots ?? {}).some((slot) => slot.from === "binding");
-
   const requestOf = (
     operation: CompiledOperation,
     input: JsonObject,
@@ -350,7 +348,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       if (stray !== undefined) return Result.fail({ _tag: "RoleUnthreaded", tool: name, role, from: stray });
     }
     const inputFor = (raw: Json) => inputOf(tool, operations, raw);
-    const signedOut = operations.some(qualified) && context.subject === undefined;
+    const signedOut = document.auth.kind !== "anonymous" && context.subject === undefined;
     const screening = context.subject ?? "subject";
     const allowance = { invocation: summary.maxHandoffs, roles: Object.fromEntries(summary.roles.map(({ operation }) => [operation, summary.roles.filter((role) => role.operation === operation).reduce((total, role) => total + role.maxHandoffs, 0)])) };
     const keysOf = (operation: CompiledOperation) => ({ output: defined.success.output, operation: operation.id, origin, class: operation.declaration.class, route: operation.declaration.route, weight: operation.declaration.weight, allowance, summary, signedOut });
