@@ -7,7 +7,7 @@ import { type Disk, onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { fileCredentials } from "../test/mirror-start.ts";
 import { actionOver, enrolled, enrolmentOf, errorClassOf, fixtureSite, grantOver, json, lockSettings, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../test/platform-engine.ts";
-import { enrolmentWith, inRegistry, joinedIn } from "../test/registered-accounts.ts";
+import { enrolmentWith, inRegistry, joinedIn, whileHeld } from "../test/registered-accounts.ts";
 import { freshSelector, layerAccountRegistry, registryFile } from "./account-registry.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
@@ -391,28 +391,6 @@ const overRegistry = async (root: string, options: Parameters<typeof platformAt>
   const engine = runDaemon(platformAt(root, options).place, target, undefined, enrolmentWith(scriptedLease(() => Effect.succeed(site.executor)).lease));
   await engine.announced;
   return { target, site, ask: askingAt(target), stop: engine.stop };
-};
-
-const holder = `
-import { Database } from "bun:sqlite";
-const db = new Database(process.env.REGISTRY);
-if (process.env.ALONE === "yes") db.exec("PRAGMA locking_mode = EXCLUSIVE");
-db.exec("BEGIN IMMEDIATE");
-console.log("held");
-await Bun.stdin.text();
-db.exec("ROLLBACK");
-db.close();
-`.replaceAll("\n", " ");
-
-const whileHeld = async <A>(root: string, use: () => Promise<A>, alone = false) => {
-  const other = Bun.spawn([process.execPath, "-e", holder], { env: { ...process.env, REGISTRY: registryFile(root), ALONE: alone ? "yes" : "no" }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
-  await other.stdout.getReader().read();
-  try {
-    return await use();
-  } finally {
-    void other.stdin.end();
-    await other.exited;
-  }
 };
 
 const statesIn = async (ask: ReturnType<typeof askingAt>) => {

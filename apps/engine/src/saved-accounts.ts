@@ -71,17 +71,22 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
       const logged = <A, E>(what: string, work: Effect.Effect<A, E>) =>
         Effect.tap(Effect.exit(work), (exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.logWarning(`${what}: ${described(Cause.squash(exit.cause))}.`)));
 
-      const cleared = (folder: string) =>
-        logged(
-          "The files of an ended sign-in stay until a later start",
-          Effect.gen(function* () {
-            const row = yield* fence.use((held) => held.removable(folder));
-            if (row === undefined) return;
-            yield* removed(accountLayout(installation, row.folder), table);
-            yield* stores.remove(row);
-            yield* fence.use((held) => held.removed(row));
-          }),
-        );
+      const owed = new Set<Effect.Effect<unknown, unknown>>();
+
+      const owing = <A, E>(work: Effect.Effect<A, E>, again: Effect.Effect<unknown, unknown>) => Effect.onError(work, () => Effect.sync(() => void owed.add(again)));
+
+      const repaid = Effect.suspend(() => Effect.forEach([...owed], (again) => Effect.flatMap(Effect.exit(again), (exit) => Effect.sync(() => void (Exit.isSuccess(exit) && owed.delete(again)))), { discard: true }));
+
+      const emptied = (folder: string) =>
+        Effect.gen(function* () {
+          const row = yield* fence.use((held) => held.removable(folder));
+          if (row === undefined) return;
+          yield* removed(accountLayout(installation, row.folder), table);
+          yield* stores.remove(row);
+          yield* fence.use((held) => held.removed(row));
+        });
+
+      const cleared = (folder: string) => logged("The files of an ended sign-in stay until a later sign-in or start", owing(emptied(folder), emptied(folder)));
 
       const clearing = <A, E, R>(work: (left: Left) => Effect.Effect<A, E, R>) =>
         Effect.suspend(() => {
@@ -133,7 +138,8 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
         }
       };
 
-      const withdrawn = (attempt: string, left: Left) => logged("The end of a sign-in could not be stored", Effect.tap(fence.use((held) => held.withdrawn(attempt)), (removal) => Effect.sync(() => left(removal))));
+      const ended = (account: string, left: Left, end: (held: Fence) => Effect.Effect<Removal | undefined, unknown>) =>
+        logged("The end of a sign-in could not be stored", owing(Effect.map(fence.use(end), left), inTurn(account, (again) => settled(account, again))));
 
       const attempted = (prepared: Prepared, person: Person, limit: AccountLimit, label: string | undefined, account: string, left: Left): Effect.Effect<Published | Moved, CatalogError> =>
         Effect.gen(function* () {
@@ -148,16 +154,18 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
           const number = row?.held?.connection ?? 0;
           yield* unchanging(account);
           if (row !== undefined) yield* created(account);
-          const announced = yield* Effect.onError(fence.use((held) => (row === undefined ? held.claimed(attempt, person, accounts, label) : held.rejoined(attempt, account, number, person.scope))), () => withdrawn(attempt, left));
+          const withdrawn = ended(account, left, (held) => held.withdrawn(attempt));
+          const announced = yield* Effect.onError(fence.use((held) => (row === undefined ? held.claimed(attempt, person, accounts, label) : held.rejoined(attempt, account, number, person.scope))), () => withdrawn);
           if (announced === "taken") return moved;
           if (announced === "ended") return { _tag: "Ended" };
-          const answer = yield* committed(account, number, yield* row === undefined ? registry.enrol(account, integration, limit) : registry.connect(account, number, limit));
+          const publication = yield* Effect.tapError(row === undefined ? registry.enrol(account, integration, limit) : registry.connect(account, number, limit), () => withdrawn);
+          const answer = yield* committed(account, number, publication);
           if (answer._tag !== "Connected") {
-            yield* withdrawn(attempt, left);
+            yield* withdrawn;
             return answer._tag === "Unpublished" ? yield* storeRefused : answer;
           }
           yield* opened(account);
-          yield* logged("The end of a sign-in could not be stored", Effect.tap(fence.use((held) => held.finished(attempt)), (removal) => Effect.sync(() => left(removal))));
+          yield* ended(account, left, (held) => held.finished(attempt));
           return answer;
         });
 
@@ -188,15 +196,18 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
           }),
         );
 
-      const inSettledTurn = <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => clearing((left) => turns.inTurn(account, Effect.andThen(Effect.uninterruptible(settled(account, left)), work)));
+      const inSettledTurn = <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.tap(clearing((left) => turns.inTurn(account, Effect.andThen(Effect.uninterruptible(settled(account, left)), work))), () => Effect.uninterruptible(repaid));
 
-      const abandon = (attempt: string) => clearing((left) => Effect.uninterruptible(Effect.map(fence.use((held) => held.abandoned(attempt)), left)));
+      const abandoned = (attempt: string) => clearing((left) => Effect.uninterruptible(Effect.map(fence.use((held) => held.abandoned(attempt)), left)));
+
+      const abandon = (attempt: string) => owing(abandoned(attempt), abandoned(attempt));
 
       const prepare = (integration: string) =>
         Effect.uninterruptible(
           Effect.gen(function* () {
             yield* registry.known;
             yield* stores.ensure;
+            yield* repaid;
             const attempt = Bun.randomUUIDv7();
             const folder = freshSelector();
             const written = Effect.andThen(fence.use((held) => held.proposed(attempt, folder, firstGeneration)), Effect.mapError(stores.create(folder, firstGeneration), withoutFolder));
