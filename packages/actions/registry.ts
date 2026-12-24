@@ -367,7 +367,7 @@ export const accountDeleteData = action("account delete-data", {
     "Deletes stored data of one disconnected account by class and returns each class with its result. The class mirror is the stored content of the site with its search index and its key. The class browser is the browser folder of the account with its sign-in. A class that cannot be deleted yet is held with its cause. ownmcp tries it again every 30 seconds and at its next start. A class that still has data and was not named is retained: the account stays disconnected, and it cannot be connected while another class is held. Once nothing but held classes is left, the state is deleting: the account takes no call, no pause and no connection, and a new sign-in makes a new account. Once no class has data left, the state is erased, and the account leaves account list for good. The record of its writes, its grants, its limits and their history stay. A connected account is refused. Disconnect it first.",
   effect: "write",
   audience: "owner",
-  mcp: "desktopControl",
+  mcp: "none",
   payload: DataDeletionRequest,
   success: DataDeletion,
   error: CatalogError,
