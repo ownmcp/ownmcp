@@ -10,6 +10,7 @@ import { processTable } from "../processes.ts";
 import type { Layout } from "../profile.ts";
 import { generation, stopSteps } from "../supervisor.ts";
 import { foreground } from "./foreground.ts";
+import { suspend, suspended } from "./hold.ts";
 import { alive, holders, run, withData } from "./support.ts";
 
 const userDumps =
@@ -94,32 +95,6 @@ const describeLeftovers = async (pids: ReadonlyArray<number>) => {
   const later = new Set((await Effect.runPromise(processTable())).map((entry) => entry.pid));
   return described.map((entry) => ({ ...entry, listedAfter10s: later.has(entry.pid) }));
 };
-
-const suspend = (pid: number) => {
-  const kernel = dlopen("kernel32.dll", { OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr }, CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 } }).symbols;
-  const { NtSuspendProcess } = dlopen("ntdll.dll", { NtSuspendProcess: { args: [FFIType.ptr], returns: FFIType.i32 } }).symbols;
-  const handle = kernel.OpenProcess(0x0800, 0, pid);
-  if (!handle) throw new Error(`OpenProcess failed for ${pid}`);
-  try {
-    if (NtSuspendProcess(handle) !== 0) throw new Error(`NtSuspendProcess failed for ${pid}`);
-  } finally {
-    kernel.CloseHandle(handle);
-  }
-};
-
-const stopped = (pid: number) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      process.kill(pid, "SIGSTOP");
-      let running = false;
-      return Effect.sync(() => {
-        if (running) return;
-        running = true;
-        process.kill(pid, "SIGCONT");
-      });
-    }),
-    (resume) => resume,
-  );
 
 let executable = "";
 let anchor: Bun.Subprocess | undefined;
@@ -447,7 +422,7 @@ describe("the installed Google Chrome Stable", () => {
         Effect.scoped(
           Effect.gen(function* () {
             const started = yield* generation({ executable, layout, admission: Effect.void });
-            const resume = yield* stopped(started.pid);
+            const resume = yield* suspended(started.pid);
             yield* Effect.forkScoped(Effect.andThen(Effect.sleep(Duration.seconds(45)), resume));
             const answer = yield* Effect.result(started.call("Target.createTarget", { url: "about:blank", background: true }));
             yield* resume;
@@ -476,7 +451,7 @@ describe("the installed Google Chrome Stable", () => {
                 yield* started.call("Target.createTarget", { url: "about:blank", background: true });
                 yield* preferencesWritten(layout);
                 yield* started.call("Storage.setCookies", { cookies: [{ ...cookie, expires: Date.now() / 1000 + 86_400 }] });
-                const resume = yield* Scope.provide(stopped(started.pid), outer);
+                const resume = yield* Scope.provide(suspended(started.pid), outer);
                 yield* Effect.forkIn(Effect.andThen(Effect.sleep(Duration.seconds(8)), resume), outer);
                 return started;
               }),
