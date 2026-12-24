@@ -1,0 +1,142 @@
+import type { ListedWrite } from "@ownmcp/contracts/attempt";
+import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
+import type { ActivityChange, LimitRow } from "@ownmcp/contracts/settings";
+import { actionTitle } from "./access/actions.ts";
+import { amountText } from "./limits.ts";
+
+export type LimitWords = Pick<LimitRow, "label" | "window">;
+
+export type Names = {
+  readonly site: (integration: string | null) => string | null;
+  readonly siteOf: (account: string) => string | null;
+  readonly assistant: (profile: string) => string;
+  readonly program: (client: string) => string;
+  readonly limit: (change: { readonly account: string; readonly key: LimitRow["key"]; readonly name: string | null }) => LimitWords | null;
+};
+
+export type Told = { readonly sentence: string; readonly word: string | null; readonly result: string | null };
+
+export const activityCopy = {
+  you: "You",
+  goneAssistant: "An assistant that is no longer on this device",
+  goneAccount: "an account you removed",
+  running: "Running",
+  unclear: "Unclear",
+  notDone: "Not done",
+  unfinished: "Did not finish",
+  done: "Done",
+  noValues: "OwnMCP did not keep the values of this change.",
+  empty: { title: "Nothing yet", text: "When an assistant sends or changes something, it shows up here." },
+  earlier: "Show earlier",
+  restore: "Restore",
+} as const;
+
+const quoted = (words: string) => `“${words}”`;
+
+const onSite = (site: string | null) => (site === null ? "" : ` on ${site}`);
+
+const accountOn = (site: string | null) => (site === null ? "an account" : `the ${site} account`);
+
+const verbs: { readonly [S in ListedWrite["state"]]: string } = { pending: "Using", not_sent: "Tried", rejected: "Tried", maybe_committed: "Used", committed: "Used" };
+
+const words: { readonly [S in ListedWrite["state"]]: string | null } = { pending: activityCopy.running, not_sent: activityCopy.notDone, rejected: activityCopy.notDone, maybe_committed: activityCopy.unclear, committed: null };
+
+const resultOf = (state: ListedWrite["state"], site: string) => {
+  switch (state) {
+    case "pending":
+      return activityCopy.running;
+    case "committed":
+      return activityCopy.done;
+    case "maybe_committed":
+      return `OwnMCP could not confirm this, so it may have gone through or not. Look on ${site} before you ask again.`;
+    case "not_sent":
+    case "rejected":
+      return `This did not go through, so nothing changed on ${site}.`;
+  }
+};
+
+export const writeTold = ({ tool, integration, state }: Pick<ListedWrite, "tool" | "integration" | "state">, names: Names): Told => {
+  const site = names.site(integration);
+  return {
+    sentence: tool === null ? `Changed something${onSite(site)}` : `${verbs[state]} ${quoted(actionTitle(tool))}${onSite(site)}`,
+    word: words[state],
+    result: resultOf(state, site ?? "the site"),
+  };
+};
+
+const limitSentence = (change: Extract<ActivityChange, { readonly setting: "limit" }>, names: Names) => {
+  const site = names.siteOf(change.account);
+  const held = names.limit(change);
+  const what = change.key === "day" ? "all actions" : (held?.label ?? change.name ?? "all actions");
+  const limit = `the ${site === null ? "" : `${site} `}limit for ${what}`;
+  const verb = change.action === "restore" ? "Restored" : "Changed";
+  if (change.history !== "retained") return `${verb} ${limit}`;
+  const after = amountText(change.values.after, held?.window ?? null);
+  return change.action === "restore" ? `${verb} ${limit} to ${after}` : `${verb} ${limit} from ${amountText(change.values.before, null)} to ${after}`;
+};
+
+const timesVerbs = { setRule: "Changed the", restore: "Restored the", replace: "Changed all", off: "Turned off the" } as const;
+
+export const changeTold = (change: ActivityChange, names: Names): Told => {
+  const site = names.siteOf(change.account);
+  return {
+    sentence: change.setting === "limit" ? limitSentence(change, names) : `${timesVerbs[change.action]} active times${site === null ? "" : ` of ${site}`}`,
+    word: null,
+    result: change.history === "retained" ? null : activityCopy.noValues,
+  };
+};
+
+type Deed = { readonly done: string; readonly plain: string };
+
+const deed = (done: string, plain: string, rest: string): Deed => ({ done: `${done} ${rest}`, plain: `${plain} ${rest}` });
+
+const switched = (on: boolean, label: string) => (on ? deed("Turned on", "turn on", label) : deed("Turned off", "turn off", label));
+
+const byHand = ({ outcome }: { readonly outcome: { readonly kind: string } }) => "state" in outcome && outcome.state === "client_managed";
+
+const signIn = ({ target, outcome }: Extract<DeviceAttempt, { readonly action: "account connect" }>, names: Names): Deed => {
+  const site = "integration" in target ? names.site(target.integration) : "account" in target ? names.siteOf(target.account) : null;
+  const to = site === null ? "" : ` to ${site}`;
+  if (outcome.kind === "returned" && outcome.state === "connected") return deed("Connected", "connect", accountOn(site));
+  if ("attempt" in target || (outcome.kind === "returned" && outcome.state === "cancelled")) return deed("Cancelled", "cancel", `a sign-in${to}`);
+  return deed("Started", "start", `a sign-in${to}`);
+};
+
+const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
+  switch (attempt.action) {
+    case "settings set":
+      return switched(attempt.wanted, quoted("Open at login"));
+    case "client group":
+      return switched(attempt.wanted, `${quoted("Change OwnMCP settings")} for ${names.assistant(attempt.target)}`);
+    case "client grant":
+      return deed("Changed", "change", `what ${attempt.target.entry === "stdio" ? names.assistant(attempt.target.profile) : "this app"} can use`);
+    case "client connect":
+      return byHand(attempt) ? deed("Showed", "show", `how to connect ${names.program(attempt.target)}`) : deed("Connected", "connect", names.program(attempt.target));
+    case "client undo":
+      return byHand(attempt) ? deed("Showed", "show", `how to remove OwnMCP from ${names.program(attempt.target)}`) : deed("Removed", "remove", `OwnMCP from ${names.program(attempt.target)}`);
+    case "account pause":
+      return deed("Paused", "pause", accountOn(names.siteOf(attempt.target)));
+    case "account resume":
+      return deed("Resumed", "resume", accountOn(names.siteOf(attempt.target)));
+    case "account disconnect":
+      return deed("Disconnected", "disconnect", accountOn(names.siteOf(attempt.target)));
+    case "account connect":
+      return signIn(attempt, names);
+    case "account delete-data":
+      return deed("Deleted", "delete", `the data of ${accountOn(names.siteOf(attempt.target))}`);
+    case "storage reclaim":
+      return deed("Cleared", "clear", "temporary files");
+  }
+};
+
+const endOf = ({ outcome }: DeviceAttempt): string | null => {
+  if (outcome.kind === "unknown" || ("state" in outcome && outcome.state === "unresolved")) return activityCopy.unclear;
+  if (outcome.kind === "failed" || outcome.kind === "refused") return activityCopy.unfinished;
+  return ("held" in outcome && outcome.held.length > 0) || ("remaining" in outcome && outcome.remaining > 0) ? activityCopy.unfinished : null;
+};
+
+export const deviceTold = (attempt: DeviceAttempt, names: Names): Told => {
+  const { done, plain } = deedOf(attempt, names);
+  const word = endOf(attempt);
+  return { sentence: word === null ? done : `Tried to ${plain}`, word, result: word ?? activityCopy.done };
+};

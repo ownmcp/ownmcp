@@ -15,10 +15,12 @@ const windows: Readonly<Record<LimitRow["window"], string>> = { minute: "a minut
 
 const count = new Intl.NumberFormat("en");
 
+export const amountText = (limit: number, window: LimitRow["window"] | null) => (window === null ? count.format(limit) : `${count.format(limit)} ${windows[window]}`);
+
 const copy = {
   title: "Limits",
   dayTotal: "All actions together",
-  amount: (limit: number, window: LimitRow["window"]) => `${count.format(limit)} ${windows[window]}`,
+  amount: amountText,
   elsewhere: "This limit was changed somewhere else, so your change was not saved. The slider shows the current value.",
 };
 
