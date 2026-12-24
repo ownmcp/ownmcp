@@ -485,7 +485,7 @@ export const pagesIn = ({ chrome }: Watched) =>
 
 const Attached = Schema.Struct({ sessionId: Schema.String });
 
-const Drawn = Schema.Struct({ origin: Schema.String, visibility: Schema.String, focus: Schema.Boolean, sized: Schema.Boolean, frame: Schema.Boolean });
+const Drawn = Schema.Struct({ origin: Schema.String, visibility: Schema.String, focus: Schema.Boolean, webdriver: Schema.Boolean, sized: Schema.Boolean, frame: Schema.Boolean });
 
 const windowed = process.platform === "darwin" ? "true" : "outerHeight > innerHeight";
 
@@ -493,11 +493,12 @@ const drawing = `(async () => ({
   origin: location.origin,
   visibility: document.visibilityState,
   focus: document.hasFocus(),
+  webdriver: navigator.webdriver,
   sized: [innerWidth, innerHeight, outerWidth, outerHeight].every((size) => size > 0) && ${windowed},
   frame: await new Promise((resolve) => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(false), 1500); }),
 }))()`;
 
-export const drawn = (origin: string): typeof Drawn.Type => ({ origin, visibility: "visible", focus: true, sized: true, frame: true });
+export const drawn = (origin: string): typeof Drawn.Type => ({ origin, visibility: "visible", focus: true, webdriver: false, sized: true, frame: true });
 
 export const evaluatedIn = <A>({ chrome, made, closed }: Watched, expression: string, value: Schema.Codec<A>) =>
   Effect.runPromise(

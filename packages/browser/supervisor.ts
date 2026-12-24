@@ -166,6 +166,7 @@ const chromeArguments = (layout: Layout, keepsSignIn: boolean) => [
   "--no-default-browser-check",
   "--no-startup-window",
   "--disable-background-networking",
+  "--disable-blink-features=AutomationControlled",
   ...(process.platform === "darwin" ? ["--noerrdialogs"] : []),
   ...(keepsSignIn ? ["--restore-last-session"] : []),
 ];
