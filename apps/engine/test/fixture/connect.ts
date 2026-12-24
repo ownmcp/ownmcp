@@ -10,9 +10,10 @@ import { chromeBrowser, type ConnectEngine, connectEngineAt, type ConnectOptions
 import { siteRecipeWith } from "../edited-recipe.ts";
 import { scratch } from "../harness.ts";
 import { actionOver, callAction, integration, testEndpoint, watching } from "../platform-engine.ts";
-import { answerOf, until } from "../registered-accounts.ts";
+import { answerOf, gate, until } from "../registered-accounts.ts";
+import type { Instrument } from "../../src/lease.ts";
 import { foldersIn, inFenceFile, keysIn, storesIn } from "../saved-accounts.ts";
-import { behindFront, type Front } from "./harness.ts";
+import { behindFront, type Front, heldOnce, pausedCalls } from "./harness.ts";
 import { closeByPerson, evaluateIn, settles, signedInAs } from "./person.ts";
 
 const closers: Array<() => Promise<unknown>> = [];
@@ -27,10 +28,12 @@ const siteRunning = async () => {
   return runtime.runPromise(FixtureSite);
 };
 
-const worldAt = async (label: string, origin: string, recipes?: ConnectOptions["recipes"]) => {
+type Beside = { readonly intercept?: Parameters<typeof watching>[0]; readonly around?: Instrument };
+
+const worldAt = async (label: string, origin: string, recipes?: ConnectOptions["recipes"], { intercept, around = (_, chrome) => Effect.succeed(chrome) }: Beside = {}) => {
   const root = scratch(`connect-chrome-${label}`);
-  const watch = watching();
-  const engine = await connectEngineAt(root, chromeBrowser(root, watch.instrument), { chromes: "installed", ...(recipes === undefined ? {} : { recipes }) });
+  const watch = watching(intercept);
+  const engine = await connectEngineAt(root, chromeBrowser(root, (account, chrome) => Effect.flatMap(around(account, chrome), (held) => watch.instrument(account, held))), { chromes: "installed", ...(recipes === undefined ? {} : { recipes }) });
   closers.push(engine.stop);
   const windowOf = async (attempt: string) => {
     const reply = await engine.waits(attempt);
@@ -58,7 +61,7 @@ const worldAt = async (label: string, origin: string, recipes?: ConnectOptions["
     await evaluateIn(at, signedInAs(person));
     return { before, end: await closes(attempt, at) };
   };
-  const call = (tool: string, account: string, input = {}) => answerOf(actionOver(engine.target, "tool call", { tool, account, input }));
+  const call = (tool: string, account: string, input = {}, intentId?: string) => answerOf(actionOver(engine.target, "tool call", { tool, account, input, ...(intentId === undefined ? {} : { intentId }) }));
   const added = async () => {
     const { before, end } = await signsIn(await engine.start({ integration }), "a");
     if (!("account" in end)) throw new Error(`The account did not connect: ${JSON.stringify(end)}.`);
@@ -74,15 +77,35 @@ const worldOf = async (label: string, recipes?: ConnectOptions["recipes"]) => {
 
 type Rule = Parameters<Front["during"]>[0];
 
-const atCheck = (reached = async () => {}): Rule => ({
-  matches: (method, url) => method === "GET" && url.pathname === "/session",
+const asksSession: Rule["matches"] = (method, url) => method === "GET" && url.pathname === "/session";
+
+const sentTo = (location: string, reached = async () => {}): Rule => ({
+  matches: asksSession,
   answer: async () => {
     await reached();
-    return new Response(null, { status: 302, headers: { location: "/checkpoint/challenge" } });
+    return new Response(null, { status: 302, headers: { location } });
   },
 });
 
-const checkedRecipes = new Map([[integration, siteRecipeWith({ "auth.checkpoint": [{ location: "/checkpoint/challenge" }] })]]);
+const atCheck = (reached?: () => Promise<void>) => sentTo("/checkpoint/challenge", reached);
+
+const checkedRecipes = new Map([[integration, siteRecipeWith({ "auth.checkpoint": [{ location: "/checkpoint/challenge" }], "auth.signedOut": [{ location: "/login" }] })]]);
+
+const versionHeld = (nth: number, side: "before" | "after") => {
+  const held = gate();
+  let [armed, asked] = [false, 0];
+  const intercept: NonNullable<Beside["intercept"]> = (_, chrome) => (method, params, sessionId, within) =>
+    Effect.suspend(() => {
+      const reply = chrome.call(method, params, sessionId, within);
+      if (!armed || method !== "Browser.getVersion") return reply;
+      asked += 1;
+      if (asked !== nth) return reply;
+      return side === "before" ? Effect.andThen(held.wait, reply) : Effect.tap(reply, () => held.wait);
+    });
+  return { intercept, reached: held.reached, open: held.open, arm: () => void (armed = true) };
+};
+
+const allStopped = ({ watched }: ReturnType<typeof watching>) => watched().every(({ stopped }) => stopped);
 
 const frontOrigin = `http://127.0.0.1:${fixedPorts.origin}`;
 
@@ -251,7 +274,7 @@ describe("the Chrome of an account at a security check", () => {
       const asking: Rule = { matches: (method, url) => method === "GET" && url.pathname === "/", answer: () => new Response(`<!doctype html><title>News</title><script>setInterval(() => fetch("/news"), 200)</script>`, { headers: { "content-type": "text/html" } }) };
       const told: Rule = { matches: (_, url) => ((asked += 1), url.pathname === "/news" && (news += 1) > 0), answer: () => new Response(null, { status: 204 }) };
       const silent = async () => {
-        await settles(async () => watch.watched().every(({ stopped }) => stopped), "The end of Chrome");
+        await settles(async () => allStopped(watch), "The end of Chrome");
         const before = asked;
         await Bun.sleep(2_000);
         return asked - before;
@@ -293,5 +316,106 @@ describe("the Chrome of an account at a security check", () => {
     });
     const reads = process.platform === "darwin";
     expect(seen).toEqual({ answer: reads ? "AccountCheckpoint" : "SessionUnavailable", during: ["waiting", [reads ? "checkpoint" : "active"]], end: "connected", next: expect.objectContaining({ result: { id: "a" } }) });
+  }, 120_000);
+
+  test("ends after a write that was being prepared when another call met the check: the write names the check and sends nothing, and the same write is sent once after a repair", async () => {
+    const paused = pausedCalls();
+    const seen = await behindFront(async (front) => {
+      const { added, engine, watch, signsIn, call } = await worldAt("prepared-at-check", frontOrigin, checkedRecipes, { intercept: paused.intercept });
+      const { account } = await added();
+      const write = () => call("send_message", account, { conversation: "c-1", text: "hello" }, "i-1");
+      const sent = () => front.requests().filter((request) => request.startsWith("POST ") && request.endsWith("/messages")).length;
+      const preparing = paused.before((expression) => expression.includes('"method":"POST"') && expression.includes('"send":false'));
+      const writing = write();
+      await preparing.reachedBy(writing);
+      const beside = await front.during(atCheck(), () => call("whoami", account));
+      await Bun.sleep(1_000);
+      preparing.release();
+      const stopped = { answer: await writing, sent: sent() };
+      await settles(async () => allStopped(watch), "The end of Chrome");
+      const repaired = stateOf((await signsIn(await engine.start({ account }), "a")).end);
+      return { beside, stopped, repaired, again: await write(), sent: sent() };
+    });
+    expect(seen).toEqual({ beside: "AccountCheckpoint", stopped: { answer: "AccountCheckpoint", sent: 0 }, repaired: "connected", again: expect.objectContaining({ result: { id: expect.any(String) } }), sent: 1 });
+  }, 120_000);
+
+  test.each(["the old Chrome ends", "a new one starts", "it asks the site"] as const)("does not run on after a repair that is cancelled while %s", async (step) => {
+    const held = gate();
+    let holding: "end" | "start" | undefined;
+    const waits = (at: "end" | "start") => Effect.suspend(() => (holding === at ? held.wait : Effect.void));
+    const seen = await behindFront(async (front) => {
+      const { root, added, engine, watch, call } = await worldAt(`cancelled-${step.replaceAll(" ", "-")}`, frontOrigin, checkedRecipes, {
+        around: (_, chrome) => Effect.as(Effect.andThen(Effect.addFinalizer(() => waits("end")), waits("start")), chrome),
+      });
+      const { account } = await added();
+      await call("whoami", account);
+      const [folder = ""] = foldersIn(root);
+      if (step === "the old Chrome ends") holding = "end";
+      const marked = await front.during(sentTo("/login"), () => call("whoami", account));
+      if (step === "the old Chrome ends") await held.reached;
+      else await settles(async () => allStopped(watch), "The end of Chrome");
+      if (step === "a new one starts") holding = "start";
+      const asked = heldOnce(asksSession);
+      const starts = watch.watched().length;
+      const cancelled = await front.during(asked.rule, async () => {
+        const attempt = await engine.start({ account });
+        if (step === "a new one starts") await held.reached;
+        if (step === "it asks the site") await asked.reachedBy(engine.ends(attempt));
+        await Bun.sleep(500);
+        const reply = stateOf(await engine.cancel(attempt));
+        await Bun.sleep(500);
+        held.open();
+        asked.release();
+        await Bun.sleep(3_000);
+        return reply;
+      });
+      const gone = await until(async () => allStopped(watch) && (await holdersIn(root, folder)) === 0);
+      return { marked, cancelled, gone, started: watch.watched().length - starts, listed: (await engine.list()).accounts.map(({ state }) => state) };
+    });
+    expect(seen).toEqual({ marked: "SignedOut", cancelled: "cancelled", gone: true, started: step === "the old Chrome ends" ? 0 : 1, listed: ["signedOut"] });
+  }, 120_000);
+
+  test("does not start again for a call that was fetching it when another call met the check", async () => {
+    const held = versionHeld(1, "before");
+    const seen = await behindFront(async (front) => {
+      const { added, watch, call } = await worldAt("fetched-at-check", frontOrigin, checkedRecipes, { intercept: held.intercept });
+      const { account } = await added();
+      await call("whoami", account);
+      const starts = watch.watched().length;
+      held.arm();
+      const fetching = call("whoami", account);
+      await held.reached;
+      const beside = await front.during(atCheck(), () => call("whoami", account));
+      await settles(async () => allStopped(watch), "The end of Chrome");
+      held.open();
+      const answer = await fetching;
+      await Bun.sleep(3_000);
+      return { beside, answer, started: watch.watched().length - starts, gone: await until(async () => allStopped(watch)) };
+    });
+    expect(seen).toEqual({ beside: "AccountCheckpoint", answer: "AccountCheckpoint", started: 0, gone: true });
+  }, 120_000);
+
+  test.skipIf(process.platform !== "darwin")("starts again for a sign-in window when a call that met the login page ended it right before the window opened", async () => {
+    const held = versionHeld(2, "after");
+    const seen = await behindFront(async (front) => {
+      const { added, engine, watch, windowOf, closes, call } = await worldAt("ended-before-window", frontOrigin, checkedRecipes, { intercept: held.intercept });
+      const { account } = await added();
+      await call("whoami", account);
+      const reading = watch.watched().at(-1);
+      const page = reading?.made[0];
+      if (reading === undefined || page === undefined) throw new Error("No Chrome reads for the account.");
+      await evaluateIn({ generation: reading, page }, `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`);
+      held.arm();
+      const attempt = await engine.start({ account });
+      await held.reached;
+      const answer = await front.during(sentTo("/login"), () => call("whoami", account));
+      await settles(async () => allStopped(watch), "The end of Chrome");
+      const chromes = watch.watched().length;
+      held.open();
+      const at = await windowOf(attempt);
+      await evaluateIn(at, signedInAs("a"));
+      return { answer, end: stateOf(await closes(attempt, at)), started: watch.watched().length - chromes, next: await call("whoami", account) };
+    });
+    expect(seen).toEqual({ answer: "SignedOut", end: "connected", started: 1, next: expect.objectContaining({ result: { id: "a" } }) });
   }, 120_000);
 });

@@ -311,7 +311,7 @@ const gated = (inner: Executor, allowance: Allowance, charging: Charging, whileO
   const read = pass(inner.read, false);
   const write = pass(inner.write, true);
   return {
-    prepare: (request) => whileOpen(inner.prepare({ ...request, ...watched })),
+    prepare: (request) => whileOpen(Effect.andThen(over, inner.prepare({ ...request, ...watched }))),
     read: (request) => whileOpen(Effect.andThen(over, read(request))),
     write: (request) => Effect.andThen(over, write(request)),
   };
@@ -517,7 +517,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const leased = <A, E, R>(binding: Binding, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const acquired = yield* Effect.result(whileOpen(Effect.andThen(unmarked, lease.acquire(binding.origin))).pipe(Effect.onInterrupt(() => Effect.ignore(journal.release(claim, "sessionLost", "as_is")))));
+          const acquired = yield* Effect.result(whileOpen(Effect.andThen(unmarked, Effect.catch(lease.acquire(binding.origin), (failure) => Effect.andThen(unmarked, Effect.fail(failure))))).pipe(Effect.onInterrupt(() => Effect.ignore(journal.release(claim, "sessionLost", "as_is")))));
           if (Result.isFailure(acquired)) return yield* released(claim, acquired.failure);
           const performed = new Map<string, number>();
           const charging: Charging = { chargeOf: chargesOf(binding), spend: ({ role, units }) => Effect.orDie(journal.spend(claim, role, units)), performed };

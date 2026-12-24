@@ -1804,6 +1804,35 @@ describe("a pause of the account during a dispatch", () => {
     expect(observed).toEqual({ outcome: atCheckpoint, sent: 0 });
   });
 
+  test("a browser that a mark ends before a read or before the preparation of a write names the mark, and the write stays repeatable", async () => {
+    const lost = new SessionUnavailable({ account: session.account });
+    const reading = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const { mark, bound } = markedAt();
+        const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, bound, limitsOf(), always, { acquire: () => Effect.andThen(mark, Effect.fail(lost)) }));
+        return { outcome: yield* call("conversation_read", {}), sent: origin.sent().length, claims: yield* claimsOf(journal) };
+      }),
+    );
+    const writing = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const { mark, bound } = markedAt();
+        const executor: Executor = {
+          ...origin.executor,
+          read: (request) => Effect.tap(origin.executor.read(request), () => (request.operation === "csrf.token" ? mark : Effect.void)),
+          prepare: () => Effect.fail(lost),
+        };
+        const outcome = yield* callOf(yield* dispatcherOf(journal, executor, {}, bound))("message_send", { text: "hello" });
+        return { outcome, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect({ reading, writing }).toEqual({
+      reading: { outcome: atCheckpoint, sent: 0, claims: [["released", "not_sent"]] },
+      writing: { outcome: atCheckpoint, mutations: 0, claims: [["released", "not_sent"]] },
+    });
+  });
+
   test("a mark after the admission starts no browser and releases the claim, and a hold or a pause beside it gives way to the mark or hides it", async () => {
     const marked = (beside: "nothing" | "hold" | "pause") =>
       fresh((journal) =>
