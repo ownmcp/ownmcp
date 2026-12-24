@@ -5,7 +5,7 @@ type Case = { readonly path: string; readonly phase?: string; readonly shown?: (
 
 const cases: readonly Case[] = [
   { path: "/inbox" },
-  { path: "/activity" },
+  { path: "/activity", phase: "running", shown: (page) => [page.getByText("Nothing yet", { exact: true })] },
   { path: "/accounts", phase: "running", shown: (page) => [page.getByText("alex-morgan-consulting", { exact: true })] },
   { path: "/accounts/alex-morgan", phase: "running", shown: (page) => [page.getByRole("switch"), page.getByRole("button", { name: "Copy identifier" })] },
   { path: "/assistants", phase: "running", shown: (page) => [page.getByRole("link", { name: /Claude Desktop/ })] },

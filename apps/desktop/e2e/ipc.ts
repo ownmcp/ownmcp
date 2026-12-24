@@ -1,8 +1,10 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
+import type { ListedWrite } from "@ownmcp/contracts/attempt";
+import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState, Grant, Principal } from "@ownmcp/contracts/grant";
-import type { LimitChange, LimitEdit, LimitRow, RuleShown, ScheduleChange, ScheduleReplacement, ScheduleShown } from "@ownmcp/contracts/settings";
+import type { ActivityChange, LimitChange, LimitEdit, LimitRow, RuleShown, ScheduleChange, ScheduleReplacement, ScheduleShown } from "@ownmcp/contracts/settings";
 import type { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { checkGrant, listed } from "@ownmcp/core/grant";
 import { Result } from "effect";
@@ -53,6 +55,14 @@ type Answered = { readonly state: AccountState } | { readonly refused: CatalogEr
 
 type Deleting = Omit<DataDeletion, "account"> | { readonly refused: CatalogError };
 
+type Activity = {
+  readonly writes: ReadonlyArray<typeof ListedWrite.Encoded>;
+  readonly changes: Readonly<Record<string, ReadonlyArray<typeof ActivityChange.Encoded>>>;
+  readonly device: ReadonlyArray<typeof DeviceAttempt.Encoded>;
+  readonly journalSince: string | null;
+  readonly refused: Readonly<Record<string, CatalogError>>;
+};
+
 export type MockedShell = {
   answering: boolean;
   holding: readonly string[];
@@ -72,6 +82,7 @@ export type MockedShell = {
   limits: Limited;
   schedule: Scheduled;
   deletion: Deleting;
+  activity: Activity;
   refusing: unknown;
   readonly saves: unknown[];
   readonly resumes: string[];
@@ -306,6 +317,28 @@ const deletedData = (payload: unknown): unknown => {
   return { account, ...deletion };
 };
 
+const pageAfter = <Item>(items: ReadonlyArray<Item>, idOf: (item: Item) => string, payload: unknown): { readonly page: ReadonlyArray<Item>; readonly cursor: string | null } | { readonly refused: CatalogError } => {
+  const [cursor, limit]: readonly [unknown, unknown] = [channelOf(payload, "cursor"), channelOf(payload, "limit")];
+  const start = cursor === undefined ? 0 : items.findIndex((item) => idOf(item) === cursor) + 1;
+  if (cursor !== undefined && start === 0) return { refused: { _tag: "CursorExpired" } };
+  const page = items.slice(start, start + (typeof limit === "number" ? limit : 20));
+  const last = page.at(-1);
+  return { page, cursor: last === undefined || start + page.length === items.length ? null : idOf(last) };
+};
+
+const listedActivity = (tag: "activity writes" | "activity list" | "activity device", payload: unknown): unknown => {
+  const { writes, changes, device, journalSince, refused } = window.ownmcpShell.activity;
+  const refusal = refused[channelOf(payload, "cursor") === undefined ? tag : `${tag} further`] ?? refused[tag];
+  if (refusal !== undefined) return { refused: refusal };
+  if (tag === "activity device") return { attempts: device };
+  if (tag === "activity writes") {
+    const read = pageAfter(writes, ({ attemptId }) => attemptId, payload);
+    return "refused" in read ? read : { writes: read.page, cursor: read.cursor, ...(journalSince === null ? {} : { journalSince }) };
+  }
+  const read = pageAfter(changes[String(channelOf(payload, "account"))] ?? [], ({ change }) => change, payload);
+  return "refused" in read ? read : { changes: read.page, cursor: read.cursor };
+};
+
 let revisions = 1;
 let attempts = 0;
 
@@ -336,6 +369,10 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return switched(channelOf(payload, "account"), window.ownmcpShell.pause, window.ownmcpShell.pauses);
     case "account disconnect":
       return switched(channelOf(payload, "account"), window.ownmcpShell.disconnect, window.ownmcpShell.disconnects);
+    case "activity writes":
+    case "activity list":
+    case "activity device":
+      return listedActivity(tag, payload);
     case "limit show":
       return shownLimits(channelOf(payload, "account"));
     case "limit set":
@@ -476,6 +513,7 @@ window.ownmcpShell = {
   },
   schedule: { on: true, rules: [], closedDates: [], revision: "schedule.0", from: "2026-12-24T09:30:00.000Z", unread: null, refused: null },
   deletion: { state: "erased", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }] },
+  activity: { writes: [], changes: {}, device: [], journalSince: null, refused: {} },
   refusing: null,
   saves: [],
   resumes: [],

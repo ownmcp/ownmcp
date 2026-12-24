@@ -90,8 +90,9 @@ test("an unknown assistant says that it is no longer on the device", async ({ pa
 
 test("Activity and an integration show their placeholder text", async ({ page }) => {
   await page.goto("/activity");
+  await running(page);
   await expect(page.getByText("Nothing yet", { exact: true })).toBeVisible();
-  await expect(page.getByText("When an assistant reads or changes something in your accounts, it shows up here.", { exact: true })).toBeVisible();
+  await expect(page.getByText("When an assistant sends or changes something, it shows up here.", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
   await page.goto("/integration/mail%20box");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("mail box");
@@ -537,6 +538,7 @@ const pages = [
   { name: "an integration of an assistant", path: "/assistant/claude-desktop/linkedin", tags: ["client list", "client access"], content: (page: Page) => page.getByRole("heading", { level: 2, name: "LinkedIn" }) },
   { name: "App access", path: "/settings/access", tags: ["client access"], content: (page: Page) => page.getByText("New accounts", { exact: true }) },
   { name: "Storage", path: "/settings/storage", tags: ["storage show", "account list"], content: (page: Page) => page.getByRole("heading", { level: 2, name: "Your accounts" }) },
+  { name: "Activity", path: "/activity", tags: ["activity writes", "activity device", "account list"], content: (page: Page) => page.getByText("Nothing yet", { exact: true }) },
   { name: "a tool", path: "/tool/linkedin/search_people", tags: ["catalog list", "account list"], content: (page: Page) => page.getByText("Choose an account to run this tool.") },
 ] as const;
 
