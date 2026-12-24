@@ -36,7 +36,7 @@ export const accountsOf = (listed: ReadonlyArray<Listed>): ReadonlyArray<Account
 
 export const offeredOn = (accounts: ReadonlyArray<Listed>) =>
   Effect.map(
-    Effect.forEach([...new Set(accounts.map((held) => held.integration))], (integration) => Effect.map(readOffering(integration), ({ label, logo, actions }) => [integration, { label, logo, actions }] as const)),
+    Effect.forEach([...new Set(accounts.flatMap(({ integration, integrationInstalled }) => (integrationInstalled ? [integration] : [])))], (integration) => Effect.map(readOffering(integration), ({ label, logo, actions }) => [integration, { label, logo, actions }] as const)),
     (pairs) => Object.fromEntries(pairs),
   );
 

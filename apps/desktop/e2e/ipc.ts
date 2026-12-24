@@ -111,6 +111,8 @@ const rowOf = (access: Access, principal: unknown): Row | undefined => {
 
 const unknownProfile: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }], paths: ["/principal"] };
 
+const unknownIntegration: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "No installed integration has this name on this device." }], paths: ["/integration"] };
+
 const unknownTool = (tool: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: "No tool of this name is in catalog list." }, { origin: "caller", text: tool }], paths: ["/tool"] });
 
 const desktopView = () => {
@@ -192,12 +194,6 @@ const reclaimed = (payload: unknown): ReclaimReceipt | { readonly refused: Catal
   };
 };
 
-const unknownIntegration = (integration: string): CatalogError => ({
-  _tag: "InputInvalid",
-  details: [{ origin: "core", text: "No installed integration has this name on this device." }, { origin: "caller", text: integration }],
-  paths: ["/integration"],
-});
-
 const switched = (account: unknown, answer: Answered, calls: string[]): unknown => {
   if (typeof account !== "string") return undefined;
   const { access } = window.ownmcpShell;
@@ -230,16 +226,16 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "client list":
       return { profiles: window.ownmcpShell.profiles };
     case "account list":
-      return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device" })) } : { refused: window.ownmcpShell.accountsFailing };
+      return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device", integrationInstalled: Object.hasOwn(access.integrations, held.integration) })) } : { refused: window.ownmcpShell.accountsFailing };
     case "account resume":
       return switched(channelOf(payload, "account"), window.ownmcpShell.resume, window.ownmcpShell.resumes);
     case "account pause":
       return switched(channelOf(payload, "account"), window.ownmcpShell.pause, window.ownmcpShell.pauses);
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
-      if (typeof integration === "string" && window.ownmcpShell.unreadableSites.includes(integration)) return { refused: unknownIntegration(integration) };
+      if (typeof integration === "string" && window.ownmcpShell.unreadableSites.includes(integration)) return { refused: unknownIntegration };
       const offering = typeof integration === "string" ? access.integrations[integration] : undefined;
-      return typeof integration === "string" && offering !== undefined ? { integration, ...offering } : undefined;
+      return typeof integration === "string" && offering !== undefined ? { integration, ...offering } : { refused: unknownIntegration };
     }
     case "client grant": {
       if (!isSave(payload)) return undefined;

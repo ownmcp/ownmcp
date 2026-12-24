@@ -71,6 +71,27 @@ test("Run shows the result with the desktop grant open, and at none names the to
   await expect(chip(page, "alex-morgan-consulting")).toHaveAttribute("aria-checked", "false");
 });
 
+test("beside an account whose integration is not installed, a tool of another account runs, and a tool of the missing integration opens with its account and says that the app cannot use it", async ({ page }) => {
+  await page.goto("/tool/linkedin/search_people?keywords=designer");
+  await grantDesktop(page, { "alex-morgan": "read" });
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = { ...access, accounts: [{ selector: "old-1", label: "Old account", integration: "old-site", state: "active" }, ...access.accounts.slice(0, 1)] };
+  });
+  await running(page);
+  await expect(selector(page)).toHaveText("alex-morgan");
+  await run(page).click();
+  await expect(page.locator('[data-slot="tool-result"]')).toContainText("Dana Whitfield");
+  await page.evaluate(() => {
+    history.pushState(null, "", "/tool/old-site/old_tool?query=x");
+    history.pushState(null, "", "/settings");
+  });
+  await page.goBack();
+  await expect(selector(page)).toHaveText("Old account");
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText(unlisted);
+});
+
 test("Run on a tool the desktop grant hides says that the app cannot use it and links to App access", async ({ page }) => {
   await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
   await grantDesktop(page, { "alex-morgan": "readWrite" }, ["send_message"]);

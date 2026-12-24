@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { LimitTarget } from "@ownmcp/core/limit-store";
-import { Clock, DateTime, Deferred, Effect, Option, Result } from "effect";
-import type { Enrolled } from "../src/accounts.ts";
+import { Clock, DateTime, Deferred, Effect, Layer, Option, Result, Stream } from "effect";
+import { AccountSource, type Enrolled, layerNoRecipes } from "../src/accounts.ts";
 import { journalFile, settingsFile } from "../src/platform.ts";
 import type { Executor } from "@ownmcp/core/executor";
 import { makeJournal } from "@ownmcp/core/journal";
-import { makeSettings } from "../src/settings.ts";
+import { layerSettings, makeSettings, SettingsStores } from "../src/settings.ts";
 import { servicesAt } from "./mirror-start.ts";
 import { actionOver, callAction, grantOver, enrolled, enrolmentOf, errorClassOf, fixtureRecipe, fixtureSite, fixtureStores, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, sourceWith, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
 
@@ -212,6 +212,23 @@ const stepping = (first: string, then: string): Clock.Clock => {
     sleep: (duration) => real.sleep(duration),
   };
 };
+
+describe("the settings of an account whose recipe is gone", () => {
+  const outcomes = async (known: AccountSource["Service"]["known"]) => {
+    const source = Layer.succeed(AccountSource)({ device: "", known, current: Effect.succeed([]), changes: Stream.make([]) });
+    const services = layerSettings.pipe(Layer.provide(Layer.mergeAll(platformAt(await installed()).platform, source, layerNoRecipes)));
+    const failed = Effect.flatMap(SettingsStores, (settings) => Effect.all([Effect.flip(settings.snapshot("a")), Effect.flip(settings.limits("a")), Effect.flip(settings.use("a", () => Effect.void))]));
+    return (await Effect.runPromise(Effect.scoped(Effect.provide(failed, services)))).map(({ _tag }) => _tag);
+  };
+
+  test("the snapshot of a call, the limits and a change each fail as RecipeRemoved", async () => {
+    expect(await outcomes(Effect.succeed([{ account: "a", integration: "lost-site", number: 1, placement: "device", state: "active" }]))).toEqual(["RecipeRemoved", "RecipeRemoved", "RecipeRemoved"]);
+  });
+
+  test("a list of accounts that cannot be read is no removed recipe", async () => {
+    expect(await outcomes(Effect.fail({ _tag: "StoreRefused" }))).toEqual(["StoreRefused", "StoreRefused", "StoreRefused"]);
+  });
+});
 
 describe("the window limit show reads", () => {
   test("a limit show that starts one millisecond before midnight takes the spent count and the reset of the read class from the same day", async () => {

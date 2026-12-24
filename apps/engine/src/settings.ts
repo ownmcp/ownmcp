@@ -26,6 +26,8 @@ export type StoreLocked = Extract<CatalogError, { readonly _tag: "StoreLocked" }
 
 const storeLocked: StoreLocked = { _tag: "StoreLocked" };
 
+const recipeRemoved: CatalogError = { _tag: "RecipeRemoved" };
+
 export interface SettingsDevice {
   readonly use: <A, E, R>(work: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R>;
 }
@@ -33,10 +35,10 @@ export interface SettingsDevice {
 export type BalancesOf = (account: string, budget: Budget, names: Names, at: number) => Effect.Effect<Balances, StoreLocked | SqlError.SqlError | ShareExpired>;
 
 export interface Settings {
-  readonly use: <A, E, R>(account: string, work: (stores: Stores) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R>;
+  readonly use: <A, E, R>(account: string, work: (stores: Stores) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | CatalogError, R>;
   readonly permitted: <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
-  readonly snapshot: (account: string) => Effect.Effect<Snapshot, StoreLocked | SqlError.SqlError>;
-  readonly limits: (account: string) => Effect.Effect<ReadonlyArray<LimitRow>, StoreLocked | SqlError.SqlError | ShareExpired>;
+  readonly snapshot: (account: string) => Effect.Effect<Snapshot, CatalogError | SqlError.SqlError>;
+  readonly limits: (account: string) => Effect.Effect<ReadonlyArray<LimitRow>, CatalogError | SqlError.SqlError | ShareExpired>;
   readonly activity: (request: ActivityRequest, reader: Actor) => Effect.Effect<ActivityPage, StoreLocked | SqlError.SqlError | InputInvalid | CursorExpired>;
 }
 
@@ -91,7 +93,7 @@ const targetsIn = (account: string, limits: RecipeLimits): ReadonlyArray<LimitTa
   { account, key: "day", name: null },
 ];
 
-export const makeSettings = (device: SettingsDevice, limitsOf: (account: string) => Effect.Effect<Option.Option<RecipeLimits>>, zone: TimeZone, balancesOf: BalancesOf = unbalanced): Effect.Effect<Settings> =>
+export const makeSettings = (device: SettingsDevice, limitsOf: (account: string) => Effect.Effect<Option.Option<RecipeLimits>, CatalogError>, zone: TimeZone, balancesOf: BalancesOf = unbalanced): Effect.Effect<Settings> =>
   Effect.gen(function* () {
     const permits = new Map<string, Semaphore.Semaphore>();
     const permitOf = (account: string) => {
@@ -101,8 +103,7 @@ export const makeSettings = (device: SettingsDevice, limitsOf: (account: string)
       permits.set(account, made);
       return made;
     };
-    const known = (account: string) =>
-      Effect.flatMap(limitsOf(account), (limits) => (Option.isSome(limits) ? Effect.succeed(limits.value) : Effect.die(new Error(`No recipe holds the limits of the account ${account}.`))));
+    const known = (account: string) => Effect.flatMap(limitsOf(account), (limits) => (Option.isSome(limits) ? Effect.succeed(limits.value) : Effect.fail(recipeRemoved)));
     const storesIn = (sql: SqlClient.SqlClient, limits: RecipeLimits): Stores => ({ schedule: makeScheduleStore(sql, shape, { pairLimit }), limits: makeLimitStore(sql, { pairLimit, boundsOf: boundsIn(limits) }) });
     const use = <A, E, R>(account: string, work: (stores: Stores) => Effect.Effect<A, E, R>) => Effect.flatMap(known(account), (limits) => device.use((sql) => work(storesIn(sql, limits))));
     const rowsOf = (account: string) =>
@@ -168,7 +169,7 @@ export const layerSettings = Layer.effect(SettingsStores)(
     const source = yield* AccountSource;
     const recipes = yield* Recipes;
     const limitsOf = (account: string) =>
-      Effect.map(Effect.orElseSucceed(source.known, () => []), (known) =>
+      Effect.map(source.known, (known) =>
         Option.map(
           Option.flatMap(Option.fromUndefinedOr(known.find((held) => held.account === account)), (held) => recipes.of(held.integration)),
           (recipe) => recipe.document.limits,

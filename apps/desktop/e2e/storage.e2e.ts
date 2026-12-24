@@ -92,6 +92,23 @@ test.describe("what the page shows", () => {
     await expect(accounts).toHaveText(["LinkedInLinkedIn 1180 MB", "WhatsApp+1 415 555 0132130 MB"]);
   });
 
+  for (const state of ["active", "disconnected"] as const)
+    test(`an account whose integration is not installed keeps its row while it is ${state}, with the id of the integration and no logo, beside the other account`, async ({ page }) => {
+      await page.goto("/settings/storage");
+      await prepare(page, { shown: stored(both) });
+      await page.evaluate((state) => {
+        const access = window.ownmcpShell.access;
+        const { linkedin } = access.integrations;
+        window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "whatsapp-1" ? { ...held, state } : held)), integrations: linkedin === undefined ? {} : { linkedin } };
+      }, state);
+      await running(page);
+      const { accounts, unread } = view(page);
+      await expect(accounts).toHaveText(["LinkedInalex-morgan-consulting180 MB", "whatsapp+1 415 555 0132130 MB"]);
+      await expect(accounts.first().locator("[data-slot=integration-logo]")).toHaveCount(1);
+      await expect(accounts.last().locator("[data-slot=integration-logo]")).toHaveCount(0);
+      await expect(unread).toHaveCount(0);
+    });
+
   test("an account of unknown size makes the total a lower bound", async ({ page }) => {
     const { total, accounts } = await open(page, { shown: stored({ ...both, linkedin: unreadable, selections: temporary }) });
     await expect(accounts).toHaveText([/^LinkedIn.*Size unknown$/, /^WhatsApp.*130 MB$/]);

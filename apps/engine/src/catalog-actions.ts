@@ -26,7 +26,7 @@ export const listAccounts = Effect.gen(function* () {
   const installed = yield* Installed;
   const nameOf = (integration: string) => Option.match(installed.integrationOf(integration), { onNone: () => integration, onSome: ({ recipe }) => recipe.document.name });
   const known = yield* visibleTo(yield* installed.known);
-  const accounts = known.toSorted(byNumber).map(({ account, integration, number, placement, state, label }) => ({ selector: account, label: label ?? `${nameOf(integration)} ${number}`, integration, executionPlacement: placement, state }));
+  const accounts = known.toSorted(byNumber).map(({ account, integration, number, placement, state, label }) => ({ selector: account, label: label ?? `${nameOf(integration)} ${number}`, integration, executionPlacement: placement, state, integrationInstalled: Option.isSome(installed.integrationOf(integration)) }));
   const [first, ...others] = (yield* Principal)._tag === "Owner" ? yield* (yield* Connects).running : [];
   return { accounts, ...(first === undefined ? {} : { attempts: [first, ...others] }) } satisfies AccountList;
 });
