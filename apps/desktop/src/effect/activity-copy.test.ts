@@ -1,0 +1,85 @@
+import { describe, expect, test } from "bun:test";
+import type { ListedWrite } from "@ownmcp/contracts/attempt";
+import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
+import type { ActivityChange } from "@ownmcp/contracts/settings";
+import { DateTime } from "effect";
+import { changeTold, deviceTold, type Names, writeTold } from "./activity-copy.ts";
+
+const names: Names = {
+  site: (integration) => (integration === "linkedin" ? "LinkedIn" : null),
+  siteOf: (account) => (account === "alex" ? "LinkedIn" : null),
+  assistant: (profile) => (profile === "claude" ? "Claude" : "ChatGPT"),
+  program: () => "Codex",
+  limit: ({ key }) => (key === "class" ? { label: "Messages", window: "day" } : { label: null, window: "day" }),
+};
+
+const at = DateTime.makeUnsafe("2026-12-24T09:00:00.000Z");
+
+const base = { change: "c-1", account: "alex", before: "r-1", after: "r-2", at, by: { kind: "owner" }, reverses: null } as const;
+
+const limitOf = (more: object) => ({ ...base, setting: "limit", action: "set", key: "class", name: "message", history: "retained", values: { before: 10, after: 20 }, isHead: true, ...more }) as ActivityChange;
+
+describe("a write", () => {
+  const told = (state: ListedWrite["state"]) => writeTold({ tool: "send_message", integration: "linkedin", state }, names);
+
+  test("says what happened, and only one that went through has no word", () => {
+    expect((["committed", "pending", "maybe_committed"] as const).map(told).map(({ sentence, word }) => [sentence, word])).toEqual([
+      ["Used “Send message” on LinkedIn", null],
+      ["Using “Send message” on LinkedIn", "Running"],
+      ["Used “Send message” on LinkedIn", "Unclear"],
+    ]);
+  });
+
+  test("that did not happen reads the same for both of its states and names no pause", () => {
+    const [unsent, rejected] = [told("not_sent"), told("rejected")];
+    expect(unsent).toEqual({ sentence: "Tried “Send message” on LinkedIn", word: "Not done", result: "This did not go through, so nothing changed on LinkedIn." });
+    expect(rejected).toEqual(unsent);
+    expect(JSON.stringify([unsent, rejected])).not.toMatch(/paus/iu);
+  });
+
+  test("without a known site or tool still has a sentence", () => {
+    expect([writeTold({ tool: "send_message", integration: null, state: "committed" }, names).sentence, writeTold({ tool: null, integration: "linkedin", state: "committed" }, names).sentence]).toEqual(["Used “Send message”", "Changed something on LinkedIn"]);
+  });
+});
+
+describe("a change of a setting", () => {
+  test("of a limit has its values, its restore the value it went back to, and one without kept values has neither", () => {
+    const changes = [limitOf({}), limitOf({ key: "day", name: null, values: { before: 200, after: 1300 } }), limitOf({ action: "restore", values: { before: 20, after: 10 } }), limitOf({ history: "capacity", values: undefined })];
+    expect(changes.map((change) => changeTold(change, names).sentence)).toEqual([
+      "Changed the LinkedIn limit for Messages from 10 to 20 a day",
+      "Changed the LinkedIn limit for all actions from 200 to 1,300 a day",
+      "Restored the LinkedIn limit for Messages to 10 a day",
+      "Changed the LinkedIn limit for Messages",
+    ]);
+    expect(changes.map((change) => changeTold(change, names).result)).toEqual([null, null, null, "OwnMCP did not keep the values of this change."]);
+  });
+
+  test("of the active times says which kind of change it was", () => {
+    const times = (["setRule", "restore", "replace", "off"] as const).map((action) => ({ ...base, setting: "schedule", action, ruleId: null, history: "unsupported" }) as unknown as ActivityChange);
+    expect(times.map((change) => changeTold(change, names).sentence)).toEqual(["Changed the active times of LinkedIn", "Restored the active times of LinkedIn", "Changed all active times of LinkedIn", "Turned off the active times of LinkedIn"]);
+  });
+});
+
+describe("an action on this device", () => {
+  const attempt = (more: object) => ({ id: "d-1", at, by: { kind: "owner", face: "interface" }, ...more }) as DeviceAttempt;
+  const returned = (state: string) => ({ kind: "returned", state });
+
+  test.each([
+    [{ action: "account pause", target: "alex", outcome: returned("paused") }, "Paused the LinkedIn account", null],
+    [{ action: "account pause", target: "alex", outcome: { kind: "failed", error: "StoreLocked" } }, "Tried to pause the LinkedIn account", "Did not finish"],
+    [{ action: "account pause", target: "gone", outcome: { kind: "unknown" } }, "Tried to pause an account", "Unclear"],
+    [{ action: "account connect", target: { integration: "linkedin" }, outcome: returned("connected") }, "Connected the LinkedIn account", null],
+    [{ action: "account connect", target: { integration: "linkedin" }, outcome: returned("waiting") }, "Started a sign-in to LinkedIn", null],
+    [{ action: "account connect", target: { attempt: "a-1" }, outcome: returned("cancelled") }, "Cancelled a sign-in", null],
+    [{ action: "account delete-data", target: "alex", asked: ["mirror"], outcome: { ...returned("deleting"), held: ["mirror"] } }, "Tried to delete the data of the LinkedIn account", "Did not finish"],
+    [{ action: "client group", target: "chatgpt", wanted: true, outcome: { kind: "observed", value: true } }, "Turned on “Change OwnMCP settings” for ChatGPT", null],
+    [{ action: "client grant", target: { entry: "desktop" }, outcome: { kind: "saved" } }, "Changed what this app can use", null],
+    [{ action: "client connect", target: "codex-cli", profile: "codex", outcome: { ...returned("client_managed"), reason: "shared_file" } }, "Showed how to connect Codex", null],
+    [{ action: "client undo", target: "codex-cli", outcome: returned("unresolved") }, "Tried to remove OwnMCP from Codex", "Unclear"],
+    [{ action: "settings set", target: "autostart", wanted: false, outcome: { kind: "observed", value: false } }, "Turned off “Open at login”", null],
+    [{ action: "storage reclaim", target: null, asked: 2, outcome: { kind: "returned", completed: 1, remaining: 1, skipped: 0 } }, "Tried to clear temporary files", "Did not finish"],
+  ])("%j reads %s", (given, sentence, word) => {
+    const told = deviceTold(attempt(given), names);
+    expect([told.sentence, told.word]).toEqual([sentence, word]);
+  });
+});
