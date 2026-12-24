@@ -23,6 +23,6 @@ export const signedInAs = (account: AccountId) => `fetch("/session", { method: "
 
 export const closeByPerson = async ({ chrome, pid }: Watched, targetId: string) => {
   if (process.platform === "darwin") return Effect.runPromise(Effect.ignore(chrome.call("Target.closeTarget", { targetId })));
-  const { closeWindowsOf } = await (process.platform === "win32" ? import("../../../../packages/browser/test/user-windows-win32.ts") : import("../../../../packages/browser/test/user-windows-linux.ts"));
-  closeWindowsOf(pid);
+  const { closeWindowsOf, shownWindows } = await (process.platform === "win32" ? import("../../../../packages/browser/test/user-windows-win32.ts") : import("../../../../packages/browser/test/user-windows-linux.ts"));
+  if (shownWindows().some(({ owner }) => owner === pid)) await closeWindowsOf(pid);
 };
