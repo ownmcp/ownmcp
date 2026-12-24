@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Runtime } from "effect";
 import { repair } from "./repair.ts";
-import { DesktopAppNotRunning, EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineAlreadyRunning, OutputUnread } from "./errors.ts";
+import { DesktopAppNotRunning, EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineAlreadyRunning, InputEnded, OutputUnread } from "./errors.ts";
 import { desktopApp } from "./launch.ts";
 import { engineEndpoint } from "../test/harness.ts";
 import { version } from "./version.ts";
@@ -47,12 +47,17 @@ describe("the engine binary", () => {
 
   test("leaves exit code 3 in the mode stdio with no desktop app beside it, and says on stderr alone that it starts the app, without the path of the desktop app", async () => {
     const seen = await engine(["stdio"], environment(await home()));
-    expect({ exitCode: seen.exitCode, stdout: seen.stdout, said: seen.stderr.startsWith("Starting OwnMCP. Takes up to 10 seconds.\n"), path: seen.stderr.includes(desktopApp(process.execPath)) }).toEqual({
+    expect({ exitCode: seen.exitCode, stdout: seen.stdout, said: seen.stderr.startsWith("Starting OwnMCP. Takes up to 25 seconds.\n"), path: seen.stderr.includes(desktopApp(process.execPath)) }).toEqual({
       exitCode: 3,
       stdout: "",
       said: true,
       path: false,
     });
+  });
+
+  test("leaves exit code 3 in the mode cli with no desktop app beside it, and says on stderr that it starts the app and how long that can take", async () => {
+    const seen = await engine(["cli", "status", "show"], environment(await home()));
+    expect({ exitCode: seen.exitCode, said: seen.stderr.startsWith("Starting OwnMCP. Takes up to 30 seconds.\n") }).toEqual({ exitCode: 3, said: true });
   });
 
   test("writes no byte to stdout for a flag under the mode stdio, and refuses every flag but --help and --version with exit code 2", async () => {
@@ -127,6 +132,7 @@ describe("the engine binary", () => {
   test("keeps the exit code of each endpoint error", () => {
     const errors = [
       new DesktopAppNotRunning(),
+      new InputEnded(),
       new EngineAlreadyRunning({ endpoint: "e" }),
       new EndpointUnsafe({ path: "p", reason: "r" }),
       new EndpointForeign({ endpoint: "e" }),
@@ -135,6 +141,7 @@ describe("the engine binary", () => {
     ];
     expect(Object.fromEntries(errors.map((error) => [error._tag, Runtime.getErrorExitCode(error)]))).toEqual({
       DesktopAppNotRunning: 3,
+      InputEnded: 3,
       EngineAlreadyRunning: 4,
       EndpointUnsafe: 5,
       EndpointForeign: 6,

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { build } from "../build.ts";
 import { desktopApp } from "../src/launch.ts";
@@ -100,11 +101,21 @@ await script(async () => {
     }
   };
 
+  await row("the stdio shim starts the stand-in shell with --background in the home folder of the user", async () => {
+    const env = isolatedEnvironment();
+    onFinish(() => stopStartedDaemons(env));
+    const shim = await run([bundledEngine, ...stdioIn(env)], { env, stdin: requestLines(["server/discover"]), closesInputAfter: '"id":1', timeoutMs: 15_000 });
+    const seen = listed(shellRecords).map((record) => fs.readFileSync(path.join(shellRecords, record), "utf8"));
+    await stopStartedDaemons(env);
+    const expectedStart = JSON.stringify({ args: ["--background"], cwd: fs.realpathSync.native(process.platform === "win32" ? os.homedir() : (env["HOME"] ?? "")) });
+    return verdict(shim.exitCode === 0 && seen.length === 1 && seen[0] === expectedStart, `shim exit ${shim.exitCode}, started ${JSON.stringify(seen)}, expected ${expectedStart}`);
+  });
+
   await row("the stand-in shell that the stdio shim started still runs after the shim exited", async () => {
     const env = isolatedEnvironment();
     onFinish(() => stopStartedDaemons(env));
     const before = new Set(listed(shellRecords));
-    const shim = await run([bundledEngine, ...stdioIn(env)], { env, stdin: requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]), timeoutMs: 15_000 });
+    const shim = await run([bundledEngine, ...stdioIn(env)], { env, stdin: requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]), closesInputAfter: '"id":2', timeoutMs: 15_000 });
     const shells = listed(shellRecords).filter((record) => !before.has(record)).map(Number);
     const afterExit = shells.filter(running);
     await stopStartedDaemons(env);
@@ -112,6 +123,41 @@ await script(async () => {
       shim.exitCode === 0 && shells.length === 1 && afterExit.length === 1,
       `shim exit ${shim.exitCode} after ${shim.ms} ms, shells started ${JSON.stringify(shells)}, running after the shim exited ${JSON.stringify(afterExit)}`,
     );
+  });
+
+  const withoutAnswer = async (ms: number) => {
+    const env = { ...isolatedEnvironment(), OWNMCP_STAND_IN_SILENT: "1" };
+    onFinish(() => stopStartedDaemons(env));
+    const shim = Bun.spawn([bundledEngine, ...stdioIn(env)], { env, stdin: "pipe", stdout: "ignore", stderr: "pipe" });
+    tracked(shim.pid);
+    let said = "";
+    void (async () => {
+      for await (const part of shim.stderr.pipeThrough(new TextDecoderStream())) said += part;
+    })();
+    void shim.stdin.write(requestLines(["server/discover"]));
+    void shim.stdin.flush();
+    await Bun.sleep(ms);
+    return { env, shim, waited: shim.exitCode === null, said: () => said };
+  };
+
+  await row("the stdio shim ends at once with exit 3 and its reason on stderr when its input ends 3 s after its start while no engine answers, and the stand-in shell runs on", async () => {
+    const { env, shim, waited, said } = await withoutAnswer(3_000);
+    const closed = performance.now();
+    void shim.stdin.end();
+    const exitCode = await within(shim.exited, 10_000, "The end of the stdio shim");
+    const ms = Math.round(performance.now() - closed);
+    const shells = listed(shellRecords).map(Number).filter(running);
+    await stopStartedDaemons(env);
+    return verdict(waited && ms < 1_000 && exitCode === 3 && said().includes("InputEnded: The input ended before OwnMCP answered.") && shells.length === 1, `waiting after 3 s ${waited}, exit ${exitCode} ${ms} ms after the end of its input, stderr ${JSON.stringify(said())}, ${shells.length} stand-in shells running`);
+  });
+
+  await row("the stdio shim says only its first line in the 11 s that no engine answers", async () => {
+    const { env, shim, waited, said } = await withoutAnswer(11_000);
+    const line = said();
+    void shim.stdin.end();
+    await within(shim.exited, 10_000, "The end of the stdio shim");
+    await stopStartedDaemons(env);
+    return verdict(waited && line === "Starting OwnMCP. Takes up to 25 seconds.\n", `waiting after 11 s ${waited}, stderr ${JSON.stringify(line)}`);
   });
 
   await row("a client that writes server/discover and one tools/call, then ends its input, reads the call's result", async () => {
@@ -192,23 +238,23 @@ await script(async () => {
     );
   });
 
-  await row("the stdio shim exits non-zero within 11 s with DesktopAppNotRunning on stderr while the stand-in shell is renamed", async () => {
+  await row("the stdio shim exits non-zero within 26 s with DesktopAppNotRunning on stderr while the stand-in shell is renamed", async () => {
     const renamed = `${shell}.renamed`;
     fs.renameSync(shell, renamed);
     try {
       const env = isolatedEnvironment();
-      const shim = await run([bundledEngine, ...stdioIn(env)], { env, stdin: "", timeoutMs: 15_000 });
+      const shim = await run([bundledEngine, ...stdioIn(env)], { env, stdin: "", timeoutMs: 30_000 });
       const stderr = shim.stderr.trim();
       const client = await within(
         july.connect({ command: bundledEngine, env }).then(
           (connected) => connected.close().then(() => "connected"),
           (error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`,
         ),
-        11_000,
+        26_000,
         "The client's connection attempt",
       );
       return verdict(
-        shim.exitCode !== 0 && shim.ms < 11_000 && stderr.includes("DesktopAppNotRunning") && client.startsWith("failed"),
+        shim.exitCode !== 0 && shim.ms < 26_000 && stderr.includes("DesktopAppNotRunning") && client.startsWith("failed"),
         `exit ${shim.exitCode} after ${shim.ms} ms, stderr "${stderr}", client ${client}`,
       );
     } finally {
