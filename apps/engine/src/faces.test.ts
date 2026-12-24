@@ -8,6 +8,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Effect, Exit, Scope } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
 import { forget, hear, heard, within } from "../test/process-errors.ts";
+import { stdioIn } from "../test/stdio-arguments.ts";
 import { type Endpoint, endpointOn, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
 import { connectSocket } from "./socket.ts";
@@ -119,7 +120,7 @@ const cli = async (env: Environment, args: readonly string[], stdin?: string) =>
 };
 
 const mcp = async (env: Environment) => {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [entry, "stdio"], env, stderr: "pipe" });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [entry, ...stdioIn(env)], env, stderr: "pipe" });
   if (transport.stderr instanceof Readable) void hear("shim", transport.stderr);
   const client = new Client({ name: "ownmcp-faces", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await within(client.connect(transport));

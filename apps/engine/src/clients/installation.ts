@@ -3,7 +3,7 @@ import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { InstallationId } from "@ownmcp/contracts/profile";
 import { fullOf } from "@ownmcp/mirror/storage-authority";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema, SynchronizedRef } from "effect";
 
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
 
@@ -14,6 +14,8 @@ const isInstallation = Schema.is(InstallationId);
 export const installationFile = (directory: string) => path.join(directory, "installation");
 
 export const refused: CatalogError = { _tag: "StoreRefused" };
+
+const unreadable: CatalogError = { _tag: "StoreRefused", reason: "installation_unreadable" };
 
 export const recordName = "the record of connected assistants";
 
@@ -41,7 +43,15 @@ export const installationIn = (directory: string): Effect.Effect<string, Catalog
           fs.rmSync(staged, { force: true });
         }
       }
-      return fs.readFileSync(file, "utf8").trim();
+      return file;
     },
     catch: (cause) => refusalOf(directory, cause),
-  }).pipe(Effect.filterOrFail(isInstallation, () => refused));
+  }).pipe(
+    Effect.flatMap((file) => Effect.try({ try: () => fs.readFileSync(file, "utf8").trim(), catch: () => unreadable })),
+    Effect.filterOrFail(isInstallation, () => unreadable),
+  );
+
+export const heldInstallation = (directory: string): Effect.Effect<Effect.Effect<string, CatalogError>> =>
+  Effect.map(SynchronizedRef.make(Option.none<string>()), (held) =>
+    SynchronizedRef.modifyEffect(held, (present) => Effect.map(Option.isSome(present) ? Effect.succeed(present.value) : installationIn(directory), (id) => [id, Option.some(id)] as const)),
+  );

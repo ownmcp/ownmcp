@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { compileSelector, select, type Selector } from "@ownmcp/format/selector";
+import { bodyOf, compileSelector, select, type Selector } from "@ownmcp/format/selector";
 import type { Json } from "@ownmcp/format/source";
 import { checkStyleSheet, compileTemplate, ViewRejected } from "@ownmcp/format/view";
 import { Result } from "effect";
@@ -71,7 +71,7 @@ const checkOverlap = (selectors: ReadonlyMap<string, Selector>) => {
 };
 
 const cardOf = (selectors: ReadonlyMap<string, Selector>) => (output: Json) => {
-  const body = { value: output, duplicates: new Set<string>(), ambiguous: new Set<string>(), lossy: new Set<string>() };
+  const body = bodyOf(output);
   const card = [...selectors].flatMap(([field, selector]) => {
     const value = Result.getOrUndefined(select(body, selector));
     return value === undefined ? [] : [[field, value] as const];
