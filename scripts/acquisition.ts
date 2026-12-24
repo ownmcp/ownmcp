@@ -1,8 +1,10 @@
 import { client, field, type Get, GitHubError, pages, type Post, readEvent, workflowText } from "./github.ts";
+import { isTrain } from "./train-merges.ts";
 
 export const acquisitionFailure = "The job was not acquired by Runner of type hosted even after multiple attempts";
 
 const attempts = 10;
+const nightlyAttempts = 4;
 
 const passed = new Set(["success", "skipped"]);
 
@@ -24,37 +26,75 @@ const unacquired = async (get: Get, repo: string, job: unknown): Promise<boolean
   return annotations.some((annotation) => field(annotation, "message") === acquisitionFailure);
 };
 
+const lostOnly = async (get: Get, repo: string, { id, attempt }: Run): Promise<boolean> => {
+  const jobs = await pages(get, `repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`, (body) => field(body, "jobs"));
+  const unfinished = jobs.filter((job) => !passed.has(String(field(job, "conclusion"))));
+  return unfinished.length > 0 && (await Promise.all(unfinished.map((job) => unacquired(get, repo, job)))).every(Boolean);
+};
+
+const newestNightly = async (get: Get, repo: string): Promise<unknown> => {
+  const runs = field((await get(`repos/${repo}/actions/workflows/release.yml/runs?event=schedule&branch=main&per_page=1`)).body, "workflow_runs");
+  return Array.isArray(runs) ? runs[0] : undefined;
+};
+
+const macWorkflows: ReadonlySet<unknown> = new Set(["ci", "release"]);
+
+const trainRuns = async (get: Get, repo: string): Promise<boolean> => {
+  const pulls = (await pages(get, `repos/${repo}/pulls?state=open&base=main&per_page=100`)).map((pull) => field(pull, "head"));
+  const heads = pulls.filter((head) => isTrain(repo, field(head, "ref"), field(field(head, "repo"), "full_name"))).map((head) => String(field(head, "sha")));
+  const runs = await Promise.all(heads.map((head) => pages(get, `repos/${repo}/actions/runs?head_sha=${head}&event=pull_request&per_page=100`, (body) => field(body, "workflow_runs"))));
+  const waits = async (run: unknown): Promise<boolean> => {
+    const [id, attempt] = [field(run, "id"), field(run, "run_attempt")];
+    if (field(run, "status") !== "completed") return true;
+    return field(run, "conclusion") !== "success" && typeof id === "number" && typeof attempt === "number" && attempt < attempts && lostOnly(get, repo, { id, attempt });
+  };
+  return (await Promise.all(runs.flat().filter((run) => macWorkflows.has(field(run, "name"))).map(waits))).some(Boolean);
+};
+
 const wanted = async (get: Get, repo: string, run: unknown): Promise<boolean> => {
   const event = field(run, "event");
   const head = field(run, "head_sha");
   if (event === "workflow_dispatch") return true;
+  if (event === "schedule") return field(await newestNightly(get, repo), "id") === field(run, "id");
   if (event !== "pull_request") return field(field((await get(`repos/${repo}/git/ref/heads/main`)).body, "object"), "sha") === head;
   const open = field(run, "pull_requests");
   return field(field(run, "head_repository"), "full_name") !== repo || (Array.isArray(open) && open.some((pull) => field(field(pull, "head"), "sha") === head));
 };
 
-export type Verdict = "rerun" | "kept" | "rerun already" | "replaced" | "given up";
+export type Verdict = "rerun" | "kept" | "rerun already" | "replaced" | "given up" | "behind a train";
 
-export const retry = async ({ get, post, repo, run }: { readonly get: Get; readonly post: Post; readonly repo: string; readonly run: Run }): Promise<Verdict> => {
-  const jobs = await pages(get, `repos/${repo}/actions/runs/${run.id}/attempts/${run.attempt}/jobs?per_page=100`, (body) => field(body, "jobs"));
-  const unfinished = jobs.filter((job) => !passed.has(String(field(job, "conclusion"))));
-  if (unfinished.length === 0) return "kept";
-  const verdicts = await Promise.all(unfinished.map((job) => unacquired(get, repo, job)));
-  if (!verdicts.every(Boolean)) return "kept";
+type Depot = { readonly get: Get; readonly post: Post; readonly repo: string };
+
+export const retry = async ({ get, post, repo, run }: Depot & { readonly run: Run }): Promise<Verdict> => {
+  if (!(await lostOnly(get, repo, run))) return "kept";
   const { body: current } = await get(`repos/${repo}/actions/runs/${run.id}`);
   if (field(current, "run_attempt") !== run.attempt) return "rerun already";
   if (!(await wanted(get, repo, current))) return "replaced";
-  if (run.attempt >= attempts) return "given up";
+  const nightly = field(current, "event") === "schedule";
+  if (run.attempt >= (nightly ? nightlyAttempts : attempts)) return "given up";
+  if (nightly && (await trainRuns(get, repo))) return "behind a train";
   await post(`repos/${repo}/actions/runs/${run.id}/rerun-failed-jobs`, {});
   return "rerun";
 };
 
-const outcome: Readonly<Record<Verdict, (id: number) => string>> = {
-  rerun: (id) => `Run ${id} lost only jobs that no hosted runner acquired; its failed jobs run again.`,
-  kept: (id) => `Run ${id} failed for another reason; it stays as it is.`,
-  "rerun already": (id) => `Run ${id} lost only jobs that no hosted runner acquired, and a newer attempt already runs.`,
-  replaced: (id) => `Run ${id} lost only jobs that no hosted runner acquired, and its commit is no longer the head of main or of an open pull request.`,
-  "given up": (id) => `Run ${id} lost only jobs that no hosted runner acquired, and it had ${attempts} attempts.`,
+export type Result = { readonly run: Run; readonly verdict: Verdict };
+
+export const retryBoth = async (depot: Depot, run: Run): Promise<readonly Result[]> => {
+  const first: Result = { run, verdict: await retry({ ...depot, run }) };
+  if (first.verdict === "rerun") return [first];
+  const nightly = await newestNightly(depot.get, depot.repo);
+  const [id, attempt] = [field(nightly, "id"), field(nightly, "run_attempt")];
+  if (typeof id !== "number" || typeof attempt !== "number" || id === run.id || field(nightly, "status") !== "completed") return [first];
+  return [first, { run: { id, attempt }, verdict: await retry({ ...depot, run: { id, attempt } }) }];
+};
+
+const outcome: Readonly<Record<Verdict, (run: Run) => string>> = {
+  rerun: ({ id }) => `Run ${id} lost only jobs that no hosted runner acquired; its failed jobs run again.`,
+  kept: ({ id }) => `Run ${id} failed for another reason; it stays as it is.`,
+  "rerun already": ({ id }) => `Run ${id} lost only jobs that no hosted runner acquired, and a newer attempt already runs.`,
+  replaced: ({ id }) => `Run ${id} lost only jobs that no hosted runner acquired, and a newer commit or a newer nightly run has replaced it.`,
+  "given up": ({ id, attempt }) => `Run ${id} lost only jobs that no hosted runner acquired, and it had ${attempt} attempts.`,
+  "behind a train": ({ id }) => `Run ${id} lost only jobs that no hosted runner acquired; it waits until no open train runs.`,
 };
 
 if (import.meta.main) {
@@ -62,8 +102,7 @@ if (import.meta.main) {
     const { GH_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: root } = process.env;
     if (!token || !repo) throw new GitHubError("Set GH_TOKEN and GITHUB_REPOSITORY, as a workflow_run job does.");
     const { get, post } = client(token, root);
-    const run = runOf(readEvent());
-    console.log(outcome[await retry({ get, post, repo, run })](run.id));
+    for (const { run, verdict } of await retryBoth({ get, post, repo }, runOf(readEvent()))) console.log(outcome[verdict](run));
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error;
     console.error(workflowText(error.message));
