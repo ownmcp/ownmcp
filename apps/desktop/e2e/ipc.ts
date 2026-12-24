@@ -104,6 +104,8 @@ const rowOf = (access: Access, principal: unknown): Row | undefined => {
 
 const unknownProfile: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }], paths: ["/principal"] };
 
+const unknownIntegration: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "No installed integration has this name on this device." }], paths: ["/integration"] };
+
 const unknownTool = (tool: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: "No tool of this name is in catalog list." }, { origin: "caller", text: tool }], paths: ["/tool"] });
 
 const desktopView = () => {
@@ -200,11 +202,11 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "client list":
       return { profiles: window.ownmcpShell.profiles };
     case "account list":
-      return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device" })) } : { refused: window.ownmcpShell.accountsFailing };
+      return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device", integrationInstalled: Object.hasOwn(access.integrations, held.integration) })) } : { refused: window.ownmcpShell.accountsFailing };
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
       const offering = typeof integration === "string" ? access.integrations[integration] : undefined;
-      return typeof integration === "string" && offering !== undefined ? { integration, ...offering } : undefined;
+      return typeof integration === "string" && offering !== undefined ? { integration, ...offering } : { refused: unknownIntegration };
     }
     case "client grant": {
       if (!isSave(payload)) return undefined;

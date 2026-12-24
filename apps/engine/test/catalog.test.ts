@@ -30,8 +30,8 @@ test("the daemon lists its enrolled accounts and the name, logo and actions of t
   expect({ accounts, integration, label, logo, names: actions.map(({ name }) => name) }).toEqual({
     accounts: {
       accounts: [
-        { selector: "b", label: "Fixture site 1", integration: "site", executionPlacement: "device", state: "active" },
-        { selector: "a", label: "Fixture site 2", integration: "site", executionPlacement: "device", state: "paused" },
+        { selector: "b", label: "Fixture site 1", integration: "site", executionPlacement: "device", state: "active", integrationInstalled: true },
+        { selector: "a", label: "Fixture site 2", integration: "site", executionPlacement: "device", state: "paused", integrationInstalled: true },
       ],
     },
     integration: "site",

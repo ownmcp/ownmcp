@@ -1726,6 +1726,9 @@
                     "deleting",
                     "unsupported"
                   ]
+                },
+                "integrationInstalled": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -1733,7 +1736,8 @@
                 "label",
                 "integration",
                 "executionPlacement",
-                "state"
+                "state",
+                "integrationInstalled"
               ],
               "additionalProperties": false
             }
@@ -11603,7 +11607,7 @@
   },
   "breaking": {
     "base": "sha256:a9902e2d8cb153d1e253e0b82c26a36834178d66742432c6698b662f4696f397",
-    "candidate": "sha256:9414e9ce9be7988721150cca2e399e1fbd562430ea85c3c63c8e1c38a8d03078",
+    "candidate": "sha256:1c48f97d9467d1cd10b5cff4f79331e6f56115a2a0c9a489ba37c666e5d8088c",
     "names": [
       "activity device",
       "account list",
