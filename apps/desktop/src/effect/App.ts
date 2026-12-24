@@ -11,7 +11,8 @@ import { appById, installedApps } from "./apps.ts";
 import { signedOutCounts } from "./attention.ts";
 import { listCatalog, listedIn } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
-import { HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
+import { AtSignIcon, HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
+import { Accounts } from "./pages/Accounts.ts";
 import { Activity } from "./pages/Activity.ts";
 import { AppSurface, Launcher } from "./pages/Apps.ts";
 import { Assistant } from "./pages/Assistant.ts";
@@ -159,6 +160,7 @@ const links = Stream.callback<typeof AppMessage.Type>((queue) => {
 type Entry = { readonly tag: string; readonly label: string; readonly icon: IconData; readonly href: string; readonly app?: string };
 
 const sections: ReadonlyArray<Entry> = [
+  { tag: "Accounts", label: "Accounts", icon: AtSignIcon, href: AppRoute.Accounts.href() },
   { tag: "Assistants", label: "Assistants", icon: PlugIcon, href: AppRoute.Assistants.href() },
   { tag: "Activity", label: "Activity", icon: HistoryIcon, href: AppRoute.Activity.href() },
 ];
@@ -181,6 +183,7 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     Inbox: () => "Inbox",
     Message: () => "Inbox",
     Activity: () => "Activity",
+    Accounts: () => "Accounts",
     Assistants: () => "Assistants",
     Assistant: () => assistant ?? "Assistant",
     AssistantIntegration: ({ params }) => assistant ?? params.integration,
@@ -390,6 +393,7 @@ export const App = Html.component({
                     return app === undefined ? h.p.class("text-muted-foreground text-sm").children("This app is not installed.") : AppSurface(h, app);
                   },
                   Activity: () => Activity(h),
+                  Accounts: () => Accounts(h, { key: "/accounts", props: { waiting } }),
                   Assistants: () => Assistants(h, { key: "/assistants", props: { waiting } }),
                   Assistant: ({ params }) => Assistant(h, { key: location, props: { principal: stdio(params.id), waiting }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
                   AssistantIntegration: ({ params }) =>
