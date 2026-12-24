@@ -3,8 +3,8 @@ import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { StateBadge } from "./account-state.ts";
-import { cancel, change, coolDown, follow, known as knowns, present, reading, start } from "./accounts.ts";
-import { connectCopy, endText } from "./connect-copy.ts";
+import { cancel, catchUp, change, coolDown, follow, known as knowns, present, reading, start } from "./accounts.ts";
+import { connectCopy, endText, endTitle } from "./connect-copy.ts";
 import { adding, asked, canAdd, canTryAgain, connectable, coolsUntil, dismissed, hidden, holderOf, isRunning, Known, nothingKnown, phaseOf, shown, shownSignIn, type SignIn as Held, Target, targetOf } from "./connecting.ts";
 import { Logo } from "./logo.ts";
 import { Button } from "./ui/button.ts";
@@ -125,7 +125,9 @@ const steps = <Msg>(h: Html.H<Msg>, current: number) =>
 
 const progress = { opening: 0, waiting: 1, checking: 2 } as const;
 
-type Words = { readonly title: string; readonly text: string };
+type Words = { readonly title: string; readonly text: string; readonly unsent?: string | undefined };
+
+const unsentText = { cancel: connectCopy.cancelUnsent, present: connectCopy.showUnsent } as const;
 
 const runningWords = ({ step }: Held, { site }: Named): Words => {
   switch (step._tag) {
@@ -160,6 +162,7 @@ export const SignIn = Html.component({
   subscriptions: ({ model: { known } }) => [
     Subscription.make("known", Stream.map(knowns, (known) => Message.Changed({ known }))),
     Subscription.make("reading", Stream.drain(reading)),
+    ...(known.behind ? [Subscription.make("behind", Stream.drain(Stream.fromEffect(catchUp)))] : []),
     ...known.signIns.flatMap((held) => (held.attempt === null || phaseOf(held) === undefined ? [] : [Subscription.make("follow", held.attempt, (attempt) => Stream.drain(Stream.fromEffect(follow(attempt))))])),
     ...known.signIns.flatMap((held) => (coolsUntil(held) === null ? [] : [Subscription.make("cooling", [held.integration, held.account ?? ""], ([integration, account]) => Stream.drain(Stream.fromEffect(coolDown({ integration, account: account === "" ? null : account }))))])),
   ],
@@ -192,13 +195,13 @@ export const SignIn = Html.component({
         ),
       );
 
-    const framed = (dialog: DialogParts, { logo }: Named, { title, text }: Words, ...rest: ReadonlyArray<View.Content<typeof Message.Type>>) =>
+    const framed = (dialog: DialogParts, { logo }: Named, { title, text, unsent }: Words, ...rest: ReadonlyArray<View.Content<typeof Message.Type>>) =>
       DialogContent(
         h,
         dialog,
         { closeLabel: connectCopy.close },
         tile(h, logo),
-        DialogHeader(h).attr("aria-live", "polite").children(DialogTitle(h, dialog).children(title), DialogDescription(h, dialog).class("text-pretty").children(...wholeWords(h, text))),
+        DialogHeader(h).attr("aria-live", "polite").children(DialogTitle(h, dialog).children(title), DialogDescription(h, dialog).class("text-pretty").children(...wholeWords(h, text)), unsent === undefined ? null : h.p.key("unsent").attr("data-slot", "sign-in-unsent").class("text-destructive text-sm text-pretty").children(unsent)),
         ...rest,
       );
 
@@ -217,7 +220,7 @@ export const SignIn = Html.component({
       return framed(
         dialog,
         named,
-        runningWords(held, named),
+        { ...runningWords(held, named), unsent: held.unsent === null ? undefined : unsentText[held.unsent] },
         steps(h, progress[phaseOf(held) ?? "opening"]),
         footer(
           Button(h, { ...quiet, onPress: Message.ClickedCancel({ target: targetOf(held) }) }).children(connectCopy.cancel),
@@ -234,7 +237,7 @@ export const SignIn = Html.component({
       return framed(
         dialog,
         named,
-        { title: connectCopy.unfinishedTitle(named.site), text: endText(held, named) ?? "" },
+        { title: endTitle(held, named.site), text: endText(held, named) ?? "" },
         footer(leave(dialog, connectCopy.close), canTryAgain(held) ? main(connectCopy.tryAgain, Message.ClickedStart({ target: targetOf(held) })) : null),
       );
     };
@@ -267,7 +270,7 @@ export const AddButton = Html.component({
       Changed: ({ shown }) => $.evolve({ shown }),
       Clicked: () => $.evolve({}).run(AddAccount.make({ opener: openers.header }).pipe(Command.asNoop)),
     }),
-  subscriptions: () => [Subscription.make("known", Stream.map(knowns, (known) => AddMessage.Changed({ shown: canAdd(known) && (known.accounts?.length ?? 0) + known.signIns.length > 0 })))],
+  subscriptions: () => [Subscription.make("known", Stream.map(knowns, (known) => AddMessage.Changed({ shown: canAdd(known) && (known.accounts?.length ?? 0) + known.signIns.filter(({ dismissed }) => !dismissed).length > 0 })))],
   view: (h, { shown }) =>
     h.div.attr("data-part", "add").class("ml-auto shrink-0").children(
       shown ? Button(h, { variant: "outline", size: "sm", props: { disabled: h.props.waiting, focusableWhenDisabled: true }, onPress: AddMessage.Clicked() }).children(Icon(h, PlusIcon), connectCopy.add) : null,
