@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { connectReport, deletionReport, undoReport } from "./reports.ts";
+import { connectReport, deletionReport, integrationReport, undoReport } from "./reports.ts";
 
 const destination = "/home/ada/.claude.json";
 
@@ -98,4 +98,9 @@ describe("what the command line says about a deletion", () => {
       }),
     ]).toEqual(["The account and its data are deleted from this device. A new sign-in adds a new account.", "Deleted: the browser folder with its sign-in.\n\nStill on this device: the stored messages."]);
   });
+});
+
+test("the command line names each site with its id, says which one needs no sign-in, and prints no logo", () => {
+  const logo = "<svg/>";
+  expect(integrationReport({ integrations: [{ integration: "maple", label: "Maple", logo, auth: "browserSession" }, { integration: "site-open", label: "Fixture site open", logo, auth: "anonymous" }] })).toBe("This version of OwnMCP has these sites:\n\n  Maple (maple)\n  Fixture site open (site-open), needs no sign-in");
 });

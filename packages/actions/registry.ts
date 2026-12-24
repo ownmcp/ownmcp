@@ -3,7 +3,7 @@ import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contr
 import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp/contracts/connect";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
-import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, IntegrationList, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
 import { ActivityList, ActivityPage, LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
@@ -11,7 +11,7 @@ import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 import { ConnectRequest, Connected, Detected, Undone, UndoRequest } from "./clients.ts";
-import { connectReport, deletionReport, undoReport } from "./reports.ts";
+import { connectReport, deletionReport, integrationReport, undoReport } from "./reports.ts";
 
 export type EffectClass = "read" | "write";
 
@@ -372,6 +372,18 @@ export const accountDeleteData = action("account delete-data", {
   report: deletionReport,
 });
 
+export const integrationList = action("integration list", {
+  description:
+    "Lists the sites of this version of ownmcp, sorted by name, each with its integration id, its name, its one-colour SVG logo and how a person signs in. With auth browserSession, account connect opens a window for the sign-in. With auth anonymous, the site needs no sign-in, and account connect refuses it. A site is in the list with and without an account. A site whose recipe ownmcp refuses is left out, and a version without sites returns an empty list.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({}),
+  success: IntegrationList,
+  error: CatalogError,
+  report: integrationReport,
+});
+
 export const integrationActions = action("integration actions", {
   description:
     "Returns the name and the one-colour SVG logo of one installed integration, and lists every action of it by name, each with its effect across all roles, its origins, its group and the entity kinds it touches, whatever a client's grant allows.",
@@ -542,7 +554,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, activityDevice, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, activityDevice, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 
@@ -555,7 +567,7 @@ export const nouns = {
   settings: "Shows and changes the settings of the app.",
   client: "Connects assistants and sets what each one can use.",
   account: "Lists the accounts on this device.",
-  integration: "Lists what an integration can do.",
+  integration: "Lists the sites of this version and what each one can do.",
   attempt: "Shows what happened to an earlier write.",
   tool: "Runs a tool on one of the accounts.",
   catalog: "Lists and runs the tools the app can use.",

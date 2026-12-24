@@ -2340,6 +2340,56 @@
         "additionalProperties": false
       }
     },
+    "integration list": {
+      "effect": "read",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "integrations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "integration": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "logo": {
+                  "type": "string"
+                },
+                "auth": {
+                  "type": "string",
+                  "enum": [
+                    "browserSession",
+                    "anonymous"
+                  ]
+                }
+              },
+              "required": [
+                "integration",
+                "label",
+                "logo",
+                "auth"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "integrations"
+        ],
+        "additionalProperties": false
+      }
+    },
     "integration actions": {
       "effect": "read",
       "mcp": "none",

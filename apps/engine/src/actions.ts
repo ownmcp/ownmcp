@@ -3,7 +3,7 @@ import type { AccountConnectRequest, AccountConnectState } from "@ownmcp/contrac
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, integrationList, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
@@ -13,7 +13,7 @@ import { grantDenied } from "@ownmcp/core/grant";
 import { accountEffective, connectAccount, deleteAccountData, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
 import { inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
-import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
+import { listAccounts, listIntegrations, showIntegrationActions } from "./catalog-actions.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
 import { ClientConfigurator, type Configurator, readersOf } from "./clients/configurator.ts";
 import { installedClients } from "./clients/detect.ts";
@@ -178,6 +178,7 @@ const handlers = {
       endedOrFailed(({ state, classes }) => ({ kind: "returned" as const, state, held: classes.flatMap(({ name, result }) => (result === "held" ? [name] : [])) })),
       (outcome) => ({ action: "account delete-data", target: request.account, asked: request.classes, outcome }),
     ),
+  "integration list": () => listIntegrations,
   "integration actions": showIntegrationActions,
   "attempt show": (request) =>
     Effect.gen(function* () {
@@ -274,6 +275,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "account disconnect": toolOf(accountDisconnect, handlers["account disconnect"]),
   "account connect": toolOf(accountConnect, handlers["account connect"]),
   "account delete-data": toolOf(accountDeleteData, handlers["account delete-data"]),
+  "integration list": toolOf(integrationList, handlers["integration list"]),
   "integration actions": toolOf(integrationActions, handlers["integration actions"]),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
   "attempt list": toolOf(attemptList, (request) => Effect.provideContext(handlers["attempt list"](request), services)),

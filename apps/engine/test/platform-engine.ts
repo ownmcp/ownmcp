@@ -400,7 +400,7 @@ const knownOf = ({ account, integration, paused }: Enrolled, at: number): Known 
 const sourceOf = (accounts: Source, recipes = fixtureRecipes) =>
   Layer.mergeAll(
     Layer.succeed(AccountSource)({ device: "device-1", known: Effect.map(SubscriptionRef.get(accounts), (held) => held.map(knownOf)), current: SubscriptionRef.get(accounts), changes: SubscriptionRef.changes(accounts) }),
-    Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: (named) => (recipes.has(named) ? Option.some(fixtureLogo) : Option.none()) }),
+    Layer.succeed(Recipes)({ ids: () => [...recipes.keys()], of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: (named) => (recipes.has(named) ? Option.some(fixtureLogo) : Option.none()) }),
   );
 
 type Satisfied = Layer.Layer<Layer.Success<Enrolment>>;

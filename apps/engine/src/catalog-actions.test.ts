@@ -59,6 +59,7 @@ const installed = (known: ReadonlyArray<Known>, recipes: Readonly<Record<string,
     known: Effect.succeed(known),
     ever: Effect.succeed(known),
     integrationOf: (integration) => Option.map(Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined), (recipe) => ({ recipe, logo })),
+    usable: () => [],
   });
 
 const connected = Effect.gen(function* () {

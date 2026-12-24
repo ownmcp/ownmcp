@@ -1,4 +1,5 @@
 import type { ClassResult, DataDeletion, HeldCause } from "@ownmcp/contracts/account-data";
+import type { IntegrationList } from "@ownmcp/contracts/grant";
 import { type Connected, type ConnectRequest, localClients, type Step, type Undone, type UndoRequest } from "./clients.ts";
 
 const plain = /^[\w@%+=:,./\\-]+$/u;
@@ -98,3 +99,6 @@ export const deletionReport = ({ state, classes }: DataDeletion) => {
   const next = state === "deleting" ? [`The account is being deleted. ${nextTry} A new sign-in adds a new account.`] : held.length === 0 ? [] : [`${nextTry} Until then the account cannot be connected.`];
   return paragraphs(...listed("Deleted", "erased"), ...held, ...next, ...listed("Still on this device", "retained"));
 };
+
+export const integrationReport = ({ integrations }: IntegrationList) =>
+  integrations.length === 0 ? "This version of OwnMCP has no sites." : paragraphs("This version of OwnMCP has these sites:", integrations.map(({ integration, label, auth }) => `  ${label} (${integration})${auth === "anonymous" ? ", needs no sign-in" : ""}`).join("\n"));
