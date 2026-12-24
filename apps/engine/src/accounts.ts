@@ -11,7 +11,7 @@ export type Binding = { readonly origin: string; readonly subject: string | unde
 
 export type Enrolled = { readonly account: string; readonly integration: string; readonly connection: number; readonly paused: boolean; readonly bindings: ReadonlyArray<Binding>; readonly folder: string | undefined };
 
-export type Known = { readonly account: string; readonly integration: string; readonly number: number; readonly placement: string; readonly state: AccountState };
+export type Known = { readonly account: string; readonly integration: string; readonly number: number; readonly placement: string; readonly state: AccountState; readonly label?: string };
 
 export type Registered = { readonly account: string; readonly integration: string; readonly number: number; readonly placement: string; readonly held: Account | undefined };
 

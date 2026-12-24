@@ -78,7 +78,7 @@ export const CatalogError = Schema.Union([
     SessionUnavailable: {},
     UnicodeUnavailable: {},
     CarrierUnavailable: {},
-    StoreRefused: {},
+    StoreRefused: { reason: Schema.optionalKey(Schema.Literal("key_missing")) },
     AccountCheckpoint: {},
     RequestDenied: {},
     NameInUse: {},
@@ -89,6 +89,11 @@ export const CatalogError = Schema.Union([
     InstalledCommandMissing: {},
     ClientRegistrationChanged: { receipt: Schema.String },
     ClientRegistrationBusy: { operation: Schema.String },
+    AccountIdentityMismatch: {},
+    AccountIdentityUnverified: {},
+    AccountLimitReached: {},
+    BrowserMissing: { reason: Schema.Literals(["absent", "version", "channel"]) },
+    ReceiptUnavailable: {},
   }),
 ]);
 
@@ -135,6 +140,12 @@ const configReasons: { readonly [R in Member<"InvalidConfig">["reason"]]: string
   malformed: "The file is malformed.",
   duplicate_key: "The file names one key twice.",
   unsupported_syntax: "The file uses syntax that ownmcp does not edit, such as comments or trailing commas in JSON.",
+};
+
+const browserReasons: { readonly [R in Member<"BrowserMissing">["reason"]]: string } = {
+  absent: "No Google Chrome that ownmcp can use is on this device.",
+  version: "The installed Google Chrome is too old.",
+  channel: "Google Chrome is here as a Beta, Dev or Canary version only, or its stable version is unusable.",
 };
 
 type Entries = { readonly [C in ErrorClass]: Entry<C> };
@@ -207,7 +218,12 @@ export const catalog = {
   SessionUnavailable: { code: "session_unavailable", summary: "No browser session of this account can be reached.", next: askTheUser },
   UnicodeUnavailable: { code: "unicode_unavailable", summary: "The text library of ownmcp is missing or unusable. Reinstall or update ownmcp.", next: askTheUser },
   CarrierUnavailable: { code: "carrier_unavailable", summary: "The storage library of ownmcp is missing or unusable. Reinstall or update ownmcp.", next: askTheUser },
-  StoreRefused: { code: "store_refused", summary: "A local store does not fit this version of ownmcp, so it stays closed.", next: askTheUser },
+  StoreRefused: {
+    code: "store_refused",
+    summary: "OwnMCP cannot open a local store.",
+    details: (error) => engineText(error.reason === undefined ? "The store does not fit this version of ownmcp." : "The key of this store is no longer on this device. Nothing was deleted, and a new try does not help."),
+    next: askTheUser,
+  },
   AccountCheckpoint: { code: "account_checkpoint", summary: "The site holds the account at a security check that the user passes at the device.", next: askTheUser },
   RequestDenied: { code: "request_denied", summary: "The site denied the request.", next: askTheUser },
   NameInUse: { code: "name_in_use", summary: "Another entry already uses the name ownmcp in the configuration of this program, and it stays as it is.", next: askTheUser },
@@ -228,6 +244,11 @@ export const catalog = {
     details: (error) => engineText(`The operation is ${error.operation}.`),
     next: checkOutcome,
   },
+  AccountIdentityMismatch: { code: "account_mismatch", summary: "Another person signed in during the repair of this account, and that sign-in is removed.", next: askTheUser },
+  AccountIdentityUnverified: { code: "identity_unverified", summary: "OwnMCP could not match this sign-in to an account, so it connected none.", next: askTheUser },
+  AccountLimitReached: { code: "account_limit_reached", summary: "This version connects one account per site, and one is connected.", next: askTheUser },
+  BrowserMissing: { code: "browser_missing", summary: "No usable Google Chrome is on this device.", details: (error) => engineText(browserReasons[error.reason]), next: askTheUser },
+  ReceiptUnavailable: { code: "receipt_unavailable", summary: "No sign-in of this id is running, and its result is no longer kept.", next: askTheUser },
 } as const satisfies Entries;
 
 const entries: Entries = catalog;

@@ -7,6 +7,36 @@
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const AccountConnectAttempt: Schema.Struct<{
+    readonly action: Schema.Literal<"account connect">;
+    readonly target: Schema.Union<readonly [Schema.Struct<{
+        readonly integration: Schema.String;
+    }>, Schema.Struct<{
+        readonly account: Schema.String;
+    }>, Schema.Struct<{
+        readonly attempt: Schema.String;
+    }>]>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["opening", "waiting", "checking", "connected", "cancelled"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>]>;
+}>;
+
+// @public (undocumented)
 export const AttemptedBy: Schema.Union<readonly [Schema.Struct<{
     readonly kind: Schema.Literal<"owner">;
     readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
@@ -272,6 +302,33 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
         readonly profile: Schema.String;
     }>]>;
 }>, Schema.Struct<{
+    readonly action: Schema.Literal<"account connect">;
+    readonly target: Schema.Union<readonly [Schema.Struct<{
+        readonly integration: Schema.String;
+    }>, Schema.Struct<{
+        readonly account: Schema.String;
+    }>, Schema.Struct<{
+        readonly attempt: Schema.String;
+    }>]>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["opening", "waiting", "checking", "connected", "cancelled"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>]>;
+}>, Schema.Struct<{
     readonly action: Schema.Literal<"storage reclaim">;
     readonly target: Schema.Null;
     readonly asked: Schema.Int;
@@ -469,6 +526,33 @@ export const DeviceAttempts: Schema.Struct<{
         readonly target: Schema.String;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "unsupported"]>;
+            readonly kind: Schema.Literal<"returned">;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"failed">;
+            readonly error: Schema.String;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"unknown">;
+        }>]>;
+        readonly id: Schema.String;
+        readonly at: Schema.DateTimeUtcFromString;
+        readonly by: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"owner">;
+            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"assistant">;
+            readonly profile: Schema.String;
+        }>]>;
+    }>, Schema.Struct<{
+        readonly action: Schema.Literal<"account connect">;
+        readonly target: Schema.Union<readonly [Schema.Struct<{
+            readonly integration: Schema.String;
+        }>, Schema.Struct<{
+            readonly account: Schema.String;
+        }>, Schema.Struct<{
+            readonly attempt: Schema.String;
+        }>]>;
+        readonly outcome: Schema.Union<readonly [Schema.Struct<{
+            readonly state: Schema.Literals<readonly ["opening", "waiting", "checking", "connected", "cancelled"]>;
             readonly kind: Schema.Literal<"returned">;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"failed">;

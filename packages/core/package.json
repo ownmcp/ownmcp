@@ -9,6 +9,7 @@
     "./activity": "./activity.ts",
     "./attempt": "./attempt.ts",
     "./catalog": "./catalog.ts",
+    "./connect": "./connect.ts",
     "./describe": "./describe.ts",
     "./dispatcher": "./dispatcher.ts",
     "./executor": "./executor.ts",
