@@ -7,7 +7,7 @@ import { type Account, firstConnection, next } from "@ownmcp/core/account";
 import type { AccountIdentity } from "@ownmcp/mirror/fence";
 import { nodeHost } from "@ownmcp/mirror/storage";
 import { Effect, Layer, Result, Stream, SubscriptionRef } from "effect";
-import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Known, type Publication, type Registered, stateOf, unreadRegistry } from "./accounts.ts";
+import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Recorded, type Registered, stateOf, unreadRegistry } from "./accounts.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { FenceStore } from "./platform.ts";
 import { system } from "./system.ts";
@@ -46,7 +46,7 @@ const schema = `
 
 type Row = { readonly selector: string; readonly integration: string; readonly number: number; readonly connection: number; readonly state: string; readonly signed_out: number; readonly placement: string };
 
-const states = { Active: "active", Paused: "paused", Disconnected: "disconnected" } as const;
+const states = { Active: "active", Paused: "paused", Disconnected: "disconnected", Deleting: "deleting", Erased: "erased" } as const;
 
 const heldOf = ({ placement, state, connection, signed_out }: Row): Account | undefined => {
   if (placement !== device) return undefined;
@@ -57,12 +57,16 @@ const heldOf = ({ placement, state, connection, signed_out }: Row): Account | un
       return { _tag: "Paused", connection, signedOut: signed_out === 1 };
     case states.Disconnected:
       return { _tag: "Disconnected", connection };
+    case states.Deleting:
+      return { _tag: "Deleting", connection };
+    case states.Erased:
+      return { _tag: "Erased", connection };
     default:
       return undefined;
   }
 };
 
-const columnsOf = (held: Account) => ({ connection: held.connection, state: states[held._tag], signedOut: held._tag !== "Disconnected" && held.signedOut ? 1 : 0 });
+const columnsOf = (held: Account) => ({ connection: held.connection, state: states[held._tag], signedOut: "signedOut" in held && held.signedOut ? 1 : 0 });
 
 const emptyImage = () => {
   const db = new Database(":memory:");
@@ -149,6 +153,7 @@ const registryOver = (db: Database) =>
           const row = find.get(account);
           const held = row === null ? undefined : heldOf(row);
           if (row === null || held === undefined) return voided("absent");
+          if (held._tag === "Deleting" || held._tag === "Erased") return voided("erased");
           const step = next(held, { _tag: "Connect", connection });
           if (step._tag !== "Moved") return voided("number");
           if (held._tag === "Disconnected" && full(row.integration, limit)) return voided("limit");
@@ -173,12 +178,12 @@ const registryOver = (db: Database) =>
 
 const enrolledIn = (rows: ReadonlyArray<Registered>, identities: ReadonlyArray<AccountIdentity>) =>
   rows.flatMap(({ account, integration, held }): ReadonlyArray<Enrolled> => {
-    if (held === undefined || held._tag === "Disconnected") return [];
+    if (held?._tag !== "Active" && held?._tag !== "Paused") return [];
     const identity = identities.find((known) => known.account === account);
     return [{ account, integration, connection: held.connection, paused: held._tag === "Paused", bindings: identity?.bindings ?? [], folder: identity?.folder }];
   });
 
-const knownIn = ({ account, integration, number, placement, held }: Registered, identities: ReadonlyArray<AccountIdentity>): Known => {
+const knownIn = ({ account, integration, number, placement, held }: Registered, identities: ReadonlyArray<AccountIdentity>): Recorded => {
   const label = identities.find((known) => known.account === account)?.label ?? "";
   return { account, integration, number, placement, state: stateOf(held), ...(label === "" ? {} : { label }) };
 };

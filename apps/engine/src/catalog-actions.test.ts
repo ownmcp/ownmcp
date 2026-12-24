@@ -57,6 +57,7 @@ const logo = fs.readFileSync(new URL("../../../fixtures/site/recipe/icon.svg", i
 const installed = (known: ReadonlyArray<Known>, recipes: Readonly<Record<string, CompiledRecipe>>) =>
   Layer.succeed(Installed)({
     known: Effect.succeed(known),
+    ever: Effect.succeed(known),
     integrationOf: (integration) => Option.map(Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined), (recipe) => ({ recipe, logo })),
   });
 
@@ -146,7 +147,7 @@ describe("account list", () => {
 const shell: ShellControl = { present: true, autostart: Effect.succeed(false), setAutostart: Effect.succeed };
 
 const effective = (caller: ActionCaller, grants: ReadonlyArray<Grant>, selected: ReadonlyArray<string>) =>
-  served(caller, grants, Layer.merge(installed([...accounts, { account: "s-d", integration: "site", number: 11, placement: "device", state: "signedOut" }], { site: plain }), Layer.succeed(ShellControl)(shell)), (client) =>
+  served(caller, grants, Layer.merge(installed([...accounts, { account: "s-d", integration: "site", number: 11, placement: "device", state: "signedOut" }, { account: "s-e", integration: "site", number: 12, placement: "device", state: "deleting" }], { site: plain }), Layer.succeed(ShellControl)(shell)), (client) =>
     Effect.forEach(selected, (account) =>
       Effect.map(
         Effect.result(client["settings show"]({ effectiveFor: { _tag: "account", account } })),
@@ -161,7 +162,7 @@ const effective = (caller: ActionCaller, grants: ReadonlyArray<Grant>, selected:
 
 describe("settings show for one account", () => {
   test("says for each state of an account whether its site tools are available, and why not", async () => {
-    expect(await effective(owner, [], ["o-1", "s-b", "s-d", "s-a", "s-c", "gone"])).toEqual(["available", "account_paused", "signed_out", "account_disconnected", "account_unsupported", ["InputInvalid", ["/effectiveFor/account"]]]);
+    expect(await effective(owner, [], ["o-1", "s-b", "s-d", "s-a", "s-e", "s-c", "gone"])).toEqual(["available", "account_paused", "signed_out", "account_disconnected", "account_deleting", "account_unsupported", ["InputInvalid", ["/effectiveFor/account"]]]);
   });
 
   test("answers a client for the accounts of its grant alone, an account outside it like an absent one", async () => {

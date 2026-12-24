@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Deferred, Effect, Fiber, Option, type Scope } from "effect";
 import { ready } from "./credential.ts";
@@ -631,7 +631,7 @@ describe("the erasure seam", () => {
     return { hold: Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(proceed)), reached: Deferred.await(reached), proceed: Deferred.succeed(proceed, undefined) };
   });
 
-  const browserWhile = (used: () => boolean): ClassEraser => ({ name: "browser", erase: () => Effect.suspend(() => (used() ? Effect.fail(new ClassHeld({ cause: "inUse" })) : Effect.succeed(1))) });
+  const browserWhile = (used: () => boolean): ClassEraser => ({ name: "browser", present: () => Effect.succeed(true), erase: () => Effect.suspend(() => (used() ? Effect.fail(new ClassHeld({ cause: "inUse" })) : Effect.succeed(1))) });
 
   const stored = (handles: Handles, account: string, generation: string) =>
     Effect.map(handles.borrow(account, ({ mirror }) => mirror.get("message", `marker-${account}-${generation}`)), (row) => row?.body === markerBody(account, generation));
@@ -817,6 +817,7 @@ describe("the erasure seam", () => {
 
   const captureClass = (root: string, cutAfter = Number.POSITIVE_INFINITY): ClassEraser => ({
     name: "capture",
+    present: () => Effect.succeed(true),
     erase: ({ account }) =>
       Effect.sync(() => {
         const names = capturesIn(root, account);
@@ -876,7 +877,7 @@ describe("the erasure seam", () => {
     });
   });
 
-  test("a class without an eraser and a locked key service each hold A alone, and the files of A go before its key", async () => {
+  test("a class without an eraser and a locked key service each hold A alone, and the files of A go without its key", async () => {
     const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
       bounded(
         Effect.gen(function* () {
@@ -894,6 +895,30 @@ describe("the erasure seam", () => {
       opened: [[{ name: "mirror", _tag: "Erased", removed: 1 }, unknown]],
       key: false,
       pending: ["a"],
+    });
+  });
+
+  test("a file of A that cannot go holds the class, while the key and every other file of A go at once, and the next start removes the rest", async () => {
+    const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          const store = storeFile(root, "a", "g1");
+          const stuck = `${store}-journal`;
+          mkdirSync(stuck);
+          writeFileSync(`${store}.reclaim-1`, "old");
+          const eraser = eraserAt(handles, fence, root, vault);
+          const held = yield* eraser.erase("a", [mirrorClass]);
+          const between = { store: existsSync(store), tomb: existsSync(`${store}.reclaim-1`), key: vault.keys.has("a/g1"), left: yield* eraser.left("a"), b: yield* marker(handles, "b") };
+          rmdirSync(stuck);
+          return { held, between, recovered: yield* eraser.recovered, left: { a: yield* eraser.left("a"), b: yield* eraser.left("b") } };
+        }),
+      ),
+    );
+    expect(result).toEqual({
+      held: [{ name: "mirror", _tag: "Held", cause: "fileError" }],
+      between: { store: false, tomb: false, key: false, left: ["mirror"], b: { row: true, hits: ["marker-b-g1"] } },
+      recovered: [[{ name: "mirror", _tag: "Erased", removed: 0 }]],
+      left: { a: [], b: ["mirror"] },
     });
   });
 

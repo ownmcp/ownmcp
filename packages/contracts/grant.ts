@@ -53,7 +53,7 @@ export const GrantAccess = Schema.Struct({ grant: Grant, revision: GrantRevision
 
 export type GrantAccess = typeof GrantAccess.Type;
 
-export const AccountState = Schema.Literals(["active", "paused", "signedOut", "disconnected", "unsupported"]);
+export const AccountState = Schema.Literals(["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]);
 
 export type AccountState = typeof AccountState.Type;
 

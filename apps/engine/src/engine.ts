@@ -11,6 +11,7 @@ import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option
 import { Reactivity } from "effect/reactivity";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { layerAccountTurns } from "./account-lifecycle.ts";
+import { layerAccountData } from "./account-data.ts";
 import { layerAccountRegistry, layerRegistered } from "./account-registry.ts";
 import { AccountSource, layerAccounts, layerNoRecipes, Recipes } from "./accounts.ts";
 import { layerActions, platformToolOf } from "./actions.ts";
@@ -136,7 +137,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
 
 export const platformOf = (place: MirrorPlace, enrolment: Enrolment) =>
   Layer.merge(layerActions, layerPlatformDispatcher).pipe(
-    Layer.provideMerge(Layer.mergeAll(layerProfiles(path.join(place.installation, "profiles.json")), layerDeviceActivity(path.join(place.installation, "activity.json")), layerConnects)),
+    Layer.provideMerge(Layer.mergeAll(layerProfiles(path.join(place.installation, "profiles.json")), layerDeviceActivity(path.join(place.installation, "activity.json")), Layer.provideMerge(layerAccountData, layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation))),
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.provideMerge(enrolment, Layer.merge(layerPlatform(place), layerCandidates))),
