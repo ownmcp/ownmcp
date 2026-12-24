@@ -179,10 +179,10 @@ export const issueBody = (state: Exclude<State, { readonly name: "clear" }>, rep
   ].join("\n");
 };
 
-export const report = async ({ patch, post, ...source }: Source & { readonly post: Post; readonly patch: Post }): Promise<State> => {
+export const report = async ({ patch, post, countedFrom, ...source }: Source & { readonly post: Post; readonly patch: Post; readonly countedFrom: number }): Promise<State> => {
   const [commits, whole] = await Promise.all([readCommits(source), lastWhole(source)]);
   const decided = decide(commits, source.now);
-  const state: State = decided.name === "clear" && commits.length > 0 && source.now - (whole?.ended ?? 0) > wholeAfter ? { name: "overdue", tested: decided.tested, whole } : decided;
+  const state: State = decided.name === "clear" && commits.length > 0 && source.now - Math.max(whole?.ended ?? 0, countedFrom) > wholeAfter ? { name: "overdue", tested: decided.tested, whole } : decided;
   const { get, repo } = source;
   const open = (await pages(get, `repos/${repo}/issues?state=open&creator=${encodeURIComponent("github-actions[bot]")}&per_page=100`)).find((issue) => field(issue, "title") === issueTitle && field(issue, "pull_request") === undefined);
   const url = open === undefined ? undefined : `repos/${repo}/issues/${id(field(open, "number"), "issue number")}`;
@@ -200,7 +200,7 @@ if (import.meta.main) {
   try {
     const { GH_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: root } = process.env;
     if (!token || !repo) throw new GitHubError("Set GH_TOKEN and GITHUB_REPOSITORY, as a job does.");
-    const state = await report({ ...client(token, root), repo, branch: "main", now: Date.now() });
+    const state = await report({ ...client(token, root), repo, branch: "main", now: Date.now(), countedFrom: Date.parse("2026-12-24T18:00:00Z") });
     console.log(workflowText(`macOS packages on main: ${state.name}${"commit" in state ? ` since ${state.commit.sha}` : ""}, last tested commit: ${state.tested ?? "none"}`));
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error;
