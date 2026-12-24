@@ -93,7 +93,7 @@ jobs:
         if: runner.os == 'Linux'
         run: bun run lint
       - &compare-the-action-schemas-with-the
-        name: Compare the action schemas with the first parent
+        name: Compare the action schemas with the newest release
         if: runner.os == 'Linux'
         run: bun scripts/action-schema.ts --compare
       - &sqlcipher
