@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Target as Release } from "../src/version.ts";
+import { guides } from "./guides.ts";
 import { run, until } from "./harness.ts";
 
 export const identifier = "dev.ownmcp.desktop";
@@ -29,6 +30,7 @@ export type Target = {
   readonly command: string;
   readonly stdio: string;
   readonly repair: string;
+  readonly guides: string;
   readonly addon: string;
   readonly unicode: { readonly library: string; readonly data: string };
   readonly tree: readonly string[];
@@ -92,6 +94,7 @@ const linux = async (bundle: string): Promise<Target> => {
     command: "/usr/bin/ownmcp",
     stdio: "/usr/bin/ownmcp-stdio",
     repair: "/usr/lib/ownmcp/repair.txt",
+    guides: "/usr/lib/ownmcp/guides",
     addon: "/usr/lib/ownmcp/ownmcp-sqlcipher.node",
     unicode: { library: "/usr/lib/ownmcp/libownmcp-icu.so", data: "/usr/lib/ownmcp/icudt79l.dat" },
     tree: files,
@@ -130,7 +133,8 @@ const windows = async (bundle: string): Promise<Target> => {
   const command = path.join(root, "ownmcp.exe");
   const stdio = path.join(root, "ownmcp-stdio.exe");
   const repair = path.join(root, "repair.txt");
-  const payload = [shell, command, stdio, path.join(root, "ownmcp-engine.exe"), repair, path.join(root, "uninstall.exe")];
+  const guidesFolder = path.join(root, "guides");
+  const payload = [shell, command, stdio, path.join(root, "ownmcp-engine.exe"), repair, ...guides.map(({ name }) => path.join(guidesFolder, name)), path.join(root, "uninstall.exe")];
   const run_ = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
   const uninstall = async (...flags: readonly string[]) => {
     const ran = await run([path.join(root, "uninstall.exe"), "/S", ...flags], { timeoutMs: long });
@@ -149,6 +153,7 @@ const windows = async (bundle: string): Promise<Target> => {
     command,
     stdio,
     repair,
+    guides: guidesFolder,
     addon: path.join(root, "ownmcp-sqlcipher.node"),
     unicode: { library: path.join(root, "ownmcp-icu.dll"), data: path.join(root, "icudt79l.dat") },
     tree: [root],
@@ -193,6 +198,7 @@ const macos = async (bundle: string): Promise<Target> => {
     command: path.join(app, "Contents", "MacOS", "ownmcp"),
     stdio: path.join(app, "Contents", "MacOS", "ownmcp-stdio"),
     repair: path.join(app, "Contents", "Resources", "repair.txt"),
+    guides: path.join(app, "Contents", "Resources", "guides"),
     addon: path.join(app, "Contents", "Frameworks", "ownmcp-sqlcipher.node"),
     unicode: { library: path.join(app, "Contents", "Frameworks", "libownmcp-icu.dylib"), data: path.join(app, "Contents", "Resources", "icudt79l.dat") },
     tree: [app],

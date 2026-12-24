@@ -107,6 +107,7 @@ const icon = "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png";
 const desktop = "usr/bin/ownmcp-desktop";
 const stdio = "usr/bin/ownmcp-stdio";
 const repair = "Contents/Resources/repair.txt";
+const setupGuide = "usr/lib/ownmcp/guides/local.txt";
 const longer = text("a repair text longer than the listed one, which the extraction holds");
 
 const resourceLoop = (bytes: Uint8Array) => {
@@ -351,6 +352,11 @@ export const cases: readonly Case[] = [
     name: "a package and inventory without the stdio entry fail the executable check and the release",
     staging: () => withoutLinuxMember(stdio),
     expected: () => [`${deb}: ${stdio} is missing from the payload.`, `${deb}: ${stdio} is missing from the payload.`],
+  },
+  {
+    name: "a package and inventory without the setup guide fail the release",
+    staging: () => withoutLinuxMember(setupGuide),
+    expected: () => [`${deb}: ${setupGuide} is missing from the payload.`],
   },
   {
     name: "a package and inventory without an icon fail the release",
