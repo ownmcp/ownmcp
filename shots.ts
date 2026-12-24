@@ -70,7 +70,7 @@ const browser = await chromium.launch();
 
 const views = [[1120, "light"], [1120, "dark"], [600, "light"]] as const;
 
-for (const [width, colorScheme] of byHand ? views.slice(0, 2) : views) {
+for (const [width, colorScheme] of views) {
   const page = await browser.newPage({ viewport: { width, height: 480 }, colorScheme, deviceScaleFactor: 2 });
   await page.addInitScript({ content: ipc });
   await page.goto("http://localhost:4173/assistants");
