@@ -113,7 +113,7 @@ const Scene = Html.component({
         Button(h).attr("id", "recipe").children("Save"),
         Button(h, { class: "transition-none" }).attr("id", "still").children("Save"),
         Button(h, { class: "bg-[#123456]" }).attr("id", "tinted").children("Save"),
-        h.span.attr("id", "button-tokens").class("hidden bg-primary transition-control-colors"),
+        h.span.attr("id", "button-tokens").class("bg-primary transition-control-colors"),
       ),
       h.section.attr("data-test", "sidebar").class("relative h-24 w-[400px] transform-gpu overflow-hidden").children(
         SidebarProvider(h, {
@@ -232,6 +232,7 @@ const mounted = () => until(() => document.querySelector('[data-test="german"]')
 installHook({
   overrides: async () => {
     await mounted()
+    for (const motion of document.getAnimations()) motion.finish()
     const read = (selector: string) => transition(document.querySelector(selector))
     const container = document.querySelector('[data-slot="sidebar-container"]')
     return {

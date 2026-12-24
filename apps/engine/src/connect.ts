@@ -38,7 +38,7 @@ type Repair = { readonly kind: "repair"; readonly integration: string; readonly 
 type Held = {
   readonly attempt: string;
   readonly target: Add | Repair;
-  readonly work: Deferred.Deferred<Fiber.Fiber<void>>;
+  readonly steps: Deferred.Deferred<Fiber.Fiber<void>>;
   readonly finished: Latch.Latch;
   state: Attempt<SignInEvidence>;
   changed: Latch.Latch;
@@ -62,6 +62,11 @@ const sessionUnavailable: CatalogError = { _tag: "SessionUnavailable" };
 const networkUnavailable: CatalogError = { _tag: "NetworkUnavailable" };
 
 const refusedAt = (path: string, text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: [path] });
+
+const remaining = ({ account, held }: Registered) => {
+  if (held?._tag === "Deleting") return Effect.fail(refusedAt("/account", "This account is being deleted. A new sign-in adds a new account."));
+  return held?._tag === "Erased" ? Effect.fail(unknownAccount(account)) : Effect.void;
+};
 
 const refused = (error: CatalogError): Event => ({ _tag: "Refused", error });
 
@@ -107,6 +112,8 @@ const publicationOf = (answer: Published | Confirmed): Event => {
 
 const isFailing = (event: Event) => event._tag === "Refused" || (event._tag === "Found" && (event.finding._tag === "Nobody" || event.finding._tag === "Unknown"));
 
+const isNamed = (event: Event) => event._tag === "Refused" && event.error._tag === "InputInvalid";
+
 const isOver = ({ state }: Held) => state._tag === "Ended";
 
 const phaseOf = ({ state, attempt }: Held, busy: boolean): Result.Result<AccountConnectState, CatalogError> => {
@@ -145,8 +152,8 @@ const make = Effect.gen(function* () {
   const recipes = yield* Recipes;
   const saved = yield* SavedAccounts;
   const chromes = yield* InstalledChromes;
-  const beside = yield* Scope.fork(yield* Effect.scope, "parallel");
   const attempts = new Map<string, Held>();
+  let stopping = false;
 
   const chromeThere = Effect.mapError(Effect.provideService(locate, InstalledChromes, chromes), ({ reason }): CatalogError => ({ _tag: "BrowserMissing", reason }));
 
@@ -165,6 +172,17 @@ const make = Effect.gen(function* () {
       changed.openUnsafe();
       return true;
     });
+
+  yield* Effect.addFinalizer(() =>
+    Effect.suspend(() => {
+      stopping = true;
+      return Effect.forEach(attempts.values(), (held) => moved(held, endedByEngine), { discard: true });
+    }),
+  );
+
+  const untilStopped = (work: Effect.Effect<void>) => Effect.catchCause(work, (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.failCause(cause)));
+
+  const chromesEnded = Effect.suspend(() => (stopping ? untilStopped(Effect.interruptible(Effect.never)) : Effect.void));
 
   const heldOf = (attempt: string) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) => {
@@ -202,7 +220,7 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const made = yield* saved.prepare(integration);
             prepared = made;
-            yield* Effect.addFinalizer(() => Effect.andThen(leases.retire(key), logged("The end of a sign-in could not be stored", saved.abandon(made.attempt))));
+            yield* Effect.addFinalizer(() => Effect.andThen(Effect.andThen(untilStopped(leases.retire(key)), chromesEnded), logged("The end of a sign-in could not be stored", saved.abandon(made.attempt))));
             yield* candidates.hold({ ...made, account: key });
           }),
         ),
@@ -225,6 +243,10 @@ const make = Effect.gen(function* () {
         yield* closed(former);
         if ((yield* mirror.current)._tag === "Unavailable") yield* stores.ensure;
         yield* saved.inSettledTurn(account, Effect.void);
+        const row = yield* rowOf;
+        if (row !== undefined) yield* remaining(row);
+        if ((yield* fence.use((held) => held.pending)).some((held) => held.account === account)) return yield* Effect.fail(refusedAt("/account", "OwnMCP still deletes data of this account. Try again once that is done."));
+        if (row?.held?.connection !== connection) return yield* Effect.fail(sessionUnavailable);
         const identity = (yield* fence.use((held) => held.identities)).find((held) => held.account === account);
         if (identity === undefined) return yield* Effect.fail<CatalogError>({ _tag: "AccountIdentityUnverified" });
         yield* Effect.addFinalizer(() => resting);
@@ -235,7 +257,7 @@ const make = Effect.gen(function* () {
         return finding._tag === "Expected" ? Effect.map(fence.use((held) => held.compared(account, finding.person)), (comparison) => besideSaved(account, finding, comparison)) : Effect.succeed(finding);
       },
       publish: (person) => Effect.map(saved.confirm(account, connection, "one", person), publicationOf),
-      event: (event) => (isFailing(event) ? Effect.match(rowOf, { onFailure: () => event, onSuccess: (row) => (row?.held?.connection === connection ? event : endedByEngine) }) : Effect.succeed(event)),
+      event: (event) => (isFailing(event) && !isNamed(event) ? Effect.match(rowOf, { onFailure: () => event, onSuccess: (row) => (row?.held?.connection === connection ? event : endedByEngine) }) : Effect.succeed(event)),
     };
   };
 
@@ -275,18 +297,26 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const stepsOf = (held: Held, way: Way) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        while (!isOver(held)) {
+          const publishes = held.state._tag === "Publishing";
+          const event = yield* Effect.catch(eventOf(held, way, restore), (error) => Effect.succeed(refused(error)));
+          yield* moved(held, publishes ? event : yield* way.event(event));
+        }
+      }),
+    );
+
   const run = (held: Held, way: Way) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const scope = yield* Scope.make();
-        const steps = Effect.gen(function* () {
-          while (!isOver(held)) {
-            const publishes = held.state._tag === "Publishing";
-            const event = yield* Effect.catch(eventOf(held, way, restore), (error) => Effect.succeed(refused(error)));
-            yield* moved(held, publishes ? event : yield* way.event(event));
-          }
-        });
-        const exit = yield* Effect.exit(Scope.provide(steps, scope));
+        const steps = yield* Effect.forkChild(Scope.provide(stepsOf(held, way), scope));
+        yield* Deferred.succeed(held.steps, steps);
+        yield* Effect.exit(restore(Fiber.await(steps)));
+        yield* Fiber.interrupt(steps);
+        const exit = yield* Fiber.await(steps);
         if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
           yield* Effect.logError(`A sign-in ended with a defect: ${described(Cause.squash(exit.cause))}.`);
           yield* moved(held, refused({ _tag: "OutcomeUnknown" }));
@@ -304,7 +334,7 @@ const make = Effect.gen(function* () {
         const held: Held = {
           attempt: Bun.randomUUIDv7(),
           target,
-          work: Deferred.makeUnsafe(),
+          steps: Deferred.makeUnsafe(),
           finished: Latch.makeUnsafe(),
           state: { _tag: "Preparing", purpose: target.kind },
           changed: Latch.makeUnsafe(),
@@ -313,10 +343,7 @@ const make = Effect.gen(function* () {
         const former = formerOf(target);
         attempts.set(held.attempt, held);
         const way = target.kind === "add" ? adding(held.attempt, target, former) : repairing(target, former);
-        const working = Effect.flatMap(Effect.forkIn(run(held, way), beside), (fiber) => {
-          fiber.addObserver(() => held.finished.openUnsafe());
-          return Deferred.succeed(held.work, fiber);
-        });
+        const working = Effect.map(leases.fork(way.key, run(held, way)), (fiber) => fiber.addObserver(() => held.finished.openUnsafe()));
         return Effect.andThen(working, seen(held));
       }),
     );
@@ -343,6 +370,7 @@ const make = Effect.gen(function* () {
       const row = rows.find((held) => held.account === account);
       if (row === undefined) return yield* Effect.fail(unknownAccount(account));
       if (row.held === undefined) return yield* Effect.fail(refusedAt("/account", "This version does not support this account."));
+      yield* remaining(row);
       const { integration } = row;
       const recipe = yield* signedInWith(integration, "/account", { _tag: "RecipeRemoved" });
       if (!isConnected(row)) yield* placeFree(rows, integration);
@@ -378,7 +406,7 @@ const make = Effect.gen(function* () {
     });
 
   const stopped = (held: Held, by: "caller" | "engine") =>
-    Effect.flatMap(moved(held, { _tag: "Cancel", by }), (moves) => (moves ? Effect.asVoid(Effect.forkIn(Effect.flatMap(Deferred.await(held.work), Fiber.interrupt), beside)) : Effect.void));
+    Effect.flatMap(moved(held, { _tag: "Cancel", by }), (moves) => (moves ? Effect.asVoid(Effect.forkDetach(Effect.flatMap(Deferred.await(held.steps), Fiber.interrupt))) : Effect.void));
 
   const ended: Connects["ended"] = (account) =>
     Effect.suspend(() => {

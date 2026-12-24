@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { accountList, actions, integrationActions, wholeWrite } from "@ownmcp/actions/registry";
 import type { Grant, IntegrationActions } from "@ownmcp/contracts/grant";
+import { traceOf } from "@ownmcp/core/log";
 import type { ToolDefinition } from "@ownmcp/core/tool";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Cause, Effect, Exit, Layer, Option, Result, Schema } from "effect";
@@ -11,6 +12,7 @@ import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";
 import { Installed, type Known } from "./accounts.ts";
 import { layerActionsFor } from "./actions.ts";
+import { showIntegrationActions } from "./catalog-actions.ts";
 import { runTool } from "./catalog-projection.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner } from "./profiles.ts";
@@ -57,6 +59,7 @@ const logo = fs.readFileSync(new URL("../../../fixtures/site/recipe/icon.svg", i
 const installed = (known: ReadonlyArray<Known>, recipes: Readonly<Record<string, CompiledRecipe>>) =>
   Layer.succeed(Installed)({
     known: Effect.succeed(known),
+    ever: Effect.succeed(known),
     integrationOf: (integration) => Option.map(Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined), (recipe) => ({ recipe, logo })),
   });
 
@@ -72,6 +75,14 @@ const served = <A, E>(caller: ActionCaller, grants: ReadonlyArray<Grant>, catalo
   const layer = Layer.mergeAll(layerActionsFor(caller).pipe(Layer.provide(seams)), layerProfiles(store(grants)).pipe(Layer.provide(seams)));
   return Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.merge(layer, catalog))));
 };
+
+test("a recipe that does not summarize leaves the class of its failure in the log text", async () => {
+  const vast = recipeWith((document) => {
+    at(document, "tools", "list_conversation_details", "task").cap = Number.MAX_SAFE_INTEGER;
+  });
+  const exit = await Effect.runPromiseExit(showIntegrationActions({ integration: "site" }).pipe(Effect.provide(installed([], { site: vast }))));
+  expect(Exit.isFailure(exit) && traceOf(Cause.squash(exit.cause))).toBe("The recipe does not summarize, caused by CountOverflow");
+});
 
 const wire = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: S["Type"]): S["Type"] =>
   Schema.decodeUnknownSync(schema)(JSON.parse(JSON.stringify(Schema.encodeUnknownSync(schema)(value, { onExcessProperty: "error" }))), { onExcessProperty: "error" });
@@ -146,7 +157,7 @@ describe("account list", () => {
 const shell: ShellControl = { present: true, autostart: Effect.succeed(false), setAutostart: Effect.succeed };
 
 const effective = (caller: ActionCaller, grants: ReadonlyArray<Grant>, selected: ReadonlyArray<string>) =>
-  served(caller, grants, Layer.merge(installed([...accounts, { account: "s-d", integration: "site", number: 11, placement: "device", state: "signedOut" }], { site: plain }), Layer.succeed(ShellControl)(shell)), (client) =>
+  served(caller, grants, Layer.merge(installed([...accounts, { account: "s-d", integration: "site", number: 11, placement: "device", state: "signedOut" }, { account: "s-e", integration: "site", number: 12, placement: "device", state: "deleting" }], { site: plain }), Layer.succeed(ShellControl)(shell)), (client) =>
     Effect.forEach(selected, (account) =>
       Effect.map(
         Effect.result(client["settings show"]({ effectiveFor: { _tag: "account", account } })),
@@ -161,7 +172,7 @@ const effective = (caller: ActionCaller, grants: ReadonlyArray<Grant>, selected:
 
 describe("settings show for one account", () => {
   test("says for each state of an account whether its site tools are available, and why not", async () => {
-    expect(await effective(owner, [], ["o-1", "s-b", "s-d", "s-a", "s-c", "gone"])).toEqual(["available", "account_paused", "signed_out", "account_disconnected", "account_unsupported", ["InputInvalid", ["/effectiveFor/account"]]]);
+    expect(await effective(owner, [], ["o-1", "s-b", "s-d", "s-a", "s-e", "s-c", "gone"])).toEqual(["available", "account_paused", "signed_out", "account_disconnected", "account_deleting", "account_unsupported", ["InputInvalid", ["/effectiveFor/account"]]]);
   });
 
   test("answers a client for the accounts of its grant alone, an account outside it like an absent one", async () => {

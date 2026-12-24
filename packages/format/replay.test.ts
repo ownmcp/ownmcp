@@ -470,7 +470,6 @@ describe("runCase with the format mechanisms", () => {
     const recipeOf = (declared: boolean) =>
       compiled((document) => {
         declareMechanisms(document);
-        denyAt999(document);
         if (declared) at(document, "operations", "sendMessage", "outcomes", 2).status = [409, 429, 999];
       });
     const reply = { status: 999, json: { applied: false, token: "t1" } };
@@ -988,17 +987,17 @@ describe("a denial and a checkpoint by the site", () => {
     });
   const verdictsOf = (verdicts: ReadonlyArray<CaseVerdict>) => verdicts.map((verdict) => ({ ...summary(verdict), outcome: verdict.outcome }));
 
-  test("settles a read answered with 999 as RequestDenied through auth.errors, with no retry", async () => {
+  test("settles a read answered with 999 as RequestDenied, named in auth.errors or not, with no retry", async () => {
     const denying = compiled(denyAt999);
     const verdicts = await Promise.all([
       run(replying("signed-in", { status: 999 }, { error: "RequestDenied" }), denying),
       run(replying("first-page", { status: 999, text: "" }, { error: "RequestDenied" }), denying),
-      run(replying("signed-in", { status: 999 }, { error: "UpstreamChanged" })),
+      run(replying("signed-in", { status: 999 }, { error: "RequestDenied" })),
     ]);
     expect(verdictsOf(verdicts)).toEqual([
       { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "RequestDenied" } },
       { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "RequestDenied" } },
-      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "UpstreamChanged" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "RequestDenied" } },
     ]);
   });
 

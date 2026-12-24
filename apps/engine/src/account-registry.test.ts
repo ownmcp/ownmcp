@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { GrantAccess } from "@ownmcp/contracts/grant";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Schema, Scope, Stream } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Logger, Option, Result, Schema, Scope, Stream } from "effect";
 import { noEdit } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
 import { unicode } from "../test/mirror-start.ts";
@@ -20,14 +20,14 @@ import { layerSettings } from "./settings.ts";
 
 const decodeAccess = Schema.decodeUnknownSync(GrantAccess);
 
-const opened = async (root: string) => {
+const opened = async (root: string, logs: string[] = []) => {
   const scope = Effect.runSync(Scope.make());
-  const context = await Effect.runPromise(Scope.provide(Layer.build(layerRegistered.pipe(Layer.provideMerge(layerAccountRegistry(root)), Layer.provide(layerFenceOpen))), scope));
+  const context = await Effect.runPromise(Scope.provide(Layer.build(layerRegistered.pipe(Layer.provideMerge(layerAccountRegistry(root)), Layer.provide(layerFenceOpen))), scope).pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]))));
   return { registry: Context.get(context, AccountRegistry), source: Context.get(context, AccountSource), close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
 };
 
-const within = async <A>(root: string, use: (opened: { readonly registry: AccountRegistry; readonly source: AccountSource["Service"] }) => Promise<A>) => {
-  const { close, ...held } = await opened(root);
+const within = async <A>(root: string, use: (opened: { readonly registry: AccountRegistry; readonly source: AccountSource["Service"] }) => Promise<A>, logs?: string[]) => {
+  const { close, ...held } = await opened(root, logs);
   try {
     return await use(held);
   } finally {
@@ -188,11 +188,12 @@ describe("the registry of accounts", () => {
   });
 
   test.each([
-    ["missing", async () => {}],
-    ["empty", async (root: string) => fs.writeFileSync(registryFile(root), "")],
-    ["damaged", async (root: string) => fs.writeFileSync(registryFile(root), "no registry, ".repeat(400))],
+    ["missing", /: it is missing or empty beside the stores of this device\.$/, async () => {}],
+    ["empty", /: it is missing or empty beside the stores of this device\.$/, async (root: string) => fs.writeFileSync(registryFile(root), "")],
+    ["damaged", /: SQLiteError code SQLITE_NOTADB errno 26 at .*account-registry\.ts:\d+:\d+/, async (root: string) => fs.writeFileSync(registryFile(root), "no registry, ".repeat(400))],
     [
       "without its table",
+      /: SQLiteError code SQLITE_ERROR errno 1 at .*account-registry\.ts:\d+:\d+/,
       async (root: string) => {
         await within(root, async ({ registry }) => enrolledIn(registry));
         const db = new Database(registryFile(root));
@@ -202,6 +203,7 @@ describe("the registry of accounts", () => {
     ],
     [
       "of a later version",
+      /: it has version 2, and this engine reads version 1\.$/,
       async (root: string) => {
         await within(root, async ({ registry }) => enrolledIn(registry));
         const db = new Database(registryFile(root));
@@ -209,11 +211,12 @@ describe("the registry of accounts", () => {
         db.close();
       },
     ],
-  ] as const)("a registry that is %s beside a store of the device answers StoreRefused, holds no account active and stays as it is", async (_, prepare) => {
+  ] as const)("a registry that is %s beside a store of the device answers StoreRefused, logs its reason once, holds no account active and stays as it is", async (_, reason, prepare) => {
     const root = scratch("registry-unread");
     await prepare(root);
     fenced(root);
     const before = filesIn(root);
+    const logs: string[] = [];
     const seen = await within(root, async ({ registry, source }) => {
       const failure = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.map(Effect.flip(effect), ({ _tag }) => _tag));
       return {
@@ -223,9 +226,10 @@ describe("the registry of accounts", () => {
         enrolled: await Effect.runPromise(registry.enrol(freshSelector(), integration, "one")),
         connected: await Effect.runPromise(registry.connect(freshSelector(), 1, "one")),
       };
-    });
+    }, logs);
     expect(seen).toEqual({ known: "StoreRefused", current: [], paused: "StoreRefused", enrolled: { _tag: "Unclear" }, connected: { _tag: "Unclear" } });
     expect(filesIn(root)).toEqual(before);
+    expect(logs).toEqual([expect.stringMatching(reason)]);
   });
 
   test("a site with the limit one takes no second connected account, and a removed one comes back once the other is gone", async () => {

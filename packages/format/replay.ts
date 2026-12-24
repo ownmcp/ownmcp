@@ -319,7 +319,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const text = textOf(reply);
           const body = readBody(text);
           if (decision === undefined) {
-            const probeError = reply.status !== 429 && probes.has(id) ? probeErrorOf(url, reply, text, body) : undefined;
+            const probeError = reply.status !== 429 && reply.status !== 999 && probes.has(id) ? probeErrorOf(url, reply, text, body) : undefined;
             if (probeError !== undefined) return yield* refused(probeError);
             if (reply.status >= 300 && reply.status < 400) return yield* refused("Redirected");
             const mapped = statusErrorOf(document, reply.status);

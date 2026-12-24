@@ -2,6 +2,7 @@ import { actionCommands } from "@ownmcp/actions/cli";
 import { InstallationId, ProfileId } from "@ownmcp/contracts/profile";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { actions, nouns } from "@ownmcp/actions/registry";
+import { reasonOf, traceOf } from "@ownmcp/core/log";
 import path from "node:path";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { layerInstalled as carrierInstalled } from "@ownmcp/mirror/carrier";
@@ -11,6 +12,7 @@ import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option
 import { Reactivity } from "effect/reactivity";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { layerAccountTurns } from "./account-lifecycle.ts";
+import { layerAccountData } from "./account-data.ts";
 import { layerAccountRegistry, layerRegistered } from "./account-registry.ts";
 import { AccountSource, layerAccounts, layerNoRecipes, Recipes } from "./accounts.ts";
 import { layerActions, platformToolOf } from "./actions.ts";
@@ -45,7 +47,13 @@ import type { Toolbox } from "./tools.ts";
 import { Transport } from "./transport.ts";
 import { version } from "./version.ts";
 
-const stderrLogger = Logger.layer([Logger.withConsoleError(Logger.formatSimple)]);
+const engineLog = Logger.make<unknown, string>((options) =>
+  Logger.formatSimple.log({
+    ...options,
+    message: [...[options.message].flat().map((part) => (typeof part === "string" ? part : traceOf(part))), ...options.cause.reasons.map(reasonOf)],
+    cause: Cause.empty,
+  }),
+);
 
 const shownOn = (commandPath: ReadonlyArray<string>) => (commandPath.includes("stdio") ? Console.error : Console.log);
 
@@ -136,7 +144,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
 
 export const platformOf = (place: MirrorPlace, enrolment: Enrolment) =>
   Layer.merge(layerActions, layerPlatformDispatcher).pipe(
-    Layer.provideMerge(Layer.mergeAll(layerProfiles(path.join(place.installation, "profiles.json")), layerDeviceActivity(path.join(place.installation, "activity.json")), layerConnects)),
+    Layer.provideMerge(Layer.mergeAll(layerProfiles(path.join(place.installation, "profiles.json")), layerDeviceActivity(path.join(place.installation, "activity.json")), Layer.provideMerge(layerAccountData, layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation))),
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.provideMerge(enrolment, Layer.merge(layerPlatform(place), layerCandidates))),
@@ -174,15 +182,16 @@ const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<
 
 const publicCommand = (commands: Commands) => Command.make("ownmcp").pipe(Command.withSubcommands([...commands, recipe]));
 
-const reported = (cause: Cause.Cause<unknown>) => {
+const reported = (daemon: boolean) => (cause: Cause.Cause<unknown>) => {
   if (Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))) return Effect.void;
+  if (daemon) return Effect.logError(cause);
   return Option.match(Cause.findErrorOption(cause), {
     onSome: (error) => Effect.logError(error instanceof Error ? error.message : String(error)),
     onNone: () => Effect.logError(Cause.pretty(cause)),
   });
 };
 
-const engineLayer = (grace: number) =>
+const engineLayer = (grace: number, daemon: boolean) =>
   Layer.mergeAll(
     BunServices.layer,
     usageOnStderr,
@@ -191,7 +200,7 @@ const engineLayer = (grace: number) =>
     Transport.layer,
     SessionTransport.native(grace),
     DesktopApp.layer.pipe(Layer.provide(BunServices.layer)),
-  ).pipe(Layer.provideMerge(stderrLogger));
+  ).pipe(Layer.provideMerge(Logger.layer([Logger.withConsoleError(daemon ? engineLog : Logger.formatSimple)])));
 
 const program = (toolbox: ProductToolbox, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
   Effect.gen(function* () {
@@ -200,14 +209,25 @@ const program = (toolbox: ProductToolbox, args: readonly string[], grace: number
     return yield* Command.runWith(modes(toolbox, grace, daemonLayer, commands), { version })(args);
   });
 
-const engine = (toolbox: ProductToolbox, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
-  program(toolbox, args, grace, daemonLayer, commands).pipe(
-    Effect.catchIf(CliError.isCliError, () => Effect.fail(new UsageError())),
-    Effect.tapCause(reported),
-    Effect.provide(engineLayer(grace)),
-  );
+const uncaught = (error: unknown) => console.error(`An error that nothing caught: ${traceOf(error)}`);
 
-export const runEngine = async (toolbox: ProductToolbox, grace = writeGrace, daemonLayer: Layer.Layer<never> = Layer.empty, commands: Commands = productCommands) => {
-  const exit = await Effect.runPromiseExit(engine(toolbox, process.argv.slice(2), grace, daemonLayer, commands));
+export const runCommand = async <E>(command: Effect.Effect<void, E, Layer.Success<ReturnType<typeof engineLayer>>>, args: readonly string[], grace = writeGrace) => {
+  const daemon = args[0] === "daemon";
+  if (daemon) {
+    process.on("uncaughtException", uncaught);
+    process.on("unhandledRejection", uncaught);
+  }
+  const exit = await Effect.runPromiseExit(
+    command.pipe(
+      Effect.catchIf(CliError.isCliError, () => Effect.fail(new UsageError())),
+      Effect.tapCause(reported(daemon)),
+      Effect.provide(engineLayer(grace, daemon)),
+    ),
+  );
   Runtime.defaultTeardown(exit, (code) => process.exit(code));
+};
+
+export const runEngine = (toolbox: ProductToolbox, grace = writeGrace, daemonLayer: Layer.Layer<never> = Layer.empty, commands: Commands = productCommands) => {
+  const args = process.argv.slice(2);
+  return runCommand(program(toolbox, args, grace, daemonLayer, commands), args, grace);
 };

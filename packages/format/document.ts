@@ -283,7 +283,8 @@ export const authorshipOf = (entity: Entity, row: Json, subject: string | undefi
 
 export const statusErrorOf = ({ auth }: RecipeDocument, status: number) => {
   const mapped = (auth.errors ?? []).find((entry) => entry.status === status)?.error;
-  return status === 429 || mapped === "RateLimited" ? "Cooldown" : mapped;
+  if (status === 429 || mapped === "RateLimited") return "Cooldown";
+  return status === 999 && mapped !== "Cooldown" ? "RequestDenied" : mapped;
 };
 
 export const signedOutMarkersOf = ({ auth }: RecipeDocument) => (auth.kind === "browserSession" ? (auth.signedOut ?? []) : []);
@@ -305,7 +306,7 @@ export const normalizeOrigin = (origin: string): string | undefined => {
   return scheme && url.username === "" && url.password === "" && url.pathname === "/" && !/[?#]/u.test(origin) ? url.origin : undefined;
 };
 
-const queryPartsOf = (request: Operation["request"]): ReadonlyArray<Json> => request?.query ?? [];
+const queryPartsOf = (request: Operation["request"]): ReadonlyArray<Json> => (request?.query ?? []).map((entry) => ("tuple" in entry ? { ...entry, tuple: Object.entries(entry.tuple) } : entry));
 
 const requestPartsOf = ({ origin, method, path, request }: Operation) => ({
   origin: normalizeOrigin(origin) ?? origin,

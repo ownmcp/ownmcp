@@ -1,5 +1,6 @@
 import { lstatSync, rmSync } from "node:fs";
 import path from "node:path";
+import type { DataDeletion } from "@ownmcp/contracts/account-data";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { type AttemptRecord, type LookupFailure, recordOf } from "@ownmcp/core/attempt";
 import { scopeOf } from "@ownmcp/core/grant";
@@ -17,6 +18,7 @@ import { mirrorStore, StoreRefused } from "@ownmcp/mirror/store";
 import { UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope, Semaphore } from "effect";
 import type { SqlClient } from "effect/sql";
+import { type Deletions, deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { WriteJournal } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
@@ -63,6 +65,8 @@ export class DeviceStores extends Context.Service<
     readonly connect: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly remove: (row: Unnamed) => Effect.Effect<void, CatalogError>;
     readonly retire: (account: string) => Effect.Effect<void>;
+    readonly erase: (account: string, classes: ReadonlyArray<string>) => Effect.Effect<Omit<DataDeletion, "account">, CatalogError>;
+    readonly finish: (account: string) => Effect.Effect<void, CatalogError>;
   }
 >()("ownmcp/engine/DeviceStores") {}
 
@@ -264,6 +268,7 @@ export const layerPlatform = (place: MirrorPlace) =>
     Effect.gen(function* () {
       const lifetime = yield* Effect.scope;
       const registry = yield* AccountRegistry;
+      const deletionsOf = yield* deletionsAt(place.installation);
       const { fence, fileOf, directoryOf } = mirrorLayout(place.installation);
       const services = yield* Effect.cached(Scope.provide(Layer.build(place.journalServices), lifetime));
       const journal = yield* deviceAt(journalOpener(place), journalFile(place.installation), services);
@@ -317,6 +322,11 @@ export const layerPlatform = (place: MirrorPlace) =>
       );
       const resume = Effect.flatMap(lock, (found) => (found === undefined ? Effect.void : Effect.andThen(shared, renewed)));
       const resuming = <S>({ status, use }: Held<S>): Held<S> => ({ status, use: (work) => Effect.andThen(resume, use(work)) });
+      const deleting = <A>({ handles, fence: register }: StartedMirror, use: (deletions: Deletions) => Effect.Effect<A, unknown>) =>
+        Effect.catch(
+          Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry))),
+          refusedAs("the account register", fence),
+        );
       const stores: DeviceStores["Service"] = {
         ensure,
         resume,
@@ -339,6 +349,8 @@ export const layerPlatform = (place: MirrorPlace) =>
             return Effect.catch(gone, refusedAs(mirrorStore(store), fileOf(store, generation)));
           }),
         retire: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? state.handles.retire(account, "Disconnected") : Effect.void)),
+        erase: (account, classes) => Effect.flatMap(alone(Effect.succeed), (state) => deleting(state, ({ erase }) => erase(account, classes))),
+        finish: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? deleting(state, ({ finish }) => finish(account)) : Effect.void)),
       };
       const fences: FenceStore["Service"] = {
         open: Effect.map(mirror.current, ({ _tag }) => _tag === "Started"),

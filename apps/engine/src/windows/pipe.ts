@@ -1,3 +1,4 @@
+import { said } from "@ownmcp/core/log";
 import { Effect } from "effect";
 import type { PipeEndpoint } from "../endpoint.ts";
 import { patient } from "../dial.ts";
@@ -143,7 +144,7 @@ const pipeDuplex = (handle: bigint): Duplex => {
     for (let offset = 0; offset < chunk.length; ) {
       const part = chunk.subarray(offset);
       const result = closed ? ({ ok: false, error: errors.operationAborted } as const) : await track(overlapped(handle, (block) => api.WriteFile(handle, part, part.length, null, block)));
-      if (!result.ok) throw new Error(`WriteFile failed with error ${result.error}.`);
+      if (!result.ok) throw said`WriteFile failed with error ${result.error}.`;
       offset += result.bytes;
     }
   };
@@ -177,7 +178,7 @@ export const stdoutPipe = () => {
   return async (bytes: Uint8Array) => {
     for (let offset = 0; ; await Bun.sleep(pollInterval)) {
       const part = bytes.subarray(offset);
-      if (!api.WriteFile(handle, part, part.length, written, null)) throw new Error(`WriteFile failed with error ${api.GetLastError()}.`);
+      if (!api.WriteFile(handle, part, part.length, written, null)) throw said`WriteFile failed with error ${api.GetLastError()}.`;
       offset += written[0] ?? 0;
       if (offset >= bytes.length) return;
     }
@@ -263,7 +264,7 @@ export const listenPipe = Effect.fnUntraced(function* (endpoint: PipeEndpoint, a
       if (connected.ok || connected.error === errors.pipeConnected) accept(pipeDuplex(handle));
       else api.CloseHandle(handle);
       if (next === invalidHandle) {
-        report(new Error(reasonOf("CreateNamedPipeW", api.GetLastError())));
+        report(said`CreateNamedPipeW failed with error ${api.GetLastError()}`);
         return;
       }
       handle = next;

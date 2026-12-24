@@ -3,17 +3,18 @@ import { invalidInputFor, toToolResult, type ToolResultError } from "@ownmcp/con
 import type { Catalog, Tools } from "@ownmcp/core/catalog";
 import { describe } from "@ownmcp/core/describe";
 import type { Dispatched, Dispatcher } from "@ownmcp/core/dispatcher";
+import { Said, said } from "@ownmcp/core/log";
 import { isJournaled, type Meta, outputOf, type ToolDefinition, uriOf, type View } from "@ownmcp/core/tool";
 import { Cause, Context, Data, Deferred, Effect, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
-import { lines } from "./lines.ts";
+import { lines, LineTooLong } from "./lines.ts";
 
 export type ByteStreams = {
   readonly readable: ReadableStream<Uint8Array>;
   readonly writable: WritableStream<Uint8Array>;
 };
 
-export type Identity = { readonly name: string; readonly version: string };
+export type Identity = { readonly name: string; readonly version: string; readonly instructions?: string };
 
 export type Front = {
   readonly identity: Identity;
@@ -35,12 +36,6 @@ export type Connection = {
 export const protocols = [McpProtocol.v2026_07_28] as const;
 
 export const maxOpenRequests = 100;
-
-export const errorBurst = 10;
-
-export const errorWindow = 5_000;
-
-export const errorLength = 1_024;
 
 export const useInterval = 60_000;
 
@@ -102,18 +97,15 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
     const encode = Schema.encodeEffect(json);
     const outputJson = Schema.toCodecJson(output);
     const fits = Schema.decodeUnknownEffect(outputJson, { onExcessProperty: "error" });
-    const unfit = (reason: string, attemptId: string | undefined) => {
-      const defect = `The tool ${name} returned a value outside its output schema`;
-      return Effect.andThen(
-        report(new Error(`${defect}: ${reason}`)),
-        annotations.readOnlyHint && attemptId === undefined ? Effect.die(new Error(`${defect}.`)) : Effect.succeed(failed({ _tag: "OutcomeUnknown" }, attemptId)),
-      );
-    };
+    const outside = said`The tool ${definition} returned a value outside its output schema`;
+    const unfit = (error: Said, attemptId: string | undefined) =>
+      Effect.andThen(report(error), annotations.readOnlyHint && attemptId === undefined ? Effect.die(said`${outside}.`) : Effect.succeed(failed({ _tag: "OutcomeUnknown" }, attemptId)));
     const answered = ({ value, ...meta }: Dispatched) =>
       fits(value).pipe(
         Effect.map(() => succeeded(value, meta, view?.meta(value) ?? {})),
-        Effect.catchDefect((defect) => Effect.fail(toError(defect))),
-        Effect.catch((error) => unfit(error.message, meta.attemptId)),
+        Effect.mapError((error) => said`${outside}: ${Said.misfit(error.issue)}`),
+        Effect.catchDefect((defect) => Effect.fail(said`${outside}: the schema or the view failed`.because(defect))),
+        Effect.catch((error) => unfit(error, meta.attemptId)),
       );
     return {
       tool: new McpSchema.Tool({
@@ -245,51 +237,6 @@ const keyOf = (id: typeof RequestId.Type) => JSON.stringify(id);
 
 const openEnded = new Set(["subscriptions/listen"]);
 
-const printable = (character: string) => {
-  if (!/[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u.test(character)) return character;
-  return character < " " ? JSON.stringify(character).slice(1, -1) : `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`;
-};
-
-const cut = (error: Error) => {
-  let kept = "";
-  let length = 0;
-  for (const character of error.message) {
-    const part = printable(character);
-    length += part.length;
-    if (length <= errorLength) kept += part;
-  }
-  if (length > errorLength) return new Error(`${kept} (cut from ${length} UTF-16 code units)`);
-  return kept === error.message ? error : new Error(kept);
-};
-
-const diagnostics = (onError: Front["onError"]) =>
-  Effect.gen(function* () {
-    const scope = yield* Effect.scope;
-    let passed = 0;
-    let leftOut = 0;
-    let open = false;
-    const deliver = (error: Error) => Effect.ignore(Effect.try(() => onError?.(error)));
-    const close = Effect.suspend(() => {
-      const count = leftOut;
-      open = false;
-      passed = 0;
-      leftOut = 0;
-      return count > 0 ? deliver(new Error(`Left out ${count} more errors of this connection.`)) : Effect.void;
-    });
-    yield* Effect.addFinalizer(() => close);
-    return (error: Error) =>
-      Effect.suspend(() => {
-        const window = open ? Effect.void : Effect.asVoid(Effect.forkIn(Effect.andThen(Effect.sleep(errorWindow), close), scope));
-        open = true;
-        if (passed === errorBurst) {
-          leftOut += 1;
-          return window;
-        }
-        passed += 1;
-        return Effect.andThen(window, deliver(cut(error)));
-      });
-  });
-
 const admission = (report: Report, used: (name: Option.Option<string>) => Effect.Effect<void>) =>
   Effect.gen(function* () {
     const slots = yield* Semaphore.make(maxOpenRequests);
@@ -311,7 +258,7 @@ const admission = (report: Report, used: (name: Option.Option<string>) => Effect
           }
           if (method === undefined || id === undefined || id === null) return Effect.succeed(passed(line));
           const key = keyOf(id);
-          if (live.has(key)) return Effect.as(report(new Error(`Dropped a ${method} request with the live id ${key}.`)), Result.failVoid);
+          if (live.has(key)) return Effect.as(report(said`Dropped a request with a live id.`), Result.failVoid);
           const entry = { finite: !openEnded.has(method) };
           return (entry.finite ? slots.take(1) : Effect.void).pipe(Effect.andThen(Effect.sync(() => live.set(key, entry))), Effect.andThen(used(nameOf(params))), Effect.as(passed(line)));
         },
@@ -335,7 +282,7 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const id = crypto.randomUUID();
-    const report = yield* diagnostics(front.onError);
+    const report: Report = (error) => Effect.ignore(Effect.try(() => front.onError?.(error)));
     let reported: { readonly name: Option.Option<string>; readonly at: number } | undefined;
     const onClient = front.onClient ?? (() => Effect.void);
     const { admit, answered } = yield* admission(report, (name) =>
@@ -369,7 +316,7 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
       });
     const stdin = lines(Stream.fromReadableStream({ evaluate: () => streams.readable, onError: toError })).pipe(
       Stream.filterMapEffect(admit),
-      Stream.catch((error) => Stream.fromEffectDrain(report(error))),
+      Stream.catch((error) => Stream.fromEffectDrain(report(error instanceof LineTooLong ? said`A line is longer than ${error.limit} bytes.` : error))),
     );
     const stdio = Stdio.make({ args: Effect.succeed([]), stdin, stdout: () => Sink.forEach(write), stderr: () => Sink.drain });
     const registry = yield* Deferred.make<Registry>();
@@ -377,7 +324,7 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
       Layer.buildWithScope(connectionLayer(front, stdio, id, report), scope).pipe(
         Effect.flatMap((context) => Deferred.succeed(registry, Context.get(context, McpServer.McpServer))),
         Effect.andThen(Effect.never),
-        Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : report(new Error(Cause.pretty(cause))))),
+        Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : report(toError(Cause.squash(cause))))),
       ),
       scope,
     );

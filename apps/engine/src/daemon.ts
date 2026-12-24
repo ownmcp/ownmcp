@@ -12,7 +12,6 @@ import { scheduleMigrations } from "@ownmcp/core/schedule-store";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
-import { ClassErasers, makeEraser } from "@ownmcp/mirror/erase";
 import { keyringLocked, lockOf, StoreLocked } from "@ownmcp/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
@@ -24,10 +23,12 @@ import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { readPreface } from "@ownmcp/protocol/interface";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { Reactivity } from "effect/reactivity";
+import { deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
+import { limitedConnection, limitedEngine } from "./log.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { actingAs, Principal, Profiles, stdio } from "./profiles.ts";
 import { settledAtOpening } from "./publication-rule.ts";
@@ -118,15 +119,13 @@ export const reclaimSecret = Effect.map(keyFor(fenceKind.ref, "retained"), (key)
 export const storageAt = (handles: Handles, fence: Fence, installation: string) =>
   Effect.map(reclaimSecret, (secret) => makeStorage({ handles, fence, installation, layout: mirrorLayout(installation), secret }));
 
-const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Storage, installation: string) =>
+const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Storage, installation: string, registry: AccountRegistry) =>
   Effect.gen(function* () {
     const { directoryOf, fileOf } = mirrorLayout(installation);
-    const removeCredential = removedWith(yield* Credentials);
-    const classes = yield* ClassErasers;
-    for (const account of new Set((yield* fence.pending).map((row) => row.account))) {
-      const pending = Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
-      yield* Effect.exit(makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, classes }).recovered);
-    }
+    const credentials = yield* Credentials;
+    const removeCredential = removedWith(credentials);
+    const { finish } = (yield* deletionsAt(installation))(handles, fence, credentials, registry);
+    for (const account of yield* fence.erasures) yield* Effect.exit(finish(account));
     yield* Effect.exit(makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf, fileOf, growth, removeCredential: (ref) => Effect.orDie(removeCredential(ref)) }).recovered);
     yield* Effect.exit(storage.recovered);
     return [...new Set([...(yield* fence.pending), ...(yield* fence.rotations)].map((row) => row.account))];
@@ -147,7 +146,7 @@ const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltSer
         const growth = yield* volumeGrowth([place.installation]);
         const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: place.stores.mirror(layout.fileOf, growth, check) });
         const storage = yield* storageAt(handles, fence, place.installation);
-        return { _tag: "Started", fence, handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation) } satisfies StartedMirror;
+        return { _tag: "Started", fence, handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation, registry) } satisfies StartedMirror;
       }),
       services,
     );
@@ -216,16 +215,19 @@ const terminated = Effect.callback<string>((resume) => {
   });
 });
 
+const instructions =
+  "OwnMCP gives you the user's own accounts on this device. Only the user can change what you see, in the OwnMCP app: the Accounts page adds an account, and your page under Assistants allows accounts for you and lets you change OwnMCP settings, such as limits. When something is missing or refused, tell the user which page to open.";
+
 type Serve = (duplex: Duplex) => Effect.Effect<void>;
 
-const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferred.Deferred<void>, report: (error: Error) => void) =>
+const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferred.Deferred<void>) =>
   Effect.gen(function* () {
     const { catalog, dispatcher, desktopControl, provider } = yield* toolbox;
     const profiles = yield* Profiles;
     const accounts = yield* Accounts;
     const platform = yield* PlatformTools;
     const sessions = yield* SessionTransport;
-    const front = { identity: { name: "ownmcp", version }, catalog, onError: report };
+    const front = { identity: { name: "ownmcp", version, instructions }, catalog };
     yield* Effect.logInfo(mirrorLine(yield* (yield* Mirror).current));
 
     const decided = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>) => {
@@ -264,8 +266,9 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferre
         ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl))
         : Effect.flatMap(profiles.grant(stdio(profile)), (grant) => Effect.map(grantedTo(grant), (decision) => decision.visible(name)));
 
-    const frontOf = (profile: string): Front => ({
+    const frontOf = (profile: string, onError: (error: Error) => void): Front => ({
       ...front,
+      onError,
       catalog: { ...catalog, tools: visibleTo(profile) },
       dispatcher: { dispatch: (call) => Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile)) },
       onClient: (name) => profiles.used(profile, name),
@@ -275,10 +278,11 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferre
     const serveMcp = (duplex: Duplex, selected: string | undefined) =>
       Effect.gen(function* () {
         const session = yield* sessions.open(duplex);
+        const log = Effect.runForkWith(yield* Effect.context<never>());
         yield* Effect.forkScoped(Effect.andThen(Deferred.await(stopping), session.endInput));
         const profile = selected ?? defaultProfile;
         const served = Option.isSome(yield* profiles.find(profile))
-          ? Effect.flatMap(openConnection(frontOf(profile), session.streams), (connection) => connection.ended)
+          ? Effect.flatMap(openConnection(frontOf(profile, (error) => void log(Effect.logError(error))), session.streams), (connection) => connection.ended)
           : refuseConnection(session.streams, `No client profile is named ${profile} on this device.`);
         yield* Effect.scoped(Effect.onInterrupt(served, () => session.forceEnd));
       });
@@ -305,7 +309,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferre
       );
 
     const services = yield* Effect.context<ActionServices>();
-    const served: Serve = (duplex) => Effect.provideContext(serve(duplex), services);
+    const served: Serve = (duplex) => Effect.provideContext(limitedConnection(serve(duplex)), services);
     return served;
   });
 
@@ -316,16 +320,15 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
       const ready = yield* Deferred.make<Serve>();
       const transport = yield* Transport;
       const log = Effect.runForkWith(yield* Effect.context<never>());
-      const report = (error: Error) => void log(Effect.logError(error.message));
       const stopping = yield* Deferred.make<void>();
       const listening = yield* Scope.fork(yield* Effect.scope);
       const admitted = yield* FiberSet.make<void>();
       const run = yield* FiberSet.runtime(admitted)<never>();
-      yield* Scope.provide(transport.listen(where, (duplex) => void run(Effect.flatMap(Deferred.await(ready), (serve) => serve(duplex))), report), listening);
+      yield* Scope.provide(transport.listen(where, (duplex) => void run(Effect.flatMap(Deferred.await(ready), (serve) => serve(duplex))), (error) => void log(Effect.logError(error))), listening);
       yield* fenced;
       yield* Effect.provide(
         Effect.gen(function* () {
-          yield* Deferred.succeed(ready, yield* serving(toolbox, stopping, report));
+          yield* Deferred.succeed(ready, yield* serving(toolbox, stopping));
           yield* Effect.logInfo(`listening on ${where.path}`);
           const supervisor = yield* SupervisorChannel;
           yield* supervisor.announce(where.path);
@@ -340,6 +343,6 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
         platform,
       );
     }),
-  );
+  ).pipe(limitedEngine);
 
 export const daemon = <R = never, E = never>(toolbox: Effect.Effect<Toolbox, never, R>, target?: Endpoint, fenced: Effect.Effect<void, E, Scope.Scope> = Effect.void) => daemonWith(toolbox, target, fenced, Layer.empty);

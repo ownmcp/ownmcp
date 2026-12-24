@@ -163,12 +163,13 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
   const unchanged = (operation: CompiledOperation) => new UpstreamChanged({ operation: operation.id });
 
   const throttled = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean) =>
-    Effect.flatMap(cooldownUntil(reply), (until) => Effect.fail(new Throttled({ operation: operation.id, until, zeroEffect })));
+    Effect.flatMap(cooldownUntil(reply), (cooldown) => Effect.fail(new Throttled({ operation: operation.id, ...cooldown, zeroEffect })));
 
   const mappedError = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean): Effect.Effect<never, WriteDecodeFailure> | undefined => {
     const mapped = statusErrorOf(document, reply.status);
     if (mapped === undefined) return undefined;
     if (mapped === "SignedOut") return Effect.fail(new Rejected({ operation: operation.id, error: "SignedOut" }));
+    if (mapped === "RequestDenied" && reply.status === 999) return Effect.flatMap(cooldownUntil(reply), (cooldown) => Effect.fail(new Rejected({ operation: operation.id, error: "RequestDenied", cooldown })));
     if (mapped === "RequestDenied") return Effect.fail(new Rejected({ operation: operation.id, error: "RequestDenied" }));
     if (mapped === "UpstreamChanged") return Effect.fail(zeroEffect ? new Rejected({ operation: operation.id, error: "UpstreamChanged" }) : unchanged(operation));
     return throttled(operation, reply, zeroEffect);
@@ -187,7 +188,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
 
   const classified = (operation: CompiledOperation) => (reply: SessionReply) =>
     Effect.gen(function* () {
-      const probeError = probes.has(operation.id) ? probeErrorOf(operation, reply) : undefined;
+      const probeError = reply.status !== 999 && probes.has(operation.id) ? probeErrorOf(operation, reply) : undefined;
       if (probeError !== undefined) return yield* new Rejected({ operation: operation.id, error: probeError });
       if (reply.status >= 300 && reply.status < 400) return yield* new Redirected({ operation: operation.id });
       const mapped = mappedError(operation, reply, false);
@@ -240,7 +241,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       const outcomes = new Set(matched.map(({ outcome }) => outcome));
       const [only] = outcomes;
       if (outcomes.size !== 1 || only === undefined || only === "unknown") {
-        return yield* statusErrorOf(document, reply.status) === "Cooldown" ? throttled(operation, reply, false) : Effect.fail(unchanged(operation));
+        return yield* reply.status === 999 || statusErrorOf(document, reply.status) === "Cooldown" ? throttled(operation, reply, false) : Effect.fail(unchanged(operation));
       }
       if (only === "zeroEffect") return yield* mappedError(operation, reply, true) ?? Effect.fail(new Rejected({ operation: operation.id, error: "UpstreamChanged" }));
       return yield* Effect.mapError(projected(operation, reply), () => new CommittedUnreadable({ operation: operation.id }));

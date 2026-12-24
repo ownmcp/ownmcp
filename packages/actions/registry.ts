@@ -1,3 +1,4 @@
+import { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
 import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contracts/attempt";
 import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp/contracts/connect";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
@@ -10,7 +11,7 @@ import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 import { ConnectRequest, Connected, Detected, Undone, UndoRequest } from "./clients.ts";
-import { connectReport, undoReport } from "./reports.ts";
+import { connectReport, deletionReport, undoReport } from "./reports.ts";
 
 export type EffectClass = "read" | "write";
 
@@ -201,7 +202,7 @@ const EffectiveFor = Schema.Union([
 
 const Effective = Schema.Union([
   Schema.Struct({ state: Schema.Literal("available") }),
-  Schema.Struct({ state: Schema.Literal("blocked"), source: Schema.Literals(["group_off", "account_paused", "signed_out", "account_disconnected", "account_unsupported"]) }),
+  Schema.Struct({ state: Schema.Literal("blocked"), source: Schema.Literals(["group_off", "account_paused", "signed_out", "account_disconnected", "account_deleting", "account_unsupported"]) }),
 ]);
 
 export const settingsShow = action("settings show", {
@@ -282,7 +283,7 @@ export const clientDetect = action("client detect", {
 
 export const clientConnect = action("client connect", {
   description:
-    "Registers ownmcp in the personal configuration of one assistant program on this device under the name ownmcp, with the installed command and a client profile. It creates a missing file only where a dated result qualifies that operation, keeps every other entry, and otherwise returns the documented step. A retry addresses the original file and returns its receipt.",
+    "Adds an entry for OwnMCP to an assistant's settings file where OwnMCP can write it safely, leaving everything else as it is. Otherwise, OwnMCP leaves the settings file untouched and prints the command or entry to add by hand. Running this command again is safe.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -305,7 +306,7 @@ export const clientUndo = action("client undo", {
 });
 
 export const accountList = action("account list", {
-  description: "Lists the accounts on this device: every account for the owner, and for a client the accounts its grant opens at read or read and write. Each account has its selector, label, integration, execution placement and state: active, paused, signed out, disconnected or unsupported. A disconnected account keeps its stored data, and no tool runs on it. The execution placement device is the only one this version supports. An account with another one is unsupported, and no tool runs on it. The list is sorted by integration, then by the order in which the accounts were connected. The owner also gets the sign-ins that are running, each with its attempt id, integration and state, and the account it repairs.",
+  description: "Lists the accounts on this device: every account for the owner, and for a client the accounts its grant opens at read or read and write. Each account has its selector, label, integration, execution placement and state: active, paused, signed out, disconnected, deleting or unsupported. A disconnected account keeps its stored data, and no tool runs on it. A deleting account has nothing left but data that ownmcp could not delete yet, and it leaves the list once that is gone. The execution placement device is the only one this version supports. An account with another one is unsupported, and no tool runs on it. The list is sorted by integration, then by the order in which the accounts were connected. The owner also gets the sign-ins that are running, each with its attempt id, integration and state, and the account it repairs.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -357,6 +358,18 @@ export const accountConnect = action("account connect", {
   payload: AccountConnectRequest,
   success: AccountConnectState,
   error: CatalogError,
+});
+
+export const accountDeleteData = action("account delete-data", {
+  description:
+    "Deletes stored data of one disconnected account by class and returns each class with its result. The class mirror is the stored content of the site with its search index and its key. The class browser is the browser folder of the account with its sign-in. A class that cannot be deleted yet is held with its cause. ownmcp tries it again every 30 seconds and at its next start. A class that still has data and was not named is retained: the account stays disconnected, and it cannot be connected while another class is held. Once nothing but held classes is left, the state is deleting: the account takes no call, no pause and no connection, and a new sign-in makes a new account. Once no class has data left, the state is erased, and the account leaves account list for good. The record of its writes, its grants, its limits and their history stay. A connected account is refused. Disconnect it first.",
+  effect: "write",
+  audience: "owner",
+  mcp: "desktopControl",
+  payload: DataDeletionRequest,
+  success: DataDeletion,
+  error: CatalogError,
+  report: deletionReport,
 });
 
 export const integrationActions = action("integration actions", {
@@ -500,7 +513,7 @@ export const activityList = action("activity list", {
 
 export const activityDevice = action("activity device", {
   description:
-    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, and storage reclaim. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
+    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data and storage reclaim. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -529,7 +542,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, activityDevice, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, activityDevice, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

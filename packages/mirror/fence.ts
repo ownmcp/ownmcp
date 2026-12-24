@@ -125,6 +125,8 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
     rows.map(erasureOf),
   );
 
+  const erasures = Effect.map(sql<{ readonly account: string }>`SELECT DISTINCT account FROM erasure ORDER BY account`, (rows) => rows.map(({ account }) => account));
+
   const erasing = (account: string) => Effect.map(pending, (rows) => rows.some((row) => row.account === account));
 
   const intended = (account: string, generation: string, selection: ReadonlyArray<string>) =>
@@ -157,6 +159,16 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
   const identities = Effect.map(sql<{ readonly account: string; readonly bindings: string; readonly folder: string; readonly label: string }>`SELECT account, bindings, folder, label FROM identity ORDER BY account`, (rows) =>
     rows.map((row): AccountIdentity => ({ ...row, bindings: decodeBindings(row.bindings) })),
   );
+
+  const forgotten = (account: string) =>
+    Effect.asVoid(
+      sql.withTransaction(
+        Effect.andThen(
+          sql`INSERT INTO removal (folder, account, store, generation) SELECT folder, account, NULL, NULL FROM identity WHERE account = ${account} ON CONFLICT (folder) DO NOTHING`,
+          sql`DELETE FROM identity WHERE account = ${account}`,
+        ),
+      ),
+    );
 
   const accountsOf = ({ scope, subject }: Pick<Person, "scope" | "subject">) =>
     Effect.map(sql<{ readonly account: string; readonly scope: string }>`SELECT account, scope FROM identity WHERE subject = ${subject} ORDER BY account`, (rows) =>
@@ -237,7 +249,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
           yield* sql`DELETE FROM identity WHERE account = ${row.account}`;
           yield* sql`DELETE FROM lifetime WHERE account = ${row.account}`;
         }
-        return yield* handedOver(row, ownFiles(row));
+        return yield* handedOver(row, { ...ownFiles(row), account: row.former === null ? null : row.account });
       }),
     );
 
@@ -270,7 +282,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const removed = ({ folder }: Unnamed) => Effect.asVoid(sql`DELETE FROM removal WHERE folder = ${folder}`);
 
-  return { identities, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasing, intended, erased, rotating, rotations, rotated };
+  return { identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, erasing, intended, erased, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;

@@ -4,10 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { type Account, firstConnection, next } from "@ownmcp/core/account";
+import { said, traceOf } from "@ownmcp/core/log";
 import type { AccountIdentity } from "@ownmcp/mirror/fence";
 import { nodeHost } from "@ownmcp/mirror/storage";
 import { Effect, Layer, Result, Stream, SubscriptionRef } from "effect";
-import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Known, type Publication, type Registered, stateOf, unreadRegistry } from "./accounts.ts";
+import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Recorded, type Registered, stateOf, unreadRegistry } from "./accounts.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { FenceStore } from "./platform.ts";
 import { system } from "./system.ts";
@@ -46,7 +47,7 @@ const schema = `
 
 type Row = { readonly selector: string; readonly integration: string; readonly number: number; readonly connection: number; readonly state: string; readonly signed_out: number; readonly placement: string };
 
-const states = { Active: "active", Paused: "paused", Disconnected: "disconnected" } as const;
+const states = { Active: "active", Paused: "paused", Disconnected: "disconnected", Deleting: "deleting", Erased: "erased" } as const;
 
 const heldOf = ({ placement, state, connection, signed_out }: Row): Account | undefined => {
   if (placement !== device) return undefined;
@@ -57,12 +58,16 @@ const heldOf = ({ placement, state, connection, signed_out }: Row): Account | un
       return { _tag: "Paused", connection, signedOut: signed_out === 1 };
     case states.Disconnected:
       return { _tag: "Disconnected", connection };
+    case states.Deleting:
+      return { _tag: "Deleting", connection };
+    case states.Erased:
+      return { _tag: "Erased", connection };
     default:
       return undefined;
   }
 };
 
-const columnsOf = (held: Account) => ({ connection: held.connection, state: states[held._tag], signedOut: held._tag !== "Disconnected" && held.signedOut ? 1 : 0 });
+const columnsOf = (held: Account) => ({ connection: held.connection, state: states[held._tag], signedOut: "signedOut" in held && held.signedOut ? 1 : 0 });
 
 const emptyImage = () => {
   const db = new Database(":memory:");
@@ -93,14 +98,14 @@ const create = (file: string) => {
 const openAt = (installation: string) => {
   const file = registryFile(installation);
   if ((fs.lstatSync(file, { throwIfNoEntry: false })?.size ?? 0) === 0) {
-    if (fs.lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined) throw new Error("it is missing or empty beside the stores of this device");
+    if (fs.lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined) throw said`it is missing or empty beside the stores of this device`;
     create(file);
   }
   const db = new Database(file, { readwrite: true, strict: true });
   try {
     db.exec("PRAGMA busy_timeout = 10000");
     const found = db.query<{ readonly user_version: number }, []>("PRAGMA user_version").get()?.user_version;
-    if (found !== version) throw new Error(`it has version ${found}, and this engine reads version ${version}`);
+    if (found !== version) throw said`it has version ${found ?? 0}, and this engine reads version ${version}`;
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA synchronous = FULL");
     return db;
@@ -109,8 +114,6 @@ const openAt = (installation: string) => {
     throw error;
   }
 };
-
-const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const prepared = (db: Database) => {
   const all = db.query<Row, []>("SELECT * FROM account ORDER BY integration, number");
@@ -126,11 +129,11 @@ const prepared = (db: Database) => {
 
 const registryOver = (db: Database) =>
   Effect.gen(function* () {
-    const { find, connectedOn, insert, update, read, first } = yield* Effect.try({ try: () => prepared(db), catch: reasonOf });
+    const { find, connectedOn, insert, update, read, first } = yield* Effect.try({ try: () => prepared(db), catch: traceOf });
     const rows = yield* SubscriptionRef.make<Result.Result<ReadonlyArray<Registered>, string>>(Result.succeed(first));
     const changing = <A>(work: () => A) =>
       Effect.uninterruptible(
-        SubscriptionRef.modifyEffect(rows, () => Effect.sync(() => [Result.try(() => db.transaction(work).immediate()), Result.try({ try: read, catch: reasonOf })] as const)),
+        SubscriptionRef.modifyEffect(rows, () => Effect.sync(() => [Result.try(() => db.transaction(work).immediate()), Result.try({ try: read, catch: traceOf })] as const)),
       );
     const full = (integration: string, limit: AccountLimit) => limit === "one" && (connectedOn.get(integration, states.Active, states.Paused)?.held ?? 0) > 0;
     const publishing = (work: () => Publication) => Effect.map(changing(work), Result.getOrElse(() => unclear));
@@ -149,6 +152,7 @@ const registryOver = (db: Database) =>
           const row = find.get(account);
           const held = row === null ? undefined : heldOf(row);
           if (row === null || held === undefined) return voided("absent");
+          if (held._tag === "Deleting" || held._tag === "Erased") return voided("erased");
           const step = next(held, { _tag: "Connect", connection });
           if (step._tag !== "Moved") return voided("number");
           if (held._tag === "Disconnected" && full(row.integration, limit)) return voided("limit");
@@ -173,12 +177,12 @@ const registryOver = (db: Database) =>
 
 const enrolledIn = (rows: ReadonlyArray<Registered>, identities: ReadonlyArray<AccountIdentity>) =>
   rows.flatMap(({ account, integration, held }): ReadonlyArray<Enrolled> => {
-    if (held === undefined || held._tag === "Disconnected") return [];
+    if (held?._tag !== "Active" && held?._tag !== "Paused") return [];
     const identity = identities.find((known) => known.account === account);
     return [{ account, integration, connection: held.connection, paused: held._tag === "Paused", bindings: identity?.bindings ?? [], folder: identity?.folder }];
   });
 
-const knownIn = ({ account, integration, number, placement, held }: Registered, identities: ReadonlyArray<AccountIdentity>): Known => {
+const knownIn = ({ account, integration, number, placement, held }: Registered, identities: ReadonlyArray<AccountIdentity>): Recorded => {
   const label = identities.find((known) => known.account === account)?.label ?? "";
   return { account, integration, number, placement, state: stateOf(held), ...(label === "" ? {} : { label }) };
 };
@@ -200,7 +204,7 @@ export const layerRegistered = Layer.effect(AccountSource)(
 
 export const layerAccountRegistry = (installation: string) =>
   Layer.effect(AccountRegistry)(
-    Effect.acquireRelease(Effect.try({ try: () => openAt(installation), catch: reasonOf }), (db) => Effect.sync(() => db.close())).pipe(
+    Effect.acquireRelease(Effect.try({ try: () => openAt(installation), catch: traceOf }), (db) => Effect.sync(() => db.close())).pipe(
       Effect.flatMap(registryOver),
       Effect.catch((reason) => Effect.as(Effect.logWarning(`The accounts in ${registryFile(installation)} cannot be read, so no account is active: ${reason}.`), unreadRegistry)),
     ),

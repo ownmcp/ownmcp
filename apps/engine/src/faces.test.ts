@@ -237,7 +237,7 @@ describe("one action on every face", () => {
     const described = JSON.parse((await cli(shell.env, ["schema", "--action", "settings set", "--json"])).stdout);
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => [tool.name, tool.annotations]);
     expect({ names, described: [described.name, described.effect, described.input.required, described.input.additionalProperties], listed }).toEqual({
-      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "client detect", "client connect", "client undo", "account list", "account pause", "account resume", "account disconnect", "account connect", "integration actions", "attempt show", "attempt list", "tool call", "catalog list", "catalog call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "activity list", "activity device", "storage show", "storage reclaim"] },
+      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "client detect", "client connect", "client undo", "account list", "account pause", "account resume", "account disconnect", "account connect", "account delete-data", "integration actions", "attempt show", "attempt list", "tool call", "catalog list", "catalog call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "activity list", "activity device", "storage show", "storage reclaim"] },
       described: ["settings set", "write", ["autostart"], false],
       listed: [
         ["ownmcp_schema", reads],
@@ -249,6 +249,7 @@ describe("one action on every face", () => {
         ["ownmcp_account_pause", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
         ["ownmcp_account_resume", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
         ["ownmcp_account_disconnect", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
+        ["ownmcp_account_delete_data", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
         ["ownmcp_attempt_show", reads],
         ["ownmcp_attempt_list", reads],
         ["ownmcp_schedule_show", reads],
@@ -283,7 +284,7 @@ describe("one action on every face", () => {
     const shell = await desktop();
     const client = await mcp(shell.env);
     const { tools } = await within(client.listTools());
-    const names = ["schema", "status show", "settings show", "settings set", "client list", "account list", "account pause", "account resume", "account disconnect", "attempt show", "attempt list", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "activity list", "storage show", "storage reclaim"];
+    const names = ["schema", "status show", "settings show", "settings set", "client list", "account list", "account pause", "account resume", "account disconnect", "account delete-data", "attempt show", "attempt list", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "activity list", "storage show", "storage reclaim"];
     const viaCli = await Promise.all(names.map(async (name) => JSON.parse((await cli(shell.env, ["schema", "--action", name, "--json"])).stdout)));
     const viaMcp = await Promise.all(names.map(async (name) => (await within(client.callTool({ name: "ownmcp_schema", arguments: { action: name } }))).structuredContent));
     expect({ viaMcp, listed: tools.map((tool) => ({ input: tool.inputSchema, output: tool.outputSchema })) }).toEqual({
@@ -294,6 +295,19 @@ describe("one action on every face", () => {
 });
 
 describe("the MCP tool list of a profile", () => {
+  test("schema names for an assistant exactly the actions it has as tools", async () => {
+    const shell = await desktop();
+    const client = await mcp(shell.env);
+    const listed = (await within(client.listTools())).tools.map((tool) => tool.name);
+    const { structuredContent } = await within(client.callTool({ name: "ownmcp_schema", arguments: {} }));
+    expect(Object(structuredContent).names.map((name: string) => `ownmcp_${name.replaceAll(/[ -]/gu, "_")}`)).toEqual(listed);
+  });
+
+  test("an assistant gets instructions that name the app as the place where the user adds an account", async () => {
+    const shell = await desktop();
+    expect((await mcp(shell.env)).getInstructions()).toContain("in the OwnMCP app");
+  });
+
   test("F5: holds attempt show and attempt list and none of client access, client grant, client group, integration actions, catalog list and catalog call", async () => {
     const shell = await desktop();
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => tool.name);
@@ -334,7 +348,7 @@ describe("the command line before it reaches the engine", () => {
       await cli(env, ["settings", "set", "--autostart", "yes", "--json"]),
       await cli(env, ["settings", "set", "--input", "-", "--json"], JSON.stringify({ autostart: true, extra: 1 })),
     ];
-    expect(outputs.map(({ exitCode, stdout, stderr }) => [exitCode, JSON.parse(stdout).error._tag, stderr.includes("starting the desktop app")])).toEqual([
+    expect(outputs.map(({ exitCode, stdout, stderr }) => [exitCode, JSON.parse(stdout).error._tag, stderr.includes("Starting OwnMCP.")])).toEqual([
       [1, "InputInvalid", false],
       [1, "InputInvalid", false],
     ]);

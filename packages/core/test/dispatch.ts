@@ -52,7 +52,7 @@ export const decoded = (operation: string) => (reply: SessionReply) => Effect.ma
 
 const sent = (reply: SessionReply) =>
   reply.status === 429
-    ? Effect.flatMap(cooldownUntil(reply), (until) => Effect.fail(new Throttled({ operation: "message.send", until, zeroEffect: reply.headers["x-effect"] === "none" })))
+    ? Effect.flatMap(cooldownUntil(reply), (cooldown) => Effect.fail(new Throttled({ operation: "message.send", ...cooldown, zeroEffect: reply.headers["x-effect"] === "none" })))
     : decoded("message.send")(reply);
 
 export const jsonRole = (operation: string): Role<Json, Json> => ({ request: requestOf(operation), decode: decoded(operation) });

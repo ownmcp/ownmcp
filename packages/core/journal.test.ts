@@ -5,6 +5,7 @@ import path from "node:path";
 import { AttemptRecord } from "@ownmcp/contracts/attempt";
 import { Cause, Effect, Exit, Option, Result, Schema } from "effect";
 import { TestClock } from "effect/testing";
+import type { Cooldown } from "./executor.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type ListedAttempt, type RoleReservation, type Step } from "./journal.ts";
 import { advance, budgetOf, day, hour, readOf, runAt, start, withJournal, withSql, writeOf } from "./test/journal-store.ts";
@@ -138,7 +139,7 @@ describe("multi-key admission", () => {
       runAt(
         Effect.gen(function* () {
           const until = start + 60_000;
-          yield* withJournal(file, (journal) => journal.coolDown("account-a", "https://fixture.test", until), fresh);
+          yield* withJournal(file, (journal) => journal.coolDown("account-a", "https://fixture.test", { until: until, untilOrigin: "provider" }), fresh);
           yield* advance(59_000);
           const refused = yield* withJournal(file, (journal) => Effect.all([Effect.flip(journal.admit(budgetOf(), writeOf())), journal.claims]));
           expect(refused).toEqual([expect.objectContaining({ _tag: "CoolingDown", until }), []]);
@@ -147,6 +148,46 @@ describe("multi-key admission", () => {
         }),
       ),
     );
+  });
+
+  test("two running calls that end with a hold of one hour and one of 60 s, in either order, keep the next call waiting for the whole hour, with the source of the hour", async () => {
+    const waiting = (holds: ReadonlyArray<Cooldown>) =>
+      scratch((file) =>
+        runAt(
+          withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const running = yield* Effect.forEach(holds, (hold) => Effect.map(journal.admit(budgetOf(), writeOf({ identity: `held ${hold.until}` })), ({ claim }) => ({ id: claim.id, hold })));
+                yield* Effect.forEach(running, ({ id, hold }) => Effect.andThen(sent(journal, id), journal.settle(id, { outcome: "rejected", cooldown: hold }, "cooldown")));
+                yield* advance(hour - 1);
+                const refused = yield* Effect.flip(journal.admit(budgetOf(), readOf()));
+                yield* advance(1);
+                return [refused._tag === "CoolingDown" && [refused.until - start, refused.untilOrigin], (yield* journal.admit(budgetOf(), readOf()))._tag];
+              }),
+            fresh,
+          ),
+        ),
+      );
+    const [long, short]: readonly [Cooldown, Cooldown] = [{ until: start + hour, untilOrigin: "core" }, { until: start + 60_000, untilOrigin: "provider" }];
+    expect([await waiting([long, short]), await waiting([short, long])]).toEqual([[[hour, "core"], "Claimed"], [[hour, "core"], "Claimed"]]);
+  });
+
+  test("a cooldown from before its source was stored still refuses until its end with an unknown source, and a longer one brings its own", async () => {
+    const { "7_cooldown_source": _, ...before } = journalMigrations;
+    const observed = await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* withSql(file, before, (sql) => sql`INSERT INTO cooldown (account, origin, until) VALUES ('account-a', 'https://fixture.test', ${start + 60_000})`, "fresh");
+          const asked = (journal: Journal) => Effect.map(Effect.flip(journal.admit(budgetOf(), readOf())), (failure) => failure._tag === "CoolingDown" && [failure.until - start, failure.untilOrigin]);
+          yield* advance(59_999);
+          const kept = yield* withJournal(file, asked);
+          const longer = yield* withJournal(file, (journal) => Effect.andThen(journal.coolDown("account-a", "https://fixture.test", { until: start + hour, untilOrigin: "provider" }), asked(journal)));
+          return { kept, longer };
+        }),
+      ),
+    );
+    expect(observed).toEqual({ kept: [60_000, "unknown"], longer: [hour, "provider"] });
   });
 });
 
@@ -874,16 +915,16 @@ describe("the attempt record", () => {
               const budget = budgetOf();
               const ended = (identity: string, end: (claim: string) => Effect.Effect<unknown, unknown>) =>
                 Effect.flatMap(journal.admit(budget, writeOf({ identity, intent: identity })), ({ claim }) => Effect.as(Effect.orDie(end(claim.id)), claim.id));
-              const rejected = (settlement: { readonly retry?: "as_is"; readonly cooldownUntil?: number }) => (claim: string) => Effect.andThen(sent(journal, claim), journal.settle(claim, { outcome: "rejected", ...settlement }, "cooldown"));
+              const rejected = (settlement: { readonly retry?: "as_is"; readonly cooldown?: { readonly until: number; readonly untilOrigin: "provider" } }) => (claim: string) => Effect.andThen(sent(journal, claim), journal.settle(claim, { outcome: "rejected", ...settlement }, "cooldown"));
               yield* ended("refused", rejected({}));
               yield* ended("stopped", rejected({ retry: "as_is" }));
               yield* ended("unsent", (claim) => journal.release(claim, "sessionLost"));
-              const claim = yield* ended("throttled", rejected({ cooldownUntil: start + 120_000 }));
+              const claim = yield* ended("throttled", rejected({ cooldown: { until: start + 120_000, untilOrigin: "provider" } }));
               const asked = (admission: Admission) => Effect.map(Effect.flip(journal.admit(budget, admission)), (failure) => (failure._tag === "CoolingDown" ? [failure.until - start, failure.attempted ?? false] : [failure._tag]));
               const throttled = writeOf({ identity: "throttled" });
               const kept = yield* journal.admit(budget, { ...throttled, intent: "throttled" });
               const atOnce = yield* asked(throttled);
-              yield* journal.coolDown("account-b", "https://fixture.test", start + 120_000);
+              yield* journal.coolDown("account-b", "https://fixture.test", { until: start + 120_000, untilOrigin: "provider" });
               const during = {
                 newId: yield* asked({ ...throttled, intent: "i-2" }),
                 otherContent: yield* asked(writeOf({ identity: "other" })),
@@ -897,7 +938,7 @@ describe("the attempt record", () => {
                 unsent: yield* asked(writeOf({ identity: "unsent" })),
               };
               const record = yield* journal.attemptOf(claim);
-              yield* journal.coolDown("account-a", "https://fixture.test", start + 300_000);
+              yield* journal.coolDown("account-a", "https://fixture.test", { until: start + 300_000, untilOrigin: "provider" });
               yield* advance(119_999);
               const last = yield* asked(throttled);
               yield* advance(1);
@@ -936,7 +977,7 @@ describe("the attempt record", () => {
               Effect.gen(function* () {
                 const { claim } = yield* journal.admit(budgetOf(), writeOf({ intent: "i-1" }));
                 yield* sent(journal, claim.id);
-                yield* journal.settle(claim.id, { outcome: "maybe_committed", cooldownUntil: start + 120_000 }, "outcomeUnknown");
+                yield* journal.settle(claim.id, { outcome: "maybe_committed", cooldown: { until: start + 120_000, untilOrigin: "provider" } }, "outcomeUnknown");
                 const asked = Effect.map(Effect.flip(journal.admit(budgetOf(), writeOf({ intent: "i-2" }))), (failure) => failure._tag === "CoolingDown" && [failure.until - start, failure.attempted ?? false]);
                 const unknown = yield* asked;
                 yield* journal.settle(claim.id, { outcome }, "succeeded");
@@ -958,7 +999,7 @@ describe("the attempt record", () => {
       runAt(
         Effect.gen(function* () {
           const throttled = (outcome: "rejected" | "maybe_committed") => (journal: Journal) =>
-            Effect.flatMap(journal.admit(budgetOf(), writeOf({ account: outcome, identity: outcome })), ({ claim }) => Effect.andThen(sent(journal, claim.id), journal.settle(claim.id, { outcome, cooldownUntil: start + 1000 }, "cooldown")));
+            Effect.flatMap(journal.admit(budgetOf(), writeOf({ account: outcome, identity: outcome })), ({ claim }) => Effect.andThen(sent(journal, claim.id), journal.settle(claim.id, { outcome, cooldown: { until: start + 1000, untilOrigin: "provider" } }, "cooldown")));
           yield* withJournal(file, (journal) => Effect.andThen(throttled("rejected")(journal), throttled("maybe_committed")(journal)), fresh);
           return yield* withSql(file, journalMigrations, (sql) => sql<{ readonly attempt: string }>`SELECT attempt FROM claim ORDER BY account DESC`);
         }),
@@ -1009,7 +1050,7 @@ describe("the attempt migration", () => {
         ),
       "fresh",
     );
-  const cut = { ...journalMigrations, "7_cut": Effect.die(new Error("cut after the attempt migration ran")) };
+  const cut = { ...journalMigrations, "8_cut": Effect.die(new Error("cut after the attempt migration ran")) };
 
   test("a cut before the commit keeps the old schema, and the store after the commit finds every original intent, answers incomplete and sends nothing again", async () => {
     await scratch((file) =>
@@ -1375,9 +1416,10 @@ describe("the scope fence migration", () => {
     await scratch((file) =>
       runAt(
         Effect.gen(function* () {
-          const { "6_scope_fence": _, ...before } = journalMigrations;
-          const claim = yield* withJournal(file, (journal) => Effect.map(journal.admit(budgetOf(), writeOf({ invalidates: ["message:k"] })), ({ claim }) => claim.id), { generation: "fresh", migrations: before });
-          yield* withSql(file, before, (sql) => sql`DELETE FROM invalidation WHERE instr(entity, ':') = 0`);
+          const { "6_scope_fence": _, "7_cooldown_source": __, ...before } = journalMigrations;
+          yield* withSql(file, before, (sql) => sql`ALTER TABLE cooldown ADD COLUMN until_origin TEXT`, "fresh");
+          const claim = yield* withJournal(file, (journal) => Effect.map(journal.admit(budgetOf(), writeOf({ invalidates: ["message:k"] })), ({ claim }) => claim.id), { migrations: before });
+          yield* withSql(file, before, (sql) => Effect.andThen(sql`ALTER TABLE cooldown DROP COLUMN until_origin`, sql`DELETE FROM invalidation WHERE instr(entity, ':') = 0`));
           const observed = yield* withJournal(file, (journal) =>
             Effect.gen(function* () {
               yield* sent(journal, claim);

@@ -30,14 +30,14 @@ describe("a journal or executor refusal as the caller sees it", () => {
   });
 
   test("a cooldown waits until the time the site asked for", () => {
-    expect(observed(catalogErrorOf(new CoolingDown({ until: at })))).toEqual({
+    expect(observed(catalogErrorOf(new CoolingDown({ until: at, untilOrigin: "provider" })))).toEqual({
       meta: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until: "2026-12-10T12:00:00.000Z", untilOrigin: "provider" } },
       headline: "Cooldown (cooldown): The site asked the device to slow down.",
     });
   });
 
   test("a reply throttled by the site waits until the time the site asked for", () => {
-    expect(observed(catalogErrorOf(new Throttled({ operation: "conversation.read", until: at, zeroEffect: true })))).toEqual({
+    expect(observed(catalogErrorOf(new Throttled({ operation: "conversation.read", until: at, untilOrigin: "provider", zeroEffect: true })))).toEqual({
       meta: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until: "2026-12-10T12:00:00.000Z", untilOrigin: "provider" } },
       headline: "Cooldown (cooldown): The site asked the device to slow down.",
     });
@@ -99,7 +99,7 @@ describe("a journal or executor refusal as the caller sees it", () => {
       new Rejected({ operation: "session", error: "RequestDenied" }),
       new Redirected({ operation: "session" }),
       new UpstreamChanged({ operation: "session", derived: "x-csrf-token" }),
-      new Throttled({ operation: "session", until: at, zeroEffect: true }),
+      new Throttled({ operation: "session", until: at, untilOrigin: "provider", zeroEffect: true }),
     ].map((failure) => catalogErrorOf(new ProofFailed({ failure })));
     expect(proofs).toEqual([
       { _tag: "SignedOut" },
@@ -107,7 +107,7 @@ describe("a journal or executor refusal as the caller sees it", () => {
       { _tag: "RequestDenied" },
       { _tag: "Redirected" },
       { _tag: "UpstreamChanged", derived: "x-csrf-token" },
-      catalogErrorOf(new Throttled({ operation: "session", until: at, zeroEffect: false })),
+      catalogErrorOf(new Throttled({ operation: "session", until: at, untilOrigin: "provider", zeroEffect: false })),
     ]);
   });
 });

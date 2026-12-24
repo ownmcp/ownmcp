@@ -5,12 +5,13 @@ import { type Binding, type Dispatched, type DispatcherOf, layerDispatch, makeSe
 import { ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
+import { said } from "@ownmcp/core/log";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { compileRecipe, type CompiledTools } from "@ownmcp/core/recipe";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Context, Deferred, Effect, Exit, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
+import { Context, Deferred, Effect, Exit, type Fiber, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountSource, type Enrolled } from "./accounts.ts";
 import { type Offer, Offered } from "./offered.ts";
@@ -48,6 +49,7 @@ export class AccountLease extends Context.Service<
     readonly forget: (account: string) => Effect.Effect<void, FolderKept | SessionUnavailable>;
     readonly rest: (account: string) => Effect.Effect<void>;
     readonly retire: (account: string) => Effect.Effect<void>;
+    readonly fork: <A, E>(account: string, work: Effect.Effect<A, E>) => Effect.Effect<Fiber.Fiber<A, E>>;
   }
 >()("ownmcp/engine/AccountLease") {}
 
@@ -67,7 +69,7 @@ const storeLocked: ToolResultError = { _tag: "StoreLocked" };
 const compiled = (recipe: CompiledRecipe, account: string, device: string, subject: string | undefined) =>
   Result.match(compileRecipe(recipe, { account, device, generation: 0, subject }), {
     onSuccess: Effect.succeed,
-    onFailure: (failure) => Effect.die(new Error(`The recipe of ${recipe.document.id} does not compile: ${failure._tag}.`)),
+    onFailure: (failure) => Effect.die(said`The recipe does not compile`.because({ _tag: failure._tag })),
   });
 
 type ToolBindings = { readonly [tool: string]: Binding };
