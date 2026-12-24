@@ -3,7 +3,7 @@ import { bodyOf, compileSelector, select, type Selector } from "@ownmcp/format/s
 import type { Json } from "@ownmcp/format/source";
 import { checkStyleSheet, compileTemplate, ViewRejected } from "@ownmcp/format/view";
 import { Result } from "effect";
-import { cardMeta } from "./card.ts";
+import { cardMeta, sentenceMeta } from "./card.ts";
 
 export const readLimit = 1_044_480;
 export const viewMime = "text/html;profile=mcp-app";
@@ -33,7 +33,9 @@ export type ViewRead = {
   ];
 };
 
-export type BuiltView = { readonly uri: string; readonly html: string; readonly read: ViewRead; readonly readBytes: number; readonly meta: (output: Json) => { readonly [cardMeta]: { readonly [field: string]: Json } } };
+export type BuiltView = { readonly uri: string; readonly html: string; readonly read: ViewRead; readonly readBytes: number; readonly meta: (output: Json) => { readonly [cardMeta]: { readonly [field: string]: Json } }; readonly refusal: (sentence: string) => { readonly [sentenceMeta]: string } };
+
+const baseStyle = ":where(html){color-scheme:var(--ownmcp-theme,light dark);font-family:var(--font-sans,system-ui,sans-serif);color:var(--color-text-primary,CanvasText)}:where(body){background:var(--color-background-primary,Canvas)}";
 
 const recipeId = /^[a-z0-9-]+$/;
 const markupSinks = /\b(?:innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|srcdoc|write(?:ln)?\s*\()/;
@@ -85,12 +87,12 @@ export const buildView = (source: ViewSource, endpoint: string): BuiltView => {
   checkEndpoint(endpoint);
   const selectors = new Map([...new Set(fields)].map((field) => [field, selectorOf(field, source.bindings)] as const));
   checkOverlap(selectors);
-  const html = `<!doctype html><html lang="en" dir="ltr"><head><meta charset="utf-8"><style>${source.css}</style></head><body>${body}<script type="module">${endpoint}</script></body></html>`;
+  const html = `<!doctype html><html lang="en" dir="ltr"><head><meta charset="utf-8"><style>${baseStyle}${source.css}</style></head><body>${body}<script type="module">${endpoint}</script></body></html>`;
   const uri = viewUri(source.recipe, html, [...selectors].map(([field, { fragment }]) => [field, fragment] as const));
   const read = viewRead(uri, html);
   const readBytes = readSize(read);
   if (readBytes > readLimit) throw new BuildRejected("size", `the encoded read of ${uri} holds ${readBytes} bytes, above the limit of ${readLimit}`);
-  return { uri, html, read, readBytes, meta: cardOf(selectors) };
+  return { uri, html, read, readBytes, meta: cardOf(selectors), refusal: (sentence) => ({ [sentenceMeta]: sentence }) };
 };
 
 export const rejectionOf = (build: () => BuiltView): Result.Result<BuiltView, string> =>
