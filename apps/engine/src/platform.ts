@@ -62,7 +62,7 @@ export class DeviceStores extends Context.Service<
     readonly remove: (row: Unnamed) => Effect.Effect<void, CatalogError>;
     readonly retire: (account: string) => Effect.Effect<void>;
     readonly erase: (account: string, classes: ReadonlyArray<string>) => Effect.Effect<Omit<DataDeletion, "account">, CatalogError>;
-    readonly finish: (account: string) => Effect.Effect<void, CatalogError>;
+    readonly finish: (account: string) => Effect.Effect<boolean, CatalogError>;
   }
 >()("ownmcp/engine/DeviceStores") {}
 
@@ -378,7 +378,7 @@ export const layerPlatform = (place: MirrorPlace) =>
           }),
         retire: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? state.handles.retire(account, "Disconnected") : Effect.void)),
         erase: (account, classes) => Effect.flatMap(alone(Effect.succeed), (state) => deleting(state, ({ erase }) => erase(account, classes))),
-        finish: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? deleting(state, ({ finish }) => finish(account)) : Effect.void)),
+        finish: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? deleting(state, ({ finish }) => finish(account)) : Effect.succeed(true))),
       };
       const fences: FenceStore["Service"] = {
         open: Effect.map(mirror.current, ({ _tag }) => _tag === "Started"),

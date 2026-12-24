@@ -30,7 +30,7 @@ const turnsOver = (apply: Apply, { rest = nothing, chrome = nothing, store = not
   const services = Layer.mergeAll(
     Layer.succeed(AccountRegistry)({ ...unreadRegistry, apply }),
     Layer.succeed(AccountLease)({ ...lease, rest, retire: chrome }),
-    Layer.succeed(DeviceStores)({ ensure: Effect.void, resume: Effect.void, create: () => Effect.void, admit: () => Effect.void, connect: () => Effect.void, remove: () => Effect.void, retire: store, erase: () => Effect.die(new Error("No data goes here.")), finish: () => Effect.void }),
+    Layer.succeed(DeviceStores)({ ensure: Effect.void, resume: Effect.void, create: () => Effect.void, admit: () => Effect.void, connect: () => Effect.void, remove: () => Effect.void, retire: store, erase: () => Effect.die(new Error("No data goes here.")), finish: () => Effect.succeed(true) }),
   );
   return Effect.map(Layer.build(layerAccountTurns.pipe(Layer.provide(services))), (context) => Context.get(context, AccountTurns));
 };
