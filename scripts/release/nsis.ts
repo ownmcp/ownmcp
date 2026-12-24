@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { download } from "../../packages/icu/download.ts";
 
 export const pinned = {
   url: "https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip",
@@ -47,13 +48,8 @@ export const readToolchain = (nsisPath: string | undefined, toolsDirectory: stri
 };
 
 export const install = async (parent: string) => {
-  const response = await fetch(pinned.url);
-  if (!response.ok) throw new Error(`${pinned.url} answered ${response.status}.`);
-  const archive = new Uint8Array(await response.arrayBuffer());
-  const digest = sha256(archive);
-  if (digest !== pinned.archive) throw new Error(`${pinned.url} has SHA-256 ${digest}, and the release pins ${pinned.archive}.`);
   const file = path.join(parent, `${pinned.directory}.zip`);
-  await Bun.write(file, archive);
+  await Bun.write(file, await download(pinned.url, pinned.archive));
   const extracted = Bun.spawnSync(["7z", "x", "-y", `-o${parent}`, file], { stdout: "ignore", stderr: "inherit" });
   if (extracted.exitCode !== 0) throw new Error(`7z could not extract ${file}.`);
   return path.join(parent, pinned.directory);
