@@ -185,7 +185,6 @@ describe("the advice of a refusal by grant, scope, pause or limit", () => {
     [{ _tag: "OutsideSchedule", reason: "noRule" }, askTheUser],
     [{ _tag: "OutsideSchedule", reason: "noJointOpening" }, askTheUser],
     [{ _tag: "RateLimited", reason: "shareExpired" }, askTheUser],
-    [{ _tag: "RateLimited", reason: "shareTimeUnavailable" }, askTheUser],
     [{ _tag: "OutsideSchedule", opensAt: { until, untilOrigin: "core" } }, waitUntil("The engine computed this time.")],
     [{ _tag: "RateLimited", until, untilOrigin: "provider" }, waitUntil("The provider reported this time.")],
     [{ _tag: "RateLimited", until, untilOrigin: "caller" }, waitUntil("The call input set this time.")],
@@ -293,15 +292,11 @@ describe("the storage, network, session and settings classes", () => {
   });
 
   test("reports a rate limit with no reset by its reason, with no instant and no wait", () => {
-    const shown = (["shareExpired", "shareTimeUnavailable", "requestAllowance"] as const).map((reason) => toToolResult({ _tag: "RateLimited", reason }));
+    const shown = (["shareExpired", "requestAllowance"] as const).map((reason) => toToolResult({ _tag: "RateLimited", reason }));
     expect(shown.map((result) => ({ meta: result._meta[errorMeta], text: result.content[0].text }))).toEqual([
       {
         meta: { class: "RateLimited", code: "rate_limited", nextAction: { kind: "ask_the_user" } },
         text: ["RateLimited (rate_limited): The call reached a limit of its action class.", 'Engine diagnostic: "Share expired."', askTheUser].join("\n"),
-      },
-      {
-        meta: { class: "RateLimited", code: "rate_limited", nextAction: { kind: "ask_the_user" } },
-        text: ["RateLimited (rate_limited): The call reached a limit of its action class.", 'Engine diagnostic: "Share time unavailable."', askTheUser].join("\n"),
       },
       {
         meta: { class: "RateLimited", code: "rate_limited", nextAction: { kind: "ask_the_user" } },
