@@ -18,7 +18,7 @@ jobs:
     permissions:
       pull-requests: read
     steps:
-      - uses: stickerdaniel/pr-guardrails@d8c30b6f093bdb71cccb7b9b5356c665f961f21d # v1.1.0
+      - uses: stickerdaniel/pr-guardrails@51403b5506f33dfceb572e310614ace0f6af5460 # main
         with:
           check: rendered-media
           rendered-paths: |
