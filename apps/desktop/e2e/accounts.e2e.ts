@@ -1,13 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
-import type { AccountState } from "@ownmcp/contracts/grant";
+import { account, enroll, enter, heldReplies, lists, release, reread, set, sites } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
-
-const logo = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>';
-
-const sites = { linkedin: { label: "LinkedIn", logo, actions: [] }, whatsapp: { label: "WhatsApp", logo, actions: [] } };
-
-const account = (selector: string, label: string, integration: keyof typeof sites, state: AccountState) => ({ selector, label, integration, state });
 
 const everyState = [
   account("whatsapp-2", "+1 415 555 0177", "whatsapp", "unsupported"),
@@ -20,30 +14,6 @@ const everyState = [
 
 const twoPaused = [account("linkedin-1", "alex-morgan", "linkedin", "paused"), account("linkedin-2", "alex-morgan-consulting", "linkedin", "paused")];
 
-const set = (page: Page, change: Partial<Pick<MockedShell, "accountsFailing" | "unreadableSites" | "resume" | "holding">>) => page.evaluate((next) => void Object.assign(window.ownmcpShell, next), change);
-
-const enroll = (page: Page, accounts: MockedShell["access"]["accounts"]) =>
-  page.evaluate(
-    ({ accounts, integrations }) => {
-      window.ownmcpShell.access = { ...window.ownmcpShell.access, accounts, integrations };
-    },
-    { accounts, integrations: sites },
-  );
-
-const enter = (page: Page, phase: string) =>
-  page.evaluate((next) => {
-    window.ownmcpShell.answering = false;
-    window.ownmcpShell.phase({ phase: next, since: Date.now(), episode: 1, version: "0.1.0" });
-  }, phase);
-
-const reread = (page: Page) => page.evaluate(() => void window.dispatchEvent(new Event("focus")));
-
-const heldReplies = (page: Page) => page.evaluate(() => window.ownmcpShell.held());
-
-const release = (page: Page) => page.evaluate(() => window.ownmcpShell.release());
-
-const lists = (page: Page) => page.evaluate(() => window.ownmcpShell.requests.filter((sent) => sent === "account list").length);
-
 const resumes = (page: Page) => page.evaluate(() => window.ownmcpShell.resumes);
 
 const view = (page: Page) => {
@@ -52,6 +22,7 @@ const view = (page: Page) => {
   return {
     rows,
     row,
+    link: (label: string) => row(label).getByRole("link"),
     resume: (label: string) => row(label).getByRole("button", { name: `Resume ${label}`, exact: true }),
     failure: page.getByRole("alert"),
     empty: page.getByText("No accounts connected yet", { exact: true }),
@@ -236,9 +207,11 @@ test.describe("the way to the page", () => {
 
 test.describe("the keyboard", () => {
   test("Tab reaches Resume, Enter sends it, and focus stays in the row when the button leaves", async ({ page }) => {
-    const { row, resume } = await open(page, twoPaused);
+    const { row, link, resume } = await open(page, twoPaused);
     await expect(resume("alex-morgan")).toBeEnabled();
     await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(link("alex-morgan")).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(resume("alex-morgan")).toBeFocused();
     await set(page, { holding: ["account resume"] });
@@ -248,13 +221,14 @@ test.describe("the keyboard", () => {
     await expect(resume("alex-morgan")).toBeFocused();
     await release(page);
     await expect(row("alex-morgan")).toContainText("Connected");
-    await expect(row("alex-morgan")).toBeFocused();
+    await expect(link("alex-morgan")).toBeFocused();
+    await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts");
     await page.keyboard.press("Tab");
-    await expect(resume("alex-morgan-consulting")).toBeFocused();
+    await expect(link("alex-morgan-consulting")).toBeFocused();
   });
 
   test("focus stays on Resume after a failure, and in the row when a read finds the account resumed elsewhere", async ({ page }) => {
-    const { row, resume, failure } = await open(page, twoPaused);
+    const { row, link, resume, failure } = await open(page, twoPaused);
     await set(page, { resume: { refused: { _tag: "StoreLocked" } } });
     await resume("alex-morgan").focus();
     await page.keyboard.press("Enter");
@@ -263,11 +237,11 @@ test.describe("the keyboard", () => {
     await enroll(page, [account("linkedin-1", "alex-morgan", "linkedin", "active")]);
     await reread(page);
     await expect(row("alex-morgan")).toContainText("Connected");
-    await expect(row("alex-morgan")).toBeFocused();
+    await expect(link("alex-morgan")).toBeFocused();
   });
 
   test("focus stays where a person moved it before the answer", async ({ page }) => {
-    const { row, resume } = await open(page, twoPaused);
+    const { row, link, resume } = await open(page, twoPaused);
     await resume("alex-morgan").focus();
     await set(page, { holding: ["account resume"] });
     await page.keyboard.press("Enter");
@@ -275,6 +249,6 @@ test.describe("the keyboard", () => {
     await page.keyboard.press("Tab");
     await release(page);
     await expect(row("alex-morgan")).toContainText("Connected");
-    await expect(resume("alex-morgan-consulting")).toBeFocused();
+    await expect(link("alex-morgan-consulting")).toBeFocused();
   });
 });
