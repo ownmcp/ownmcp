@@ -14,7 +14,7 @@ import { chromeBrowser, type ConnectEngine, connectEngineAt, type ConnectOptions
 import { siteRecipeWith } from "../edited-recipe.ts";
 import { scratch } from "../harness.ts";
 import { actionOver, callAction, integration, pagesIn, testEndpoint, watching } from "../platform-engine.ts";
-import { answerOf, gate, until } from "../registered-accounts.ts";
+import { answerOf, assistantAt, closeAll, gate, until } from "../registered-accounts.ts";
 import { foldersIn, inFenceFile, keysIn, storesIn } from "../saved-accounts.ts";
 import { behindFront, type Front, heldOnce, pausedCalls, withheldOnce } from "./harness.ts";
 import { closeByPerson, evaluateIn, settles, signedInAs } from "./person.ts";
@@ -23,6 +23,7 @@ import { windowRecord } from "./window-record.ts";
 const closers: Array<() => Promise<unknown>> = [];
 
 afterEach(async () => {
+  await closeAll();
   for (const close of closers.splice(0).reverse()) await close();
 });
 
@@ -33,6 +34,11 @@ const siteRunning = async () => {
 };
 
 type Beside = { readonly root?: string | undefined; readonly intercept?: Parameters<typeof watching>[0]; readonly around?: Instrument };
+
+const accountIn = (end: Awaited<ReturnType<ConnectEngine["ends"]>>) => {
+  if (!("account" in end) || end.account === undefined) throw new Error(`The account did not connect: ${JSON.stringify(end)}.`);
+  return end.account;
+};
 
 const plain: Instrument = (_, chrome) => Effect.succeed(chrome);
 
@@ -69,8 +75,7 @@ const worldAt = async (label: string, origin: string, recipes?: ConnectOptions["
   const call = (tool: string, account: string, input = {}, intentId?: string) => answerOf(actionOver(engine.target, "tool call", { tool, account, input, ...(intentId === undefined ? {} : { intentId }) }));
   const added = async () => {
     const { before, end } = await signsIn(await engine.start({ integration }), "a");
-    if (!("account" in end)) throw new Error(`The account did not connect: ${JSON.stringify(end)}.`);
-    return { before, account: end.account };
+    return { before, account: accountIn(end) };
   };
   return { root, watch, engine, windowOf, closes, signsIn, call, added };
 };
@@ -310,11 +315,6 @@ describe("a sign-in that the engine notices", () => {
     await evaluateIn({ generation, page }, `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`);
   };
 
-  const accountIn = (end: Awaited<ReturnType<ConnectEngine["ends"]>>) => {
-    if (!("account" in end)) throw new Error(`The account did not connect: ${JSON.stringify(end)}.`);
-    return end.account;
-  };
-
   test.each([
     ["with a navigation", `location.href = "/login/finish?account=a"`],
     ["in a popup", `open("/login/finish?account=a&popup", "sign-in", "popup,width=480,height=640")`],
@@ -362,8 +362,9 @@ describe("a sign-in that the engine notices", () => {
     const signsIn = async (target: Parameters<ConnectEngine["start"]>[0], query: string) => {
       reaches("the window opens");
       const end = await signsInAt(world, await world.engine.start(target), query, reaches, throughStandstill);
-      const answer = "account" in end ? await restarts(end.account) : undefined;
-      return { account: "account" in end && isAda(answer) ? end.account : undefined, seen: JSON.stringify({ end, answer }) };
+      const account = "account" in end ? end.account : undefined;
+      const answer = account === undefined ? undefined : await restarts(account);
+      return { account: isAda(answer) ? account : undefined, seen: JSON.stringify({ end, answer }) };
     };
     try {
       const first = await signsIn({ integration }, "account=a");
@@ -589,6 +590,22 @@ describe("a sign-in that the engine notices", () => {
     const account = accountIn(await signsInAt(world, await world.engine.start({ integration }), "account=a"));
     await signedOutIn(world, account);
     expect(await signsInAt(world, await world.engine.start({ account }), "account=b")).toEqual({ error: "AccountIdentityMismatch" });
+  }, 120_000);
+
+  test("started by an assistant after a call without the cookie that only a sign-in sets connects the account, and the next call of the assistant gets its answer", async () => {
+    const needsCookie = siteRecipeWith({ "auth.signedOut": [{ location: "/login" }], "operations.session.request": { headers: { "x-csrf-token": "{csrf}" }, slots: { csrf: { from: "auth", value: "csrf" } } } });
+    const world = await worldOf("assistant", new Map([[integration, needsCookie]]));
+    const { account } = await world.added();
+    const { outcome } = await assistantAt(world.engine.target);
+    await outcome("whoami", { account });
+    const generation = world.watch.watched().at(-1);
+    if (generation === undefined) throw new Error("No Chrome reads for the account.");
+    await Effect.runPromise(generation.chrome.call("Storage.clearCookies", {}));
+    const signedOut = await outcome("whoami", { account });
+    const started = await outcome("ownmcp_account_connect", { account });
+    const attempt = String(Reflect.get(Object(started), "attempt"));
+    const end = await signsInAt(world, attempt, "account=a");
+    expect({ signedOut, end, followed: await outcome("ownmcp_account_connect", { form: "follow", attempt }), next: await outcome("whoami", { account }) }).toEqual({ signedOut: "SignedOut", end: { state: "connected", attempt, account }, followed: { state: "connected", attempt, account }, next: { id: "a" } });
   }, 120_000);
 
   test("is asked for in a tab that nobody sees: one window is on the screen during a check, and a click on its cross cancels the sign-in", async () => {
