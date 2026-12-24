@@ -30,7 +30,7 @@ export const signerOf = (privateKey: KeyObject, extra: Readonly<Record<string, J
   return { keyid: sha256(canonical(key)), key, private: privateKey };
 };
 
-export type Role = { readonly signers: readonly Signer[]; readonly threshold: number };
+export type Role = { readonly signers: readonly Pick<Signer, "keyid" | "key">[]; readonly threshold: number };
 
 export type Body = { readonly [field: string]: Json; readonly expires: string };
 
