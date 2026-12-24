@@ -1,0 +1,22 @@
+{
+  "signed": {
+    "_type": "targets",
+    "spec_version": "1.0.0",
+    "expires": "2100-01-01T00:00:00Z",
+    "version": 1,
+    "targets": {
+      "recipes.json": {
+        "length": 41,
+        "hashes": {
+          "sha256": "1da3af62755b12a7c79130ac10176f531f6c297d9a62af66723aca0455d0ec64"
+        }
+      }
+    }
+  },
+  "signatures": [
+    {
+      "keyid": "7bcb24c28952dc681f95ce08db5fd74e429f37cfb063ca76ab82c00dd82c674a",
+      "sig": "904f5ec6ac999fafbbd21b007d4af4ad1a66c674d4ee09061499ae571fb079453229e523f27a63ad2ccba6e0a069659422a783236d2580b5c3dff49ed747a501"
+    }
+  ]
+}
