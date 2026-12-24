@@ -42,4 +42,3 @@ export const listAccounts = Effect.map(listKnownAccounts, connectedOf);
 export const readOffering = (integration: string) => Effect.scoped(Effect.flatMap(engine, (client) => client["integration actions"]({ integration })));
 
 export const Site = Schema.Struct({ label: Schema.String, logo: Schema.String });
-

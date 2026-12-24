@@ -512,7 +512,7 @@ test.describe("the end of a sign-in", () => {
     [{ _tag: "NetworkUnavailable" }, "OwnMCP could not connect. Check your internet connection.", true],
     [{ _tag: "SessionUnavailable" }, 'The browser window did not open, or it ended before you were signed in. You can select "Try again".', true],
     [{ _tag: "StoreLocked", keyringLocked: true }, 'Your device\'s keychain or keyring is locked, so unlock it first. You can select "Try again".', true],
-    [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"], reason: "dataDeleting" }, 'OwnMCP is still deleting data of this account. That ends by itself, so select "Try again" in a minute.', true],
+    [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"], reason: "dataDeleting" }, 'OwnMCP is still deleting data of this account. You can select "Try again" in a minute.', true],
     [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"], reason: "accountDeleting" }, 'This account is being deleted. Select "Add account" to connect it as a new one.', false],
     [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"] }, 'This account is no longer on your device. Select "Add account" to connect it as a new one.', false],
     [{ _tag: "AccountLimitReached" }, "This version of OwnMCP connects one account per site, and for LinkedIn that is alex-morgan. To connect another one, remove that account first.", false],
