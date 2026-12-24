@@ -171,10 +171,13 @@ test("a tree with a change that no key signed is news", async () => {
   const text = await readFile(snapshot, "utf8");
   const news = async () => (await run("news", tree, nowhere, roots, first, same)).stdout;
   const whole = await news();
+  await writeFile(path.join(tree, "index.html"), "foreign");
+  const extra = await news();
+  await rm(path.join(tree, "index.html"));
   await writeFile(snapshot, text.replace('"expires"', '"expired"'));
   const changed = await news();
   await writeFile(snapshot, "{");
-  expect({ whole, changed, unreadable: await news() }).toEqual({ whole: "news=false\n", changed: "news=true\n", unreadable: "news=true\n" });
+  expect({ whole, extra, changed, unreadable: await news() }).toEqual({ whole: "news=false\n", extra: "news=true\n", changed: "news=true\n", unreadable: "news=true\n" });
 });
 
 test("a tree that is older than the public state or not whole is neither renewed nor deployed, and only a release repairs a public state that nobody signed", async () => {
