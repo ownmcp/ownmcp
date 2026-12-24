@@ -66,7 +66,7 @@ test("writes, changes and device actions stand in one order, by caller and day",
   await expect(rows(page)).toHaveText([/Used “Send message” on LinkedIn$/u, /Changed the LinkedIn limit for Messages from 10 to 20 a day$/u, /Paused the LinkedIn account$/u, /Used “Send message” on LinkedInUnclear$/u]);
   await expect(page.getByText("alex-morgan", { exact: true })).toHaveCount(0);
   await details(page, "Used “Send message” on LinkedIn").nth(1).click();
-  await expect(rows(page).nth(3).locator("dl")).toHaveText("Accountalex-morganActionsend_messageResultOwnMCP could not confirm this, so it may have gone through or not. Look on LinkedIn before you ask again.");
+  await expect(rows(page).nth(3).locator("dl")).toHaveText("Accountalex-morganActionsend_messageResultOwnMCP could not confirm this. It may have gone through or not, so look on LinkedIn before you ask again.");
 });
 
 test("icons and sentences of all entries begin at one place, whatever the length of the time", async ({ page }) => {
@@ -86,7 +86,7 @@ test("two accounts of one site stand on a second line, and an account that is go
   await open(page, { writes: [write("w-2", at(14, 12), "committed", { account: "consulting" }), write("w-1", at(14, 0), "committed", { account: "k3v9x2m7q4tz" })] }, [main, consulting]);
   await expect(rows(page).first()).toContainText("alex-morgan-consulting");
   await details(page, "Used “Send message” on LinkedIn").nth(1).click();
-  await expect(rows(page).nth(1)).toContainText("an account you removed");
+  await expect(rows(page).nth(1)).toContainText("an account that is no longer on this device");
   await expect(page.getByText("k3v9x2m7q4tz")).toHaveCount(0);
 });
 
@@ -142,7 +142,7 @@ test("a locked keyring leaves the actions of this device, and trying again after
   const locked = { _tag: "StoreLocked", keyringLocked: true } as const;
   await open(page, { writes: [write("w-1", at(14, 12))], device: [pause], refused: { "activity writes": locked, "activity list": locked } });
   const notice = page.locator("[data-part=locked]");
-  await expect(notice).toContainText("Your keyring is locked. Unlock it, then try again to see messages and changes of settings.");
+  await expect(notice).toContainText("Your keyring is locked. Unlock it, then try again to see sent messages and changed settings.");
   await expect(rows(page)).toHaveText([/Paused the LinkedIn account$/u]);
   await change(page, { refused: {} });
   await notice.getByRole("button", { name: "Try again" }).click();
