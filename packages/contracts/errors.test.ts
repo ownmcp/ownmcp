@@ -121,7 +121,7 @@ describe("the mapping to tool results", () => {
       encoded: encode(conflict),
       unknownReason: Schema.is(CatalogError)({ ...conflict, reason: "keyRevoked" }),
     }).toEqual({
-      reasons: ["intentConflict"],
+      reasons: ["intentConflict", "accountDeleting", "dataDeleting"],
       meta: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [], reason: "intentConflict" } },
       encoded: { _tag: "InputInvalid", details: [{ origin: "core", text: "The intent id already names a call with other content." }], reason: "intentConflict" },
       unknownReason: false,

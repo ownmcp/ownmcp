@@ -279,10 +279,15 @@ jobs:
       - &run-the-interface-on-an-engine
         name: Run the interface on an engine
         if: runner.os == 'Linux' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           (cd apps/desktop && bunx playwright install chromium --only-shell)
-          bun run e2e:interface --workers=4
+          if [ "$RUNNER_OS" = Linux ]; then
+            bash .github/chrome-stable.sh
+            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash -c "openbox & until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; do sleep 0.1; done; bun run e2e:interface --workers=4"
+          else
+            bun run e2e:interface --workers=4
+          fi
       - &test-the-browser-supervisor-against-google
         name: Test the browser supervisor against Google Chrome Stable
         timeout-minutes: 20
