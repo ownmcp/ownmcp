@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { connectReport, deletionReport, integrationReport, undoReport } from "./reports.ts";
+import { DateTime } from "effect";
+import { connectReport, deletionReport, integrationReport, renewalReport, undoReport } from "./reports.ts";
 
 const destination = "/home/ada/.claude.json";
 
@@ -115,4 +116,48 @@ describe("what the command line says about a deletion", () => {
 test("the command line names each site with its id, says which one needs no sign-in, and prints no logo", () => {
   const logo = "<svg/>";
   expect(integrationReport({ integrations: [{ integration: "maple", label: "Maple", logo, auth: "browserSession" }, { integration: "site-open", label: "Fixture site open", logo, auth: "anonymous" }] })).toBe("This version of OwnMCP has these sites:\n\n  Maple (maple)\n  Fixture site open (site-open), needs no sign-in");
+});
+
+describe("what the command line says about a missing store", () => {
+  const lost = ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers"] as const;
+  const until = (text: string) => DateTime.makeUnsafe(text);
+  const usedLimits = [
+    { account: "a1", integration: "site", key: "class", name: "message", until: until("2026-12-14T00:00:00.000Z") },
+    { account: "a1", integration: "site", key: "day", name: null, until: until("2026-12-10T10:00:30.000Z") },
+  ] as const;
+
+  test("names what a new journal loses, that a message can be sent a second time, and until when each limit is used up, before anything is created", () => {
+    expect(renewalReport({ renewed: null, missing: [{ store: "journal", file: "/home/ada/OwnMCP files/dispatch.sqlite", restartFirst: false, lost }], usedLimits })).toBe(
+      [
+        "The file /home/ada/OwnMCP files/dispatch.sqlite is missing. If you moved it, put it back, then quit OwnMCP and open it again. Everything below is then kept. Do not use an older backup: it does not know what OwnMCP sent after it, so a message could be sent a second time.",
+        "",
+        "  The record of what was sent. A message that was already sent can be sent a second time once the limits are free again.",
+        "  The count of used limits. Every limit then counts as used up until it resets, and nothing is sent in the first hour.",
+        "    site (a1): message until 2026-12-14 00:00 UTC, all actions of a day until 2026-12-10 10:01 UTC",
+        "  The waits that a site asked for.",
+        "  The guard against sending the same content again within 10 minutes.",
+        "  All stored answers. OwnMCP reads them from the site again.",
+        "",
+        "To start a new one without these:",
+        "",
+        "Run this command:",
+        "",
+        "  ownmcp storage renew --store journal",
+        "",
+        "Nothing was changed.",
+      ].join("\n"),
+    );
+  });
+
+  test("sends a person to a restart for a file that went missing while OwnMCP ran, and gives no command for the register", () => {
+    const text = renewalReport({ renewed: null, missing: [{ store: "settings", file: "/data/settings.sqlite", restartFirst: true, lost: ["own_limits"] }, { store: "accounts", file: "/data/fence.db", restartFirst: false, lost: ["sign_ins"] }], usedLimits: [] });
+    expect({ restart: text.includes("quit OwnMCP and open it again first"), commands: text.match(/ownmcp storage renew --store \w+/gu) }).toEqual({ restart: true, commands: ["ownmcp storage renew --store settings"] });
+  });
+
+  test("says that nothing is missing, and until when the limits of a new journal are used up", () => {
+    expect([renewalReport({ renewed: null, missing: [], usedLimits: [] }), renewalReport({ renewed: "journal", missing: [], usedLimits: usedLimits.slice(0, 1) })]).toEqual([
+      "No file of OwnMCP is missing. Nothing was changed. If you just put a file back, quit OwnMCP and open it again.",
+      "OwnMCP started a new file storage/dispatch.sqlite.\n\nThese limits count as used up:\n\n  site (a1): message until 2026-12-14 00:00 UTC",
+    ]);
+  });
 });

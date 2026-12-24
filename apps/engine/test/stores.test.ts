@@ -127,6 +127,8 @@ type Platform = Context.Context<Mirror | DeviceStores | DeviceJournal | Dispatch
 const built = <A, E>(fixture: Fixture, use: (context: Platform) => Effect.Effect<A, E, Unicode | Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(Effect.flatMap(Layer.build(fixture.platform), use)).pipe(Effect.provideService(Unicode, unicode)));
 
+const beforeAnyAccount = (fixture: Fixture): Fixture => ({ ...fixture, platform: fixture.platform.pipe(Layer.provide(registryOf([]))) });
+
 const pragma = (connection: Connection, statement: string) => {
   const prepared = nativeCarrier.prepare(connection, statement);
   try {
@@ -255,12 +257,12 @@ describe("the engine opens its stores behind the fence", () => {
     expect({ listed, storage, keyCreations: fixture.keyCreations() }).toEqual({ listed: ["accounts.sqlite", "accounts.sqlite-shm", "accounts.sqlite-wal", "clients.sqlite", "clients.sqlite-shm", "clients.sqlite-wal", "engine.fence", "installation"], storage: { destinations: [], selections: [], accounts: [], other: { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } }, keyCreations: 0 });
   });
 
-  test("S4a: an absent journal is created for an account and reopened", async () => {
+  test("S4a: a start beside an account creates no journal, no settings store and no key", async () => {
     const root = installation();
     await withFence(root);
     const fixture = platformAt(root);
     const status = await built(fixture, statusOf);
-    expect({ status, created: fixture.createdKeys(), opens: fixture.opens(journalFile(root)) }).toEqual({ status: { readiness: "ready" }, created: ["journal/dispatch", "journal/settings"], opens: 1 });
+    expect({ status, created: fixture.createdKeys(), files: [journalFile(root), settingsFile(root)].filter((file) => existsSync(file)) }).toEqual({ status: { readiness: "missing", cause: { _tag: "StoreMissing", store: "journal" } }, created: [], files: [] });
   });
 
   test("S4b: a retained journal without its key is key_missing and stays unopened", async () => {
@@ -559,7 +561,7 @@ describe("the device journal keeps its own failure classes", () => {
       const storage = path.dirname(journalFile(root));
       const fixture = platformAt(root);
       chmodSync(storage, 0o000);
-      const seen = await built(fixture, (context) =>
+      const seen = await built(accounts ? fixture : beforeAnyAccount(fixture), (context) =>
         Effect.gen(function* () {
           const status = yield* statusOf(context);
           const journal = Context.get(context, WriteJournal);
@@ -748,7 +750,7 @@ describe("the platform dispatch runs behind the device journal", () => {
   });
 
   for (const retained of [false, true]) {
-    test(`C11: an account without a fence store ${retained ? "and with a retained, ready journal " : ""}gets StoreLocked for a live read and no lease`, async () => {
+    test(`C11: an account without a fence store ${retained ? "and with a retained, ready journal " : ""}gets StoreMissing for a live read and no lease`, async () => {
       const root = installation();
       if (retained) await seedClaim(root, true);
       const { lease, acquired } = scriptedLease(() => Effect.succeed(fixtureSite().executor));
@@ -759,7 +761,7 @@ describe("the platform dispatch runs behind the device journal", () => {
           return { mirror: mirrorIn(context)._tag, journal: (yield* statusOf(context)).readiness, answer, acquired: acquired().length };
         }),
       );
-      expect(seen).toEqual({ mirror: "Absent", journal: retained ? "ready" : "absent", answer: "StoreLocked", acquired: 0 });
+      expect(seen).toEqual({ mirror: "Unavailable", journal: retained ? "ready" : "missing", answer: "StoreMissing", acquired: 0 });
     });
   }
 
@@ -855,7 +857,7 @@ describe("a running engine creates the stores of its first account", () => {
   test("S14: the account answers in the run that creates its stores, keeps its rows, and answers after a restart without a new key", async () => {
     const root = installation();
     const first = platformAt(root);
-    const running = await built(first, (context) =>
+    const running = await built(beforeAnyAccount(first), (context) =>
       Effect.gen(function* () {
         const ask = yield* asking(context);
         const before = { mirror: mirrorIn(context)._tag, journal: (yield* statusOf(context)).readiness, answer: yield* ask };
@@ -887,7 +889,7 @@ describe("a running engine creates the stores of its first account", () => {
           const [stdout] = await Promise.all([new Response(spawned.stdout).text(), spawned.exited]);
           const files = { fence: mirrorLayout(root).fence, journal: journalFile(root), settings: settingsFile(root), mirror: mirrorLayout(root).fileOf("a", "g1") };
           const made = Object.entries(files).flatMap(([name, file]) => (existsSync(file) ? [name] : []));
-          const next = await built(platformAt(root), (context) => Effect.andThen(added(context, "a"), Effect.flatten(asking(context))));
+          const next = await built(beforeAnyAccount(platformAt(root)), (context) => Effect.andThen(added(context, "a"), Effect.flatten(asking(context))));
           const left = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((file) => file.includes(".partial"));
           return { store, stopped: stdout.trim().split("\n").at(-1), made, next, left };
         }),
@@ -923,7 +925,7 @@ describe("a running engine creates the stores of its first account", () => {
   test("S17: two requests at once create each store and each key once", async () => {
     const root = installation();
     const fixture = platformAt(root, { journalLookup: Effect.sleep("20 millis") });
-    const seen = await built(fixture, (context) =>
+    const seen = await built(beforeAnyAccount(fixture), (context) =>
       Effect.gen(function* () {
         const both = yield* Effect.all([refusedTag(added(context, "a")), refusedTag(added(context, "a"))], { concurrency: "unbounded" });
         return { both, answer: yield* Effect.flatten(asking(context)) };
@@ -935,7 +937,7 @@ describe("a running engine creates the stores of its first account", () => {
   test("S18: a system whose stores are held creates no file and no key", async () => {
     const root = installation();
     const fixture = platformAt(root, { platform: "darwin" });
-    const seen = await built(fixture, (context) => refusedTag(added(context, "a")));
+    const seen = await built(beforeAnyAccount(fixture), (context) => refusedTag(added(context, "a")));
     expect({ seen, opens: fixture.opens(), keys: fixture.createdKeys(), files: readdirSync(root) }).toEqual({ seen: "StoreLocked", opens: 0, keys: [], files: [] });
   });
 
@@ -953,7 +955,7 @@ describe("a running engine creates the stores of its first account", () => {
         throw Object.assign(new Error("database or disk is full"), { code: 13, osErrno: process.platform === "win32" ? 112 : 28 });
       },
     });
-    const seen = await built(fixture, (context) =>
+    const seen = await built(beforeAnyAccount(fixture), (context) =>
       Effect.gen(function* () {
         const { ensure } = Context.get(context, DeviceStores);
         const refused = yield* Effect.flip(ensure);
@@ -968,7 +970,7 @@ describe("a running engine creates the stores of its first account", () => {
 
   test("S24: a second request leaves a send that waits for its turn as it is", async () => {
     const root = installation();
-    const seen = await built(platformAt(root), (context) =>
+    const seen = await built(beforeAnyAccount(platformAt(root)), (context) =>
       Effect.gen(function* () {
         yield* added(context, "a");
         const device = Context.get(context, DeviceJournal);

@@ -22,6 +22,7 @@ export interface Balance {
   readonly shared: boolean;
   readonly spent: number;
   readonly taken?: number;
+  readonly renewedUntil?: number;
 }
 
 export interface RouteBalance extends Balance {

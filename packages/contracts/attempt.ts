@@ -34,13 +34,17 @@ const written = { principal: AttemptWriter };
 
 const settled = { ...written, settledAt: Schema.DateTimeUtcFromString };
 
+export const JournalStart = Schema.Struct({ journalSince: Schema.optionalKey(Schema.DateTimeUtcFromString) });
+
+export type JournalStart = typeof JournalStart.Type;
+
 export const AttemptState = Schema.Union([
   Schema.Struct({ ...Pending.fields, ...written }),
   Schema.Struct({ ...NotSent.fields, ...settled }),
   Schema.Struct({ ...MaybeCommitted.fields, ...settled }),
   Schema.Struct({ ...Committed.fields, ...settled, valueTooLarge: Schema.optionalKey(Schema.Literal(true)) }),
   Schema.Struct({ ...Rejected.fields, ...settled }),
-  Schema.Struct({ state: Schema.Literal("absent") }),
+  Schema.Struct({ state: Schema.Literal("absent"), ...JournalStart.fields }),
 ]);
 
 export type AttemptState = typeof AttemptState.Type;

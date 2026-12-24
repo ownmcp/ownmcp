@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { DataDeletion } from "./account-data.ts";
+import { StoreName } from "./errors.ts";
 import { AccountState, Principal } from "./grant.ts";
 
 export const faceHeader = "ownmcp-face";
@@ -91,9 +92,11 @@ export const ReclaimAttempt = Schema.Struct({
   outcome: ended(Schema.Struct({ ...returned, completed: Count, remaining: Count, skipped: Count })),
 });
 
+export const RenewalAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("storage renew"), target: StoreName, outcome: ended(Schema.Struct({ kind: Schema.Literal("renewed") })) });
+
 export type AutostartAttempt = typeof AutostartAttempt.Type;
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, ReclaimAttempt]);
+export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, ReclaimAttempt, RenewalAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
 

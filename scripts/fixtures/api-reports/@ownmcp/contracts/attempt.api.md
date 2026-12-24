@@ -115,6 +115,7 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
     readonly state: Schema.Literal<"rejected">;
     readonly retry: Schema.Literals<readonly ["as_is", "never"]>;
 }>, Schema.Struct<{
+    readonly journalSince: Schema.optionalKey<Schema.DateTimeUtcFromString>;
     readonly state: Schema.Literal<"absent">;
 }>]>;
 
@@ -137,6 +138,14 @@ export type AttemptWriter = typeof AttemptWriter.Type;
 
 // @public (undocumented)
 export const IntentId: Schema.String;
+
+// @public (undocumented)
+export const JournalStart: Schema.Struct<{
+    readonly journalSince: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+}>;
+
+// @public (undocumented)
+export type JournalStart = typeof JournalStart.Type;
 
 // (No @packageDocumentation comment for this package)
 

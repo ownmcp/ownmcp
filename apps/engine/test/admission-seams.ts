@@ -10,7 +10,7 @@ export const layerNoAccounts = accountsOf([]);
 export const layerNoPlatform = Layer.mergeAll(
   layerNoAccounts,
   Layer.succeed(PlatformTools)({ current: Effect.succeed([]) }),
-  Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
+  Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]), renewedAt: Effect.succeed(undefined) }),
 );
 
 export const layerNoMirror = Layer.succeed(Mirror)({ current: Effect.succeed({ _tag: "Absent" }), opened: Effect.never, ensure: Effect.die(new Error("This engine keeps no stores.")) });
