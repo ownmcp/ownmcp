@@ -133,7 +133,7 @@ const wayOn = ({ store, restartFirst }: MissingStore) => {
 
 const missingText = (missing: MissingStore, usedLimits: ReadonlyArray<UsedLimit>) =>
   paragraphs(
-    `The file ${storeFile[missing.store]} is missing. If you moved it or have a backup, put it back and everything below is kept.`,
+    `The file ${missing.file} is missing. If you moved it or have a backup, put it back and everything below is kept.`,
     indented(missing.lost.map((content) => `${contents[content]}${content === "used_limits" ? usedText(usedLimits).map((line) => `\n  ${line}`).join("") : ""}`).join("\n")),
     wayOn(missing),
   );

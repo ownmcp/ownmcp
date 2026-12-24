@@ -11797,6 +11797,9 @@
                     "accounts"
                   ]
                 },
+                "file": {
+                  "type": "string"
+                },
                 "restartFirst": {
                   "type": "boolean"
                 },
@@ -11820,6 +11823,7 @@
               },
               "required": [
                 "store",
+                "file",
                 "restartFirst",
                 "lost"
               ],

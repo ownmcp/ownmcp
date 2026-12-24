@@ -55,7 +55,7 @@ export const StoreContent = Schema.Literals(["sent_record", "used_limits", "site
 
 export type StoreContent = typeof StoreContent.Type;
 
-export const MissingStore = Schema.Struct({ store: StoreName, restartFirst: Schema.Boolean, lost: Schema.Array(StoreContent) });
+export const MissingStore = Schema.Struct({ store: StoreName, file: Schema.String, restartFirst: Schema.Boolean, lost: Schema.Array(StoreContent) });
 
 export type MissingStore = typeof MissingStore.Type;
 

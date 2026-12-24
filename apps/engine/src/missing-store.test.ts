@@ -260,9 +260,9 @@ describe("storage renew", () => {
       answer: {
         renewed: null,
         missing: [
-          { store: "journal", restartFirst: false, lost: ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers"] },
-          { store: "settings", restartFirst: false, lost: ["own_limits", "working_times", "earlier_settings"] },
-          { store: "accounts", restartFirst: false, lost: ["sign_ins"] },
+          { store: "journal", file: fileOf(root, "journal"), restartFirst: false, lost: ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers"] },
+          { store: "settings", file: fileOf(root, "settings"), restartFirst: false, lost: ["own_limits", "working_times", "earlier_settings"] },
+          { store: "accounts", file: fileOf(root, "accounts"), restartFirst: false, lost: ["sign_ins"] },
         ],
         usedLimits: [until("read"), until("message"), expect.objectContaining({ account, integration, key: "day", name: null })],
       },

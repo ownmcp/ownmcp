@@ -2,6 +2,7 @@ import { lstatSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { DataDeletion } from "@ownmcp/contracts/account-data";
 import type { CatalogError, StoreName } from "@ownmcp/contracts/errors";
+import type { MissingStore } from "@ownmcp/contracts/storage";
 import { type AttemptRecord, type LookupFailure, recordOf } from "@ownmcp/core/attempt";
 import { scopeOf } from "@ownmcp/core/grant";
 import { type Journal, makeJournal, type StoredAttempt } from "@ownmcp/core/journal";
@@ -62,7 +63,7 @@ export class DeviceStores extends Context.Service<
     readonly retire: (account: string) => Effect.Effect<void>;
     readonly erase: (account: string, classes: ReadonlyArray<string>) => Effect.Effect<Omit<DataDeletion, "account">, CatalogError>;
     readonly finish: (account: string) => Effect.Effect<void, CatalogError>;
-    readonly missing: Effect.Effect<ReadonlyArray<{ readonly store: StoreName; readonly restartFirst: boolean }>>;
+    readonly missing: Effect.Effect<ReadonlyArray<Omit<MissingStore, "lost">>>;
     readonly renew: (store: StoreName) => Effect.Effect<void, CatalogError>;
   }
 >()("ownmcp/engine/DeviceStores") {}
@@ -225,7 +226,7 @@ const deviceAt = <S>(opener: Opener<S>, file: string, services: Services, inUse:
       yield* start(createdBy("create"));
       if (Exit.isFailure(current.exit)) return yield* refusal(Cause.squash(current.exit.cause));
     });
-    const lost = Effect.map(status, ({ readiness }) => (readiness === "missing" ? [{ store: opener.store, restartFirst: Exit.isSuccess(current.exit) }] : []));
+    const lost = Effect.map(status, ({ readiness }) => (readiness === "missing" ? [{ store: opener.store, file, restartFirst: Exit.isSuccess(current.exit) }] : []));
     const renew = Effect.gen(function* () {
       const [found] = yield* lost;
       if (found === undefined) return yield* Effect.fail(notRenewed("This file is not missing, so nothing was changed."));
@@ -411,12 +412,12 @@ export const layerPlatform = (place: MirrorPlace) =>
         finish: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? deleting(state, ({ finish }) => finish(account)) : Effect.void)),
         missing: Effect.gen(function* () {
           const state = yield* mirror.current;
-          const accounts = state._tag === "Unavailable" && isStoreMissing(state.cause) ? [{ store: "accounts" as const, restartFirst: false }] : [];
+          const accounts = state._tag === "Unavailable" && isStoreMissing(state.cause) ? [{ store: "accounts" as const, file: fence, restartFirst: false }] : [];
           return [...(yield* journal.lost), ...(yield* settings.lost), ...accounts];
         }),
         renew: (store) =>
           store === "accounts"
-            ? Effect.fail(notRenewed("This version of OwnMCP cannot start a new fence/fence.db. Nothing was changed. Put the file back, for example from a backup."))
+            ? Effect.fail(notRenewed(`This version of OwnMCP cannot start a new ${fence}. Nothing was changed. Put the file back, for example from a backup.`))
             : one.withPermits(1)(Effect.uninterruptible(Effect.andThen((store === "journal" ? journal : settings).renew, joined))),
       };
       const fences: FenceStore["Service"] = {

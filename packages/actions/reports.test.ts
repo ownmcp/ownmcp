@@ -110,9 +110,9 @@ describe("what the command line says about a missing store", () => {
   ] as const;
 
   test("names what a new journal loses, that a message can be sent a second time, and until when each limit is used up, before anything is created", () => {
-    expect(renewalReport({ renewed: null, missing: [{ store: "journal", restartFirst: false, lost }], usedLimits })).toBe(
+    expect(renewalReport({ renewed: null, missing: [{ store: "journal", file: "/home/ada/OwnMCP files/dispatch.sqlite", restartFirst: false, lost }], usedLimits })).toBe(
       [
-        "The file storage/dispatch.sqlite is missing. If you moved it or have a backup, put it back and everything below is kept.",
+        "The file /home/ada/OwnMCP files/dispatch.sqlite is missing. If you moved it or have a backup, put it back and everything below is kept.",
         "",
         "  The record of what was sent. A message that was already sent can be sent a second time once the limits are free again.",
         "  The count of used limits. Every limit then counts as used up until it resets, and nothing is sent in the first hour.",
@@ -133,7 +133,7 @@ describe("what the command line says about a missing store", () => {
   });
 
   test("sends a person to a restart for a file that went missing while OwnMCP ran, and gives no command for the register", () => {
-    const text = renewalReport({ renewed: null, missing: [{ store: "settings", restartFirst: true, lost: ["own_limits"] }, { store: "accounts", restartFirst: false, lost: ["sign_ins"] }], usedLimits: [] });
+    const text = renewalReport({ renewed: null, missing: [{ store: "settings", file: "/data/settings.sqlite", restartFirst: true, lost: ["own_limits"] }, { store: "accounts", file: "/data/fence.db", restartFirst: false, lost: ["sign_ins"] }], usedLimits: [] });
     expect({ restart: text.includes("quit OwnMCP and open it again first"), commands: text.match(/ownmcp storage renew --store \w+/gu) }).toEqual({ restart: true, commands: ["ownmcp storage renew --store settings"] });
   });
 

@@ -82,6 +82,7 @@ export const DestinationId: Schema.String;
 // @public (undocumented)
 export const MissingStore: Schema.Struct<{
     readonly store: Schema.Literals<readonly ["journal", "settings", "accounts"]>;
+    readonly file: Schema.String;
     readonly restartFirst: Schema.Boolean;
     readonly lost: Schema.$Array<Schema.Literals<readonly ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins"]>>;
 }>;
@@ -158,6 +159,7 @@ export const StorageRenewal: Schema.Struct<{
     readonly renewed: Schema.NullOr<Schema.Literals<readonly ["journal", "settings", "accounts"]>>;
     readonly missing: Schema.$Array<Schema.Struct<{
         readonly store: Schema.Literals<readonly ["journal", "settings", "accounts"]>;
+        readonly file: Schema.String;
         readonly restartFirst: Schema.Boolean;
         readonly lost: Schema.$Array<Schema.Literals<readonly ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins"]>>;
     }>>;
