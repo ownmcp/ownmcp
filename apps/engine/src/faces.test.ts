@@ -238,7 +238,7 @@ describe("one action on every face", () => {
     const described = JSON.parse((await cli(shell.env, ["schema", "--action", "settings set", "--json"])).stdout);
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => [tool.name, tool.annotations]);
     expect({ names, described: [described.name, described.effect, described.input.required, described.input.additionalProperties], listed }).toEqual({
-      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "client detect", "client connect", "client undo", "account list", "account pause", "account resume", "account disconnect", "account connect", "account delete-data", "integration actions", "attempt show", "attempt list", "tool call", "catalog list", "catalog call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "settings export", "settings import", "activity list", "activity device", "storage show", "storage reclaim"] },
+      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "client detect", "client connect", "client undo", "account list", "account pause", "account resume", "account disconnect", "account connect", "account delete-data", "integration list", "integration actions", "attempt show", "attempt list", "tool call", "catalog list", "catalog call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "settings export", "settings import", "activity list", "activity device", "storage show", "storage reclaim"] },
       described: ["settings set", "write", ["autostart"], false],
       listed: [
         ["ownmcp_schema", reads],
@@ -309,14 +309,15 @@ describe("the MCP tool list of a profile", () => {
     expect((await mcp(shell.env)).getInstructions()).toContain("in the OwnMCP app");
   });
 
-  test("F5: holds attempt show and attempt list and none of client access, client grant, client group, integration actions, catalog list and catalog call", async () => {
+  test("F5: holds attempt show and attempt list and none of client access, client grant, client group, integration list, integration actions, catalog list and catalog call", async () => {
     const shell = await desktop();
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => tool.name);
-    const named = ["ownmcp_client_access", "ownmcp_client_grant", "ownmcp_client_group", "ownmcp_integration_actions", "ownmcp_catalog_list", "ownmcp_catalog_call", "ownmcp_attempt_show", "ownmcp_attempt_list"];
+    const named = ["ownmcp_client_access", "ownmcp_client_grant", "ownmcp_client_group", "ownmcp_integration_list", "ownmcp_integration_actions", "ownmcp_catalog_list", "ownmcp_catalog_call", "ownmcp_attempt_show", "ownmcp_attempt_list"];
     expect(named.map((name) => [name, listed.includes(name)])).toEqual([
       ["ownmcp_client_access", false],
       ["ownmcp_client_grant", false],
       ["ownmcp_client_group", false],
+      ["ownmcp_integration_list", false],
       ["ownmcp_integration_actions", false],
       ["ownmcp_catalog_list", false],
       ["ownmcp_catalog_call", false],
@@ -333,6 +334,17 @@ describe("the command line beside a running engine", () => {
     expect(outputs.map(({ exitCode, stdout }) => [exitCode, stdout])).toEqual([
       [2, ""],
       [2, ""],
+    ]);
+  });
+});
+
+describe("integration list on the command line", () => {
+  test("says that a version without sites has none, and prints an empty list as JSON", async () => {
+    const shell = await desktop();
+    const outputs = [await cli(shell.env, ["integration", "list"]), await cli(shell.env, ["integration", "list", "--json"])];
+    expect(outputs.map(({ exitCode, stdout }) => [exitCode, stdout])).toEqual([
+      [0, "This version of OwnMCP has no sites.\n"],
+      [0, '{"integrations":[]}\n'],
     ]);
   });
 });

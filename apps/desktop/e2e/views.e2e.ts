@@ -407,8 +407,7 @@ test("the page shows the newer one of a refused Save and a failed read, and the 
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toContainText("Saving your access changes did not finish.");
   await enter(page, "stopped");
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(page.getByRole("alert")).toContainText("This assistant or what it can use did not load.");
+  await expect(page.getByRole("alert")).toHaveText(stopped);
   await enter(page, "restarting");
   await expect(page.getByRole("alert")).toContainText("Saving your access changes did not finish.");
 });
@@ -466,6 +465,18 @@ test("an account row names a paused or signed-out account", async ({ page }) => 
   await running(page);
   await expect(accountRow(page, "alex-morgan")).toContainText("Signed out");
   await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Paused");
+});
+
+test("an account row at a security check says Check needed beside a red dot", async ({ page }) => {
+  await page.goto("/assistant/claude-desktop");
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan" ? { ...held, state: "checkpoint" as const } : { ...held, state: "signedOut" as const })) };
+  });
+  await running(page);
+  const colorOf = (account: string, word: string) => accountRow(page, account).getByText(word, { exact: true }).locator("span[aria-hidden]").evaluate((dot) => getComputedStyle(dot).backgroundColor);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Check needed");
+  expect(await colorOf("alex-morgan", "Check needed")).toBe(await colorOf("alex-morgan-consulting", "Signed out"));
 });
 
 test("an account row shows its integration by name and draws the logo as a mask", async ({ page }) => {
@@ -530,6 +541,7 @@ const pages = [
 ] as const;
 
 const starting = "Starting OwnMCP";
+const stopped = "This page cannot load while the engine is stopped. Open Settings to restart it.";
 const installing = "An update is installing.";
 
 const line = (page: Page) => page.getByText(starting, { exact: true }).or(page.getByText(installing, { exact: true }));
@@ -593,42 +605,57 @@ for (const { name, path, tags, content } of pages) {
     });
   }
 
-  test(`${name} shows its failure in place of the line when the engine is stopped, and the line again in place of the failure when it starts`, async ({ page }) => {
+  test(`${name} says that the engine is stopped in place of the line, and shows the line again when the engine starts`, async ({ page }) => {
     await page.goto(path);
     await expect(line(page)).toHaveText(starting);
     await enter(page, "stopped");
-    await expect(page.getByRole("alert")).toContainText("OwnMCP got no answer.");
+    await expect(page.getByRole("alert")).toContainText(stopped);
     await expect(line(page)).toHaveCount(0);
     await enter(page, "starting");
     await expect(line(page)).toHaveText(starting);
     await expect(page.getByRole("alert")).toHaveCount(0);
     await page.addInitScript(() => window.ownmcpShell.phase({ phase: "stopped", since: Date.now(), episode: 1, version: "0.1.0" }));
     await page.reload();
-    await expect(page.getByRole("alert")).toContainText("OwnMCP got no answer.");
+    await expect(page.getByRole("alert")).toContainText(stopped);
     await expect(line(page)).toHaveCount(0);
   });
 
-  if (name !== "Storage") {
-    for (const phase of ["restarting", "paused"]) {
-      test(`${name} drops the failure of a read beside its content when the engine is ${phase}`, async ({ page }) => {
-        await page.goto(path);
-        await running(page);
-        await expect(content(page)).toBeVisible();
-        await enter(page, "stopped");
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-        await expect(page.getByRole("alert")).toContainText("OwnMCP got no answer.");
-        await enter(page, phase);
-        await expect(page.getByRole("alert")).toHaveCount(0);
-        await expect(line(page)).toHaveCount(0);
-        await expect(content(page)).toBeVisible();
-      });
-    }
+  test(`${name} opened while the engine is stopped asks it for nothing, leads to the restart button, and loads by itself once the engine runs`, async ({ page }) => {
+    await page.goto(path);
+    await enter(page, "stopped");
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText(stopped);
+    expect(await reads(page, tags)).toEqual(none);
+    await alert.getByRole("link", { name: "Settings", exact: true }).click();
+    await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
+    await expect(page.getByRole("button", { name: "Restart engine" })).toBeVisible();
+    await page.goBack();
+    await expect(alert).toContainText(stopped);
+    await enter(page, "restarting");
+    await running(page);
+    await expect(content(page)).toBeVisible();
+    await expect(alert).toHaveCount(0);
+  });
+
+  for (const phase of ["restarting", "paused"]) {
+    test(`${name} keeps its content beside the way to the restart button while the engine is stopped, and the content alone when it is ${phase}`, async ({ page }) => {
+      await page.goto(path);
+      await running(page);
+      await expect(content(page)).toBeVisible();
+      await enter(page, "stopped");
+      await expect(page.getByRole("alert")).toHaveText(stopped);
+      await expect(content(page)).toBeVisible();
+      await enter(page, phase);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      await expect(line(page)).toHaveCount(0);
+      await expect(content(page)).toBeVisible();
+    });
   }
 
   test(`${name} shows no old failure between the start of the engine and the next answer`, async ({ page }) => {
     await page.goto(path);
     await enter(page, "stopped");
-    await expect(page.getByRole("alert")).toContainText("OwnMCP got no answer.");
+    await expect(page.getByRole("alert")).toContainText(stopped);
     await enter(page, "starting");
     await expect(line(page)).toHaveText(starting);
     await page.evaluate((tags) => (window.ownmcpShell.holding = tags), tags);

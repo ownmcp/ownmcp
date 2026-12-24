@@ -391,9 +391,7 @@ test("the engine starts when its home folder cannot be read", async () => {
 
 test("an error that nothing caught has ~ in place of the home folder", async () => {
   const home = homeIn("SECRET");
-  const { child, log } = await spawned({ end: "path", home, root: path.join(home, "data") });
-  await child.stdout.getReader().read();
-  await child.stdin.end();
+  const { log } = await spawned({ end: "path", home, root: path.join(home, "data") });
   const written = await log;
   expect({ line: written.split("\n").find((line) => line.startsWith("An error that nothing caught")), leaked: written.includes("SECRET") }).toEqual({ line: expect.stringContaining(`EndpointUnsafe: ${path.join("~", "data")} is not private`), leaked: false });
 });
@@ -409,10 +407,8 @@ test("a defect of the program ends the engine with exit code 1 and the class and
 test.each([
   ["an exception", "exception"],
   ["a rejection", "rejection"],
-])("%s that nothing caught leaves the class and place of the error in the log, and the engine runs on", async (_, end) => {
-  const { child, log } = await spawned({ end });
-  await child.stdout.getReader().read();
-  await child.stdin.end();
+])("%s that nothing caught leaves the class and place of the error in the log", async (_, end) => {
+  const { log } = await spawned({ end });
   const written = await log;
-  expect({ exitCode: await child.exited, stopped: written.includes("stopping on the end of stdin"), leaked: written.includes(secrets.end), named: failure.test(written) }).toEqual({ exitCode: 0, stopped: true, leaked: false, named: true });
+  expect({ leaked: written.includes(secrets.end), named: failure.test(written) }).toEqual({ leaked: false, named: true });
 });

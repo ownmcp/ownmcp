@@ -42,6 +42,8 @@ import { version } from "./version.ts";
 
 const shutdownGrace = "5 seconds";
 
+export const Broken = Context.Reference<Effect.Effect<void>>("ownmcp/engine/Broken", { defaultValue: () => Effect.never });
+
 export type JournalServices = Carrier | Credentials | Reactivity.Reactivity;
 
 export type MirrorServices = JournalServices | Unicode;
@@ -326,6 +328,14 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
     return served;
   });
 
+const startUnlessBroken = <A, E, R>(started: Deferred.Deferred<void>, work: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const broken = yield* Broken;
+    const running = yield* Effect.forkChild(work);
+    yield* Effect.forkChild(Effect.andThen(broken, Effect.flatMap(Deferred.isDone(started), (done) => (done ? Effect.void : Fiber.interrupt(running)))));
+    return yield* Effect.onInterrupt(Fiber.join(running), () => Fiber.interrupt(running));
+  });
+
 export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, target: Endpoint | undefined, fenced: Effect.Effect<void, E, Scope.Scope>, platform: Layer.Layer<P, PE, PR>) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -334,19 +344,21 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
       const transport = yield* Transport;
       const log = Effect.runForkWith(yield* Effect.context<never>());
       const stopping = yield* Deferred.make<void>();
+      const started = yield* Deferred.make<void>();
       const listening = yield* Scope.fork(yield* Effect.scope);
       const admitted = yield* FiberSet.make<void>();
       const run = yield* FiberSet.runtime(admitted)<never>();
-      yield* Scope.provide(transport.listen(where, (duplex) => void run(Effect.flatMap(Deferred.await(ready), (serve) => serve(duplex))), (error) => void log(Effect.logError(error))), listening);
-      yield* fenced;
-      yield* readAtStart(installation);
-      yield* Effect.provide(
+      const listen = Scope.provide(transport.listen(where, (duplex) => void run(Effect.flatMap(Deferred.await(ready), (serve) => serve(duplex))), (error) => void log(Effect.logError(error))), listening);
+      const served = Effect.provide(
         Effect.gen(function* () {
-          yield* Deferred.succeed(ready, yield* serving(toolbox, installation, stopping));
+          const serve = yield* serving(toolbox, installation, stopping);
+          yield* Deferred.succeed(started, undefined);
+          yield* Deferred.succeed(ready, serve);
           yield* Effect.logInfo(`listening on ${where.path}`);
           const supervisor = yield* SupervisorChannel;
           yield* supervisor.announce(where.path);
-          yield* Effect.logInfo(`stopping on ${yield* Effect.raceFirst(terminated, Effect.as(supervisor.ended, "the end of stdin"))}`);
+          const reasons = [terminated, Effect.as(supervisor.ended, "the end of stdin"), Effect.as(yield* Broken, "an error that nothing caught")];
+          yield* Effect.logInfo(`stopping on ${yield* Effect.raceAllFirst(reasons)}`);
           yield* Scope.close(listening, Exit.void);
           yield* Deferred.succeed(stopping, undefined);
           yield* Effect.timeoutOption(Effect.andThen(FiberSet.awaitEmpty(admitted), writesSettled), shutdownGrace);
@@ -356,6 +368,7 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
         }),
         platform,
       );
+      yield* startUnlessBroken(started, Effect.andThen(Effect.andThen(Effect.andThen(listen, fenced), readAtStart(installation)), served));
     }),
   ).pipe(limitedEngine);
 

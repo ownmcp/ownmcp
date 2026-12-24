@@ -16,7 +16,7 @@ import { Icon } from "../ui/icon.ts";
 import { Input } from "../ui/input.ts";
 import { Label } from "../ui/label.ts";
 import { Select } from "../ui/select.ts";
-import { quietLine } from "./lines.ts";
+import { failureLine, quietLine } from "./lines.ts";
 import { inTurnResult, rereading } from "./reads.ts";
 
 const Field = Schema.Struct({ key: Schema.String, value: Schema.String });
@@ -364,7 +364,7 @@ export const ToolNoDeps = Html.component({
         h.div.class("flex w-full max-w-md flex-col gap-6 @2xl:w-75 @2xl:shrink-0").children(
           h.p.class("text-muted-foreground text-sm").children(h.props.integration),
           form,
-          unread === null || waiting !== null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(unread),
+          unread === null || waiting !== null ? null : failureLine(h, unread),
         ),
         outcome,
       ),

@@ -9,7 +9,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, openSchedule, type ReadBinding, type Session, settingsOf, type WhileOpen, type WriteBinding } from "./dispatcher.ts";
-import { AccountPaused, CeilingReached, CommittedUnreadable, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
+import { AccountMarked, AccountPaused, CeilingReached, CommittedUnreadable, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
@@ -45,7 +45,7 @@ export type ASessionWriteOutsideTheHandoffFailsTheTypeCheck = Holds<Blocked<Retu
 
 type WriteReplyFailure = Effect.Error<ReturnType<WriteBinding["task"]["write"]["decode"]>>;
 
-export type AWriteReplyCannotEndAsStoppedBeforeTheSite = Holds<[Extract<WriteReplyFailure, OriginDenied | SessionUnavailable | AccountPaused | CoolingDown | ProofFailed>] extends [never] ? true : false>;
+export type AWriteReplyCannotEndAsStoppedBeforeTheSite = Holds<[Extract<WriteReplyFailure, OriginDenied | SessionUnavailable | AccountPaused | AccountMarked | CoolingDown | ProofFailed>] extends [never] ? true : false>;
 
 type Bound<T> = [T] extends [Session] ? true : false;
 
@@ -1650,6 +1650,14 @@ const pausedAt = (pauseAt: (sent: Sent) => boolean, answer: (sent: Sent) => Answ
   };
 };
 
+const markedAt = () => {
+  let marked = false;
+  const unmarked = Effect.suspend(() => (marked ? Effect.fail(new AccountMarked({ account: session.account, mark: "AccountCheckpoint" })) : Effect.void));
+  return { mark: Effect.sync(() => void (marked = true)), bound: { ...session, unmarked } };
+};
+
+const atCheckpoint = { error: { class: "AccountCheckpoint", code: "account_checkpoint", nextAction: { kind: "ask_the_user" } } };
+
 const accountPaused = { error: { class: "AccountPaused", code: "account_paused", nextAction: { kind: "ask_the_user" } } };
 
 describe("a pause of the account during a dispatch", () => {
@@ -1761,6 +1769,92 @@ describe("a pause of the account during a dispatch", () => {
       }),
     );
     expect(observed).toEqual({ outcome: accountPaused, acquired: 0, sent: 0, claims: [["released", "not_sent"]] });
+  });
+
+  test("a write that a mark stops before anything has left gives back its unit, and a read whose probe has left keeps it", async () => {
+    const stopped = (tool: "message_send" | "conversation_read", performing: (inner: Executor, mark: Effect.Effect<void>) => Executor, names: Parameters<typeof ledger>[1]) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          const { mark, bound } = markedAt();
+          const outcome = yield* callOf(yield* dispatcherOf(journal, performing(origin.executor, mark), {}, bound))(tool, tool === "message_send" ? { text: "hello" } : {});
+          const { spent } = yield* ledger(journal, names);
+          return { outcome, spent, sent: origin.sent().map(({ request }) => request.operation) };
+        }),
+      );
+    const looks = ({ unpaused = Effect.void }: SessionRequest) => unpaused;
+    const write = await stopped("message_send", (inner, mark) => ({ ...inner, write: (request) => Effect.andThen(Effect.andThen(mark, looks(request)), inner.write(request)) }), sends);
+    const read = await stopped("conversation_read", (inner, mark) => ({ ...inner, read: (request) => Effect.andThen(Effect.andThen(Effect.andThen(looks(request), mark), looks(request)), inner.read(request)) }), { class: "read", route: "read" });
+    expect({ write, read }).toEqual({
+      write: { outcome: atCheckpoint, spent: { class: 1, route: 2, day: 2 }, sent: ["conversation.live", "csrf.token"] },
+      read: { outcome: atCheckpoint, spent: { class: 1, route: 1, day: 1 }, sent: [] },
+    });
+  });
+
+  test("a mark and a hold that come while the browser starts name the mark, and nothing is sent", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const { mark, bound } = markedAt();
+        const held = Effect.orDie(journal.coolDown(session.account, fixture, { until: start + 120_000, untilOrigin: "provider" }));
+        const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, bound, limitsOf(), always, { acquire: () => Effect.as(Effect.andThen(mark, held), origin.executor) }));
+        return { outcome: yield* call("conversation_read", {}), sent: origin.sent().length };
+      }),
+    );
+    expect(observed).toEqual({ outcome: atCheckpoint, sent: 0 });
+  });
+
+  test("a browser that a mark ends before a read or before the preparation of a write names the mark, and the write stays repeatable", async () => {
+    const lost = new SessionUnavailable({ account: session.account });
+    const reading = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const { mark, bound } = markedAt();
+        const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, bound, limitsOf(), always, { acquire: () => Effect.andThen(mark, Effect.fail(lost)) }));
+        return { outcome: yield* call("conversation_read", {}), sent: origin.sent().length, claims: yield* claimsOf(journal) };
+      }),
+    );
+    const writing = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const { mark, bound } = markedAt();
+        const executor: Executor = {
+          ...origin.executor,
+          read: (request) => Effect.tap(origin.executor.read(request), () => (request.operation === "csrf.token" ? mark : Effect.void)),
+          prepare: () => Effect.fail(lost),
+        };
+        const outcome = yield* callOf(yield* dispatcherOf(journal, executor, {}, bound))("message_send", { text: "hello" });
+        return { outcome, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect({ reading, writing }).toEqual({
+      reading: { outcome: atCheckpoint, sent: 0, claims: [["released", "not_sent"]] },
+      writing: { outcome: atCheckpoint, mutations: 0, claims: [["released", "not_sent"]] },
+    });
+  });
+
+  test("a mark after the admission starts no browser and releases the claim, and a hold or a pause beside it gives way to the mark or hides it", async () => {
+    const marked = (beside: "nothing" | "hold" | "pause") =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          const lease = leasing(origin.executor);
+          const { bound, pause } = pausedAt(() => false);
+          let mark = false;
+          const unmarked = Effect.suspend(() => (mark ? Effect.fail(new AccountMarked({ account: session.account, mark: "AccountCheckpoint" })) : Effect.void));
+          const stopping = Effect.gen(function* () {
+            mark = true;
+            if (beside === "hold") yield* Effect.orDie(journal.coolDown(session.account, fixture, { until: start + 120_000, untilOrigin: "provider" }));
+            if (beside === "pause") yield* pause;
+          });
+          const store: Journal = { ...journal, admit: (...args) => Effect.tap(journal.admit(...args), () => stopping) };
+          const call = callOf(yield* dispatcherOf(store, origin.executor, {}, { ...bound, unmarked }, limitsOf(), always, lease.service));
+          const outcome = yield* call("conversation_read", {});
+          return { outcome: "error" in outcome ? outcome.error : outcome, acquired: lease.acquired(), sent: origin.sent().length, ...(yield* ledger(journal, { class: "read", route: "read" })) };
+        }),
+      );
+    const stopped = (mark: string): Awaited<ReturnType<typeof marked>> => ({ outcome: expect.objectContaining({ class: mark }), acquired: 0, sent: 0, spent: { class: 0, route: 0, day: 0 }, history: [], claims: [["released", "not_sent"]] });
+    expect([await marked("nothing"), await marked("hold"), await marked("pause")]).toEqual([stopped("AccountCheckpoint"), stopped("AccountCheckpoint"), stopped("AccountPaused")]);
   });
 
   test.each([

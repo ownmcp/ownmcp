@@ -1,3 +1,4 @@
+import type { Locator, Page } from "@playwright/test";
 import { expect, settle, test } from "./fixture.ts";
 
 test.beforeEach(async ({ page }) => {
@@ -6,7 +7,7 @@ test.beforeEach(async ({ page }) => {
   await settle(page);
 });
 
-const stroke = (page: import("@playwright/test").Page, selector: string) =>
+const stroke = (page: Page, selector: string) =>
   page.locator(selector).evaluate((path) => {
     const box = path.getBoundingClientRect();
     const chain: Element[] = [];
@@ -124,13 +125,100 @@ test("a caller's class and style replace the Button and Sidebar recipe values", 
   expect(report["recipe"]).toEqual(report["tokens"]);
 });
 
-test("Escape closes the dialog and returns focus to its trigger", async ({ page }) => {
-  const trigger = page.locator("#rename");
-  await trigger.focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog", { name: "Rename account" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Account name" })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toBeHidden();
-  await expect(trigger).toBeFocused();
+test.describe("the dialog", () => {
+  const view = (page: Page) => {
+    const dialog = page.getByRole("dialog", { name: "Discard this draft?" });
+    return {
+      trigger: page.locator("#discard"),
+      dialog,
+      discard: dialog.getByRole("button", { name: "Discard", exact: true }),
+      discarded: page.locator("#discarded"),
+    };
+  };
+
+  for (const [name, open] of [
+    ["Enter", (trigger: Locator) => trigger.press("Enter")],
+    ["Space", (trigger: Locator) => trigger.press("Space")],
+    ["a click", (trigger: Locator) => trigger.click()],
+  ] as const) {
+    test(`opened by ${name} has the focus itself, and Enter and Space press none of its buttons`, async ({ page }) => {
+      const { trigger, dialog, discarded } = view(page);
+      await open(trigger);
+      await expect(dialog).toBeFocused();
+      await expect(dialog).toHaveAccessibleDescription("Your text is lost.");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Space");
+      await settle(page);
+      await expect(dialog).toBeFocused();
+      await expect(discarded).toHaveText("0 discarded");
+      await page.keyboard.press("Tab");
+      await expect(dialog.getByRole("button", { name: "Keep editing" })).toBeFocused();
+    });
+  }
+
+  for (const [name, leave] of [
+    ["Escape", (page: Page) => page.keyboard.press("Escape")],
+    ["its way back", (page: Page) => page.getByRole("button", { name: "Keep editing" }).click()],
+    ["its cross", (page: Page) => page.getByRole("button", { name: "Close" }).click()],
+    ["a click beside it", (page: Page) => page.mouse.click(5, 5)],
+  ] as const) {
+    test(`${name} closes it, does nothing else and gives the focus back`, async ({ page }) => {
+      const { trigger, dialog, discarded } = view(page);
+      await trigger.press("Enter");
+      await expect(dialog).toBeFocused();
+      await leave(page);
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      await expect(discarded).toHaveText("0 discarded");
+    });
+  }
+
+  for (const [window, width] of [
+    [1120, 384],
+    [600, 384],
+    [390, 358],
+  ] as const) {
+    test(`in a window of ${window} px it is ${width} px wide with its buttons in one row`, async ({ page }) => {
+      await page.setViewportSize({ width: window, height: 720 });
+      const { trigger, dialog, discard } = view(page);
+      await trigger.press("Enter");
+      await settle(page);
+      const [frame, back, main] = await Promise.all([dialog, dialog.getByRole("button", { name: "Keep editing" }), discard].map((part) => part.boundingBox()));
+      expect(frame).toMatchObject({ x: (window - width) / 2, width });
+      expect(back?.y).toBe(main?.y);
+    });
+  }
+
+  test("its main button works once and gives the focus back", async ({ page }) => {
+    const { trigger, dialog, discard, discarded } = view(page);
+    await trigger.press("Enter");
+    await discard.dblclick();
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(discarded).toHaveText("1 discarded");
+  });
+
+  test("the second half of a double click that closed it presses nothing on the page below", async ({ page }) => {
+    const { trigger, dialog, discard } = view(page);
+    await trigger.press("Enter");
+    await page.evaluate(() => {
+      const below = document.createElement("button");
+      below.id = "below";
+      below.textContent = "0";
+      below.style.cssText = "position:fixed;inset:0";
+      below.addEventListener("click", () => void (below.textContent = String(Number(below.textContent) + 1)));
+      document.body.append(below);
+    });
+    const box = await discard.boundingBox();
+    if (box === null) throw new Error("The button has no box.");
+    const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+    await page.mouse.click(...at);
+    await expect(dialog).toHaveCount(0);
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await expect(trigger).toBeFocused();
+    await expect(page.locator("#below")).toHaveText("0");
+    await page.mouse.click(...at);
+    await expect(page.locator("#below")).toHaveText("1");
+  });
 });

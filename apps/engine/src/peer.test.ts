@@ -32,7 +32,7 @@ describe.skipIf(process.platform === "win32")("a session on the engine socket", 
     fs.mkdirSync(directory, { mode: 0o700 });
     const endpoint = socketIn(directory);
     const admitted = Promise.withResolvers<Duplex>();
-    const listener: Listener = await Effect.runPromise(listenSocket(endpoint, admitted.resolve));
+    const listener: Listener = await Effect.runPromise(listenSocket(endpoint, admitted.resolve, () => undefined));
     cleanups.push(() => listener.close());
     const client = net.connect(endpoint.path);
     cleanups.push(() => void client.destroy());

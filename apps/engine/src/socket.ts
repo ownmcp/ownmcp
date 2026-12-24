@@ -147,18 +147,21 @@ const takeLock = Effect.fnUntraced(function* (endpoint: SocketEndpoint) {
   return yield* failure;
 });
 
-const bind = (endpoint: SocketEndpoint, file: string, server: net.Server) =>
+const bind = (endpoint: SocketEndpoint, file: string, server: net.Server, report: (error: Error) => void) =>
   Effect.callback<void, EngineAlreadyRunning | EndpointUnavailable>((resume) => {
     const previous = process.umask(0o177);
-    server.once("error", (error: NodeJS.ErrnoException) => {
+    const refused = (error: NodeJS.ErrnoException) => {
       process.umask(previous);
       resume(
         Effect.fail(
           error.code === "EADDRINUSE" ? new EngineAlreadyRunning({ endpoint: endpoint.path }) : new EndpointUnavailable({ endpoint: endpoint.path, reason: reasonOf(error) }),
         ),
       );
-    });
+    };
+    server.once("error", refused);
     server.listen(file, () => {
+      server.off("error", refused);
+      server.on("error", report);
       process.umask(previous);
       resume(Effect.void);
     });
@@ -166,7 +169,7 @@ const bind = (endpoint: SocketEndpoint, file: string, server: net.Server) =>
 
 const fileStep = <A>(endpoint: SocketEndpoint, step: () => A) => Effect.try({ try: step, catch: (error) => new EndpointUnavailable({ endpoint: endpoint.path, reason: reasonOf(error) }) });
 
-export const listenSocket = Effect.fnUntraced(function* (endpoint: SocketEndpoint, accept: (duplex: Duplex) => void) {
+export const listenSocket = Effect.fnUntraced(function* (endpoint: SocketEndpoint, accept: (duplex: Duplex) => void, report: (error: Error) => void) {
   yield* checkLength(endpoint);
   yield* prepareDirectory(endpoint);
   const lock = yield* takeLock(endpoint);
@@ -175,7 +178,7 @@ export const listenSocket = Effect.fnUntraced(function* (endpoint: SocketEndpoin
     const staged = path.join(endpoint.directory, "engine.new");
     yield* fileStep(endpoint, () => fs.rmSync(staged, { force: true }));
     const server = net.createServer({ allowHalfOpen: true }, (socket) => accept(socketDuplex(socket)));
-    yield* bind(endpoint, staged, server);
+    yield* bind(endpoint, staged, server, report);
     const inode = yield* fileStep(endpoint, () => {
       fs.chmodSync(staged, 0o600);
       fs.renameSync(staged, endpoint.path);

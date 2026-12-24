@@ -175,6 +175,7 @@
                     "enum": [
                       "group_off",
                       "account_paused",
+                      "account_checkpoint",
                       "signed_out",
                       "account_disconnected",
                       "account_deleting",
@@ -1722,6 +1723,7 @@
                   "enum": [
                     "active",
                     "paused",
+                    "checkpoint",
                     "signedOut",
                     "disconnected",
                     "deleting",
@@ -1840,6 +1842,7 @@
             "enum": [
               "active",
               "paused",
+              "checkpoint",
               "signedOut",
               "disconnected",
               "deleting",
@@ -1882,6 +1885,7 @@
             "enum": [
               "active",
               "paused",
+              "checkpoint",
               "signedOut",
               "disconnected",
               "deleting",
@@ -1924,6 +1928,7 @@
             "enum": [
               "active",
               "paused",
+              "checkpoint",
               "signedOut",
               "disconnected",
               "deleting",
@@ -2332,6 +2337,56 @@
           "account",
           "state",
           "classes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "integration list": {
+      "effect": "read",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "integrations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "integration": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "logo": {
+                  "type": "string"
+                },
+                "auth": {
+                  "type": "string",
+                  "enum": [
+                    "browserSession",
+                    "anonymous"
+                  ]
+                }
+              },
+              "required": [
+                "integration",
+                "label",
+                "logo",
+                "auth"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "integrations"
         ],
         "additionalProperties": false
       }
@@ -11206,6 +11261,7 @@
                               "enum": [
                                 "active",
                                 "paused",
+                                "checkpoint",
                                 "signedOut",
                                 "disconnected",
                                 "deleting",
@@ -11353,6 +11409,7 @@
                               "enum": [
                                 "active",
                                 "paused",
+                                "checkpoint",
                                 "signedOut",
                                 "disconnected",
                                 "deleting",
@@ -11500,6 +11557,7 @@
                               "enum": [
                                 "active",
                                 "paused",
+                                "checkpoint",
                                 "signedOut",
                                 "disconnected",
                                 "deleting",
