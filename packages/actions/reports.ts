@@ -21,17 +21,26 @@ const run = (command: ReadonlyArray<string>) => paragraphs("Run this command:", 
 
 const addition = ({ command, entry = "" }: Step, destination: string) => (command === undefined ? paragraphs(`Add this entry to ${destination} and keep any existing entries. If the file does not exist yet, create it with this content:`, indented(entry)) : run(command));
 
+const replacement = ({ commandBefore, command, key, entry = "" }: Step, destination: string) =>
+  commandBefore === undefined || command === undefined
+    ? paragraphs(`Replace ${key} in ${destination} with this:`, indented(entry))
+    : paragraphs("Run these two commands, one after the other:", indented([commandBefore, command].map((each) => each.map(quoted).join(" ")).join("\n")));
+
 const removal = ({ command, key }: Step, destination: string) => (command === undefined ? `Remove ${key} from ${destination}.` : run(command));
 
 const observations = {
   absent: "The file has no entry for OwnMCP.",
   own_fingerprint: "The file has the entry for OwnMCP.",
   foreign_entry: "The file has another entry with the name ownmcp.",
+  unreadable: "OwnMCP cannot read the file any more.",
 } as const;
+
+const affected = ({ changed = [], destination }: { readonly changed?: ReadonlyArray<string>; readonly destination: string }) =>
+  changed.length === 0 ? [] : [`Something else in ${destination} changed or disappeared at the same moment: ${allOf(changed)}. Check it in the file. OwnMCP keeps no copy.`];
 
 const unfinished = ({ destination, observed }: Extract<Connected, { readonly state: "unresolved" }>) => paragraphs(`The last change of ${destination} did not finish. ${observations[observed]}`, "Run the same command again.");
 
-const connection = (result: Connected, { client }: typeof ConnectRequest.Type) => {
+const connected = (result: Connected, { client }: typeof ConnectRequest.Type) => {
   const name = nameOf(client);
   switch (result.state) {
     case "applied":
@@ -42,13 +51,15 @@ const connection = (result: Connected, { client }: typeof ConnectRequest.Type) =
       return `${name} is already connected through ${result.destination}.`;
     case "client_managed": {
       const { step, destination, reason } = result;
-      if (reason === "replacement") return paragraphs(`${name} still has an older entry for OwnMCP.`, paragraphs(`Replace ${step.key} in ${destination} with this:`, indented(step.entry ?? "")), step.after);
+      if (reason === "replacement") return paragraphs(`${name} still has an older entry for OwnMCP.`, replacement(step, destination), step.after);
       return paragraphs(`${name} is not connected yet.`, addition(step, destination), step.after);
     }
     case "unresolved":
       return unfinished(result);
   }
 };
+
+const connection = (result: Connected, request: typeof ConnectRequest.Type) => paragraphs(connected(result, request), ...affected(result));
 
 export const connectReport = (result: Connected, request: typeof ConnectRequest.Type) => {
   const text = connection(result, request);
@@ -57,11 +68,11 @@ export const connectReport = (result: Connected, request: typeof ConnectRequest.
   return result.profile === undefined ? text : paragraphs(text, `${nameOf(request.client)} uses the ${result.profile} profile in OwnMCP.`);
 };
 
-export const undoReport = (result: Undone, { client }: typeof UndoRequest.Type) => {
+const undone = (result: Undone, { client }: typeof UndoRequest.Type) => {
   const name = nameOf(client);
   switch (result.state) {
     case "removed":
-      return `${name} is no longer connected. ${result.destination} is gone, it had only the entry for OwnMCP.`;
+      return `${name} is no longer connected. The entry for OwnMCP is gone from ${result.destination}.`;
     case "already_absent":
       return `${name} is not connected. ${result.destination} has no entry for OwnMCP.`;
     case "client_managed":
@@ -70,6 +81,8 @@ export const undoReport = (result: Undone, { client }: typeof UndoRequest.Type) 
       return unfinished(result);
   }
 };
+
+export const undoReport = (result: Undone, request: typeof UndoRequest.Type) => paragraphs(undone(result, request), ...affected(result));
 
 const dataNames: { readonly [name: string]: string } = { browser: "the browser folder with its sign-in", mirror: "the stored messages" };
 

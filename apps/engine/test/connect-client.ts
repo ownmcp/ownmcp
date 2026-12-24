@@ -10,6 +10,7 @@ import type { Configurator, Point } from "../src/clients/configurator.ts";
 import { installationFile } from "../src/clients/installation.ts";
 import { journalFiles, openJournal } from "../src/clients/journal.ts";
 import { buildsOf, filesystemOf, journalIn, osUserOf, qualifiedBy } from "../src/clients/layer.ts";
+import { answersItself } from "../src/clients/programs.ts";
 import { system } from "../src/system.ts";
 import { daclOf, othersIn } from "../src/windows/acl.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
@@ -20,6 +21,8 @@ import {
   definition,
   destinationIn,
   installationOf,
+  installVendor,
+  type Options,
   type Outcome,
   outcomeOf,
   prepareDirectory,
@@ -27,6 +30,8 @@ import {
   type Root,
   rootIn,
   undoIn,
+  vendorCalls,
+  type VendorClient,
 } from "./configurator-fixture.ts";
 import { scratch } from "./harness.ts";
 
@@ -174,7 +179,8 @@ describe("the outcomes of a connect", () => {
     { name: "an entry of another command for another installation yields NameInUse", client: "grok-build", before: (where, client) => foreign(where, client, { command: "/usr/bin/other", args: ["--client-profile", "work", "--installation", otherId] }), expected: "NameInUse" },
     { name: "an entry that joins this installation and its profile to their flags yields already_configured", client: "grok-build", before: (where, client) => foreign(where, client, { command: where.command, args: ["--client-profile=default", `--installation=${installationOf(where)}`] }), expected: "already_configured" },
     ...[["--verbose"], ["--client-profile", "default"], ["--installation=other"]].map((extra): Case => ({ name: `an entry of this installation that starts with ${extra.join(" ")} beside its arguments yields NameInUse`, client: "grok-build", before: (where, client) => foreign(where, client, { command: where.command, args: ["--client-profile", "default", "--installation", installationOf(where), ...extra] }), expected: "NameInUse" })),
-    { name: "an entry of this installation for another profile yields NameInUse", client: "grok-build", before: (where, client) => foreign(where, client, { command: where.command, args: ["--client-profile", "work", "--installation", installationOf(where)] }), expected: "NameInUse" },
+    { name: "an entry of this installation for another profile yields the documented replacement", client: "grok-build", before: (where, client) => foreign(where, client, { command: where.command, args: ["--client-profile", "work", "--installation", installationOf(where)] }), expected: "client_managed replacement" },
+    { name: "an entry of this installation for another profile that has a variable in its env yields NameInUse", client: "grok-build", before: (where, client) => foreign(where, client, { command: where.command, args: ["--client-profile", "work", "--installation", installationOf(where)], env: { DEBUG: "1" } }), expected: "NameInUse" },
     { name: "a vacant alias in an existing file yields the documented step", client: "claude-code", before: () => '{\n  "projects": {},\n  "mcpServers": { "other": { "command": "x" } }\n}\n', expected: "client_managed existing_file" },
     { name: "a malformed JSON file yields InvalidConfig", client: "claude-desktop", before: () => '{ "mcpServers": ', expected: "InvalidConfig malformed" },
     { name: "a JSON key that decodes twice yields InvalidConfig", client: "grok-build", before: () => '{ "mcpServers": {}, "mcp\\u0053ervers": {} }', expected: "InvalidConfig duplicate_key" },
@@ -307,10 +313,11 @@ describe("the build behind a vacant creation", () => {
     return { state: stateOf(outcome), reason: field(outcome, "reason") ?? null, written: fs.existsSync(destination) };
   };
 
-  test.skipIf(!posix)("the Codex CLI build 0.172.0 that its version command reports qualifies on the observed row of 0.172.0, while 0.173.0 and an unreadable build get the documented step and no file", async () => {
-    const seen = { observed: await connectWith("build-observed", "0.172.0"), newer: await connectWith("build-newer", "0.173.0"), unreadable: await connectWith("build-unreadable", undefined) };
+  test.skipIf(!posix)("the Codex CLI builds 0.172.0 and 0.173.0 qualify on the observed row of 0.172.0, while 0.171.9 and an unreadable build get the documented step and no file", async () => {
+    const seen = { observed: await connectWith("build-observed", "0.172.0"), newer: await connectWith("build-newer", "0.173.0"), older: await connectWith("build-older", "0.171.9"), unreadable: await connectWith("build-unreadable", undefined) };
+    const applied = { state: "applied", reason: null, written: true };
     const step = { state: "client_managed", reason: "no_qualified_operation", written: false };
-    expect(seen).toEqual({ observed: { state: "applied", reason: null, written: true }, newer: step, unreadable: step });
+    expect(seen).toEqual({ observed: applied, newer: applied, older: step, unreadable: step });
   });
 
   test.skipIf(!posix)("a folder on the login path that the user cannot open is passed over, and the program in the next folder is read", async () => {
@@ -374,12 +381,12 @@ describe.skipIf(!posix)("the copies of a program", () => {
   const byHand = { state: "client_managed", written: false };
 
   test.each<readonly [string, Copies, { readonly state: string; readonly written: boolean; readonly started: string[] }]>([
-    ["a tested copy at its documented place and an untested one on the login path give the step by hand", { builds: { [fixed]: "0.172.0", [onPath]: "0.179.0" }, loginPath: ["other/bin"] }, { ...byHand, started: [fixed, onPath] }],
-    ["an untested copy at its documented place and a tested one on the login path give the step by hand", { builds: { [fixed]: "0.179.0", [onPath]: "0.172.0" }, loginPath: ["other/bin"] }, { ...byHand, started: [fixed, onPath] }],
+    ["a tested copy at its documented place and an untested one on the login path give the step by hand", { builds: { [fixed]: "0.172.0", [onPath]: "0.171.0" }, loginPath: ["other/bin"] }, { ...byHand, started: [fixed, onPath] }],
+    ["an untested copy at its documented place and a tested one on the login path give the step by hand", { builds: { [fixed]: "0.171.0", [onPath]: "0.172.0" }, loginPath: ["other/bin"] }, { ...byHand, started: [fixed, onPath] }],
     ["two tested copies get the entry", { builds: { [fixed]: "0.172.0", [onPath]: "0.172.0" }, loginPath: ["other/bin"] }, { ...applied, started: [fixed, onPath] }],
     ["a link and its target are started once", { builds: { [onPath]: "0.172.0" }, links: { [fixed]: onPath }, loginPath: ["other/bin"] }, { ...applied, started: [onPath] }],
-    ["a file without the execute bit is passed over, also on the login path", { builds: { [fixed]: "0.179.0", [onPath]: "0.172.0" }, notExecutable: fixed, loginPath: ["home/.local/bin", "other/bin"] }, { ...applied, started: [onPath] }],
-    ["the second program on the login path is not started", { builds: { [onPath]: "0.172.0", "later/bin/codex": "0.179.0" }, loginPath: ["other/bin", "later/bin"] }, { ...applied, started: [onPath] }],
+    ["a file without the execute bit is passed over, also on the login path", { builds: { [fixed]: "0.171.0", [onPath]: "0.172.0" }, notExecutable: fixed, loginPath: ["home/.local/bin", "other/bin"] }, { ...applied, started: [onPath] }],
+    ["the second program on the login path is not started", { builds: { [onPath]: "0.172.0", "later/bin/codex": "0.171.0" }, loginPath: ["other/bin", "later/bin"] }, { ...applied, started: [onPath] }],
   ])("%s", async (_, copies, expected) => {
     const { outcome, written, started } = await connectAt("copies", copies, "linux");
     expect({ state: stateOf(outcome), written, started }).toEqual(expected);
@@ -391,16 +398,15 @@ describe.skipIf(!posix)("the copies of a program", () => {
     expect({ state: stateOf(outcome), written, oneWait: performance.now() - began < 9000 }).toEqual({ ...byHand, oneWait: true });
   });
 
-  test("on macOS a Codex program in an nvm folder is not started, and the answer has the command and the entry to add by hand", async () => {
+  test("on macOS a Codex program in an nvm folder is not started, and the answer has the entry to add by hand and no command that would overwrite another one", async () => {
     const { where, outcome, started } = await connectAt("place-nvm", { builds: { "home/.nvm/versions/node/v26.13.0/bin/codex": "0.172.0" } });
-    const { args } = expectedEntry(where, definition("codex-cli")) as { readonly args: ReadonlyArray<string> };
     expect({ outcome, started }).toEqual({
       outcome: {
         ok: {
           state: "client_managed",
           destination: destinationIn(where, definition("codex-cli")),
           reason: "no_qualified_operation",
-          step: { kind: "add", key: "mcp_servers.ownmcp", entry: expect.stringContaining(where.command), command: ["codex", "mcp", "add", "ownmcp", "--", where.command, ...args], after: "Start a new Codex session." },
+          step: { kind: "add", key: "mcp_servers.ownmcp", entry: expect.stringContaining(where.command), after: "Start a new Codex session." },
         },
       },
       started: [],
@@ -424,13 +430,15 @@ test("a program without a qualified creation on this system and filesystem is no
   expect({ other, startedBefore: [...started], own: await qualifiesWith([row]), started }).toEqual({ other: false, startedBefore: [], own: true, started: ["codex-cli"] });
 });
 
-test("a dated creation of 0.172.0 qualifies that build alone", async () => {
+test("a dated creation of 0.172.0 qualifies that build and every later one", async () => {
   const where = rootIn("build-compared");
   const destination = destinationIn(where, definition("codex-cli"));
   prepareDirectory(where, definition("codex-cli"));
   const row = { client: "codex-cli", build: "0.172.0", system, filesystem: filesystemOf(system, path.dirname(destination)), route: "localStdio", scope: "personal", operation: "creation", date: "2026-12-09" } as const;
   const qualifiesAt = (build: Option.Option<string>) => Effect.runPromise(qualifiedBy([row], system, () => Effect.succeed([build]))(definition("codex-cli"), "creation", destination));
-  expect({ same: await qualifiesAt(Option.some("0.172.0")), newer: await qualifiesAt(Option.some("0.173.0")), unreadable: await qualifiesAt(Option.none()) }).toEqual({ same: true, newer: false, unreadable: false });
+  const builds = ["0.172.0", "0.172.1", "0.1000.0", "1.0.0", "0.171.99", "0.172.0-alpha.1", "newest"];
+  const seen = await Promise.all(builds.map(async (build) => [build, await qualifiesAt(Option.some(build))] as const));
+  expect([...seen, ["", await qualifiesAt(Option.none())]]).toEqual([...builds.map((build, index) => [build, index < 4] as const), ["", false]]);
 });
 
 describe("receipts and retries", () => {
@@ -535,7 +543,7 @@ describe("receipts and retries", () => {
       receipt: undefined,
       bytes: true,
       leftovers: [],
-      undo: ["client_managed", "shared_file", undefined],
+      undo: ["ClientRegistrationChanged", undefined, undefined],
     });
   });
 
@@ -545,7 +553,7 @@ describe("receipts and retries", () => {
       receipt: undefined,
       bytes: true,
       leftovers: [],
-      undo: ["client_managed", "shared_file", undefined],
+      undo: ["ClientRegistrationChanged", undefined, undefined],
     });
   });
 
@@ -734,7 +742,7 @@ describe("process cuts on each side of each phase", () => {
       retries: [...expected],
       receipt: field(applied, "receipt"),
       leftovers: [],
-      again: ["removed", field(applied, "receipt")],
+      again: ["ClientRegistrationChanged", undefined],
       survivor: recreated,
     });
   });
@@ -808,6 +816,369 @@ describe("receipt-based undo", () => {
       file: undefined,
       kept: ["client_managed", "no_qualified_operation", unqualified.receipt],
       survivor: true,
+    });
+  });
+});
+
+describe.skipIf(!posix)("the program of the vendor changes its own settings", () => {
+  const both = ["claude-code", "codex-cli"] as const;
+
+  const token = "TOKEN-VALUE-5d1e";
+
+  const claudeBefore = JSON.stringify({ numStartups: 4, mcpServers: { other: { command: "x", env: { KEY: token } }, third: { type: "http", url: "https://example.com" } } }, null, 2);
+
+  const codexBefore = `model = "m"\nsince = 2026-01-01T00:00:00Z\n\n# about other\n[mcp_servers.other]\ncommand = "x"\n\n[mcp_servers.other.env]\nKEY = "${token}"\n\n[tools]\nweb = true\n`;
+
+  const beforeOf = { "claude-code": claudeBefore, "codex-cli": codexBefore };
+
+  type Setup = { readonly fault?: string; readonly build?: string; readonly text?: (where: Root) => string | undefined };
+
+  const placed = (label: string, id: VendorClient, { fault, build, text = () => beforeOf[id] }: Setup = {}) => {
+    const where = rootIn(label);
+    const file = destinationIn(where, definition(id));
+    const before = text(where);
+    if (before !== undefined) write(file, before);
+    installVendor(where, id, { ...(fault === undefined ? {} : { fault }), ...(build === undefined ? {} : { build }) });
+    return { where, file, before };
+  };
+
+  const programIs = (where: Root, id: VendorClient, fault: string) => installVendor(where, id, { fault });
+
+  type Settings = { readonly [name: string]: unknown };
+
+  const settingsIn = (id: VendorClient, file: string) => {
+    const text = bytesOf(file);
+    return text === undefined ? undefined : (decoded(definition(id), text) as Settings);
+  };
+
+  const tableOf = (id: VendorClient) => definition(id).format.key[0];
+
+  const entriesIn = (id: VendorClient, file: string) => (settingsIn(id, file)?.[tableOf(id)] ?? {}) as Settings;
+
+  const ownIn = (id: VendorClient, file: string) => entriesIn(id, file)["ownmcp"];
+
+  const callsOf = (where: Root) => (bytesOf(vendorCalls(where)) ?? "").split("\n").flatMap((line) => (line === "" ? [] : [JSON.parse(line)]));
+
+  const described = (outcome: Outcome) => [stateOf(outcome), field(outcome, "reason"), field(outcome, "changed")];
+
+  const entryText = (id: VendorClient, command: string, args: ReadonlyArray<string>, extra = "") =>
+    id === "claude-code"
+      ? JSON.stringify({ mcpServers: { other: { command: "x" }, ownmcp: { type: "stdio", command, args, env: {} } } })
+      : `[mcp_servers.other]\ncommand = "x"\n\n[mcp_servers.ownmcp]\ncommand = ${JSON.stringify(command)}\nargs = ${JSON.stringify(args)}\n${extra}\n[tools]\nweb = true\n`;
+
+  const profiled = (profile: string, installation: string) => ["--client-profile", profile, "--installation", installation];
+
+  test.each(both)("%s: connect, connect again, undo and undo again leave every other entry and setting as it was", async (id) => {
+    const { where, file } = placed("vendor-round", id);
+    const { [tableOf(id)]: _, ...rest } = settingsIn(id, file) ?? {};
+    const entries = entriesIn(id, file);
+    const first = await connectIn(where, id);
+    const added = settingsIn(id, file);
+    const outcomes = [first, await connectIn(where, id), await undoIn(where, id), await undoIn(where, id)];
+    const numbered = id === "claude-code" ? { numStartups: 1 } : {};
+    expect({ outcomes: outcomes.map(described), receipts: new Set(outcomes.map((outcome) => field(outcome, "receipt"))).size, added, after: settingsIn(id, file) }).toEqual({
+      outcomes: [["applied"], ["already_registered"], ["removed"], ["removed"]].map(([state]) => [state, undefined, undefined]),
+      receipts: 1,
+      added: { ...rest, ...numbered, [tableOf(id)]: { ...entries, ownmcp: { ...expectedEntry(where, definition(id)), ...(id === "claude-code" ? { env: {} } : {}) } } },
+      after: { ...rest, ...numbered, [tableOf(id)]: entries },
+    });
+  });
+
+  test.each(both)("%s: a connect creates the missing settings, and its undo keeps the entries that came later", async (id) => {
+    const { where, file } = placed("vendor-missing", id, { text: () => undefined });
+    const onlyVendor = { qualifies: (_: LocalClient, operation: string) => Effect.succeed(operation === "vendorWrite") };
+    const applied = await connectIn(where, id, onlyVendor);
+    const text = bytesOf(file) ?? "";
+    fs.writeFileSync(file, id === "claude-code" ? text.replace('"mcpServers":{', '"mcpServers":{"later":{"command":"y"},') : `${text}\n[mcp_servers.later]\ncommand = "y"\n`);
+    expect({ applied: described(applied), undone: described(await undoIn(where, id)), entries: entriesIn(id, file) }).toEqual({ applied: ["applied", undefined, undefined], undone: ["removed", undefined, undefined], entries: { later: { command: "y" } } });
+  });
+
+  test("an undo right after a connect removes the entry alone, also where the removal of a whole file qualifies", async () => {
+    const { where, file } = placed("vendor-whole", "claude-code");
+    await connectIn(where, "claude-code");
+    const undone = await undoIn(where, "claude-code", { qualified: true });
+    expect({ undone: described(undone), entries: Object.keys(entriesIn("claude-code", file)) }).toEqual({ undone: ["removed", undefined, undefined], entries: ["other", "third"] });
+  });
+
+  test("the ChatGPT desktop app gets and loses its entry through the Codex program that reads the same file", async () => {
+    const { where, file } = placed("vendor-desktop", "codex-cli");
+    const applied = await connectIn(where, "codex-desktop");
+    const written = ownIn("codex-cli", file);
+    expect({ applied: described(applied), written, undone: described(await undoIn(where, "codex-desktop")), left: ownIn("codex-cli", file) }).toEqual({
+      applied: ["applied", undefined, undefined],
+      written: expectedEntry(where, definition("codex-cli")),
+      undone: ["removed", undefined, undefined],
+      left: undefined,
+    });
+  });
+
+  describe("the test of the own side", () => {
+    test.each(both)("%s: a silent ownmcp-stdio yields InstalledCommandFailed, starts no program of the vendor and leaves the file", async (id) => {
+      const { where, file, before } = placed("vendor-own-side", id);
+      const outcome = await connectIn(where, id, { answers: () => Effect.succeed(false) });
+      expect({ outcome, bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcome: { error: { _tag: "InstalledCommandFailed" } }, bytes: before, calls: [] });
+    });
+
+    test("a silent ownmcp-stdio also stops the creation of a missing file and leaves the folder empty", async () => {
+      const where = rootIn("vendor-own-creation");
+      const folder = prepareDirectory(where, definition("codex-cli"));
+      const outcome = await connectIn(where, "codex-cli", { answers: () => Effect.succeed(false) });
+      expect({ outcome, files: fs.readdirSync(folder) }).toEqual({ outcome: { error: { _tag: "InstalledCommandFailed" } }, files: [] });
+    });
+
+    test.each([
+      ["the revision that OwnMCP serves", `{"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"]}}`, true],
+      ["an error", `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}`, false],
+      ["an answer to another request", `{"jsonrpc":"2.0","id":7,"result":{"supportedVersions":["2026-07-28"]}}`, false],
+      ["no line", "", false],
+    ])("takes a command that answers with %s as %p", async (_, line, passed) => {
+      const command = path.join(rootIn("own-side").root, "ownmcp-stdio");
+      fs.writeFileSync(command, `#!/bin/sh\nread -r request\necho '${line}'\n`, { mode: 0o755 });
+      expect(await Effect.runPromise(answersItself({ command, args: [] }))).toBe(passed as boolean);
+    });
+
+    test("takes a missing command as failed", async () => {
+      expect(await Effect.runPromise(answersItself({ command: path.join(rootIn("own-side").root, "missing"), args: [] }))).toBe(false);
+    });
+  });
+
+  describe("a name that is taken", () => {
+    test.each(both)("%s: a foreign entry yields NameInUse, and no program of the vendor writes", async (id) => {
+      const { where, file, before } = placed("vendor-foreign", id, { text: () => entryText(id, "/usr/bin/other", ["serve"]) });
+      expect({ outcome: described(await connectIn(where, id))[0], bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcome: "NameInUse", bytes: before, calls: [] });
+    });
+
+    test.each<readonly [VendorClient, string]>([
+      ["claude-code", "taken"],
+      ["codex-cli", "taken"],
+      ["codex-cli", "taken after its read"],
+    ])("%s: an entry that takes the name before the write (%s) stays and yields NameInUse", async (id, fault) => {
+      const { where, file } = placed("vendor-taken", id, { fault });
+      expect({ outcome: described(await connectIn(where, id))[0], entry: ownIn(id, file) }).toEqual({ outcome: "NameInUse", entry: { command: "/usr/bin/theirs" } });
+    });
+
+    const older: ReadonlyArray<readonly [string, (where: Root) => ReadonlyArray<string>]> = [
+      ["another installation", () => profiled("default", otherId)],
+      ["another profile", (where) => profiled("work", installationOf(where))],
+    ];
+
+    test.each(both.flatMap((id) => older.map(([name, args]) => [id, name, args] as const)))("%s: the own entry of %s is replaced, and the others stay", async (id, _, args) => {
+      const { where, file } = placed("vendor-outdated", id, { text: (root) => entryText(id, root.command, args(root)) });
+      const outcome = await connectIn(where, id);
+      expect({ outcome: described(outcome), own: ownIn(id, file), other: entriesIn(id, file)["other"], writes: callsOf(where).length }).toEqual({
+        outcome: ["applied", undefined, undefined],
+        own: { ...expectedEntry(where, definition(id)), ...(id === "claude-code" ? { env: {} } : {}) },
+        other: { command: "x" },
+        writes: id === "claude-code" ? 2 : 1,
+      });
+    });
+
+    test("codex-cli: the replacement keeps the limits that a person added, and the next connect finds it registered", async () => {
+      const { where, file } = placed("vendor-limits", "codex-cli", { text: (root) => entryText("codex-cli", root.command, profiled("default", otherId), 'enabled_tools = ["ownmcp_status_show"]\n') });
+      const outcomes = [await connectIn(where, "codex-cli"), await connectIn(where, "codex-cli")];
+      expect({ outcomes: outcomes.map(stateOf), own: ownIn("codex-cli", file) }).toEqual({ outcomes: ["applied", "already_registered"], own: { ...expectedEntry(where, definition("codex-cli")), enabled_tools: ["ownmcp_status_show"] } });
+    });
+
+    test.each<readonly [string, VendorClient, (where: Root) => string]>([
+      ["a value that a person added to the env of an older Claude Code entry", "claude-code", (where) => JSON.stringify({ mcpServers: { ownmcp: { type: "stdio", command: where.command, args: profiled("default", otherId), env: { KEY: token } } } })],
+      ["an older Codex entry that is switched off", "codex-cli", (where) => entryText("codex-cli", where.command, profiled("default", otherId), "enabled = false\n")],
+    ])("%s keeps the file as it is and yields the step for its arguments", async (_, id, text) => {
+      const { where, file, before } = placed("vendor-kept", id, { text });
+      const outcome = await connectIn(where, id);
+      expect({ outcome: described(outcome), key: Reflect.get(Object(field(outcome, "step")), "key"), bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcome: ["client_managed", "replacement", undefined], key: `${tableOf(id)}.ownmcp.args`, bytes: before, calls: [] });
+    });
+  });
+
+  describe("the comparison after a write", () => {
+    const damages: ReadonlyArray<readonly [VendorClient, string, string]> = [
+      ["claude-code", "loses", "mcpServers.other"],
+      ["claude-code", "changes", "mcpServers.other"],
+      ["codex-cli", "loses", "mcp_servers.other"],
+      ["codex-cli", "changes", "model"],
+    ];
+
+    test.each(damages)("%s: a program that %s something else is named in the answer of the connect and of the undo", async (id, fault, name) => {
+      const connecting = placed("vendor-damage-add", id, { fault, text: () => beforeOf[id].replace(/\n\[mcp_servers\.other\.env\]\n.*\n/u, "") });
+      const connected = await connectIn(connecting.where, id);
+      const undoing = placed("vendor-damage-remove", id, { text: () => beforeOf[id].replace(/\n\[mcp_servers\.other\.env\]\n.*\n/u, "") });
+      await connectIn(undoing.where, id);
+      programIs(undoing.where, id, fault);
+      const undone = await undoIn(undoing.where, id);
+      expect({ connected: described(connected), undone: described(undone), secret: JSON.stringify([connected, undone]).includes(token) }).toEqual({ connected: ["applied", undefined, [name]], undone: ["removed", undefined, [name]], secret: false });
+    });
+
+    test("a program that loses an entry while it removes the older one is not asked to add the new one", async () => {
+      const { where, file } = placed("vendor-damage-replace", "claude-code", { fault: "loses", text: (root) => entryText("claude-code", root.command, profiled("default", otherId)) });
+      const outcome = await connectIn(where, "claude-code");
+      expect({ outcome: described(outcome), entries: entriesIn("claude-code", file), calls: callsOf(where).length }).toEqual({ outcome: ["client_managed", "existing_file", ["mcpServers.other"]], entries: {}, calls: 1 });
+    });
+
+    test.each(both)("%s: a program that breaks the file yields an unresolved answer that names every other entry", async (id) => {
+      const { where } = placed("vendor-breaks", id, { fault: "breaks" });
+      const outcome = await connectIn(where, id);
+      const changed = id === "claude-code" ? ["mcpServers.other", "mcpServers.third"] : ["mcp_servers.other", "model", "since", "tools"];
+      expect([stateOf(outcome), field(outcome, "observed"), field(outcome, "changed")]).toEqual(["unresolved", "unreadable", changed]);
+    });
+
+    test.each(both)("%s: a program that reports success and writes nothing leaves the step by hand, for the connect and the undo", async (id) => {
+      const { where, file, before } = placed("vendor-lies", id, { fault: "lies" });
+      const connected = await connectIn(where, id);
+      const kept = bytesOf(file) === before;
+      programIs(where, id, "none");
+      await connectIn(where, id);
+      programIs(where, id, "lies");
+      const undone = await undoIn(where, id);
+      expect({ connected: described(connected), kept, undone: described(undone), present: ownIn(id, file) !== undefined }).toEqual({ connected: ["client_managed", "existing_file", undefined], kept: true, undone: ["client_managed", "shared_file", undefined], present: true });
+    });
+
+    test.each(both)("%s: a program that fails after its write counts by the file", async (id) => {
+      const { where, file } = placed("vendor-late-failure", id, { fault: "fails after its write" });
+      const connected = stateOf(await connectIn(where, id));
+      const written = ownIn(id, file) !== undefined;
+      expect({ connected, written, undone: stateOf(await undoIn(where, id)), left: ownIn(id, file) }).toEqual({ connected: "applied", written: true, undone: "removed", left: undefined });
+    });
+  });
+
+  test.each(both)("%s: no file of OwnMCP and no answer holds a value of the settings", async (id) => {
+    const { where } = placed("vendor-secret", id);
+    const outcomes = [await connectIn(where, id), await undoIn(where, id)];
+    const stored = fs.readdirSync(where.data).map((name) => fs.readFileSync(path.join(where.data, name)).toString("latin1"));
+    const copies = fs.readdirSync(path.dirname(destinationIn(where, definition(id)))).filter((name) => /ownmcp|bak|backup/u.test(name));
+    expect({ states: outcomes.map(stateOf), stored: stored.some((text) => text.includes(token)), answered: JSON.stringify(outcomes).includes(token), copies }).toEqual({ states: ["applied", "removed"], stored: false, answered: false, copies: [] });
+  });
+
+  test("Claude Code gets both quiet variables, a folder without project settings and the values as they are, at the add and the remove", async () => {
+    const where = rootIn("vendor-verbatim");
+    const command = path.join(where.root, "Own $HOME `id` 'MCP' \"x\" %PATH% & ;", "ownmcp-stdio");
+    const odd = { ...where, command };
+    write(destinationIn(odd, definition("claude-code")), claudeBefore);
+    installVendor(odd, "claude-code");
+    await connectIn(odd, "claude-code");
+    await undoIn(odd, "claude-code");
+    const args = expectedEntry(odd, definition("claude-code")).args;
+    expect(callsOf(odd)).toEqual([
+      { args: ["mcp", "add", "--transport", "stdio", "--scope", "user", "ownmcp", "--", command, ...args], cwd: "/", quiet: ["1", "1"] },
+      { args: ["mcp", "remove", "ownmcp", "--scope", "user"], cwd: "/", quiet: ["1", "1"] },
+    ]);
+  });
+
+  test("Codex gets no value of the entry as an argument, and starts without plugins and without its sign-in", async () => {
+    const { where, file } = placed("vendor-arguments", "codex-cli");
+    await connectIn(where, "codex-cli");
+    expect({ calls: callsOf(where).map(({ args, cwd }) => ({ args, cwd })), written: ownIn("codex-cli", file) !== undefined }).toEqual({
+      calls: [{ args: ["-c", "features.plugins=false", "-c", "cli_auth_credentials_store=ephemeral", "app-server"], cwd: "/" }],
+      written: true,
+    });
+  });
+
+  test("Codex that works on another file is not asked to write", async () => {
+    const { where, file, before } = placed("vendor-elsewhere", "codex-cli", { fault: "reads another file" });
+    expect({ outcome: described(await connectIn(where, "codex-cli")), bytes: bytesOf(file) }).toEqual({ outcome: ["client_managed", "existing_file", undefined], bytes: before });
+  });
+
+  test.each(both)("%s: a program that hangs ends with the program it started once its time is up, and the step by hand follows", async (id) => {
+    const { where, file, before } = placed("vendor-hangs", id, { fault: "hangs" });
+    const began = performance.now();
+    const outcome = await connectIn(where, id, { vendorWait: 1500 });
+    const inTime = performance.now() - began < 10_000;
+    const pids: ReadonlyArray<number> = callsOf(where).flatMap(({ pids = [] }) => pids);
+    const alive = pids.filter((pid) => Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)]).stdout.toString().trim().replace(/^Z.*/u, "") !== "");
+    expect({ outcome: described(outcome), inTime, started: pids.length, alive, bytes: bytesOf(file) }).toEqual({ outcome: ["client_managed", "existing_file", undefined], inTime: true, started: 2, alive: [], bytes: before });
+  });
+
+  describe("an engine that stops", () => {
+    const openClaims = (where: Root) => Effect.runPromise(Effect.scoped(Effect.flatMap(openJournal(journalIn(where.data), osUserOf(system)), (journal) => journal.open)));
+
+    test.each<readonly [VendorClient, Point, string]>(both.flatMap((id) => [[id, "connect:asked", "applied"], [id, "connect:changed", "already_registered"]] as const))("%s: a connect stopped after %s is settled at the next start by the file, and the next connect answers %s", async (id, point, next) => {
+      const { where, file } = placed("vendor-cut-connect", id);
+      const { killed } = await cutAt(where, id, "connect", point);
+      await reconcileIn(where);
+      const claims = await openClaims(where);
+      const again = stateOf(await connectIn(where, id));
+      expect({ killed, claims, again, own: ownIn(id, file) !== undefined, undone: stateOf(await undoIn(where, id)) }).toEqual({ killed: true, claims: [], again: next, own: true, undone: "removed" });
+    });
+
+    test.each<readonly [VendorClient, Point]>(both.flatMap((id) => [[id, "undo:asked"], [id, "undo:changed"]] as const))("%s: an undo stopped after %s is settled at the next start by the file, and the next undo answers removed", async (id, point) => {
+      const { where, file } = placed("vendor-cut-undo", id);
+      await connectIn(where, id);
+      const { killed } = await cutAt(where, id, "undo", point);
+      await reconcileIn(where);
+      const claims = await openClaims(where);
+      const again = stateOf(await undoIn(where, id));
+      expect({ killed, claims, again, own: ownIn(id, file) }).toEqual({ killed: true, claims: [], again: "removed", own: undefined });
+    });
+  });
+
+  describe("the build behind a write", () => {
+    const connectAt = async (id: VendorClient, builds: ReadonlyArray<string>, text?: (where: Root) => string) => {
+      const base = rootIn("vendor-build");
+      const where = { ...base, surroundings: { ...base.surroundings, loginPath: [path.join(base.root, "other")] } };
+      write(destinationIn(where, definition(id)), text === undefined ? beforeOf[id] : text(where));
+      for (const [index, build] of builds.entries()) installVendor(where, id, { build, ...(index === 0 ? {} : { folder: path.join(base.root, "other") }) });
+      const passed: ReadonlyArray<QualifiedOperation> = [{ client: id, build: id === "claude-code" ? "2.1.358" : "0.180.0", system, route: "localStdio", scope: "personal", operation: "vendorWrite", date: "2026-12-24" }];
+      const outcome = await connectIn(where, id, { qualifies: qualifiedBy(passed, system, buildsOf(system, where.surroundings)) });
+      return { where, outcome };
+    };
+
+    test.each<readonly [VendorClient, ReadonlyArray<string>, string]>([
+      ["claude-code", ["2.1.358"], "applied"],
+      ["claude-code", ["2.2.0", "2.1.358"], "applied"],
+      ["claude-code", ["2.1.357"], "client_managed"],
+      ["claude-code", ["2.1.358", "2.1.9"], "client_managed"],
+      ["codex-cli", ["0.181.0-alpha.2"], "applied"],
+      ["codex-cli", ["0.180.0", "0.179.0"], "client_managed"],
+    ])("%s with the copies %j is %s", async (id, builds, state) => {
+      const { outcome } = await connectAt(id, builds);
+      expect(stateOf(outcome)).toBe(state);
+    });
+
+    test("the step for an older entry of Claude Code is two commands, and the one of Codex has none", async () => {
+      const olderIn = (id: VendorClient) => (where: Root) => entryText(id, where.command, profiled("default", otherId));
+      const [claude, codex] = [await connectAt("claude-code", ["2.1.357"], olderIn("claude-code")), await connectAt("codex-cli", ["0.179.0"], olderIn("codex-cli"))];
+      const step = (outcome: Outcome) => field(outcome, "step");
+      expect([step(claude.outcome), step(codex.outcome)]).toEqual([
+        expect.objectContaining({ commandBefore: ["claude", "mcp", "remove", "ownmcp", "--scope", "user"], command: expect.arrayContaining(["add", claude.where.command, installationOf(claude.where)]) }),
+        { kind: "add", key: "mcp_servers.ownmcp.args", entry: expect.stringContaining(installationOf(codex.where)), after: "Start a new Codex session." },
+      ]);
+    });
+  });
+
+  describe("an undo", () => {
+    test.each(both)("%s: an entry that came back after the undo is removed again, and a foreign one stays", async (id) => {
+      const { where, file } = placed("vendor-undo-back", id);
+      const applied = await connectIn(where, id);
+      const connected = bytesOf(file) ?? "";
+      await undoIn(where, id);
+      write(file, connected);
+      const again = await undoIn(where, id);
+      const left = ownIn(id, file);
+      const theirs = entryText(id, "/usr/bin/other", ["serve"]);
+      write(file, theirs);
+      const foreign = await undoIn(where, id);
+      expect({ again: stateOf(again), left, foreign, bytes: bytesOf(file) }).toEqual({ again: "removed", left: undefined, foreign: { error: { _tag: "ClientRegistrationChanged", receipt: String(field(applied, "receipt")) } }, bytes: theirs });
+    });
+
+    test.each(both)("%s: without a receipt, an entry that OwnMCP wrote for an earlier installation is removed, and any other content stays", async (id) => {
+      const earlier = placed("vendor-undo-earlier", id, { text: (root) => entryText(id, root.command, profiled("work", otherId)) });
+      const removed = await undoIn(earlier.where, id);
+      const edited = placed("vendor-undo-edited", id, { text: (root) => entryText(id, root.command, [...profiled("work", otherId), "--verbose"]) });
+      const kept = await undoIn(edited.where, id);
+      expect({ removed: [stateOf(removed), field(removed, "receipt")], left: Object.keys(entriesIn(id, earlier.file)), kept, bytes: bytesOf(edited.file) === edited.before }).toEqual({
+        removed: ["removed", undefined],
+        left: ["other"],
+        kept: { error: { _tag: "ClientRegistrationChanged" } },
+        bytes: true,
+      });
+    });
+
+    test.each([
+      ["above the own entry", (own: string) => `[mcp_servers.other]\ncommand = "x"\n# belongs to other\n\n${own}`, "client_managed"],
+      ["below the own entry", (own: string) => `${own}\n# belongs to other\n[mcp_servers.other]\ncommand = "x"\n`, "removed"],
+      ["above an entry with a longer name", (own: string) => `# belongs to ownmcp-dev\n[mcp_servers.ownmcp-dev]\ncommand = "x"\n\n${own}`, "removed"],
+    ])("a Codex comment of another entry %s is still there after the undo", async (_, text, state) => {
+      const { where, file } = placed("vendor-comment", "codex-cli", { text: (root) => text(`[mcp_servers.ownmcp]\ncommand = ${JSON.stringify(root.command)}\nargs = ${JSON.stringify(profiled("default", installationOf(root)))}\n`) });
+      const undone = await undoIn(where, "codex-cli");
+      expect({ state: stateOf(undone), comment: (bytesOf(file) ?? "").includes("# belongs to") }).toEqual({ state, comment: true });
     });
   });
 });

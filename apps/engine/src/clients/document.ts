@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
-import type { Format } from "@ownmcp/actions/clients";
+import { alias, type Format } from "@ownmcp/actions/clients";
 import type { Schema } from "effect";
 
 type Json = Schema.Json;
 
 export type Invalid = "malformed" | "duplicate_key" | "unsupported_syntax";
 
-export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined } | { readonly _tag: "Invalid"; readonly reason: Invalid };
+export type Fingerprints = { readonly [name: string]: string };
+
+export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined; readonly others: Fingerprints; readonly noted: boolean } | { readonly _tag: "Invalid"; readonly reason: Invalid };
 
 const isObject = (value: unknown): value is { readonly [key: string]: Json } => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -112,9 +114,11 @@ const decodeJson = (text: string): { readonly _tag: "Value"; readonly value: unk
   return duplicateIn(text) ? { _tag: "Invalid", reason: "duplicate_key" } : { _tag: "Value", value: strict.value };
 };
 
+const storable = (_: string, value: unknown) => (typeof value === "number" && !Number.isFinite(value) ? String(value) : value);
+
 const decodeToml = (text: string): { readonly _tag: "Value"; readonly value: unknown } | { readonly _tag: "Invalid"; readonly reason: Invalid } => {
   try {
-    return { _tag: "Value", value: Bun.TOML.parse(text) };
+    return { _tag: "Value", value: JSON.parse(JSON.stringify(Bun.TOML.parse(text), storable)) };
   } catch (error) {
     return { _tag: "Invalid", reason: error instanceof Error && error.message.includes("Cannot redefine") ? "duplicate_key" : "malformed" };
   }
@@ -124,15 +128,29 @@ const isDefault = (name: string, value: Json) => (name === "env" && isObject(val
 
 const withoutDefaults = (entry: Json | undefined) => (isObject(entry) ? Object.fromEntries(Object.entries(entry).filter(([name, value]) => !isDefault(name, value))) : entry);
 
+const noteAbove = new RegExp(`^[ \\t]*#[^\\n]*\\n\\s*\\[?[^\\n#=\\]]*(?<![\\w-])${alias}(?![\\w-])`, "mu");
+
+const fingerprintsOf = (settings: { readonly [key: string]: Json }, prefix = ""): Fingerprints => Object.fromEntries(Object.entries(settings).map(([name, value]) => [`${prefix}${name}`, fingerprintOf(value)]));
+
+export const entryIn = ({ key: [table] }: Format, settings: Json): Json | undefined => {
+  const servers = isObject(settings) ? settings[table] : undefined;
+  return isObject(servers) ? withoutDefaults(servers[alias]) : undefined;
+};
+
 export const decodeDocument = (format: Format, text: string): Decoded => {
   const decoded = format.format === "json" ? decodeJson(text) : decodeToml(text);
   if (decoded._tag === "Invalid") return decoded;
   if (!isObject(decoded.value)) return { _tag: "Invalid", reason: "malformed" };
-  const [table, alias] = format.key;
-  const servers = decoded.value[table];
-  if (servers === undefined) return { _tag: "Decoded", entry: undefined };
+  const [table] = format.key;
+  const { [table]: servers = {}, ...settings } = decoded.value;
   if (!isObject(servers)) return { _tag: "Invalid", reason: "malformed" };
-  return { _tag: "Decoded", entry: withoutDefaults(servers[alias]) };
+  const { [alias]: _, ...entries } = servers;
+  return {
+    _tag: "Decoded",
+    entry: entryIn(format, decoded.value),
+    others: { ...fingerprintsOf(entries, `${table}.`), ...(format.format === "toml" ? fingerprintsOf(settings) : {}) },
+    noted: format.format === "toml" && noteAbove.test(text),
+  };
 };
 
 export const isSwitchedOff = (entry: Json | undefined) => isObject(entry) && entry["enabled"] === false;

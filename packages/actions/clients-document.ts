@@ -56,7 +56,8 @@ const entryLines = (client: LocalClient, entries: Entries) => [
 ];
 
 const commandLines = (client: LocalClient) => {
-  const { commands } = client;
+  const { commands, writer } = client;
+  if (writer === "appServer") return ["OwnMCP writes and removes this entry through the program's app server. `codex mcp add` overwrites an entry of the same name, so OwnMCP shows the entry for the file instead."];
   if (commands === undefined) return ["The vendor documents no command that adds or removes the entry."];
   return [
     `- Add for local stdio: \`${commands.add.stdio(example).join(" ")}\``,
@@ -140,7 +141,7 @@ export const renderClientsDocument = (evidence: Evidence) =>
     "",
     "`<ownmcp-stdio>` stands for the absolute path of the installed `ownmcp-stdio` program, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.",
     "",
-    "`client connect` creates a missing personal file only where every copy of the program that it finds reports a build with an observed row of a passing `creation` on that system and filesystem, and `client undo` removes its own file only where every copy has one of a passing `removal`. Everywhere else both return the documented step for the user. A copy is an executable at a place that this page lists, or the first one in an absolute folder on the login path. A copy at any other place, such as an nvm folder, stays unseen.",
+    "`client connect` creates a missing personal file only where every copy of the program that it finds reports a build with an observed row of a passing `creation` on that system and filesystem, and `client undo` removes its own file only where every copy has one of a passing `removal`. In every other case both let the program change its own settings: Claude Code through `claude mcp add` and `claude mcp remove`, Codex through `codex app-server`. That needs an observed row of a passing `vendorWrite` on that system. A pass counts for its build and every later one. OwnMCP first tests its own command, reads the file again after each change, and names every other entry that is missing or different. Without such a row, and where the write changes nothing, both return the documented step for the user. A copy is an executable at a place that this page lists, or the first one in an absolute folder on the login path. A copy at any other place, such as an nvm folder, stays unseen.",
     "",
     ...clients.flatMap((client) =>
       client.setup === "local"

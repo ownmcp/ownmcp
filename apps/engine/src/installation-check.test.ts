@@ -14,6 +14,7 @@ import { assistantAt, closeAll, grantedIn, joinedIn, startedAt } from "../test/r
 import { dataIn, entryArguments, installationAt } from "../test/stdio-arguments.ts";
 import { layerActions } from "./actions.ts";
 import { installationFile } from "./clients/installation.ts";
+import { ownTest } from "./clients/programs.ts";
 import { Broken, daemon } from "./daemon.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { SessionTransport } from "./session.ts";
@@ -331,6 +332,15 @@ describe("a raw connection to the engine", () => {
     const started = daemon(makeToolbox({ tools: [] }), Effect.andThen(Deferred.succeed(reading, undefined), read), target).pipe(Effect.provideService(Broken, breaks ? Deferred.await(reading) : Effect.never), Effect.provide(services));
     const exit = await Effect.runPromiseExit(Effect.timeoutOption(started, 10_000));
     expect({ ended: Exit.isFailure(exit), listens: await listens(target), refused: logs.filter((line) => line.includes("every assistant is refused")) }).toEqual({ ended: true, listens: false, refused: [] });
+  });
+
+  test("of OwnMCP's own test is served and leaves the last use of the profile as it was, and an assistant moves it", async () => {
+    const root = scratch("installation-check-own-test");
+    const { target, used } = await engineIn(root);
+    const opening = preface("mcp", "default", installationAt(root));
+    const tested = { answers: await answersTo(target, opening, servedRequests.replaceAll("ownmcp-e2e", ownTest)), used: await used() };
+    await answersTo(target, opening, servedRequests);
+    expect({ tested, used: await used() }).toEqual({ tested: { answers: [undefined, undefined, undefined], used: [] }, used: ["default"] });
   });
 
   test("with the id that the engine read at its start is served, and an id written under the running engine is refused", async () => {

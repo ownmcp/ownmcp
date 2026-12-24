@@ -153,7 +153,8 @@ const handlers = {
             const definition = yield* definitionOf(client);
             const profiles = yield* Profiles;
             const program = programOf(client);
-            const result = yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id, program) });
+            const wayBack = yield* profiles.wayBack(id, program);
+            const result = yield* Effect.tapError(configurator.connect({ client: definition, profile: id, ready: profiles.open(id, program) }), () => wayBack);
             if (result.state === "unresolved") return result;
             return { ...result, ...(id === program ? {} : { profile: id }), ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}) };
           }),

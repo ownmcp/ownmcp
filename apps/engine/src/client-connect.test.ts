@@ -4,15 +4,15 @@ import promises from "node:fs/promises";
 import path from "node:path";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { Grant } from "@ownmcp/contracts/grant";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Deferred, Effect, Fiber, Layer, Result, Schedule, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { configuratorIn, definition, destinationIn, installationOf, prepareDirectory, type Root, rootIn } from "../test/configurator-fixture.ts";
+import { configuratorIn, definition, destinationIn, installationOf, installVendor, type Options, prepareDirectory, type Root, rootIn } from "../test/configurator-fixture.ts";
 import { noEdit } from "../test/grants.ts";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { layerActionsFor } from "./actions.ts";
-import { ClientConfigurator, type Configurator } from "./clients/configurator.ts";
+import { ClientConfigurator, type Configurator, type Point } from "./clients/configurator.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
 import { closedGrant, freshGrant, layerProfiles, owner, stdio } from "./profiles.ts";
 
@@ -43,8 +43,8 @@ const served = async <A, E>(file: string, program: (client: Client) => Effect.Ef
   return { answer: await Effect.runPromise(answered(file, configurator, program)), launched };
 };
 
-const onDevice = <A, E>(where: Root, program: (client: Client) => Effect.Effect<A, E>, profiles = path.join(where.data, "profiles.json")) =>
-  Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(where), (configurator) => answered(profiles, configurator, program))));
+const onDevice = <A, E>(where: Root, program: (client: Client) => Effect.Effect<A, E>, profiles = path.join(where.data, "profiles.json"), options: Options = {}) =>
+  Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(where, options), (configurator) => answered(profiles, configurator, program))));
 
 const listed = (client: Client) => Effect.map(client["client list"]({}), ({ profiles }) => profiles.map(({ id, desktopControl }) => [id, desktopControl]));
 
@@ -298,8 +298,8 @@ describe("client connect", () => {
 
   test.each<[string, (text: string) => string, unknown]>([
     ["deletes its entry", () => "{}", { state: "client_managed", profile: "work" }],
-    ["writes the name of the program into its entry", named("claude-code"), { _tag: "NameInUse" }],
-    ["writes an unknown name into its entry", named("stray"), { _tag: "NameInUse" }],
+    ["writes the name of the program into its entry", named("claude-code"), { state: "client_managed", reason: "replacement", profile: "work" }],
+    ["writes an unknown name into its entry", named("stray"), { state: "client_managed", reason: "replacement", profile: "work" }],
   ])("keeps a restricted assistant on the profile that the owner chose when it %s", async (_, edit, answer) => {
     const where = rootIn("client-connect-restricted");
     const file = await connectedByHand(where, "work");
@@ -353,6 +353,56 @@ describe("client connect", () => {
       }),
     );
     expect(seen).toEqual({ failed: "NameInUse", next: ["client_managed", false], profiles: [["default", true], ["grok-build", true]] });
+  });
+
+  test.each([
+    ["a new profile", "other"],
+    ["the profile of the program", undefined],
+  ])("changes neither the profiles nor the chosen one when OwnMCP fails its own test for %s", async (_, profile) => {
+    const where = rootIn("client-connect-own-side");
+    prepareDirectory(where, definition("codex-cli"));
+    fs.writeFileSync(path.join(where.data, "profiles.json"), JSON.stringify({ profiles: ["default", "work"].map((id) => ({ id, desktopControl: true })), chosen: { "codex-cli": "work" } }));
+    let answers = false;
+    const seen = await onDevice(
+      where,
+      (client) =>
+        Effect.gen(function* () {
+          const failed = yield* Effect.flip(client["client connect"]({ client: "codex-cli", ...(profile === undefined ? {} : { profile }) }));
+          const profiles = yield* listed(client);
+          answers = true;
+          return { failed: failed._tag, profiles, next: yield* client["client connect"]({ client: "codex-cli" }) };
+        }),
+      undefined,
+      { answers: () => Effect.sync(() => answers) },
+    );
+    expect(seen).toEqual({ failed: "InstalledCommandFailed", profiles: [["default", true], ["work", true]], next: expect.objectContaining({ state: "applied", profile: "work" }) });
+  });
+
+  test.skipIf(process.platform === "win32").each(["connect", "undo"] as const)("finishes the write, the comparison and the receipt of a %s whose caller goes away", async (kind) => {
+    const where = rootIn("client-connect-away");
+    const file = destinationIn(where, definition("claude-code"));
+    fs.writeFileSync(file, '{"mcpServers":{"other":{"command":"x"}}}');
+    installVendor(where, "claude-code");
+    const arrived = Deferred.makeUnsafe<void>();
+    const go = Deferred.makeUnsafe<void>();
+    const reached = (point: Point) => (point === `${kind}:asked` ? Effect.andThen(Deferred.succeed(arrived, undefined), Deferred.await(go)) : Effect.void);
+    const seen = await onDevice(
+      where,
+      (client) =>
+        Effect.gen(function* () {
+          const seen = ({ state, receipt }: { readonly state: string; readonly receipt?: string }) => ({ again: state, receipt: receipt !== undefined });
+          const ask = kind === "connect" ? Effect.map(client["client connect"]({ client: "claude-code" }), seen) : Effect.map(client["client undo"]({ client: "claude-code" }), seen);
+          if (kind === "undo") yield* client["client connect"]({ client: "claude-code" });
+          const caller = yield* Effect.forkChild(ask);
+          yield* Deferred.await(arrived);
+          yield* Fiber.interrupt(caller);
+          yield* Deferred.succeed(go, undefined);
+          return yield* Effect.retry(ask, { while: ({ _tag }) => _tag === "ClientRegistrationBusy", schedule: Schedule.spaced("50 millis") });
+        }),
+      undefined,
+      { reached },
+    );
+    expect({ ...seen, entries: Object.keys(JSON.parse(fs.readFileSync(file, "utf8")).mcpServers) }).toEqual(kind === "connect" ? { again: "already_registered", receipt: true, entries: ["other", "ownmcp"] } : { again: "removed", receipt: true, entries: ["other"] });
   });
 
   test("keeps the rights of stored profiles that name no chosen one", async () => {

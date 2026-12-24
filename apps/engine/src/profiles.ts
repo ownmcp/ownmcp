@@ -19,6 +19,7 @@ export type Profiles = {
   readonly changes: (id: string) => Stream.Stream<Profile>;
   readonly chosenFor: (program: string) => Effect.Effect<string>;
   readonly open: (id: string, program: string) => Effect.Effect<void, CatalogError>;
+  readonly wayBack: (id: string, program: string) => Effect.Effect<Effect.Effect<void>>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
   readonly grant: (principal: GrantPrincipal) => Effect.Effect<Grant>;
@@ -261,6 +262,15 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
       Effect.flatMap(SubscriptionRef.get(held), (state) =>
         hasProfile(state, id) && chosenIn(state, program) === id ? Effect.void : commit(id, (current) => Effect.succeed([undefined, chosenBy(current, id, program)] as const)),
       ),
+    wayBack: (id, program) =>
+      Effect.map(SubscriptionRef.get(held), (before) => {
+        const undone = commit(id, (state) => {
+          const shared = Object.entries(state.chosen ?? {}).some(([other, chosen]) => other !== program && chosen === id);
+          const kept = shared || hasProfile(before, id) ? state : { ...state, profiles: state.profiles.filter((profile) => profile.id !== id), grants: state.grants.filter((grant) => !holds(grant, stdio(id))) };
+          return Effect.succeed([undefined, { ...kept, chosen: { ...state.chosen, [program]: chosenIn(before, program) } }] as const);
+        });
+        return Effect.flatMap(SubscriptionRef.get(held), (state) => (state === before ? Effect.void : Effect.ignore(undone)));
+      }),
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
     used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, ...Option.match(label, { onNone: () => ({}), onSome: (named) => ({ label: named }) }), usedAt })))),
     grant: (principal) => Effect.map(SubscriptionRef.get(held), (state) => grantOf(state, principal) ?? closedGrant(principal)),

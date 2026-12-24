@@ -92,7 +92,8 @@ export const CatalogError = Schema.Union([
     ReadOnly: {},
     NotSaved: Unpaused,
     InstalledCommandMissing: {},
-    ClientRegistrationChanged: { receipt: Schema.String },
+    InstalledCommandFailed: {},
+    ClientRegistrationChanged: { receipt: Schema.optionalKey(Schema.String) },
     ClientRegistrationBusy: { operation: Schema.String },
     AccountIdentityMismatch: {},
     AccountIdentityUnverified: {},
@@ -257,10 +258,11 @@ export const catalog = {
   ReadOnly: { code: "read_only", summary: "The folder of this program's configuration file refuses new files.", next: askTheUser },
   NotSaved: { code: "not_saved", summary: "Your device did not let OwnMCP save this, so nothing changed. Check if another program, such as a virus scanner, has OwnMCP's files open.", details: unpaused, next: callAgain },
   InstalledCommandMissing: { code: "installed_command_missing", summary: "This engine runs outside an installed copy, so no client entry can name its command.", next: askTheUser },
+  InstalledCommandFailed: { code: "installed_command_failed", summary: "OwnMCP did not answer its own test, so the settings of this program stay as they are. Quit OwnMCP and open it again. If this error stays, install OwnMCP again.", next: askTheUser },
   ClientRegistrationChanged: {
     code: "client_registration_changed",
-    summary: "The registration no longer matches its receipt, so ownmcp leaves it as it is and runs nothing from it.",
-    details: (error) => engineText(`The receipt is ${error.receipt}.`),
+    summary: "The entry named ownmcp in the settings of this program is not the one that OwnMCP wrote, so OwnMCP leaves it as it is and runs nothing from it.",
+    details: (error) => (error.receipt === undefined ? [] : engineText(`The receipt is ${error.receipt}.`)),
     next: askTheUser,
   },
   ClientRegistrationBusy: {

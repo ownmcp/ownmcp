@@ -296,7 +296,7 @@ export const clientConnect = action("client connect", {
 
 export const clientUndo = action("client undo", {
   description:
-    "Removes the registration that client connect made for one assistant program, by its receipt, only while the entry still matches the receipt and only where a dated result qualifies the removal. Otherwise it returns the documented step and leaves the file as it is.",
+    "Removes the entry for OwnMCP from an assistant's settings file, leaving everything else as it is. An entry that OwnMCP did not write stays. Where OwnMCP cannot remove its entry safely, it leaves the file untouched and prints the step to do by hand. Running this command again is safe.",
   effect: "write",
   audience: "owner",
   mcp: "none",
