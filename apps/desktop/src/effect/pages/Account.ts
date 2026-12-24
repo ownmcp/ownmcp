@@ -202,7 +202,7 @@ export const AccountNoDeps = Html.component({
       const seen = seenBy(next);
       if (seen.state === null) return next.found === null || focused === null ? evolved : evolved.run(HtmlCommand.focus(Back, settled));
       const unused = !removable(seen.state);
-      const left = { use: unused, limits: unused, times: unused, hint: unused, more: entriesFor(seen.state).length === 0, again: !offersRetry(seen), details: seen.state === "deleting" };
+      const left = { use: unused && seenBy($.model).state !== seen.state, limits: unused, times: unused, hint: unused, more: entriesFor(seen.state).length === 0, again: !offersRetry(seen), details: seen.state === "deleting" };
       return Object.entries(left).some(([part, gone]) => part === focused && gone) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
     };
     const show = (read: Found, focused: string | null, change: Partial<Model>) => {
