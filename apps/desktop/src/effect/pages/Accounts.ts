@@ -2,8 +2,7 @@ import { AccountList, AccountState } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import { engine } from "$lib/shell.ts";
-import { listKnownAccounts, readSite, Site } from "../access/contract.ts";
+import { changeAccount, listKnownAccounts, readSite, Site } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
 import { removable, StateBadge, unmet } from "../account-state.ts";
 import { failureText, places, resuming } from "../catalog.ts";
@@ -72,7 +71,7 @@ class ResumeAccount extends Command.Service<ResumeAccount>()("ownmcp/ResumeAccou
   success: AccountsMessage,
 }) {
   static readonly layer = this.toLayer(({ account, label }) =>
-    Effect.map(inTurn(Effect.scoped(Effect.flatMap(engine, (client) => client["account resume"]({ account }))), resuming(label)), (done) =>
+    Effect.map(inTurn(changeAccount("resume", account), resuming(label)), (done) =>
       "failure" in done ? AccountsMessage.FailedResume({ account, failure: done.failure }) : AccountsMessage.Resumed({ account, state: done.answer.state, focused: focusedPart() }),
     ),
   );
@@ -84,7 +83,7 @@ class RemoveAccount extends Command.Service<RemoveAccount>()("ownmcp/RemoveAccou
 }) {
   static readonly layer = this.toLayer(({ account, label }) =>
     Effect.gen(function* () {
-      const done = yield* Effect.result(Effect.scoped(Effect.flatMap(engine, (client) => client["account disconnect"]({ account }))));
+      const done = yield* Effect.result(changeAccount("disconnect", account));
       const read = yield* inTurnResult(list);
       return AccountsMessage.Removed({
         account,
@@ -151,7 +150,7 @@ export const AccountsNoDeps = Html.component({
       PickedRemove: () => $.evolve({ step: "dialog" }),
       Dismissed: () => $.evolve({ step: "closed" }),
       ClickedRemove: ({ account, label }) =>
-        removing.includes(account) ? $ : $.evolve({ step: "closed", removing: [...removing, account], refusal: null }).run(RemoveAccount.make({ account, label })),
+        step !== "dialog" || removing.includes(account) ? $ : $.evolve({ step: "closed", removing: [...removing, account], refusal: null }).run(RemoveAccount.make({ account, label })),
       Removed: ({ account, state, failure, read, focused }) =>
         listed(read?.accounts ?? (before ?? []).map((held) => (held.selector === account ? { ...held, state: state ?? held.state } : held)), focused, {
           sites: { ...known, ...read?.sites },

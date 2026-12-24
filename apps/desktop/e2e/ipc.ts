@@ -1,4 +1,5 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
+import type { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState, Grant, Principal } from "@ownmcp/contracts/grant";
 import type { LimitChange, LimitEdit, LimitRow, RuleShown, ScheduleChange, ScheduleReplacement, ScheduleShown } from "@ownmcp/contracts/settings";
@@ -50,6 +51,8 @@ type ScheduleSetting = { readonly action: "schedule set" | "schedule off"; reado
 
 type Answered = { readonly state: AccountState } | { readonly refused: CatalogError };
 
+type Deleting = Omit<DataDeletion, "account"> | { readonly refused: CatalogError };
+
 export type MockedShell = {
   answering: boolean;
   holding: readonly string[];
@@ -68,11 +71,13 @@ export type MockedShell = {
   disconnect: Answered;
   limits: Limited;
   schedule: Scheduled;
+  deletion: Deleting;
   refusing: unknown;
   readonly saves: unknown[];
   readonly resumes: string[];
   readonly pauses: string[];
   readonly disconnects: string[];
+  readonly deletions: DataDeletionRequest[];
   readonly requests: string[];
   readonly calls: CatalogCall[];
   readonly writes: CatalogCall[];
@@ -285,6 +290,22 @@ const changeSchedule = (setting: ScheduleSetting): (typeof ScheduleChange.Encode
 
 const isScheduleChange = (payload: unknown): payload is Omit<ScheduleSetting, "action"> => typeof payload === "object" && payload !== null && "account" in payload && "expectedRevision" in payload;
 
+const isDeletion = (payload: unknown): payload is DataDeletionRequest => typeof payload === "object" && payload !== null && "account" in payload && "classes" in payload;
+
+const deletedData = (payload: unknown): unknown => {
+  if (!isDeletion(payload)) return undefined;
+  const { access, deletion, deletions } = window.ownmcpShell;
+  deletions.push(payload);
+  const { account } = payload;
+  const held = access.accounts.find(({ selector }) => selector === account);
+  if (held === undefined) return { refused: unknownAccount(account) };
+  if (held.state !== "disconnected" && held.state !== "deleting") return { refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "This account is connected. Disconnect it before you delete its data." }], paths: ["/account"] } };
+  if ("refused" in deletion) return deletion;
+  const { state } = deletion;
+  window.ownmcpShell.access = { ...access, accounts: access.accounts.flatMap((other) => (other !== held ? [other] : state === "erased" ? [] : [{ ...other, state }])) };
+  return { account, ...deletion };
+};
+
 let revisions = 1;
 let attempts = 0;
 
@@ -324,6 +345,8 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "schedule set":
     case "schedule off":
       return isScheduleChange(payload) ? changeSchedule({ action: tag, ...payload }) : undefined;
+    case "account delete-data":
+      return deletedData(payload);
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
       if (typeof integration === "string" && window.ownmcpShell.unreadableSites.includes(integration)) return { refused: unknownIntegration(integration) };
@@ -452,11 +475,13 @@ window.ownmcpShell = {
     refused: null,
   },
   schedule: { on: true, rules: [], closedDates: [], revision: "schedule.0", from: "2026-12-24T09:30:00.000Z", unread: null, refused: null },
+  deletion: { state: "erased", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }] },
   refusing: null,
   saves: [],
   resumes: [],
   pauses: [],
   disconnects: [],
+  deletions: [],
   requests: [],
   calls: [],
   writes: [],
