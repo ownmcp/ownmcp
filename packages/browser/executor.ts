@@ -322,7 +322,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
           case "ready":
             return undefined;
           case "reply":
-            if (request.subject !== undefined && "provider" in request.subject && outcome.status === request.subject.mismatch) return yield* changed;
+            if (effect === "read" && request.subject !== undefined && "provider" in request.subject && outcome.status === request.subject.mismatch) return yield* changed;
             if (outcome.status >= 200 && outcome.status < 300) {
               if (request.subject === undefined && identity._tag !== "Anonymous") yield* proved(yield* authority(request.operation, identity), identity, request);
               if (request.subject !== undefined && "reply" in request.subject && (identity._tag !== "Subject" || subjectOf(outcome.body, request.subject.reply) !== identity.subject)) return yield* changed;

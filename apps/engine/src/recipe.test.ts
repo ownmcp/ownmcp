@@ -188,18 +188,24 @@ describe("ownmcp-engine cli recipe", () => {
     expect({ validate: (await engine(["validate", bare])).exitCode, diff: diff.exitCode, output: JSON.parse(diff.stdout) }).toEqual({ validate: 0, diff: 0, output: { level: "none", changes: [], notes: [], structure: [] } });
   });
 
-  test("test names the status of a rejected repeat and prints no header and no body of it", async () => {
-    const directory = await recipeDirectory(
-      edited(({ cases }) => {
-        const exchange = cases.find(({ tool, id }) => tool === "send_message" && id === "committed")?.exchanges[2];
-        if (exchange === undefined) throw new Error("the fixture lacks the case committed");
-        exchange.repeat = { status: 409, headers: { "set-cookie": "session=header-7" }, json: { error: "token", applied: false, token: "t-1", note: "body-7" } };
-      }),
-    );
-    const outputs = [await engine(["test", directory]), await engine(["test", directory, "--json"])].map(({ exitCode, stdout, stderr }) => ({ exitCode, text: stdout + stderr }));
-    expect(outputs.map(({ exitCode, text }) => ({ exitCode, shown: ["send_message", "sendMessage", "status 409", "header-7", "body-7"].filter((part) => text.includes(part)) }))).toEqual(
-      ["plain", "json"].map(() => ({ exitCode: 1, shown: ["send_message", "sendMessage", "status 409"] })),
-    );
+  test("test names the status of a repeat that the recipe rejects or the site stores as a second message, and prints no header and no body of it", async () => {
+    const shown = async (repeat: { readonly status: number; readonly json: Node }) => {
+      const directory = await recipeDirectory(
+        edited(({ cases }) => {
+          const exchange = cases.find(({ tool, id }) => tool === "send_message" && id === "committed")?.exchanges[2];
+          if (exchange === undefined) throw new Error("the fixture lacks the case committed");
+          exchange.repeat = { ...repeat, headers: { "set-cookie": "session=header-7" } };
+        }),
+      );
+      const outputs = [await engine(["test", directory]), await engine(["test", directory, "--json"])].map(({ exitCode, stdout, stderr }) => ({ exitCode, text: stdout + stderr }));
+      return outputs.map(({ exitCode, text }) => ({ exitCode, shown: ["send_message", "sendMessage", `status ${repeat.status}`, "accepts only once", "header-7", "body-7"].filter((part) => text.includes(part)) }));
+    };
+    const rejected = await shown({ status: 409, json: { error: "token", applied: false, token: "t-1", note: "body-7" } });
+    const stored = await shown({ status: 201, json: { account: "a", conversationId: "c-1", messageId: "body-7", token: "t-1" } });
+    expect({ rejected, stored }).toEqual({
+      rejected: ["plain", "json"].map(() => ({ exitCode: 1, shown: ["send_message", "sendMessage", "status 409"] })),
+      stored: ["plain", "json"].map(() => ({ exitCode: 1, shown: ["send_message", "sendMessage", "status 201", "accepts only once"] })),
+    });
   });
 
   test("test passes a write without outcomes whose case holds the repeated reply, and asks for none for a write that no tool uses", async () => {

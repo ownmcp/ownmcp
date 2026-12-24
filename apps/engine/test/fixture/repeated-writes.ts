@@ -70,3 +70,25 @@ describe("writes that Chrome repeats on its own and the site then throttles", ()
     expect(seen).toEqual({ other: { answer: asks, requests: 2, arrived: 1 }, during: { answer: asks, requests: 0, arrived: 1 }, after: { answer: { id: "c-1-m5" }, requests: 1, arrived: 2 } });
   }, 120_000);
 });
+
+describe("writes that Chrome repeats on its own after the sign-in changed", () => {
+  test.each([
+    ["belongs to another account", "b", "SessionChanged"],
+    ["is signed out", undefined, "SignedOut"],
+  ] as const)("a write that arrived, whose reply is lost and whose repeat by Chrome finds a session that %s, stays unknown, an equal call sends nothing, and the next call learns it from its own check", async (_, successor, noticed) => {
+    const seen = await composed({}, async ({ call, sent, site, outcomes }) => {
+      await call("whoami", {});
+      await Effect.runPromise(site.dropReplyAndSwitch(successor));
+      const write = async () => {
+        const { value, requests } = await sent(() => call("send_transport", { conversation: "c-1", text: "once" }));
+        return { answer: value.error, advice: field(field(value.meta, "nextAction"), "kind"), requests };
+      };
+      const [first, equal] = [await write(), await write()];
+      const next = (await call("whoami", {})).error;
+      const arrived = async (account: "a" | "b") => (await Effect.runPromise(site.messages(account, "c-1"))).filter(({ text }) => text === "once").length;
+      return { first: { ...first, requests: first.requests.transport }, equal, next, outcomes: await outcomes(), a: await arrived("a"), b: await arrived("b") };
+    });
+    const unknown = { answer: "OutcomeUnknown", advice: "check_outcome" };
+    expect(seen).toEqual({ first: { ...unknown, requests: 2 }, equal: { ...unknown, requests: {} }, next: noticed, outcomes: ["maybe_committed"], a: 1, b: 0 });
+  }, 120_000);
+});
