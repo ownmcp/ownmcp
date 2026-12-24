@@ -88,7 +88,7 @@ export const usedUpByRenewal = (limits: RecipeLimits, now: number) => {
     ...Object.entries(limits.classes).map(([name, { window }]) => ({ key: "class" as const, name, window: periodWindow(window)(now) })),
     { key: "day" as const, name: null, window: dayWindowIn(reader, hostZone())(now) },
   ];
-  return windows.map(({ key, name, window }) => ({ key, name, until: DateTime.makeUnsafe(heldAfterRenewal(window, now, now) ?? window.end) }));
+  return windows.map(({ key, name, window }) => ({ key, name, ...wordsIn(limits, { key, name }), until: DateTime.makeUnsafe(heldAfterRenewal(window, now, now) ?? window.end) }));
 };
 
 const configured = (stores: Stores, account: string, limits: RecipeLimits) =>
@@ -108,7 +108,7 @@ const targetsIn = (account: string, limits: RecipeLimits): ReadonlyArray<LimitTa
   { account, key: "day", name: null },
 ];
 
-const wordsIn = (limits: RecipeLimits, { key, name }: LimitTarget): Pick<LimitRow, "label" | "window"> => {
+const wordsIn = (limits: RecipeLimits, { key, name }: Omit<LimitTarget, "account">): Pick<LimitRow, "label" | "window"> => {
   if (key === "day" || name === null) return { label: null, window: "day" };
   if (key === "route") return { label: limits.routes[name]?.label ?? name, window: "minute" };
   const named = limits.classes[name];

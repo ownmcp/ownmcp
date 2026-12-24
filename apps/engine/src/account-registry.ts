@@ -10,11 +10,17 @@ import { nodeHost } from "@ownmcp/mirror/storage";
 import { fullOf } from "@ownmcp/mirror/storage-authority";
 import { Effect, Layer, Option, Result, Stream, SubscriptionRef } from "effect";
 import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Recorded, type Registered, stateOf, type Unsaved } from "./accounts.ts";
-import { mirrorLayout } from "./mirror-layout.ts";
+import { mirrorLayout, registryFile } from "./mirror-layout.ts";
 import { FenceStore } from "./platform.ts";
 import { system } from "./system.ts";
 
 const refused: CatalogError = { _tag: "StoreRefused" };
+
+const missing: CatalogError = { _tag: "StoreMissing", store: "account_list" };
+
+const unreadable: CatalogError = { _tag: "StoreRefused", reason: "unreadable" };
+
+const newer: CatalogError = { _tag: "StoreRefused", reason: "newer_version" };
 
 const notSaved: CatalogError = { _tag: "NotSaved" };
 
@@ -24,7 +30,7 @@ const absent: Absent = { _tag: "Absent" };
 
 const voided = (reason: Extract<Publication, { readonly _tag: "Void" }>["reason"]): Publication => ({ _tag: "Void", reason });
 
-export const registryFile = (installation: string) => path.join(installation, "accounts.sqlite");
+export { registryFile };
 
 const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
 
@@ -114,6 +120,20 @@ const patience = 10_000;
 
 const isEmpty = (installation: string) => (fs.lstatSync(registryFile(installation), { throwIfNoEntry: false })?.size ?? 0) === 0;
 
+const isDamaged = (error: unknown) => error instanceof Error && "code" in error && /^SQLITE_(?:CORRUPT|NOTADB)/u.test(String(error.code));
+
+const isNewer = (error: unknown) => error instanceof Error && "newer" in error && error.newer === true;
+
+const lossOf = (installation: string, error: unknown) => {
+  try {
+    const stats = fs.lstatSync(registryFile(installation), { throwIfNoEntry: false });
+    if (stats === undefined) return missing;
+    return (stats.isFile() && stats.size === 0) || isDamaged(error) ? unreadable : isNewer(error) ? newer : refused;
+  } catch {
+    return refused;
+  }
+};
+
 const openAt = (installation: string, wait: number, wasThere: boolean) => {
   const file = registryFile(installation);
   if (isEmpty(installation)) {
@@ -124,7 +144,7 @@ const openAt = (installation: string, wait: number, wasThere: boolean) => {
   try {
     db.exec(`PRAGMA busy_timeout = ${wait}`);
     const found = db.query<{ readonly user_version: number }, []>("PRAGMA user_version").get()?.user_version;
-    if (found !== 1 && found !== version) throw said`it has version ${found ?? 0}, and this engine reads version ${version}`;
+    if (found !== 1 && found !== version) throw Object.assign(said`it has version ${found ?? 0}, and this engine reads version ${version}`, { newer: (found ?? 0) > version });
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA synchronous = FULL");
     if (found === 1) upgrade(db);
@@ -164,7 +184,7 @@ const isBusy = (error: unknown) => error instanceof Error && "code" in error && 
 
 const makeRegistry = (installation: string) =>
   Effect.gen(function* () {
-    const refusalOf = (error: unknown): CatalogError => fullOf(listName, installation, error) ?? refused;
+    const refusalOf = (error: unknown): CatalogError => fullOf(listName, installation, error) ?? lossOf(installation, error);
     let table: Table | undefined;
     let wasThere = false;
     const close = () => {

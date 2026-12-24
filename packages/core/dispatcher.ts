@@ -1,5 +1,5 @@
 import { splitControls } from "@ownmcp/contracts/controls";
-import type { ToolResultError } from "@ownmcp/contracts/errors";
+import { CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { Attribution, Observation, RowAttribution } from "@ownmcp/contracts/result";
 import type { Period } from "@ownmcp/contracts/settings";
 import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Layer, Option, Result, Schema } from "effect";
@@ -128,7 +128,7 @@ export type Limits = {
 
 export type Snapshot = { readonly limits: Limits; readonly schedule: Schedule; readonly zone: TimeZone };
 
-export class SettingsUnavailable extends Schema.TaggedError<SettingsUnavailable>()("SettingsUnavailable", { missing: Schema.optionalKey(Schema.Literal(true)) }) {}
+export class SettingsUnavailable extends Schema.TaggedError<SettingsUnavailable>()("SettingsUnavailable", { told: Schema.optionalKey(CatalogError) }) {}
 
 export type Settings = <A, E, R>(use: (snapshot: Snapshot) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | SettingsUnavailable, R>;
 
@@ -211,8 +211,8 @@ const attemptRejected: ToolResultError = { _tag: "AttemptRejected" };
 const toolErrorOf = (failure: Failure, lost: ToolResultError = outcomeUnknown): ToolResultError => {
   if (failure._tag === "ReplyLost") return lost;
   if (failure._tag === "Withdrawn") return grantDenied;
-  if (failure._tag === "SettingsUnavailable" && failure.missing === true) return { _tag: "StoreMissing", store: "settings" };
-  if (failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return storeLocked;
+  if (failure._tag === "SettingsUnavailable") return failure.told !== undefined && isToolResultError(failure.told) ? failure.told : storeLocked;
+  if (failure._tag === "Stalled") return storeLocked;
   if (failure._tag === "NotDispatchable" || failure._tag === "CommittedUnreadable") return outcomeUnknown;
   if (failure._tag === "OutsideSchedule") return failure;
   if (failure._tag === "Rejected") return { _tag: failure.error };

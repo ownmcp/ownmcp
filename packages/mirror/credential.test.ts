@@ -4,14 +4,14 @@ import { Cause, Effect, Exit, Formatter, Inspectable, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
 import { Carrier } from "./carrier.ts";
-import { type CredentialRef, credentialId, Credentials, found, keyFor, layerFor, type Lookup, missing, ready, removal, removedWith, storeStateOf, unavailable } from "./credential.ts";
+import { type CredentialRef, credentialId, Credentials, found, keyFor, type Keyring, layerFor, type Lookup, missing, ready, removal, removedWith, storeStateOf, unavailable } from "./credential.ts";
 import { protectedOpen, StoreLocked } from "./gate.ts";
 import { StoreRefused } from "./store.ts";
 import { bodies, carrier, hashes, keyOf, optionsOf, scratch, withStore, write } from "./test/support.ts";
 
 const refOf = (account: string): CredentialRef => ({ purpose: "mirror", account, generation: "g1" });
 
-const scripted = (entries: ReadonlyArray<readonly [CredentialRef, Lookup]>, rival?: Uint8Array) => {
+const scripted = (entries: ReadonlyArray<readonly [CredentialRef, Lookup]>, rival?: Uint8Array, keyring: Keyring = ready) => {
   const table = new Map(entries.map(([ref, lookup]) => [credentialId(ref), lookup]));
   const counts = { lookups: 0, creates: 0 };
   const layer = Layer.succeed(Credentials)({
@@ -24,7 +24,7 @@ const scripted = (entries: ReadonlyArray<readonly [CredentialRef, Lookup]>, riva
         return winner;
       }),
     remove: (ref) => Effect.sync(() => (table.delete(credentialId(ref)) ? removal : missing)),
-    keyring: Effect.succeed(ready),
+    keyring: Effect.succeed(keyring),
   });
   return { counts, layer, table };
 };
@@ -71,6 +71,18 @@ describe("the key effect of the protected open", () => {
       expect(failureOf(exit)).toMatchObject({ _tag: "StoreRefused", reason: "KeyMissing" });
       expect({ creates: backend.counts.creates, opens }).toEqual({ creates: 0, opens: { create: 0, openExisting: 0 } });
       expect(await hashes(directory)).toEqual(before);
+    });
+  });
+
+  test("a key that is not found counts as lost only while the key service is open", async () => {
+    await scratch(async (directory) => {
+      const file = await seeded(directory, "a.db", keyOf(1));
+      const failures = [];
+      for (const cause of ["DefaultLocked", "Indeterminate", "Denied", "ServiceAbsent"] as const) {
+        const { exit } = await opened(file, refOf("a"), "retained", scripted([], undefined, unavailable(cause)).layer, bodies);
+        failures.push(failureOf(exit));
+      }
+      expect(failures).toMatchObject(["DefaultLocked", "Indeterminate", "Denied", "ServiceAbsent"].map((cause) => ({ _tag: "StoreLocked", cause })));
     });
   });
 
@@ -161,7 +173,7 @@ describe("two accounts with separate keys", () => {
       expect(outcomes).toMatchObject([
         { label: "locked", a: { _tag: "StoreLocked", cause: "ItemLocked" }, aOpens: 0, b: "b during locked" },
         { label: "missing", a: { _tag: "StoreRefused", reason: "KeyMissing" }, aOpens: 0, b: "b during missing" },
-        { label: "wrong key", a: { _tag: "StoreRefused", reason: "KeyRejected" }, aOpens: 1, b: "b during wrong key" },
+        { label: "wrong key", a: { _tag: "StoreRefused", reason: "KeyRejected" }, aOpens: 2, b: "b during wrong key" },
       ]);
       const after = await hashes(directory);
       expect({ db: after["a.db"], wal: after["a.db-wal"] }).toEqual({ db: before["a.db"], wal: before["a.db-wal"] });
@@ -170,9 +182,12 @@ describe("two accounts with separate keys", () => {
 });
 
 describe("the store state seam", () => {
-  test("a failed service reads locked and a conclusive miss reads key_missing, each for its own store, an opened store reads ready and a stale observation reads unknown", () => {
+  test("a failed service reads locked and a conclusive miss reads key_missing, each for its own store, a damaged store or a broken key reads unreadable, an error without a proof of damage does not, an opened store reads ready and a stale observation reads unknown", () => {
     const locked = Exit.fail(new StoreLocked({ cause: "ServiceAbsent" }));
     const keyMissing = Exit.fail(new StoreRefused({ reason: "KeyMissing", detail: "the credential service holds no key for this store" }));
+    const unreadable = [new StoreRefused({ reason: "KeyRejected", detail: "" }), new StoreRefused({ reason: "Damaged", detail: "" }), new StoreLocked({ cause: "Malformed" })];
+    const notRead = [new StoreRefused({ reason: "FutureSchema", detail: "" }), { reason: { cause: { code: 10 } } }, { cause: { code: 5 } }, { reason: { cause: { code: 11 } } }, { cause: { code: 26 } }];
+    expect([unreadable, notRead].map((errors) => errors.map((error) => storeStateOf(Exit.fail(error), true)))).toEqual([unreadable.map(() => "unreadable"), notRead.map(() => "unknown")]);
     expect([storeStateOf(locked, true), storeStateOf(keyMissing, true), storeStateOf(Exit.succeed(undefined), true), storeStateOf(keyMissing, false), storeStateOf(locked, false)]).toEqual([
       "locked",
       "key_missing",

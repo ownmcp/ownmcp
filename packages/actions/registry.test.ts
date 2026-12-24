@@ -114,6 +114,7 @@ describe("the audience of each action", () => {
       "activity list": desktop,
       "activity device": owner,
       "storage show": desktop,
+      "storage check": owner,
       "storage reclaim": desktop,
       "storage renew": owner,
     });

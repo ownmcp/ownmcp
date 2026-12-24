@@ -10,10 +10,11 @@ import type { Fence } from "@ownmcp/mirror/fence";
 import { StoreLocked } from "@ownmcp/mirror/gate";
 import type { Handles } from "@ownmcp/mirror/lifetime";
 import { nodeHost } from "@ownmcp/mirror/storage";
+import { setAsideIn } from "@ownmcp/mirror/store";
 import { Context, Effect, Option, Result } from "effect";
 import type { AccountRegistry } from "./accounts.ts";
 import { removed } from "./browser-folder.ts";
-import { mirrorLayout } from "./mirror-layout.ts";
+import { journalFile, mirrorLayout, settingsFile } from "./mirror-layout.ts";
 import { isDisconnected } from "./publication-rule.ts";
 
 export const browserClass = "browser";
@@ -50,13 +51,16 @@ const resultOf = (outcome: ClassOutcome): ClassResult => (outcome._tag === "Eras
 export const deletionsAt = (installation: string) =>
   Effect.gen(function* () {
     const { directoryOf, fileOf } = mirrorLayout(installation);
+    const setAside = () => [...new Set([journalFile(installation), settingsFile(installation)].map((file) => path.dirname(file)))].flatMap(setAsideIn);
     const table = yield* EraserTable;
     const added = yield* ClassErasers;
     return (handles: Handles, fence: Fence, credentials: Credentials["Service"], registry: Pick<AccountRegistry, "apply" | "known">) => {
       const removeCredential = (ref: CredentialRef) =>
         Effect.flatMap(credentials.keyring, (keyring) => (keyring._tag === "Ready" ? removedWith(credentials)(ref) : Effect.fail(new StoreLocked({ cause: keyring.cause }))));
+      const besides = (account: string) =>
+        Effect.match(registry.known, { onFailure: () => () => [], onSuccess: (rows) => (rows.every((row) => row.account === account || row.held?._tag === "Erased") ? setAside : () => []) });
       const eraserOver = (pending: Fence["pending"]) =>
-        makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, classes: [browserEraser(installation, fence, table), ...added] });
+        makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, besides, classes: [browserEraser(installation, fence, table), ...added] });
       const pendingOf = (account: string) => Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
       const { erase, left, names } = eraserOver(fence.pending);
       const erasedFor = (account: string, classes: ReadonlyArray<string>) =>

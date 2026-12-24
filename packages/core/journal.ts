@@ -40,6 +40,8 @@ const decodeAttempt = (text: string): StoredAttempt => {
 
 type Retry = "as_is" | "never";
 
+export const renewalTable = Effect.flatMap(SqlClient.SqlClient, (sql) => Effect.asVoid(sql`CREATE TABLE renewal (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL)`));
+
 export const journalMigrations = {
   "1_journal": Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -125,11 +127,10 @@ export const journalMigrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE counter ADD COLUMN taken INTEGER NOT NULL DEFAULT 0 CHECK (taken >= 0)`;
   }),
-  "9_renewal": Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`CREATE TABLE renewal (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL)`;
-  }),
+  "9_renewal": renewalTable,
 };
+
+export const renewedAtIn = (sql: SqlClient.SqlClient) => Effect.map(sql<{ readonly at: number }>`SELECT at FROM renewal`, ([renewal]) => renewal?.at);
 
 export const markRenewed = (sql: SqlClient.SqlClient) => Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.asVoid(sql`INSERT INTO renewal (id, at) VALUES (1, ${now})`));
 
@@ -310,7 +311,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const spentIn = (...counter: Parameters<typeof countedIn>) => Effect.map(countedIn(...counter), ({ spent }) => spent);
 
-  const renewedAt = Effect.map(sql<{ readonly at: number }>`SELECT at FROM renewal`, ([renewal]) => renewal?.at);
+  const renewedAt = renewedAtIn(sql);
 
   const heldUntil = (window: Window, now: number) => Effect.map(renewedAt, (at) => (at === undefined ? undefined : heldAfterRenewal(window, at, now)));
 

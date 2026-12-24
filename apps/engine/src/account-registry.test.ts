@@ -216,14 +216,14 @@ describe("the registry of accounts", () => {
         db.close();
       },
     ],
-  ] as const)("a registry that is %s beside a store of the device answers StoreRefused, logs its reason once, holds no account active and stays as it is", async (_, reason, prepare) => {
+  ] as const)("a registry that is %s beside a store of the device answers why, logs its reason once, holds no account active and stays as it is", async (name, reason, prepare) => {
     const root = scratch("registry-unread");
     await prepare(root);
     fenced(root);
     const before = filesIn(root);
     const logs: string[] = [];
     const seen = await within(root, async ({ registry, source }) => {
-      const failure = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.map(Effect.flip(effect), ({ _tag }) => _tag));
+      const failure = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.map(Effect.flip(effect), (error) => [error._tag, "store" in error ? error.store : "reason" in error ? error.reason : ""].join(" ").trim()));
       return {
         known: await failure(source.known),
         current: await Effect.runPromise(source.current),
@@ -232,7 +232,8 @@ describe("the registry of accounts", () => {
         connected: await Effect.runPromise(registry.connect(freshSelector(), 1, "one")),
       };
     }, logs);
-    expect(seen).toEqual({ known: "StoreRefused", current: [], paused: "StoreRefused", enrolled: { _tag: "Unclear" }, connected: { _tag: "Unclear" } });
+    const why = name === "missing" ? "StoreMissing account_list" : name === "empty" || name === "damaged" ? "StoreRefused unreadable" : name === "of a later version" ? "StoreRefused newer_version" : "StoreRefused";
+    expect(seen).toEqual({ known: why, current: [], paused: why, enrolled: { _tag: "Unclear" }, connected: { _tag: "Unclear" } });
     expect(filesIn(root)).toEqual(before);
     expect(logs).toEqual([expect.stringMatching(reason)]);
   });
