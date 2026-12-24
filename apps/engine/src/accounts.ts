@@ -101,7 +101,7 @@ export const integrationsOf = (enrolled: ReadonlyArray<{ readonly integration: s
 const toolsOf = (integration: string, recipe: CompiledRecipe): ReadonlyArray<CurrentTool> =>
   Object.entries(recipe.document.tools).map(([name, tool]) => ({ name, effect: tool.task.kind === "tokenThenWrite" ? "write" : "read", integration }));
 
-export type Inventory = { readonly resources: ReadonlyArray<Resource>; readonly tools: ReadonlyArray<CurrentTool>; readonly absent: ReadonlyArray<Resource> };
+export type Inventory = { readonly resources: ReadonlyArray<Resource>; readonly tools: ReadonlyArray<CurrentTool>; readonly absent: ReadonlyArray<Resource>; readonly uninstalled: ReadonlyArray<Resource> };
 
 export const inventory = Effect.gen(function* () {
   const { ever, integrationOf } = yield* Installed;
@@ -113,6 +113,9 @@ export const inventory = Effect.gen(function* () {
     resources,
     tools: [...present, ...others.filter((tool) => !present.some((held) => held.name === tool.name && held.integration === tool.integration))],
     absent: rows.flatMap(({ account, integration }): ReadonlyArray<Resource> => (resources.some((held) => idOf(held) === account) ? [] : [{ kind: "account", account, integration }])),
+    uninstalled: rows.flatMap(({ account, integration, state }): ReadonlyArray<Resource> =>
+      state === "erased" || state === "deleting" || Option.isSome(integrationOf(integration)) ? [] : [{ kind: "account", account, integration }],
+    ),
   } satisfies Inventory;
 });
 
