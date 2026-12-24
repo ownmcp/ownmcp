@@ -21,7 +21,7 @@ export type Settings = {
 };
 
 export type Configurator = {
-  readonly profileIn: (client: LocalClient) => Effect.Effect<string | undefined>;
+  readonly profileIn: (client: LocalClient) => Effect.Effect<string | undefined, CatalogError>;
   readonly connect: (request: { readonly client: LocalClient; readonly profile: string; readonly ready?: Effect.Effect<void, CatalogError> }) => Effect.Effect<Connected, CatalogError>;
   readonly undo: (request: { readonly client: LocalClient }) => Effect.Effect<Undone, CatalogError>;
   readonly reconcile: Effect.Effect<void, CatalogError>;
@@ -147,13 +147,15 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       return { state: "unresolved", operation: id, destination: planned.path, observed: kind, step: addStep(client, wanted) };
     });
 
-  const profileIn: Configurator["profileIn"] = (client) =>
-    Effect.gen(function* () {
-      const seen = yield* look(client, (yield* targetOf(client, undefined)).path);
+  const profileIn: Configurator["profileIn"] = (client) => {
+    const file = destinationOf(client, system, settings.surroundings);
+    if (file === undefined) return Effect.succeed(undefined);
+    return Effect.map(look(client, file), (seen) => {
       if (seen._tag !== "File" || settings.command === undefined || commandOf(seen.entry) !== settings.command) return undefined;
       const named = argumentAfter(seen.entry, "--client-profile") ?? defaultProfile;
       return isProfile(named) ? named : undefined;
-    }).pipe(Effect.orElseSucceed(() => undefined));
+    });
+  };
 
   const connecting: Configurator["connect"] = ({ client, profile, ready = Effect.void }) =>
     Effect.gen(function* () {

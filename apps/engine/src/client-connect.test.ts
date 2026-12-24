@@ -215,6 +215,32 @@ describe("client connect", () => {
     });
   });
 
+  test("a connect to a closed profile names an assistant whose settings cannot be read and changes nothing until the caller says so, and asks nothing once the profile is open", async () => {
+    const where = rootIn("client-connect-unreadable");
+    const file = destinationIn(where, definition("grok-build"));
+    for (const id of ["grok-build", "claude-code"] as const) prepareDirectory(where, definition(id));
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { ownmcp: { command: where.command, args: ["--client-profile", "work", "--installation", installationOf(where)] } } }));
+    const seen = await onDevice(where, (client) =>
+      Effect.gen(function* () {
+        yield* connectsAs(client, "claude-code", "work");
+        yield* client["client connect"]({ client: "grok-build", profile: "work" });
+        yield* client["client undo"]({ client: "grok-build", others: true });
+        fs.writeFileSync(file, "{ not json");
+        const refused = yield* Effect.flip(connectsAs(client, "claude-code", "work"));
+        const before = yield* endedIn(client);
+        const agreed = yield* client["client connect"]({ client: "claude-code", profile: "work", others: true });
+        yield* connectsAs(client, "claude-code", "work");
+        return { refused, before, named: "alsoConnected" in agreed, after: yield* endedIn(client) };
+      }),
+    );
+    expect(seen).toEqual({
+      refused: expect.objectContaining({ _tag: "InputInvalid", paths: ["/others"], details: [{ origin: "core", text: expect.stringContaining("cannot read the settings of Grok Build (grok-build), which may get its access back too. Nothing was changed.") }] }),
+      before: ["work"],
+      named: false,
+      after: [],
+    });
+  });
+
   test("a connect of an assistant to its own closed profile asks nothing when no other settings name it", async () => {
     const { answer } = await served(
       store(),

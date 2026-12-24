@@ -22,6 +22,8 @@ export type Ending = { readonly program: string; readonly entries: Entries; read
 
 export type Ended = { readonly profiles: ReadonlyArray<string>; readonly others: ReadonlyArray<string>; readonly stray: string | undefined };
 
+export type Returning = { readonly returning: ReadonlyArray<string>; readonly unread: ReadonlyArray<string> };
+
 export class ProfileShared extends Data.TaggedError("ProfileShared")<{ readonly others: ReadonlyArray<string> }> {}
 
 export type Profiles = {
@@ -32,7 +34,7 @@ export type Profiles = {
   readonly open: (id: string, program: string) => Effect.Effect<void, CatalogError>;
   readonly connectionOf: (id: string) => Effect.Effect<Connection>;
   readonly programsOf: Effect.Effect<(id: string) => ReadonlyArray<string>>;
-  readonly returningWith: (id: string, program: string, entries: Entries) => Effect.Effect<ReadonlyArray<string>>;
+  readonly returningWith: (id: string, program: string, entries: Entries, unread: ReadonlyArray<string>) => Effect.Effect<Returning>;
   readonly disconnect: (ending: Ending) => Effect.Effect<Ended, CatalogError | ProfileShared>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
@@ -344,7 +346,12 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
         });
       }),
     programsOf: Effect.map(SubscriptionRef.get(held), (state) => (id) => usersIn(state, id)),
-    returningWith: (id, program, entries) => Effect.map(SubscriptionRef.get(held), (state) => (isDisconnected(state, id) ? usersIn(state, id, entries).filter((other) => other !== program) : [])),
+    returningWith: (id, program, entries, unread) =>
+      Effect.map(SubscriptionRef.get(held), (state) => {
+        if (!isDisconnected(state, id)) return { returning: [], unread: [] };
+        const returning = usersIn(state, id, entries).filter((other) => other !== program);
+        return { returning, unread: unread.filter((other) => other !== program && !returning.includes(other)) };
+      }),
     disconnect: (ending) =>
       Effect.gen(function* () {
         const { program, withOthers } = ending;

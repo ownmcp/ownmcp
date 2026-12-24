@@ -21,7 +21,7 @@ import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRe
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedOverKnown } from "./policy.ts";
 import { exportSettings, importSettings } from "./portable-settings.ts";
-import { type ActionCaller, actionCaller, desktop, type Entries, opensNothing, owner, Principal, Profiles, stdio } from "./profiles.ts";
+import { type ActionCaller, actionCaller, desktop, type Entries, opensNothing, owner, Principal, Profiles, type Returning, stdio } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
 import { reclaimStorage, showStorage } from "./storage-actions.ts";
@@ -58,9 +58,12 @@ const entriesIn = ({ profileIn }: Configurator) =>
   Effect.map(
     Effect.forEach(
       localClients.filter(({ id }) => programOf(id) === id),
-      (definition) => Effect.map(profileIn(definition), (named) => [definition.id, named] as const),
+      (definition) => Effect.map(Effect.result(profileIn(definition)), (named) => [definition.id, named] as const),
     ),
-    (entries): Entries => Object.fromEntries(entries),
+    (read) => ({
+      entries: Object.fromEntries(read.map(([program, named]) => [program, Result.getOrUndefined(named)])) satisfies Entries,
+      unread: read.flatMap(([program, named]) => (Result.isFailure(named) ? [program] : [])),
+    }),
   );
 
 const nameOf = (program: string) => localClients.find(({ id }) => id === program)?.name ?? program;
@@ -71,8 +74,14 @@ const askedFirst = (text: string): CatalogError => ({ _tag: "InputInvalid", deta
 
 const sharedWith = (others: ReadonlyArray<string>) => askedFirst(`The same profile also belongs to ${namesOf(others)}, which would be disconnected too. Nothing was changed. Set others to true to disconnect all of them.`);
 
-const returningTo = (others: ReadonlyArray<string>) =>
-  askedFirst(`This profile is disconnected, and it also belongs to ${namesOf(others)}, which would get its access back too. Nothing was changed. Set others to true to connect all of them, or choose another profile.`);
+const returningTo = ({ returning, unread }: Returning) =>
+  askedFirst(
+    [
+      returning.length === 0 ? "This profile is disconnected." : `This profile is disconnected, and it also belongs to ${namesOf(returning)}, which would get its access back too.`,
+      ...(unread.length === 0 ? [] : [`OwnMCP cannot read the settings of ${namesOf(unread)}, which may get its access back too.`]),
+      `Nothing was changed. Set others to true to connect ${returning.length === 0 ? "anyway" : "all of them"}, or choose another profile.`,
+    ].join(" "),
+  );
 
 const leftBecause = (error: CatalogError): LeftReason => {
   if (error._tag === "ClientRegistrationChanged") return "changed";
@@ -194,8 +203,10 @@ const handlers = {
             const definition = yield* definitionOf(client);
             const profiles = yield* Profiles;
             const program = programOf(client);
-            const returning = yield* profiles.returningWith(id, program, yield* entriesIn(configurator));
-            if (returning.length > 0 && !others) return yield* Effect.fail(returningTo(returning));
+            const { entries, unread } = yield* entriesIn(configurator);
+            const back = yield* profiles.returningWith(id, program, entries, unread);
+            const { returning } = back;
+            if (returning.length + back.unread.length > 0 && !others) return yield* Effect.fail(returningTo(back));
             const result = yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id, program) });
             if (result.state === "unresolved") return result;
             return {
@@ -215,7 +226,7 @@ const handlers = {
       Effect.gen(function* () {
         const definition = yield* definitionOf(client);
         const program = programOf(client);
-        const entries = yield* Effect.catch(configured(entriesIn), (error) => (error._tag === "GrantDenied" ? Effect.fail(error) : Effect.succeed({})));
+        const { entries } = yield* Effect.catch(configured(entriesIn), (error) => (error._tag === "GrantDenied" ? Effect.fail(error) : Effect.succeed({ entries: {}, unread: [] })));
         const profiles = yield* Profiles;
         const ended = yield* Effect.catchTag(profiles.disconnect({ program, entries, withOthers: others }), "ProfileShared", (shared) => Effect.fail(sharedWith(shared.others)));
         const undone = yield* Effect.catch(configured(({ undo }) => undo({ client: definition })), (error) => Effect.succeed({ state: "entry_left" as const, reason: leftBecause(error) }));

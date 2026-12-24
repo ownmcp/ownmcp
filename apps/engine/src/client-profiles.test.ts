@@ -625,7 +625,7 @@ describe("the platform tools of a client profile", () => {
       whileBrowserStarts: false,
       waited: [refused, refused],
       requests: ["liveConversation", "composeToken", "sendMessage"],
-      refusal: expect.objectContaining({ message: expect.stringContaining("AssistantDisconnected (assistant_disconnected): The user disconnected this assistant from OwnMCP.") }),
+      refusal: expect.objectContaining({ message: expect.stringMatching(/^AssistantDisconnected \(assistant_disconnected\): The user disconnected this assistant from OwnMCP(?!.*client connect)/su) }),
       other: "success",
       mutations: 2,
     });
