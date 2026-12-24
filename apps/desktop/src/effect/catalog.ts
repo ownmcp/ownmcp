@@ -237,4 +237,6 @@ export const mayHaveArrived = (error: CatalogError) => unclear.has(error._tag) |
 
 export const missingText = "OwnMCP cannot use this tool right now. It may not be allowed, or it is no longer installed.";
 
+export const missingAccount = (error: CatalogError) => error._tag === "InputInvalid" && error.paths?.includes("/account") === true;
+
 export const missingTool = (error: CatalogError) => error._tag === "InputInvalid" && error.paths?.includes("/tool") === true;
