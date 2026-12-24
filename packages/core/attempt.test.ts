@@ -121,6 +121,13 @@ describe("the attempt read", () => {
     });
   });
 
+  test("says since when the journal knows writes, for an unused id and an unused attempt id alone, once it was started anew", () => {
+    const { journal } = journalOf([[scope("k1"), committed]], { renewedAt: settledAt });
+    const read = (request: AttemptRequest) => outcome(run(readAttempt(reading(current(owner, "readWrite")), request, journal)));
+    const unknown = { state: "absent", journalSince: DateTime.makeUnsafe(settledAt) } as const;
+    expect({ intent: read({ tool: send.name, account: "a1", intentId: "k9" }), attempt: read({ attemptId: "h9" }), known: read({ tool: send.name, account: "a1", intentId: "k1" }) }).toEqual({ intent: unknown, attempt: unknown, known: stated(committed) });
+  });
+
   test("denies after revocation before the lookup and withholds the answer after revocation during delivery", () => {
     const { journal, lookups } = journalOf([[scope("k1"), committed]]);
     const request = { tool: send.name, account: "a1", intentId: "k1" };
@@ -228,6 +235,7 @@ describe("the attempt list under the current authority", () => {
     const journal: Journal = {
       find: () => Effect.succeed(Option.none()),
       resolve: () => Effect.succeed(Option.none()),
+      renewedAt: Effect.succeed(undefined),
       list: () => Effect.andThen(during, Effect.sync(() => ((lookups += 1), [{ attemptId: "h1", state: "committed" as const }]))),
     };
     return { journal, lookups: () => lookups };
@@ -251,7 +259,7 @@ describe("the attempt list under the current authority", () => {
       readOnly: ["GrantDenied", 0],
       readTool: ["GrantDenied", 0],
       duringLookup: ["GrantDenied", 1],
-      written: [[{ attemptId: "h1", state: "committed" }], 1],
+      written: [{ attempts: [{ attemptId: "h1", state: "committed" }] }, 1],
     });
   });
 });

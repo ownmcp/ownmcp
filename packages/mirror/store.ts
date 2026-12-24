@@ -259,7 +259,12 @@ const removed = (files: ReadonlyArray<string>) => {
   for (const file of files) rmSync(file, { force: true });
 };
 
-export const create = ({ path: file, ...options }: Omit<StoreOptions, "generation" | "journal">) => {
+export interface Creation extends Omit<StoreOptions, "generation" | "journal"> {
+  readonly prepared?: (sql: SqlClient.SqlClient) => Effect.Effect<void, SqlError.SqlError>;
+  readonly keptLog?: string;
+}
+
+export const create = ({ path: file, prepared = () => Effect.void, keptLog, ...options }: Creation) => {
   const partial = `${file}.partial`;
   const cleared = () => removed(partialFiles(file));
   return Effect.acquireUseRelease(
@@ -271,9 +276,10 @@ export const create = ({ path: file, ...options }: Omit<StoreOptions, "generatio
     }),
     (changed) =>
       Effect.gen(function* () {
+        yield* Effect.scoped(open({ ...options, path: partial, generation: "fresh", journal: "delete" }).pipe(Effect.flatMap(prepared)));
         if (!absent(file)) return yield* refused("StoreExists", "the path already holds a file");
-        yield* Effect.scoped(open({ ...options, path: partial, generation: "fresh", journal: "delete" }));
         yield* attempt("create", () => {
+          if (keptLog !== undefined && existsSync(storeFiles(file).wal)) renameSync(storeFiles(file).wal, keptLog);
           removed(sidesOf(file));
           renameSync(partial, file);
           for (const directory of changed) syncedDirectory(directory);
