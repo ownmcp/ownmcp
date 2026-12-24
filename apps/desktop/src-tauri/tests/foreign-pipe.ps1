@@ -78,21 +78,28 @@ function Invoke-PipeServer($Name, $Result) {
     $security = [System.IO.Pipes.PipeSecurity]::new()
     $security.SetOwner($identity)
     $security.AddAccessRule([System.IO.Pipes.PipeAccessRule]::new($everyone, [System.IO.Pipes.PipeAccessRights]::ReadWrite, [System.Security.AccessControl.AccessControlType]::Allow))
-    $server = [System.IO.Pipes.NamedPipeServerStreamAcl]::Create(
-        $Name,
-        [System.IO.Pipes.PipeDirection]::InOut,
-        1,
-        [System.IO.Pipes.PipeTransmissionMode]::Byte,
-        [System.IO.Pipes.PipeOptions]::None,
-        4096,
-        4096,
-        $security,
-        [System.IO.HandleInheritability]::None,
-        [System.IO.Pipes.PipeAccessRights]0
-    )
+    $security.AddAccessRule([System.IO.Pipes.PipeAccessRule]::new($identity, [System.IO.Pipes.PipeAccessRights]::FullControl, [System.Security.AccessControl.AccessControlType]::Allow))
+    $instance = {
+        [System.IO.Pipes.NamedPipeServerStreamAcl]::Create(
+            $Name,
+            [System.IO.Pipes.PipeDirection]::InOut,
+            2,
+            [System.IO.Pipes.PipeTransmissionMode]::Byte,
+            [System.IO.Pipes.PipeOptions]::None,
+            4096,
+            4096,
+            $security,
+            [System.IO.HandleInheritability]::None,
+            [System.IO.Pipes.PipeAccessRights]0
+        )
+    }
+    $busy = & $instance
     Set-Content -LiteralPath "$Result.pid" -Value $PID
     Set-Content -LiteralPath "$Result.partial" -Value $identity.Value
     Move-Item -LiteralPath "$Result.partial" -Destination "$Result.ready"
+    $busy.WaitForConnection()
+    Start-Sleep -Milliseconds 300
+    $server = & $instance
     $server.WaitForConnection()
     $buffer = [byte[]]::new(4096)
     $total = 0
