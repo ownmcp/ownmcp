@@ -8,7 +8,7 @@ import { processTable } from "@ownmcp/browser/processes";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, resetProfiles, settledRows } from "@ownmcp/browser/profile";
 import { type Generation, generation, type Place } from "@ownmcp/browser/supervisor";
 import { markOf } from "@ownmcp/core/account";
-import { type Executor, type ExecutorFailure, type Identity, type LeaseFailure, SessionUnavailable } from "@ownmcp/core/executor";
+import { type Executor, type ExecutorFailure, type Identity, type LeaseFailure, ReplyLost, SessionUnavailable } from "@ownmcp/core/executor";
 import { said } from "@ownmcp/core/log";
 import { compileRecipe } from "@ownmcp/core/recipe";
 import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
@@ -33,6 +33,8 @@ type Chrome = { readonly generation: Generation; readonly context: string | unde
 
 const Created = Schema.Struct({ targetId: Schema.String });
 const Attached = Schema.Struct({ sessionId: Schema.String });
+const Unreached = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ unreachableUrl: Schema.String }) }) });
+const Visited = Schema.Struct({ currentIndex: Schema.Number, entries: Schema.Array(Schema.Struct({ url: Schema.String })) });
 const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optionalKey(Schema.Unknown) }) });
 const PageCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.Literal("page") }) });
 
@@ -82,19 +84,32 @@ const recovered = (layout: Layout, name: string, rows: ProcessTable, fresh: Proc
 const pipeOpen = (chrome: Generation) =>
   Effect.match(chrome.call("Browser.getVersion", undefined, undefined, answerWithin), { onFailure: (failure) => failure._tag === "NoAnswer", onSuccess: () => true });
 
+const unvisited: ReadonlySet<string | undefined> = new Set(["", "about:blank"]);
+
+const connectionLost = /^(?:DNS_PROBE_|ERR_(?:ADDRESS_UNREACHABLE|CONNECTION_|EMPTY_RESPONSE|INTERNET_DISCONNECTED|NAME_|NETWORK_|PROXY_CONNECTION_FAILED|SOCKS_CONNECTION_|TIMED_OUT|TUNNEL_CONNECTION_FAILED))/u;
+
 const loadedTab = (chrome: Generation, origin: string, targetId: string, sessionId: string, unavailable: SessionUnavailable, opening: Effect.Effect<unknown, BrowserFailure> = Effect.void) =>
   Effect.gen(function* () {
     const evaluate = (expression: string) =>
       Effect.map(Effect.flatMap(chrome.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId), Schema.decodeUnknownEffect(Evaluated)), ({ result }) => result.value);
-    const loaded = Effect.orElseSucceed(evaluate(`document.readyState === "complete" && location.origin === ${JSON.stringify(origin)}`), () => false);
+    const page = Effect.orElseSucceed(
+      evaluate(`document.readyState === "complete" && location.origin === ${JSON.stringify(origin)} || (location.protocol === "chrome-error:" ? document.querySelector(".error-code")?.textContent : location.href)`),
+      () => undefined,
+    );
+    const unreached = Effect.map(Effect.flatMap(chrome.call("Page.getFrameTree", {}, sessionId), Schema.decodeUnknownEffect(Unreached)), ({ frameTree }) => URL.parse(frameTree.frame.unreachableUrl)?.origin);
+    const unopened = Effect.map(Effect.flatMap(chrome.call("Page.getNavigationHistory", {}, sessionId, answerWithin), Schema.decodeUnknownEffect(Visited)), ({ currentIndex, entries }) => unvisited.has(entries[currentIndex]?.url));
+    const lost = new ReplyLost({ operation: "page" });
     const ready = yield* Effect.timeoutOption(
       Effect.gen(function* () {
         yield* opening;
-        while ((yield* loaded) !== true) yield* Effect.sleep(Duration.millis(100));
+        for (let shown = yield* page; shown !== true; shown = yield* page) {
+          if (typeof shown === "string" && connectionLost.test(shown) && (yield* unreached) === origin) return yield* lost;
+          yield* Effect.sleep(Duration.millis(100));
+        }
       }),
       loadWithin,
     );
-    if (Option.isNone(ready)) return yield* unavailable;
+    if (Option.isNone(ready)) return yield* (yield* Effect.orElseSucceed(unopened, () => false)) ? lost : unavailable;
     return { targetId, evaluate: (expression: string) => Effect.mapError(evaluate(expression), () => unavailable) };
   });
 
@@ -124,6 +139,8 @@ const hiddenTarget = (chrome: Generation, unavailable: SessionUnavailable, own: 
     return Option.isSome(created) ? created.value : yield* asked.refusal ?? unavailable;
   });
 
+const unlessLost = (unavailable: SessionUnavailable) => (failure: unknown) => (failure instanceof ReplyLost ? failure : unavailable);
+
 const hiddenTabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailable, own: OwnPages) =>
   Effect.flatMap(hiddenTarget(chrome, unavailable, own), ({ targetId }) =>
     Effect.gen(function* () {
@@ -131,7 +148,7 @@ const hiddenTabOn = (chrome: Generation, origin: string, unavailable: SessionUna
       yield* chrome.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
       yield* sized(chrome, sessionId);
       return yield* loadedTab(chrome, origin, targetId, sessionId, unavailable, chrome.call("Page.navigate", { url: `${origin}/` }, sessionId));
-    }).pipe(Effect.mapError(() => unavailable)),
+    }).pipe(Effect.mapError(unlessLost(unavailable))),
   );
 
 const desktopTabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailable, own: OwnPages) =>
@@ -142,12 +159,12 @@ const desktopTabOn = (chrome: Generation, origin: string, unavailable: SessionUn
     const { sessionId } = yield* attached(chrome, targetId);
     yield* chrome.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
     return yield* loadedTab(chrome, origin, targetId, sessionId, unavailable);
-  }).pipe(Effect.mapError(() => unavailable));
+  }).pipe(Effect.mapError(unlessLost(unavailable)));
 
 type TabPlace = { readonly open: typeof desktopTabOn; readonly targetType: Binding["targetType"]; readonly place: Place };
 
 const tabPlaces: { readonly [system in NodeJS.Platform]?: TabPlace } = {
-  darwin: { open: (chrome, origin, unavailable, own) => Effect.mapError(hiddenTabOn(chrome, origin, unavailable, own), () => unavailable), targetType: "other", place: "userDesktop" },
+  darwin: { open: (chrome, origin, unavailable, own) => Effect.mapError(hiddenTabOn(chrome, origin, unavailable, own), unlessLost(unavailable)), targetType: "other", place: "userDesktop" },
   win32: { open: desktopTabOn, targetType: "page", place: "ownDesktop" },
   linux: { open: desktopTabOn, targetType: "page", place: "ownDesktop" },
 };

@@ -17,6 +17,8 @@ const refused = (failure: ExecutorFailure): SignInReport | undefined => {
     case "Redirected":
     case "UpstreamChanged":
       return { _tag: "Changed" };
+    case "ReplyLost":
+      return undefined;
   }
 };
 

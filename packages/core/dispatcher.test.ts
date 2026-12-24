@@ -9,7 +9,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, openSchedule, type ReadBinding, type Session, settingsOf, type WhileOpen, type WriteBinding } from "./dispatcher.ts";
-import { AccountMarked, AccountPaused, CeilingReached, CommittedUnreadable, ConnectionReplaced, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
+import { AccountMarked, AccountPaused, CeilingReached, CommittedUnreadable, ConnectionReplaced, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, ReplyLost, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
@@ -703,6 +703,7 @@ describe("the dispatcher over the journal and the session executor", () => {
       ["signed out", new ProofFailed({ failure: new Rejected({ operation: "session", error: "SignedOut" }) })],
       ["redirect", new ProofFailed({ failure: new Redirected({ operation: "session" }) })],
       ["missing cookie", new ProofFailed({ failure: new UpstreamChanged({ operation: "session", derived: "x-csrf-token" }) })],
+      ["no answer", new ProofFailed({ failure: new ReplyLost({ operation: "session" }) })],
     ];
     const stages = ["conversation.live", "csrf.token", "prepare", "message.send"] as const;
     const proved = (failure: ProofFailed, stage: (typeof stages)[number]) =>
@@ -718,7 +719,7 @@ describe("the dispatcher over the journal and the session executor", () => {
         }),
       );
     const observed = Object.fromEntries(await Promise.all(failures.flatMap(([name, failure]) => stages.map(async (stage) => [`${name} at ${stage}`, await proved(failure, stage)] as const))));
-    const classes: Record<string, string> = { cooldown: "Cooldown", "declared cooldown": "Cooldown", checkpoint: "AccountCheckpoint", "signed out": "SignedOut", redirect: "Redirected", "missing cookie": "UpstreamChanged x-csrf-token" };
+    const classes: Record<string, string> = { cooldown: "Cooldown", "declared cooldown": "Cooldown", checkpoint: "AccountCheckpoint", "signed out": "SignedOut", redirect: "Redirected", "missing cookie": "UpstreamChanged x-csrf-token", "no answer": "NetworkUnavailable" };
     expect(observed).toEqual(
       Object.fromEntries(
         failures.flatMap(([name]) => stages.map((stage) => [`${name} at ${stage}`, { error: classes[name], claims: [stage === "message.send" ? "settled/rejected" : "released/not_sent"] }] as const)),
@@ -2031,6 +2032,25 @@ describe("the repeat of a write that never left", () => {
 
   const kinds = (journal: Journal) => Effect.map(claimsOf(journal), (claims) => claims.map((claim) => claim.join(" ")).toSorted());
 
+  test("a read and a write whose Chrome cannot load the site give NetworkUnavailable and send nothing, and the same calls answer once the site is back", async () => {
+    const seen = await fresh((journal) =>
+      Effect.gen(function* () {
+        const { call, become, delivered } = yield* changing(journal, { ...calm, lease: new ReplyLost({ operation: "page" }) });
+        const both = Effect.all([call("conversation_read", {}), call("message_send", hello)]);
+        const away = (yield* both).map((outcome) => ("error" in outcome ? outcome.error : outcome));
+        const claims = yield* Effect.orDie(journal.claims);
+        const attempts = yield* Effect.forEach(claims, ({ id }) => Effect.map(Effect.orDie(journal.attemptOf(id)), Option.getOrUndefined));
+        const stored = yield* claimsOf(journal);
+        const unsent = delivered().length;
+        yield* become(calm);
+        return { away, stored, attempts, unsent, back: yield* both, last: yield* call("message_send", hello), sent: delivered().length };
+      }),
+    );
+    const away = expect.objectContaining({ class: "NetworkUnavailable" });
+    const notSent = { state: "not_sent", retry: "as_is" } as const;
+    expect(seen).toEqual({ away: [away, away], stored: [["released", "not_sent"], ["released", "not_sent"]], attempts: [notSent, notSent], unsent: 0, back: [{ result: { id: "c" } }, sent], last: receipt, sent: 1 });
+  });
+
   test("a repeat gets the reason that still holds, sends nothing while it holds, sends once after it ends and then gets the receipt", async () => {
     const closed: Schedule = { on: true, closedDates: [], rules: [{ weekdays: ["friday"], start: "09:00", end: "10:00", zone: "Etc/UTC", interval: 1, anchor: "2026-12-07" }] };
     const run = (reason: Circumstances, before: (stage: { readonly journal: Journal; readonly call: Stage["call"] }) => Effect.Effect<unknown> = () => Effect.void) =>
@@ -2272,6 +2292,7 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
       new Rejected({ operation, error: "AccountCheckpoint" }),
       new Redirected({ operation }),
       new UpstreamChanged({ operation, derived: "x-csrf-token" }),
+      new ReplyLost({ operation: "session" }),
     ].map((failure) => new ProofFailed({ failure }));
     const failures = [...proofs, new AccountPaused({ account: session.account }), new ConnectionReplaced({ account: session.account }), new OriginDenied({ operation }), new SessionUnavailable({ account: session.account })];
     const observed = await Promise.all(failures.map((failure) => repeated(once(failure), hello)));

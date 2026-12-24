@@ -11,13 +11,15 @@ import { NoAnswer, Refused } from "../../../packages/browser/errors.ts";
 import { locate } from "../../../packages/browser/locator.ts";
 import { accountLayout, type ProcessTable } from "../../../packages/browser/profile.ts";
 import type { Generation } from "../../../packages/browser/supervisor.ts";
+import { suspend } from "../../../packages/browser/test/hold.ts";
 import { frontWindow, leavesScreen, onScreen } from "../../../packages/browser/test/on-screen.ts";
 import { longRunning, withEnvironment } from "../../../packages/browser/test/support.ts";
 import type { Enrolled } from "../src/accounts.ts";
+import { SessionUnavailable } from "@ownmcp/core/executor";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Endpoint } from "../src/endpoint.ts";
 import { EngineFenced } from "../src/errors.ts";
-import type { Instrument, SignIn } from "../src/lease.ts";
+import { besideTab, type Instrument, type SignIn } from "../src/lease.ts";
 import {
   callAction,
   chromeEnrolment,
@@ -44,6 +46,7 @@ import {
   watching,
   withJournal,
 } from "./platform-engine.ts";
+import { standInAt } from "./stand-in-site.ts";
 import { assistantAt, chromeAs, closeAll, grantedIn, joinedIn, startedOn } from "./registered-accounts.ts";
 
 const directories: Array<string> = [];
@@ -648,12 +651,14 @@ const withEngine = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountE
     }),
   );
 
-const sentAway = async <A>({ time }: Pick<AccountEngine, "time">, site: FixtureSite["Service"], call: () => Promise<A>, starts = 1) => {
+const sentAway = async <A>({ time, watch }: Pick<AccountEngine, "time" | "watch">, site: FixtureSite["Service"], call: () => Promise<A>, starts = 1) => {
   const landed = async () => (await Effect.runPromise(site.secondOriginPaths)).filter((visited) => visited === "/landing").length;
   const before = await landed();
   const answer = call();
   for (let start = 1; start <= starts; start += 1) {
     await until(async () => (await landed()) >= before + start, 15_000);
+    const [tab = ""] = lastOf(watch.watched()).made;
+    await until(async () => (await evaluateIn(lastOf(watch.watched()), tab, "location.origin").catch(() => undefined)) === site.secondOrigin, 15_000);
     await time.pass(10_000);
   }
   return answer;
@@ -746,7 +751,7 @@ describe("a signed-in account whose tab goes away", () => {
       await whoami("b");
       await Effect.runPromise(site.sendSignedOutAway);
       const starts = () => watch.watched().filter(({ account }) => account === "a").length;
-      const refused = [await sentAway({ time }, site, whoami), await sentAway({ time }, site, whoami)];
+      const refused = [await sentAway({ time, watch }, site, whoami), await sentAway({ time, watch }, site, whoami)];
       const asked = starts();
       time.skip(60_000);
       await Bun.sleep(2_000);
@@ -762,6 +767,150 @@ describe("a signed-in account whose tab goes away", () => {
       return { ...lost, next: await engine.whoami() };
     });
     expect(observed).toEqual({ answer: { error: "OutcomeUnknown" }, uncertain: 1, next: { id: "a" } });
+  }, 120_000);
+});
+
+describe("a signed-in account whose site cannot be reached", () => {
+  const away = { error: "NetworkUnavailable" };
+
+  const goes = (change: Effect.Effect<void>) => Effect.runPromise(change);
+
+  const delivered = async (site: FixtureSite["Service"]) => (await Effect.runPromise(site.messages("a", "c-1"))).filter(({ text }) => text === "Hello").length;
+
+  test("a site that goes away under the running Chrome of a gives NetworkUnavailable for each call, and after its return the same Chrome reads and sends the message once", async () => {
+    const observed = await withEngine([enrolled("a")], async ({ watch, whoami, send }, site) => {
+      await whoami();
+      await goes(site.stop);
+      const during = [await whoami(), await send(), await whoami()];
+      await goes(site.start);
+      return { during, after: [await whoami(), await send()], starts: watch.watched().length, delivered: await delivered(site) };
+    });
+    expect(observed).toEqual({ during: [away, away, away], after: [{ id: "a" }, { id: "c-1-m4" }], starts: 1, delivered: 1 });
+  }, 120_000);
+
+  test("a site that is away before the first Chrome of a gives NetworkUnavailable for each call and leaves no Chrome, and after its return the next Chrome reads and sends the message once", async () => {
+    const observed = await withEngine([enrolled("a")], async ({ watch, whoami, send }, site) => {
+      await goes(site.stop);
+      const during = [await whoami(), await send()];
+      const left = watch.watched().filter(({ stopped }) => !stopped).length;
+      await goes(site.start);
+      return { during, left, after: [await whoami(), await send()], starts: watch.watched().length, delivered: await delivered(site) };
+    });
+    expect(observed).toEqual({ during: [away, away], left: 0, after: [{ id: "a" }, { id: "c-1-m4" }], starts: 3, delivered: 1 });
+  }, 120_000);
+
+  const half = "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 9000\r\n\r\n<h1>Half</h1>";
+
+  test.each([
+    ["stays silent gives NetworkUnavailable", undefined, false, away],
+    ["sends half of its page gives SessionUnavailable", half, false, { error: "SessionUnavailable" }],
+    ["stays silent while that Chrome stands still gives SessionUnavailable", undefined, true, { error: "SessionUnavailable" }],
+  ] as const)("a site that takes the connection of the first Chrome of a and %s after one wait of 10 seconds", async (_, text, standsStill, expected) => {
+    const observed = await withEngine([enrolled("a")], async ({ time, watch, whoami }, site) => {
+      await goes(site.stop);
+      const slow = await standInAt(site.origin, text === undefined ? {} : { text });
+      try {
+        const answer = whoami();
+        await slow.asked;
+        const early = await within(answer, 1_000);
+        if (standsStill) suspend(lastOf(watch.watched()).pid);
+        await time.pass(10_000);
+        const ended = await within(answer, standsStill ? 30_000 : 4_500);
+        return { early, ended, answer: await answer, starts: watch.watched().length };
+      } finally {
+        await slow.stop();
+      }
+    });
+    expect(observed).toEqual({ early: false, ended: true, answer: expected, starts: 1 });
+  }, 120_000);
+
+  const tabsIn = async ({ chrome }: Pick<Watched, "chrome">) =>
+    Schema.decodeUnknownSync(Targets)(await Effect.runPromise(chrome.call("Target.getTargets", { filter: [{ type: "tab", exclude: true }, {}] }))).targetInfos;
+
+  test("a silent site leaves no Chrome of a and no question to it, and after its return the next Chrome opens its two tabs, reads and sends the message once", async () => {
+    let open = 0;
+    const observed = await withEngine(
+      [enrolled("a")],
+      async ({ root, time, watch, whoami, send }, site) => {
+        await goes(site.stop);
+        const silent = await standInAt(site.origin);
+        const during = whoami();
+        await silent.asked;
+        await time.pass(10_000);
+        const left = { answer: await during, chromes: (await holding(root, ["a"])).length, questions: open };
+        await silent.stop();
+        await goes(site.start);
+        const after = [await whoami(), await send()];
+        return { left, after, starts: watch.watched().length, tabs: (await tabsIn(lastOf(watch.watched()))).flatMap(({ url }) => (url.startsWith("http:") ? [url] : [])).toSorted(), delivered: await delivered(site), origins: [site.origin, site.transportOrigin] };
+      },
+      undefined,
+      (_, chrome) => (...asked) =>
+        Effect.suspend(() => {
+          open += 1;
+          return Effect.ensuring(chrome.call(...asked), Effect.sync(() => (open -= 1)));
+        }),
+    );
+    expect(observed).toEqual({ left: { answer: away, chromes: 0, questions: 0 }, after: [{ id: "a" }, { id: "c-1-m4" }], starts: 2, tabs: observed.origins.map((origin) => `${origin}/`), delivered: 1, origins: observed.origins });
+  }, 120_000);
+
+  test("a hidden tab beside the running Chrome of a gives up on a silent site after 10 seconds and closes, and after the return of the site that Chrome still reads", async () => {
+    const observed = await withEngine([enrolled("a")], async ({ time, watch, whoami }, site) => {
+      await whoami();
+      const running = lastOf(watch.watched());
+      await goes(site.stop);
+      const silent = await standInAt(site.origin);
+      let hidden = "";
+      const call: Generation["call"] = (method, ...rest) =>
+        Effect.tap(running.chrome.call(method, ...rest), (reply) => Effect.sync(() => (hidden = method === "Target.createTarget" ? Schema.decodeUnknownSync(Created)(reply).targetId : hidden)));
+      const isOpen = async () => (await tabsIn(running)).some(({ targetId }) => targetId === hidden);
+      const { open, close } = await Effect.runPromise(besideTab({ ...running.chrome, call }, site.origin, new SessionUnavailable({ account: "a" })));
+      const opening = Effect.runPromiseExit(Effect.provideService(open, Clock.Clock, time.clock));
+      await silent.asked;
+      await time.pass(10_000);
+      const given = outcomeOf(Exit.map(await opening, () => ({ status: 200 })));
+      const beside = await isOpen();
+      await Effect.runPromise(close);
+      await until(async () => !(await isOpen()), 5_000);
+      const left = await isOpen();
+      await silent.stop();
+      await goes(site.start);
+      return { given, beside, left, after: await whoami(), starts: watch.watched().length };
+    });
+    expect(observed).toEqual({ given: "ReplyLost", beside: true, left: false, after: { id: "a" }, starts: 1 });
+  }, 120_000);
+
+  const closing = "connection: close\r\ncontent-length: 0\r\n\r\n";
+
+  test.each([
+    ["refuses with an empty 403", () => `HTTP/1.1 403 Forbidden\r\n${closing}`],
+    ["redirects forever", () => `HTTP/1.1 302 Found\r\nlocation: /\r\n${closing}`],
+    ["sends a to another origin that cannot be reached", (site: FixtureSite["Service"]) => `HTTP/1.1 302 Found\r\nlocation: ${site.transportOrigin}/\r\n${closing}`],
+  ])("a site whose start page %s was reached, so the first call of a gives SessionUnavailable", async (_, textAt) => {
+    const observed = await withEngine([enrolled("a")], async ({ whoami }, site) => {
+      await goes(site.stop);
+      const answering = await standInAt(site.origin, { text: textAt(site), ends: true });
+      try {
+        return await whoami();
+      } finally {
+        await answering.stop();
+      }
+    });
+    expect(observed).toEqual({ error: "SessionUnavailable" });
+  }, 120_000);
+
+  test("a site that returns and sends the signed-out a to another origin gives SessionUnavailable after the NetworkUnavailable of its absence", async () => {
+    const observed = await withEngine(
+      [enrolled("a")],
+      async ({ time, watch, whoami }, site) => {
+        await goes(site.stop);
+        const during = await whoami();
+        await goes(site.start);
+        await goes(site.sendSignedOutAway);
+        return { during, after: await sentAway({ time, watch }, site, whoami), starts: watch.watched().length };
+      },
+      () => Effect.void,
+    );
+    expect(observed).toEqual({ during: away, after: { error: "SessionUnavailable" }, starts: 2 });
   }, 120_000);
 });
 
@@ -873,10 +1022,10 @@ describe("the sign-in window of an account", () => {
     await evaluateIn(generation, page, `fetch(${JSON.stringify(`${site.origin}/open/sign-in`)}, { mode: "no-cors", credentials: "include" }).then(({ type }) => type)`);
   };
 
-  const windowInOwnChrome = async ({ time, window, signInPage }: Pick<AccountEngine, "time"> & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
+  const windowInOwnChrome = async ({ time, watch, window, signInPage }: Pick<AccountEngine, "time" | "watch"> & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
     const opening = () => window("a", site.origin);
     if (readsBeside) await Effect.runPromise(site.sendSignedOutAway);
-    const { close } = await (readsBeside ? sentAway({ time }, site, opening) : opening());
+    const { close } = await (readsBeside ? sentAway({ time, watch }, site, opening) : opening());
     const signedIn = signInPage();
     await (readsBeside ? signInFromAway : sessionInWindow)(site, signedIn);
     return { close, signedIn };
@@ -1308,7 +1457,7 @@ describe("the sign-in window of an account", () => {
     expect(observed).toEqual({ moved: clean, next: clean, loads: 1 });
   }, 120_000);
 
-  const windowInReadChrome = async ({ window, signInPage }: Pick<AccountEngine, "time"> & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
+  const windowInReadChrome = async ({ window, signInPage }: Pick<AccountEngine, "time" | "watch"> & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
     const { close } = await window("a", site.origin);
     const signedIn = signInPage();
     await sessionInWindow(site, signedIn);
@@ -1610,8 +1759,8 @@ describe("the sign-in window of an account", () => {
   test.skipIf(!readsBeside)("the window of a opens while the site sends the signed-out a away from its start page, a whoami in it ends with SessionUnavailable, and whoami returns a after the sign-in and the end of the scope", async () => {
     const observed = await using([enrolled("a")], async ({ time, watch, window, signInPage, whoami }, site) => {
       await Effect.runPromise(site.sendSignedOutAway);
-      const before = await sentAway({ time }, site, whoami);
-      const { refused, close } = await sentAway({ time }, site, () => window("a", site.origin));
+      const before = await sentAway({ time, watch }, site, whoami);
+      const { refused, close } = await sentAway({ time, watch }, site, () => window("a", site.origin));
       if (refused !== undefined) return { refused };
       const during = await whoami();
       await signInFromAway(site, signInPage());
@@ -1627,7 +1776,7 @@ describe("the sign-in window of an account", () => {
       const listed = mainProcessesOf(root);
       const call = Effect.scoped(lease.leaseOf("a").acquire(site.origin));
       const calls = Effect.runPromiseExit(Effect.provideService(Effect.catch(call, () => call), Clock.Clock, time.clock));
-      const { refused, close } = await sentAway({ time }, site, () => window("a", site.origin), 2);
+      const { refused, close } = await sentAway({ time, watch }, site, () => window("a", site.origin), 2);
       await Bun.sleep(1_000);
       const lists = await listed();
       const ended = Option.getOrUndefined(Option.map(Exit.findErrorOption(await calls), ({ _tag }) => _tag));

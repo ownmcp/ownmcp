@@ -210,6 +210,7 @@ const attemptRejected: ToolResultError = { _tag: "AttemptRejected" };
 
 const toolErrorOf = (failure: Failure, lost: ToolResultError = outcomeUnknown): ToolResultError => {
   if (failure._tag === "ReplyLost") return lost;
+  if (failure._tag === "ProofFailed" && failure.failure._tag === "ReplyLost") return networkUnavailable;
   if (failure._tag === "Withdrawn") return grantDenied;
   if (failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return storeLocked;
   if (failure._tag === "NotDispatchable" || failure._tag === "CommittedUnreadable") return outcomeUnknown;
@@ -515,7 +516,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
       });
 
     const released = (claim: string, failure: LeaseFailure | ConnectionReplaced | AccountMarked) =>
-      Effect.andThen(Effect.ignore(journal.release(claim, "sessionLost", "as_is")), Effect.fail(catalogErrorOf(failure)));
+      Effect.andThen(Effect.ignore(journal.release(claim, historyOf(failure), "as_is")), Effect.fail(toolErrorOf(failure, networkUnavailable)));
 
     const leased = <A, E, R>(binding: Binding, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>) =>
       Effect.scoped(
