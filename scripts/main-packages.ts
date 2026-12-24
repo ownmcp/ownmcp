@@ -34,8 +34,8 @@ const openFailures = ({ runs }: Commit): readonly Failure[] => {
 
 const staysOpen =
   (later: OldestFirst<Commit>) =>
-  ({ name, run, ended }: Failure): boolean =>
-    run.event !== "push" && !later.some(({ runs }) => runs.some((pass) => passed(pass) && (pass.event !== "pull_request" || (latest(pass, name)?.started ?? 0) > ended)));
+  ({ name, ended }: Failure): boolean =>
+    !later.some(({ runs }) => runs.some((pass) => passed(pass) && (pass.event !== "pull_request" || (latest(pass, name)?.started ?? 0) > ended)));
 
 export const decide = (commits: OldestFirst<Commit>, now: number): State => {
   const last = commits.findLastIndex(({ runs }) => runs.some(passed));
