@@ -50,25 +50,32 @@ const heldIn = async (root: string, engine: Engine, account: string) => {
   return { ...rows, known: await engine.known(), folders: foldersIn(root), stores: storesIn(root), keys: keysIn(root), signedIn: signedInAs(root, folder) };
 };
 
+const engineOver = async ({ root, carrier }: Disk) => {
+  let around: Around | undefined;
+  const through: Around = (write) =>
+    Effect.suspend(() => {
+      const once = around;
+      around = undefined;
+      return once === undefined ? write : once(write);
+    });
+  const engine = await engineAt(root, { fixture: { carrier }, registry: (held) => ({ ...held, enrol: (...given) => through(held.enrol(...given)), connect: (...given) => through(held.connect(...given)) }) });
+  closers.push(engine.close);
+  return { engine, hinderNext: (next: Around) => void (around = next) };
+};
+
+const connectedIn = async (root: string, engine: Engine, account: string) => ({ ...(await heldIn(root, engine, account)), store: await engine.statusOf(account), message: await engine.messageIn(account) });
+
 describe("the list of accounts refuses the write", () => {
   test.each(savings.flatMap(([what, save, accounts]) => hindrances.map(([where, refusal, clears, hinder]) => [what, where, save, accounts, refusal, clears, hinder] as const)))(
     "of %s %s: the next sign-in leaves everything as it was before, and the same one then connects",
     (_, __, save, accounts, refusal, clears, hinder) =>
       onDisk("unsaved", async (disk) => {
         const { root } = disk;
-        let around: Around | undefined;
-        const through: Around = (write) =>
-          Effect.suspend(() => {
-            const once = around;
-            around = undefined;
-            return once === undefined ? write : once(write);
-          });
-        const engine = await engineAt(root, { fixture: { carrier: disk.carrier }, registry: (held) => ({ ...held, enrol: (...given) => through(held.enrol(...given)), connect: (...given) => through(held.connect(...given)) }) });
-        closers.push(engine.close);
+        const { engine, hinderNext } = await engineOver(disk);
         const account = await connect(root, engine, "ann");
         await engine.disconnect(account);
         const before = await heldIn(root, engine, account);
-        around = hinder(disk);
+        hinderNext(hinder(disk));
         const refused = await save(root, engine, account);
         disk.free();
         const atOnce = await heldIn(root, engine, account);
@@ -78,6 +85,28 @@ describe("the list of accounts refuses the write", () => {
         const after = await heldIn(root, engine, account);
         await engine.close();
         expect({ refused, atOnce: clears ? atOnce : before, next, again, after: [after.known.length, after.folders.length, after.stores.length, after.candidates, after.removals] }).toEqual({ refused: refusal, atOnce: before, next: before, again: "Connected", after: [accounts, accounts, accounts, [], []] });
+      }),
+  );
+
+  test.each((["Active", "Paused"] as const).flatMap((state) => hindrances.map(([where, refusal, , hinder]) => [state, where, refusal, hinder] as const)))(
+    "of a repaired account that is %s %s: its state, its connection, its open store and its folder stay, and the next repair connects",
+    (state, _, refusal, hinder) =>
+      onDisk("unsaved-there", async (disk) => {
+        const { root } = disk;
+        const { engine, hinderNext } = await engineOver(disk);
+        const account = await connect(root, engine, "ann");
+        if (state === "Paused") await engine.run(engine.turns.pause(account));
+        const before = await connectedIn(root, engine, account);
+        hinderNext(hinder(disk));
+        const refused = await repairing(root, engine, account);
+        disk.free();
+        const atOnce = await connectedIn(root, engine, account);
+        const again = await repairing(root, engine, account);
+        const after = await connectedIn(root, engine, account);
+        await engine.close();
+        const held = { _tag: state, connection: 1, signedOut: false };
+        expect({ held: before.known.map((row) => row.held), signedIn: before.signedIn, store: before.store }).toEqual({ held: [held], signedIn: "ann", store: "ready" });
+        expect({ refused, atOnce, again, after }).toEqual({ refused: refusal, atOnce: before, again: "Connected", after: { ...before, known: before.known.map((row) => ({ ...row, held: { ...held, connection: 2 } })) } });
       }),
   );
 });
