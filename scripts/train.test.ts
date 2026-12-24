@@ -211,10 +211,10 @@ describe("building a train", () => {
     expect(await state.branches()).toEqual([]);
   });
 
-  test("refuses more than ten pull requests, none and the same one twice", async () => {
-    const eleven = Array.from({ length: 11 }, (_, index) => ({ number: index + 1, head: first }));
-    for (const goes of [eleven, [], [...both(), { number: 1, head: first }]]) await expect(build(state.depot, goes, day)).rejects.toThrow("Name 1 to 10 different pull requests.");
-    await expect(build(state.depot, eleven.slice(1), day)).rejects.toThrow("unexpected request");
+  test("refuses more than twelve pull requests, none and the same one twice", async () => {
+    const thirteen = Array.from({ length: 13 }, (_, index) => ({ number: index + 1, head: first }));
+    for (const goes of [thirteen, [], [...both(), { number: 1, head: first }]]) await expect(build(state.depot, goes, day)).rejects.toThrow("Name 1 to 12 different pull requests.");
+    await expect(build(state.depot, thirteen.slice(1), day)).rejects.toThrow("unexpected request");
   });
 });
 
