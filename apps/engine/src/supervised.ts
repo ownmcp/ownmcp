@@ -44,7 +44,7 @@ const answered = <A, E extends { readonly _tag: string }>(call: Effect.Effect<A,
     Effect.catchDefect(() => Effect.fail(lost)),
   );
 
-const setting = <E extends { readonly _tag: string }>(call: Effect.Effect<{ readonly enabled: boolean }, E>) => Effect.map(answered(call), ({ enabled }) => enabled);
+const setting = (call: Effect.Effect<{ readonly enabled: boolean }, CatalogError>) => Effect.map(call, ({ enabled }) => enabled);
 
 export const supervisorRecordBytes = 65_536;
 
@@ -61,6 +61,7 @@ export const supervisorChannelOver = ({ input, output }: SupervisorPipes) =>
   Effect.gen(function* () {
     const say = (line: string) => Effect.promise(() => output(`${line}\n`));
     const ended = yield* Deferred.make<void>();
+    const announced = yield* Deferred.make<void>();
     const replies = new TransformStream<Uint8Array, Uint8Array>();
     const forward = replies.writable.getWriter();
     const encoder = new TextEncoder();
@@ -80,14 +81,15 @@ export const supervisorChannelOver = ({ input, output }: SupervisorPipes) =>
       Layer.provide(Layer.succeed(Socket.Socket)(socket)),
     );
     const client = yield* Effect.provide(RpcClient.make(control, { flatten: true }), yield* Layer.build(protocol));
+    const asked = <A, E extends { readonly _tag: string }>(call: Effect.Effect<A, E>) => Effect.andThen(Deferred.await(announced), answered(call));
     const shell: ShellControl = {
       present: true,
-      autostart: setting(client("autostart.show", {})),
-      setAutostart: (enabled) => setting(client("autostart.set", { enabled })),
-      registry: answered(client("registry.show", {})),
-      refreshRegistry: answered(client("registry.refresh", {})),
+      autostart: setting(asked(client("autostart.show", {}))),
+      setAutostart: (enabled) => setting(asked(client("autostart.set", { enabled }))),
+      registry: asked(client("registry.show", {})),
+      refreshRegistry: asked(client("registry.refresh", {})),
     };
-    return { channel: { announce: (endpoint) => say(`ready ${endpoint}`), ended: Deferred.await(ended) } satisfies SupervisorChannel, shell };
+    return { channel: { announce: (endpoint) => Effect.asVoid(Effect.andThen(say(`ready ${endpoint}`), Deferred.succeed(announced, undefined))), ended: Deferred.await(ended) } satisfies SupervisorChannel, shell };
   });
 
 export const supervisorChannel = Effect.suspend(() => {

@@ -3,7 +3,7 @@ import { AttemptId, AttemptRequest, AttemptState, IntentId, JournalStart, WriteL
 import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp/contracts/connect";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
-import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, IntegrationList, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, IntegrationList, Principal as GrantPrincipal, RegistryShown } from "@ownmcp/contracts/grant";
 import { PortableSettings, SettingsImported } from "@ownmcp/contracts/portable-settings";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
@@ -187,12 +187,13 @@ export const schema = action("schema", {
 });
 
 export const statusShow = action("status show", {
-  description: "Returns the version of the engine and, in an installed copy, the absolute paths of its ownmcp command and its guides for the setup, for disconnecting an assistant and for a fresh start.",
+  description:
+    "Returns the version of the engine and, in an installed copy, the absolute paths of its ownmcp command and its guides for the setup, for disconnecting an assistant and for a fresh start. registry holds the version of each installed integration, the time of the last check for new versions that passed, and why the last check failed.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
   payload: Schema.Struct({}),
-  success: Schema.Struct({ version: Schema.String, command: Schema.optionalKey(Schema.String), guides: Schema.optionalKey(Schema.Struct({ local: Schema.optionalKey(Schema.String), leaveClient: Schema.optionalKey(Schema.String), startFresh: Schema.optionalKey(Schema.String) })) }),
+  success: Schema.Struct({ version: Schema.String, command: Schema.optionalKey(Schema.String), guides: Schema.optionalKey(Schema.Struct({ local: Schema.optionalKey(Schema.String), leaveClient: Schema.optionalKey(Schema.String), startFresh: Schema.optionalKey(Schema.String) })), registry: Schema.optionalKey(RegistryShown) }),
   error: CatalogError,
 });
 
@@ -395,6 +396,17 @@ export const integrationList = action("integration list", {
   success: IntegrationList,
   error: CatalogError,
   report: integrationReport,
+});
+
+export const integrationRefresh = action("integration refresh", {
+  description:
+    "Asks the OwnMCP registry for new versions of the integrations now, installs what fits this version of ownmcp, and returns the version of each integration, the time of the last check that passed and why this check failed. needsNewerApp says that a newer version of an integration waits for an update of the app.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({}),
+  success: RegistryShown,
+  error: CatalogError,
 });
 
 export const integrationActions = action("integration actions", {
@@ -623,7 +635,7 @@ export const storageRenew = action("storage renew", {
   report: renewalReport,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

@@ -70,6 +70,7 @@ export const CatalogError = Schema.Union([
     Redirected: {},
     GrantDenied: {},
     RecipeRemoved: {},
+    IntegrationUnavailable: { reason: Schema.Literals(["not_loaded", "app_outdated", "not_saved"]) },
     ResultTooLarge: {},
     DesktopAppNotRunning: {},
     InstallationUnavailable: {},
@@ -179,6 +180,12 @@ const browserReasons: { readonly [R in Member<"BrowserMissing">["reason"]]: stri
   channel: "Google Chrome is here as a Beta, Dev or Canary version only, or its stable version is unusable.",
 };
 
+const integrationReasons: { readonly [R in Member<"IntegrationUnavailable">["reason"]]: string } = {
+  not_loaded: "OwnMCP could not load it. The user can check the device's internet connection.",
+  app_outdated: "It needs a newer version of OwnMCP. The user can update the app.",
+  not_saved: "OwnMCP could not save it. The user can check that the disk has free space.",
+};
+
 type Entries = { readonly [C in ErrorClass]: Entry<C> };
 
 export const catalog = {
@@ -224,6 +231,12 @@ export const catalog = {
   Redirected: { code: "redirected", summary: "The site redirected the request.", next: repairIntegration },
   GrantDenied: { code: "grant_denied", summary: "OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Accounts page adds an account, and the page of this assistant under Assistants allows it.", next: askTheUser },
   RecipeRemoved: { code: "recipe_removed", summary: "The recipe of this integration was removed.", next: repairIntegration },
+  IntegrationUnavailable: {
+    code: "integration_unavailable",
+    summary: "This integration is not on this device yet.",
+    details: ({ reason }) => engineText(integrationReasons[reason]),
+    next: ({ reason }) => (reason === "not_loaded" ? callAgain() : askTheUser()),
+  },
   ResultTooLarge: { code: "result_too_large", summary: "The result is larger than the ceiling.", next: correctInput },
   DesktopAppNotRunning: { code: "desktop_app_not_running", summary: "OwnMCP does not answer. Open the app. If it is open, choose Restart engine in its settings.", next: askTheUser },
   InstallationUnavailable: {

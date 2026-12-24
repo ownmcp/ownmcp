@@ -292,6 +292,21 @@ export const Principal: Schema.Union<readonly [Schema.Struct<{
 export type Principal = typeof Principal.Type;
 
 // @public (undocumented)
+export const RegistryShown: Schema.Struct<{
+    readonly checkedAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+    readonly failure: Schema.optionalKey<Schema.Literals<readonly ["offline", "gone", "expired", "refused", "clock", "storage", "unanswered", "invalid", "newerRegistry"]>>;
+    readonly integrations: Schema.$Array<Schema.Struct<{
+        readonly integration: Schema.String;
+        readonly label: Schema.String;
+        readonly version: Schema.optionalKey<Schema.String>;
+        readonly needsNewerApp: Schema.Boolean;
+    }>>;
+}>;
+
+// @public (undocumented)
+export type RegistryShown = typeof RegistryShown.Type;
+
+// @public (undocumented)
 export const Resource: Schema.Union<readonly [Schema.Struct<{
     readonly kind: Schema.Literal<"account">;
     readonly account: Schema.String;
