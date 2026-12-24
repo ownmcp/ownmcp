@@ -76,6 +76,7 @@ export class FixtureSite extends Context.Service<
     readonly reply: (operation: WriteOperation, replies: readonly Reply[]) => Effect.Effect<void>;
     readonly misdirect: (requests: number) => Effect.Effect<void>;
     readonly dropReply: Effect.Effect<void>;
+    readonly dropReplyAndSwitch: (account: AccountId | undefined) => Effect.Effect<void>;
     readonly limitRepeats: (retryAfter: string) => Effect.Effect<void>;
     readonly sendSignedOutAway: Effect.Effect<void>;
     readonly messages: (account: AccountId, conversationId: string) => Effect.Effect<readonly Message[]>;
@@ -517,16 +518,17 @@ const transportWrite = (state: State, csrf: CsrfOptions, origin: string, request
   Effect.gen(function* () {
     yield* state.request("transport", "transport");
     if (reused && (yield* state.takeMisdirection("transport"))) return { response: new globalThis.Response(null, { status: 421 }), drop: false };
+    const cookies = cookiesOf(request);
     const written = yield* write(state, csrf, "transport", {
       origin,
-      cookies: cookiesOf(request),
+      cookies,
       csrf: single(request.headers[csrfHeader]),
       account: single(request.headers[accountHeader]),
       conversationId,
       body: yield* requestText(request),
     });
     const response = HttpServerResponse.toWeb(written.response);
-    return { response, drop: written.applied && (yield* state.takeDrop) };
+    return { response, drop: written.applied && (yield* state.takeDrop(cookies[sessionCookie])) };
   });
 
 const transportRoute = (state: State, csrf: CsrfOptions, request: IncomingMessage) =>
@@ -647,6 +649,7 @@ export const make = (options: SiteOptions = {}) =>
       reply: state.reply,
       misdirect: state.misdirect,
       dropReply: state.dropReply,
+      dropReplyAndSwitch: state.dropReplyAndSwitch,
       limitRepeats: state.limitRepeats,
       sendSignedOutAway: Effect.sync(() => {
         signedOutLeaves = true;
