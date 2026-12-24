@@ -34,8 +34,6 @@ export const knownInReadTab: PerSystem<Known> = {
       decision: "accepted by the coordinator on 2026-12-23",
       signals: ["L2 cross-origin iframe languages", "L2 dedicated worker languages", "L2 languages equal accept-language", "L2 page languages"],
     },
-    { id: "K4", reason: "The metrics override of the hidden target also sets the available height", decision: "open", signals: ["L2 available screen size"] },
-    { id: "K5", reason: "The hidden target is created at the address of the site", decision: "open", signals: ["L1 navigation: header sec-fetch-user"] },
   ],
   linux: [automated],
 };

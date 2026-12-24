@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type AppChromeExecutor, type Binding, bindAppChromeTab } from "@ownmcp/browser/executor";
 import { clearDisplay } from "@ownmcp/browser/display";
+import type { BrowserFailure } from "@ownmcp/browser/errors";
 import { locate } from "@ownmcp/browser/locator";
 import { processTable } from "@ownmcp/browser/processes";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, resetProfiles, settledRows } from "@ownmcp/browser/profile";
@@ -70,13 +71,14 @@ const recovered = (layout: Layout, name: string, rows: ProcessTable, fresh: Proc
 const pipeOpen = (chrome: Generation) =>
   Effect.match(chrome.call("Browser.getVersion", undefined, undefined, answerWithin), { onFailure: (failure) => failure._tag === "NoAnswer", onSuccess: () => true });
 
-const loadedTab = (chrome: Generation, origin: string, targetId: string, sessionId: string, unavailable: SessionUnavailable) =>
+const loadedTab = (chrome: Generation, origin: string, targetId: string, sessionId: string, unavailable: SessionUnavailable, opening: Effect.Effect<unknown, BrowserFailure> = Effect.void) =>
   Effect.gen(function* () {
     const evaluate = (expression: string) =>
       Effect.map(Effect.flatMap(chrome.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId), Schema.decodeUnknownEffect(Evaluated)), ({ result }) => result.value);
     const loaded = Effect.orElseSucceed(evaluate(`document.readyState === "complete" && location.origin === ${JSON.stringify(origin)}`), () => false);
     const ready = yield* Effect.timeoutOption(
       Effect.gen(function* () {
+        yield* opening;
         while ((yield* loaded) !== true) yield* Effect.sleep(Duration.millis(100));
       }),
       loadWithin,
@@ -87,9 +89,12 @@ const loadedTab = (chrome: Generation, origin: string, targetId: string, session
 
 const attached = (chrome: Generation, targetId: string) => Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
 
+const sized = (chrome: Generation, sessionId: string) =>
+  Effect.catchTag(chrome.call("Emulation.setVisibleSize", { width: hiddenViewport.width, height: hiddenViewport.height }, sessionId), "Refused", () => chrome.call("Emulation.setDeviceMetricsOverride", hiddenViewport, sessionId));
+
 const hiddenTabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailable) =>
   Effect.gen(function* () {
-    const created = yield* chrome.call("Target.createTarget", { url: `${origin}/`, background: true, hidden: true }).pipe(
+    const created = yield* chrome.call("Target.createTarget", { url: "about:blank", background: true, hidden: true }).pipe(
       Effect.retry({ while: (failure) => failure._tag === "Refused", schedule: hiddenRetry }),
       Effect.timeoutOption(hiddenWithin),
     );
@@ -97,8 +102,8 @@ const hiddenTabOn = (chrome: Generation, origin: string, unavailable: SessionUna
     const { targetId } = yield* Schema.decodeUnknownEffect(Created)(created.value);
     const { sessionId } = yield* attached(chrome, targetId);
     yield* chrome.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
-    yield* chrome.call("Emulation.setDeviceMetricsOverride", hiddenViewport, sessionId);
-    return yield* loadedTab(chrome, origin, targetId, sessionId, unavailable);
+    yield* sized(chrome, sessionId);
+    return yield* loadedTab(chrome, origin, targetId, sessionId, unavailable, chrome.call("Page.navigate", { url: `${origin}/` }, sessionId));
   }).pipe(Effect.mapError(() => unavailable));
 
 type OwnPages = { readonly lock: Semaphore.Semaphore; readonly ids: Set<string> };

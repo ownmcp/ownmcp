@@ -176,16 +176,17 @@ export const opened = (browser: Generation, origin: string) =>
 
 export const hiddenOpened = (browser: Generation, origin: string) =>
   Effect.gen(function* () {
-    const created = yield* browser.call("Target.createTarget", { url: `${origin}/`, background: true, hidden: true }).pipe(
+    const created = yield* browser.call("Target.createTarget", { url: "about:blank", background: true, hidden: true }).pipe(
       Effect.retry({ while: (failure) => failure._tag === "Refused", schedule: Schedule.spaced(Duration.millis(25)) }),
       Effect.timeoutOption(Duration.seconds(5)),
       Effect.flatMap(Option.match({ onNone: () => Effect.die(new Error(`Chrome refused a hidden target for ${origin}/ for 5 s.`)), onSome: Schema.decodeUnknownEffect(Created) })),
     );
     return yield* attachedTo(browser, origin, created.targetId, (sessionId) =>
-      Effect.andThen(
-        browser.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId),
-        browser.call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 0, mobile: false }, sessionId),
-      ),
+      Effect.gen(function* () {
+        yield* browser.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+        yield* browser.call("Emulation.setVisibleSize", { width: 1280, height: 720 }, sessionId);
+        yield* browser.call("Page.navigate", { url: `${origin}/` }, sessionId);
+      }),
     );
   });
 
