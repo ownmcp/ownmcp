@@ -52,6 +52,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 
 [dev-dependencies]
 tauri = { workspace = true, features = ["test"] }
+tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-core-graphics = { workspace = true, features = ["std", "CGEvent", "CGEventTypes"] }

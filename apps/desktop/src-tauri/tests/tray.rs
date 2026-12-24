@@ -11,6 +11,10 @@ use zbus::blocking::fdo::DBusProxy;
 use zbus::names::BusName;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
+mod home;
+
+use home::Home;
+
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const ENGINE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/dist/ownmcp-engine");
 const COLD_START: Duration = Duration::from_secs(600);
@@ -121,7 +125,8 @@ fn serves(engine: u32) -> bool {
     listening_endpoints().iter().filter(|inode| sockets.contains(inode)).count() == 1
 }
 
-fn qualified(home: &std::path::Path, generation: Generation) -> bool {
+fn qualified(home: &Home, generation: Generation) -> bool {
+    let home = home.path();
     let data = format!("XDG_DATA_HOME={}", home.join("data").display());
     let ours = std::fs::read(format!("/proc/{}/environ", generation.pid))
         .is_ok_and(|environ| environ.split(|byte| *byte == 0).any(|variable| variable == data.as_bytes()));
@@ -295,14 +300,14 @@ impl Tray {
 }
 
 struct Desk {
-    home: PathBuf,
-    shell: Process,
+    shell: home::Shell,
     input: ChildStdin,
     lines: Arc<Mutex<Vec<String>>>,
     commands: usize,
     competitor: u64,
     _window_manager: Process,
     _competitor: Process,
+    home: Home,
 }
 
 impl Desk {
@@ -332,7 +337,7 @@ impl Desk {
     }
 
     fn pid(&self) -> u32 {
-        self.shell.0.id()
+        self.shell.child.id()
     }
 
     fn client(&self) -> Option<u64> {
@@ -392,9 +397,8 @@ fn active() -> Option<u64> {
 }
 
 fn desk() -> Desk {
-    let home = PathBuf::from("/tmp").join(format!("ownmcp-tray-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
+    let folder = home::home("tray");
+    let home = folder.path();
     let rc = home.join("rc.xml");
     std::fs::write(&rc, RC).unwrap_or_else(|error| panic!("the test cannot write {}: {error}", rc.display()));
     let log = home.join("openbox.log");
@@ -424,7 +428,7 @@ fn desk() -> Desk {
     });
     let mut child = Command::new(SHELL)
         .arg("--background")
-        .env("HOME", &home)
+        .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))
         .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
         .env("XDG_CONFIG_HOME", home.join("config"))
@@ -446,14 +450,14 @@ fn desk() -> Desk {
         }
     });
     Desk {
-        home,
-        shell: Process(child),
+        shell: folder.shell(child),
         input,
         lines,
         commands: 0,
         competitor,
         _window_manager: window_manager,
         _competitor: competitor_process,
+        home: folder,
     }
 }
 
@@ -627,7 +631,7 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
 
     let last = generations(desk.pid());
     tray.click(4);
-    let exit = until(Duration::from_secs(15), "shell exit after Quit", || desk.shell.0.try_wait().ok().flatten());
+    let exit = until(Duration::from_secs(15), "shell exit after Quit", || desk.shell.child.try_wait().ok().flatten());
     let seen = desk.seen();
     assert!(exit.success(), "the shell ended with {exit}: {seen:#?}");
     assert_eq!(last, vec![resumed], "another engine ran before Quit");

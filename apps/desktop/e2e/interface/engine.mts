@@ -12,7 +12,6 @@ import { gate } from "../../../engine/test/registered-accounts.ts";
 import { type Engine, engineAt, personOf, prepareFor } from "../../../engine/test/saved-accounts.ts";
 import { fixtureRecipe, integration } from "../../../engine/test/platform-engine.ts";
 import { fileCredentials, nativeCarrier } from "../../../engine/test/mirror-start.ts";
-import { scratchDirectories } from "../../../engine/test/scratch-directories.ts";
 import { chromeOnSite } from "./chrome.mts";
 import type { Held, Listening, Order, SeededState, Start } from "./start.ts";
 import { installationAt } from "../../../engine/test/stdio-arguments.ts";
@@ -102,11 +101,14 @@ const openExisting: typeof nativeCarrier.openExisting = (file, key) => {
   return nativeCarrier.openExisting(file, key);
 };
 
+const endpointIn = path.join(root, "run");
+mkdirSync(endpointIn, { recursive: true, mode: 0o700 });
+
 const site = chrome ? await chromeOnSite(root) : undefined;
 const engine = await connectEngineAt(
   root,
   site?.browser ?? { lease: requests.through(browser.lease) },
-  { ...site?.options, fixture: { carrier: { ...nativeCarrier, openExisting }, unavailable: () => trouble === "locked", cause: "ItemLocked", credentials: { ...fileCredentials(root), keyring: Effect.sync(() => (trouble === "locked" ? unavailable("ItemLocked") : ready)) } } },
+  { ...site?.options, endpointIn, fixture: { carrier: { ...nativeCarrier, openExisting }, unavailable: () => trouble === "locked", cause: "ItemLocked", credentials: { ...fileCredentials(root), keyring: Effect.sync(() => (trouble === "locked" ? unavailable("ItemLocked") : ready)) } } },
 );
 
 const signIn = async (subject: string, account: string | undefined) => {
@@ -167,5 +169,4 @@ for await (const line of console) {
 requests.release();
 await engine.stop();
 await site?.close();
-for (const directory of scratchDirectories) rmSync(directory, { recursive: true, force: true });
 process.exit(0);

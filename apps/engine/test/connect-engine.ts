@@ -194,7 +194,7 @@ type Lease = { readonly lease: Layer.Layer<AccountLease, never, AccountSource | 
 
 export const chromeBrowser = (root: string, instrument?: Instrument, signsIn?: SignIn): Lease => ({ lease: layerChromeLease(root, signsIn, undefined, instrument).pipe(Layer.provide(BunServices.layer)) });
 
-export type ConnectOptions = { readonly chromes?: ReadonlyArray<InstalledChrome> | "installed"; readonly clock?: Clock.Clock; readonly fixture?: FixtureOptions; readonly recipes?: ReadonlyMap<string, CompiledRecipe> };
+export type ConnectOptions = { readonly chromes?: ReadonlyArray<InstalledChrome> | "installed"; readonly clock?: Clock.Clock; readonly endpointIn?: string; readonly fixture?: FixtureOptions; readonly recipes?: ReadonlyMap<string, CompiledRecipe> };
 
 const phaseIn = (reply: Reply) => ("state" in reply && (reply.state === "opening" || reply.state === "waiting" || reply.state === "checking") ? reply.state : undefined);
 
@@ -205,8 +205,8 @@ export const enrolmentWith = ({ lease }: Lease, chromes: NonNullable<ConnectOpti
   return lease.pipe(Layer.provideMerge(chromes === "installed" ? registered : Layer.merge(registered, Layer.succeed(InstalledChromes)(Effect.succeed(chromes)))));
 };
 
-export const connectEngineAt = async (root: string, browser: Lease, { chromes = [stableChrome], clock, fixture, recipes }: ConnectOptions = {}) => {
-  const target = testEndpoint(scratch("connect-endpoint"));
+export const connectEngineAt = async (root: string, browser: Lease, { chromes = [stableChrome], clock, endpointIn = scratch("connect-endpoint"), fixture, recipes }: ConnectOptions = {}) => {
+  const target = testEndpoint(endpointIn);
   const enrolment = enrolmentWith(browser, chromes, recipes);
   const daemon = runDaemon(platformAt(root, fixture).place, target, undefined, enrolment, clock);
   await daemon.announced;

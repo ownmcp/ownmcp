@@ -1,10 +1,13 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+mod home;
+
+use home::{Home, Shell, home};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
@@ -34,15 +37,6 @@ const OUTSIDERS: [&str; 6] = [
     "plugin:window|set_position",
 ];
 const BUNDLED: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
-
-struct Shell(Child);
-
-impl Drop for Shell {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 fn serve(stream: TcpStream, outcomes: &Sender<String>) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -94,7 +88,8 @@ fn fixture() -> (String, Receiver<String>) {
 
 static ONE_SHELL: Mutex<()> = Mutex::new(());
 
-fn shell(home: &std::path::Path) -> Command {
+fn shell(home: &Home) -> Command {
+    let home = home.path();
     let mut command = Command::new(SHELL);
     command
         .env("HOME", home)
@@ -105,11 +100,8 @@ fn shell(home: &std::path::Path) -> Command {
     command
 }
 
-fn start(remote: &str, mode: &str) -> (Shell, Arc<Mutex<Vec<String>>>, PathBuf) {
-    let base = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
-    let home = base.join(format!("ownmcp-grants-{mode}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
+fn start(remote: &str, mode: &str) -> (Home, Shell, Arc<Mutex<Vec<String>>>) {
+    let home = home(&format!("grants-{mode}"));
     let mut child = shell(&home)
         .env("OWNMCP_PROBE_REMOTE", remote)
         .env("OWNMCP_PROBE_MODE", mode)
@@ -126,7 +118,8 @@ fn start(remote: &str, mode: &str) -> (Shell, Arc<Mutex<Vec<String>>>, PathBuf) 
             written.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(line);
         }
     });
-    (Shell(child), lines, home)
+    let shell = home.shell(child);
+    (home, shell, lines)
 }
 
 fn outcome<'a>(lines: &'a [String], name: &str) -> &'a str {
@@ -152,21 +145,21 @@ fn released(line: &str) -> Option<[usize; 3]> {
 }
 
 #[cfg(target_os = "linux")]
-fn private_data(home: &std::path::Path) {
+fn private_data(home: &Home) {
     use std::os::unix::fs::PermissionsExt;
-    let data = home.join("data/dev.ownmcp.desktop");
+    let data = home.path().join("data/dev.ownmcp.desktop");
     let mode = std::fs::metadata(&data).map(|metadata| metadata.permissions().mode() & 0o777).ok();
     assert_eq!(mode, Some(0o700), "the app data directory {} has another mode", data.display());
 }
 
 #[cfg(not(target_os = "linux"))]
-fn private_data(_: &std::path::Path) {}
+fn private_data(_: &Home) {}
 
 #[test]
 fn the_main_view_reaches_exactly_its_nine_commands_and_the_drag_and_a_remote_document_reaches_none() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (remote, outcomes) = fixture();
-    let (_shell, lines, home) = start(&remote, "commands");
+    let (home, _shell, lines) = start(&remote, "commands");
     let deadline = std::time::Instant::now() + COLD_START;
     while !lines
         .lock()
@@ -261,7 +254,7 @@ fn until(lines: &Mutex<Vec<String>>, within: Duration, what: &str, found: impl F
 #[test]
 fn a_link_pending_across_a_reload_of_the_main_view_is_shown_and_retired_once() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (_shell, lines, home) = start("", "pending");
+    let (home, _shell, lines) = start("", "pending");
     until(&lines, COLD_START, "listening probe", |seen| {
         seen.iter().any(|line| line == "shown probe listening")
     });

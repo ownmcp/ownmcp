@@ -1,10 +1,14 @@
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
+
+mod home;
+
+use home::{Home, home};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
@@ -12,16 +16,9 @@ const WAIT: Duration = Duration::from_secs(90);
 static ONE_SHELL: Mutex<()> = Mutex::new(());
 
 struct Shell {
-    child: Child,
+    running: home::Shell,
     lines: Receiver<String>,
     seen: RefCell<Vec<String>>,
-}
-
-impl Drop for Shell {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
 impl Shell {
@@ -61,14 +58,8 @@ impl Shell {
     }
 }
 
-fn home(name: &str) -> PathBuf {
-    let base = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
-    let home = base.join(format!("ownmcp-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
-    home
-}
-
-fn command(program: &Path, home: &Path, args: &[&str]) -> Command {
+fn command(program: &Path, home: &Home, args: &[&str]) -> Command {
+    let home = home.path();
     let mut command = Command::new(program);
     command
         .args(args)
@@ -82,8 +73,8 @@ fn command(program: &Path, home: &Path, args: &[&str]) -> Command {
     command
 }
 
-fn start(mut command: Command) -> Shell {
-    let mut child = command
+fn start(home: &Home, program: &Path, args: &[&str]) -> Shell {
+    let mut child = command(program, home, args)
         .stderr(Stdio::piped())
         .spawn()
         .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
@@ -97,14 +88,14 @@ fn start(mut command: Command) -> Shell {
         }
     });
     Shell {
-        child,
+        running: home.shell(child),
         lines,
         seen: RefCell::new(Vec::new()),
     }
 }
 
-fn second(args: &[&str]) -> ExitStatus {
-    let mut child = command(Path::new(SHELL), &home("runtime"), args)
+fn second(home: &Home, args: &[&str]) -> ExitStatus {
+    let mut child = command(Path::new(SHELL), home, args)
         .stderr(Stdio::null())
         .spawn()
         .unwrap_or_else(|error| panic!("the second instance does not start: {error}"));
@@ -132,7 +123,9 @@ fn retired(lines: &[String]) -> Vec<&str> {
 #[test]
 fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_what_rendered() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let first = start(command(Path::new(SHELL), &home("runtime"), &["ownmcp://integration/github"]));
+    let home = home("runtime");
+    let second = |args: &[&str]| second(&home, args);
+    let first = start(&home, Path::new(SHELL), &["ownmcp://integration/github"]);
     assert_eq!(first.next_within(COLD_START), "started");
     assert!(second(&["ownmcp://integration/linear"]).success());
     assert_eq!(first.until_shown(None), ["retired 1", "retired 2", "shown /integration/linear"]);
@@ -195,7 +188,7 @@ fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_wh
 }
 
 #[cfg(target_os = "linux")]
-fn engine_listing_send_message(home: &Path) -> PathBuf {
+fn engine_listing_send_message(home: &Home) -> PathBuf {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
@@ -224,7 +217,7 @@ fn engine_listing_send_message(home: &Path) -> PathBuf {
         Ok(())
     }
 
-    let endpoint = home.join("engine.sock");
+    let endpoint = home.path().join("engine.sock");
     let listener = UnixListener::bind(&endpoint).unwrap_or_else(|error| panic!("the test cannot serve {}: {error}", endpoint.display()));
     std::thread::spawn(move || {
         for stream in listener.incoming().map_while(Result::ok) {
@@ -252,17 +245,16 @@ fn a_link_to_a_listed_tool_shows_its_page_and_leaves_its_values_out_of_the_log()
     let home = home("values");
     let program = engine_listing_send_message(&home);
     let link = "ownmcp://tool/linkedin/send_message?conversation=c-1&text=lunch-at-noon";
-    let mut shell = start(command(&program, &home, &[link]));
+    let mut shell = start(&home, &program, &[link]);
     assert_eq!(shell.next_within(COLD_START), "started");
     shell.until_shown(Some("/tool/linkedin/send_message"));
-    let _ = shell.child.kill();
-    let _ = shell.child.wait();
+    let _ = shell.running.child.kill();
+    let _ = shell.running.child.wait();
     let mut seen = shell.seen.take();
     while let Ok(line) = shell.lines.recv_timeout(WAIT) {
         seen.push(line);
     }
     let _ = std::fs::remove_dir_all(program.parent().unwrap_or(&program));
-    let _ = std::fs::remove_dir_all(&home);
     let exposed: Vec<&String> = seen
         .iter()
         .filter(|line| ["conversation", "c-1", "lunch-at-noon"].iter().any(|part| line.contains(part)))
@@ -312,11 +304,14 @@ fn the_app_keeps_running_when_the_accessibility_bus_refuses_it() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _ended = EndedBus::new();
     let home = home("refused");
-    let mut shell = start(command(Path::new(SHELL), &home, &["ownmcp://integration/github"]));
+    let mut shell = start(&home, Path::new(SHELL), &["ownmcp://integration/github"]);
     assert_eq!(shell.next_within(COLD_START), "started");
     shell.until_shown(None);
     std::thread::sleep(Duration::from_secs(5));
-    let ended = shell.child.try_wait().unwrap_or_else(|error| panic!("the shell cannot be awaited: {error}"));
-    let _ = std::fs::remove_dir_all(&home);
+    let ended = shell
+        .running
+        .child
+        .try_wait()
+        .unwrap_or_else(|error| panic!("the shell cannot be awaited: {error}"));
     assert_eq!(ended, None, "the shell ended: {:?}", shell.seen.borrow());
 }
