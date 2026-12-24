@@ -8,9 +8,9 @@ import { AccountTurns } from "./account-turns.ts";
 import { type AccountLimit, AccountRegistry, type Publication, type Registered } from "./accounts.ts";
 import { removed } from "./browser-folder.ts";
 import type { Candidate } from "./candidates.ts";
-import { described, Mirror } from "./daemon.ts";
+import { described, Mirror, storeLockedBy } from "./daemon.ts";
 import { AccountLease } from "./dispatch.ts";
-import { DeviceStores, FenceStore } from "./platform.ts";
+import { DeviceJournal, DeviceStores, FenceStore } from "./platform.ts";
 import { happened, isConnected, ruledOn } from "./publication-rule.ts";
 
 export type Prepared = Candidate & { readonly attempt: string };
@@ -42,6 +42,9 @@ const firstGeneration = "g1";
 
 const withoutFolder = (error: CatalogError): CatalogError => (error._tag === "StorageFull" ? { ...error, store: "the mirror of a new account" } : error);
 
+const forgottenOn = (site: string, rows: ReadonlyArray<Registered>, identities: ReadonlyArray<{ readonly account: string }>) =>
+  rows.flatMap((row) => (row.integration === site && row.held !== undefined && !isConnected(row) && !identities.some(({ account }) => account === row.account) ? [row.account] : []));
+
 type Moved = { readonly _tag: "Moved" };
 
 const moved: Moved = { _tag: "Moved" };
@@ -66,6 +69,7 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
       const turns = yield* AccountTurns;
       const fence = yield* FenceStore;
       const stores = yield* DeviceStores;
+      const journal = yield* DeviceJournal;
       const mirror = yield* Mirror;
 
       const logged = <A, E>(what: string, work: Effect.Effect<A, E>) =>
@@ -155,6 +159,8 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
           yield* unchanging(account);
           if (row !== undefined) yield* created(account);
           const withdrawn = ended(account, left, (held) => held.withdrawn(attempt));
+          const deleted = row === undefined ? forgottenOn(integration, rows, yield* fence.use((held) => held.identities)) : [];
+          if (deleted.length > 0) yield* Effect.mapError(journal.use((held) => held.takeOver(account, deleted)), storeLockedBy);
           const announced = yield* Effect.onError(fence.use((held) => (row === undefined ? held.claimed(attempt, person, accounts, label) : held.rejoined(attempt, account, number, person.scope))), () => withdrawn);
           if (announced === "taken") return moved;
           if (announced === "ended") return { _tag: "Ended" };
@@ -164,6 +170,7 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
             yield* withdrawn;
             return answer._tag === "Unpublished" ? yield* storeRefused : answer;
           }
+          if (deleted.length > 0) yield* logged("The used limits of a deleted account could not be cleared", journal.use((held) => held.passedOn(deleted)));
           yield* opened(account);
           yield* ended(account, left, (held) => held.finished(attempt));
           return answer;

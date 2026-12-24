@@ -7,7 +7,10 @@
     "createUpdaterArtifacts": true,
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/macos/icon.icns", "icons/icon.ico"],
     "externalBin": ["binaries/ownmcp-engine"],
-    "resources": { "../target/ownmcp-repair/repair.txt": "repair.txt" },
+    "resources": {
+      "../target/ownmcp-repair/repair.txt": "repair.txt",
+      "../../../docs/guides/local.md": "guides/local.txt"
+    },
     "macOS": { "signingIdentity": "-", "hardenedRuntime": false },
     "linux": { "deb": { "desktopTemplate": "linux/main.desktop", "postRemoveScript": "linux/postrm", "depends": ["libayatana-appindicator3-1", "xvfb", "xauth", "openbox"] } },
     "windows": {

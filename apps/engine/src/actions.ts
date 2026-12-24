@@ -3,11 +3,11 @@ import type { AccountConnectRequest, AccountConnectState } from "@ownmcp/contrac
 import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, integrationList, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
-import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
+import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, integrationList, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
-import { type Connected, type LocalDefinition, localClients, type Undone } from "@ownmcp/actions/clients";
+import { type Connected, type Disconnected, type LeftReason, type LocalDefinition, localClients } from "@ownmcp/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
 import { accountEffective, connectAccount, deleteAccountData, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
@@ -21,7 +21,7 @@ import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRe
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedOverKnown } from "./policy.ts";
 import { exportSettings, importSettings } from "./portable-settings.ts";
-import { type ActionCaller, actionCaller, desktop, opensNothing, owner, Principal, Profiles, stdio } from "./profiles.ts";
+import { type ActionCaller, actionCaller, desktop, type Entries, opensNothing, owner, Principal, Profiles, type Returning, stdio } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
 import { reclaimStorage, showStorage } from "./storage-actions.ts";
@@ -54,6 +54,47 @@ const programOf = (client: LocalDefinition["id"]) => {
   return definition === undefined ? client : (readersOf(system, definition)[0] ?? client);
 };
 
+const entriesIn = ({ profileIn }: Configurator) =>
+  Effect.map(
+    Effect.forEach(
+      localClients.filter(({ id }) => programOf(id) === id),
+      (definition) => Effect.map(Effect.result(profileIn(definition)), (named) => [definition.id, named] as const),
+    ),
+    (read) => ({
+      entries: Object.fromEntries(read.map(([program, named]) => [program, Result.getOrUndefined(named)])) satisfies Entries,
+      unread: read.flatMap(([program, named]) => (Result.isFailure(named) ? [program] : [])),
+    }),
+  );
+
+const nameOf = (program: string) => localClients.find(({ id }) => id === program)?.name ?? program;
+
+const namesOf = (programs: ReadonlyArray<string>) => programs.map((program) => `${nameOf(program)} (${program})`).join(" and ");
+
+const askedFirst = (text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/others"] });
+
+const sharedWith = (others: ReadonlyArray<string>) => askedFirst(`The same profile also belongs to ${namesOf(others)}, which would be disconnected too. Nothing was changed. Set others to true to disconnect all of them.`);
+
+const returningTo = ({ returning, unread }: Returning) => {
+  const unsure = unread.length === 0 ? [] : [`OwnMCP cannot read the settings of ${namesOf(unread)}. If ${unread.map(nameOf).join(" or ")} still uses this profile, it gets its access back too.`];
+  return returning.length === 0
+    ? askedFirst(`This profile is disconnected, and ${unsure.join("")} Nothing was changed. Set others to true to connect anyway, or choose another profile.`)
+    : askedFirst([`This profile is disconnected, and it also belongs to ${namesOf(returning)}, which would get its access back too.`, ...unsure, "Nothing was changed. Set others to true to connect all of them, or choose another profile."].join(" "));
+};
+
+const leftBecause = (error: CatalogError): LeftReason => {
+  if (error._tag === "ClientRegistrationChanged") return "changed";
+  return error._tag === "ConfigUnreadable" || error._tag === "InvalidConfig" ? "unreadable" : "failed";
+};
+
+const hintedFor = Duration.days(30);
+
+const usedByHand = (profiles: ReadonlyArray<ClientProfile>, ended: ReadonlyArray<string>, now: DateTime.Utc) => {
+  const names = profiles.flatMap(({ id, label }) => (ended.includes(id) && label !== undefined ? [label] : []));
+  return profiles.some(
+    ({ id, label, usedAt, disconnected }) => id === defaultProfile && disconnected !== true && label !== undefined && names.includes(label) && usedAt !== undefined && DateTime.isGreaterThan(DateTime.addDuration(usedAt, hintedFor), now),
+  );
+};
+
 const attemptedBy = Effect.gen(function* () {
   const principal = yield* Principal;
   return principal._tag === "Owner" ? { kind: "owner" as const, face: yield* CallerFace } : { kind: "assistant" as const, profile: principal.profile };
@@ -65,7 +106,7 @@ const recorded = <A, R, O>(change: Effect.Effect<A, CatalogError, R>, outcomeOf:
     return yield* activity.recorded(yield* attemptedBy, change, outcomeOf, attempted);
   });
 
-const managedOf = ({ state, reason }: Extract<Connected | Undone, { readonly state: "client_managed" }>) => ({ kind: "returned" as const, state, reason });
+const managedOf = ({ state, reason }: Extract<Connected | Disconnected, { readonly state: "client_managed" }>) => ({ kind: "returned" as const, state, reason });
 
 const distinct = (ids: ReadonlyArray<string>) => new Set(ids).size;
 
@@ -118,7 +159,14 @@ const handlers = {
     Effect.gen(function* () {
       const profiles = yield* Profiles;
       const caller = yield* Principal;
-      return { profiles: caller._tag === "Owner" ? yield* profiles.all : Option.toArray(yield* profiles.find(caller.profile)) };
+      if (caller._tag !== "Owner") return { profiles: Option.toArray(yield* profiles.find(caller.profile)) };
+      const programsOf = yield* profiles.programsOf;
+      return {
+        profiles: (yield* profiles.all).map((profile) => {
+          const programs = programsOf(profile.id);
+          return programs.length === 0 ? profile : { ...profile, programs };
+        }),
+      };
     }),
   "client group": ({ id, desktopControl }) =>
     recorded(
@@ -145,7 +193,7 @@ const handlers = {
       (outcome) => ({ action: "client grant", target: request.grant.principal, outcome }),
     ),
   "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
-  "client connect": ({ client, profile }) =>
+  "client connect": ({ client, profile, others = false }) =>
     Effect.flatMap(profile === undefined ? Profiles.use(({ chosenFor }) => chosenFor(programOf(client))) : Effect.succeed(profile), (id) =>
       recorded(
         configured((configurator) =>
@@ -153,18 +201,40 @@ const handlers = {
             const definition = yield* definitionOf(client);
             const profiles = yield* Profiles;
             const program = programOf(client);
+            const { entries, unread } = yield* entriesIn(configurator);
+            const back = yield* profiles.returningWith(id, program, entries, unread);
+            const { returning } = back;
+            if (returning.length + back.unread.length > 0 && !others) return yield* Effect.fail(returningTo(back));
             const result = yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id, program) });
             if (result.state === "unresolved") return result;
-            return { ...result, ...(id === program ? {} : { profile: id }), ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}) };
+            return {
+              ...result,
+              ...(id === program ? {} : { profile: id }),
+              ...(returning.length === 0 ? {} : { alsoConnected: returning }),
+              ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}),
+            };
           }),
         ),
         endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),
         (outcome) => ({ action: "client connect", target: client, profile: id, outcome }),
       ),
     ),
-  "client undo": ({ client }) =>
+  "client undo": ({ client, others = false }) =>
     recorded(
-      configured((configurator) => Effect.flatMap(definitionOf(client), (definition) => configurator.undo({ client: definition }))),
+      Effect.gen(function* () {
+        const definition = yield* definitionOf(client);
+        const program = programOf(client);
+        const { entries } = yield* Effect.catch(configured(entriesIn), (error) => (error._tag === "GrantDenied" ? Effect.fail(error) : Effect.succeed({ entries: {}, unread: [] })));
+        const profiles = yield* Profiles;
+        const ended = yield* Effect.catchTag(profiles.disconnect({ program, entries, withOthers: others }), "ProfileShared", (shared) => Effect.fail(sharedWith(shared.others)));
+        const undone = yield* Effect.catch(configured(({ undo }) => undo({ client: definition })), (error) => Effect.succeed({ state: "entry_left" as const, reason: leftBecause(error) }));
+        return {
+          ...undone,
+          ...(ended.others.length === 0 ? {} : { alsoDisconnected: ended.others }),
+          ...(ended.stray === undefined ? {} : { closedProfile: ended.stray }),
+          ...(usedByHand(yield* profiles.all, [yield* profiles.chosenFor(program), ...ended.profiles], yield* DateTime.now) ? { maybeByHand: defaultProfile } : {}),
+        };
+      }),
       endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),
       (outcome) => ({ action: "client undo", target: client, outcome }),
     ),

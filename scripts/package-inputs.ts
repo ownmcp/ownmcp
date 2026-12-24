@@ -2,10 +2,11 @@ import { $ } from "bun";
 
 const macosPackage: readonly RegExp[] = [
   /^\.github\/workflows\/(release|update-drill)\.yml$/u,
-  /^scripts\/(release\/|(rust-toolchain|package-inputs)\.ts$)/u,
+  /^scripts\/(release\/|(rust-toolchain|package-inputs|tested-trees)\.ts$)/u,
   /^release\//u,
   /^apps\/desktop\/(src-tauri\/|crates\/|Cargo\.|rust-toolchain|package\.json$)/u,
-  /^apps\/engine\/(build\.ts$|launcher\/|package\.json$|src\/version\.ts$|test\/(installed|harness|cross-open-controls\.mjs$))/u,
+  /^apps\/engine\/(build\.ts$|launcher\/|package\.json$|src\/version\.ts$|test\/(installed|harness|guides\.ts$|cross-open-controls\.mjs$))/u,
+  /^docs\/guides\//u,
   /^packages\/(sqlcipher\/|icu\/|mirror\/(selection\.ts|test\/search-corpus\.json)$)/u,
   /^(bun\.lock|bunfig\.toml|package\.json)$/u,
   /^patches\//u,

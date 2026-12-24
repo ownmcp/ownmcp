@@ -70,7 +70,7 @@ type WatchedEvent = ({ readonly _tag: "Shortcut" } | { readonly _tag: "Viewport"
 const SIDEBAR_PARTS = "[data-slot=sidebar], [data-slot=sidebar-edge]"
 
 /** Watches the window for the shortcut and the viewport for the mobile breakpoint. */
-const WatchSidebar = Mount.makeStream("WatchSidebar", {}, (node: HTMLElement) =>
+const WatchSidebar = Mount.makeStream("WatchSidebar", { beforeCommit: true }, (node: HTMLElement) =>
   Stream.callback<WatchedEvent>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
@@ -356,7 +356,7 @@ const EDGE_STEP = 16
 const edgeNumber = (node: HTMLElement, name: string) => Number(node.getAttribute(name))
 
 /** Turns pointer drags and arrow, Home and End keys on the edge into widths within its bounds. */
-const WatchEdge = Mount.makeStream("WatchSidebarEdge", {}, (node: HTMLElement) =>
+const WatchEdge = Mount.makeStream("WatchSidebarEdge", { beforeCommit: true }, (node: HTMLElement) =>
   Stream.callback<EdgeMove>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {

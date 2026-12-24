@@ -29,6 +29,12 @@ describe("what the command line says about a connect", () => {
     expect(connectReport({ state: "already_configured", destination, profile: "work" }, { client: "claude-code" })).toBe(`Claude Code is already connected through ${destination}.\n\nClaude Code uses the work profile in OwnMCP.`);
   });
 
+  test("names an assistant that has its access back with it", () => {
+    expect(connectReport({ state: "already_configured", destination, alsoConnected: ["codex-cli"] }, { client: "claude-code" })).toBe(
+      `Claude Code is already connected through ${destination}.\n\nCodex uses the same profile, so it has its access back too.`,
+    );
+  });
+
   test("says that a profile has no access and where a person changes that", () => {
     expect(connectReport({ state: "already_configured", destination, profile: "work", withoutAccess: "work" }, { client: "claude-code" })).toBe(
       `Claude Code is already connected through ${destination}.\n\nThe work profile has no access to any accounts. Open OwnMCP, go to Assistants, and choose which accounts it can use.`,
@@ -39,7 +45,13 @@ describe("what the command line says about a connect", () => {
 describe("what the command line says about an undo", () => {
   test("gives the command that removes the entry", () => {
     expect(undoReport({ state: "client_managed", destination, reason: "shared_file", step: { kind: "remove", key: step.key, command: ["claude", "mcp", "remove", "ownmcp"], after: "Start again." } }, { client: "claude-code" })).toBe(
-      "Claude Code is still connected.\n\nRun this command:\n\n  claude mcp remove ownmcp\n\nStart again.",
+      "Claude Code is disconnected from OwnMCP. Its settings still have the entry for OwnMCP.\n\nRun this command:\n\n  claude mcp remove ownmcp\n\nStart again.",
+    );
+  });
+
+  test("says that access ended also when the entry stays, names each other assistant and profile that ended with it, and hints at a setup by hand", () => {
+    expect(undoReport({ state: "entry_left", reason: "changed", alsoDisconnected: ["codex-cli"], closedProfile: "work", maybeByHand: "default" }, { client: "claude-code" })).toBe(
+      'Claude Code is disconnected from OwnMCP. The entry for OwnMCP in its settings was changed, so OwnMCP left it as it is.\n\nCodex used the same profile, so it is disconnected too.\n\nThe settings of Claude Code named the work profile, so OwnMCP ended the access of that profile too.\n\nA program that gives the same name used the default profile in the last 30 days. It may be a second setup that was made by hand, for example in a project folder, and it may still have access. To end that access, open OwnMCP, go to Assistants, and set its accounts and "New accounts" to "No access".',
     );
   });
 });

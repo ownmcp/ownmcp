@@ -8,6 +8,7 @@
 /scripts/main-packages.ts @stickerdaniel
 /scripts/macos-jobs.test.ts @stickerdaniel
 /scripts/required.ts @stickerdaniel
+/scripts/tested-trees.ts @stickerdaniel
 /scripts/train.ts @stickerdaniel
 /scripts/train-merges.ts @stickerdaniel
 /eslint.config.ts @stickerdaniel

@@ -135,6 +135,13 @@ export const decodeDocument = (format: Format, text: string): Decoded => {
   return { _tag: "Decoded", entry: withoutDefaults(servers[alias]) };
 };
 
+export const decodeLoosely = (format: Format, text: string): Decoded => {
+  const strict = decodeDocument(format, text);
+  if (strict._tag === "Decoded" || format.format !== "json") return strict;
+  const loose = relaxed(text);
+  return decodeDocument(format, loose.trim() === "" ? "{}" : loose);
+};
+
 export const isSwitchedOff = (entry: Json | undefined) => isObject(entry) && entry["enabled"] === false;
 
 export const commandOf = (entry: Json | undefined) => (isObject(entry) ? entry["command"] : undefined);

@@ -39,7 +39,30 @@ const parseRetryAfter = (form: keyof typeof datePatterns, value: string) => {
   return instant(weekday, second.trim(), first, Number(fourth), third);
 };
 
+const blocksOf = (guide: string) =>
+  guide.split(/\n{2,}/u).flatMap((block) => (/^ {4}\S/u.test(block) ? [block.split("\n").map((line) => line.trim()).join("\n").trim()] : []));
+
+const sectionIn = async (page: Response, id: string) => {
+  const title: string[] = [];
+  const blocks: string[] = [];
+  await new HTMLRewriter()
+    .on(`section#${id} h1`, { text: ({ text }) => void title.push(text) })
+    .on(`section#${id} pre`, { element: () => void blocks.push(""), text: ({ text }) => void blocks.push((blocks.pop() ?? "") + text) })
+    .transform(page)
+    .text();
+  return { title: title.join(""), blocks: blocks.map((block) => block.trim().replaceAll("&quot;", '"')) };
+};
+
 describe("fixture site routes", () => {
+  test("serves /en/docs with the title and every command of docs/guides/local.md in the section local", async () => {
+    const guide = readFileSync(new URL("../../docs/guides/local.md", import.meta.url), "utf8");
+    const page = await fetch(`${fixture.site.origin}/en/docs`);
+    expect([page.status, page.headers.get("content-type")]).toEqual([200, "text/html"]);
+    const seen = await sectionIn(page, "local");
+    expect(seen).toEqual({ title: guide.split("\n")[0]?.replace("# ", "") ?? "", blocks: blocksOf(guide) });
+    expect(seen.blocks.length).toBeGreaterThan(0);
+  });
+
   test("answers 429 with Retry-After in each form, 120 seconds ahead", async () => {
     const { origin } = fixture.site;
     const earliest = Math.floor(Date.now() / 1000) * 1000;
