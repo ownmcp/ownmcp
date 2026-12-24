@@ -42,6 +42,7 @@ import { layerSettings } from "./settings.ts";
 import { recipe } from "./recipe.ts";
 import { stdio } from "./shim.ts";
 import { ShellControl, SupervisorChannel, supervisorChannel } from "./supervised.ts";
+import { escapingConsole } from "./terminal.ts";
 import type { Toolbox } from "./tools.ts";
 import { Transport } from "./transport.ts";
 import { version } from "./version.ts";
@@ -173,7 +174,7 @@ const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<
     ]),
   );
 
-const publicCommand = (commands: Commands) => Command.make("ownmcp").pipe(Command.withSubcommands([...commands, recipe]));
+const publicCommand = (commands: Commands) => Command.make("ownmcp").pipe(Command.withSubcommands([...commands, recipe]), Command.provideEffect(Console.Console, escapingConsole));
 
 const reported = (cause: Cause.Cause<unknown>) => {
   if (Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))) return Effect.void;
