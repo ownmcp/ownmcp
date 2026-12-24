@@ -266,6 +266,10 @@ export const catalog: {
     readonly StoreLocked: {
         readonly code: "store_locked";
         readonly summary: "A store this call needs is locked.";
+        readonly details: (input: {
+            readonly _tag: "StoreLocked";
+            readonly keyringLocked?: true;
+        }) => ReadonlyArray<Detail>;
         readonly next: (input: {
             readonly _tag: "StoreLocked";
             readonly keyringLocked?: true;
