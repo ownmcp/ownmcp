@@ -26,23 +26,16 @@ describe("the error catalog", () => {
       UpstreamChanged: "upstream_changed",
       OutcomeUnknown: "outcome_unknown",
       AnswerUnreadable: "answer_unreadable",
-      DeviceOffline: "device_offline",
-      RecordingOff: "recording_off",
       Redirected: "redirected",
       GrantDenied: "grant_denied",
       RecipeRemoved: "recipe_removed",
-      BridgeIncompatible: "bridge_incompatible",
       ResultTooLarge: "result_too_large",
       DesktopAppNotRunning: "desktop_app_not_running",
       InstallationUnavailable: "installation_unavailable",
-      CaptureUnavailable: "capture_unavailable",
       AccountPaused: "account_paused",
       AccountDisconnected: "account_disconnected",
       AccountRequired: "account_required",
-      IntegrationDisabled: "integration_disabled",
-      CapabilityNotGranted: "capability_not_granted",
       CursorExpired: "cursor_expired",
-      ProviderOrderViolation: "provider_order_violation",
       SettingRefused: "setting_refused",
       StorageFull: "storage_full",
       StoreLocked: "store_locked",
@@ -186,12 +179,9 @@ describe("the advice of a refusal by grant, scope, pause or limit", () => {
 
   test.each<[ToolResultError, string]>([
     [{ _tag: "GrantDenied" }, askTheUser],
-    [{ _tag: "CapabilityNotGranted" }, "Correct the input, then call again."],
     [{ _tag: "OriginDenied" }, "The integration needs a repair. Do not call it again until it is updated."],
-    [{ _tag: "RecordingOff" }, askTheUser],
     [{ _tag: "AccountPaused" }, askTheUser],
     [{ _tag: "AccountDisconnected", accounts: ["a"] }, askTheUser],
-    [{ _tag: "IntegrationDisabled" }, askTheUser],
     [{ _tag: "OutsideSchedule", reason: "noRule" }, askTheUser],
     [{ _tag: "OutsideSchedule", reason: "noJointOpening" }, askTheUser],
     [{ _tag: "RateLimited", reason: "shareExpired" }, askTheUser],
@@ -215,7 +205,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(53 * 53);
+    expect(pairs).toHaveLength(46 * 46);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable")
