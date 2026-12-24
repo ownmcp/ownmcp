@@ -248,7 +248,7 @@ export const connectedAs = async (engine: ConnectEngine, browser: ScriptedBrowse
   browser.signsIn(subject);
   browser.closes();
   const reply = await engine.ends(attempt);
-  if (!("state" in reply) || reply.state !== "connected") throw new Error(`The account did not connect: ${JSON.stringify(reply)}.`);
+  if (!("state" in reply) || reply.state !== "connected" || reply.account === undefined) throw new Error(`The account did not connect: ${JSON.stringify(reply)}.`);
   return reply.account;
 };
 

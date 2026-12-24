@@ -81,8 +81,8 @@ export const grantedIn = (root: string, levels: { readonly [account: string]: Le
   fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }], grants: [grant] }));
 };
 
-export const assistantAt = async (target: Parameters<typeof mcpAt>[0]) => {
-  const client = await mcpAt(target, "default");
+export const assistantAt = async (target: Parameters<typeof mcpAt>[0], profile = "default") => {
+  const client = await mcpAt(target, profile);
   closers.push(async () => client.close());
   const outcome = async (name: string, input: Parameters<typeof client.called>[1]) => {
     const reply = await client.called(name, input);

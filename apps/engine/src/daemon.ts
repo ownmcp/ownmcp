@@ -232,7 +232,7 @@ const terminated = Effect.callback<string>((resume) => {
 });
 
 const instructions =
-  "OwnMCP gives you the user's own accounts on this device. Only the user can change what you see, in the OwnMCP app: the Accounts page adds an account, and your page under Assistants allows accounts for you and lets you change OwnMCP settings, such as limits. When something is missing or refused, tell the user which page to open.";
+  "OwnMCP gives you the user's own accounts on this device. Only the user can change what you see, in the OwnMCP app: the Accounts page adds an account, and your page under Assistants allows accounts for you and lets you change OwnMCP settings, such as limits. If you may change OwnMCP settings, you can also start the sign-in for a new or a signed-out account yourself. When something else is missing or refused, tell the user which page to open.";
 
 type Serve = (duplex: Duplex) => Effect.Effect<void>;
 

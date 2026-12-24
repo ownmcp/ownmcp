@@ -3,6 +3,7 @@ import type { AccountConnectState, ConnectFinish, ConnectPhase, RunningConnect }
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { markOf } from "@ownmcp/core/account";
 import { type Attempt, type AttemptEvent, next } from "@ownmcp/core/connect";
+import { grantDenied } from "@ownmcp/core/grant";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import type { Person } from "@ownmcp/mirror/fence";
 import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Latch, Layer, Option, Result, Schedule, Scope } from "effect";
@@ -20,12 +21,19 @@ import { besideSaved, foundIn, refusedWith, type Reports, type SignInEvidence, t
 
 export type ConnectTarget = { readonly integration: string; readonly label?: string | undefined } | { readonly account: string };
 
+export type View = { readonly sees: (account: string) => boolean; readonly manages: (account: string) => boolean };
+
+export type Guest = { readonly profile: string; readonly view: Effect.Effect<View | undefined, CatalogError> };
+
 export type Connects = {
   readonly start: (target: ConnectTarget) => Effect.Effect<AccountConnectState, CatalogError>;
   readonly follow: (attempt: string, known?: ConnectPhase) => Effect.Effect<AccountConnectState, CatalogError>;
   readonly present: (attempt: string) => Effect.Effect<AccountConnectState, CatalogError>;
   readonly cancel: (attempt: string) => Effect.Effect<AccountConnectState, CatalogError>;
   readonly running: Effect.Effect<ReadonlyArray<RunningConnect>>;
+  readonly startFor: (guest: Guest, target: ConnectTarget) => Effect.Effect<AccountConnectState, CatalogError>;
+  readonly followFor: (guest: Guest, attempt: string, known?: ConnectPhase) => Effect.Effect<AccountConnectState, CatalogError>;
+  readonly givenUp: (account: string) => Effect.Effect<void>;
   readonly ended: (account: string) => Effect.Effect<void>;
   readonly repairs: (account: string) => Effect.Effect<boolean>;
 };
@@ -41,6 +49,9 @@ type Held = {
   readonly target: Add | Repair;
   readonly steps: Deferred.Deferred<Fiber.Fiber<void>>;
   readonly finished: Latch.Latch;
+  readonly readers: Set<string>;
+  prepared: boolean;
+  givenUp: boolean;
   state: Attempt<SignInEvidence>;
   changed: Latch.Latch;
   endedAt: number;
@@ -64,9 +75,23 @@ const networkUnavailable: CatalogError = { _tag: "NetworkUnavailable" };
 
 const refusedAt = (path: string, text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: [path] });
 
-const remaining = ({ account, held }: Registered) => {
-  if (held?._tag === "Deleting") return Effect.fail(refusedAt("/account", "This account is being deleted. A new sign-in adds a new account."));
-  return held?._tag === "Erased" ? Effect.fail(unknownAccount(account)) : Effect.void;
+const remaining = ({ account, held }: Registered): Result.Result<void, CatalogError> => {
+  if (held?._tag === "Deleting") return Result.fail(refusedAt("/account", "This account is being deleted. A new sign-in adds a new account."));
+  return held?._tag === "Erased" ? Result.fail(unknownAccount(account)) : Result.void;
+};
+
+const repairNeeded = ({ account, held }: Registered): Result.Result<void, CatalogError> => {
+  switch (held?._tag) {
+    case "Disconnected":
+      return Result.fail(refusedAt("/account", "The user disconnected this account. Ask the user to connect it in the OwnMCP app."));
+    case "Paused":
+      return Result.fail({ _tag: "AccountPaused" });
+    case "Active":
+      if (markOf(held) !== undefined || held.unauthorizedAt !== undefined) return Result.void;
+      return Result.fail(refusedAt("/account", "The site shows this account as signed in, so a new sign-in changes nothing. Call its tools. If they still answer SignedOut or AccountCheckpoint, ask the user to open the account in the OwnMCP app."));
+    default:
+      return Result.void;
+  }
 };
 
 const refused = (error: CatalogError): Event => ({ _tag: "Refused", error });
@@ -76,7 +101,7 @@ const endedByEngine: Event = { _tag: "Cancel", by: "engine" };
 const absent = Effect.fail<CatalogError>({ _tag: "StoreLocked" });
 
 export const Connects = Context.Reference<Connects>("ownmcp/engine/Connects", {
-  defaultValue: () => ({ start: () => absent, follow: () => Effect.fail(receiptUnavailable), present: () => Effect.fail(receiptUnavailable), cancel: () => Effect.fail(receiptUnavailable), running: Effect.succeed([]), ended: () => Effect.void, repairs: () => Effect.succeed(false) }),
+  defaultValue: () => ({ start: () => absent, follow: () => Effect.fail(receiptUnavailable), present: () => Effect.fail(receiptUnavailable), cancel: () => Effect.fail(receiptUnavailable), startFor: () => absent, followFor: () => Effect.fail(receiptUnavailable), givenUp: () => Effect.void, running: Effect.succeed([]), ended: () => Effect.void, repairs: () => Effect.succeed(false) }),
 });
 
 const followWithin = Duration.seconds(25);
@@ -116,6 +141,20 @@ const isFailing = (event: Event) => event._tag === "Refused" || (event._tag === 
 const isNamed = (event: Event) => event._tag === "Refused" && event.error._tag === "InputInvalid";
 
 const isOver = ({ state }: Held) => state._tag === "Ended";
+
+const holdsAt = (now: number, { state, prepared, givenUp, endedAt }: Held) => {
+  if (state._tag !== "Ended" || now - endedAt >= keptFor) return false;
+  switch (state.result._tag) {
+    case "Connected":
+      return false;
+    case "Cancelled":
+      return givenUp || state.result.by !== "engine";
+    case "Failed":
+      return prepared && state.result.error._tag !== "BrowserMissing";
+  }
+};
+
+const lastIn = (held: ReadonlyArray<Held>) => held.reduce<Held | undefined>((last, one) => (last === undefined || one.endedAt >= last.endedAt ? one : last), undefined);
 
 const phaseOf = ({ state, attempt }: Held, busy: boolean): Result.Result<AccountConnectState, CatalogError> => {
   switch (state._tag) {
@@ -167,6 +206,7 @@ const make = Effect.gen(function* () {
       const state = next(held.state, event);
       if (state === held.state) return false;
       held.state = state;
+      held.prepared ||= state._tag !== "Ended";
       held.endedAt = now;
       const { changed } = held;
       held.changed = Latch.makeUnsafe();
@@ -247,7 +287,7 @@ const make = Effect.gen(function* () {
         if ((yield* mirror.current)._tag === "Unavailable") yield* stores.ensure;
         yield* saved.inSettledTurn(account, Effect.void);
         const row = yield* rowOf;
-        if (row !== undefined) yield* remaining(row);
+        if (row !== undefined) yield* Effect.fromResult(remaining(row));
         if ((yield* fence.use((held) => held.pending)).some((held) => held.account === account)) return yield* Effect.fail(refusedAt("/account", "OwnMCP still deletes data of this account. Try again once that is done."));
         if (row?.held?.connection !== connection) return yield* Effect.fail(sessionUnavailable);
         const identity = (yield* fence.use((held) => held.identities)).find((held) => held.account === account);
@@ -334,63 +374,124 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const begin = (target: Add | Repair) => {
+    const held: Held = {
+      attempt: Bun.randomUUIDv7(),
+      target,
+      steps: Deferred.makeUnsafe(),
+      finished: Latch.makeUnsafe(),
+      readers: new Set(),
+      prepared: false,
+      givenUp: false,
+      state: { _tag: "Preparing" },
+      changed: Latch.makeUnsafe(),
+      endedAt: 0,
+    };
+    const former = formerOf(target);
+    attempts.set(held.attempt, held);
+    const way = target.kind === "add" ? adding(held.attempt, target, former) : repairing(target, former);
+    return Effect.as(Effect.map(leases.fork(way.key, run(held, way)), (fiber) => fiber.addObserver(() => held.finished.openUnsafe())), held);
+  };
+
   const begun = (target: Add | Repair) =>
     Effect.uninterruptible(
       Effect.suspend(() => {
         const live = liveIn(joinedBy(target));
-        if (live !== undefined) return seen(live);
-        const held: Held = {
-          attempt: Bun.randomUUIDv7(),
-          target,
-          steps: Deferred.makeUnsafe(),
-          finished: Latch.makeUnsafe(),
-          state: { _tag: "Preparing" },
-          changed: Latch.makeUnsafe(),
-          endedAt: 0,
-        };
-        const former = formerOf(target);
-        attempts.set(held.attempt, held);
-        const way = target.kind === "add" ? adding(held.attempt, target, former) : repairing(target, former);
-        const working = Effect.map(leases.fork(way.key, run(held, way)), (fiber) => fiber.addObserver(() => held.finished.openUnsafe()));
-        return Effect.andThen(working, seen(held));
+        return live === undefined ? Effect.flatMap(begin(target), seen) : seen(live);
       }),
     );
 
-  const signedInWith = (integration: string, path: string, missing: CatalogError) => {
+  const signedInWith = (integration: string, path: string, missing: CatalogError): Result.Result<CompiledRecipe, CatalogError> => {
     const recipe = recipes.of(integration);
-    if (Option.isNone(recipe)) return Effect.fail(missing);
-    return recipe.value.document.auth.kind === "anonymous" ? Effect.fail(refusedAt(path, "This site needs no sign-in.")) : Effect.succeed(recipe.value);
+    if (Option.isNone(recipe)) return Result.fail(missing);
+    return recipe.value.document.auth.kind === "anonymous" ? Result.fail(refusedAt(path, "This site needs no sign-in.")) : Result.succeed(recipe.value);
   };
 
-  const placeFree = (rows: ReadonlyArray<Registered>, integration: string) => (rows.some((row) => row.integration === integration && isConnected(row)) ? Effect.fail(limitReached) : Effect.void);
+  const connectedAt = (rows: ReadonlyArray<Registered>, integration: string) => rows.filter((row) => row.integration === integration && isConnected(row));
 
-  const startAdd = (integration: string, label: string | undefined) =>
-    Effect.gen(function* () {
+  const placeFree = (rows: ReadonlyArray<Registered>, integration: string): Result.Result<void, CatalogError> => (connectedAt(rows, integration).length > 0 ? Result.fail(limitReached) : Result.void);
+
+  const addIn = (rows: ReadonlyArray<Registered>, integration: string, label: string | undefined) =>
+    Result.gen(function* () {
       const recipe = yield* signedInWith(integration, "/integration", unknownIntegration(integration));
-      yield* placeFree(yield* registry.known, integration);
-      yield* chromeThere;
-      return yield* begun({ kind: "add", integration, recipe, label });
+      yield* placeFree(rows, integration);
+      return { kind: "add", integration, recipe, label } satisfies Add;
     });
 
-  const startRepair = (account: string) =>
-    Effect.gen(function* () {
-      const rows = yield* registry.known;
+  const repairIn = (rows: ReadonlyArray<Registered>, account: string) =>
+    Result.gen(function* () {
       const row = rows.find((held) => held.account === account);
-      if (row === undefined) return yield* Effect.fail(unknownAccount(account));
-      if (row.held === undefined) return yield* Effect.fail(refusedAt("/account", "This version does not support this account."));
+      if (row === undefined) return yield* Result.fail(unknownAccount(account));
+      if (row.held === undefined) return yield* Result.fail(refusedAt("/account", "This version does not support this account."));
       yield* remaining(row);
       const { integration } = row;
       const recipe = yield* signedInWith(integration, "/account", { _tag: "RecipeRemoved" });
       if (!isConnected(row)) yield* placeFree(rows, integration);
-      yield* chromeThere;
-      return yield* begun({ kind: "repair", account, integration, recipe, connection: row.held.connection, connected: isConnected(row) });
+      return { kind: "repair", account, integration, recipe, connection: row.held.connection, connected: isConnected(row) } satisfies Repair;
     });
+
+  const targetIn = (rows: ReadonlyArray<Registered>, target: ConnectTarget): Result.Result<Add | Repair, CatalogError> => ("account" in target ? repairIn(rows, target.account) : addIn(rows, target.integration, target.label));
 
   const start: Connects["start"] = (target) =>
     Effect.suspend(() => {
       const live = liveIn("account" in target ? repairsOf(target.account) : addsOf(target.integration));
       if (live !== undefined) return seen(live);
-      return "account" in target ? startRepair(target.account) : startAdd(target.integration, target.label);
+      return Effect.gen(function* () {
+        if ("integration" in target) yield* Effect.fromResult(signedInWith(target.integration, "/integration", unknownIntegration(target.integration)));
+        const found = yield* Effect.fromResult(targetIn(yield* registry.known, target));
+        yield* chromeThere;
+        return yield* begun(found);
+      });
+    });
+
+  type Choice = Result.Result<{ readonly held: Held } | { readonly begins: Add | Repair }, CatalogError>;
+
+  const repairFor = (view: View, rows: ReadonlyArray<Registered>, account: string, now: number): Choice => {
+    const row = rows.find((held) => held.account === account);
+    if (row === undefined || !view.manages(account)) return Result.fail(grantDenied);
+    const same = [...repairsOf(account), ...(isConnected(row) ? [] : addsOf(row.integration))];
+    const held = liveIn(same) ?? lastIn(same);
+    if (held !== undefined && (!isOver(held) || holdsAt(now, held))) return Result.succeed({ held });
+    return Result.flatMap(repairNeeded(row), () => Result.map(repairIn(rows, account), (begins) => ({ begins })));
+  };
+
+  const addFor = (view: View, rows: ReadonlyArray<Registered>, { integration, label }: Exclude<ConnectTarget, { readonly account: string }>, now: number): Choice => {
+    const connected = connectedAt(rows, integration);
+    if (connected.some(({ account }) => !view.sees(account))) return Result.fail(grantDenied);
+    const live = liveIn(addsOf(integration));
+    if (live !== undefined) return Result.succeed({ held: live });
+    if (connected.length > 0) return Result.fail(limitReached);
+    const same = among((target) => target.integration === integration);
+    const held = liveIn(same) ?? lastIn(same);
+    if (held === undefined || (isOver(held) && !holdsAt(now, held))) return Result.map(addIn(rows, integration, label), (begins) => ({ begins }));
+    return held.target.kind === "repair" && !view.manages(held.target.account) ? Result.fail(grantDenied) : Result.succeed({ held });
+  };
+
+  const answerTo = (view: View, rows: ReadonlyArray<Registered>, held: Held) =>
+    Result.mapBoth(seenIn(held), {
+      onSuccess: (phase): AccountConnectState => (phase.state === "connected" && phase.account !== undefined && !view.sees(phase.account) ? { state: "connected", attempt: phase.attempt } : phase),
+      onFailure: (error): CatalogError => (error._tag === "AccountLimitReached" && connectedAt(rows, held.target.integration).some(({ account }) => !view.sees(account)) ? grantDenied : error),
+    });
+
+  const startFor: Connects["startFor"] = ({ profile, view: viewed }, target) =>
+    Effect.gen(function* () {
+      if ((yield* viewed) === undefined) return yield* Effect.fail(grantDenied);
+      const chrome = yield* Effect.result(chromeThere);
+      const rows = yield* registry.known;
+      const view = yield* viewed;
+      if (view === undefined) return yield* Effect.fail(grantDenied);
+      const now = yield* Clock.currentTimeMillis;
+      return yield* Effect.uninterruptible(
+        Effect.suspend(() => {
+          const choice = "account" in target ? repairFor(view, rows, target.account, now) : addFor(view, rows, target, now);
+          if (Result.isFailure(choice)) return Effect.fail(choice.failure);
+          if ("begins" in choice.success && Result.isFailure(chrome)) return Effect.fail(chrome.failure);
+          return Effect.flatMap("held" in choice.success ? Effect.succeed(choice.success.held) : begin(choice.success.begins), (held) => {
+            held.readers.add(profile);
+            return Effect.fromResult(answerTo(view, rows, held));
+          });
+        }),
+      );
     });
 
   const finishIn = (held: Held) => (held.state._tag === "Waiting" ? held.state.finish : undefined);
@@ -408,6 +509,22 @@ const make = Effect.gen(function* () {
       return yield* seen(held);
     });
 
+  const followFor: Connects["followFor"] = ({ profile, view: viewed }, attempt, known) => {
+    const allowed = Effect.gen(function* () {
+      const rows = yield* registry.known;
+      const view = yield* viewed;
+      const held = yield* heldOf(attempt);
+      if (view === undefined || !held.readers.has(profile) || (held.target.kind === "repair" && !view.manages(held.target.account))) return yield* Effect.fail(receiptUnavailable);
+      return { rows, view, held };
+    });
+    return Effect.gen(function* () {
+      const { held: before } = yield* allowed;
+      if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(another(before, known, finishIn(before)), followWithin));
+      const { rows, view, held } = yield* allowed;
+      return yield* Effect.suspend(() => Effect.fromResult(answerTo(view, rows, held)));
+    });
+  };
+
   const present: Connects["present"] = (attempt) =>
     Effect.gen(function* () {
       const held = yield* heldOf(attempt);
@@ -417,6 +534,12 @@ const make = Effect.gen(function* () {
 
   const stopped = (held: Held, by: "caller" | "engine") =>
     Effect.flatMap(moved(held, { _tag: "Cancel", by }), (moves) => (moves ? Effect.asVoid(Effect.forkDetach(Effect.flatMap(Deferred.await(held.steps), Fiber.interrupt))) : Effect.void));
+
+  const givenUp: Connects["givenUp"] = (account) =>
+    Effect.sync(() => {
+      const live = liveIn(repairsOf(account));
+      if (live !== undefined) live.givenUp = true;
+    });
 
   const ended: Connects["ended"] = (account) =>
     Effect.suspend(() => {
@@ -442,7 +565,7 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  return { start, follow, present, cancel, running, ended, repairs } satisfies Connects;
+  return { start, follow, present, cancel, startFor, followFor, givenUp, running, ended, repairs } satisfies Connects;
 });
 
 export const layerConnects = Layer.effect(Connects)(make);

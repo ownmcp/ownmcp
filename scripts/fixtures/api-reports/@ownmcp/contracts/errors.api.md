@@ -185,7 +185,7 @@ export const catalog: {
     };
     readonly GrantDenied: {
         readonly code: "grant_denied";
-        readonly summary: "OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Accounts page adds an account, and the page of this assistant under Assistants allows it.";
+        readonly summary: "OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Accounts page adds an account, and the page of this assistant under Assistants allows it. If you may change OwnMCP settings, account connect also starts the sign-in for a new account.";
         readonly next: () => NextAction;
     };
     readonly RecipeRemoved: {
