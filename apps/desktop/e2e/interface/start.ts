@@ -2,7 +2,7 @@ export type SeededState = "active" | "paused" | "signedOut" | "disconnected";
 
 export type Seeds = { readonly [label: string]: SeededState };
 
-export type Start = { readonly root: string; readonly accounts: Seeds; readonly chrome: boolean };
+export type Start = { readonly root: string; readonly accounts: Seeds; readonly chrome: boolean | "silent check" };
 
 export type Person = "a" | "b" | "nobody";
 
@@ -14,6 +14,6 @@ export type Order =
   | { readonly do: "signIn"; readonly subject: string; readonly account?: string }
   | { readonly do: "block" | "unblock"; readonly account: string }
   | { readonly do: "person"; readonly person: Person }
-  | { readonly do: "signOut" | "minuteLater" };
+  | { readonly do: "signOut" | "minuteLater" | "chromeAnswers" };
 
 export type Listening = { readonly endpoint: string; readonly installation: string };

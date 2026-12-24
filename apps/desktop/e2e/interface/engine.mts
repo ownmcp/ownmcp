@@ -83,7 +83,7 @@ if (seeds.length > 0) {
 
 const requests = gates();
 const browser = scriptedBrowser(root);
-const site = chrome ? await chromeOnSite(root) : undefined;
+const site = chrome === false ? undefined : await chromeOnSite(root, chrome === "silent check");
 const engine = await connectEngineAt(root, site?.browser ?? { lease: requests.through(browser.lease) }, site?.options);
 
 const signIn = async (subject: string, account: string | undefined) => {
@@ -128,6 +128,10 @@ for await (const line of console) {
       break;
     case "signOut":
       await site?.signsOut();
+      console.log("done");
+      break;
+    case "chromeAnswers":
+      site?.answers();
       console.log("done");
       break;
     case "minuteLater":

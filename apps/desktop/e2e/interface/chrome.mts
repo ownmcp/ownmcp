@@ -1,9 +1,14 @@
+import path from "node:path";
 import { Clock, Effect, Layer, Logger, ManagedRuntime } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import { chromeBrowser, type ConnectOptions } from "../../../engine/test/connect-engine.ts";
 import { closeByPerson, evaluateIn, settles, signedInAs } from "../../../engine/test/fixture/person.ts";
 import { watching } from "../../../engine/test/platform-engine.ts";
+import { scratch } from "../../../engine/test/harness.ts";
+import { silentChrome } from "../../../engine/test/silent-chrome.ts";
 import type { Person } from "./start.ts";
+
+const checksAtMost = 1_000;
 
 const clockAhead = () => {
   const real = Clock.Clock.defaultValue();
@@ -22,12 +27,13 @@ const clockAhead = () => {
   return { clock, pass: (seconds: number) => void (ahead += seconds * 1_000) };
 };
 
-export const chromeOnSite = async (root: string) => {
+export const chromeOnSite = async (root: string, silentCheck: boolean) => {
   const runtime = ManagedRuntime.make(Layer.merge(layerWith({ ports: fixedPorts }), Logger.layer([])));
   const site = await runtime.runPromise(FixtureSite);
   const watch = watching();
   const { clock, pass } = clockAhead();
-  const options: ConnectOptions = { chromes: "installed", clock };
+  const silent = silentCheck ? await silentChrome(path.join(scratch("interface-chrome"), "bin")) : undefined;
+  const options: ConnectOptions = { chromes: silent?.chromes ?? "installed", clock };
   const newest = () => {
     const generation = watch.watched().at(-1);
     const page = generation?.made.find((made) => !generation.closed.includes(made));
@@ -41,6 +47,7 @@ export const chromeOnSite = async (root: string) => {
       const window = newest();
       await settles(async () => (await evaluateIn(window, "location.origin")) === site.origin, "The page of the sign-in window");
       if (person !== "nobody") await evaluateIn(window, signedInAs(person));
+      silent?.silence(checksAtMost);
       const ended = () => watch.watched().some(({ pid, stopped }) => pid === window.generation.pid && stopped);
       for (let press = 0; press < 6 && !ended(); press++) {
         await closeByPerson(window.generation, window.page);
@@ -48,6 +55,7 @@ export const chromeOnSite = async (root: string) => {
       }
     },
     signsOut: () => evaluateIn(newest(), `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`),
+    answers: () => silent?.silence(0),
     pass,
     close: () => runtime.dispose(),
   };

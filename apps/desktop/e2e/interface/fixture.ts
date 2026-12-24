@@ -55,13 +55,14 @@ export type Engine = {
   readonly signsIn: (person: Person) => Promise<string>;
   readonly signsOut: () => Promise<string>;
   readonly aMinuteLater: () => Promise<string>;
+  readonly chromeAnswers: () => Promise<string>;
   readonly endpoint: () => string;
   readonly installation: () => string;
   readonly stop: () => Promise<void>;
   readonly start: () => Promise<void>;
 };
 
-type Fixtures = { readonly accounts: Seeds; readonly chrome: boolean; readonly shell: Shell; readonly engine: Engine; readonly assistant: Assistant };
+type Fixtures = { readonly accounts: Seeds; readonly chrome: Start["chrome"]; readonly shell: Shell; readonly engine: Engine; readonly assistant: Assistant };
 
 export const test = base.extend<Fixtures, { script: string }>({
   accounts: [{}, { option: true }],
@@ -105,6 +106,7 @@ export const test = base.extend<Fixtures, { script: string }>({
         signsIn: (person) => running.done({ do: "person", person }),
         signsOut: () => running.done({ do: "signOut" }),
         aMinuteLater: () => running.done({ do: "minuteLater" }),
+        chromeAnswers: () => running.done({ do: "chromeAnswers" }),
         endpoint: () => running.endpoint,
         installation: () => running.installation,
         stop: async () => {
