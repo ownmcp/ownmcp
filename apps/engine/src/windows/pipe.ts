@@ -12,6 +12,8 @@ type Completion = { readonly ok: true; readonly bytes: number } | { readonly ok:
 
 const bufferSize = 64 * 1024;
 
+const lastCallWindow = 1_000;
+
 export const wide = (text: string) => Buffer.from(`${text}\0`, "utf16le");
 
 export const cell = (values: BigUint64Array) => values[0] ?? 0n;
@@ -258,8 +260,9 @@ export const listenPipe = Effect.fnUntraced(function* (endpoint: PipeEndpoint, a
       if (connected.ok || connected.error === errors.pipeConnected) admit(handle);
       else api.CloseHandle(handle);
       if (next.error !== undefined) {
-        report(said`CreateNamedPipeW failed with error ${next.error}`);
-        return;
+        await Bun.sleep(lastCallWindow);
+        if (stopped) return;
+        throw said`CreateNamedPipeW failed with error ${next.error}`;
       }
       handle = next.handle;
     }
