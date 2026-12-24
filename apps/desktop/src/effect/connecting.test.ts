@@ -12,7 +12,7 @@ const ann: Target = { integration: "site", account: "ann" };
 
 const added: Target = { integration: "site", account: null };
 
-const account = (selector: string, state: AccountState) => ({ selector, label: selector, integration: "site", executionPlacement: "device", state });
+const account = (selector: string, state: AccountState) => ({ selector, label: selector, integration: "site", executionPlacement: "device", integrationInstalled: true, state });
 
 const runs = (attempt: string, state: ConnectPhase, repaired?: string) => ({ attempt, integration: "site", state, ...(repaired === undefined ? {} : { account: repaired }) });
 
