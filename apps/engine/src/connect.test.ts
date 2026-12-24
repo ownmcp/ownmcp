@@ -404,7 +404,7 @@ describe("a person who repairs an account", () => {
   const reports: { readonly [name: string]: readonly [SignInReport | "no answer", string] } = {
     "no subject": [{ _tag: "NoSubject" }, "AccountIdentityUnverified"],
     "a checkpoint": [{ _tag: "Checkpoint" }, "AccountCheckpoint"],
-    "429": [{ _tag: "Throttled", until: until600 }, "Cooldown"],
+    "429": [{ _tag: "Throttled", until: until600, untilOrigin: "provider" }, "Cooldown"],
     "a denial": [{ _tag: "Denied" }, "RequestDenied"],
     "a changed site": [{ _tag: "Changed" }, "UpstreamChanged"],
     "no answer": ["no answer", "SessionUnavailable"],
