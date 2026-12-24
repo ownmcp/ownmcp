@@ -10,18 +10,27 @@ import { fileURLToPath } from "node:url";
 import { bundled } from "../fixture.ts";
 import { askEngine, type Assistant, connectAssistant } from "./connections.ts";
 import { type Shell, shellFor } from "./shell.ts";
-import type { Listening, Seeds, Start } from "./start.ts";
+import type { Held, Listening, Seeds, Start } from "./start.ts";
 
 const entry = fileURLToPath(new URL("./engine.mts", import.meta.url));
 
 const started = async (start: Start) => {
   const child = spawn("bun", [entry, JSON.stringify(start)], { stdio: ["pipe", "pipe", "inherit"] });
   const exited = once(child, "exit");
-  const { value, done } = await createInterface({ input: child.stdout })[Symbol.asyncIterator]().next();
-  if (done === true) throw new Error("The engine ended before it listened.");
-  const { endpoint }: Listening = JSON.parse(value);
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const said = async () => {
+    const { value, done } = await lines.next();
+    if (done === true) throw new Error("The engine ended.");
+    return value;
+  };
+  const { endpoint }: Listening = JSON.parse(await said());
   return {
     endpoint,
+    hold: async (kind: Held) => {
+      child.stdin.write(`${kind}\n`);
+      await said();
+      return { reached: said, release: () => void child.stdin.write("release\n") };
+    },
     stop: async () => {
       child.stdin.end();
       await exited;
@@ -32,6 +41,8 @@ const started = async (start: Start) => {
 export type Engine = {
   readonly ask: <A extends ActionName>(action: A, input: Input<A>) => Promise<Output<A>>;
   readonly selectorOf: (label: string) => Promise<string>;
+  readonly sizeOf: (label: string) => Promise<number>;
+  readonly hold: (kind: Held) => Promise<{ readonly reached: () => Promise<string>; readonly release: () => void }>;
   readonly endpoint: () => string;
   readonly stop: () => Promise<void>;
   readonly start: () => Promise<void>;
@@ -57,14 +68,23 @@ export const test = base.extend<Fixtures, { script: string }>({
     try {
       let running = await run(accounts);
       const ask: Engine["ask"] = (action, input) => askEngine(running.endpoint, action, input);
+      const selectorOf: Engine["selectorOf"] = async (label) => {
+        const { accounts } = await ask("account list", {});
+        const held = accounts.find((account) => account.label === label);
+        if (held === undefined) throw new Error(`The engine has no account ${label}.`);
+        return held.selector;
+      };
       await use({
         ask,
-        selectorOf: async (label) => {
-          const { accounts } = await ask("account list", {});
-          const held = accounts.find((account) => account.label === label);
-          if (held === undefined) throw new Error(`The engine has no account ${label}.`);
-          return held.selector;
+        selectorOf,
+        sizeOf: async (label) => {
+          const selector = await selectorOf(label);
+          const { accounts } = await ask("storage show", {});
+          const { apparent } = accounts.find((account) => account.selector === selector) ?? {};
+          if (typeof apparent !== "number") throw new Error(`The engine reports no size for ${label}.`);
+          return apparent;
         },
+        hold: (kind) => running.hold(kind),
         endpoint: () => running.endpoint,
         stop: async () => {
           await running.stop();
@@ -93,5 +113,9 @@ export const test = base.extend<Fixtures, { script: string }>({
     expect(uncaught, "errors that nothing in the page caught").toEqual([]);
   },
 });
+
+export const refusedAs = (kind: string) => ({ isError: true, _meta: { "ownmcp/error": { class: kind } } });
+
+export const sizeText = (bytes: number) => `${Math.round(bytes / 1000)} KB`;
 
 export { expect };
