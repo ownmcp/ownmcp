@@ -10,17 +10,19 @@ import { Clock, Deferred, Duration, Effect, Layer, Option, Result, Schema, Scope
 import { layerRegistered } from "../src/account-registry.ts";
 import { AccountSource, Recipes } from "../src/accounts.ts";
 import { Candidates } from "../src/candidates.ts";
-import { AccountLease, FolderKept, type SignInReport, type WindowEnd, WindowOpen } from "../src/dispatch.ts";
+import { AccountLease, FolderKept, type SignInRefusal, type SignInReport, type WindowEnd, WindowOpen } from "../src/dispatch.ts";
 import type { Endpoint } from "../src/endpoint.ts";
 import type { Enrolment } from "../src/engine.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
 import type { FenceStore } from "../src/platform.ts";
+import { type CheckAnswer, signInArrivals, windowEndOf } from "../src/sign-in-arrival.ts";
 import { scratch } from "./harness.ts";
-import { actionOver, callAction, type FixtureOptions, fixtureLogo, fixtureRecipe, fixtureRecipes, fixtureSite, integration, json, platformAt, runDaemon, testEndpoint } from "./platform-engine.ts";
+import { evaluateIn } from "./fixture/person.ts";
+import { actionOver, callAction, type FixtureOptions, fixtureLogo, fixtureRecipe, fixtureRecipes, fixtureSite, integration, json, platformAt, runDaemon, testEndpoint, watching } from "./platform-engine.ts";
 import { gate } from "./registered-accounts.ts";
 import { signedInAs, signIn } from "./saved-accounts.ts";
 
-const decodeState = Schema.decodeUnknownSync(Schema.toType(AccountConnectState));
+export const decodeState = Schema.decodeUnknownSync(Schema.toType(AccountConnectState));
 
 const decodeList = Schema.decodeUnknownSync(AccountList);
 
@@ -28,7 +30,7 @@ export const stableChrome: InstalledChrome = { executable: process.execPath, cha
 
 type Gate = ReturnType<typeof gate>;
 
-type Shown = { readonly key: string; readonly folder: string; raised: number; readonly end: (why: WindowEnd) => void };
+type Shown = { readonly key: string; readonly folder: string; raised: number; readonly end: (why: WindowEnd) => void; readonly goes: (address: string) => void };
 
 const origins = [...fixtureRecipe.origins.keys()];
 
@@ -39,32 +41,46 @@ export const scriptedBrowser = (root: string) => {
   const retired: Array<string> = [];
   const rested: Array<string> = [];
   const open = new Map<string, Shown | undefined>();
-  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; report?: SignInReport | "no answer" | undefined } = {};
+  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; report?: SignInReport | "no answer" | undefined; beside?: ((account: string) => Effect.Effect<CheckAnswer>) | undefined } = {};
   const leaving = new Map<string, Deferred.Deferred<void, SessionUnavailable>>();
+  const reportOf = (folder: string): SignInReport | undefined => {
+    if (script.report !== undefined) return script.report === "no answer" ? undefined : script.report;
+    const subject = signedInAs(root, folder);
+    return subject === undefined ? { _tag: "SignedOut" } : { _tag: "Subject", subject };
+  };
   const through = (held: Gate | undefined) => held?.wait ?? Effect.void;
   const lease = Layer.effect(AccountLease)(
     Effect.gen(function* () {
       const source = yield* AccountSource;
       const candidates = yield* Candidates;
+      const recipes = yield* Recipes;
       const lifetime = yield* Scope.fork(yield* Effect.scope, "parallel");
       const knownAs = (key: string) =>
         Effect.gen(function* () {
           const held = (yield* source.current).find(({ account }) => account === key) ?? (yield* candidates.current).find(({ account }) => account === key);
           return held?.folder === undefined ? yield* new SessionUnavailable({ account: key }) : { ...held, folder: held.folder };
         });
-      const window: AccountLease["Service"]["window"] = (key) =>
+      const window: AccountLease["Service"]["window"] = (key, origin) =>
         Effect.gen(function* () {
-          const { folder } = yield* knownAs(key);
+          const { folder, integration: site } = yield* knownAs(key);
           const ended = yield* Deferred.make<WindowEnd>();
+          const asksNoMore = yield* Deferred.make<SignInRefusal | undefined>();
+          const { document } = Option.getOrThrow(recipes.of(site));
+          const arrivals = signInArrivals(document, origin);
+          const context = yield* Effect.context();
           yield* Effect.acquireRelease(
             Effect.suspend(() => (open.has(key) ? Effect.fail(new WindowOpen({ account: key })) : Effect.sync(() => void open.set(key, undefined)))),
             () => Effect.andThen(through(script.closing), Effect.sync(() => void open.delete(key))),
           );
           yield* through(script.opening);
-          const shown: Shown = { key, folder, raised: 0, end: (why) => void (open.delete(key), Deferred.doneUnsafe(ended, Effect.succeed(why))) };
+          const goes = (address: string) => Effect.runSyncWith(context)(arrivals.shows("page", new URL(address, origin).href));
+          const shown: Shown = { key, folder, raised: 0, end: (why) => void (open.delete(key), Deferred.doneUnsafe(ended, Effect.succeed(why)), asking.interruptUnsafe()), goes };
+          goes("/");
+          const beside = script.beside?.(key) ?? Effect.sync(() => reportOf(folder) ?? { _tag: "Unanswered" as const });
+          const asking = yield* Effect.forkScoped(Effect.map(arrivals.verdict(beside), (verdict) => (verdict._tag === "AsksNoMore" ? Deferred.doneUnsafe(asksNoMore, Effect.succeed(verdict.refusal)) : shown.end(windowEndOf[verdict._tag]))));
           open.set(key, shown);
           windows.push(shown);
-          return { ended: Deferred.await(ended), raise: Effect.sync(() => void (shown.raised += 1)) };
+          return { ended: Deferred.await(ended), asksNoMore: Deferred.await(asksNoMore), raise: Effect.sync(() => void (shown.raised += 1)) };
         });
       const identify: AccountLease["Service"]["identify"] = (key) =>
         Effect.gen(function* () {
@@ -73,9 +89,8 @@ export const scriptedBrowser = (root: string) => {
           const gone = yield* Deferred.make<void, SessionUnavailable>();
           leaving.set(key, gone);
           yield* Effect.raceFirst(through(script.asking), Deferred.await(gone));
-          if (script.report === "no answer") return yield* new SessionUnavailable({ account: key });
-          const subject = signedInAs(root, folder);
-          const report: SignInReport = script.report ?? (subject === undefined ? { _tag: "SignedOut" } : { _tag: "Subject", subject });
+          const report = reportOf(folder);
+          if (report === undefined) return yield* new SessionUnavailable({ account: key });
           yield* through(script.answered);
           return new Map(origins.map((origin) => [origin, report]));
         });
@@ -130,6 +145,7 @@ export const scriptedBrowser = (root: string) => {
     rested,
     openWindows: () => open.size,
     signsIn: (subject: string) => signIn(root, last().folder, subject),
+    goes: (address: string) => last().goes(address),
     closes: (why: WindowEnd = "personClosed") => last().end(why),
   };
 };
@@ -203,10 +219,10 @@ export const connectEngineAt = async (root: string, browser: Lease, { chromes = 
     return { error, ...("reason" in fields ? { reason: fields.reason } : {}), ...("paths" in fields ? { paths: fields.paths } : {}) };
   };
   const follow = (attempt: string, state?: ConnectPhase) => send({ form: "follow", attempt, ...(state === undefined ? {} : { state }) });
-  const reaches = async (attempt: string, wanted: (reply: Reply) => boolean) => {
+  const reaches = async (attempt: string, wanted: (reply: Reply) => boolean, within = 20_000) => {
     let reply = await follow(attempt);
-    for (const deadline = Date.now() + 20_000; Date.now() < deadline; reply = await follow(attempt, phaseIn(reply))) if (wanted(reply)) return reply;
-    throw new Error("The sign-in did not reach the awaited state within 20 s.");
+    for (const deadline = Date.now() + within; Date.now() < deadline; reply = await follow(attempt, phaseIn(reply))) if (wanted(reply)) return reply;
+    throw new Error(`The sign-in did not reach the awaited state within ${within / 1_000} s.`);
   };
   const start = async (request: { readonly integration: string; readonly label?: string } | { readonly account: string }) => {
     const reply = await send(request);
@@ -223,7 +239,7 @@ export const connectEngineAt = async (root: string, browser: Lease, { chromes = 
     follow,
     cancel: (attempt: string) => send({ form: "cancel", attempt }),
     waits: (attempt: string) => reaches(attempt, isWaiting),
-    ends: (attempt: string) => reaches(attempt, (reply) => !isRunning(reply)),
+    ends: (attempt: string, within?: number) => reaches(attempt, (reply) => !isRunning(reply), within),
     list: async () => decodeList(await callAction(target, "account list", {})),
     stop: () => (stopping ??= daemon.stop()),
   };
@@ -254,8 +270,16 @@ if (import.meta.main) {
   const [root, given] = process.argv.slice(2);
   if (root === undefined || given === undefined) process.exit(2);
   const target: Endpoint = JSON.parse(given);
-  const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentWith(chromeBrowser(root), "installed"));
+  const watch = watching();
+  const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentWith(chromeBrowser(root, watch.instrument), "installed"));
   await engine.announced;
   console.log("listening");
+  let window: Parameters<typeof evaluateIn>[0] | undefined;
+  for await (const expression of console) {
+    const generation = watch.watched().at(-1);
+    const page = generation?.made.at(-1);
+    if (window === undefined && generation !== undefined && page !== undefined) window = { generation, page };
+    console.log(window === undefined ? "no window" : String(await evaluateIn(window, expression).catch(String)));
+  }
   await engine.exit;
 }

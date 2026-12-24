@@ -9,9 +9,12 @@ const attempts: { readonly [name: string]: Attempt<Named> } = {
   "clearing before the window": { _tag: "Clearing", before: "window", other: "bob" },
   "clearing before the end": { _tag: "Clearing", before: "end", other: "bob" },
   opening: { _tag: "Opening" },
-  waiting: { _tag: "Waiting", window: "w-1" },
+  waiting: { _tag: "Waiting", window: "w-1", finish: "automatic" },
+  "waiting for the person": { _tag: "Waiting", window: "w-1", finish: "close_window" },
+  "waiting after a refusal": { _tag: "Waiting", window: "w-1", finish: "close_window", refusal: { _tag: "RequestDenied" } },
   "checking after the person": { _tag: "Checking", closedBy: "person" },
   "checking after Chrome": { _tag: "Checking", closedBy: "chrome" },
+  "checking after the engine": { _tag: "Checking", closedBy: "engine" },
   publishing: { _tag: "Publishing", person: "ann" },
   connected: { _tag: "Ended", result: { _tag: "Connected", account: "a" } },
   cancelled: { _tag: "Ended", result: { _tag: "Cancelled", by: "caller" } },
@@ -28,6 +31,9 @@ const events: { readonly [name: string]: AttemptEvent<Named> } = {
   cleared: { _tag: "Cleared" },
   opened: { _tag: "Opened", window: "w-1" },
   "closed by the person": { _tag: "WindowClosed", by: "person" },
+  "closed by the engine": { _tag: "WindowClosed", by: "engine" },
+  "asks no more": { _tag: "AsksNoMore" },
+  "is refused": { _tag: "AsksNoMore", refusal: { _tag: "RequestDenied" } },
   "Chrome ended": { _tag: "WindowClosed", by: "chrome" },
   published: { _tag: "Published", account: "a" },
   superseded: { _tag: "Superseded" },
@@ -41,9 +47,9 @@ const shown = (attempt: Attempt<Named>) => {
     case "Clearing":
       return `Clearing ${attempt.other} before ${attempt.before}`;
     case "Waiting":
-      return `Waiting for ${attempt.window}`;
+      return `Waiting for ${attempt.window}, ${attempt.finish}${attempt.refusal === undefined ? "" : ` with ${attempt.refusal._tag}`}`;
     case "Checking":
-      return `Checking after ${attempt.closedBy}`;
+      return `Checking after ${attempt.closedBy}${attempt.refusal === undefined ? "" : ` with ${attempt.refusal._tag}`}`;
     case "Publishing":
       return `Publishing ${attempt.person}`;
     case "Ended":
@@ -58,15 +64,19 @@ test("each event moves an attempt as the table says, and every other event leave
     Object.entries(attempts).map(([name, attempt]) => [name, Object.fromEntries(Object.entries(events).flatMap(([event, sent]) => (next(attempt, sent) === attempt ? [] : [[event, shown(next(attempt, sent))]])))]),
   );
   const open = { cancel: "Cancelled by caller", "engine stops": "Cancelled by engine", "store refuses": "Failed StoreRefused" };
+  const closes = (refusal: string) => ({ "closed by the person": `Checking after person${refusal}`, "closed by the engine": `Checking after engine${refusal}`, "Chrome ended": `Checking after chrome${refusal}` });
   expect(moves).toEqual({
     preparing: { "prepared to look": "Looking", "prepared for the window": "Opening", ...open },
     looking: { "expected person": "Publishing ann", "other person": "Clearing bob before window", nobody: "Opening", checkpoint: "Opening", ...open },
     "clearing before the window": { cleared: "Opening", ...open },
     "clearing before the end": { cleared: "Failed AccountIdentityMismatch", ...open },
-    opening: { opened: "Waiting for w-1", ...open },
-    waiting: { "closed by the person": "Checking after person", "Chrome ended": "Checking after chrome", ...open },
+    opening: { opened: "Waiting for w-1, automatic", ...open },
+    waiting: { ...closes(""), "asks no more": "Waiting for w-1, close_window", "is refused": "Waiting for w-1, close_window with RequestDenied", ...open },
+    "waiting for the person": { ...closes(""), ...open },
+    "waiting after a refusal": { ...closes(" with RequestDenied"), ...open },
     "checking after the person": { "expected person": "Publishing ann", "other person": "Clearing bob before end", nobody: "Cancelled by window", checkpoint: "Failed AccountCheckpoint", ...open },
     "checking after Chrome": { "expected person": "Publishing ann", "other person": "Clearing bob before end", nobody: "Failed SessionUnavailable", checkpoint: "Failed AccountCheckpoint", ...open },
+    "checking after the engine": { "expected person": "Publishing ann", "other person": "Clearing bob before end", nobody: "Failed SessionUnavailable", checkpoint: "Failed AccountCheckpoint", ...open },
     publishing: { published: "Connected a", superseded: "Cancelled by engine", "store refuses": "Failed StoreRefused" },
     connected: {},
     cancelled: {},
@@ -84,7 +94,9 @@ const drawing = (seed: number) => {
 
 const fromOutside = (event: AttemptEvent<Named>) => event._tag === "Cancel" || event._tag === "Refused";
 
-const endsByItself = (attempt: Attempt<Named>) => Object.values(events).some((event) => !fromOutside(event) && event._tag !== "WindowClosed" && next(attempt, event) !== attempt);
+const ofTheWindow = (event: AttemptEvent<Named>) => event._tag === "WindowClosed" || event._tag === "AsksNoMore";
+
+const endsByItself = (attempt: Attempt<Named>) => Object.values(events).some((event) => !fromOutside(event) && !ofTheWindow(event) && next(attempt, event) !== attempt);
 
 test("no sequence of events breaks a law of an attempt", () => {
   const draw = drawing(20_261_223);

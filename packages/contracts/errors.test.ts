@@ -242,6 +242,7 @@ describe("the storage, network, session and settings classes", () => {
     [{ _tag: "StoreLocked", keyringLocked: true }, "store_locked", { kind: "unlock_keyring" }, "Engine advice: Ask the user to unlock the keychain or keyring on the device, then call again, no restart."],
     [{ _tag: "SessionChanged" }, "session_changed", { kind: "ask_the_user" }, askTheUser],
     [{ _tag: "SessionUnavailable" }, "session_unavailable", { kind: "ask_the_user" }, askTheUser],
+    [{ _tag: "SessionUnavailable", signIn: true }, "session_unavailable", { kind: "sign_in_again" }, "Engine advice: Ask the user to sign in again at the device, then call again."],
     [{ _tag: "SettingsConflict", read: "limit show" }, "settings_conflict", { kind: "read_current_settings", read: "limit show" }, "Engine advice: Read the current settings through limit show, then edit from the revision it returns."],
     [{ _tag: "SettingHistoryUnavailable", read: "schedule show" }, "setting_history_unavailable", { kind: "read_current_settings", read: "schedule show" }, "Engine advice: Read the current settings through schedule show, then edit from the revision it returns."],
   ])("maps %o to its code, its next action and one advice line", (error, code, nextAction, advice) => {
