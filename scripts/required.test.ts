@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type Get, GitHubError } from "./github.ts";
-import { type Check, ci, headOf, type Job, packages, platform, report, verdict } from "./required.ts";
+import { field, type Get, GitHubError } from "./github.ts";
+import { type Check, ci, dependencyReview, headOf, type Job, packages, platform, report, verdict } from "./required.ts";
 
 const [expected] = ci.shapes;
 const split = ["ubuntu-latest", "macos-latest", "windows-latest", "desktop ubuntu-latest", "desktop macos-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
@@ -319,11 +319,21 @@ describe("the status required on the head commit", () => {
     ["passes a main commit after macOS passed in its own workflow", ranApart, "success", "The 8 jobs of .github/workflows/ci.yml succeeded."],
     ["passes a main commit whose tree a train had tested", testedBefore, "success", "The 8 jobs of .github/workflows/ci.yml succeeded."],
     ["fails a main commit with a red Mac in its own workflow", conclude(ranApart, inPlatform, "failure"), "failure", `${inPlatform} ended with failure.`],
+    ["fails a main commit whose macOS workflow was cancelled", conclude(testedBefore, "platform", "cancelled"), "failure", `${inPlatform} did not run. .github/workflows/platform.yml holds the job platform, which the verdict does not expect.`],
     ["fails a main commit whose question for a tested tree is red", conclude(testedBefore, "tested tree", "failure"), "failure", "tested tree ended with failure."],
   ])("%s", async (_, jobs, state, summary) => {
     const { posted, run } = github([{ id: 18, status: "completed", event: "push" }], { 18: leftToTrain, 19: jobs }, [], ciNow, "ahead", [{ id: 19, status: "completed", event: "push" }]);
     await run();
     expect(posted).toMatchObject([{ body: { state, description: summary } }]);
+  });
+
+  test("judges a main commit by its push while the nightly run of the same commit runs", async () => {
+    const { posted, run } = github([{ id: 18, status: "completed", event: "push" }], { 18: leftToTrain, 19: ranApart }, [], ciNow, "ahead", [
+      { id: 20, status: "in_progress", event: "schedule", branch: "main" },
+      { id: 19, status: "completed", event: "push" },
+    ]);
+    await run();
+    expect(posted).toMatchObject([{ body: { state: "success" } }]);
   });
 
   test("keeps a main commit pending until macOS has a run", async () => {
@@ -520,6 +530,16 @@ describe("the status required on a head that leaves macOS to a train", () => {
     expect(await evaluate({ ...green, [train]: commit }, [openTrain], holdsBoth)).toEqual({ state: state as "failure", summary: `Train #440: ${summary}` });
   });
 
+  const byHand = (changes: Result = {}): Result => ({ branch: "train/1", event: "workflow_dispatch", jobs: ranApart, ...changes });
+
+  test.each<[string, Commit, string]>([
+    ["fails the head after a green run by hand on a train with an old main", { ...apart(conclude(testedBefore, "tested tree", "failure")), platformTwin: byHand() }, "failure"],
+    ["keeps the head pending on a run by hand alone", { ...tested({ ci: { branch: "train/1", jobs: leftToTrain } }), platformTwin: byHand() }, "pending"],
+    ["passes the head while a run by hand runs", { ...apart(ranApart), platformTwin: byHand({ status: "in_progress" }) }, "success"],
+  ])("%s", async (_, commit, state) => {
+    expect((await evaluate({ ...green, [train]: commit }, [openTrain], holdsBoth)).state).toBe(state as "failure");
+  });
+
   test("fails a train that is red on Linux beside a green Mac", async () => {
     expect((await evaluate({ ...green, [train]: { ...apart(ranApart), ci: { branch: "train/1", jobs: conclude(leftToTrain, "check ubuntu-latest", "failure") } } }, [openTrain], holdsBoth)).state).toBe("failure");
   });
@@ -563,5 +583,34 @@ describe("the status required on a head that leaves macOS to a train", () => {
 
   test("passes a head whose own run tested macOS without a train", async () => {
     expect(await evaluate({ [member]: { ...waiting, ci: { jobs: passing } } }, [], {})).toEqual({ state: "success", summary: bothPassed });
+  });
+});
+
+describe("the moments of the verdict", () => {
+  const verdictWorkflow = async (): Promise<unknown> => Bun.YAML.parse(await Bun.file(new URL("../.github/workflows/required.yml", import.meta.url)).text());
+
+  test("hears each workflow that the verdict reads", async () => {
+    const heard = field(field(field(await verdictWorkflow(), "on"), "workflow_run"), "workflows");
+    expect(heard).toEqual(expect.arrayContaining([ci, dependencyReview, packages, platform].map(({ workflow }) => workflow.replace(/^.*\/|\.yml$/gu, "").replace("-", " "))));
+  });
+
+  type Moment = { readonly name: string; readonly action?: string; readonly event?: string; readonly branch?: string; readonly attempt?: number };
+  test.each<[string, Moment, boolean]>([
+    ["the end of macOS on a train", { name: "platform", branch: "train/1" }, true],
+    ["the end of macOS on main", { name: "platform", event: "push", branch: "main" }, true],
+    ["the end of macOS on another pull request", { name: "platform" }, false],
+    ["the end of a nightly run of macOS", { name: "platform", event: "schedule", branch: "main" }, false],
+    ["the second try of macOS on a train", { name: "platform", branch: "train/1", action: "in_progress", attempt: 2 }, true],
+    ["the first try of macOS on a train", { name: "platform", branch: "train/1", action: "in_progress" }, false],
+    ["the end of the packages on a train", { name: "release", branch: "train/1" }, true],
+    ["the end of the packages on another pull request", { name: "release" }, false],
+    ["the end of ci on a pull request", { name: "ci" }, true],
+    ["the end of ci on main", { name: "ci", event: "push", branch: "main" }, true],
+    ["the start of ci", { name: "ci", action: "requested" }, true],
+    ["the start of macOS on a train", { name: "platform", branch: "train/1", action: "requested" }, false],
+  ])("%s starts it: %j", async (_, { name, action = "completed", event = "pull_request", branch = "fix/log", attempt = 1 }, expected) => {
+    const condition = String(field(field(field(await verdictWorkflow(), "jobs"), "required"), "if"));
+    const github = { event: { action, repository: { default_branch: "main" }, workflow_run: { name, event, head_branch: branch, run_attempt: attempt } } };
+    expect(new Function("github", "startsWith", `return (${condition});`)(github, (text: string, start: string) => text.startsWith(start))).toBe(expected);
   });
 });
