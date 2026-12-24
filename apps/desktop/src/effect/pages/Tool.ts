@@ -4,7 +4,7 @@ import { Receipt } from "@ownmcp/core/tool";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import { answered, changeOf, draftOf, failed, heldSubmission, keepDraft, keepSubmission, newSubmission, openAccount, resubmitted, type Submission } from "$lib/drafts.ts";
+import { answered, arrived, changeOf, draftOf, failed, heldSubmission, keepDraft, keepSubmission, newSubmission, openAccount, resubmitted, type Submission } from "$lib/drafts.ts";
 import { engine } from "$lib/shell.ts";
 import { desktop, integrationHref, listAccounts } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
@@ -120,7 +120,10 @@ class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
             return Result.succeed(null);
           },
           onSuccess: ({ result, attemptId }) => {
-            if (intentId !== undefined && attemptId === undefined && isReceipt(result)) return Result.succeed(repeatable("arrived"));
+            if (intentId !== undefined && attemptId === undefined && isReceipt(result)) {
+              arrived(submission);
+              return Result.succeed(repeatable("arrived"));
+            }
             answered(submission);
             return Result.succeed(Outcome.Result({ text: JSON.stringify(result, null, 2) }));
           },
@@ -136,11 +139,11 @@ class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
         const last = unclear ? yield* ask(submission) : first;
         if (Result.isSuccess(last)) return last.success ?? failure;
         failed(submission, unclear);
-        const kept = heldSubmission(key, account, fields);
+        const kept = heldSubmission(key, account, fields, input);
         return unclear && kept !== null && kept.state !== "refused" ? repeatable("unknown") : failure;
       });
     return Effect.gen(function* () {
-      const held = heldSubmission(key, account, fields);
+      const held = heldSubmission(key, account, fields, input);
       const refused = held?.state === "refused";
       const retry = held === null || again ? Effect.succeed(null) : send(resubmitted(held));
       const known = refused ? null : yield* retry;
@@ -253,7 +256,11 @@ export const ToolNoDeps = Html.component({
         fields: inputsOf($.model.fields),
       };
       return Result.match(inputFor(tool, run.fields), {
-        onFailure: (error) => show(failureOf(error, run), again),
+        onFailure: (error) => {
+          const held = again ? null : heldSubmission(key, account, run.fields, {});
+          const open = held !== null && held.state !== "refused";
+          return show(open ? Outcome.Repeatable({ sentence: "unknown", change: changeOf(key, account, run.fields) }) : failureOf(error, run), again);
+        },
         onSuccess: (input) =>
           $.evolve({ running: true, unread: null, unlisted: null }).run(
             RunTool.make({
