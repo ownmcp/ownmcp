@@ -1,4 +1,4 @@
-import { expect, test } from "../fixture.ts";
+import { type Engine, expect, test } from "../fixture.ts";
 
 test.use({ accounts: { Ada: "active" } });
 
@@ -39,3 +39,47 @@ for (const { locale, timezoneId, day, time } of [
     });
   });
 }
+
+const limitsIn = async ({ ask }: Engine, account: string) => Object.fromEntries((await ask("limit show", { account })).limits.map(({ key, name, configured }) => [name ?? key, configured]));
+
+const setTo = async (engine: Engine, account: string, name: string, limit: number) => {
+  const revision = (await limitsIn(engine, account))[name]?.revision;
+  if (revision === undefined) throw new Error(`The engine has no limit for ${name}.`);
+  await engine.ask("limit set", { account, key: "class", name, limit, expectedRevision: revision });
+};
+
+const lowered = async (engine: Engine, account: string) => {
+  await setTo(engine, account, "message", 10);
+  await setTo(engine, account, "message", 6);
+};
+
+test("a limit comes back from Activity after a change of another limit, and the same restore a second time changes nothing", async ({ page, engine }) => {
+  const ada = await engine.selectorOf("Ada");
+  await lowered(engine, ada);
+  const [source] = (await engine.ask("activity list", { account: ada })).changes;
+  if (source === undefined) throw new Error("The engine has no change.");
+  await page.goto("/activity");
+  const button = page.getByRole("button", { name: "Restore: Changed the Fixture site limit for message from 10 to 6 a week" });
+  await expect(button).toBeVisible();
+  await setTo(engine, ada, "read", 3);
+  await button.click();
+  await expect(page.locator("[data-entry]").first()).toContainText("Restored the Fixture site limit for message to 10 a week");
+  await expect(button).toHaveCount(0);
+  const after = await limitsIn(engine, ada);
+  expect([after["message"]?.limit, after["read"]?.limit]).toEqual([10, 3]);
+  await expect(engine.ask("limit set", { account: ada, key: "class", name: "message", expectedRevision: source.after, reverses: source.change })).rejects.toMatchObject({ _tag: "SettingsConflict" });
+  expect(await limitsIn(engine, ada)).toEqual(after);
+});
+
+test("a limit that changed elsewhere stays when the open page restores an older value", async ({ page, engine }) => {
+  const ada = await engine.selectorOf("Ada");
+  await lowered(engine, ada);
+  await page.goto("/activity");
+  const button = page.getByRole("button", { name: "Restore: Changed the Fixture site limit for message from 10 to 6 a week" });
+  await expect(button).toBeVisible();
+  await setTo(engine, ada, "message", 8);
+  await button.click();
+  await expect(page.getByRole("status").filter({ hasText: "nothing was restored" })).toHaveText(/^You changed this limit to 8 a week at .+, so nothing was restored\.$/u);
+  await expect(button).toHaveCount(0);
+  expect((await limitsIn(engine, ada))["message"]?.limit).toBe(8);
+});

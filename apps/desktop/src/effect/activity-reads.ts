@@ -8,6 +8,7 @@ import { engine } from "$lib/shell.ts";
 import { listKnownAccounts, Site } from "./access/contract.ts";
 import { removable } from "./account-state.ts";
 import { activityCopy, changeTold, deviceTold, type Names, writeTold } from "./activity-copy.ts";
+import { Setting, settingOf } from "./activity-restore.ts";
 import { nameOf } from "./assistant-programs.ts";
 import { failureText, places } from "./catalog.ts";
 import { readLimits } from "./limits.ts";
@@ -28,6 +29,7 @@ export const Row = Schema.Struct({
   word: Schema.NullOr(Schema.String),
   result: Schema.NullOr(Schema.String),
   ended: Schema.NullOr(Schema.Number),
+  setting: Schema.NullOr(Setting),
 });
 
 export type Row = typeof Row.Type;
@@ -103,6 +105,7 @@ const writeRow = (write: Listed, names: Names): Row => ({
   action: write.tool ?? "",
   ...writeTold(write, names),
   ended: write.settledAt === null ? null : timeOf(write.settledAt),
+  setting: null,
 });
 
 const changeRow = (change: ActivityChange, names: Names): Row => ({
@@ -115,6 +118,7 @@ const changeRow = (change: ActivityChange, names: Names): Row => ({
   action: change.setting === "limit" ? "limit set" : change.action === "off" ? "schedule off" : "schedule set",
   ...changeTold(change, names),
   ended: null,
+  setting: settingOf(change, names),
 });
 
 const deviceKinds: { readonly [A in DeviceAttempt["action"]]: Kind } = {
@@ -156,9 +160,10 @@ const deviceRow = (attempt: DeviceAttempt, names: Names): Row => ({
   action: attempt.action,
   ...deviceTold(attempt, names),
   ended: null,
+  setting: null,
 });
 
-const settingsOf = (account: string) => `settings ${account}`;
+export const settingsOf = (account: string) => `settings ${account}`;
 
 const listWrites = (journal: { since: number | null }) =>
   reading((limit, cursor) =>
