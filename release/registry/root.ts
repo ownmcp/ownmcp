@@ -72,11 +72,12 @@ export const join = (body: Json, signatures: readonly Uint8Array[], previous?: s
 export const checkChain = (roots: readonly string[]) => {
   roots.reduce<string | undefined>((previous, text) => {
     const { signed, signatures } = JSON.parse(text) as Signed;
-    join(
+    const joined = join(
       signed as unknown as Json,
       signatures.map(({ sig }) => new Uint8Array(Buffer.from(sig, "hex"))),
       previous,
     );
+    if (joined !== text) throw new Error(`The root ${signed.version} is not the text that root.ts join writes.`);
     return text;
   }, undefined);
 };
@@ -110,12 +111,13 @@ if (import.meta.main) {
     showKeys(unsigned);
     console.log(`Wrote ${file("json")}`);
   } else if (command === "check" && directory !== undefined) {
-    const roots = await rootsIn(directory);
+    const [roots, first] = await Promise.all([rootsIn(directory), versionText === undefined ? undefined : readFile(versionText, "utf8")]);
     if (roots.length === 0) throw new Error(`${directory} has no root.`);
+    if (first !== undefined && roots[0]?.text !== first) throw new Error(`The first root in ${directory} is not ${versionText}, the one inside the app.`);
     checkChain(roots.map(({ text }) => text));
     console.error(`The ${roots.length} roots follow each other.`);
   } else {
-    console.error("Usage: bun release/registry/root.ts prepare <directory> <version> <root key 1> <root key 2> <root key 3> <recipes key> <freshness key>\n       bun release/registry/root.ts join <directory> <version> <signature>...\n       bun release/registry/root.ts check <directory>");
+    console.error("Usage: bun release/registry/root.ts prepare <directory> <version> <root key 1> <root key 2> <root key 3> <recipes key> <freshness key>\n       bun release/registry/root.ts join <directory> <version> <signature>...\n       bun release/registry/root.ts check <directory> [<first root inside the app>]");
     process.exitCode = 2;
   }
 }

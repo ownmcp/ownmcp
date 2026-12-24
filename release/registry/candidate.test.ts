@@ -300,6 +300,8 @@ test("the command stops without the served file, and without a reviewed state be
   await mkdir(empty);
   await writeFile(served, Result.getOrThrow(candidateOf(reviewed, undefined, undefined)).bytes);
   const attempt = async (previous: string, file: string) => (await run("release/registry/candidate.ts", after, previous, file, "reviewed", path.join(folder, "out"))).stderr;
+  const same = await run("release/registry/candidate.ts", await repository(path.join(folder, "same"), recipeWith(), "1.0.3"), empty, served, "served", path.join(folder, "again"));
+  expect({ exitCode: same.exitCode, stderr: same.stderr }).toEqual({ exitCode: 0, stderr: "" });
   const [none, broken] = [path.join(folder, "none.json"), path.join(folder, "broken.json")];
   await Promise.all([writeFile(none, ""), writeFile(broken, "{")]);
   const [absent, unreviewed, misnamed, unreadable, first] = await Promise.all([attempt(after, path.join(folder, "absent.json")), attempt(empty, served), attempt(path.join(folder, "misnamed"), none), attempt(after, broken), attempt(empty, broken)]);

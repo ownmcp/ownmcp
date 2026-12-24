@@ -171,51 +171,59 @@ export const place = async (tree: string, { metadata, recipes }: Files) => {
   await Promise.all([...objects, [path.join(tree, notFound.name), new Uint8Array(Buffer.from(notFound.text))] as const].map(([file, bytes]) => writeFile(file, bytes)));
 };
 
-const isObject = (folder: string, name: string, bytes: Buffer, roots: readonly Document[]) => {
-  if (folder === "targets") return name === `${sha256(bytes)}.${targetName}`;
+const filesIn = async (place: string) => {
+  const entries = await readdir(place, { withFileTypes: true }).catch(() => []);
+  return Promise.all(entries.filter((entry) => entry.isFile()).map(async ({ name }) => ({ name, bytes: await readFile(path.join(place, name)) })));
+};
+
+const recipesNamedBy = (name: string, bytes: Buffer, roots: readonly Document[]) => {
   const [, version, role] = /^([1-9]\d*)\.(targets|snapshot)\.json$/u.exec(name) ?? [];
-  if (folder !== "metadata" || (role !== "targets" && role !== "snapshot")) return false;
+  if (role !== "targets" && role !== "snapshot") return undefined;
   try {
     const document = documentOf(bytes.toString("utf8"));
-    return document.signed.version === Number(version) && roots.some((root) => isSigned(document, role, root));
+    if (document.signed.version !== Number(version) || !roots.some((root) => isSigned(document, role, root))) return undefined;
+    return role === "targets" ? [`${hashIn(document)}.${targetName}`] : [];
   } catch {
-    return false;
+    return undefined;
   }
 };
 
+const objectsIn = async (tree: string, roots: readonly Document[]) => {
+  const [metadata, targets] = await Promise.all([filesIn(metadataIn(tree)), filesIn(path.join(tree, line, "targets"))]);
+  const documents = metadata.flatMap((file) => {
+    const recipes = recipesNamedBy(file.name, file.bytes, roots);
+    return recipes === undefined ? [] : [{ ...file, folder: "metadata", recipes }];
+  });
+  const named = new Set(documents.flatMap(({ recipes }) => recipes));
+  return [...documents, ...targets.filter(({ name, bytes }) => named.has(name) && name === `${sha256(bytes)}.${targetName}`).map((file) => ({ ...file, folder: "targets" }))];
+};
+
 export const clean = async (tree: string, roots: readonly Document[]) => {
-  const objects = await Promise.all(
-    ["targets", "metadata"].map(async (folder) => {
-      const place = path.join(tree, line, folder);
-      const entries = await readdir(place, { withFileTypes: true }).catch(() => []);
-      const files = await Promise.all(entries.filter((entry) => entry.isFile()).map(async ({ name }) => ({ folder, name, bytes: await readFile(path.join(place, name)) })));
-      return files.filter(({ name, bytes }) => isObject(folder, name, bytes, roots));
-    }),
-  );
+  const objects = await objectsIn(tree, roots);
   const names = await readdir(tree).catch(() => []);
   await Promise.all(names.filter((name) => name !== ".git").map((name) => rm(path.join(tree, name), { recursive: true, force: true })));
-  for (const { folder, name, bytes } of objects.flat()) {
+  for (const { folder, name, bytes } of objects) {
     await mkdir(path.join(tree, line, folder), { recursive: true });
     await writeFile(path.join(tree, line, folder, name), bytes);
   }
 };
 
 const isExact = async (tree: string, reviewed: readonly Root[]) => {
-  const top = (await readdir(tree, { withFileTypes: true })).filter(({ name }) => name !== ".git");
-  const entries = await readdir(path.join(tree, line), { withFileTypes: true, recursive: true });
-  const known = await Promise.all(
-    entries.map(async (entry) => {
-      if (entry.isDirectory()) return true;
-      if (!entry.isFile()) return false;
-      const file = path.join(entry.parentPath, entry.name);
-      const [folder = "", name = "", ...rest] = path.relative(path.join(tree, line), file).split(path.sep);
-      if (rest.length > 0) return false;
-      if (folder === "metadata" && name === "timestamp.json") return true;
-      const bytes = await readFile(file);
-      return isObject(folder, name, bytes, reviewed) || (folder === "metadata" && reviewed.some((root) => root.name === name && root.text === bytes.toString("utf8")));
-    }),
-  );
-  return known.every(Boolean) && top.length === 2 && top.every((entry) => (entry.name === line ? entry.isDirectory() : entry.name === notFound.name && entry.isFile())) && (await readFile(path.join(tree, notFound.name), "utf8")) === notFound.text;
+  const [top, entries, objects, metadata, page] = await Promise.all([
+    readdir(tree, { withFileTypes: true }),
+    readdir(path.join(tree, line), { withFileTypes: true, recursive: true }),
+    objectsIn(tree, reviewed),
+    filesIn(metadataIn(tree)),
+    readFile(path.join(tree, notFound.name), "utf8"),
+  ]);
+  const roots = metadata.filter(({ name, bytes }) => reviewed.some((root) => root.name === name && root.text === bytes.toString("utf8")));
+  const files = new Set(["metadata/timestamp.json", ...objects.map(({ folder, name }) => `${folder}/${name}`), ...roots.map(({ name }) => `metadata/${name}`)]);
+  const isKnown = (entry: (typeof entries)[number]) => {
+    const name = path.relative(path.join(tree, line), path.join(entry.parentPath, entry.name)).replaceAll(path.sep, "/");
+    return entry.isDirectory() ? name === "metadata" || name === "targets" : entry.isFile() && files.has(name);
+  };
+  const outside = top.filter(({ name }) => name !== ".git" && name !== line && name !== notFound.name);
+  return outside.length === 0 && top.some((entry) => entry.name === line && entry.isDirectory()) && page === notFound.text && entries.every(isKnown);
 };
 
 export const isWhole = async (tree: string, reviewed: readonly Root[]) => {

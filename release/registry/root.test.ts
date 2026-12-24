@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash, createPublicKey, sign } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { canonical, type Json } from "../tuf/metadata.ts";
@@ -48,6 +48,14 @@ describe("a root", () => {
     const first = rootOf(1, ring, [one, two], now);
     const second = rootOf(2, ring, [one, two], now, first);
     expect([[first, second], [second], [first, second.replace("2029", "2039")]].map((roots) => messageOf(() => checkChain(roots)) === "")).toEqual([true, false, false]);
+  });
+
+  test("is refused when a signature stands beside another key than its own, as a device refuses it", () => {
+    const ring = ringOf();
+    const text = rootOf(1, ring, [ring.root[0], ring.root[1]], now);
+    const { signed, signatures } = JSON.parse(text) as { signed: Json; signatures: readonly { keyid: string; sig: string }[] };
+    const swapped = signatures.map(({ sig }, index) => ({ keyid: signatures[1 - index]?.keyid, sig }));
+    expect(messageOf(() => checkChain([`${JSON.stringify({ signed, signatures: swapped }, null, 2)}\n`]))).toBe("The root 1 is not the text that root.ts join writes.");
   });
 
   test("holds each key in the one form that the app accepts, also when a file has the short form of its point", () => {
@@ -101,6 +109,11 @@ test("the command writes the bytes to sign, joins the signature files and prints
     await Promise.all([root[0], root[2]].map((pair, index) => writeFile(file(`${index}.sig`), sign("sha256", body, pair.private))));
     const joined = await run("join", folder, "1", file("0.sig"), file("1.sig"));
     const keys = root.map(({ pem }, index) => `Root key ${index + 1}: ${createHash("sha256").update(Buffer.from(pem.replace(/-----[A-Z ]+-----|\n/gu, ""), "base64")).digest("hex")}`);
+    await mkdir(file("roots"));
+    await copyFile(file("1.root.json"), file("roots/1.root.json"));
+    const other = ringOf();
+    await writeFile(file("other.json"), rootOf(1, other, [other.root[0], other.root[1]], now));
+    expect([(await run("check", file("roots"), file("1.root.json"))).exitCode, (await run("check", file("roots"), file("other.json"))).exitCode]).toEqual([0, 1]);
     expect({ prepared, joined, signers: signersOf(await readFile(file("1.root.json"), "utf8")) }).toEqual({ prepared: { keys, stderr: "", exitCode: 0 }, joined: { keys, stderr: "", exitCode: 0 }, signers: [root[0].signer.keyid, root[2].signer.keyid] });
   } finally {
     await rm(folder, { recursive: true, force: true });

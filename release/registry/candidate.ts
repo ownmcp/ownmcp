@@ -268,7 +268,7 @@ if (import.meta.main) {
   if (state === undefined) throw new Error(`${directory} has no ${sourceFile}.`);
   if (servedBytes === undefined) throw new Error(`${servedFile} is absent.`);
   const served = servedBytes.byteLength === 0 ? undefined : validateRegistry(servedBytes);
-  if (previous === undefined && served !== undefined && Result.isSuccess(served)) throw new Error(`The host serves a registry, and ${previousDirectory} has no ${sourceFile} to compare with.`);
+  if (previous === undefined && served !== undefined && Result.isSuccess(served) && sha256(servedBytes) !== sha256(bytesOf(state))) throw new Error(`The host serves a registry, and ${previousDirectory} has no ${sourceFile} to compare with.`);
   if (served !== undefined && Result.isFailure(served)) print(`The served file is unreadable, for a device too: ${served.failure.map(({ pointer, reason }) => `${pointer} ${reason}`).join("; ")}`);
   const candidate = candidateOf(state, previous, served === undefined ? undefined : Result.getOrUndefined(served), against);
   const refused = [...rootsAgainst(roots, reviewedRoots), ...(Result.isFailure(candidate) ? candidate.failure : [])];

@@ -52,7 +52,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pins=$(grep --recursive --no-filename 'OWNMCP_SHA:' registry/.github/workflows | sort --unique)
+          pins=$(grep --recursive --no-filename '^ *OWNMCP_SHA:' registry/.github/workflows | sort --unique)
           if [ "$pins" != "  OWNMCP_SHA: \"$OWNMCP_SHA\"" ]; then
             echo "::error::The workflows do not all name $OWNMCP_SHA."
             exit 1

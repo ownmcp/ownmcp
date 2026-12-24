@@ -46,6 +46,7 @@ const history = async () => {
   const now = Date.now();
   const first = rootOf(1, ring, [ring.root[0], ring.root[1]], now);
   await writeRoots(path.join(registry, "roots"), [first]);
+  await writeFile(path.join(folder, "app-root.json"), first);
   await version("1.0.3");
   await commit("start");
   const tree = path.join(folder, "served");
@@ -101,6 +102,11 @@ const history = async () => {
       return { hash: served?.targets.signed.targets?.["recipes.json"]?.hashes.sha256 === sha256(bytes), version: served?.timestamp.signed.version === Math.floor((now + 1000) / 1000), whole: await isWhole(tree, reviewed) };
     };
   };
+  const forge = async () => {
+    const own: Ring = { ...ring, root: ringOf().root };
+    await writeRoots(path.join(registry, "roots"), [rootOf(1, own, [own.root[0], own.root[1]], now)]);
+    await change();
+  };
   const build = async (workflow: string, job: string, summaries: Readonly<Record<string, string>> = {}) => {
     const { env: declared, jobs } = await workflowOf(workflow);
     const place = await mkdtemp(path.join(folder, "run-"));
@@ -114,7 +120,7 @@ const history = async () => {
       await writeFile(file, summaries[name] ?? "");
       const { exitCode, stderr } = await $`bash -eo pipefail -c ${run}`
         .cwd(place)
-        .env({ ...env, ...declared, ADDRESS: `http://127.0.0.1:${server.port}/1/`, GITHUB_OUTPUT: path.join(place, "output"), GITHUB_STEP_SUMMARY: file })
+        .env({ ...env, ...declared, FIRST_ROOT: path.join(folder, "app-root.json"), ADDRESS: `http://127.0.0.1:${server.port}/1/`, GITHUB_OUTPUT: path.join(place, "output"), GITHUB_STEP_SUMMARY: file })
         .quiet()
         .nothrow();
       if (exitCode !== 0) return { exitCode, failed: name, stderr: stderr.toString(), text: "" };
@@ -122,7 +128,7 @@ const history = async () => {
     }
     return { exitCode: 0, failed: undefined, stderr: "", text: texts.join("\n") };
   };
-  return { publish, change, build, steal, squat, repair };
+  return { publish, change, build, steal, squat, repair, forge };
 };
 
 const shown = ({ exitCode, text }: { readonly exitCode: number; readonly text: string }) => ({ exitCode, change: /^\| fixture-site \|.*\| ([^|]+) \| [^|]+ \|$/mu.exec(text)?.[1], old: text.includes(`- "${firstText}"`), new: text.includes(`+ "${secondText}"`), source: text.includes(`| ownmcp-integrations/fixture@${"a".repeat(40)} |`) });
@@ -154,6 +160,14 @@ describe("the summary that a release is approved with", () => {
       approval: { exitCode: 0, stderr: false, named: true, foreign: true },
       served: { hash: true, version: true, whole: true },
     });
+  });
+
+  test("is refused while the first root is not the one inside the app, also after a second merge that leaves it alone", async () => {
+    const { publish, build, forge } = await history();
+    await publish();
+    await forge();
+    const { failed, stderr } = await build("publish.yml", "build");
+    expect({ failed, named: stderr.includes("the one inside the app") }).toEqual({ failed: candidateStep, named: true });
   });
 
   test("is not blocked by a registry on the host that no reviewed root vouches for, and does not take it for the last state", async () => {

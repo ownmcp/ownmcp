@@ -145,18 +145,21 @@ test("the check, the build and the renewal stop before the tools run when a work
   const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-pin-"));
   folders.push(folder);
   const pin = "a".repeat(40);
-  const attempt = async (name: string, status: string, pins: readonly string[]) => {
+  const templates = await Promise.all(names.map((name) => Bun.file(path.join(directory, name)).text()));
+  const attempt = async (name: string, status: string, pins: readonly string[] = [], more: readonly string[] = []) => {
     const place = path.join(folder, name);
     const held = path.join(place, "registry", ".github", "workflows");
     await mkdir(held, { recursive: true });
-    await Promise.all(pins.map((text, index) => writeFile(path.join(held, `${index}.yml`), `env:\n  OWNMCP_SHA: ${text}\n`)));
+    await Promise.all(templates.map((text, index) => writeFile(path.join(held, names[index] ?? ""), text.replace("0".repeat(40), pins[index] ?? pin))));
+    await Promise.all(more.map((text, index) => writeFile(path.join(held, `more-${index}.yml`), text)));
     await writeFile(path.join(place, "gh"), `#!/bin/sh\necho ${status}\n`, { mode: 0o755 });
     return (await $`bash -eo pipefail -c ${`PATH="$PWD:$PATH"\n${steps[0]?.run}`}`.cwd(place).env({ ...process.env, OWNMCP_SHA: pin }).quiet().nothrow()).exitCode;
   };
   expect({
-    main: await attempt("main", "behind", [`"${pin}"`, `"${pin}"`]),
-    other: await attempt("other", "behind", [`"${pin}"`, `"${"b".repeat(40)}"`]),
-    foreign: await attempt("foreign", "diverged", [`"${pin}"`]),
-    ahead: await attempt("ahead", "ahead", [`"${pin}"`]),
-  }).toEqual({ main: 0, other: 1, foreign: 1, ahead: 1 });
+    main: await attempt("main", "behind"),
+    other: await attempt("other", "behind", [pin, pin, "b".repeat(40)]),
+    inAJob: await attempt("job", "behind", [], [`jobs:\n  one:\n    env:\n      OWNMCP_SHA: "${"b".repeat(40)}"\n`]),
+    foreign: await attempt("foreign", "diverged"),
+    ahead: await attempt("ahead", "ahead"),
+  }).toEqual({ main: 0, other: 1, inAJob: 1, foreign: 1, ahead: 1 });
 });

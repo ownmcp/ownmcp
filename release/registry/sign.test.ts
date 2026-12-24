@@ -156,6 +156,7 @@ describe("a release", () => {
       writeFile(path.join(metadata, "timestamp.json"), timestamp),
       writeFile(path.join(metadata, "1.root.json"), "{}"),
       writeFile(path.join(tree, "1", "targets", `${"a".repeat(64)}.recipes.json`), "foreign"),
+      writeFile(path.join(tree, "1", "targets", `${sha256("foreign")}.recipes.json`), "foreign"),
       writeFile(path.join(tree, "index.html"), "foreign"),
       mkdir(path.join(tree, "404.html.d"), { recursive: true }),
       mkdir(path.join(tree, ".git"), { recursive: true }).then(() => writeFile(path.join(tree, ".git", "HEAD"), "kept")),
@@ -222,6 +223,8 @@ describe("the daily renewal", () => {
       targets: await attempt(() => edit(targets, "2028", "2029")),
       otherBytes: await attempt(() => edit(snapshot, '"signed"', ' "signed"')),
       foreignFile: await attempt(() => writeFile(path.join(tree, "index.html"), "foreign")),
+      unnamedFile: await attempt(() => writeFile(path.join(tree, "1", "targets", `${sha256("foreign")}.recipes.json`), "foreign")),
+      folder: await attempt(() => mkdir(path.join(tree, "1", "targets", "folder"))),
       nestedFile: await attempt(() => writeFile(path.join(tree, "1", "targets", "note.txt"), "foreign")),
       notFound: await attempt(() => writeFile(path.join(tree, "404.html"), "foreign")),
       recipes: await attempt(() => writeFile(recipes, "foreign")),
@@ -230,7 +233,7 @@ describe("the daily renewal", () => {
       unreviewedRoot: await attempt(() => writeFile(path.join(tree, "1", "metadata", "2.root.json"), rootOf(2, ring, [ring.root[0], ring.root[1]], now, first))),
       untouched: await attempt(() => Promise.resolve()),
     };
-    expect(seen).toEqual({ snapshot: unsigned, snapshotAndTimestamp: unsigned, timestamp: unsigned, targets: unsigned, otherBytes: unsigned, foreignFile: unsigned, nestedFile: unsigned, notFound: unsigned, recipes: unsigned, absent: unsigned, root: unsigned, unreviewedRoot: unsigned, untouched: "" });
+    expect(seen).toEqual({ snapshot: unsigned, snapshotAndTimestamp: unsigned, timestamp: unsigned, targets: unsigned, otherBytes: unsigned, foreignFile: unsigned, unnamedFile: unsigned, folder: unsigned, nestedFile: unsigned, notFound: unsigned, recipes: unsigned, absent: unsigned, root: unsigned, unreviewedRoot: unsigned, untouched: "" });
   });
 
   test("ends with the expiry of timestamp.json, and a release signs a new one", async () => {

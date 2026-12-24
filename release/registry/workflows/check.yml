@@ -8,6 +8,7 @@ permissions:
 env:
   OWNMCP_SHA: "0000000000000000000000000000000000000000"
   ADDRESS: https://registry.ownmcp.dev/1/
+  FIRST_ROOT: ownmcp/release/registry/root.json
   AGAINST: reviewed
 
 defaults:
@@ -41,7 +42,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pins=$(grep --recursive --no-filename 'OWNMCP_SHA:' registry/.github/workflows | sort --unique)
+          pins=$(grep --recursive --no-filename '^ *OWNMCP_SHA:' registry/.github/workflows | sort --unique)
           if [ "$pins" != "  OWNMCP_SHA: \"$OWNMCP_SHA\"" ]; then
             echo "::error::The workflows do not all name $OWNMCP_SHA."
             exit 1
@@ -57,7 +58,7 @@ jobs:
       - name: Build the candidate
         id: candidate
         run: |
-          bun ownmcp/release/registry/root.ts check registry/roots
+          bun ownmcp/release/registry/root.ts check registry/roots "$FIRST_ROOT"
           git -C registry worktree add --quiet --detach ../reviewed HEAD^1
           bun ownmcp/release/registry/site.ts download "$ADDRESS" registry/roots served.json
           bun ownmcp/release/registry/candidate.ts registry reviewed served.json "$AGAINST" candidate | tee -a "$GITHUB_OUTPUT"
