@@ -1,0 +1,46 @@
+# Disconnect an assistant
+
+This guide ends the access of one assistant to OwnMCP on this computer.
+
+## 1. Open a terminal
+
+On Linux, any terminal works as it is. On macOS, open Terminal and run this line first:
+
+    alias ownmcp="/Applications/OwnMCP.app/Contents/MacOS/ownmcp"
+
+On Windows, open PowerShell and run this line first:
+
+    Set-Alias ownmcp "$env:LOCALAPPDATA\OwnMCP\ownmcp.exe"
+
+That line works only in that window. A new window needs it again. If OwnMCP is installed in another folder, put that folder into the line.
+
+## 2. Disconnect the assistant
+
+Put the name of your assistant in place of claude-code and run this command:
+
+    ownmcp client undo --client claude-code
+
+- claude-code: Claude Code
+- grok-build: Grok Build editor
+- codex-cli: Codex in the terminal
+- codex-desktop: Codex in the ChatGPT desktop app
+
+When the answer says that the assistant is disconnected, its access has ended. If the entry for OwnMCP is still in the settings of the assistant, the answer says so. Follow the step it gives to remove the entry. OwnMCP removes only its own entry and leaves the rest of that file as it is.
+
+If another assistant uses the same profile in OwnMCP, nothing is changed at first. The answer names that assistant. To disconnect both, run the command again with --others true at the end.
+
+## 3. Restart and check
+
+Restart the assistant. Check that OwnMCP is gone from it.
+
+## What disconnecting does not do
+
+It does not stop a message that is already on its way to a site. OwnMCP writes down if it arrived. Nothing that was still waiting is sent.
+
+Disconnecting is not a lock. Any program that runs under your user account, this assistant included, can still start OwnMCP by itself and use your accounts. If you do not trust a program, remove it from your computer.
+
+## What stays
+
+- your accounts in OwnMCP and their stored data
+- your other assistants
+- the rights that this assistant had. They come back when you connect it again.

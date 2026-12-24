@@ -89,7 +89,7 @@ const besideStandInEngine = async (layout: Layout) => {
 
 const reportedBy = (layout: Layout) => {
   const folder = fs.realpathSync.native(layout.guides);
-  return JSON.stringify({ version, command: fs.realpathSync.native(layout.command), guides: { local: path.join(folder, "local.txt"), startFresh: path.join(folder, "start-fresh.txt") } });
+  return JSON.stringify({ version, command: fs.realpathSync.native(layout.command), guides: { local: path.join(folder, "local.txt"), leaveClient: path.join(folder, "leave-client.txt"), startFresh: path.join(folder, "start-fresh.txt") } });
 };
 
 type Fixture = Layout & { readonly development: string };

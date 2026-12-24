@@ -10,6 +10,7 @@
     "resources": {
       "../target/ownmcp-repair/repair.txt": "repair.txt",
       "../../../docs/guides/local.md": "guides/local.txt",
+      "../../../docs/guides/leave-client.md": "guides/leave-client.txt",
       "../../../docs/guides/start-fresh.md": "guides/start-fresh.txt"
     },
     "macOS": { "signingIdentity": "-", "hardenedRuntime": false },

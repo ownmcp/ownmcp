@@ -19,6 +19,7 @@ export const expectedFiles = [
   "usr/bin/ownmcp-stdio",
   "usr/lib/ownmcp/repair.txt",
   "usr/lib/ownmcp/guides/local.txt",
+  "usr/lib/ownmcp/guides/leave-client.txt",
   "usr/lib/ownmcp/guides/start-fresh.txt",
   "usr/share/applications/ownmcp.desktop",
   "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png",
