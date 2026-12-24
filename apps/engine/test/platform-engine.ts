@@ -328,7 +328,8 @@ export const fixtureSite = (special: Special = () => undefined) => {
         return json(404, { error: "not-found" });
     }
   };
-  const executor: Executor = { prepare: () => Effect.void, read: (request) => Effect.sync(() => answer(request)), write: (request) => Effect.sync(() => answer(request)) };
+  const exchanged = (request: SessionRequest) => Effect.tap(Effect.sync(() => answer(request)), (reply) => request.heard?.(reply) ?? Effect.void);
+  const executor: Executor = { prepare: () => Effect.void, read: exchanged, write: exchanged };
   return { executor, requests: () => sent.map(({ operation }) => operation), mutations: () => mutations };
 };
 
