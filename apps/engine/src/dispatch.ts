@@ -196,6 +196,20 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         return yield* selected(choices, attempted);
       });
 
+    const disconnected = (tool: string, account: string | undefined, everKnown: Fenced) =>
+      Effect.gen(function* () {
+        const left = (yield* source.known).flatMap((known) => (known.state === "disconnected" || known.state === "deleting" ? [known.account] : []));
+        const usable = yield* everKnown((current) => Effect.succeed(choicesOf(current, tool)));
+        return left.filter((each) => usable.includes(each) && (account === undefined || each === account));
+      }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+
+    const explained =
+      (tool: string, account: string | undefined, everKnown: Fenced) =>
+      <A, R>(work: Effect.Effect<A, ToolResultError, R>) =>
+        Effect.catchTag(work, "GrantDenied", () =>
+          Effect.flatMap(disconnected(tool, account, everKnown), ([first, ...others]) => Effect.fail<ToolResultError>(first === undefined ? grantDenied : { _tag: "AccountDisconnected", accounts: [first, ...others] })),
+        );
+
     const call = ({ tool, account, input, controls }: PlatformCall, caller: Caller) =>
       Effect.gen(function* () {
         const principal = principalFor(caller);
@@ -203,7 +217,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         const scope = scopeOf(principal.success);
         const afterSend = yield* Effect.provideContext(fencedOverKnown(caller), policy);
         const fenced = yield* Effect.provideContext(fencedFor(caller), policy);
-        const chosen = account ?? (yield* accountFor(tool, controls.intentId, scope, fenced));
+        const chosen = account ?? (yield* accountFor(tool, controls.intentId, scope, fenced).pipe(explained(tool, undefined, afterSend)));
         return yield* journals.use((journal) =>
           Effect.gen(function* () {
             const key = JSON.stringify([chosen, scope, principal.success]);
@@ -215,7 +229,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
               });
             return yield* sent();
           }),
-        );
+        ).pipe(explained(tool, chosen, afterSend));
       });
 
     const definitionOf = (tool: string) => Effect.map(offered.current, (offers) => Option.fromUndefinedOr(definitionsIn(offers).find(({ name }) => name === tool)));
