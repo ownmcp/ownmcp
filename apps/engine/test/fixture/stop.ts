@@ -252,7 +252,7 @@ describe("a write that lies in the pipe of a Chrome that hangs when the engine s
     { caller: "the owner", chrome: "goes on before the engine ends it", answer: "OutcomeUnknown", arrived: [1] },
     { caller: "the owner", chrome: "goes on while the engine ends it", answer: "OutcomeUnknown", arrived: [0, 1] },
     { caller: "the owner", chrome: "never goes on", answer: "OutcomeUnknown", arrived: [0] },
-    { caller: "an assistant", chrome: "goes on before the engine ends it", answer: "the connection ends", arrived: [1] },
+    { caller: "an assistant", chrome: "goes on before the engine ends it", answer: "OutcomeUnknown", arrived: [1] },
   ] as const)("of $caller may have arrived in the answer and after the next start, when Chrome $chrome", async ({ caller, chrome: when, answer: expected, arrived: possible }) => {
     const root = temporary();
     await seedAccounts(root, ["a"]);

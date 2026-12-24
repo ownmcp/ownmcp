@@ -11,6 +11,8 @@ const lost: CatalogError = { _tag: "OutcomeUnknown" };
 
 const unreadable: CatalogError = { _tag: "AnswerUnreadable" };
 
+const stopped: CatalogError = { _tag: "EngineStopped" };
+
 export type Methods = Map<string, string>;
 
 export type Connection = { readonly methods?: Methods; readonly face?: Face | undefined };
@@ -33,14 +35,23 @@ const unknownFields = (sent: unknown, known: unknown): ReadonlyArray<string> => 
   return Object.entries(sent).flatMap(([name, value]) => (Object.hasOwn(known, name) ? unknownFields(value, known[name]) : [name]));
 };
 
+const isRead = (rpc: Wire) => effectOf(rpc) === "read";
+
+const unanswered = (rpc: Wire) => (isRead(rpc) ? stopped : lost);
+
+const failedWith = (message: RpcMessage.ResponseExitEncoded, error: CatalogError): RpcMessage.ResponseExitEncoded => ({ ...message, exit: { _tag: "Failure", cause: [{ _tag: "Fail", error }] } });
+
+const isInterrupted = ({ exit }: RpcMessage.ResponseExitEncoded) => exit._tag === "Failure" && exit.cause.length > 0 && exit.cause.every(({ _tag }) => _tag === "Interrupt");
+
 const readable = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) => (protocol: RpcClient.Protocol["Service"]): RpcClient.Protocol["Service"] => {
   const read = (message: RpcMessage.ResponseExitEncoded): Effect.Effect<RpcMessage.ResponseExitEncoded> => {
     const rpc = group.requests.get(methods.get(String(message.requestId)) ?? "");
     if (rpc === undefined) return Effect.succeed(message);
+    if (isInterrupted(message)) return Effect.succeed(failedWith(message, unanswered(rpc)));
     const codec = protocol.codecFor(Rpc.exitSchema(rpc));
     if (Result.isSuccess(Schema.decodeUnknownResult(codec, strict)(message.exit))) return Effect.succeed(message);
     return Result.match(Result.flatMap(Schema.decodeUnknownResult(codec, tolerant)(message.exit), Schema.encodeUnknownResult(codec)), {
-      onFailure: () => Effect.as(Effect.logWarning(`This copy of OwnMCP cannot read the answer of ${rpc._tag}.`), { ...message, exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: effectOf(rpc) === "read" ? unreadable : lost }] } }),
+      onFailure: () => Effect.as(Effect.logWarning(`This copy of OwnMCP cannot read the answer of ${rpc._tag}.`), failedWith(message, isRead(rpc) ? unreadable : lost)),
       onSuccess: (exit) =>
         Effect.as(Effect.logWarning(`This copy of OwnMCP does not know these fields in the answer of ${rpc._tag}: ${[...new Set(unknownFields(message.exit, exit))].join(", ")}.`), { ...message, exit: exit as RpcMessage.ResponseExitEncoded["exit"] }),
     });
@@ -63,9 +74,9 @@ const readable = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) => (protocol
 const layerProtocol = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) =>
   Layer.effect(RpcClient.Protocol)(Effect.map(RpcClient.makeProtocolSocket({ retryPolicy: Schedule.recurs(0) }), readable(group, methods))).pipe(Layer.provide(RpcSerialization.layerNdjson));
 
-const unknownOutcome = (call: Effect.Effect<unknown, CatalogError | RpcClientError.RpcClientError>): Effect.Effect<unknown, CatalogError> =>
+const answered = (rpc: Wire, call: Effect.Effect<unknown, CatalogError | RpcClientError.RpcClientError>): Effect.Effect<unknown, CatalogError> =>
   Effect.scoped(Effect.flatMap(Effect.scope, (scope) => Effect.provideService(call, Call, scope))).pipe(
-    Effect.catchTag("RpcClientError", () => Effect.fail(lost)),
+    Effect.catchTag("RpcClientError", () => Effect.fail(unanswered(rpc))),
     Effect.catchDefect(() => Effect.fail(lost)),
   );
 
@@ -78,7 +89,7 @@ const makeMethods = (group: RpcGroup.RpcGroup<Wire>, face: Face | undefined) =>
     return (input: unknown): Effect.Effect<unknown, CatalogError> =>
       Result.match(check(input), {
         onFailure: (issue) => Effect.fail(invalidInput(issue)),
-        onSuccess: (payload) => unknownOutcome(client(rpc._tag, payload, { headers })),
+        onSuccess: (payload) => answered(rpc, client(rpc._tag, payload, { headers })),
       });
   };
   return new Map<string, (input: unknown) => Effect.Effect<unknown, CatalogError>>([...group.requests.values()].map((rpc) => [rpc._tag, method(rpc)]));

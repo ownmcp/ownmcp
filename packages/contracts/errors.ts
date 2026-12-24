@@ -60,6 +60,7 @@ export const CatalogError = Schema.Union([
     UpstreamChanged: { derived: Schema.optionalKey(Schema.String) },
     OutcomeUnknown: {},
     AnswerUnreadable: {},
+    EngineStopped: {},
     AttemptRejected: {},
     Redirected: {},
     GrantDenied: {},
@@ -204,6 +205,7 @@ export const catalog = {
   },
   OutcomeUnknown: { code: "outcome_unknown", summary: "The call may have taken effect, but its result is not available.", next: checkOutcome },
   AnswerUnreadable: { code: "answer_unreadable", summary: "This copy of OwnMCP cannot read the engine's answer. This happens when OwnMCP was updated while it was open. Quit OwnMCP and open it again.", next: askTheUser },
+  EngineStopped: { code: "engine_stopped", summary: "OwnMCP stopped or restarted before it answered. This call only reads, so it changed nothing and a new try is safe.", next: callAgain },
   AttemptRejected: {
     code: "attempt_rejected",
     summary: "The first attempt was refused. This intent id never sends again.",
