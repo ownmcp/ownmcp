@@ -78,6 +78,7 @@ export type Place = { readonly failed: string; readonly again: string; readonly 
 const reading = (failed: string): Place => ({ failed, again: "This page loads again every minute and when you return to the window." });
 
 export const places = {
+  accounts: reading("Your accounts could not be loaded."),
   assistants: reading("Your list of assistants did not load."),
   assistant: reading("This assistant or what it can use did not load."),
   appAccess: reading("What OwnMCP itself can use did not load."),
@@ -106,6 +107,12 @@ export const places = {
   },
   runTool: { failed: "This tool did not finish running.", again: 'You can select "Run" to try again.' },
 } as const satisfies Readonly<Record<string, Place>>;
+
+export const resuming = (label: string): Place => ({
+  failed: `Resuming ${label} did not finish.`,
+  again: 'You can select "Resume" to try again.',
+  look: "The account may already be active again. This page shows its real state within a minute.",
+});
 
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 

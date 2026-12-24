@@ -1,5 +1,7 @@
 import type { IconData } from "./ui/icon.ts";
 
+export const AtSignIcon: IconData = { viewBox: "0 0 24 24", stroke: true, nodes: [["circle", { cx: "12", cy: "12", r: "4" }], ["path", { d: "M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" }]] };
+
 export const PlugIcon: IconData = { viewBox: "0 0 24 24", stroke: true, nodes: [["path", { d: "M12 22v-5" }], ["path", { d: "M15 8V2" }], ["path", { d: "M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z" }], ["path", { d: "M9 8V2" }]] };
 
 export const HistoryIcon: IconData = { viewBox: "0 0 24 24", stroke: true, nodes: [["path", { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" }], ["path", { d: "M3 3v5h5" }], ["path", { d: "M12 7v5l4 2" }]] };
