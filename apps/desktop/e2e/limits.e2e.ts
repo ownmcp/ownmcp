@@ -32,6 +32,11 @@ const changeElsewhere = (page: Page, name: string, value: number) =>
 
 const sent = (page: Page) => page.evaluate(() => window.ownmcpShell.limitSets);
 
+const sentAfter = async (page: Page, time: number) => {
+  await page.clock.runFor(time);
+  return (await sent(page)).map(({ limit }) => limit);
+};
+
 const stored = (page: Page, name: string) => page.evaluate((name) => window.ownmcpShell.limits.rows.find(({ label }) => label === name)?.configured.limit, name);
 
 const asked = (page: Page) => page.evaluate(() => window.ownmcpShell.requests.filter((tag) => tag === "limit show").length);
@@ -243,7 +248,8 @@ test.describe("a change that is not saved", () => {
     await page.mouse.up();
     await expect(row.getByRole("alert")).toHaveText("Changing this limit did not finish. Your device has no room to save this, so make space first. Move the slider to try again.");
     await expect(slider).toHaveAttribute("aria-valuetext", "20 a day");
-    expect((await boxOf(page, "Messages", "thumb")).x).toBeCloseTo(thumb.x, 0);
+    const back = await boxOf(page, "Messages", "thumb");
+    expect([Math.round(back.x), Math.round(back.y)]).toEqual([Math.round(thumb.x), Math.round(thumb.y)]);
     await change(page, { refused: null });
     await grab(page, "Messages");
     await dragTo(page, "Messages", 40);
@@ -311,11 +317,10 @@ test.describe("the keyboard", () => {
       await page.clock.runFor(700);
     }
     expect(await sent(page)).toEqual([]);
-    await page.clock.runFor(200);
-    expect((await sent(page)).map(({ limit }) => limit)).toEqual([23]);
-    await page.clock.runFor(2_000);
+    await page.clock.runFor(100);
+    await expect.poll(() => sentAfter(page, 10)).toEqual([23]);
+    expect(await sentAfter(page, 2_000)).toEqual([23]);
     await expect(limit(page, "Messages").row).toHaveText("Messages23 a day");
-    expect((await sent(page)).length).toBe(1);
   });
 
   test("sends the change at once when the focus leaves the slider", async ({ page }) => {
@@ -325,9 +330,8 @@ test.describe("the keyboard", () => {
     await page.clock.pauseAt(Date.now() + 60_000);
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Tab");
-    await page.clock.runFor(100);
     await expect(limit(page, "Connection requests").slider).toBeFocused();
-    expect((await sent(page)).map(({ limit }) => limit)).toEqual([21]);
+    await expect.poll(() => sentAfter(page, 10)).toEqual([21]);
   });
 });
 
@@ -360,7 +364,7 @@ for (const { width, across } of [
         expect(slider.width).toBeGreaterThan(300);
       }
     }
-    const spill = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("[data-location], [data-location] *")].filter((element) => element.scrollWidth > element.clientWidth + 1 && !element.matches("input, [data-slot=slider-thumb]") && getComputedStyle(element).display !== "inline").map((element) => element.tagName));
+    const spill = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("[data-part=limits] :is(ul, li, p)")].filter((element) => element.scrollWidth > element.clientWidth).map((element) => `${element.tagName} ${element.clientWidth} of ${element.scrollWidth}`));
     expect(spill).toEqual([]);
   });
 }

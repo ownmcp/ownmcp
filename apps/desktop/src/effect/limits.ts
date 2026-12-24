@@ -165,10 +165,10 @@ export const LimitsNoDeps = Html.component({
               const { draft, sent, note } = edits[id] ?? untouched;
               const value = draft?.value ?? sent?.value ?? limit.configured.limit;
               const amount = copy.amount(value, limit.window);
-              return h.li.key(id).class("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 @lg:min-h-14 @lg:grid-cols-[minmax(0,1fr)_15rem_7rem] @lg:py-2").children(
+              return h.li.key(id).class("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 @lg:grid-cols-[minmax(0,1fr)_11rem_7rem] @lg:py-4 @2xl:grid-cols-[minmax(0,1fr)_15rem_7rem]").children(
                 h.p.attr("id", `limit-${index}`).class("text-sm leading-5 font-medium wrap-break-word").children(limit.label ?? copy.dayTotal),
                 h.p.class("text-muted-foreground self-start text-right text-sm leading-5 whitespace-nowrap tabular-nums @lg:col-start-3 @lg:self-center").children(amount),
-                h.div.class("col-span-full @lg:col-span-1 @lg:col-start-2 @lg:row-start-1").children(
+                h.div.class("col-span-full -mb-1 @lg:mb-0 @lg:col-span-1 @lg:col-start-2 @lg:row-start-1").children(
                   Slider(h, {
                     key: id,
                     props: { value, min: 1, max: limit.maximum, largeStep: Math.max(1, Math.round(limit.maximum / 10)) },
