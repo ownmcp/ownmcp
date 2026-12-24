@@ -10,7 +10,7 @@ import { Clock, Deferred, Duration, Effect, Layer, Option, Result, Schema, Scope
 import { layerRegistered } from "../src/account-registry.ts";
 import { AccountSource, Recipes } from "../src/accounts.ts";
 import { Candidates } from "../src/candidates.ts";
-import { AccountLease, FolderKept, type SignInRefusal, type SignInReport, type WindowEnd, WindowOpen } from "../src/dispatch.ts";
+import { AccountLease, ChromeMissing, FolderKept, type SignInRefusal, type SignInReport, type WindowEnd, WindowOpen } from "../src/dispatch.ts";
 import type { Endpoint } from "../src/endpoint.ts";
 import type { Enrolment } from "../src/engine.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
@@ -41,7 +41,7 @@ export const scriptedBrowser = (root: string, special: Special = () => undefined
   const retired: Array<string> = [];
   const rested: Array<string> = [];
   const open = new Map<string, Shown | undefined>();
-  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; report?: SignInReport | "no answer" | undefined; beside?: ((account: string) => Effect.Effect<CheckAnswer>) | undefined; refusing?: boolean } = {};
+  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; chromeMissing?: boolean; report?: SignInReport | "no answer" | undefined; beside?: ((account: string) => Effect.Effect<CheckAnswer>) | undefined; refusing?: boolean } = {};
   const leaving = new Map<string, Deferred.Deferred<void, SessionUnavailable>>();
   const reportOf = (folder: string): SignInReport | undefined => {
     if (script.report !== undefined) return script.report === "no answer" ? undefined : script.report;
@@ -63,6 +63,7 @@ export const scriptedBrowser = (root: string, special: Special = () => undefined
       const window: AccountLease["Service"]["window"] = (key, origin) =>
         Effect.gen(function* () {
           const { folder, integration: site } = yield* knownAs(key);
+          if (script.chromeMissing === true) return yield* new ChromeMissing({ account: key, reason: "absent" });
           const ended = yield* Deferred.make<WindowEnd>();
           const asksNoMore = yield* Deferred.make<SignInRefusal | undefined>();
           const { document } = Option.getOrThrow(recipes.of(site));
@@ -253,7 +254,7 @@ export const connectedAs = async (engine: ConnectEngine, browser: ScriptedBrowse
   browser.signsIn(subject);
   browser.closes();
   const reply = await engine.ends(attempt);
-  if (!("state" in reply) || reply.state !== "connected") throw new Error(`The account did not connect: ${JSON.stringify(reply)}.`);
+  if (!("state" in reply) || reply.state !== "connected" || reply.account === undefined) throw new Error(`The account did not connect: ${JSON.stringify(reply)}.`);
   return reply.account;
 };
 

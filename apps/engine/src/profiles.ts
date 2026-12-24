@@ -287,6 +287,8 @@ export type Caller = ActionCaller | { readonly _tag: "Desktop" };
 
 export class Principal extends Context.Service<Principal, ActionCaller>()("ownmcp/engine/Principal") {}
 
+export const Stopping = Context.Reference<Effect.Effect<void>>("ownmcp/engine/Stopping", { defaultValue: () => Effect.never });
+
 export const owner: ActionCaller = { _tag: "Owner" };
 
 export const desktop: Caller = { _tag: "Desktop" };
