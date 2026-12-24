@@ -5,6 +5,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { version } from "../src/version.ts";
+import { stdioIn } from "./stdio-arguments.ts";
 import { long, type Removal, read, shown, type Startup, type Target, targets } from "./installed-targets.ts";
 
 const link = "ownmcp://integration/github";
@@ -232,7 +233,7 @@ const deepLinkCase = async (target: Target) => {
 };
 
 const hold = async (engine: string) => {
-  const shim = Bun.spawn([engine, "stdio"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const shim = Bun.spawn([engine, ...stdioIn(process.env)], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   tracked(shim.pid);
   void shim.stdin.write(requestLines(["server/discover"]));
   void shim.stdin.flush();

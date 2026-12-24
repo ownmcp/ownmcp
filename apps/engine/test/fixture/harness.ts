@@ -7,7 +7,7 @@ import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Cause, type Clock, Effect, Exit, Layer, Logger, ManagedRuntime, Result, Schema, SubscriptionRef } from "effect";
 import { type CsrfOptions, FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { Operation } from "../../../../fixtures/site/state.ts";
-import { callAction, childEnvironment, childTarget, chromeEnrolment, cliChild, type CommitFailure, enrolled, entryProfiles, errorClassOf, evaluatedIn, type FixtureOptions, fixtureRecipes, grantOver, integration, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, sourceWith, stdioChild, testEndpoint, watching, withJournal } from "../platform-engine.ts";
+import { callAction, childEnvironment, childTarget, chromeEnrolment, cliChild, type CommitFailure, enrolled, entryProfiles, errorClassOf, evaluatedIn, type FixtureOptions, fixtureRecipes, grantOver, integration, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, servesFrom, sourceWith, stdioChild, testEndpoint, watching, withJournal } from "../platform-engine.ts";
 
 type Site = FixtureSite["Service"];
 
@@ -198,6 +198,7 @@ const platformEntry = path.join(import.meta.dir, "..", "platform-engine.ts");
 const engineProcessAt = async (root: string, accounts: ReadonlyArray<string>) => {
   const directory = temporary("ownmcp-fixture-endpoint-");
   const target = testEndpoint(directory);
+  servesFrom(target, root);
   const child = Bun.spawn([process.execPath, platformEntry, root, JSON.stringify(target), ...accounts], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
   const stop = async () => {
     child.kill("SIGKILL");
@@ -339,7 +340,7 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
         }
       },
       stdio: async (profile: string) => {
-        const client = await stdioChild(environment(), profile);
+        const client = await stdioChild(environment(), root, profile);
         clients.push(client);
         return client;
       },

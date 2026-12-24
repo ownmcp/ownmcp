@@ -62,6 +62,7 @@ export const CatalogError = Schema.Union([
     BridgeIncompatible: {},
     ResultTooLarge: {},
     DesktopAppNotRunning: {},
+    InstallationUnavailable: {},
     CaptureUnavailable: {},
     AccountPaused: {},
     AccountRequired: { choices: Schema.optionalKey(Schema.Array(Schema.String)) },
@@ -197,6 +198,11 @@ export const catalog = {
   BridgeIncompatible: { code: "bridge_incompatible", summary: "The bridge of this integration is incompatible with its state.", next: repairIntegration },
   ResultTooLarge: { code: "result_too_large", summary: "The result is larger than the ceiling.", next: correctInput },
   DesktopAppNotRunning: { code: "desktop_app_not_running", summary: "OwnMCP does not answer. Open the app. If it is open, choose Restart engine in its settings.", next: askTheUser },
+  InstallationUnavailable: {
+    code: "installation_unavailable",
+    summary: "This assistant is set up for another installation of OwnMCP. Run `ownmcp client connect` for it and change its entry as shown.",
+    next: askTheUser,
+  },
   CaptureUnavailable: { code: "capture_unavailable", summary: "The capture store cannot record this action.", next: askTheUser },
   AccountPaused: { code: "account_paused", summary: "The account is paused.", next: askTheUser },
   AccountRequired: {
@@ -299,11 +305,17 @@ const quoted = (text: string) => JSON.stringify(text).replace(/[\u0085\u2028\u20
 
 export const reasonsOf = (error: CatalogError): ReadonlyArray<string> => explain(error).details.map(({ origin, text }) => (origin === "core" ? text : quoted(text)));
 
-export type ToolResultError = Exclude<CatalogError, { readonly _tag: "DesktopAppNotRunning" }>;
+const outsideToolResults = ["DesktopAppNotRunning", "InstallationUnavailable"] as const;
+
+type OutsideToolResults = (typeof outsideToolResults)[number];
+
+export type ToolResultError = Exclude<CatalogError, { readonly _tag: OutsideToolResults }>;
 
 type ToolResultClass = ToolResultError["_tag"];
 
-const toolResultClasses = Record.keys(catalog).filter((errorClass): errorClass is ToolResultClass => errorClass !== "DesktopAppNotRunning");
+const toolResultClasses = Record.keys(catalog).filter((errorClass): errorClass is ToolResultClass => !outsideToolResults.some((outside) => outside === errorClass));
+
+export const isToolResultError = (error: CatalogError): error is ToolResultError => !outsideToolResults.some((outside) => outside === error._tag);
 
 const metaFields = <C extends ToolResultClass>(errorClass: C) => ({ class: Schema.Literal(errorClass), code: Schema.Literal(catalog[errorClass].code), nextAction: NextAction });
 

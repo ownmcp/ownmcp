@@ -3,7 +3,7 @@ import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { InstallationId } from "@ownmcp/contracts/profile";
 import { fullOf } from "@ownmcp/mirror/storage-authority";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema, SynchronizedRef } from "effect";
 
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
 
@@ -45,3 +45,8 @@ export const installationIn = (directory: string): Effect.Effect<string, Catalog
     },
     catch: (cause) => refusalOf(directory, cause),
   }).pipe(Effect.filterOrFail(isInstallation, () => refused));
+
+export const heldInstallation = (directory: string): Effect.Effect<Effect.Effect<string, CatalogError>> =>
+  Effect.map(SynchronizedRef.make(Option.none<string>()), (held) =>
+    SynchronizedRef.modifyEffect(held, (present) => Effect.map(Option.isSome(present) ? Effect.succeed(present.value) : installationIn(directory), (id) => [id, Option.some(id)] as const)),
+  );

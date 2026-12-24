@@ -9,7 +9,7 @@ import { journalMigrations } from "@ownmcp/core/journal";
 import type { PublishedTool } from "@ownmcp/core/catalog";
 import { limitMigrations } from "@ownmcp/core/limit-store";
 import { scheduleMigrations } from "@ownmcp/core/schedule-store";
-import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
+import { type ByteStreams, type Front, openConnection, type Refusal, refuseConnection } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
 import { ClassErasers, makeEraser } from "@ownmcp/mirror/erase";
@@ -21,7 +21,7 @@ import { makeRotator } from "@ownmcp/mirror/rotation";
 import { type Growth, type StorageFull, volumeGrowth } from "@ownmcp/mirror/storage-authority";
 import { create, type Migrations, open, StoreRefused } from "@ownmcp/mirror/store";
 import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
-import { readPreface } from "@ownmcp/protocol/interface";
+import { readPreface, type Routed } from "@ownmcp/protocol/interface";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { Reactivity } from "effect/reactivity";
 import { AccountRegistry } from "./accounts.ts";
@@ -218,7 +218,19 @@ const terminated = Effect.callback<string>((resume) => {
 
 type Serve = (duplex: Duplex) => Effect.Effect<void>;
 
-const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferred.Deferred<void>, report: (error: Error) => void) =>
+export type OwnInstallation = Effect.Effect<string, CatalogError>;
+
+const otherInstallation = catalog.InstallationUnavailable;
+
+const otherInstallationRefusal: Refusal = {
+  message: `InstallationUnavailable (${otherInstallation.code}): ${otherInstallation.summary}`,
+  data: { code: otherInstallation.code, nextAction: otherInstallation.next() },
+};
+
+const readAtStart = (installation: OwnInstallation) =>
+  Effect.catch(Effect.asVoid(installation), (error) => Effect.logError(`every assistant is refused, because the installation id cannot be read: ${error._tag}`));
+
+const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, stopping: Deferred.Deferred<void>, report: (error: Error) => void) =>
   Effect.gen(function* () {
     const { catalog, dispatcher, desktopControl, provider } = yield* toolbox;
     const profiles = yield* Profiles;
@@ -272,14 +284,19 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferre
       visible: allowed(profile),
     });
 
-    const serveMcp = (duplex: Duplex, selected: string | undefined) =>
+    const profileServed = (streams: ByteStreams, profile: string) =>
+      Effect.flatMap(profiles.find(profile), (held) =>
+        Option.isSome(held)
+          ? Effect.flatMap(openConnection(frontOf(profile), streams), (connection) => connection.ended)
+          : refuseConnection(streams, { message: `No client profile is named ${profile} on this device. Run ownmcp client connect for this assistant again.` }),
+      );
+
+    const serveMcp = (duplex: Duplex, { profile = defaultProfile, installation: named }: Pick<Routed, "profile" | "installation">) =>
       Effect.gen(function* () {
         const session = yield* sessions.open(duplex);
         yield* Effect.forkScoped(Effect.andThen(Deferred.await(stopping), session.endInput));
-        const profile = selected ?? defaultProfile;
-        const served = Option.isSome(yield* profiles.find(profile))
-          ? Effect.flatMap(openConnection(frontOf(profile), session.streams), (connection) => connection.ended)
-          : refuseConnection(session.streams, `No client profile is named ${profile} on this device.`);
+        const own = yield* Effect.option(installation);
+        const served = Option.isSome(own) && own.value === named ? profileServed(session.streams, profile) : refuseConnection(session.streams, otherInstallationRefusal);
         yield* Effect.scoped(Effect.onInterrupt(served, () => session.forceEnd));
       });
 
@@ -298,8 +315,8 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferre
           if (yield* Deferred.isDone(stopping)) return duplex.destroy();
           const routed = yield* Effect.raceFirst(Effect.option(readPreface(duplex.readable)), Effect.as(Deferred.await(stopping), Option.none()));
           if (Option.isNone(routed)) return duplex.destroy();
-          const { route, profile, readable } = routed.value;
-          if (route === "mcp") return yield* serveMcp({ ...duplex, readable }, profile);
+          const { route, readable } = routed.value;
+          if (route === "mcp") return yield* serveMcp({ ...duplex, readable }, routed.value);
           yield* serveRpcUntilStop({ ...duplex, readable });
         }),
       );
@@ -309,7 +326,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferre
     return served;
   });
 
-export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, never, R>, target: Endpoint | undefined, fenced: Effect.Effect<void, E, Scope.Scope>, platform: Layer.Layer<P, PE, PR>) =>
+export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, target: Endpoint | undefined, fenced: Effect.Effect<void, E, Scope.Scope>, platform: Layer.Layer<P, PE, PR>) =>
   Effect.scoped(
     Effect.gen(function* () {
       const where = target ?? (yield* endpoint);
@@ -323,9 +340,10 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
       const run = yield* FiberSet.runtime(admitted)<never>();
       yield* Scope.provide(transport.listen(where, (duplex) => void run(Effect.flatMap(Deferred.await(ready), (serve) => serve(duplex))), report), listening);
       yield* fenced;
+      yield* readAtStart(installation);
       yield* Effect.provide(
         Effect.gen(function* () {
-          yield* Deferred.succeed(ready, yield* serving(toolbox, stopping, report));
+          yield* Deferred.succeed(ready, yield* serving(toolbox, installation, stopping, report));
           yield* Effect.logInfo(`listening on ${where.path}`);
           const supervisor = yield* SupervisorChannel;
           yield* supervisor.announce(where.path);
@@ -342,4 +360,4 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
     }),
   );
 
-export const daemon = <R = never, E = never>(toolbox: Effect.Effect<Toolbox, never, R>, target?: Endpoint, fenced: Effect.Effect<void, E, Scope.Scope> = Effect.void) => daemonWith(toolbox, target, fenced, Layer.empty);
+export const daemon = <R = never, E = never>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, target?: Endpoint, fenced: Effect.Effect<void, E, Scope.Scope> = Effect.void) => daemonWith(toolbox, installation, target, fenced, Layer.empty);
