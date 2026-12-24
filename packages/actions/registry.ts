@@ -187,12 +187,12 @@ export const schema = action("schema", {
 });
 
 export const statusShow = action("status show", {
-  description: "Returns the version of the engine and, in an installed copy, the absolute paths of its ownmcp command and its setup guide.",
+  description: "Returns the version of the engine and, in an installed copy, the absolute paths of its ownmcp command and its guides for the setup and for a fresh start.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
   payload: Schema.Struct({}),
-  success: Schema.Struct({ version: Schema.String, command: Schema.optionalKey(Schema.String), guides: Schema.optionalKey(Schema.Struct({ local: Schema.optionalKey(Schema.String) })) }),
+  success: Schema.Struct({ version: Schema.String, command: Schema.optionalKey(Schema.String), guides: Schema.optionalKey(Schema.Struct({ local: Schema.optionalKey(Schema.String), startFresh: Schema.optionalKey(Schema.String) })) }),
   error: CatalogError,
 });
 
