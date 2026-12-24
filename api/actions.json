@@ -175,6 +175,7 @@
                     "enum": [
                       "group_off",
                       "account_paused",
+                      "account_checkpoint",
                       "signed_out",
                       "account_disconnected",
                       "account_deleting",
@@ -1722,6 +1723,7 @@
                   "enum": [
                     "active",
                     "paused",
+                    "checkpoint",
                     "signedOut",
                     "disconnected",
                     "deleting",
@@ -1840,6 +1842,7 @@
             "enum": [
               "active",
               "paused",
+              "checkpoint",
               "signedOut",
               "disconnected",
               "deleting",
@@ -1882,6 +1885,7 @@
             "enum": [
               "active",
               "paused",
+              "checkpoint",
               "signedOut",
               "disconnected",
               "deleting",
@@ -1924,6 +1928,7 @@
             "enum": [
               "active",
               "paused",
+              "checkpoint",
               "signedOut",
               "disconnected",
               "deleting",
@@ -11206,6 +11211,7 @@
                               "enum": [
                                 "active",
                                 "paused",
+                                "checkpoint",
                                 "signedOut",
                                 "disconnected",
                                 "deleting",
@@ -11353,6 +11359,7 @@
                               "enum": [
                                 "active",
                                 "paused",
+                                "checkpoint",
                                 "signedOut",
                                 "disconnected",
                                 "deleting",
@@ -11500,6 +11507,7 @@
                               "enum": [
                                 "active",
                                 "paused",
+                                "checkpoint",
                                 "signedOut",
                                 "disconnected",
                                 "deleting",

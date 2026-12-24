@@ -453,3 +453,17 @@ export const composedBehindFront = <A>(options: Options, use: (engine: Engine, f
     if (front === undefined) throw new Error("The front did not start.");
     return use(engine, front);
   });
+
+export const behindFront = async <A>(use: (front: Front) => Promise<A>) => {
+  const runtime = ManagedRuntime.make(Layer.merge(layerWith({ ports: { ...fixedPorts, origin: 0 } }), Logger.layer([])));
+  try {
+    const front = frontOver((await runtime.runPromise(FixtureSite)).origin);
+    try {
+      return await use(front);
+    } finally {
+      await front.stop();
+    }
+  } finally {
+    await runtime.dispose();
+  }
+};

@@ -622,7 +622,7 @@ describe("the Chrome executor against the fixture site", () => {
     expect(observed).toEqual({ whoami: { failure: "SessionChanged" }, conversation: { failure: "SessionChanged" }, sessions: 2, messages: 0 });
   }, 60_000);
 
-  test("a probe whose cookie header needs an HttpOnly cookie, or a readable cookie that is gone, names that header and sends no probe request", async () => {
+  test("a probe whose cookie header needs an HttpOnly cookie names that header, one whose readable cookie is gone gives SignedOut, and neither sends a probe request", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const site = yield* FixtureSite;
@@ -647,7 +647,7 @@ describe("the Chrome executor against the fixture site", () => {
     expect(observed).toEqual({
       httpOnly: { result: { proof: "UpstreamChanged", derived: "x-session" }, sessions: 0 },
       present: 1,
-      gone: { result: { proof: "UpstreamChanged", derived: "x-csrf-token" }, sessions: 0 },
+      gone: { result: { proof: "Rejected", error: "SignedOut" }, sessions: 0 },
     });
   }, 60_000);
 

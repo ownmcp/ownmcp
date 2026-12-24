@@ -124,6 +124,8 @@ const readCurrentSettings = ({ read }: { readonly read: SettingsRead }): NextAct
 
 const engineText = (text: string): ReadonlyArray<Detail> => [{ origin: "core", text }];
 
+const onlyAtTheDevice = () => engineText("Only a new sign-in by the user at the device ends this.");
+
 const reasons = {
   shareExpired: "Share expired.",
   shareTimeUnavailable: "Share time unavailable.",
@@ -159,7 +161,7 @@ const browserReasons: { readonly [R in Member<"BrowserMissing">["reason"]]: stri
 type Entries = { readonly [C in ErrorClass]: Entry<C> };
 
 export const catalog = {
-  SignedOut: { code: "signed_out", summary: "The account is signed out at the device.", next: signInAgain },
+  SignedOut: { code: "signed_out", summary: "The account is signed out at the device.", details: onlyAtTheDevice, next: signInAgain },
   InputInvalid: {
     code: "input_invalid",
     summary: "The input is invalid.",
@@ -243,7 +245,7 @@ export const catalog = {
     details: (error) => engineText(error.reason === undefined ? "The store does not fit this version of ownmcp." : storeReasons[error.reason]),
     next: askTheUser,
   },
-  AccountCheckpoint: { code: "account_checkpoint", summary: "The site holds the account at a security check that the user passes at the device.", next: askTheUser },
+  AccountCheckpoint: { code: "account_checkpoint", summary: "The site holds the account at a security check that the user passes at the device.", details: onlyAtTheDevice, next: askTheUser },
   RequestDenied: { code: "request_denied", summary: "The site denied the request.", next: askTheUser },
   NameInUse: { code: "name_in_use", summary: "Another entry already uses the name ownmcp in the configuration of this program, and it stays as it is.", next: askTheUser },
   InvalidConfig: { code: "invalid_config", summary: "The configuration file of this program cannot be read as its format, so ownmcp leaves it untouched.", details: (error) => engineText(configReasons[error.reason]), next: askTheUser },

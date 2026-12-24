@@ -6,6 +6,7 @@ import { cn } from "./ui/utils.ts";
 const states: Readonly<Record<AccountState, { readonly word: string; readonly dot: string; readonly inUse: boolean | null }>> = {
   active: { word: "Connected", dot: "bg-success", inUse: true },
   paused: { word: "Paused", dot: "bg-muted-foreground", inUse: false },
+  checkpoint: { word: "Check needed", dot: "bg-destructive", inUse: true },
   signedOut: { word: "Signed out", dot: "bg-destructive", inUse: true },
   disconnected: { word: "Disconnected", dot: "bg-muted-foreground", inUse: null },
   deleting: { word: "Deleting", dot: "bg-muted-foreground", inUse: null },

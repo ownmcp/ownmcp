@@ -12,6 +12,10 @@ export const catalog: {
     readonly SignedOut: {
         readonly code: "signed_out";
         readonly summary: "The account is signed out at the device.";
+        readonly details: () => readonly {
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
+            readonly text: string;
+        }[];
         readonly next: () => NextAction;
     };
     readonly InputInvalid: {
@@ -350,6 +354,10 @@ export const catalog: {
     readonly AccountCheckpoint: {
         readonly code: "account_checkpoint";
         readonly summary: "The site holds the account at a security check that the user passes at the device.";
+        readonly details: () => readonly {
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
+            readonly text: string;
+        }[];
         readonly next: () => NextAction;
     };
     readonly RequestDenied: {

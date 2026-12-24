@@ -1,6 +1,7 @@
 import { InstalledChromes, locate } from "@ownmcp/browser/locator";
 import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp/contracts/connect";
 import type { CatalogError } from "@ownmcp/contracts/errors";
+import { markOf } from "@ownmcp/core/account";
 import { type Attempt, type AttemptEvent, next } from "@ownmcp/core/connect";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import type { Person } from "@ownmcp/mirror/fence";
@@ -47,7 +48,7 @@ type Held = {
 
 type Way = {
   readonly key: string;
-  readonly prepare: Effect.Effect<void, CatalogError, Scope.Scope>;
+  readonly prepare: Effect.Effect<{ readonly look: boolean }, CatalogError, Scope.Scope>;
   readonly found: (reports: Reports) => Effect.Effect<SignInFinding, CatalogError>;
   readonly publish: (person: Person) => Effect.Effect<Event, CatalogError>;
   readonly event: (event: Event) => Effect.Effect<Event>;
@@ -222,6 +223,7 @@ const make = Effect.gen(function* () {
             prepared = made;
             yield* Effect.addFinalizer(() => Effect.andThen(Effect.andThen(untilStopped(leases.retire(key)), chromesEnded), logged("The end of a sign-in could not be stored", saved.abandon(made.attempt))));
             yield* candidates.hold({ ...made, account: key });
+            return { look: false };
           }),
         ),
       ),
@@ -234,8 +236,9 @@ const make = Effect.gen(function* () {
   const repairing = ({ account, integration, recipe, connection }: Repair, former: ReadonlyArray<Held>): Way => {
     const rowOf = Effect.map(registry.known, (rows) => rows.find((row) => row.account === account));
     const resting = Effect.flatMap(Effect.orElseSucceed(rowOf, () => undefined), (row) => {
-      if (row?.held?._tag === "Active") return Effect.void;
-      return row?.held?._tag === "Paused" ? leases.rest(account) : leases.retire(account);
+      const held = row?.held;
+      if (held?._tag !== "Active" && held?._tag !== "Paused") return leases.retire(account);
+      return held._tag === "Paused" || markOf(held) !== undefined ? leases.rest(account) : Effect.void;
     });
     return {
       key: account,
@@ -251,6 +254,7 @@ const make = Effect.gen(function* () {
         if (identity === undefined) return yield* Effect.fail<CatalogError>({ _tag: "AccountIdentityUnverified" });
         yield* Effect.addFinalizer(() => resting);
         yield* candidates.hold({ account, integration, bindings: identity.bindings, folder: identity.folder });
+        return { look: markOf((yield* rowOf)?.held) !== "AccountCheckpoint" };
       }),
       found: (reports) => {
         const finding = foundIn(recipe, reports);
@@ -279,7 +283,7 @@ const make = Effect.gen(function* () {
     const { state, target } = held;
     switch (state._tag) {
       case "Preparing":
-        return Effect.as(restore(way.prepare), { _tag: "Prepared" });
+        return Effect.map(restore(way.prepare), ({ look }) => ({ _tag: "Prepared", look }));
       case "Looking":
         return restore(found(way, beforeWindow));
       case "Clearing":
@@ -336,7 +340,7 @@ const make = Effect.gen(function* () {
           target,
           steps: Deferred.makeUnsafe(),
           finished: Latch.makeUnsafe(),
-          state: { _tag: "Preparing", purpose: target.kind },
+          state: { _tag: "Preparing" },
           changed: Latch.makeUnsafe(),
           endedAt: 0,
         };

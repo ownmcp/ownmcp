@@ -724,6 +724,35 @@ describe("a probe redirect to a declared location", () => {
     });
   });
 
+  test("carries a sign for a declared page and for a bare 401, and none for a bare 403, a 429 or a 999", async () => {
+    const guarded = validated({ ...source, auth: { ...source.auth, checkpoint: [{ location: "/checkpoint/" }, { text: "Verify it is you" }, { selector: "#/challenge" }], signedOut: [{ location: "/login" }], errors: [{ status: 401, error: "SignedOut" }, { status: 403, error: "SignedOut" }, { status: 429, error: "Cooldown" }] } });
+    const signOf = (reply: Partial<SessionReply>) =>
+      runAt(
+        Effect.gen(function* () {
+          const role = Result.getOrThrow(compileRecipe(guarded, context)).probes[origin];
+          if (role === undefined) return "no role";
+          const result = yield* Effect.result(role.decode({ status: 302, headers: {}, body: "", ...reply }, undefined));
+          if (Result.isSuccess(result)) return "no failure";
+          return result.failure._tag === "Rejected" ? (result.failure.sign ?? "none") : result.failure._tag;
+        }),
+      );
+    const body = "Verify it is you";
+    expect({
+      login: await signOf({ redirect: "/login" }),
+      check: await signOf({ redirect: "/checkpoint/challenge" }),
+      text: await signOf({ status: 200, body }),
+      textBesidePerson: await signOf({ status: 200, body: JSON.stringify({ account: { id: "b" }, preview: body }) }),
+      textBesideNobody: await signOf({ status: 200, body: JSON.stringify({ account: { id: "" }, preview: body }) }),
+      textInRefusal: await signOf({ status: 403, body: JSON.stringify({ account: { id: "a" }, preview: body }) }),
+      fieldBesidePerson: await signOf({ status: 200, body: JSON.stringify({ account: { id: "a" }, challenge: { kind: "pin" }, preview: body }) }),
+      elsewhere: await signOf({ redirect: "/home" }),
+      unauthorized: await signOf({ status: 401 }),
+      forbidden: await signOf({ status: 403 }),
+      throttled: await signOf({ status: 429, body }),
+      denied: await signOf({ status: 999, body }),
+    }).toEqual({ login: "signedOut", check: "checkpoint", text: "checkpoint", textBesidePerson: "signedIn", textBesideNobody: "checkpoint", textInRefusal: "checkpoint", fieldBesidePerson: "checkpoint", elsewhere: "Redirected", unauthorized: "unauthorized", forbidden: "none", throttled: "Throttled", denied: "none" });
+  });
+
   test("is SignedOut through the probe role at a declared login path, and the role asks for the redirect target", async () => {
     const signedOut = validated({ ...source, auth: { ...source.auth, signedOut: [{ location: "/login" }] } });
     const observed = {
