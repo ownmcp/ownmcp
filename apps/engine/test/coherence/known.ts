@@ -9,18 +9,10 @@ export type Known = {
   readonly values?: Readonly<Record<string, Schema.Json>>;
 };
 
-const automated: Known = {
-  id: "K1",
-  reason: "Chrome tells a page that a program controls it, because the engine starts it with a debugging pipe",
-  decision: "open",
-  signals: ["L2 page webdriver", "L2 cross-origin iframe webdriver"],
-};
-
 type PerSystem<A> = { readonly [system in NodeJS.Platform]?: ReadonlyArray<A> };
 
 export const knownInReadTab: PerSystem<Known> = {
   darwin: [
-    automated,
     {
       id: "K2",
       reason: "A hidden target has no window frame",
@@ -35,10 +27,7 @@ export const knownInReadTab: PerSystem<Known> = {
       signals: ["L2 cross-origin iframe languages", "L2 dedicated worker languages", "L2 languages equal accept-language", "L2 page languages"],
     },
   ],
-  linux: [automated],
 };
-
-export const knownInWindow: PerSystem<Known> = { darwin: [automated], linux: [automated] };
 
 export const deviations = (rows: ReadonlyArray<Row>, known: ReadonlyArray<Known>) => {
   const found = new Map(rows.flatMap((row) => nameOf(row).map((name) => [name, row] as const)));
