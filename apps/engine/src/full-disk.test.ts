@@ -181,9 +181,18 @@ const calls = {
 
 const outcomeOf = (answer: unknown) => (typeof answer === "object" && answer !== null && "_tag" in answer ? answer._tag : "answered");
 
-const fullAtWrite = (kind: keyof typeof calls, count: number) =>
+type Pause = 429 | 999;
+
+const asked = { write: "sendMessage", read: "getConversation" };
+
+const fullAtWrite = (kind: keyof typeof calls, count: number, pause: Pause | undefined) =>
   onDisk("full-sweep", async (disk) => {
-    const { site, ask, stop, claims } = await running(disk);
+    let paused = false;
+    const { site, ask, stop, claims } = await running(disk, ({ operation }) => {
+      if (pause === undefined || paused || operation !== asked[kind]) return undefined;
+      paused = true;
+      return { status: pause, headers: {}, body: "" };
+    });
     const call = async () => outcomeOf(await ask("tool call", calls[kind]));
     disk.fillAtWrite(count);
     const answer = await call();
@@ -192,23 +201,27 @@ const fullAtWrite = (kind: keyof typeof calls, count: number) =>
     const journal = (await claims()).map(([, state, outcome]) => outcome ?? state);
     const again = await call();
     await stop();
-    return { met: disk.met(), step: { count, answer, sent, journal, again, messages: site.mutations() } };
+    return { met: disk.met(), step: { count, answer, sent, journal, again, messages: site.mutations(), later: site.requests().length - sent.requests } };
   });
 
-const swept = async (kind: keyof typeof calls) => {
+const swept = async (kind: keyof typeof calls, pause?: Pause) => {
   const steps = [];
   for (let count = 1; ; count += 1) {
-    const { met, step } = await fullAtWrite(kind, count);
-    if (!met) break;
+    const { met, step } = await fullAtWrite(kind, count, pause);
+    if (!met) {
+      console.log(`The disk got full at ${steps.length} writes of a ${kind}${pause === undefined ? "" : ` that the site answers with ${pause}`}, and ${step.answer} is its answer with space:`);
+      for (const { count, answer, sent, journal, again, later } of steps) console.log(`  write ${count}: ${answer} after ${sent.requests} requests and ${sent.messages} messages, journal ${journal.join(" ") || "empty"}, then ${again} with ${later} more requests`);
+      return { steps, named: steps.filter(({ answer }) => answer === "StorageFull").length, usual: step.answer };
+    }
     steps.push(step);
   }
-  console.log(`The disk got full at ${steps.length} writes of a ${kind}: ${steps.map(({ answer, sent }) => `${answer} after ${sent.requests} requests`).join(", ")}.`);
-  return { steps, named: steps.filter(({ answer }) => answer === "StorageFull").length };
 };
 
 const mayHaveLeft = new Set<unknown>(["dispatched", "maybe_committed"]);
 
 const left = new Set<unknown>([...mayHaveLeft, "committed"]);
+
+const pauses = [["a 429", 429], ["a 999", 999]] as const;
 
 describe("a disk that gets full at any write", () => {
   test("of a message never answers StorageFull beside a message that may have left, and one message leaves in all", async () => {
@@ -227,6 +240,26 @@ describe("a disk that gets full at any write", () => {
     const holds = ({ answer, again, messages }: (typeof steps)[number]) => messages === 0 && again === "answered" && (answer === "StorageFull" || answer === "answered");
     expect(steps.filter((step) => !holds(step))).toEqual([]);
     expect(named).toBeGreaterThan(0);
+  }, 300_000);
+
+  test.each(pauses)("of a message that the site answers with %s never answers StorageFull beside a message that may have left, and one message leaves in all", async (_, pause) => {
+    const { steps, named, usual } = await swept("write", pause);
+    const holds = ({ answer, sent, journal, messages }: (typeof steps)[number]) => {
+      if (messages !== 1) return false;
+      if (answer === "StorageFull") return sent.messages === 0 && !journal.some((state) => mayHaveLeft.has(state));
+      return sent.messages === 1 && journal.length === 1 && (answer === "OutcomeUnknown" || answer === usual);
+    };
+    expect(steps.filter((step) => !holds(step))).toEqual([]);
+    expect(named).toBeGreaterThan(0);
+    expect(steps.some(({ answer, sent }) => answer === "OutcomeUnknown" && sent.messages === 1)).toBe(true);
+  }, 300_000);
+
+  test.each(pauses)("of a read that the site answers with %s answers StorageFull or the pause, and a pause that was answered holds the next read back", async (_, pause) => {
+    const { steps, named, usual } = await swept("read", pause);
+    const holds = ({ answer, sent, later, messages }: (typeof steps)[number]) => messages === 0 && sent.requests <= 1 && (answer === "StorageFull" || (answer === usual && later === 0));
+    expect(steps.filter((step) => !holds(step))).toEqual([]);
+    expect(named).toBeGreaterThan(0);
+    expect(steps.some(({ answer, sent }) => answer === "StorageFull" && sent.requests === 1)).toBe(true);
   }, 300_000);
 });
 
@@ -311,8 +344,9 @@ const filledBy = (disk: Disk, refusal?: "SQLITE_CANTOPEN"): Hindered => {
 
 const lostStores = ["the account register", "the device journal", "the settings store"] as const;
 
-const startCauses: ReadonlyArray<readonly [string, (disk: Disk, file: string) => Hindered]> = [
-  ["could not read it", (_, file) => unreadable(file)],
+type StartCause = readonly [string, (disk: Disk, file: string) => Hindered];
+
+const startCauses: ReadonlyArray<StartCause> = [
   ["had no entry left", (disk) => filledBy(disk, "SQLITE_CANTOPEN")],
   ["had a full disk", (disk) => filledBy(disk)],
   ["had a locked keyring", locked],
@@ -350,7 +384,9 @@ const round = async ({ ask }: Engine, day: { readonly limit: number; readonly re
 const filesIn = (root: string) => Object.fromEntries(Object.entries(storesIn(root)).map(([name, file]) => [name, fs.lstatSync(file, { throwIfNoEntry: false })?.ino]));
 
 describe("a store whose file the start did not open", () => {
-  test.skipIf(process.platform === "win32").each(lostStores.flatMap((store) => startCauses.map(([cause, hinder]) => [store, cause, hinder] as const)))("%s, gone after a start that %s, is not created again, no second message leaves, and all works again once the file is back", (store, _, hinder) =>
+  const lost = "%s, gone after a start that %s, is not created again, no second message leaves, and all works again once the file is back";
+
+  const answersBack = (store: (typeof lostStores)[number], _: string, hinder: StartCause[1]) =>
     onDisk("lost-store", async (disk) => {
       const { day, messages } = await stopped(disk);
       const before = filesIn(disk.root);
@@ -369,7 +405,13 @@ describe("a store whose file the start did not open", () => {
       const kept = await dayOf(next);
       await next.stop();
       expect({ gone: gone.map((answers) => [answers.call, answers[store]]), whileGone, back, kept, messages: messages + next.site.mutations() }).toEqual({ gone: [["StoreLocked", "StoreLocked"], ["StoreLocked", "StoreLocked"]], whileGone: { ...before, [store]: undefined }, back: receipt, kept: day, messages: 1 });
-    }));
+    });
+
+  const rowsOf = (causes: ReadonlyArray<StartCause>) => lostStores.flatMap((store) => causes.map(([cause, hinder]) => [store, cause, hinder] as const));
+
+  test.each(rowsOf(startCauses))(lost, answersBack);
+
+  test.skipIf(process.platform === "win32").each(rowsOf([["could not read it", (_, file) => unreadable(file)]]))(lost, answersBack);
 
   test.skipIf(process.platform === "win32").each(lostStores)("%s, unreadable and still there, keeps its answer and its file", (store) =>
     onDisk("kept-store", async (disk) => {
@@ -425,6 +467,31 @@ describe("an account on a full disk", () => {
     const resumed = await ask("account resume", { account: named });
     await stop();
     expect({ pause, paused, resume, resumed }).toEqual({ pause: [{ _tag: "NotSaved", accountRuns: true }, ["active"]], paused: { account: named, state: "paused" }, resume: [{ _tag: "NotSaved" }, { _tag: "NotSaved" }, ["paused"]], resumed: { account: named, state: "active" } });
+  }, 120_000);
+
+  test("a disconnect that cannot be saved leaves the account as it is, and works once there is space", () =>
+    onDisk("full-leave", async (disk) => {
+      const [named = ""] = await joinedIn(disk.root, 1);
+      const { ask, stop } = await overRegistry(disk.root, { carrier: disk.carrier });
+      const read = async () => outcomeOf(await ask("tool call", { tool: "whoami", account: named, input: {} }));
+      disk.fill();
+      const refused = [await ask("account disconnect", { account: named }), await statesIn(ask), await read()];
+      disk.free();
+      const kept = [await statesIn(ask), await read()];
+      const left = [await ask("account disconnect", { account: named }), await statesIn(ask)];
+      await stop();
+      expect({ refused, kept, left }).toEqual({ refused: [fullList, ["active"], "StorageFull"], kept: [["active"], "answered"], left: [{ account: named, state: "disconnected" }, ["disconnected"]] });
+    }));
+
+  test("a disconnect that another process keeps from the disk leaves the account as it is, and works once it is gone", async () => {
+    const root = scratch("held-leave");
+    const [named = ""] = await joinedIn(root, 1);
+    const { ask, stop } = await overRegistry(root, {});
+    const read = async () => outcomeOf(await ask("tool call", { tool: "whoami", account: named, input: {} }));
+    const refused = await whileHeld(root, async () => [await ask("account disconnect", { account: named }), await statesIn(ask), await read()]);
+    const left = [await ask("account disconnect", { account: named }), await statesIn(ask)];
+    await stop();
+    expect({ refused, left }).toEqual({ refused: [{ _tag: "NotSaved" }, ["active"], "answered"], left: [{ account: named, state: "disconnected" }, ["disconnected"]] });
   }, 120_000);
 
   const joining = (root: string, refusing: (refused: () => Promise<unknown>) => Promise<unknown>) =>
