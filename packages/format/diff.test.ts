@@ -763,6 +763,11 @@ describe("the identity request in the recipe diff", () => {
     ]);
     const { changes } = compare(released, (document) => void (at(document, "operations", probe).path = "/account"), none);
     expect(changes.filter(({ direction }) => direction === "operation").map(({ reason }) => reason)).toEqual([`the candidate changes path in the request that asks ${origin} who is signed in`]);
+    const tuple = (members: Node) => (document: Node) => {
+      released(document);
+      request({ query: [{ name: "who", tuple: members }] })(document);
+    };
+    expect(reported(tuple({ view: "own", id: "{who}" }), tuple({ id: "{who}", view: "own" }))).toEqual(major(`${place}/request/query`));
   });
 
   test("compares the sign-in requests of both recipes when auth.probe names another operation or another origin", () => {

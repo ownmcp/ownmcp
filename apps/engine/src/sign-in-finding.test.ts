@@ -43,6 +43,8 @@ test("each part of the probe that decides the request or the place of the subjec
     method: { "operations.session.method": "PUT" },
     path: { "operations.session.path": "/session/me" },
     query: { "operations.session.request.query": [{ name: "fields", value: "urn" }] },
+    "query tuple": { "operations.session.request.query": [{ name: "fields", tuple: { page: "1", view: "id" } }] },
+    "order of a query tuple": { "operations.session.request.query": [{ name: "fields", tuple: { view: "id", page: "1" } }] },
     header: { "operations.session.request.headers.X-Client": "app" },
     body: { "operations.session.request.body.value.with": "urn" },
     slot: { "operations.session.request.slots.page.field": "view" },
