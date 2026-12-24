@@ -21,7 +21,7 @@ import { MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones, type Schedule } from "./schedule.ts";
 import type { TimeZone } from "./time.ts";
 import { periodWindow } from "./windows.ts";
-import { advance, budgetOf, carrier, day, hour, journalKey, runAt, start, withJournal } from "./test/journal-store.ts";
+import { advance, budgetOf, carrier, day, hour, journalKey, runAt, start, withJournal, withSql } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
 import type { ReadTool, ToolDefinition } from "./tool.ts";
 import type { RoleSummary, ToolSummary } from "@ownmcp/format/summary";
@@ -1123,6 +1123,52 @@ describe("the dispatcher over the journal and the session executor", () => {
     ]);
   });
 
+  test("a read that is cancelled or dies gives back at once the places and day units of the requests that never went out, and the others count for their 60 s", async () => {
+    type Stage = { readonly journal: Journal; readonly executor: Executor; readonly stops: Effect.Effect<never> };
+    const run = (cut: (stage: Stage) => Partial<Stage>, ends: "cancelled" | "dies" = "cancelled") =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const reached = yield* Deferred.make<void>();
+          const stops = Effect.andThen(Deferred.succeed(reached, undefined), ends === "dies" ? Effect.die(new Error("The read broke.")) : Effect.never);
+          const { executor } = makeOrigin(site(({ request }) => (request.operation === "conversation.list" ? ok(keys(1)) : undefined)));
+          const stage: Stage = { journal, executor, stops };
+          const { journal: store, executor: performing } = { ...stage, ...cut(stage) };
+          const used = Effect.map(ledger(journal, { class: "read", route: "read" }), ({ spent }) => ({ places: spent.route, day: spent.day }));
+          const reading = yield* Effect.forkChild(callOf(yield* dispatcherOf(store, performing))("conversation_list", {}));
+          yield* Deferred.await(reached);
+          if (ends === "cancelled") yield* Fiber.interrupt(reading);
+          yield* Fiber.await(reading);
+          const ended = yield* used;
+          yield* advance(59_999);
+          const waiting = yield* used;
+          yield* advance(1);
+          return { ended, waiting, over: yield* used };
+        }),
+      );
+    const sending = ({ executor, stops }: Stage) => ({ executor: { ...executor, read: () => stops } });
+    const after = (operation: string) => ({ executor, stops }: Stage) => ({ executor: { ...executor, read: (request: SessionRequest) => Effect.tap(executor.read(request), () => (request.operation === operation ? stops : Effect.void)) } });
+    const unmarked = ({ journal, stops }: Stage) => ({ journal: { ...journal, handoff: () => stops } });
+    const unsettled = ({ journal, stops }: Stage) => {
+      let first = true;
+      const settle: Journal["settle"] = (...settlement) =>
+        Effect.suspend(() => {
+          const waits = first;
+          first = false;
+          return waits ? stops : journal.settle(...settlement);
+        });
+      return { journal: { ...journal, settle } };
+    };
+    const counted = (requests: number) => ({ ended: { places: requests, day: requests }, waiting: { places: requests, day: requests }, over: { places: 0, day: requests } });
+    expect({
+      unmarked: await run(unmarked),
+      sending: await run(sending),
+      first: await run(after("conversation.list")),
+      second: await run(after("conversation.read")),
+      unsettled: await run(unsettled),
+      died: await run(after("conversation.list"), "dies"),
+    }).toEqual({ unmarked: counted(0), sending: counted(1), first: counted(1), second: counted(2), unsettled: counted(2), died: counted(1) });
+  });
+
   test("an interrupted write keeps every request it handed over charged, and a retry of the same intent charges its own requests on top", async () => {
     const run = (delivered: boolean, retried: string) =>
       fresh((journal) =>
@@ -1181,6 +1227,154 @@ describe("the dispatcher over the journal and the session executor", () => {
       ),
     );
     expect(observed).toEqual({ recovered: [1], retry: { result: { text: "sent" } }, sent: 4, spent: { class: 1, route: 4, day: 4 }, history: [1, 3], claims: [["settled", "committed"]] });
+  });
+
+  test("engines killed while a read or a write waits for its session leave the route free after the next start, and the repeated write is sent once", async () => {
+    const run = (tool: "conversation_read" | "message_send", input: Json) =>
+      scratch((file) =>
+        runAt(
+          Effect.gen(function* () {
+            const limits = limitsOf({ routeLimit: 3 });
+            yield* withJournal(file, () => Effect.void, { generation: "fresh" });
+            const waits = Effect.gen(function* () {
+              const reached = yield* Deferred.make<void>();
+              const lease: ExecutorLease["Service"] = { acquire: () => Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) };
+              return { lease, reached: Deferred.await(reached) };
+            });
+            const killed = yield* Effect.forEach([1, 2, 3, 4], () =>
+              withJournal(file, (journal) =>
+                Effect.gen(function* () {
+                  yield* Effect.orDie(journal.recover);
+                  const { lease, reached } = yield* waits;
+                  const call = yield* Effect.forkDetach(callOf(yield* dispatcherOf(journal, makeOrigin(site()).executor, {}, session, limits, always, lease))(tool, input));
+                  return yield* Effect.raceFirst(Effect.as(reached, "waited"), Fiber.join(call));
+                }),
+              ),
+            );
+            return yield* withJournal(file, (journal) =>
+              Effect.gen(function* () {
+                yield* Effect.orDie(journal.recover);
+                const origin = makeOrigin(site());
+                const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, session, limits));
+                const answers = [yield* call(tool, input)];
+                if (tool === "message_send") answers.push(yield* call(tool, input));
+                return { killed, answers, mutations: origin.mutations() };
+              }),
+            );
+          }),
+        ),
+      );
+    const receipt = { result: { duplicateOf: expect.any(String), outcome: "committed" } };
+    const killed = ["waited", "waited", "waited", "waited"];
+    expect({
+      read: await run("conversation_read", {}),
+      write: await run("message_send", { text: "hello" }),
+      named: await run("message_send", { text: "hello", intentId: "k" }),
+    }).toEqual({
+      read: { killed, answers: [{ result: { id: "c" } }], mutations: 0 },
+      write: { killed, answers: [{ result: { text: "sent" } }, receipt], mutations: 1 },
+      named: { killed, answers: [{ result: { text: "sent" } }, receipt], mutations: 1 },
+    });
+  });
+
+  type Call = { readonly tool: Tools["name"]; readonly input: Json; readonly route: "read" | "send" };
+  type Cut = Call & { readonly side: "before" | "after"; readonly operation: string };
+
+  const reads: Call = { tool: "conversation_list", input: {}, route: "read" };
+  const writes: Call = { tool: "message_send", input: { text: "hello" }, route: "send" };
+  const cuts = {
+    "a read before its first request": { ...reads, side: "before", operation: "conversation.list" },
+    "a read after its first request": { ...reads, side: "after", operation: "conversation.list" },
+    "a write before its first request": { ...writes, side: "before", operation: "conversation.live" },
+    "a write after its live read": { ...writes, side: "after", operation: "conversation.live" },
+    "a write after its token read": { ...writes, side: "after", operation: "csrf.token" },
+    "a write after its handover": { ...writes, side: "after", operation: "message.send" },
+  } as const satisfies { readonly [name: string]: Cut };
+
+  const killedAt = (file: string, { tool, input, side, operation }: Cut, limits: Limits, sent: Array<string>) =>
+    withJournal(file, (journal) =>
+      Effect.gen(function* () {
+        yield* Effect.orDie(journal.recover);
+        const reached = yield* Deferred.make<void>();
+        const stops = Effect.andThen(Deferred.succeed(reached, undefined), Effect.never);
+        const origin = makeOrigin(site());
+        const performed = <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>) => (request: SessionRequest) =>
+          Effect.tap(send(request), () => Effect.andThen(Effect.sync(() => sent.push(request.operation)), side === "after" && request.operation === operation ? stops : Effect.void));
+        const executor: Executor = { ...origin.executor, read: performed(origin.executor.read), write: performed(origin.executor.write) };
+        const held: Journal = side === "before" ? { ...journal, spend: () => stops } : journal;
+        const clock = yield* Clock.Clock;
+        const call = Effect.scoped(Effect.flatMap(dispatcherOf(held, executor, {}, session, limits), (dispatcher) => callOf(dispatcher)(tool, input)));
+        yield* Effect.forkDetach(Effect.provideService(call, Clock.Clock, { ...clock, sleep: () => Effect.never }));
+        yield* Deferred.await(reached);
+      }),
+    );
+
+  const usedOn = (file: string, route: Call["route"]) =>
+    withJournal(file, (journal) =>
+      Effect.gen(function* () {
+        yield* Effect.orDie(journal.recover);
+        const { route: places, day: units } = yield* Effect.orDie(journal.balances(session.account, budgetOf({ routeLimit: 30 }), { class: "message", route }));
+        return { places: places.spent, day: units.spent };
+      }),
+    );
+
+  test("an engine killed before or after a request leaves the places and day units of the requests that went out taken, those places for 60 s, and frees the rest", async () => {
+    const run = (cut: Cut) =>
+      scratch((file) =>
+        runAt(
+          Effect.gen(function* () {
+            const sent: Array<string> = [];
+            yield* withJournal(file, () => Effect.void, { generation: "fresh" });
+            yield* killedAt(file, cut, limitsOf(), sent);
+            const started = yield* usedOn(file, cut.route);
+            yield* advance(59_999);
+            const waiting = yield* usedOn(file, cut.route);
+            yield* advance(1);
+            const claims = yield* withJournal(file, claimsOf);
+            return { sent: sent.length, started, waiting, over: yield* usedOn(file, cut.route), claims };
+          }),
+        ),
+      );
+    const observed = Object.fromEntries(await Promise.all(Object.entries(cuts).map(async ([name, cut]) => [name, await run(cut)] as const)));
+    const split = (sent: number, claim: Array<ClaimState | Outcome | null>) => ({ sent, started: { places: sent, day: sent }, waiting: { places: sent, day: sent }, over: { places: 0, day: sent }, claims: [claim] });
+    expect(observed).toEqual({
+      "a read before its first request": split(0, ["dispatched", "maybe_committed"]),
+      "a read after its first request": split(1, ["dispatched", "maybe_committed"]),
+      "a write before its first request": split(0, ["claimed", null]),
+      "a write after its live read": split(1, ["claimed", null]),
+      "a write after its token read": split(2, ["claimed", null]),
+      "a write after its handover": split(3, ["dispatched", "maybe_committed"]),
+    });
+  });
+
+  test("engines killed one after another in calls of each kind and in the middle of a start leave exactly the places and day units of the requests that went out taken", async () => {
+    const observed = await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const sent: Array<string> = [];
+          const limits = limitsOf({ routeLimit: 30 });
+          yield* withJournal(file, () => Effect.void, { generation: "fresh" });
+          const kills = ["first", "second"].flatMap((text) => Object.values(cuts).map((cut) => (cut.tool === "message_send" ? { ...cut, input: { text } } : cut)));
+          const seen: Array<unknown> = [];
+          for (const cut of kills) {
+            yield* killedAt(file, cut, limits, sent);
+            const start = yield* Effect.exit(
+              withSql(file, journalMigrations, (sql) =>
+                Effect.andThen(sql`CREATE TEMP TRIGGER cut BEFORE UPDATE OF held ON claim WHEN OLD.held > 0 AND NEW.held = 0 BEGIN SELECT RAISE(ABORT, 'cut'); END`, makeJournal(sql).recover),
+              ),
+            );
+            yield* advance(1_000);
+            const read = yield* usedOn(file, "read");
+            const send = yield* usedOn(file, "send");
+            const lists = sent.filter((operation) => operation === "conversation.list").length;
+            seen.push({ cut: Exit.isFailure(start), exact: read.places === lists && send.places === sent.length - lists && read.day === sent.length });
+          }
+          yield* advance(60_000);
+          return { seen, sent: sent.length, over: [yield* usedOn(file, "read"), yield* usedOn(file, "send")] };
+        }),
+      ),
+    );
+    expect(observed).toEqual({ seen: Array.from({ length: 12 }, () => ({ cut: true, exact: true })), sent: 14, over: [{ places: 0, day: 14 }, { places: 0, day: 14 }] });
   });
 
   test("a resumed write books the requests an abandoned call left unbooked before it reserves again", async () => {
@@ -1581,6 +1775,18 @@ describe("a pause of the account during a dispatch", () => {
 });
 
 describe("the executor lease", () => {
+  const breaking = (journal: Journal, limits: Limits) =>
+    Effect.gen(function* () {
+      const origin = makeOrigin(site());
+      let broken = true;
+      const lease: ExecutorLease["Service"] = { acquire: () => Effect.suspend(() => (broken ? Effect.die(new Error("The session broke.")) : Effect.succeed(origin.executor))) };
+      const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, session, limits, always, lease));
+      const repair = Effect.sync(() => {
+        broken = false;
+      });
+      return { call, repair, origin };
+    });
+
   test("a duplicate and a recorded unknown answer while the lease fails on use, with no acquisition and no request", async () => {
     const observed = await leasedStage(
       site(({ request }) => (request.operation === "message.send" && request.body?.includes("lost") === true ? "lost" : undefined)),
@@ -1617,6 +1823,37 @@ describe("the executor lease", () => {
       reads: { spent: { class: 0, route: 0, day: 0 } },
       attempts: [{ state: "not_sent", retry: "as_is" }, { state: "not_sent", retry: "as_is" }],
     });
+  });
+
+  test("a read whose session broke with a defect gives its places back at once", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const { call, repair } = yield* breaking(journal, limitsOf({ routeLimit: 1 }));
+        const first = yield* Effect.exit(call("conversation_read", {}));
+        const claims = yield* claimsOf(journal);
+        yield* repair;
+        return { died: Exit.isFailure(first) && Cause.hasDies(first.cause), claims, next: yield* call("conversation_read", {}) };
+      }),
+    );
+    expect(observed).toEqual({ died: true, claims: [["released", "not_sent"]], next: { result: { id: "c" } } });
+  });
+
+  test("a write whose session broke with a defect keeps its attempt, and its repeat with or without an intent id sends it once", async () => {
+    const run = (input: Json) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const { call, repair, origin } = yield* breaking(journal, limitsOf());
+          const first = yield* Effect.exit(call("message_send", input));
+          const [attempt] = yield* Effect.orDie(journal.claims);
+          yield* repair;
+          const repeats = [yield* call("message_send", input), yield* call("message_send", input)];
+          return { died: Exit.isFailure(first) && Cause.hasDies(first.cause), repeats, kept: { result: { duplicateOf: attempt?.id ?? "", outcome: "committed" } }, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+        }),
+      );
+    for (const input of [{ text: "hello" }, { text: "hello", intentId: "k" }]) {
+      const { kept, ...observed } = await run(input);
+      expect(observed).toEqual({ died: true, repeats: [{ result: { text: "sent" } }, kept], mutations: 1, claims: [["settled", "committed"]] });
+    }
   });
 
   test("an equal write during a running one waits for it and returns its record without a second send", async () => {
@@ -2167,7 +2404,7 @@ const attemptsIn = (journal: Journal): AttemptJournal => ({
 describe("a marker commit that fails and a committed value outside the output", () => {
   for (const [failure, state, outcome] of [
     ["before", "released", "not_sent"],
-    ["after", "dispatched", null],
+    ["after", "dispatched", "maybe_committed"],
   ] as const)
     test(`a read claim whose marker commit fails ${failure} it ran is refused as unknown, keeps the state the journal reads back and sends nothing`, () =>
       scratch((file) =>
