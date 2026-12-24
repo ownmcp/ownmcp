@@ -90,6 +90,8 @@ export type MockedShell = {
   readonly moveSignIn: (move: SignInMove, attempt?: string) => void;
   readonly runningAttempts: () => readonly string[];
   readonly restartEngine: () => void;
+  readonly stopInOrder: () => void;
+  readonly cutConnections: () => void;
   readonly saves: unknown[];
   readonly resumes: string[];
   readonly pauses: string[];
@@ -446,6 +448,15 @@ const connections = new Map<number, Listener>();
 let opened = 0;
 let refused = 0;
 
+const open = new Map<string, () => void>();
+
+const cutConnections = () => {
+  for (const [id, listener] of connections) {
+    connections.delete(id);
+    listener.onmessage(new ArrayBuffer(0));
+  }
+};
+
 const reply = (body: unknown, connection: number) => {
   const engine = connections.get(connection);
   if (!(body instanceof Uint8Array) || engine === undefined) return;
@@ -462,7 +473,10 @@ const reply = (body: unknown, connection: number) => {
     const value = answerOf(tag, "payload" in request ? request.payload : undefined);
     if (value === undefined) continue;
     const { id } = request;
+    const call = `${connection} ${String(id)}`;
+    open.set(call, () => answer({ _tag: "Exit", requestId: id, exit: { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: 1 }] } }));
     const send = () => {
+      if (!open.delete(call)) return;
       const settled = isLater(value) ? value.answer() : value;
       const exit = typeof settled === "object" && settled !== null && "refused" in settled ? { _tag: "Failure", cause: [{ _tag: "Fail", error: settled.refused }] } : { _tag: "Success", value: settled };
       answer({ _tag: "Exit", requestId: id, exit });
@@ -568,11 +582,15 @@ window.ownmcpShell = {
     mockedSignIns = [];
     snapshot = { ...snapshot, phase: "restarting", episode: snapshot.episode + 1 };
     for (const listener of phases.values()) listener.onmessage(snapshot);
-    for (const [id, listener] of connections) {
-      connections.delete(id);
-      listener.onmessage(new ArrayBuffer(0));
-    }
+    cutConnections();
   },
+  stopInOrder: () => {
+    window.ownmcpShell.answering = false;
+    for (const interrupt of open.values()) interrupt();
+    open.clear();
+    setTimeout(window.ownmcpShell.restartEngine, 20);
+  },
+  cutConnections,
   saves: [],
   resumes: [],
   pauses: [],

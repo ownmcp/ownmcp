@@ -35,6 +35,10 @@ export const connectCopy = {
   done: ["Window open", "Sign in", "Connected"],
   current: ["Opening", "Sign in", "Checking"],
   unfinishedTitle: (site: string) => `Sign-in to ${site} did not finish`,
+  notStartedTitle: (site: string) => `Sign-in to ${site} did not start`,
+  notStartedText: 'OwnMCP does not answer. You can select "Try again". Quit and reopen OwnMCP if this keeps happening.',
+  cancelUnsent: 'Your sign-in is still running. Select "Cancel" again to end it.',
+  showUnsent: 'The browser window did not come to the front. Select "Show the window" again.',
   otherTitle: (label: string) => `${label} is connected`,
   otherText: (site: string, label: string) => `You signed in to ${site} with this account, so ${label} stays disconnected. This version of OwnMCP connects one account per site.`,
   runningTitle: (site: string) => `Signing in to ${site}`,
@@ -50,6 +54,7 @@ export const connectCopy = {
   finished: "Done",
   show: "Show the window",
   forget: "Remove this row",
+  dismiss: "Dismiss",
 };
 
 const stepWords: Readonly<Record<NextStep, (site: string) => string>> = {
@@ -89,12 +94,16 @@ const errorText = (error: CatalogError, { site, label, holder }: Named) => {
   }
 };
 
+export const endTitle = ({ step }: SignIn, site: string) => (step._tag === "NotStarted" ? connectCopy.notStartedTitle(site) : connectCopy.unfinishedTitle(site));
+
 export const endText = ({ step }: SignIn, named: Named): string | null => {
   switch (step._tag) {
     case "Closed":
       return step.by === "window" ? "The browser window closed before you were signed in." : "This sign-in ended before you were signed in.";
     case "Failed":
       return errorText(step.error, named);
+    case "NotStarted":
+      return connectCopy.notStartedText;
     default:
       return null;
   }

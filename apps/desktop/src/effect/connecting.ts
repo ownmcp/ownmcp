@@ -8,6 +8,7 @@ const Attempt = Schema.NullOr(ConnectAttemptId);
 
 const Step = Schema.TaggedUnion({
   Starting: {},
+  NotStarted: {},
   Opening: { busy: Schema.Boolean },
   Waiting: { closesItself: Schema.Boolean },
   Checking: {},
@@ -24,7 +25,9 @@ export const Target = Schema.Struct(target);
 
 export type Target = typeof Target.Type;
 
-export const SignIn = Schema.Struct({ ...target, attempt: Attempt, step: Step, cancelling: Schema.Boolean, before: Schema.NullOr(AccountState) });
+const Unsent = Schema.NullOr(Schema.Literals(["cancel", "present"]));
+
+export const SignIn = Schema.Struct({ ...target, attempt: Attempt, step: Step, began: Schema.NullOr(Schema.Number), cancelling: Schema.Boolean, unsent: Unsent, dismissed: Schema.Boolean, before: Schema.NullOr(AccountState) });
 
 export type SignIn = typeof SignIn.Type;
 
@@ -40,6 +43,8 @@ export const Known = Schema.Struct({
   unread: Schema.NullOr(Schema.Union([Schema.Literal("stopped"), CatalogError])),
   signIns: Schema.Array(SignIn),
   over: Schema.Array(Schema.String),
+  begins: Schema.Number,
+  behind: Schema.Boolean,
   screen: Schema.NullOr(Screen),
   left: Schema.Struct({ opener: Schema.String, account: Schema.NullOr(Schema.String) }),
 });
@@ -50,7 +55,9 @@ export type Listed = { readonly accounts: typeof Accounts.Type; readonly attempt
 
 export type FollowEnd = { readonly _tag: "Answer"; readonly answer: AccountConnectState } | { readonly _tag: "Failure"; readonly error: CatalogError };
 
-export const nothingKnown: Known = { accounts: null, sites: null, unread: null, signIns: [], over: [], screen: null, left: { opener: "", account: null } };
+export const nothingKnown: Known = { accounts: null, sites: null, unread: null, signIns: [], over: [], begins: 0, behind: false, screen: null, left: { opener: "", account: null } };
+
+export type Started = Target & { readonly began: number };
 
 const same = (one: Target, other: Target) => one.integration === other.integration && one.account === other.account;
 
@@ -64,7 +71,7 @@ export const signInOf = ({ signIns }: Known, wanted: Target) => signIns.find((he
 
 export const signInFor = (known: Known, wanted: Target) => {
   const held = signInOf(known, wanted);
-  return held?.step._tag === "Other" ? null : held;
+  return held === null || held.step._tag === "Other" || held.dismissed ? null : held;
 };
 
 export const holderOf = ({ accounts }: Known, integration: string) => accounts?.find((held) => held.integration === integration && removable(held.state)) ?? null;
@@ -89,7 +96,7 @@ const helps = (error: CatalogError) => {
   return !helpless.has(error._tag);
 };
 
-export const canTryAgain = ({ step }: SignIn) => (step._tag === "Failed" ? step.again : step._tag === "Closed");
+export const canTryAgain = ({ step }: SignIn) => (step._tag === "Failed" ? step.again : step._tag === "Closed" || step._tag === "NotStarted");
 
 export const coolsUntil = ({ step }: SignIn) => (step._tag === "Failed" && step.error._tag === "Cooldown" && !step.again ? DateTime.toEpochMillis(step.error.until) : null);
 
@@ -111,7 +118,7 @@ const gone = (known: Known, held: SignIn, account: string | null) => {
   return shown ? closed(left, account) : left;
 };
 
-const ended = (known: Known, held: SignIn, step: Step) => settled(changed(over(known, held), held, { step, cancelling: false }));
+const ended = (known: Known, held: SignIn, step: Step) => settled(changed(over(known, held), held, { step, cancelling: false, unsent: null }));
 
 const stepAt = (phase: ConnectPhase): Step => (phase === "opening" ? { _tag: "Opening", busy: false } : phase === "waiting" ? { _tag: "Waiting", closesItself: false } : { _tag: "Checking" });
 
@@ -133,11 +140,32 @@ const adopted = (known: Known, { attempt, integration, account: repaired, state 
   }
   const starts = known.signIns.some((one) => one.step._tag === "Starting" && one.integration === integration && (one.account === account || one.account === null || account === null));
   if (starts) return known;
-  const added: SignIn = { integration, account, attempt, step: stepAt(state), cancelling: false, before: stateOf(known, account) };
+  const added: SignIn = { integration, account, attempt, step: stepAt(state), began: null, cancelling: false, unsent: null, dismissed: false, before: stateOf(known, account) };
   return { ...known, signIns: [...known.signIns.filter((one) => !same(one, added)), added] };
 };
 
-export const read = (known: Known, { accounts, attempts, sites }: Listed): Known => settled(attempts.reduce(adopted, { ...known, accounts, sites: sites ?? known.sites, unread: null }));
+const arrivedAt = (known: Known, held: SignIn) => {
+  if (held.account === null) return holderOf(known, held.integration)?.selector;
+  return usable(stateOf(known, held.account)) && !usable(held.before) ? held.account : undefined;
+};
+
+const isTaken = ({ accounts }: Known, { integration, account }: Target) => accounts?.some((held) => held.integration === integration && held.selector !== account && removable(held.state)) === true;
+
+const askingAgain = (known: Known, held: SignIn): Known =>
+  known.screen === null || known.screen.of === "sites" || !isShown(known, held) ? without(known, held) : { ...without(known, held), screen: { ...known.screen, of: { ...known.screen.of, asks: true } } };
+
+const caughtUp = (known: Known, held: SignIn): Known => {
+  if (held.step._tag !== "Failed") return known;
+  const { _tag } = held.step.error;
+  if (_tag === "AccountLimitReached") return isTaken(known, held) ? known : askingAgain(known, held);
+  const arrived = _tag === "ReceiptUnavailable" || _tag === "OutcomeUnknown" ? arrivedAt(known, held) : undefined;
+  return arrived === undefined ? known : gone(known, held, arrived);
+};
+
+export const read = (known: Known, { accounts, attempts, sites }: Listed): Known => {
+  const listed = attempts.reduce(adopted, { ...known, accounts, sites: sites ?? known.sites, unread: null, behind: false });
+  return settled(listed.signIns.reduce(caughtUp, listed));
+};
 
 export const unread = (known: Known, why: Known["unread"]): Known => ({ ...known, unread: why });
 
@@ -162,15 +190,34 @@ export const begun = (known: Known, wanted: Target, opener: string | null): Know
   const screen = { of: { ...targetOf(wanted), asks: false }, opener: opener ?? known.screen?.opener ?? "" };
   const held = signInOf(known, wanted);
   if (held !== null && (isRunning(held) || coolsUntil(held) !== null)) return { ...known, screen };
-  const started: SignIn = { ...targetOf(wanted), attempt: null, step: { _tag: "Starting" }, cancelling: false, before: stateOf(known, wanted.account) };
-  return { ...known, screen, signIns: [...known.signIns.filter((one) => one !== held), started] };
+  const began = known.begins + 1;
+  const started: SignIn = { ...targetOf(wanted), attempt: null, step: { _tag: "Starting" }, began, cancelling: false, unsent: null, dismissed: false, before: stateOf(known, wanted.account) };
+  return { ...known, begins: began, screen, signIns: [...known.signIns.filter((one) => one !== held), started] };
 };
 
-export const starting = (known: Known, wanted: Target) => known.signIns.find((held) => held.step._tag === "Starting" && same(held, wanted)) ?? null;
+const starting = (known: Known, wanted: Target) => known.signIns.find((held) => held.step._tag === "Starting" && same(held, wanted)) ?? null;
+
+export const startedBetween = (before: Known, after: Known, wanted: Target): Started | null => {
+  const began = starting(before, wanted) === null ? (starting(after, wanted)?.began ?? null) : null;
+  return began === null ? null : { ...targetOf(wanted), began };
+};
+
+const startOf = (known: Known, started: Started) => {
+  const held = starting(known, started);
+  return held?.began === started.began ? held : null;
+};
+
+export const wantsCancel = (known: Known, started: Started) =>
+  startOf(known, started)?.cancelling ?? !known.signIns.some(({ integration, began }) => integration === started.integration && began !== null && began > started.began);
 
 const withoutResult = (known: Known, held: SignIn, error: CatalogError): Known => {
-  const arrived = held.account === null ? holderOf(known, held.integration)?.selector : usable(stateOf(known, held.account)) && !usable(held.before) ? held.account : undefined;
+  const arrived = arrivedAt(known, held);
   return arrived === undefined ? ended(known, held, { _tag: "Failed", error, again: helps(error) }) : gone(known, held, arrived);
+};
+
+const connectedIn = (known: Known, account: string): Known => {
+  if (known.accounts === null || usable(stateOf(known, account))) return known;
+  return known.accounts.length === 0 ? { ...known, accounts: null } : noted(known, account, "active");
 };
 
 export const followed = (known: Known, attempt: string, end: FollowEnd): Known => {
@@ -188,28 +235,47 @@ export const followed = (known: Known, attempt: string, end: FollowEnd): Known =
       return moved(known, held, { _tag: "Waiting", closesItself: answer.finish === "automatic" });
     case "checking":
       return moved(known, held, { _tag: "Checking" });
-    case "connected":
-      if (held.account !== null && held.account !== answer.account && isShown(known, held)) return ended(known, held, { _tag: "Other", account: answer.account });
-      return gone(known, held, answer.account);
+    case "connected": {
+      const listed = connectedIn(known, answer.account);
+      if (held.account !== null && held.account !== answer.account && isShown(known, held)) return ended(listed, held, { _tag: "Other", account: answer.account });
+      return gone(listed, held, answer.account);
+    }
     case "cancelled":
       return answer.by === "caller" ? gone(known, held, held.account) : ended(known, held, { _tag: "Closed", by: answer.by });
   }
 };
 
-const moved = (known: Known, held: SignIn, step: Step) => (isEarlier(step, held.step) ? known : changed(known, held, { step }));
+const moved = (known: Known, held: SignIn, step: Step) => (isEarlier(step, held.step) ? known : changed(known, held, { step, unsent: step._tag === held.step._tag ? held.unsent : null }));
 
-export const answered = (known: Known, wanted: Target, answer: AccountConnectState): Known => {
-  const held = starting(known, wanted);
+export const answered = (known: Known, started: Started, answer: AccountConnectState): Known => {
+  const held = startOf(known, started);
   if (held === null) return known;
   const joined = known.signIns.find((one) => one.attempt === answer.attempt);
   const taken = joined !== undefined && held.account === null ? pointed(without(known, held), held, joined) : changed(joined === undefined ? known : without(known, joined), held, { attempt: answer.attempt });
   return followed(taken, answer.attempt, { _tag: "Answer", answer });
 };
 
-export const refused = (known: Known, wanted: Target, error: CatalogError): Known => {
-  const held = starting(known, wanted);
+export const refused = (known: Known, started: Started, error: CatalogError): Known => {
+  const held = startOf(known, started);
   if (held === null) return known;
-  return error._tag === "OutcomeUnknown" ? withoutResult(known, held, error) : ended(known, held, { _tag: "Failed", error, again: helps(error) });
+  if (held.cancelling) return gone(known, held, held.account);
+  return error._tag === "OutcomeUnknown" || error._tag === "ReceiptUnavailable" ? withoutResult(known, held, error) : ended(known, held, { _tag: "Failed", error, again: helps(error) });
+};
+
+export const unstarted = (known: Known, started: Started): Known => {
+  const held = startOf(known, started);
+  if (held === null) return known;
+  return held.cancelling ? gone(known, held, held.account) : ended(known, held, { _tag: "NotStarted" });
+};
+
+export const withdrawn = (known: Known, wanted: Target): Known => {
+  const held = signInOf(known, wanted);
+  return held === null || !isRunning(held) ? known : gone(known, held, held.account);
+};
+
+export const unsent = (known: Known, attempt: string, what: SignIn["unsent"]): Known => {
+  const held = known.signIns.find((one) => one.attempt === attempt);
+  return held === undefined || !isRunning(held) ? known : changed(known, held, { unsent: what });
 };
 
 export const cancelling = (known: Known, wanted: Target): Known => {
@@ -219,12 +285,14 @@ export const cancelling = (known: Known, wanted: Target): Known => {
 
 export const cooled = (known: Known, wanted: Target): Known => {
   const held = signInOf(known, wanted);
-  return held === null || held.step._tag !== "Failed" ? known : changed(known, held, { step: { ...held.step, again: true } });
+  if (held === null || held.step._tag !== "Failed") return known;
+  return held.dismissed ? without(known, held) : changed(known, held, { step: { ...held.step, again: true } });
 };
 
 export const dismissed = (known: Known, wanted: Target): Known => {
   const held = signInOf(known, wanted);
-  return held === null || isRunning(held) ? known : without(known, held);
+  if (held === null || isRunning(held)) return known;
+  return coolsUntil(held) === null ? without(known, held) : changed(known, held, { dismissed: true });
 };
 
 export const hidden = (known: Known, leaves: boolean): Known => {

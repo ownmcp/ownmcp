@@ -8,7 +8,7 @@ import { accountCopy, changing } from "../account-copy.ts";
 import { inUse, nextSteps, removable, StateBadge, unmet } from "../account-state.ts";
 import { known as knowns, note, now, readAccounts, readAgain } from "../accounts.ts";
 import { failureText, places } from "../catalog.ts";
-import { connectCopy, rowText, stepWord } from "../connect-copy.ts";
+import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
 import { canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
 import { CopyButton, CopyText } from "../copy.ts";
 import { Hint } from "../hint.ts";
@@ -18,12 +18,13 @@ import { Logo } from "../logo.ts";
 import { panel, row, status, texts } from "../panel.ts";
 import { RemovalContent } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
-import { AskSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
+import { AskSignIn, DismissSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
 import { Times } from "../times.ts";
 import { Button, buttonVariants } from "../ui/button.ts";
 import { Dialog, type DialogParts } from "../ui/dialog.ts";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon } from "../ui/icon.ts";
+import { XIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
 import { cn } from "../ui/utils.ts";
 import { unreadText, waitingOrFailure } from "./lines.ts";
@@ -38,7 +39,7 @@ const Change = Schema.Literals(["resume", "pause", "disconnect"]);
 
 const AccountMessage = UiSchema.TaggedEnum({
   Read: { found: Found, known: Known, focused: Part },
-  Failed: { failure: Schema.NullOr(Schema.String) },
+  Failed: { failure: Schema.NullOr(Schema.String), known: Known },
   Toggled: { on: Schema.Boolean },
   ClickedRemove: {},
   Dismissed: {},
@@ -47,6 +48,7 @@ const AccountMessage = UiSchema.TaggedEnum({
   ClickedSignIn: { target: Target },
   ClickedContinue: { target: Target },
   ClickedTryAgain: { target: Target },
+  ClickedDismiss: { target: Target },
   ClickedCopy: {},
   Copied: { done: Schema.Boolean },
   Focused: {},
@@ -77,9 +79,9 @@ const foundIn = ({ accounts, sites }: Known, selector: string): Found | null => 
 };
 
 const messageOf = (known: Known, selector: string) => {
-  if (known.unread !== null) return AccountMessage.Failed({ failure: unreadText(known.unread, places.account) });
+  if (known.unread !== null) return AccountMessage.Failed({ failure: unreadText(known.unread, places.account), known });
   const found = foundIn(known, selector);
-  return found === null ? AccountMessage.Failed({ failure: null }) : AccountMessage.Read({ found, known, focused: focusedPart() });
+  return found === null ? AccountMessage.Failed({ failure: null, known }) : AccountMessage.Read({ found, known, focused: focusedPart() });
 };
 
 const leaving: ReadonlySet<string | null> = new Set(["use", "more", "limits", "times", "hint"]);
@@ -131,7 +133,7 @@ const signInRow = (h: Html.H<typeof AccountMessage.Type>, known: Known, account:
   const named = namedIn(known, target);
   const { site } = named;
   const words = () => {
-    if (signIn !== null) return { title: isRunning(signIn) ? connectCopy.runningTitle(site) : connectCopy.unfinishedTitle(site), text: rowText(signIn, named) };
+    if (signIn !== null) return { title: isRunning(signIn) ? connectCopy.runningTitle(site) : endTitle(signIn, site), text: rowText(signIn, named) };
     if (next === "signIn") return { title: connectCopy.signedOutTitle(site), text: connectCopy.signedOutText(site) };
     return next === "open" ? { title: connectCopy.checkTitle(site), text: connectCopy.checkText(site) } : { title: accountCopy.unusable, text: null };
   };
@@ -145,6 +147,7 @@ const signInRow = (h: Html.H<typeof AccountMessage.Type>, known: Known, account:
   return row(h).key("sign-in").attr("data-sign-in", account.selector).children(
     texts(h).children(h.p.class("text-sm leading-5 font-medium").children(title), text === null ? null : h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children(text)),
     button === null ? null : Button(h, { variant: next === "connect" ? "outline" : "default", size: "sm", props: { disabled: waits, focusableWhenDisabled: true }, onPress: button.onPress }).children(button.word),
+    signIn === null || isRunning(signIn) ? null : Button(h, { variant: "ghost", size: "icon-sm", onPress: AccountMessage.ClickedDismiss({ target }) }).attr("aria-label", connectCopy.dismiss).children(Icon(h, XIcon)),
   );
 };
 
@@ -176,7 +179,7 @@ export const AccountNoDeps = Html.component({
       $.evolve({ pending: change, late: false, refusal: null }).run(ChangeAccount.make({ account: account.selector, label: account.label, change }));
     return AccountMessage.match(message, {
       Read: ({ found, known, focused }) => show(found, focused, { known, unread: null }),
-      Failed: ({ failure }) => (failure === null && before === null && unread === null ? $ : $.evolve({ unread: failure }).emit(named(before, pending, known))),
+      Failed: ({ failure, known }) => (failure === null && before === null && unread === null ? $ : $.evolve({ unread: failure, known }).emit(named(before, pending, known))),
       Toggled: ({ on }) => {
         const account = before?.account ?? null;
         return account === null || pending !== null ? $ : begin(account, on ? "resume" : "pause");
@@ -195,6 +198,7 @@ export const AccountNoDeps = Html.component({
       ClickedSignIn: ({ target }) => $.evolve({}).run(AskSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
       ClickedContinue: ({ target }) => $.evolve({}).run(ShowSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
       ClickedTryAgain: ({ target }) => $.evolve({}).run(StartSignIn.make({ target, opener: openers.step(target.account, target.integration) }).pipe(Command.asNoop)),
+      ClickedDismiss: ({ target }) => $.evolve({}).run(DismissSignIn.make({ target }).pipe(Command.asNoop), HtmlCommand.focus(Use, () => AccountMessage.Focused())),
       ClickedCopy: () => $.evolve({ copied: null }).run(CopyText.make({ text: $.props.selector }).pipe(Command.map((done) => AccountMessage.Copied({ done })))),
       Copied: ({ done }) => $.evolve({ copied: done }),
       Focused: () => $,

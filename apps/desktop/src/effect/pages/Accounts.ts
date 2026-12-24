@@ -125,7 +125,7 @@ const lines = (known: Known): ReadonlyArray<Line> => {
     return { target, account, signIn: signInFor(known, target) };
   });
   for (const signIn of known.signIns) {
-    if (signIn.account !== null) continue;
+    if (signIn.account !== null || signIn.dismissed) continue;
     const before = shown.findLastIndex(({ target }) => target.integration <= signIn.integration) + 1;
     shown.splice(before, 0, { target: targetOf(signIn), account: null, signIn });
   }
@@ -173,7 +173,7 @@ export const AccountsNoDeps = Html.component({
         refusal: known.accounts === null ? refusal : standing(change.refusal ?? refusal, known),
         step: accounts.some(({ selector, state }) => selector === asked && removable(state)) ? step : "closed",
       });
-      const row = accounts.find((held) => held.selector === focused?.account && ((focused.part === "step" && !hasStep(known, held)) || (focused.part === "more" && !removable(held.state))));
+      const row = accounts.find((held) => held.selector === focused?.account && ((focused.part === "step" && !hasStep(known, held)) || (focused.part === "more" && !removable(held.state)) || (focused.part === "about" && signInFor(known, { integration: held.integration, account: held.selector }) === null)));
       return row === undefined ? evolved : evolved.run(HtmlCommand.focus(Row.at(row.selector), () => AccountsMessage.FocusedRow()));
     };
     return AccountsMessage.match(message, {
@@ -257,7 +257,9 @@ export const AccountsNoDeps = Html.component({
                   onRemove: AccountsMessage.PickedRemove(),
                 })
               : null;
-          const forget = signIn === null || isRunning(signIn) ? null : Button(h, { variant: "ghost", size: "icon-sm", onPress: AccountsMessage.ClickedForget({ target }) }).attr("aria-label", connectCopy.forget).children(Icon(h, XIcon));
+          const over = signIn !== null && !isRunning(signIn);
+          const cross = (size: "icon-sm" | "icon-xs", label: string) =>
+            Button(h, { variant: "ghost", size, onPress: AccountsMessage.ClickedForget({ target }) }).attr("aria-label", label).children(Icon(h, XIcon));
           return h.li.key(account?.selector ?? `new ${target.integration}`).attr("data-account", account?.selector).class("relative flex flex-col gap-1 px-4 py-2.5").children(
             h.div.class("flex min-h-11 items-center gap-3").children(
               account === null ? h.div.class(nameClass).children(...name) : linked(account.selector),
@@ -276,10 +278,15 @@ export const AccountsNoDeps = Html.component({
                           .children(next.word),
                       ),
                 ),
-                h.div.attr("data-part", "more").class("relative @2xl:w-8").children(account === null ? forget : more(account)),
+                h.div.attr("data-part", "more").class("relative @2xl:w-8").children(account !== null ? more(account) : over ? cross("icon-sm", connectCopy.forget) : null),
               ),
             ),
-            about === null ? null : h.p.attr("data-slot", "sign-in-about").class("text-muted-foreground pb-0.5 pl-13 text-xs leading-4 text-pretty").children(about),
+            about === null
+              ? null
+              : h.div.attr("data-part", "about").class("flex items-start gap-3 pl-13").children(
+                  h.p.attr("data-slot", "sign-in-about").class("text-muted-foreground grow pb-0.5 text-xs leading-4 text-pretty").children(about),
+                  account === null || !over ? null : h.div.class("relative -my-1 flex w-8 shrink-0 justify-center").children(cross("icon-xs", `${connectCopy.dismiss} ${account.label}`)),
+                ),
           );
         };
         return h.div.class("contents").children(
