@@ -11,7 +11,7 @@ import { NoAnswer, Refused } from "../../../packages/browser/errors.ts";
 import { locate } from "../../../packages/browser/locator.ts";
 import { accountLayout, type ProcessTable } from "../../../packages/browser/profile.ts";
 import type { Generation } from "../../../packages/browser/supervisor.ts";
-import { suspend } from "../../../packages/browser/test/hold.ts";
+import { processesOf, resume, suspend } from "../../../packages/browser/test/hold.ts";
 import { frontWindow, leavesScreen, onScreen } from "../../../packages/browser/test/on-screen.ts";
 import { longRunning, withEnvironment } from "../../../packages/browser/test/support.ts";
 import type { Enrolled } from "../src/accounts.ts";
@@ -599,11 +599,11 @@ const lastOf = (generations: ReadonlyArray<Watched>) => {
   return last;
 };
 
-const engineOn = async (root: string, accounts: ReadonlyArray<Enrolled>, hook: SignIn = sessionOf, intercept?: Parameters<typeof watching>[0], table?: ProcessTable) => {
+const engineOn = async (root: string, accounts: ReadonlyArray<Enrolled>, hook: SignIn = sessionOf, intercept?: Parameters<typeof watching>[0], table?: ProcessTable, every?: Duration.Duration) => {
   const watch = watching(intercept);
   const time = passing();
   const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
-  const chrome = chromeEnrolment(root, sourceWith(accounts), watch.instrument, undefined, hook, table);
+  const chrome = chromeEnrolment(root, sourceWith(accounts), watch.instrument, undefined, hook, table, every);
   const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment, time.clock);
   await daemon.announced;
   const client = await served(target);
@@ -614,7 +614,7 @@ const engineOn = async (root: string, accounts: ReadonlyArray<Enrolled>, hook: S
     time,
     lease: await chrome.lease,
     whoami: async (account = "a") => structured(await client.called("whoami", { account })),
-    send: async () => structured(await client.called("send_message", { account: "a", conversation: "c-1", text: "Hello" })),
+    send: async (text = "Hello") => structured(await client.called("send_message", { account: "a", conversation: "c-1", text })),
     stop: () => {
       if (stopped === undefined) {
         client.close();
@@ -627,21 +627,21 @@ const engineOn = async (root: string, accounts: ReadonlyArray<Enrolled>, hook: S
 
 type AccountEngine = Awaited<ReturnType<typeof engineOn>>;
 
-const accountEngine = async (accounts: ReadonlyArray<Enrolled>, hook?: SignIn, intercept?: Parameters<typeof watching>[0], table?: ProcessTable) => {
+const accountEngine = async (accounts: ReadonlyArray<Enrolled>, hook?: SignIn, intercept?: Parameters<typeof watching>[0], table?: ProcessTable, every?: Duration.Duration) => {
   const root = temporary("ownmcp-browsers-");
   await seeded(
     root,
     accounts.map(({ account }) => account),
   );
-  return engineOn(root, accounts, hook, intercept, table);
+  return engineOn(root, accounts, hook, intercept, table, every);
 };
 
-const withEngine = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountEngine, site: FixtureSite["Service"]) => Promise<A>, hook?: SignIn, intercept?: Parameters<typeof watching>[0], table?: ProcessTable) =>
+const withEngine = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountEngine, site: FixtureSite["Service"]) => Promise<A>, hook?: SignIn, intercept?: Parameters<typeof watching>[0], table?: ProcessTable, every?: Duration.Duration) =>
   withSite(
     Effect.gen(function* () {
       const site = yield* FixtureSite;
       return yield* Effect.promise(async () => {
-        const engine = await accountEngine(accounts, hook, intercept, table);
+        const engine = await accountEngine(accounts, hook, intercept, table, every);
         try {
           return await use(engine, site);
         } finally {
@@ -2401,6 +2401,295 @@ describe("an account that rests or leaves", () => {
       expect(observed).toEqual({ opened: "SessionUnavailable", left: false });
     }, 120_000);
   }
+});
+
+describe("a Chrome that stands still", () => {
+  const away = { error: "NetworkUnavailable" };
+
+  const unavailable = { error: "SessionUnavailable" };
+
+  const run = <A>(effect: Effect.Effect<A>) => Effect.runPromise(effect);
+
+  const standing = async <A>(pids: ReadonlyArray<number>, use: () => Promise<A>) => {
+    if (pids.length === 0) throw new Error("No process was found to stop.");
+    for (const pid of pids) suspend(pid);
+    try {
+      return await use();
+    } finally {
+      goesOn(pids);
+    }
+  };
+
+  const goesOn = (pids: ReadonlyArray<number>) => {
+    for (const pid of pids) {
+      try {
+        resume(pid);
+      } catch {}
+    }
+  };
+
+  const networkOf = async ({ pid }: Pick<Watched, "pid">) => (await processesOf(pid)).network;
+
+  const withQuestionsEvery = <A>(every: Duration.Input, use: (engine: AccountEngine, site: FixtureSite["Service"]) => Promise<A>, intercept?: Parameters<typeof watching>[0]) =>
+    withEngine([enrolled("a")], use, undefined, intercept, undefined, Duration.fromInputUnsafe(every));
+
+  const delivered = async (site: FixtureSite["Service"]) => (await run(site.messages("a", "c-1"))).filter(({ text }) => text === "Hello").length;
+
+  const sending = (method: string, params: object = {}) => method === "Runtime.evaluate" && ['"send":true', "Hello"].every((part) => String(Reflect.get(params, "expression")).includes(part));
+
+  const chromeOf = (watch: AccountEngine["watch"]) => {
+    const { pid, chrome } = lastOf(watch.watched());
+    return { pid, step: Effect.runPromise(Effect.map(chrome.stopped, ({ step }) => step)), stopped: () => watch.watched().some((each) => each.pid === pid && each.stopped) };
+  };
+
+  test("that goes on after 30 seconds keeps its place, and the next whoami of a comes from it", async () => {
+    const observed = await withQuestionsEvery("3 seconds", async ({ watch, whoami }) => {
+      await whoami();
+      const { pid, stopped } = chromeOf(watch);
+      const during = await standing([pid], async () => (await Promise.all([whoami(), Bun.sleep(30_000)]))[0]);
+      const after = await whoami();
+      await Bun.sleep(12_000);
+      return { during, after, stopped: stopped(), starts: watch.watched().length };
+    });
+    expect(observed).toEqual({ during: unavailable, after: { id: "a" }, stopped: false, starts: 1 });
+  }, 120_000);
+
+  test("for longer is killed without a person, leaves no process, and the next whoami of a comes from a new one", async () => {
+    const observed = await withQuestionsEvery("500 millis", async ({ watch, whoami }) => {
+      await whoami();
+      const { pid, step } = chromeOf(watch);
+      const { all } = await processesOf(pid);
+      return await standing([pid], async () => {
+        const during = await whoami();
+        const stoppedAt = await step;
+        return { during, stoppedAt, left: all.filter(alive), next: await whoami(), starts: watch.watched().length };
+      });
+    });
+    expect(observed).toEqual({ during: unavailable, stoppedAt: 3, left: [], next: { id: "a" }, starts: 2 });
+  }, 120_000);
+
+  test("in its network process alone costs the read that meets it, and the reads after its end come from a new one", async () => {
+    const observed = await withQuestionsEvery("500 millis", async ({ time, watch, whoami }) => {
+      await whoami();
+      const { pid, step } = chromeOf(watch);
+      return await standing(await networkOf({ pid }), async () => {
+        const reading = whoami();
+        await Bun.sleep(1_000);
+        time.skip(60_001);
+        const during = await reading;
+        await step;
+        return { during, next: await whoami(), starts: watch.watched().length };
+      });
+    });
+    expect(observed).toEqual({ during: away, next: { id: "a" }, starts: 2 });
+  }, 120_000);
+
+  test("in its network process at the send of a message ends before the OutcomeUnknown of that message, which comes within 65 seconds, and the message never reaches the site", async () => {
+    let held: ReadonlyArray<number> = [];
+    const observed = await withQuestionsEvery(
+      "5 seconds",
+      async ({ watch, whoami, send }, site) => {
+        await whoami();
+        const { pid } = chromeOf(watch);
+        const { all } = await processesOf(pid);
+        const begun = Date.now();
+        const answer = await send();
+        const took = Date.now() - begun;
+        const left = all.filter(alive);
+        goesOn(held);
+        await Bun.sleep(3_000);
+        return { answer, inTime: took >= 60_000 && took <= 65_000, left, held: held.length > 0, delivered: await delivered(site), next: await whoami(), starts: watch.watched().length };
+      },
+      (_, chrome) => (method, params, ...rest) =>
+        Effect.andThen(
+          Effect.promise(async () => {
+            if (!sending(method, params) || held.length > 0) return;
+            held = await networkOf(chrome);
+            for (const pid of held) suspend(pid);
+          }),
+          chrome.call(method, params, ...rest),
+        ),
+    );
+    expect(observed).toEqual({ answer: { error: "OutcomeUnknown" }, inTime: true, left: [], held: true, delivered: 0, next: { id: "a" }, starts: 2 });
+  }, 180_000);
+
+  test("in one page alone lets a read of another origin of a end, and then a new one answers for that page", async () => {
+    const observed = await withQuestionsEvery("250 millis", async ({ lease, watch, whoami }, site) => {
+      await whoami();
+      const { stopped } = chromeOf(watch);
+      const { chrome, pid, made } = lastOf(watch.watched());
+      const answers = async (targetId = "") => within(evaluateIn({ ...lastOf(watch.watched()), chrome }, targetId, "1").catch(() => undefined), 1_500);
+      const stopPage = async () => {
+        for (const page of (await processesOf(pid)).pages) {
+          suspend(page);
+          if (!(await answers(made[1]))) return page;
+          resume(page);
+        }
+        throw new Error("No process holds the second page of a.");
+      };
+      return await standing([await stopPage()], async () => {
+        const other = await answers(made[0]);
+        const read = async (origin: string, url: string) => {
+          const request = { account: "a", operation: "held", method: "GET", url, subject: { reply: ["account", "id"] } } as const;
+          return outcomeOf(await Effect.runPromiseExit(Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(origin), (executor) => executor.read(request)))));
+        };
+        const hold = await run(site.hold("held", "before"));
+        const reading = read(site.origin, "/api/held");
+        await run(hold.reached);
+        const during = await read(site.transportOrigin, "/session");
+        await Bun.sleep(6_000);
+        const waits = !stopped();
+        await run(hold.release);
+        const beside = await reading;
+        await until(stopped, 30_000);
+        return { other, during, waits, beside, stopped: stopped(), next: await read(site.transportOrigin, "/session"), starts: watch.watched().length };
+      });
+    });
+    expect(observed).toEqual({ other: true, during: "SessionUnavailable", waits: true, beside: 200, stopped: true, next: 200, starts: 2 });
+  }, 120_000);
+
+  test("is not what a silent site looks like: a message without an answer leaves a second one of a alone, and both used the same Chrome", async () => {
+    const observed = await withQuestionsEvery("250 millis", async ({ time, watch, whoami, send }, site) => {
+      await whoami();
+      const { stopped } = chromeOf(watch);
+      const first = await run(site.hold("send", "before"));
+      const silent = send();
+      await run(first.reached);
+      time.skip(30_000);
+      const second = await run(site.hold("send", "before"));
+      const beside = send("Hello again");
+      await run(second.reached);
+      time.skip(16_000);
+      await Bun.sleep(1_000);
+      time.skip(15_000);
+      const unknown = await silent;
+      await Bun.sleep(4_000);
+      const kept = !stopped();
+      await run(second.release);
+      const sent = await beside;
+      await run(first.release);
+      return { unknown, kept, sent: named(sent), starts: watch.watched().length };
+    });
+    expect(observed).toEqual({ unknown: { error: "OutcomeUnknown" }, kept: true, sent: true, starts: 1 });
+  }, 120_000);
+
+  test("together with the engine for 120 seconds, as in a sleep of the computer, keeps its place", async () => {
+    const root = temporary("ownmcp-browsers-");
+    await seeded(root, ["a"]);
+    const observed = await withSite(
+      Effect.promise(async () => {
+        const { target, child, logs } = engineProcess(root, ["a"]);
+        await logs;
+        const client = await served(target);
+        const whoami = async () => structured(await client.called("whoami", { account: "a" }));
+        try {
+          const first = await whoami();
+          const pid = pidOf(root, "a") ?? 0;
+          chromes.push(pid);
+          const during = await standing([pid], async () => {
+            const asked = whoami();
+            await Bun.sleep(8_000);
+            await standing([child.pid], () => Bun.sleep(120_000));
+            return asked;
+          });
+          await Bun.sleep(8_000);
+          return { first, during, after: await whoami(), kept: pidOf(root, "a") === pid && alive(pid) };
+        } finally {
+          client.close();
+        }
+      }),
+    );
+    expect(observed).toEqual({ first: { id: "a" }, during: expect.anything(), after: { id: "a" }, kept: true });
+  }, 240_000);
+
+  test.skipIf(process.platform !== "darwin")("stays while the sign-in window of a is open in it, and a new one answers once the window is closed", async () => {
+    const observed = await withQuestionsEvery("250 millis", async ({ lease, time, watch, whoami }, site) => {
+      await whoami();
+      const { pid, stopped } = chromeOf(watch);
+      const scope = await run(Scope.make());
+      await Effect.runPromise(Scope.provide(lease.window("a", site.origin), scope));
+      await Bun.sleep(2_000);
+      return await standing(await networkOf({ pid }), async () => {
+        const reading = whoami();
+        await Bun.sleep(1_000);
+        time.skip(60_001);
+        const during = await reading;
+        await Bun.sleep(6_000);
+        const open = !stopped();
+        await run(Scope.close(scope, Exit.void));
+        await until(stopped, 30_000);
+        return { during, open, closed: stopped(), next: await whoami(), starts: watch.watched().length };
+      });
+    });
+    expect(observed).toEqual({ during: away, open: true, closed: true, next: { id: "a" }, starts: 2 });
+  }, 120_000);
+
+  test.skipIf(process.platform !== "darwin")("in its network process beside the sign-in window of a, and then goes on, still gets the time to save a sign-in when the window is closed", async () => {
+    let closing = false;
+    let held = false;
+    const observed = await withQuestionsEvery(
+      "250 millis",
+      async ({ lease, time, watch, whoami }, site) => {
+        await whoami();
+        const { pid, step, stopped } = chromeOf(watch);
+        const scope = await run(Scope.make());
+        await Effect.runPromise(Scope.provide(lease.window("a", site.origin), scope));
+        const inWindow = lastOf(watch.watched());
+        await Bun.sleep(2_000);
+        await standing(await networkOf({ pid }), async () => {
+          const reading = whoami();
+          await Bun.sleep(1_000);
+          time.skip(60_001);
+          await reading;
+          await Bun.sleep(6_000);
+        });
+        const open = !stopped();
+        await evaluateIn(inWindow, inWindow.made.at(-1) ?? "", `void (document.cookie = "fresh=1; max-age=86400")`);
+        closing = true;
+        await run(Scope.close(scope, Exit.void));
+        const killed = (await step) === 3;
+        const next = await whoami();
+        const after = lastOf(watch.watched());
+        return { open, held, killed, next, saved: String(await evaluateIn(after, after.made[0] ?? "", "document.cookie")).includes("fresh=1") };
+      },
+      (_, chrome) => (method, ...rest) =>
+        Effect.tap(chrome.call(method, ...rest), (reply) =>
+          Effect.sync(() => {
+            if (!closing || held || method !== "Target.getTargets" || Schema.decodeUnknownSync(Targets)(reply).targetInfos.some(({ type }) => type === "page")) return;
+            held = true;
+            suspend(chrome.pid);
+            setTimeout(() => goesOn([chrome.pid]), 3_000);
+          }),
+        ),
+    );
+    expect(observed).toEqual({ open: true, held: true, killed: false, next: { id: "a" }, saved: true });
+  }, 120_000);
+
+  test("in its network process at its first tab fails that whoami of a, and the next one comes from a new one", async () => {
+    let held: ReadonlyArray<number> = [];
+    const observed = await withQuestionsEvery(
+      "5 seconds",
+      async ({ time, watch, whoami }) => {
+        const first = whoami();
+        await until(() => held.length > 0, 30_000);
+        await time.pass(10_000);
+        const during = await first;
+        const next = await whoami();
+        goesOn(held);
+        return { during, held: held.length > 0, next, starts: watch.watched().length };
+      },
+      (_, chrome) => (method, ...rest) =>
+        Effect.andThen(
+          Effect.promise(async () => {
+            if (method !== "Target.createTarget" || held.length > 0) return;
+            held = await networkOf(chrome);
+            for (const pid of held) suspend(pid);
+          }),
+          chrome.call(method, ...rest),
+        ),
+    );
+    expect(observed).toEqual({ during: { error: expect.stringMatching(/^(Network|Session)Unavailable$/) }, held: true, next: { id: "a" }, starts: 2 });
+  }, 120_000);
 });
 
 describe("an anonymous account across Chrome generations", () => {
