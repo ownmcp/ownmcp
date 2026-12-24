@@ -252,7 +252,7 @@ describe("one Chrome per account across engine starts", () => {
     const doctor = doctorIn(env);
     const bare = await doctor([]);
     const reset = await doctor(["--reset"]);
-    expect({ bare: bare.exitCode !== 0, reset: reset.exitCode !== 0, usage: reset.stderr.includes("--reset"), files: hashes(data) }).toEqual({ bare: true, reset: true, usage: true, files: before });
+    expect({ bare: bare.stdout.some((line) => line.startsWith("engine: ")), reset: reset.exitCode !== 0, usage: reset.stderr.includes("--reset"), files: hashes(data) }).toEqual({ bare: true, reset: true, usage: true, files: before });
   }, 60_000);
 
   test("E3: a browser profile reset waits while a Chrome of a runs, then clears both account profiles and the legacy profile and leaves the stores, the capture files and an everyday Chrome profile unchanged", async () => {
@@ -1313,6 +1313,21 @@ describe("the sign-in window of an account", () => {
     await sessionInWindow(site, signedIn);
     return { close, signedIn };
   };
+
+  test("a sign-in without expiry in the window of a that is open when the engine stops lasts after the restart, and no page of that window loads again", async () => {
+    const observed = await using([enrolled("a")], async (engine, site) => {
+      const { signedIn } = await windowInReadChrome(engine, site);
+      if (readsBeside) await continueWhereLeft(signedIn.generation);
+      await oldPageIn(site, signedIn);
+      const next = await restarted(engine, async (successor) => {
+        const read = await readUnseen(successor);
+        await Bun.sleep(2_000);
+        return { read, unexplained: unexplainedPages(successor.watch.watched(), []) };
+      });
+      return { next, stopped: engine.watch.watched().every(({ stopped }) => stopped), loads: await requestsAt(site, "status") };
+    });
+    expect(observed).toEqual({ next: { read: { answer: { id: "a" }, windows: [] }, unexplained: [] }, stopped: true, loads: 1 });
+  }, 120_000);
 
   const closedPage = async (closing: { readonly generation: Watched; readonly page: string }) => {
     await Effect.runPromise(closing.generation.chrome.call("Target.closeTarget", { targetId: closing.page }));
