@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
-import type { SessionReply, SessionRequest } from "@ownmcp/core/executor";
+import type { Executor, SessionReply, SessionRequest } from "@ownmcp/core/executor";
 import { unavailable, ready } from "@ownmcp/mirror/credential";
 import { Effect, Result } from "effect";
 import { type Disk, onDisk } from "../test/full-disk.ts";
@@ -32,24 +32,27 @@ const askingAt =
 
 type Special = (request: SessionRequest) => SessionReply | undefined;
 
-const started = async (disk: Disk, special?: Special, options: Parameters<typeof platformAt>[1] = {}) => {
+type Through = (executor: Executor) => Executor;
+
+const started = async (disk: Disk, special?: Special, options: Parameters<typeof platformAt>[1] = {}, through: Through = (executor) => executor) => {
   const files = { journal: journalFile(disk.root), mirror: mirrorLayout(disk.root).fileOf(account, "g1") };
   let filling: { readonly moment: Moment; seen: number } | undefined;
   const site = fixtureSite(special);
+  const executor = through(site.executor);
   const executed = (file: string, text: string) => {
     if (filling === undefined || file !== files[filling.moment[0]] || !text.trimStart().startsWith(filling.moment[1])) return;
     filling.seen += 1;
     if (filling.seen === filling.moment[2]) disk.fill();
   };
   const target = testEndpoint(scratch("full-endpoint"));
-  const engine = runDaemon(platformAt(disk.root, { carrier: disk.carrier, executed, ...options }).place, target, undefined, enrolmentOf(sourceWith([enrolled(account)]), scriptedLease(() => Effect.succeed(site.executor)).lease));
+  const engine = runDaemon(platformAt(disk.root, { carrier: disk.carrier, executed, ...options }).place, target, undefined, enrolmentOf(sourceWith([enrolled(account)]), scriptedLease(() => Effect.succeed(executor)).lease));
   await engine.announced;
   return { target, site, ask: askingAt(target), stop: engine.stop, fillAt: (moment: Moment) => void (filling = { moment, seen: 0 }), claims: () => withJournal(disk.root, "retained", (journal) => Effect.map(journal.claims, (rows) => rows.map(({ operation, state, outcome }) => [operation, state, outcome]))) };
 };
 
-const running = async (disk: Disk, special?: Special) => {
+const running = async (disk: Disk, special?: Special, through?: Through) => {
   await seedAccounts(disk.root, [account]);
-  return started(disk, special);
+  return started(disk, special, {}, through);
 };
 
 const transaction = "BEGIN IMMEDIATE";
@@ -260,6 +263,91 @@ describe("a disk that gets full at any write", () => {
     expect([...steps, spared].filter((step) => !holds(step))).toEqual([]);
     expect(named).toBeGreaterThan(0);
     expect(steps.some(({ answer, sent }) => answer === "StorageFull" && sent.requests === 1)).toBe(true);
+  }, 300_000);
+});
+
+type Place = { readonly kind: keyof typeof calls; readonly operation: string; readonly side: "before" | "after" };
+
+const places: ReadonlyArray<readonly [string, Place]> = [
+  ["a message whose token is on the way", { kind: "write", operation: "composeToken", side: "after" }],
+  ["a message that is handed over and has not left", { kind: "write", operation: "sendMessage", side: "before" }],
+  ["a message that left", { kind: "write", operation: "sendMessage", side: "after" }],
+  ["a read whose reply is on the way", { kind: "read", operation: "getConversation", side: "after" }],
+];
+
+const others = { write: { ...calls.write, input: { conversation: "c-2", text: "yo" }, intentId: "i-2" }, read: { ...calls.read, input: { id: "c-2" } } };
+
+const isOther = ({ url }: SessionRequest) => url.includes("/c-2");
+
+const pausing = [["read", 429], ["read", 999], ["write", 429]] as const;
+
+const endings = ["the paused call ends first", "the paused call ends last"] as const;
+
+const gate = () => {
+  const [reached, opened] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  return { wait: Effect.promise(() => (reached.resolve(), opened.promise)), reached: reached.promise, open: opened.resolve };
+};
+
+const fullBesidePause = (count: number, place: Place, [kind, pause]: (typeof pausing)[number], ending: (typeof endings)[number]) =>
+  onDisk("full-pause", async (disk) => {
+    const messages = { held: 0, paused: 0 };
+    const [held, paused] = [gate(), gate()];
+    let met = false;
+    const isPaused = (request: SessionRequest) => isOther(request) && request.operation === asked[kind];
+    const isHeld = ({ operation }: SessionRequest) => {
+      if (met || operation !== place.operation) return false;
+      return (met = true);
+    };
+    const special: Special = (request) => {
+      if (request.operation === "sendMessage") messages[isOther(request) ? "paused" : "held"] += 1;
+      if (!isPaused(request)) return undefined;
+      disk.fillAtWrite(count);
+      return { status: pause, headers: {}, body: "" };
+    };
+    const holding = <E, R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, E, R>) => (request: SessionRequest) => {
+      const sent = Effect.andThen(request.unpaused ?? Effect.void, send(request));
+      if (isPaused(request) && ending === "the paused call ends last") return Effect.tap(sent, () => paused.wait);
+      if (!isHeld(request)) return sent;
+      return place.side === "before" ? Effect.andThen(held.wait, sent) : Effect.tap(sent, () => held.wait);
+    };
+    const { site, ask, stop, claims } = await running(disk, special, (executor) => ({ ...executor, read: holding(executor.read), write: holding(executor.write) }));
+    const call = async (request: object) => outcomeOf(await ask("tool call", request));
+    const first = call(calls[place.kind]);
+    await held.reached;
+    const second = call(others[kind]);
+    await Promise.race([second, paused.reached]);
+    const before = site.requests().length;
+    held.open();
+    const answer = await first;
+    paused.open();
+    const answers = { held: answer, paused: await second };
+    const sent = { ...messages };
+    const later = site.requests().length - before;
+    disk.free();
+    const journal = (await claims()).map(([, state, outcome]) => outcome ?? state);
+    await call(calls[place.kind]);
+    await stop();
+    return { met: disk.met(), step: { count, kind, pause, ending, answers, sent, later, journal, messages: messages.held } };
+  });
+
+describe("a call that runs while another call meets a pause of the site and the disk gets full", () => {
+  test.each(places)("%s: neither call answers StorageFull beside a message that may have left, a saved pause stops the running call, and its message leaves at most once", async (_, place) => {
+    const steps: Array<Awaited<ReturnType<typeof fullBesidePause>>["step"]> = [];
+    for (const other of pausing) {
+      for (const ending of endings) {
+        for (let count = 1; ; count += 1) {
+          const { met, step } = await fullBesidePause(count, place, other, ending);
+          if (!met) break;
+          steps.push(step);
+        }
+      }
+    }
+    for (const { count, kind, pause, ending, answers, sent, later, journal } of steps) console.log(`  a ${kind} meets ${pause}, ${ending}, write ${count}: running ${answers.held} with ${sent.held} messages, paused ${answers.paused} with ${sent.paused}, ${later} more requests, journal ${journal.join(" ")}`);
+    const isTrue = (answer: unknown, messages: number, state: unknown) => answer !== "StorageFull" || (messages === 0 && !mayHaveLeft.has(state));
+    const holds = ({ count, kind, answers, sent, later, journal, messages }: (typeof steps)[number]) =>
+      messages <= 1 && (count === 1 || later === 0) && (place.kind === "read" || isTrue(answers.held, sent.held, journal[0])) && (kind === "read" || isTrue(answers.paused, sent.paused, journal[1]));
+    expect(steps.filter((step) => !holds(step))).toEqual([]);
+    expect(steps.some(({ answers }) => answers.paused === "StorageFull")).toBe(true);
   }, 300_000);
 });
 
