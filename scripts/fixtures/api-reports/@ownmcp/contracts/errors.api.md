@@ -328,7 +328,10 @@ export const catalog: {
     readonly SessionUnavailable: {
         readonly code: "session_unavailable";
         readonly summary: "No browser session of this account can be reached.";
-        readonly next: () => NextAction;
+        readonly next: (input: {
+            readonly _tag: "SessionUnavailable";
+            readonly signIn?: true;
+        }) => NextAction;
     };
     readonly UnicodeUnavailable: {
         readonly code: "unicode_unavailable";
@@ -537,7 +540,9 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     }>;
     readonly NetworkUnavailable: Schema.TaggedStruct<"NetworkUnavailable", {}>;
     readonly SessionChanged: Schema.TaggedStruct<"SessionChanged", {}>;
-    readonly SessionUnavailable: Schema.TaggedStruct<"SessionUnavailable", {}>;
+    readonly SessionUnavailable: Schema.TaggedStruct<"SessionUnavailable", {
+        readonly signIn: Schema.optionalKey<Schema.Literal<true>>;
+    }>;
     readonly UnicodeUnavailable: Schema.TaggedStruct<"UnicodeUnavailable", {}>;
     readonly CarrierUnavailable: Schema.TaggedStruct<"CarrierUnavailable", {}>;
     readonly StoreRefused: Schema.TaggedStruct<"StoreRefused", {

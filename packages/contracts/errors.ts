@@ -80,7 +80,7 @@ export const CatalogError = Schema.Union([
     SettingsConflict: ReadCurrent,
     SettingHistoryUnavailable: ReadCurrent,
     SessionChanged: {},
-    SessionUnavailable: {},
+    SessionUnavailable: { signIn: Schema.optionalKey(Schema.Literal(true)) },
     UnicodeUnavailable: {},
     CarrierUnavailable: {},
     StoreRefused: { reason: Schema.optionalKey(Schema.Literals(["key_missing", "installation_unreadable"])), ...Unpaused },
@@ -240,7 +240,7 @@ export const catalog = {
   SettingsConflict: { code: "settings_conflict", summary: "The edit names a revision that is no longer current or belongs to another target.", next: readCurrentSettings },
   SettingHistoryUnavailable: { code: "setting_history_unavailable", summary: "No earlier value of this setting is kept for the restore.", next: readCurrentSettings },
   SessionChanged: { code: "session_changed", summary: "The browser session no longer matches this call.", next: askTheUser },
-  SessionUnavailable: { code: "session_unavailable", summary: "No browser session of this account can be reached.", next: askTheUser },
+  SessionUnavailable: { code: "session_unavailable", summary: "No browser session of this account can be reached.", next: ({ signIn }): NextAction => (signIn === true ? signInAgain() : askTheUser()) },
   UnicodeUnavailable: { code: "unicode_unavailable", summary: "The text library of ownmcp is missing or unusable. Reinstall or update ownmcp.", next: askTheUser },
   CarrierUnavailable: { code: "carrier_unavailable", summary: "The storage library of ownmcp is missing or unusable. Reinstall or update ownmcp.", next: askTheUser },
   StoreRefused: {

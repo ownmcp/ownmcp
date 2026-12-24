@@ -290,13 +290,16 @@ export const statusErrorOf = ({ auth }: RecipeDocument, status: number) => {
 
 export const signedOutMarkersOf = ({ auth }: RecipeDocument) => (auth.kind === "browserSession" ? (auth.signedOut ?? []) : []);
 
+export const addressErrorOf = (document: RecipeDocument, { pathname }: URL) => {
+  const reaches = (markers: ReadonlyArray<CheckpointMarker>) => markers.some((marker) => "location" in marker && pathname.startsWith(marker.location));
+  if (reaches(document.auth.checkpoint ?? [])) return "AccountCheckpoint";
+  return reaches(signedOutMarkersOf(document)) ? "SignedOut" : undefined;
+};
+
 export const redirectErrorOf = (document: RecipeDocument, sent: string, { headers = {}, redirect }: { readonly headers?: Readonly<Record<string, string>>; readonly redirect?: string }) => {
   const location = redirect ?? Object.entries(headers).find(([name]) => name.toLowerCase() === "location")?.[1];
   const target = location === undefined ? null : URL.parse(location, sent);
-  if (target === null || target.origin !== new URL(sent).origin) return undefined;
-  const reaches = (markers: ReadonlyArray<CheckpointMarker>) => markers.some((marker) => "location" in marker && target.pathname.startsWith(marker.location));
-  if (reaches(document.auth.checkpoint ?? [])) return "AccountCheckpoint";
-  return reaches(signedOutMarkersOf(document)) ? "SignedOut" : undefined;
+  return target === null || target.origin !== new URL(sent).origin ? undefined : addressErrorOf(document, target);
 };
 
 export const normalizeOrigin = (origin: string): string | undefined => {

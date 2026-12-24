@@ -106,6 +106,8 @@ const within = async <A>(work: Promise<A>, ms: number) => Promise.race([work, Bu
 
 const called = (engine: ConnectEngine, tool: string, account: string, input: Schema.JsonObject = {}, intentId?: string) => answerOf(actionOver(engine.target, "tool call", { tool, account, input, ...(intentId === undefined ? {} : { intentId }) }));
 
+const lastReplyOf = ({ replies }: ConnectEngine): unknown => JSON.parse(replies.at(-1) ?? "null");
+
 const stateOf = (reply: Reply) => ("state" in reply ? reply.state : reply.error);
 
 describe("a person who adds an account", () => {
@@ -125,9 +127,9 @@ describe("a person who adds an account", () => {
     const reads = browser.site.requests().filter((operation) => operation === "getConversation").length;
     expect({ first, waiting, listed, raised, raises: browser.windows[0]?.raised, ended, answers, reads }).toEqual({
       first: { state: "opening", attempt },
-      waiting: { state: "waiting", attempt, finish: "close_window" },
+      waiting: { state: "waiting", attempt, finish: "automatic" },
       listed: { accounts: [], attempts: [{ attempt, integration, state: "waiting" }] },
-      raised: { state: "waiting", attempt, finish: "close_window" },
+      raised: { state: "waiting", attempt, finish: "automatic" },
       raises: 1,
       ended: { state: "connected", attempt, account },
       answers: [expect.objectContaining({ result: { id: "ann" } }), expect.objectContaining({ result: { id: "c-1-m2" } })],
@@ -178,7 +180,7 @@ describe("a person who adds an account", () => {
     const { attempts } = decodeAttempts(await callAction(engine.target, "activity device", {}));
     expect({ same: one === two, later, windows, recorded: attempts.map(({ action, target, outcome }) => JSON.stringify([action, target, outcome])).toReversed() }).toEqual({
       same: true,
-      later: { state: "waiting", attempt: one, finish: "close_window" },
+      later: { state: "waiting", attempt: one, finish: "automatic" },
       windows: 1,
       recorded: [
         ...["opening", "opening", "waiting"].map((state) => JSON.stringify(["account connect", { integration }, { kind: "returned", state }])),
@@ -251,6 +253,61 @@ describe("a person who adds an account", () => {
     expect(ends).toEqual([{ state: "cancelled", by: "window" }, { error: "SessionUnavailable" }]);
   });
 
+  test("signs in, and the window closes by itself once its page rests, with one question beside the window and one after it", async () => {
+    const { engine, browser } = await worldOf("by-itself");
+    const attempt = await engine.start({ integration });
+    await engine.waits(attempt);
+    browser.goes("/login");
+    browser.signsIn("ann");
+    browser.goes("/home");
+    const ended = await engine.ends(attempt);
+    const account = "account" in ended ? ended.account : "";
+    expect({ ended, open: browser.openWindows(), asked: browser.asked.length, answer: await called(engine, "whoami", account) }).toEqual({ ended: { state: "connected", attempt, account }, open: 0, asked: 1, answer: expect.objectContaining({ result: { id: "ann" } }) });
+  });
+
+  test("and is nobody any more after the engine closed the window learns that no session is there and to sign in again, and not that they cancelled", async () => {
+    const { engine, browser } = await worldOf("nobody-after");
+    browser.script.beside = () => Effect.succeed({ _tag: "Subject", subject: "ann" });
+    const attempt = await engine.start({ integration });
+    await engine.waits(attempt);
+    browser.goes("/home");
+    await engine.ends(attempt);
+    expect(lastReplyOf(engine)).toEqual({ _tag: "SessionUnavailable", signIn: true });
+  });
+
+  test("learns that no session is there and to sign in again when Chrome gave no answer any more, although they had signed in, and nobody asks the site again", async () => {
+    const { root, engine, browser } = await worldOf("silent");
+    const attempt = await engine.start({ integration });
+    await engine.waits(attempt);
+    browser.signsIn("ann");
+    browser.closes("chromeSilent");
+    await engine.ends(attempt);
+    expect({ end: lastReplyOf(engine), asked: browser.asked.length, left: await leaves(root, [], undefined) }).toEqual({ end: { _tag: "SessionUnavailable", signIn: true }, asked: 0, left: { folders: [], stores: [], keys: [], rows: [0, 0] } });
+  });
+
+  test("learns at once that they have to close the window themselves, also in a follow that already knows of the waiting", async () => {
+    const { engine, browser } = await worldOf("follow-finish");
+    browser.script.beside = () => Effect.succeed({ _tag: "Denied" });
+    const attempt = await engine.start({ integration });
+    await engine.waits(attempt);
+    const following = engine.follow(attempt, "waiting");
+    browser.goes("/home");
+    expect(await within(following, 10_000)).toEqual({ state: "waiting", attempt, finish: "close_window" });
+  });
+
+  test("closes the window themselves after two tabs beside it did not open", async () => {
+    const { engine, browser } = await worldOf("unopened");
+    browser.script.beside = () => Effect.succeed({ _tag: "Unopened" });
+    const attempt = await engine.start({ integration });
+    const finishes = [await engine.waits(attempt)];
+    browser.goes("/home");
+    await until(async () => Reflect.get(await engine.follow(attempt), "finish") === "close_window");
+    finishes.push(await engine.follow(attempt));
+    browser.signsIn("ann");
+    browser.closes();
+    expect({ finishes: finishes.map((reply) => Reflect.get(reply, "finish")), ended: stateOf(await engine.ends(attempt)) }).toEqual({ finishes: ["automatic", "close_window"], ended: "connected" });
+  });
+
   test("and never closes the window holds up nothing else: an account of another site answers, and so does account list", async () => {
     const root = scratch("connect-beside");
     const other = freshSelector();
@@ -294,6 +351,16 @@ describe("a person who repairs an account", () => {
     const ended = await engine.ends(attempt);
     const folders = foldersIn(root);
     expect({ ended, folders, after: await kept(), messages: before.messages.length > 0 }).toEqual({ ended: { error: "AccountIdentityMismatch" }, folders: [], after: before, messages: true });
+  });
+
+  test("but signs in as another person sees the window close by itself, and learns that it is another account", async () => {
+    const { root, engine, browser, account } = await withAnn("other-by-itself");
+    signedOut(root, account);
+    const attempt = await engine.start({ account });
+    await engine.waits(attempt);
+    browser.signsIn("bob");
+    browser.goes("/home");
+    expect({ ended: await engine.ends(attempt), folders: foldersIn(root) }).toEqual({ ended: { error: "AccountIdentityMismatch" }, folders: [] });
   });
 
   test("but signs in as another person and cancels gets a signed-out window at the next repair, and connects as the right person", async () => {
@@ -603,7 +670,7 @@ describe("a sign-in and its engine", () => {
     const following = Promise.all([engine.follow(attempt, "opening"), engine.follow(attempt, "opening")]);
     await opening.reached;
     opening.open();
-    const waiting: Reply = { state: "waiting", attempt, finish: "close_window" };
+    const waiting: Reply = { state: "waiting", attempt, finish: "automatic" };
     expect({ present, both: await within(following, 5_000), late: await within(engine.follow(attempt, "opening"), 1_000) }).toEqual({ present: { state: "opening", attempt }, both: [waiting, waiting], late: waiting });
   });
 

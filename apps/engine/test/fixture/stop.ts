@@ -351,8 +351,10 @@ describe("the stop of an engine while a person signs in", () => {
           const from = performance.now();
           since = from;
           yield* stop;
+          const took = performance.now() - from;
           const after = (at: number | undefined) => (at === undefined ? "never" : Math.round(at - from));
-          console.log(`the stop ${name} took ${after(performance.now())} ms, Chromes ended from and to ${JSON.stringify(times.flatMap(({ began, ended }) => (began === undefined || began < from ? [] : [[after(began), after(ended)]])))}`);
+          console.log(`the stop ${name} took ${Math.round(took)} ms, Chromes ended from and to ${JSON.stringify(times.flatMap(({ began, ended }) => (began === undefined || began < from ? [] : [[after(began), after(ended)]])))}`);
+          return took;
         }),
     };
   };
@@ -451,7 +453,7 @@ describe("the stop of an engine while a person signs in", () => {
     if (before !== undefined) expect<unknown>(await savedOf(root)).toEqual({ ...before, rows: before.rows.map((row) => ({ ...row, held: { ...row.held, unauthorizedAt: expect.any(Number) } })) });
   }, 240_000);
 
-  test("ends its Chrome beside the Chromes of two other accounts that hang, although a write is still open", async () => {
+  test.each([["at the start page of the site", false], ["during a check beside the window", true]] as const)("ends its Chrome %s in less than 18 seconds beside the Chromes of two other accounts that hang, although a write is still open", async (where, checks) => {
     const root = temporary();
     const a = await savedWithoutChrome(root, "a", recipes, others.a);
     const b = await savedWithoutChrome(root, "b", recipes, others.b);
@@ -470,17 +472,25 @@ describe("the stop of an engine while a person signs in", () => {
         const attempt = yield* Effect.promise(() => engine.start({ integration }));
         yield* Effect.promise(() => engine.waits(attempt));
         const folders = foldersIn(root);
+        const generation = seen.last();
+        const at = { generation, page: generation.made.at(-1) ?? "" };
+        yield* Effect.promise(() => settles(async () => (await evaluateIn(at, "location.origin")) === site.origin, "The page of the sign-in window"));
+        if (checks) {
+          const hangs = yield* seen.hangsAtNextProbe;
+          yield* Effect.promise(() => evaluateIn(at, `void (location.href = "/home")`));
+          yield* hangs;
+        }
         yield* seen.allHang;
-        yield* seen.stopped("with two more accounts and an open write", Effect.promise(engine.stop));
+        const took = yield* seen.stopped(`${where}, with two more accounts and an open write`, Effect.promise(engine.stop));
         const ends = seen.ends();
         const overlap = Math.max(...ends.map(({ began = Infinity }) => began)) < Math.min(...ends.map(({ ended = 0 }) => ended));
         const left = yield* Effect.forEach(folders, (folder) => holdersIn(root, folder));
         yield* reply.release;
         const write = yield* Effect.promise(() => sending);
-        return { read: Result.isSuccess(read), write: Result.isFailure(write), accounts: new Set(ends.map(({ account }) => account)).size, overlap, left: left.flat() };
+        return { read: Result.isSuccess(read), write: Result.isFailure(write), accounts: new Set(ends.map(({ account }) => account)).size, overlap, inTime: took < 18_000, left: left.flat() };
       }),
     );
-    expect(observed).toEqual({ read: true, write: true, accounts: 3, overlap: true, left: [] });
+    expect(observed).toEqual({ read: true, write: true, accounts: 3, overlap: true, inTime: true, left: [] });
   }, 240_000);
 
   test("during the check of a Chrome that hangs leaves nothing of the attempt, and removes its files after that Chrome has ended", async () => {
