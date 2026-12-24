@@ -61,6 +61,7 @@ describe("the attempt contract", () => {
       barePending: decodes({ state: "pending" }),
       committedWithoutTime: decodes({ state: "committed", receipt: "r-1", value: null, continuation: null, principal }),
       absent: decodes({ state: "absent" }),
-    }).toEqual({ pending: true, notSent: true, maybeCommitted: true, committed: true, rejected: true, barePending: false, committedWithoutTime: false, absent: true });
+      absentSince: decodes({ state: "absent", journalSince: settledAt }),
+    }).toEqual({ pending: true, notSent: true, maybeCommitted: true, committed: true, rejected: true, barePending: false, committedWithoutTime: false, absent: true, absentSince: true });
   });
 });

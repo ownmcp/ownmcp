@@ -292,7 +292,7 @@ export const enrolled = (account: string, paused = false): Enrolled => ({ accoun
 
 export const enrolledOpen = (account: string): Enrolled => ({ account, integration: openIntegration, connection: 1, paused: false, bindings: [], folder: account });
 
-type Special = (request: SessionRequest) => SessionReply | undefined;
+export type Special = (request: SessionRequest) => SessionReply | undefined;
 
 export const json = (status: number, body: unknown): SessionReply => ({ status, headers: {}, body: JSON.stringify(body) });
 

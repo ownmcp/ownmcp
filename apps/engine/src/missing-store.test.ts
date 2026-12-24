@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { DateTime, Effect, Result } from "effect";
+import { DateTime, Effect, Option, Result } from "effect";
 import { connectedAs, type ConnectOptions, connectEngineAt, scriptedBrowser } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
-import { actionOver, enrolled, fixtureSite, integration, lockStore, platformAt, runDaemon, scriptedLease, shifted, testEndpoint } from "../test/platform-engine.ts";
+import { actionOver, enrolled, fixtureSite, integration, json, lockStore, platformAt, runDaemon, scriptedLease, shifted, type Special, testEndpoint } from "../test/platform-engine.ts";
 import { enrolmentWith, inRegistry, joinedIn } from "../test/registered-accounts.ts";
 import { registryFile } from "./account-registry.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
@@ -35,8 +35,8 @@ const answering = (target: Parameters<typeof actionOver>[0]) => async (name: str
   return Result.isSuccess(answer) ? answer.success : answer.failure;
 };
 
-const signInEngine = async (root: string, options: ConnectOptions = {}) => {
-  const browser = scriptedBrowser(root);
+const signInEngine = async (root: string, options: ConnectOptions = {}, special?: Special) => {
+  const browser = scriptedBrowser(root, special);
   const engine = await connectEngineAt(root, browser, options);
   stopping.push(engine.stop);
   const signIn = async (target: { readonly integration: string } | { readonly account: string }) => {
@@ -305,6 +305,32 @@ describe("storage renew", () => {
       done: expect.objectContaining({ renewed: "journal", missing: [] }),
       after: "RateLimited",
       messages: [1, 0],
+    });
+  });
+
+  test("tells an assistant since when writes are known, so a write with an unknown end from before it does not pass for one that was never sent", async () => {
+    const { root, account } = await worldOf("connected");
+    const { clock, at } = shifted();
+    const write = { tool: "send_message", account };
+    const sinceIn = (answer: unknown) => Option.match(Option.fromNullishOr(Object(answer).journalSince), { onNone: () => "always", onSome: (since: DateTime.Utc) => DateTime.formatIso(since).slice(0, 16) });
+    const known = async ({ ask }: SignInEngine) => {
+      const [sent, unused, listed] = [await ask("attempt show", { ...write, intentId: "i-2" }), await ask("attempt show", { ...write, intentId: "i-9" }), await ask("attempt list", write)];
+      return { sent: [Object(sent).state, sinceIn(sent)], unused: [Object(unused).state, sinceIn(unused)], listed: [Object(listed).attempts.length, sinceIn(listed)] };
+    };
+    at("2027-01-12T10:00:00.000Z");
+    const engine = await signInEngine(root, { clock }, ({ operation }) => (operation === "sendMessage" ? json(202, { status: "accepted" }) : undefined));
+    const end = tagIn(await engine.ask("tool call", send(account, "i-2", "again")));
+    const before = await known(engine);
+    await engine.stop();
+    lose(root, "journal");
+    const next = await signInEngine(root, { clock });
+    at("2027-01-12T11:00:00.000Z");
+    await next.ask("storage renew", renewed("journal"));
+    expect({ end, messages: engine.browser.site.mutations(), before, after: await known(next) }).toEqual({
+      end: "OutcomeUnknown",
+      messages: 1,
+      before: { sent: ["maybe_committed", "always"], unused: ["absent", "always"], listed: [2, "always"] },
+      after: { sent: ["absent", "2027-01-12T11:00"], unused: ["absent", "2027-01-12T11:00"], listed: [0, "2027-01-12T11:00"] },
     });
   });
 

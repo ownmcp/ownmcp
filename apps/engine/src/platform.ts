@@ -263,6 +263,7 @@ const adapterOf = (device: Device, resume: Effect.Effect<void, StorageFull>): Wr
       ),
     resolve: (scope, attemptId) => lookup(Option.none(), (journal) => Effect.flatMap(Effect.mapError(journal.attemptInScope(scope, attemptId), () => outcomeUnknown), recorded)),
     list: (authority, limit) => lookup([], (journal) => Effect.mapError(journal.attemptsOf(authority.account, scopeOf(authority.principal), authority.tool, limit), () => outcomeUnknown)),
+    renewedAt: lookup<number | undefined>(undefined, (journal) => Effect.mapError(journal.renewedAt, () => outcomeUnknown)),
   };
 };
 

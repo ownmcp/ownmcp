@@ -302,7 +302,9 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const spentIn = (account: string, kind: "class" | "day", name: string, starts: number) =>
     Effect.map(sql<{ readonly spent: number }>`SELECT spent FROM counter WHERE account = ${account} AND kind = ${kind} AND name = ${name} AND starts = ${starts}`, (rows) => rows[0]?.spent ?? 0);
 
-  const heldUntil = (window: Window, now: number) => Effect.map(sql<{ readonly at: number }>`SELECT at FROM renewal`, ([renewal]) => (renewal === undefined ? undefined : heldAfterRenewal(window, renewal.at, now)));
+  const renewedAt = Effect.map(sql<{ readonly at: number }>`SELECT at FROM renewal`, ([renewal]) => renewal?.at);
+
+  const heldUntil = (window: Window, now: number) => Effect.map(renewedAt, (at) => (at === undefined ? undefined : heldAfterRenewal(window, at, now)));
 
   const withHold = <B extends { readonly limit: number; readonly spent: number }>(balance: B, window: Window, now: number) =>
     Effect.map(heldUntil(window, now), (renewedUntil): B & { readonly renewedUntil?: number } => (renewedUntil === undefined ? balance : { ...balance, spent: balance.limit, renewedUntil }));
@@ -737,7 +739,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       (rows) => rows.map(({ account, entity, epoch, open }) => ({ account, entity, epoch, open: open === 1 })),
     );
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, coolDown, cooled, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, renewedAt, coolDown, cooled, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

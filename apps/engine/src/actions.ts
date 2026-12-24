@@ -192,7 +192,7 @@ const handlers = {
     Effect.gen(function* () {
       yield* accountsRead;
       const fenced = yield* fencedOverKnown(yield* Principal);
-      return { attempts: yield* listAttempts(fenced, { tool, account, limit: limit ?? 20 }, yield* WriteJournal) };
+      return yield* listAttempts(fenced, { tool, account, limit: limit ?? 20 }, yield* WriteJournal);
     }),
   "tool call": (request) => Principal.use((caller) => runTool(caller, request)),
   "catalog list": () => listTools(desktop),

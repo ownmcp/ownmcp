@@ -1,5 +1,5 @@
 import { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
-import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contracts/attempt";
+import { AttemptId, AttemptRequest, AttemptState, IntentId, JournalStart } from "@ownmcp/contracts/attempt";
 import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp/contracts/connect";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
@@ -384,7 +384,7 @@ export const integrationActions = action("integration actions", {
 });
 
 export const attemptShow = action("attempt show", {
-  description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform.",
+  description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform. journalSince says that OwnMCP started a new journal at that time. A write from before it is unknown here and may have reached the site, so ask the user before you send it again.",
   effect: "read",
   audience: "client",
   mcp: "client",
@@ -395,12 +395,12 @@ export const attemptShow = action("attempt show", {
 
 export const attemptList = action("attempt list", {
   description:
-    "Lists the caller's writes of one tool on one account, newest first, each with its attempt id and state, at most limit of them (20 when limit is absent). The caller needs its current write grant for the tool and account, and the read sends nothing to a platform.",
+    "Lists the caller's writes of one tool on one account, newest first, each with its attempt id and state, at most limit of them (20 when limit is absent). The caller needs its current write grant for the tool and account, and the read sends nothing to a platform. journalSince says that OwnMCP started a new journal at that time. A write from before it is unknown here and may have reached the site, so ask the user before you send it again.",
   effect: "read",
   audience: "client",
   mcp: "client",
   payload: Schema.Struct({ tool: Schema.String, account: Schema.String, limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))) }),
-  success: Schema.Struct({ attempts: Schema.Array(Schema.Struct({ attemptId: AttemptId, state: Schema.Literals(["pending", "not_sent", "maybe_committed", "committed", "rejected"]) })) }),
+  success: Schema.Struct({ attempts: Schema.Array(Schema.Struct({ attemptId: AttemptId, state: Schema.Literals(["pending", "not_sent", "maybe_committed", "committed", "rejected"]) })), ...JournalStart.fields }),
   error: CatalogError,
 });
 
@@ -410,7 +410,7 @@ const ToolInput = Schema.Record(Schema.String, Schema.Json);
 
 export const toolCall = action("tool call", {
   description:
-    "Calls one tool of a connected site with its input, on the named account or on the one account that can run it. A write takes an intent id: a retry with the same id and input sends only if no earlier attempt could have reached the site. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result. fresh: true skips the stored answer and reads the site.",
+    "Calls one tool of a connected site with its input, on the named account or on the one account that can run it. A write takes an intent id: a retry with the same id and input sends only if no earlier attempt since the start of the journal could have reached the site. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result. fresh: true skips the stored answer and reads the site.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -433,7 +433,7 @@ export const catalogList = action("catalog list", {
 
 export const catalogCall = action("catalog call", {
   description:
-    "Calls one tool that catalog list shows, as the desktop, with its input on the named account. A write takes an intent id: a retry with the same id, account and input sends only if no earlier attempt could have reached the site. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result.",
+    "Calls one tool that catalog list shows, as the desktop, with its input on the named account. A write takes an intent id: a retry with the same id, account and input sends only if no earlier attempt since the start of the journal could have reached the site. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result.",
   effect: "write",
   audience: "owner",
   mcp: "none",
