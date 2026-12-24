@@ -10,7 +10,7 @@ import { type Disk, onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, grantOver, integration, shifted } from "../test/platform-engine.ts";
 import { type PageAnswer, probedBrowser, type ProbedBrowser } from "../test/probed-browser.ts";
-import { answerOf, assistantAt, closeAll, gate } from "../test/registered-accounts.ts";
+import { answerOf, assistantAt, closeAll, gate, inRegistry, until } from "../test/registered-accounts.ts";
 import { registryFile } from "./account-registry.ts";
 
 const engines: Array<ConnectEngine> = [];
@@ -401,5 +401,81 @@ describe("a repair of an account at a security check", () => {
       }),
     );
     expect({ end: end.value, probes: end.requests.filter(isSession).length }).toEqual({ end: { error: "RequestDenied" }, probes: 1 });
+  });
+});
+
+describe("a check beside the sign-in window", () => {
+  const needsCookie: PageAnswer = { cookie: "csrf", header: "x-csrf-token" };
+
+  const repairing = async (label: string, recipe?: CompiledRecipe) => {
+    const world = await worldOf(label, recipe);
+    const { account, engine, showing } = world;
+    const attempt = await showing(needsCookie, async () => {
+      const started = await engine().start({ account });
+      await engine().waits(started);
+      return started;
+    });
+    return { ...world, attempt, finish: async () => Reflect.get(await engine().follow(attempt), "finish") };
+  };
+
+  test.each([
+    ["a 999", { status: 999 }, "RequestDenied"],
+    ["a 429", { status: 429, headers: { "retry-after": "600" } }, "Cooldown"],
+  ] as const)("that gets %s is the last request of the attempt: the person closes the window, the attempt ends with that error, and the next call is sent", async (_, answer, error) => {
+    const { browser, engine, attempt, finish, during, call, showing } = await repairing("beside-refused");
+    const seen = await during(() =>
+      showing(answer, async () => {
+        const before = await finish();
+        browser.scripted.goes("/home");
+        const asked = await until(async () => (await finish()) === "close_window");
+        browser.scripted.goes("/news");
+        await Bun.sleep(1_500);
+        browser.scripted.closes();
+        return { before, asked, end: await engine().ends(attempt) };
+      }),
+    );
+    const last: unknown = JSON.parse(engine().replies.at(-1) ?? "{}");
+    const time = Date.parse(String(Reflect.get(Object(last), "until")));
+    expect({ seen, inTenMinutes: error === "Cooldown" ? Math.round((time - start) / 60_000) : undefined, next: await call("whoami") }).toEqual({
+      seen: { value: { before: "automatic", asked: true, end: { error } }, requests: ["GET /session"], starts: 0 },
+      inTenMinutes: error === "Cooldown" ? 10 : undefined,
+      next: ann,
+    });
+  });
+
+  test("that gets a 401 three times within two minutes marks nothing and leaves no first 401", async () => {
+    const { root, browser, account, engine, attempt, at, during, showing, stateOf } = await repairing("beside-unauthorized", siteRecipeWith({}));
+    const { requests } = await during(() =>
+      showing(unauthorized, async () => {
+        for (const [index, seconds] of [0, 61, 122].entries()) {
+          at(seconds);
+          const asked = browser.requests().length;
+          browser.scripted.goes(`/step/${index}`);
+          await until(async () => browser.requests().length > asked);
+        }
+        await engine().cancel(attempt);
+      }),
+    );
+    const held = (await inRegistry(root, (registry) => registry.known)).find((row) => row.account === account)?.held;
+    expect({ requests, state: await stateOf(), first: Reflect.get(Object(held), "unauthorizedAt") }).toEqual({ requests: ["GET /session", "GET /session", "GET /session"], state: "active", first: undefined });
+  });
+
+  test.each([
+    ["a cancel", async (engine: ConnectEngine, attempt: string) => engine.cancel(attempt), { state: "cancelled", by: "caller" }, 0],
+    ["a click on the cross", async (engine: ConnectEngine, attempt: string, browser: ProbedBrowser) => (browser.scripted.closes(), engine.ends(attempt)), { state: "connected", account: expect.any(String) }, 1],
+    ["the stop of the engine", async (engine: ConnectEngine) => (await engine.stop(), "stopped"), "stopped", 0],
+  ] as const)("ends with its window at %s, and sends nothing later", async (_, ends, end, requests) => {
+    const { browser, engine, attempt, during } = await repairing("beside-ended", siteRecipeWith({}));
+    const held = gated(browser, [undefined]);
+    const seen = await during(async () => {
+      browser.scripted.goes("/home");
+      await held.reached;
+      const ended = await ends(engine(), attempt, browser);
+      await until(async () => browser.scripted.openWindows() === 0);
+      held.open();
+      await Bun.sleep(300);
+      return ended;
+    });
+    expect({ end: seen.value, requests: seen.requests.filter(isSession).length }).toEqual({ end: end === "stopped" ? end : { ...end, attempt }, requests });
   });
 });

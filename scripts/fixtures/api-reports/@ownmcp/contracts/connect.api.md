@@ -46,7 +46,7 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
     readonly attempt: Schema.String;
     readonly state: Schema.Literal<"opening">;
 }>, Schema.Struct<{
-    readonly finish: Schema.Literal<"close_window">;
+    readonly finish: Schema.Literals<readonly ["automatic", "close_window"]>;
     readonly attempt: Schema.String;
     readonly state: Schema.Literal<"waiting">;
 }>, Schema.Struct<{
@@ -76,6 +76,12 @@ export type CancelledBy = typeof CancelledBy.Type;
 
 // @public (undocumented)
 export const ConnectAttemptId: Schema.String;
+
+// @public (undocumented)
+export const ConnectFinish: Schema.Literals<readonly ["automatic", "close_window"]>;
+
+// @public (undocumented)
+export type ConnectFinish = typeof ConnectFinish.Type;
 
 // @public (undocumented)
 export const ConnectPhase: Schema.Literals<readonly ["opening", "waiting", "checking"]>;
