@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { $ } from "bun";
 import { type Get, GitHubError } from "./github.ts";
 import { type Commit, decide, type Job, macosPackages, macosTests, packageJobs, report, type Run } from "./main-packages.ts";
 
@@ -443,4 +445,24 @@ describe("the report", () => {
       expect(JSON.stringify(written)).toContain("The nightly run of `platform.yml` got no Mac");
     });
   });
+});
+
+test.each<[string, string | undefined, number, readonly string[]]>([
+  ["reports on the packages and on the tests", undefined, 0, [macosPackages.title, macosTests.title]],
+  ["still reports on the tests when GitHub refuses the runs of the packages", macosPackages.workflow, 1, [macosTests.title]],
+])("the command %s", async (_, refused, expected, titles) => {
+  const server = Bun.serve({
+    port: 0,
+    fetch: ({ url }) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith(`/workflows/${refused}/runs`)) return new Response("{}", { status: 502 });
+      return Response.json(pathname.endsWith("/runs") ? { total_count: 0, workflow_runs: [] } : []);
+    },
+  });
+  try {
+    const { exitCode, stdout } = await $`bun scripts/main-packages.ts`.cwd(join(import.meta.dir, "..")).env({ ...process.env, GH_TOKEN: "token", GITHUB_REPOSITORY: "ownmcp/ownmcp", GITHUB_API_URL: `http://127.0.0.1:${server.port}` }).quiet().nothrow();
+    expect({ exitCode, printed: stdout.toString() }).toEqual({ exitCode: expected, printed: titles.map((title) => `${title}: clear, last tested commit: none\n`).join("") });
+  } finally {
+    await server.stop(true);
+  }
 });
