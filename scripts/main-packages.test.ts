@@ -326,6 +326,12 @@ describe("the report", () => {
       expect((await reported([green, redCommit], [], {}, {}, [])).state).toBe("red");
     });
 
+    test("counts the newer one of a nightly run and a run by hand", async () => {
+      const byHand = (age: number): Run => ({ ...run(97, { age }), event: "workflow_dispatch" });
+      expect((await after(run(98, { age: 60 * hour }), byHand(hour))).state).toBe("clear");
+      expect((await after(run(98, { age: hour }), byHand(60 * hour))).state).toBe("clear");
+    });
+
     test("closes the issue after a green one", async () => {
       expect((await reported([green], [{ number: 7, title: issueTitle, body: "" }])).written).toEqual([["PATCH", "repos/ownmcp/ownmcp/issues/7", { state: "closed", state_reason: "completed" }]]);
     });
