@@ -150,7 +150,10 @@
     if (document.visibilityState !== "visible" || innerWidth === 0 || sidebar === null) return requestAnimationFrame(firstPaint);
     void report(`first-paint ${JSON.stringify({ viewport: innerWidth, mode: sidebar.getAttribute("data-mode"), width: Math.round(sidebar.getBoundingClientRect().width) })}`);
   };
-  if (mode === "first-paint" && bundled) requestAnimationFrame(firstPaint);
+  if (mode === "first-paint" && bundled) {
+    Storage.prototype.getItem = () => null;
+    requestAnimationFrame(firstPaint);
+  }
 
   window.addEventListener("load", () =>
     setTimeout(() => {
