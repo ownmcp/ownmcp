@@ -206,10 +206,11 @@ test.describe("the switch", () => {
 });
 
 test.describe("the section", () => {
-  for (const state of ["paused", "signedOut"] as const) {
+  for (const state of ["paused", "checkpoint", "signedOut"] as const) {
     test(`of an account in the state ${state} keeps the sentence without the next closing, and the switch works`, async ({ page }) => {
-      const { only, rows } = await open(page, schedules.open, state);
+      const { only, rows, hint } = await open(page, schedules.open, state);
       await expect(rows).toHaveText([workweek]);
+      await expect(hint).toBeVisible();
       await only.click();
       await expect.poll(() => stored(page)).toEqual({ on: false, ids: ["r1"] });
       await expect(only).not.toBeChecked();

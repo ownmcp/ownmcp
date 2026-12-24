@@ -232,7 +232,7 @@ const unknownAccount = (account: string): CatalogError => ({
   paths: ["/account"],
 });
 
-const enrolled = (account: unknown) => window.ownmcpShell.access.accounts.some(({ selector, state }) => selector === account && (state === "active" || state === "paused" || state === "signedOut"));
+const enrolled = (account: unknown) => window.ownmcpShell.access.accounts.some(({ selector, state }) => selector === account && (state === "active" || state === "paused" || state === "checkpoint" || state === "signedOut"));
 
 const limitedOf = (account: unknown): { readonly refused: CatalogError } | Limited => (enrolled(account) ? window.ownmcpShell.limits : { refused: unknownAccount(String(account)) });
 
