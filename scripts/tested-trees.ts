@@ -3,6 +3,7 @@ import { client, field, type Get, GitHubError, pages } from "./github.ts";
 import { isTrain } from "./train-merges.ts";
 
 const searched = 2 * 24 * 60 * 60 * 1000;
+export const cacheRequest = "Ask main to fill the caches";
 
 type Source = { readonly get: Get; readonly repo: string; readonly workflow: string; readonly now: number };
 type Tested = Source & { readonly branch: string; readonly jobs: readonly string[] };
@@ -19,10 +20,14 @@ export const trainRunOn = async ({ get, repo, branch, jobs, ...source }: Tested,
     const [owner, from] = [repo.split("/")[0], String(field(run, "head_branch"))];
     const pulls = await pages(get, `repos/${repo}/pulls?state=all&base=${branch}&head=${owner}:${encodeURIComponent(from)}&per_page=100`);
     if (!pulls.some((pull) => field(field(pull, "head"), "sha") === field(run, "head_sha") && field(field(pull, "base"), "ref") === branch)) continue;
+    const asksForCaches = (job: unknown) => {
+      const steps = field(job, "steps");
+      return Array.isArray(steps) && steps.some((step) => field(step, "name") === cacheRequest && field(step, "conclusion") === "success");
+    };
     const listed = await pages(get, `repos/${repo}/actions/runs/${String(field(run, "id"))}/jobs?filter=latest&per_page=100`, (body) => field(body, "jobs"));
     const passed = (name: string) => {
       const [job, ...more] = listed.filter((listedJob) => field(listedJob, "name") === name);
-      return more.length === 0 && field(job, "conclusion") === "success";
+      return more.length === 0 && field(job, "conclusion") === "success" && !asksForCaches(job);
     };
     if (jobs.every(passed)) return run;
   }

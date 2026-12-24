@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { field, isObject } from "./github.ts";
-import { packageJobs } from "./main-packages.ts";
+import { macosPackages, macosTests, packageJobs } from "./main-packages.ts";
+import { cacheRequest } from "./tested-trees.ts";
 
 const workflows = new URL("../.github/workflows/", import.meta.url);
 const packageGate = "${{ !cancelled() && needs.inputs.outputs.macos != 'false' && (github.event_name != 'pull_request' || needs.inputs.result == 'success' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}";
@@ -15,7 +16,7 @@ const macosJobs = async () => {
       const jobs = field(parsed, "jobs");
       if (!isObject(on) || !("pull_request" in on || "pull_request_target" in on) || !isObject(jobs)) return [];
       return Object.values(jobs).flatMap((job) => {
-        const system = field(job, "runs-on");
+        const system = field(job, "runs-on") ?? (field(job, "uses") === "./.github/workflows/ci.yml" ? "the runners of ci.yml" : undefined);
         if (typeof system !== "string" || system.includes("${{")) throw new Error(`${workflow} holds a job without a literal runner.`);
         return system.includes("macos") ? [{ workflow, name: field(job, "name"), needs: field(job, "needs"), if: field(job, "if") }] : [];
       });
@@ -26,7 +27,7 @@ const macosJobs = async () => {
 
 test("a pull request starts macOS jobs only as a train, and the package jobs only through the gate on the package inputs", async () => {
   expect(await macosJobs()).toEqual([
-    { workflow: "ci.yml", name: "platform macos-latest", needs: undefined, if: "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')" },
+    { workflow: "ci.yml", name: "platform macos-latest", needs: undefined, if: "inputs.platform" },
     { workflow: "coherence.yml", name: "coherence macos-latest", needs: undefined, if: "github.event_name != 'pull_request'" },
     { workflow: "release.yml", name: "package macos-latest", needs: "inputs", if: packageGate },
     { workflow: "release.yml", name: "update drill macos-latest", needs: "inputs", if: packageGate },
@@ -38,12 +39,52 @@ test("the report on main counts exactly the macOS jobs of release.yml", async ()
   expect(jobs.map(({ name }) => name)).toEqual([...packageJobs]);
 });
 
-const heardBy = async (file: string): Promise<readonly string[]> => {
-  const names = field(field(field(Bun.YAML.parse(await Bun.file(new URL(file, workflows)).text()), "on"), "workflow_run"), "workflows");
+const heardBy = async (file: string, types = ["completed"]): Promise<readonly string[]> => {
+  const started = field(field(Bun.YAML.parse(await Bun.file(new URL(file, workflows)).text()), "on"), "workflow_run");
+  const names = field(started, "workflows");
   if (!Array.isArray(names)) throw new Error(`${file} starts after no workflow.`);
+  expect(field(started, "types")).toEqual(types);
   return names.map(String).sort();
 };
 
 test("a lost job gets its next try in each workflow with jobs that the verdict counts", async () => {
-  expect(await heardBy("retry.yml")).toEqual((await heardBy("required.yml")).filter((name) => name !== "dependency review"));
+  expect(await heardBy("retry.yml")).toEqual((await heardBy("required.yml", ["requested", "in_progress", "completed"])).filter((name) => name !== "dependency review"));
+});
+
+test("the report on main starts after each workflow that it counts, and each has a nightly run", async () => {
+  const counted = await Promise.all([macosPackages, macosTests].map(async ({ workflow }): Promise<unknown> => Bun.YAML.parse(await Bun.file(new URL(workflow, workflows)).text())));
+  expect(await heardBy("main-packages.yml")).toEqual(counted.map((workflow) => String(field(workflow, "name"))).sort());
+  for (const workflow of counted) {
+    expect(field(workflow, "on")).toMatchObject({ push: { branches: ["main"] }, schedule: [{ cron: expect.any(String) }] });
+    expect(field(workflow, "on")).toHaveProperty("workflow_dispatch");
+  }
+});
+
+test("only platform.yml calls ci.yml, and only after the job that knows a train and a tested tree", async () => {
+  const names = (await readdir(workflows)).filter((name) => name.endsWith(".yml"));
+  const called = await Promise.all(
+    names.map(async (workflow) => {
+      const jobs = field(Bun.YAML.parse(await Bun.file(new URL(workflow, workflows)).text()), "jobs");
+      return isObject(jobs) ? Object.values(jobs).flatMap((job) => (field(job, "uses") === undefined ? [] : [{ workflow, needs: field(job, "needs"), uses: field(job, "uses"), with: field(job, "with"), permissions: field(job, "permissions") }])) : [];
+    }),
+  );
+  expect(called.flat()).toEqual([{ workflow: "platform.yml", needs: "tested", uses: "./.github/workflows/ci.yml", with: { platform: true }, permissions: { contents: "read" } }]);
+});
+
+test("the macOS job asks main to fill each cache that it restores", async () => {
+  const steps = field(field(field(Bun.YAML.parse(await Bun.file(new URL("ci.yml", workflows)).text()), "jobs"), "platform_macos"), "steps");
+  if (!Array.isArray(steps)) throw new Error("The macOS job holds no steps.");
+  const restored = steps.filter((step) => String(field(step, "uses")).startsWith("actions/cache/restore@")).map((step) => `steps.${String(field(step, "id"))}.outputs.cache-hit != 'true'`);
+  const request = steps.find((step) => field(step, "name") === cacheRequest);
+  expect(restored.length).toBeGreaterThan(0);
+  expect(String(field(request, "if")).split(" || ").sort()).toEqual(restored.sort());
+});
+
+test("a new push replaces the run of a pull request, and no other run replaces the push of a commit", async () => {
+  const group = String(field(field(Bun.YAML.parse(await Bun.file(new URL("ci.yml", workflows)).text()), "concurrency"), "group"));
+  const parts = [...group.matchAll(/\$\{\{(.*?)\}\}/gu)].map(([, part]) => part);
+  const of = (event_name: string, run_id: number, number?: number, run_attempt = 1) => new Function("github", `return [${parts.join(",")}].join("-");`)({ workflow: "platform", event_name, run_id, run_attempt, sha: "a", event: { pull_request: { number } } });
+  expect(of("pull_request", 1, 440)).toBe(of("pull_request", 2, 440));
+  expect(of("pull_request", 1, 440)).not.toBe(of("pull_request", 2, 441));
+  expect(new Set([of("push", 1), of("schedule", 2), of("workflow_dispatch", 3), of("pull_request", 4, 440), of("pull_request", 4, 440, 2)]).size).toBe(5);
 });

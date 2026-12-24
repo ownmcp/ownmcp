@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { $ } from "bun";
 import { type Get, GitHubError } from "./github.ts";
-import { type Commit, decide, issueTitle, type Job, packageJobs, report, type Run, wholeCountedFrom } from "./main-packages.ts";
+import { type Commit, decide, type Job, macosPackages, macosTests, packageJobs, report, type Run } from "./main-packages.ts";
 
 const minute = 60 * 1000;
 const hour = 60 * minute;
@@ -180,7 +182,7 @@ describe("the report", () => {
   const iso = (at: number) => new Date(at).toISOString();
   type Issue = { readonly number: number; readonly title: string; readonly body: string; readonly pull_request?: unknown };
 
-  const reported = async (commits: readonly Commit[], issues: readonly Issue[] = [], events: Readonly<Record<string, string>> = {}, trains: Readonly<Record<string, Run>> = {}, whole: readonly Run[] = [run(99, { age: 20 * hour })], countedFrom = 0) => {
+  const reported = async (commits: readonly Commit[], issues: readonly Issue[] = [], events: Readonly<Record<string, string>> = {}, trains: Readonly<Record<string, Run>> = {}, whole: readonly Run[] = [run(99, { age: 20 * hour })], countedFrom = 0, watched = macosPackages) => {
     const runs = commits.flatMap((commit) => commit.runs.map((run) => ({ sha: commit.sha, run, id: Number(run.url.split("/").at(-1)) })));
     const listed = (entries: typeof runs) => entries.map(({ sha, run, id }) => ({ id, html_url: run.url, head_sha: sha, head_commit: { timestamp: iso(commits.find((commit) => commit.sha === sha)?.landed ?? 0) }, event: events[id] ?? "push" }));
     const read: string[] = [];
@@ -195,7 +197,7 @@ describe("the report", () => {
         const found = (query.get("filter") === "all" ? [...runs, ...ofTrains, ...green] : ofTrains).find(({ id }) => id === Number(jobs));
         return Promise.resolve({ next: undefined, body: { jobs: found?.run.jobsOfEveryAttempt.map(({ name, attempt, started, ended, conclusion }) => ({ name, run_attempt: attempt, started_at: iso(started), completed_at: ended === null ? null : iso(ended), conclusion })) } });
       }
-      if (at.pathname.endsWith("/release.yml/runs")) {
+      if (at.pathname.endsWith(`/${watched.workflow}/runs`)) {
         const sha = query.get("head_sha");
         if (query.get("status") === "success" && query.get("event") !== "pull_request") {
           return Promise.resolve({ next: undefined, body: { workflow_runs: whole.filter(({ event }) => event === query.get("event") || (event === "push" && query.get("event") === "schedule")).map(({ url: page }) => ({ id: Number(page.split("/").at(-1)), html_url: page, event: query.get("event") })) } });
@@ -222,7 +224,7 @@ describe("the report", () => {
       written.push([method, url, body]);
       return Promise.resolve({});
     };
-    const state = await report({ get, post: write("POST"), patch: write("PATCH"), repo, branch: "main", now, countedFrom });
+    const state = await report({ get, post: write("POST"), patch: write("PATCH"), repo, branch: "main", now, countedFrom, watched });
     return { state: state.name, written, read };
   };
 
@@ -231,9 +233,15 @@ describe("the report", () => {
 
   test("opens one issue that names the red commit, its run, the commits since and the command", async () => {
     const { written } = await reported([green, redCommit, commit("c".repeat(40), hour)], [other]);
-    expect(written).toEqual([["POST", "repos/ownmcp/ownmcp/issues", { title: issueTitle, body: expect.any(String) }]]);
+    expect(written).toEqual([["POST", "repos/ownmcp/ownmcp/issues", { title: macosPackages.title, body: expect.any(String) }]]);
     const body = JSON.stringify(written);
     for (const part of ["**Red**", "package macos-latest", "actions/runs/2", "Last tested commit: [a]", `commit/${"b".repeat(40)}`, `commit/${"c".repeat(40)}`, "gh workflow run release.yml --repo ownmcp/ownmcp --ref main"]) expect(body).toContain(part);
+  });
+
+  test("names a commit once that also has a run by hand", async () => {
+    const twice = commit("b".repeat(40), 2 * hour, run(2, { age: 2 * hour, jobs: red }), run(3, { age: hour, jobs: all("cancelled") }));
+    const { written } = await reported([green, twice], [], { 3: "workflow_dispatch" });
+    expect(JSON.stringify(written).split("- [bbbbbbbb]")).toHaveLength(2);
   });
 
   test("holds the PRs that change an input while main is red", async () => {
@@ -249,18 +257,18 @@ describe("the report", () => {
 
   test("writes nothing in a second run on the same state", async () => {
     const [[, , { body }]] = (await reported([green, redCommit])).written as [[string, string, { readonly body: string }]];
-    expect((await reported([green, redCommit], [{ number: 7, title: issueTitle, body }])).written).toEqual([]);
+    expect((await reported([green, redCommit], [{ number: 7, title: macosPackages.title, body }])).written).toEqual([]);
   });
 
   test("updates the open issue once and then leaves it alone", async () => {
-    const first = await reported([green, redCommit], [{ number: 7, title: issueTitle, body: "old" }]);
+    const first = await reported([green, redCommit], [{ number: 7, title: macosPackages.title, body: "old" }]);
     expect(first.written).toEqual([["PATCH", "repos/ownmcp/ownmcp/issues/7", { body: expect.any(String) }]]);
     const [[, , { body }]] = first.written as [[string, string, { readonly body: string }]];
-    expect((await reported([green, redCommit], [{ number: 7, title: issueTitle, body }])).written).toEqual([]);
+    expect((await reported([green, redCommit], [{ number: 7, title: macosPackages.title, body }])).written).toEqual([]);
   });
 
   test("closes the issue when main is clear, and writes nothing without one", async () => {
-    expect((await reported([green], [other, { number: 7, title: issueTitle, body: "" }])).written).toEqual([["PATCH", "repos/ownmcp/ownmcp/issues/7", { state: "closed", state_reason: "completed" }]]);
+    expect((await reported([green], [other, { number: 7, title: macosPackages.title, body: "" }])).written).toEqual([["PATCH", "repos/ownmcp/ownmcp/issues/7", { state: "closed", state_reason: "completed" }]]);
     expect((await reported([green], [other])).written).toEqual([]);
   });
 
@@ -306,6 +314,18 @@ describe("the report", () => {
       expect(await older(runs, events)).toBe(expected);
     });
 
+    test("stays red behind three newer runs by hand that wait for a Mac", async () => {
+      const waiting = [11, 12, 13].map((id) => run(id, { age: 5 * minute, jobs: all(null) }));
+      const newest = { ...landed, runs: [...landed.runs, ...waiting] };
+      const events = Object.fromEntries([8, 11, 12, 13].map((id) => [id, "workflow_dispatch"]));
+      expect((await reported([commit("b".repeat(40), 9 * hour, failed), newest], [], events, trains)).state).toBe("red");
+    });
+
+    test("is clear after a newer nightly run on the next commit", async () => {
+      const next = commit("d".repeat(40), 3 * hour, run(10, { age: 2 * hour }));
+      expect((await reported([commit("b".repeat(40), 9 * hour, failed), next, landed], [], { 8: "schedule", 10: "schedule" }, trains)).state).toBe("clear");
+    });
+
     test("compares a red update drill with the start of the drill on the train", async () => {
       const drill = run(8, { age: 4 * hour, jobs: { "update drill macos-latest": "failure" } });
       const [first, second] = run(7, { age: 6 * hour }).jobsOfEveryAttempt as [Job, Job];
@@ -335,7 +355,7 @@ describe("the report", () => {
     test("opens an issue when none has ended in 48 hours, also when GitHub started none", async () => {
       const { state, written } = await after(run(98, { age: 48 * hour + 11 * minute }));
       expect(state).toBe("overdue");
-      expect(written).toEqual([["POST", "repos/ownmcp/ownmcp/issues", { title: issueTitle, body: expect.any(String) }]]);
+      expect(written).toEqual([["POST", "repos/ownmcp/ownmcp/issues", { title: macosPackages.title, body: expect.any(String) }]]);
       for (const part of ["**No green full run** for more than 48 hours", "2026-12-18T13:59:00.000Z", "actions/runs/98", "gh workflow run release.yml --repo ownmcp/ownmcp --ref main"]) expect(JSON.stringify(written)).toContain(part);
     });
 
@@ -370,12 +390,15 @@ describe("the report", () => {
       expect((await after({ url: "https://github.com/ownmcp/ownmcp/actions/runs/98", event: "push", jobsOfEveryAttempt: [early, second] })).state).toBe("clear");
     });
 
-    test("opens the first issue on 26 December 2026 at 18:00 UTC", () => {
-      expect(new Date(wholeCountedFrom + 48 * hour).toISOString()).toBe("2026-12-26T18:00:00.000Z");
+    test.each([
+      [macosPackages, "2026-12-26T18:00:00.000Z"],
+      [macosTests, "2026-12-27T06:00:00.000Z"],
+    ])("opens the first issue 48 hours after the start of the count: %j", ({ countedFrom }, first) => {
+      expect(new Date(Date.parse(countedFrom) + 48 * hour).toISOString()).toBe(first);
     });
 
     test("closes the issue after a green one", async () => {
-      expect((await reported([green], [{ number: 7, title: issueTitle, body: "" }])).written).toEqual([["PATCH", "repos/ownmcp/ownmcp/issues/7", { state: "closed", state_reason: "completed" }]]);
+      expect((await reported([green], [{ number: 7, title: macosPackages.title, body: "" }])).written).toEqual([["PATCH", "repos/ownmcp/ownmcp/issues/7", { state: "closed", state_reason: "completed" }]]);
     });
   });
 
@@ -396,4 +419,57 @@ describe("the report", () => {
     expect(read.some((url) => url.includes("head_sha=a&"))).toBe(true);
     expect(read.some((url) => url.includes("head_sha=z&"))).toBe(false);
   });
+
+  describe("on the macOS tests", () => {
+    const [tests = ""] = macosTests.jobs;
+    const tested = (id: number, age: number, conclusion = "success"): Run => ({ url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}`, event: "push", jobsOfEveryAttempt: [{ name: "tested tree", attempt: 1, started: now - age, ended: now - age, conclusion: "success" }, { name: tests, attempt: 1, started: now - age, ended: now - age + 10 * minute, conclusion }] });
+    const first = commit("a".repeat(40), 9 * hour, tested(1, 9 * hour));
+    const on = (commits: readonly Commit[], issues: readonly Issue[] = [], trains: Readonly<Record<string, Run>> = {}, whole = [tested(99, 20 * hour)]) => reported(commits, issues, {}, trains, whole, 0, macosTests);
+
+    test("opens its own issue for a red Mac and leaves the one on the packages alone", async () => {
+      const { state, written } = await on([first, commit("b".repeat(40), 2 * hour, tested(2, 2 * hour, "failure"))], [{ number: 7, title: macosPackages.title, body: "" }]);
+      expect(state).toBe("red");
+      expect(written).toEqual([["POST", "repos/ownmcp/ownmcp/issues", { title: "macOS tests on main", body: expect.any(String) }]]);
+      for (const part of [`\`${tests}\` failed`, "Hold every PR except the fix.", "gh workflow run platform.yml --repo ownmcp/ownmcp --ref main"]) expect(JSON.stringify(written)).toContain(part);
+    });
+
+    test("counts the train that tested the tree of a commit", async () => {
+      const landed = commit("c".repeat(40), 5 * hour, tested(3, 5 * hour, "skipped"));
+      expect((await on([first, landed])).state).toBe("untested");
+      expect((await on([first, landed], [], { [`tree of ${landed.sha}`]: tested(4, 6 * hour) })).state).toBe("clear");
+    });
+
+    test("opens an issue without a green full run in 48 hours", async () => {
+      const { state, written } = await on([first], [], {}, []);
+      expect(state).toBe("overdue");
+      expect(JSON.stringify(written)).toContain("The nightly run of `platform.yml` got no Mac");
+    });
+  });
+});
+
+const refuses = (): Response => new Response("{}", { status: 502 });
+const breaksOff = (): Response => new Response(new ReadableStream({ start: (stream) => stream.error(new Error("The connection is gone.")) }));
+
+test.each<[string, string, string | undefined, () => Response, readonly string[], string]>([
+  ["reports on the packages and on the tests", "token", undefined, refuses, [macosPackages.title, macosTests.title], ""],
+  ["still reports on the tests when GitHub refuses the runs of the packages", "token", macosPackages.workflow, refuses, [macosTests.title], "macOS packages on main: GitHub answered 502"],
+  ["still reports on the tests when the answer on the packages breaks off", "token", macosPackages.workflow, breaksOff, [macosTests.title], "macOS packages on main: "],
+  ["is red when GitHub refuses the runs of the tests", "token", macosTests.workflow, refuses, [macosPackages.title], "macOS tests on main: GitHub answered 502"],
+  ["is red without a token", "", undefined, refuses, [], "macOS packages on main: Set GH_TOKEN and GITHUB_REPOSITORY"],
+])("the command %s", async (_, token, refused, refusal, titles, reason) => {
+  const server = Bun.serve({
+    port: 0,
+    fetch: ({ url }) => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith(`/workflows/${refused}/runs`)) return refusal();
+      return Response.json(pathname.endsWith("/runs") ? { total_count: 0, workflow_runs: [] } : []);
+    },
+  });
+  try {
+    const { exitCode, stdout, stderr } = await $`bun scripts/main-packages.ts`.cwd(join(import.meta.dir, "..")).env({ ...process.env, GH_TOKEN: token, GITHUB_REPOSITORY: "ownmcp/ownmcp", GITHUB_API_URL: `http://127.0.0.1:${server.port}` }).quiet().nothrow();
+    expect(stderr.toString()).toStartWith(reason);
+    expect({ exitCode, printed: stdout.toString() }).toEqual({ exitCode: reason === "" ? 0 : 1, printed: titles.map((title) => `${title}: clear, last tested commit: none\n`).join("") });
+  } finally {
+    await server.stop(true);
+  }
 });
