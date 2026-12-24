@@ -15,7 +15,7 @@ import { noEdit, regranted } from "../test/grants.ts";
 import { fixtureRecipe } from "../test/platform-engine.ts";
 import { AccountData } from "./account-data.ts";
 import { Installed, type Known } from "./accounts.ts";
-import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
+import { Accounts, type AdmissionServices, PlatformTools, WriteHistory, WriteJournal } from "./admission.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { makeToolbox } from "./tools.ts";
 
@@ -459,6 +459,13 @@ describe("attempt list", () => {
     const answers = await served(store(), owner, seams, (client) => Effect.all([client["attempt list"]({ tool: send.name, account: "a1" }), client["attempt list"]({ tool: send.name, account: "a1", limit: 7 })]));
     expect({ answers, limits }).toEqual({ answers: [{ attempts: [] }, { attempts: [] }], limits: [20, 7] });
   });
+});
+
+test("activity writes asks for 20 rows when the call names no limit, and for the named number otherwise", async () => {
+  const limits: Array<number> = [];
+  const history = Layer.succeed(WriteHistory)({ page: ({ limit }) => Effect.sync(() => (limits.push(limit), { writes: [], cursor: null })) });
+  await served(store(), owner, Layer.merge(layerNoPlatform, history), (client) => Effect.all([client["activity writes"]({}), client["activity writes"]({ limit: 7 })]));
+  expect(limits).toEqual([20, 7]);
 });
 
 describe("the attempts of an account that left as the last one of its site", () => {

@@ -12652,6 +12652,177 @@
         "additionalProperties": false
       }
     },
+    "activity writes": {
+      "effect": "read",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "writes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attemptId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                },
+                "tool": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "account": {
+                  "type": "string"
+                },
+                "integration": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "by": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "owner"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "stdio"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "desktop"
+                          ]
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "at": {
+                  "type": "string"
+                },
+                "settledAt": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "not_sent",
+                    "maybe_committed",
+                    "committed",
+                    "rejected"
+                  ]
+                }
+              },
+              "required": [
+                "attemptId",
+                "tool",
+                "account",
+                "integration",
+                "by",
+                "at",
+                "settledAt",
+                "state"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "journalSince": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "writes",
+          "cursor"
+        ],
+        "additionalProperties": false
+      }
+    },
     "storage show": {
       "effect": "read",
       "mcp": "desktopControl",

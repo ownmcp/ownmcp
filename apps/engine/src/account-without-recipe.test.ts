@@ -70,7 +70,7 @@ describe("an account whose integration is not installed", () => {
       asked: ["RecipeRemoved", "RecipeRemoved"],
       called: ["GrantDenied", "GrantDenied"],
       other: [expect.objectContaining({ account: kept }), expect.objectContaining({ account: kept }), { id: kept }],
-      afterwards: five(["InputInvalid", ["/account"]]),
+      afterwards: ["RecipeRemoved", ...five(["InputInvalid", ["/account"]]).slice(1)],
     });
   });
 

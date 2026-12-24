@@ -38,6 +38,15 @@ const authorized = (account: string) =>
     return yield* authorizedAmong((yield* Accounts).current, account);
   });
 
+const readerOf = (account: string) =>
+  Effect.gen(function* () {
+    const known = yield* accountsRead;
+    const { current } = yield* Accounts;
+    if ((yield* Principal)._tag !== "Owner") return yield* authorizedAmong(current, account);
+    const kept = known.map((held): Resource => ({ kind: "account", account: held.account, integration: held.integration }));
+    return yield* authorizedAmong(Effect.map(current, (held) => [...held, ...kept]), account);
+  });
+
 export const settled = <A>(change: Effect.Effect<A, CatalogError | SqlError.SqlError>) => Effect.catchTag(change, "SqlError", (error) => Effect.die(error));
 
 const notSaved: CatalogError = { _tag: "NotSaved" };
@@ -143,7 +152,7 @@ const shareExpired: CatalogError = { _tag: "RateLimited", reason: "shareExpired"
 
 export const showLimit = ({ account }: { readonly account: string }) =>
   Effect.gen(function* () {
-    yield* authorized(account);
+    yield* readerOf(account);
     const settings = yield* SettingsStores;
     const limits = yield* settings.limits(account).pipe(
       Effect.catchTag("SqlError", (error) => Effect.die(error)),
@@ -157,9 +166,9 @@ const activityPage = 20;
 
 export const listActivity = ({ account, limit = activityPage, cursor }: ActivityList) =>
   Effect.gen(function* () {
-    const reader = yield* authorized(account);
+    const reader = yield* readerOf(account);
     const settings = yield* SettingsStores;
     const page = yield* settled(settings.activity({ account, limit, ...(cursor === undefined ? {} : { cursor }) }, reader));
-    yield* authorized(account);
+    yield* readerOf(account);
     return page;
   });

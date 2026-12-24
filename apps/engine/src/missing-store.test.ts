@@ -106,6 +106,7 @@ const everything = async (engine: SignInEngine, account: string) => {
     "schedule set": await asked("schedule set", { account, rules: [], expectedRevision: "r" }),
     "attempt show": await asked("attempt show", { tool: "send_message", account, intentId: "i-1" }),
     "attempt list": await asked("attempt list", { tool: "send_message", account }),
+    "activity writes": await asked("activity writes", { account }),
     "sign-in": await engine.signIn({ integration }),
     repair: await engine.signIn({ account }),
   };
@@ -127,6 +128,7 @@ const usesOf = (store: Store, state: State) => {
     "schedule set": connected ? settings : "InputInvalid",
     "attempt show": journal,
     "attempt list": journal,
+    "activity writes": journal,
     "sign-in": connected ? "AccountLimitReached" : "StoreMissing",
     repair: state === "deleted" ? "InputInvalid" : "StoreMissing",
   };
@@ -180,16 +182,17 @@ describe("a store that is missing beside an account", () => {
   });
 });
 
-test("a device without an account gets its stores from the first sign-in and none from the start", async () => {
+test("a device without an account gets its stores from the first sign-in and none from the start or a look at its writes", async () => {
   const root = scratch("first-sign-in");
   const there = () => stores.filter((store) => fs.existsSync(fileOf(root, store)));
   const engine = await signInEngine(root);
   const started = there();
   await engine.ask("storage show", {});
   await engine.ask("account list", {});
+  const listed = await engine.ask("activity writes", {});
   const looked = there();
   await connectedAs(engine, engine.browser, "ann");
-  expect({ started, looked, signedIn: there() }).toEqual({ started: [], looked: [], signedIn: [...stores] });
+  expect({ started, listed, looked, signedIn: there() }).toEqual({ started: [], listed: { writes: [], cursor: null }, looked: [], signedIn: [...stores] });
 });
 
 describe("a store whose file comes back", () => {
@@ -340,6 +343,18 @@ describe("storage renew", () => {
       before: { sent: ["maybe_committed", "always"], unused: ["absent", "always"], listed: [2, "always"] },
       after: { sent: ["absent", "2027-01-12T11:00"], unused: ["absent", "2027-01-12T11:00"], listed: [0, "2027-01-12T11:00"] },
     });
+  });
+
+  test("starts the writes of this device anew, and a cursor from before it is CursorExpired and not the end of the list", async () => {
+    const { root, account } = await worldOf("connected");
+    const engine = await signInEngine(root);
+    await engine.ask("tool call", send(account, "i-2", "again"));
+    const { cursor } = Object(await engine.ask("activity writes", { limit: 1 }));
+    await engine.stop();
+    lose(root, "journal");
+    const next = await signInEngine(root);
+    await next.ask("storage renew", renewed("journal"));
+    expect({ cursor, stale: await next.ask("activity writes", { limit: 1, cursor }), fresh: await next.ask("activity writes", {}) }).toEqual({ cursor: expect.any(String), stale: { _tag: "CursorExpired" }, fresh: { writes: [], cursor: null, journalSince: expect.anything() } });
   });
 
   test("keeps the log that the lost journal left, under the name that the lost file needs beside it", async () => {

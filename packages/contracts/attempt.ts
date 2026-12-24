@@ -34,9 +34,36 @@ const written = { principal: AttemptWriter };
 
 const settled = { ...written, settledAt: Schema.DateTimeUtcFromString };
 
+export const WriteState = Schema.Literals(["pending", "not_sent", "maybe_committed", "committed", "rejected"]);
+
+export const WriteList = Schema.Struct({
+  account: Schema.optionalKey(Schema.String),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  cursor: Schema.optionalKey(Schema.String),
+});
+
+export type WriteList = typeof WriteList.Type;
+
+export const ListedWrite = Schema.Struct({
+  attemptId: AttemptId,
+  tool: Schema.NullOr(Schema.String),
+  account: Schema.String,
+  integration: Schema.NullOr(Schema.String),
+  by: AttemptWriter,
+  at: Schema.DateTimeUtcFromString,
+  settledAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+  state: WriteState,
+});
+
+export type ListedWrite = typeof ListedWrite.Type;
+
 export const JournalStart = Schema.Struct({ journalSince: Schema.optionalKey(Schema.DateTimeUtcFromString) });
 
 export type JournalStart = typeof JournalStart.Type;
+
+export const WritePage = Schema.Struct({ writes: Schema.Array(ListedWrite), cursor: Schema.NullOr(Schema.String), ...JournalStart.fields });
+
+export type WritePage = typeof WritePage.Type;
 
 export const AttemptState = Schema.Union([
   Schema.Struct({ ...Pending.fields, ...written }),

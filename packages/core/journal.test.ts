@@ -847,6 +847,104 @@ describe("the attempt record", () => {
     );
   });
 
+  test("the writes of every caller and account list newest first without a read, a write between two pages moves none of them, and a cursor that names no write is CursorExpired", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const written = (admission: Partial<Admission> & { readonly intent: string }) => Effect.andThen(TestClock.adjust("1 second"), Effect.map(journal.admit(budget, writeOf({ ...admission, identity: admission.intent })), ({ claim }) => claim.id));
+              const first = yield* written({ scope: "p1", intent: "w1" });
+              yield* sent(journal, first);
+              yield* journal.settle(first, { outcome: "committed", value: { text: "hi" } }, "succeeded");
+              const read = yield* journal.admit(budget, readOf());
+              const second = yield* written({ scope: "p2", account: "account-b", tool: "message_post", intent: "w2" });
+              const third = yield* written({ scope: "p1", intent: "w3" });
+              const newest = yield* journal.writesOf({ limit: 2 });
+              const between = yield* written({ scope: "p2", intent: "w4" });
+              const rest = yield* journal.writesOf({ limit: 2, cursor: newest.cursor ?? "" });
+              const one = yield* journal.writesOf({ account: "account-a", limit: 2 });
+              expect({ newest, rest, one: one.writes.map(({ attemptId }) => attemptId), last: yield* journal.writesOf({ account: "account-a", limit: 2, cursor: one.cursor ?? "" }) }).toEqual({
+                newest: {
+                  writes: [
+                    { attemptId: third, tool: "message_send", account: "account-a", scope: "p1", state: "pending", at: start + 3000, settledAt: null },
+                    { attemptId: second, tool: "message_post", account: "account-b", scope: "p2", state: "pending", at: start + 2000, settledAt: null },
+                  ],
+                  cursor: expect.any(String),
+                },
+                rest: { writes: [{ attemptId: first, tool: "message_send", account: "account-a", scope: "p1", state: "committed", at: start + 1000, settledAt: start + 1000 }], cursor: null },
+                one: [between, third],
+                last: rest,
+              });
+              expect(yield* Effect.forEach(["w1", `${start}_w1`, `${start}_${read.claim.id}`], (cursor) => Effect.flip(journal.writesOf({ limit: 2, cursor })))).toEqual([1, 2, 3].map(() => ({ _tag: "CursorExpired" })));
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("writes of one moment stand in the order of their calls over two pages, and one that leaves between them takes no other with it", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const claimed = (intent: string) => Effect.map(journal.admit(budgetOf(), writeOf({ intent, identity: intent })), ({ claim }) => claim.id);
+              const [first, second, third] = [yield* claimed("w1"), yield* claimed("w2"), yield* claimed("w3")];
+              const page = yield* journal.writesOf({ limit: 2 });
+              yield* TestClock.adjust("1 second");
+              yield* sent(journal, second);
+              const rest = yield* journal.writesOf({ limit: 2, cursor: page.cursor ?? "" });
+              expect([page, rest].map(({ writes }) => writes.map(({ attemptId }) => attemptId))).toEqual([[third, second], [first]]);
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("a write that a restart held back and that goes out later stands at the time of its send, and the page after it stays the same", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const claimed = (intent: string) => Effect.andThen(TestClock.adjust("1 second"), Effect.map(journal.admit(budget, writeOf({ intent, identity: intent })), ({ claim }) => claim.id));
+              const first = yield* claimed("w1");
+              yield* sent(journal, first);
+              const held = yield* claimed("w2");
+              const third = yield* claimed("w3");
+              yield* sent(journal, third);
+              yield* journal.recover;
+              const listed = (cursor?: string) => Effect.map(journal.writesOf({ limit: 2, ...(cursor === undefined ? {} : { cursor }) }), (page) => ({ ...page, writes: page.writes.map(({ attemptId, state, at }) => [attemptId, state, at - start]) }));
+              const before = yield* listed();
+              const again = yield* claimed("w2");
+              yield* sent(journal, again);
+              expect({ again, before: before.writes, rest: (yield* listed(before.cursor ?? "")).writes, after: (yield* listed()).writes }).toEqual({
+                again: held,
+                before: [
+                  [third, "maybe_committed", 3000],
+                  [held, "not_sent", 2000],
+                ],
+                rest: [[first, "maybe_committed", 1000]],
+                after: [
+                  [held, "pending", 4000],
+                  [third, "maybe_committed", 3000],
+                ],
+              });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
   test("a write released before its send or stopped before the site is claimed anew under its intent or its repeat, and every other write under an intent stays the one claim", async () => {
     await scratch((file) =>
       runAt(
