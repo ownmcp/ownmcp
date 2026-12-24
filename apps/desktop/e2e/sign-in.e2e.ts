@@ -338,6 +338,7 @@ test.describe("a hidden sign-in", () => {
     await row("New account").getByRole("button", { name: "Remove this row" }).click();
     await expect(first).toBeVisible();
     await expect(dialog).toHaveCount(0);
+    await expect(first).toBeFocused();
   });
 
   test("lets every other page load while its follow waits", async ({ page }) => {
@@ -919,6 +920,22 @@ test.describe("the sentence of a failed sign-in", () => {
     });
   }
 
+  test("that was closed and is open again when its site has rested offers Try again in the open dialog", async ({ page }) => {
+    await page.clock.install({ time: new Date(Date.UTC(2026, 11, 3, 14, 0)) });
+    const { row, dialog, press, step } = await repairing(page);
+    await move(page, { refused: { _tag: "Cooldown", until: new Date(Date.UTC(2026, 11, 3, 14, 10)).toISOString(), untilOrigin: "provider" } });
+    await expect(dialog).toContainText("asked OwnMCP to slow down");
+    await press("Close").click();
+    await row("alex-morgan").getByRole("button", { name: "Dismiss alex-morgan" }).click();
+    await step("alex-morgan").click();
+    await expect(dialog).toContainText("asked OwnMCP to slow down");
+    await page.clock.runFor("11:00");
+    await expect(dialog.getByRole("button")).toHaveText(["Close", "Try again", ""]);
+    await press("Try again").click();
+    await expect(dialog).toHaveAccessibleName("Opening LinkedIn");
+    expect((await calls(page)).starts).toHaveLength(2);
+  });
+
   test("offers Try again as soon as a person comes back after the device has slept over the time", async ({ page }) => {
     await page.clock.install({ time: new Date(Date.UTC(2026, 11, 3, 14, 0)) });
     const { dialog, press, step } = await repairing(page);
@@ -1194,6 +1211,25 @@ test.describe("the page of one account", () => {
     await expect(badge).toHaveText("Disconnected");
     await expect(panel.getByRole("button")).toHaveText(["Try again"]);
     await expect(panel).not.toContainText("did not finish");
+  });
+
+  test("deletes the data that a person asked to delete although a sign-in of the account ends as connected during the removal", async ({ page }) => {
+    const { dialog } = await own(page, "signedOut");
+    const badge = page.locator("[data-location] [data-slot=badge]");
+    await startedElsewhere(page, { integration: "linkedin", account: "linkedin-1" });
+    await reread(page);
+    await expect(badge).toHaveText("Signing in");
+    await set(page, { holding: ["account disconnect"] });
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Delete data on this device" }).click();
+    await dialog.getByRole("button", { name: "Remove and delete data", exact: true }).click();
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    const read = await lists(page);
+    await move(page, connected("linkedin-1"));
+    await expect.poll(() => lists(page)).toBeGreaterThan(read);
+    await settle(page);
+    await release(page);
+    await expect.poll(() => page.evaluate(() => window.ownmcpShell.deletions.length)).toBe(1);
   });
 
   test("shows a connected account without a button of a sign-in", async ({ page }) => {

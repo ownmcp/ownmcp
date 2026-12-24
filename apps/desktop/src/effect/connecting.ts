@@ -103,21 +103,26 @@ export const coolsUntil = ({ step }: SignIn) => (step._tag === "Failed" && step.
 
 const closed = (known: Known, account: string | null): Known => (known.screen === null ? known : { ...known, screen: null, left: { opener: known.screen.opener, account } });
 
-const without = (known: Known, held: SignIn): Known => ({ ...known, signIns: known.signIns.filter((other) => other !== held) });
+const without = (known: Known, held: SignIn, account = held.account): Known => {
+  const left = { ...known, signIns: known.signIns.filter((other) => other !== held) };
+  return isShown(known, held) ? closed(left, account) : left;
+};
 
 const changed = (known: Known, held: SignIn, change: Partial<SignIn>): Known => ({ ...known, signIns: known.signIns.map((other) => (other === held ? { ...held, ...change } : other)) });
 
 const isOutdated = (known: Known, held: SignIn) => !isRunning(held) && !isShown(known, held) && (held.account === null ? holderOf(known, held.integration) !== null : stateOf(known, held.account) !== held.before);
 
-const settled = (known: Known): Known => ({ ...known, signIns: known.signIns.filter((held) => !isOutdated(known, held)) });
+const settled = (known: Known): Known => ({
+  ...known,
+  signIns: known.signIns.flatMap((held) => {
+    if (!isOutdated(known, held)) return [held];
+    return coolsUntil(held) === null ? [] : [{ ...held, dismissed: true }];
+  }),
+});
 
 const over = (known: Known, { attempt }: SignIn): Known => (attempt === null || known.over.includes(attempt) ? known : { ...known, over: [...known.over, attempt] });
 
-const gone = (known: Known, held: SignIn, account: string | null) => {
-  const shown = isShown(known, held);
-  const left = without(over(known, held), held);
-  return shown ? closed(left, account) : left;
-};
+const gone = (known: Known, held: SignIn, account: string | null) => without(over(known, held), held, account);
 
 const ended = (known: Known, held: SignIn, step: Step) => settled(changed(over(known, held), held, { step, cancelling: false, unsent: null }));
 
@@ -153,7 +158,7 @@ const arrivedAt = (known: Known, held: SignIn) => {
 const isTaken = ({ accounts }: Known, { integration, account }: Target) => accounts?.some((held) => held.integration === integration && held.selector !== account && removable(held.state)) === true;
 
 const askingAgain = (known: Known, held: SignIn): Known =>
-  known.screen === null || known.screen.of === "sites" || !isShown(known, held) ? without(known, held) : { ...without(known, held), screen: { ...known.screen, of: { ...known.screen.of, asks: true } } };
+  known.screen === null || known.screen.of === "sites" || !isShown(known, held) ? without(known, held) : without({ ...known, screen: { ...known.screen, of: { ...known.screen.of, asks: true } } }, held);
 
 const caughtUp = (known: Known, held: SignIn): Known => {
   if (held.step._tag !== "Failed") return known;
@@ -252,7 +257,7 @@ export const answered = (known: Known, started: Started, answer: AccountConnectS
   const held = startOf(known, started);
   if (held === null) return known;
   const joined = known.signIns.find((one) => one.attempt === answer.attempt);
-  const taken = joined !== undefined && held.account === null ? pointed(without(known, held), held, joined) : changed(joined === undefined ? known : without(known, joined), held, { attempt: answer.attempt });
+  const taken = joined !== undefined && held.account === null ? without(pointed(known, held, joined), held) : changed(joined === undefined ? known : without(pointed(known, joined, held), joined), held, { attempt: answer.attempt });
   return followed(taken, answer.attempt, { _tag: "Answer", answer });
 };
 
@@ -287,7 +292,7 @@ export const cancelling = (known: Known, wanted: Target): Known => {
 export const cooled = (known: Known, wanted: Target): Known => {
   const held = signInOf(known, wanted);
   if (held === null || held.step._tag !== "Failed") return known;
-  return held.dismissed ? without(known, held) : changed(known, held, { step: { ...held.step, again: true } });
+  return held.dismissed && !isShown(known, held) ? without(known, held) : changed(known, held, { step: { ...held.step, again: true }, dismissed: false });
 };
 
 export const dismissed = (known: Known, wanted: Target): Known => {

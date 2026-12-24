@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ConnectPhase } from "@ownmcp/contracts/connect";
 import type { AccountState } from "@ownmcp/contracts/grant";
 import { DateTime } from "effect";
-import { answered, asked, begun, cancelling, dismissed, followed, hidden, type Known, noted, nothingKnown, read, refused, shownSignIn, signInFor, startedBetween, type Target, unstarted } from "./connecting.ts";
+import { answered, asked, begun, cancelling, cooled, dismissed, followed, hidden, type Known, noted, nothingKnown, read, refused, shownSignIn, signInFor, startedBetween, type Target, unstarted } from "./connecting.ts";
 
 const first = "0190f3a0-0000-7000-8000-000000000001";
 
@@ -103,6 +103,31 @@ describe("the sign-ins that the app knows", () => {
     const cooling = followed(running, first, { _tag: "Failure", error: { _tag: "Cooldown", until, untilOrigin: "provider" } });
     for (const later of [begun(cooling, ann, "row"), hidden(asked(cooling, ann, "row"), false), begun(dismissed(cooling, ann), ann, "row")]) expect(seen(later)).toEqual([["ann", first, "Failed"]]);
     expect(signInFor(dismissed(cooling, ann), ann)).toBeNull();
+  });
+
+  test("a dismissed sentence of a site that had to rest offers Try again in its reopened dialog once the time is over", () => {
+    const running = listed(nothingKnown, { ann: "signedOut" }, runs(first, "waiting", "ann"));
+    const cooling = followed(running, first, { _tag: "Failure", error: { _tag: "Cooldown", until: DateTime.makeUnsafe("2099-12-24T14:05:00.000Z"), untilOrigin: "provider" } });
+    const reopened = asked(dismissed(cooling, ann), ann, "row");
+    expect(shownSignIn(reopened)?.step._tag).toBe("Failed");
+    expect(shownSignIn(cooled(reopened, ann))?.step).toMatchObject({ _tag: "Failed", again: true });
+  });
+
+  test("a site that has to rest is not asked before its time after the account changed its state, and its sentence leaves", () => {
+    const running = listed(nothingKnown, { ann: "signedOut" }, runs(first, "waiting", "ann"));
+    const cooling = followed(running, first, { _tag: "Failure", error: { _tag: "Cooldown", until: DateTime.makeUnsafe("2099-12-24T14:05:00.000Z"), untilOrigin: "provider" } });
+    const removed = listed(cooling, { ann: "disconnected" });
+    expect(signInFor(removed, ann)).toBeNull();
+    expect(seen(begun(removed, ann, "row"))).toEqual([["ann", first, "Failed"]]);
+    expect(seen(cooled(removed, ann))).toEqual([]);
+  });
+
+  test("the open dialog of a new account goes on when a start for an account joins its sign-in", () => {
+    const running = listed(nothingKnown, { ann: "disconnected" }, runs(first, "waiting"));
+    const { next, started } = pressed(running, ann);
+    const joined = answered(asked(next, added, "row"), started, { state: "waiting", attempt: first, finish: "close_window" });
+    expect(seen(joined)).toEqual([["ann", first, "Waiting"]]);
+    expect(shownSignIn(joined)?.attempt).toBe(first);
   });
 
   test("the end of a sign-in leaves the dialog of another account open", () => {
