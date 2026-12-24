@@ -119,12 +119,16 @@ fn environment(home: &Path) -> Vec<(String, PathBuf)> {
 }
 
 fn cli(home: &Path, args: &[&str]) -> (Option<i32>, Value) {
+    ran(&main_ts(), &environment(home), args)
+}
+
+fn ran(entry: &Path, envs: &[(String, PathBuf)], args: &[&str]) -> (Option<i32>, Value) {
     let output = Command::new("bun")
-        .arg(main_ts())
+        .arg(entry)
         .arg("cli")
         .args(args)
         .arg("--json")
-        .envs(environment(home))
+        .envs(envs.iter().map(|(key, value)| (key, value)))
         .output()
         .expect("the command line runs");
     let printed = String::from_utf8_lossy(&output.stdout);
@@ -166,6 +170,57 @@ fn a_reply_of_the_shell_cut_before_its_line_feed_reaches_the_command_line_as_out
         (
             (Some(1), json!({ "error": { "_tag": "OutcomeUnknown", "code": "outcome_unknown" } })),
             vec![true]
+        )
+    );
+}
+
+#[test]
+fn a_read_that_a_pause_for_an_update_ends_can_be_tried_again_and_the_engine_after_a_failed_update_answers_it() {
+    let home = scratch("pause");
+    let log = home.0.join("held.log");
+    std::fs::write(&log, "").expect("the log of the engine");
+    let mut envs = environment(&home.0);
+    envs.push(("OWNMCP_HELD_LOG".into(), log.clone()));
+    let held = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../engine/test/held-engine.ts");
+    let engine = Engine {
+        program: PathBuf::from("bun"),
+        args: vec![held.clone().into_os_string(), "daemon".into(), "--supervised".into()],
+        envs: envs.iter().map(|(key, value)| (key.into(), value.clone().into_os_string())).collect(),
+        log: None,
+    };
+    let timing = Timing {
+        ready_within: Duration::from_secs(30),
+        ..Timing::PRODUCT
+    };
+    let supervisor = Supervisor::start(engine, timing, Arc::new(Entry::default()), Arc::new(|_| {})).expect("the supervisor starts");
+    let ready = |spawns: u32| {
+        supervisor
+            .wait_until(WITHIN, |status| {
+                status.phase == Phase::Running && status.endpoint.is_some() && status.spawns > spawns
+            })
+            .unwrap_or_else(|| panic!("the engine is not ready: {:?}", supervisor.status()))
+    };
+    let first = ready(0);
+    let read = |held_open: &str| ran(&held, &envs, &["held", "read", "--held", held_open]);
+    let (open, after) = std::thread::scope(|calls| {
+        let open = calls.spawn(|| read("true"));
+        let deadline = Instant::now() + WITHIN;
+        while std::fs::read_to_string(&log).expect("the log of the engine").is_empty() {
+            assert!(Instant::now() < deadline, "the read did not reach the engine within {WITHIN:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let paused = supervisor.pause().expect("the engine stops for the update");
+        let open = open.join().expect("the open read");
+        drop(paused);
+        ready(first.spawns);
+        (open, read("false"))
+    });
+    supervisor.shutdown();
+    assert_eq!(
+        (open, after),
+        (
+            (Some(1), json!({ "error": { "_tag": "EngineStopped", "code": "engine_stopped" } })),
+            (Some(0), json!({ "held": false }))
         )
     );
 }

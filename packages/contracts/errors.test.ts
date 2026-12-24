@@ -26,6 +26,7 @@ describe("the error catalog", () => {
       UpstreamChanged: "upstream_changed",
       OutcomeUnknown: "outcome_unknown",
       AnswerUnreadable: "answer_unreadable",
+      EngineStopped: "engine_stopped",
       Redirected: "redirected",
       GrantDenied: "grant_denied",
       RecipeRemoved: "recipe_removed",
@@ -80,6 +81,7 @@ describe("the mapping to tool results", () => {
     [{ _tag: "UpstreamChanged" }, { kind: "repair_integration" }],
     [{ _tag: "OutcomeUnknown" }, { kind: "check_outcome" }],
     [{ _tag: "AnswerUnreadable" }, { kind: "ask_the_user" }],
+    [{ _tag: "EngineStopped" }, { kind: "call_again" }],
     [{ _tag: "NotSaved" }, { kind: "call_again" }],
     [{ _tag: "AccountPaused" }, { kind: "ask_the_user" }],
   ])("maps %o to its code and next action", (error, nextAction) => {
@@ -207,7 +209,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(48 * 48);
+    expect(pairs).toHaveLength(49 * 49);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable" && errorClass !== "AssistantDisconnected")
