@@ -2,18 +2,19 @@ import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { ActivityPage, LimitRow } from "@ownmcp/contracts/settings";
 import { type ActivityRequest, type CursorExpired, makeActivity } from "@ownmcp/core/activity";
 import type { Limits, Snapshot } from "@ownmcp/core/dispatcher";
-import type { Budget, ShareExpired } from "@ownmcp/core/journal";
+import { type Budget, heldAfterRenewal, type ShareExpired } from "@ownmcp/core/journal";
 import { type Bounds, type LimitTarget, makeLimitStore, type LimitStore } from "@ownmcp/core/limit-store";
 import type { Balance, Balances, Names } from "@ownmcp/core/limits";
 import { Rule, Schedule } from "@ownmcp/core/schedule";
 import { type Actor, type InputInvalid, makeScheduleStore, type ScheduleStore } from "@ownmcp/core/schedule-store";
 import { dataVersion, offsetAt, offsetChanges, type TimeZone, timeZoneNames } from "@ownmcp/core/time";
-import { zonedBudget } from "@ownmcp/core/windows";
+import { dayWindowIn, periodWindow, zonedBudget } from "@ownmcp/core/windows";
 import type { RecipeDocument } from "@ownmcp/format/document";
 import type { StorageFull } from "@ownmcp/mirror/storage-authority";
 import { Clock, Context, DateTime, Effect, Layer, Option, Semaphore } from "effect";
 import type { SqlClient, SqlError } from "effect/sql";
 import { AccountSource, Recipes } from "./accounts.ts";
+import type { StoreClosed } from "./daemon.ts";
 import { DispatchJournal, SettingsFile } from "./platform.ts";
 
 export type RecipeLimits = RecipeDocument["limits"];
@@ -25,7 +26,7 @@ export interface Stores {
 
 export type StoreLocked = Extract<CatalogError, { readonly _tag: "StoreLocked" }>;
 
-type Unusable = StoreLocked | StorageFull;
+type Unusable = StoreClosed | StorageFull;
 
 const storeLocked: StoreLocked = { _tag: "StoreLocked" };
 
@@ -78,6 +79,14 @@ export const hostZone = () => {
   } catch {
     return accountZone(undefined);
   }
+};
+
+export const usedUpByRenewal = (limits: RecipeLimits, now: number) => {
+  const windows = [
+    ...Object.entries(limits.classes).map(([name, { window }]) => ({ key: "class" as const, name, window: periodWindow(window)(now) })),
+    { key: "day" as const, name: null, window: dayWindowIn(reader, hostZone())(now) },
+  ];
+  return windows.map(({ key, name, window }) => ({ key, name, until: DateTime.makeUnsafe(heldAfterRenewal(window, now, now) ?? window.end) }));
 };
 
 const configured = (stores: Stores, account: string, limits: RecipeLimits) =>
@@ -136,9 +145,9 @@ export const makeSettings = (device: SettingsDevice, limitsOf: (account: string)
             const names: Names = { class: target.key === "class" && target.name !== null ? target.name : firstClass, route: target.key === "route" && target.name !== null ? target.name : firstRoute };
             const budget = budgetOf(names);
             const balances = yield* balancesOf(account, budget, names, now);
-            if (target.key === "class") return { balance: balances.class, resetAt: Option.some(budget.classWindow(now).end) };
+            if (target.key === "class") return { balance: balances.class, resetAt: Option.some(balances.class.renewedUntil ?? budget.classWindow(now).end) };
             if (target.key === "route") return { balance: balances.route, resetAt: Option.fromNullishOr(balances.route.resetAt) };
-            return { balance: balances.day, resetAt: Option.some(budget.dayWindow(now).end) };
+            return { balance: balances.day, resetAt: Option.some(balances.day.renewedUntil ?? budget.dayWindow(now).end) };
           });
         const rowOf = ({ target, configured, maximum }: (typeof shown)[number], balance: Balance, resetAt: Option.Option<number>): LimitRow => ({
           key: target.key,
@@ -149,6 +158,7 @@ export const makeSettings = (device: SettingsDevice, limitsOf: (account: string)
           effective: balance.effective,
           shared: balance.shared,
           spent: balance.spent,
+          ...(balance.renewedUntil === undefined ? {} : { spentReason: "journal_renewed" as const }),
           remaining: Math.max(0, balance.effective - balance.spent),
           scope: "install",
           resetAt: Option.getOrNull(Option.map(resetAt, DateTime.makeUnsafe)),

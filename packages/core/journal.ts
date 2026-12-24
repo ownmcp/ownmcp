@@ -9,6 +9,7 @@ import { scopedFences } from "./mirror-answers.ts";
 export const slotSpan = 60_000;
 export const contentWindow = 600_000;
 export const historySpan = 30 * 86_400_000;
+export const renewalHold = 3_600_000;
 
 export type StoredAttempt = AttemptRecord | { readonly state: "incomplete" };
 
@@ -118,6 +119,18 @@ export const journalMigrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE cooldown ADD COLUMN until_origin TEXT NOT NULL DEFAULT 'unknown'`;
   }),
+  "8_renewal": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE renewal (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL)`;
+  }),
+};
+
+export const markRenewed = (sql: SqlClient.SqlClient) => Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.asVoid(sql`INSERT INTO renewal (id, at) VALUES (1, ${now})`));
+
+export const heldAfterRenewal = ({ start, end }: Window, renewedAt: number, now: number) => {
+  const held = renewedAt + renewalHold;
+  if (start <= renewedAt) return Math.max(end, held);
+  return now < held ? held : undefined;
 };
 
 export { LimitKey };
@@ -289,6 +302,13 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const spentIn = (account: string, kind: "class" | "day", name: string, starts: number) =>
     Effect.map(sql<{ readonly spent: number }>`SELECT spent FROM counter WHERE account = ${account} AND kind = ${kind} AND name = ${name} AND starts = ${starts}`, (rows) => rows[0]?.spent ?? 0);
 
+  const renewedAt = Effect.map(sql<{ readonly at: number }>`SELECT at FROM renewal`, ([renewal]) => renewal?.at);
+
+  const heldUntil = (window: Window, now: number) => Effect.map(renewedAt, (at) => (at === undefined ? undefined : heldAfterRenewal(window, at, now)));
+
+  const withHold = <B extends { readonly limit: number; readonly spent: number }>(balance: B, window: Window, now: number) =>
+    Effect.map(heldUntil(window, now), (renewedUntil): B & { readonly renewedUntil?: number } => (renewedUntil === undefined ? balance : { ...balance, spent: balance.limit, renewedUntil }));
+
   const freePlaces = (account: string, route: string, limit: number, now: number) =>
     Effect.gen(function* () {
       const rows = yield* sql<{ readonly place: number; readonly claim: string | null; readonly last_use: number }>`SELECT place, claim, last_use FROM slot WHERE account = ${account} AND route = ${route}`;
@@ -318,6 +338,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const dayRoom = (account: string, dayWindow: Window, requests: number, budget: Budget, now: number) =>
     Effect.gen(function* () {
       const dayLimit = yield* effective(account, "day", "", budget.dayLimit, now);
+      const renewedUntil = yield* heldUntil(dayWindow, now);
+      if (renewedUntil !== undefined) return yield* new LimitReached({ key: "day", resetAt: renewedUntil, share: dayLimit.shared });
       if ((yield* spentIn(account, "day", "", dayWindow.start)) + requests > dayLimit.limit) return yield* new LimitReached({ key: "day", resetAt: dayWindow.end, share: dayLimit.shared });
     });
 
@@ -451,6 +473,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
           const classBudget = budgetFor(budgets, role);
           const classWindow = classBudget.classWindow(now);
           const classLimit = yield* effective(account, "class", role.class, classBudget.classLimit, now);
+          const renewedUntil = yield* heldUntil(classWindow, now);
+          if (renewedUntil !== undefined) return yield* new LimitReached({ key: "class", resetAt: renewedUntil, share: classLimit.shared });
           if ((yield* spentIn(account, "class", role.class, classWindow.start)) + amount > classLimit.limit) {
             return yield* new LimitReached({ key: "class", resetAt: classWindow.end, share: classLimit.shared });
           }
@@ -486,7 +510,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
     Effect.gen(function* () {
       const entities = yield* sql<{ readonly entity: string }>`SELECT entity FROM invalidation WHERE claim = ${claim}`;
       for (const { entity } of entities) {
-        yield* sql`INSERT INTO fence (account, entity, epoch) VALUES (${account}, ${entity}, 1) ON CONFLICT (account, entity) DO UPDATE SET epoch = epoch + 1`;
+        yield* sql`INSERT INTO fence (account, entity, epoch) VALUES (${account}, ${entity}, COALESCE((SELECT at FROM renewal), 0) + 1) ON CONFLICT (account, entity) DO UPDATE SET epoch = epoch + 1`;
       }
     });
 
@@ -649,7 +673,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         ON CONFLICT (account, kind, name) DO UPDATE SET numerator = excluded.numerator, denominator = excluded.denominator, expires_at = excluded.expires_at`,
     );
 
-  const fenceOf = (account: string, entity: string) => Effect.map(sql<{ readonly epoch: number }>`SELECT epoch FROM fence WHERE account = ${account} AND entity = ${entity}`, (rows) => rows[0]?.epoch ?? 0);
+  const fenceOf = (account: string, entity: string) => Effect.map(sql<{ readonly epoch: number }>`SELECT COALESCE((SELECT epoch FROM fence WHERE account = ${account} AND entity = ${entity}), (SELECT at FROM renewal), 0) AS epoch`, (rows) => rows[0]?.epoch ?? 0);
 
   const storable = (account: string, entity: string, epoch: number) =>
     Effect.gen(function* () {
@@ -666,11 +690,12 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       const routeLimit = yield* effective(account, "route", names.route, budget.routeLimit, now);
       const dayLimit = yield* effective(account, "day", "", budget.dayLimit, now);
       const slots = yield* freePlaces(account, names.route, routeLimit.limit, now);
-      return {
+      const counted = {
         class: { limit: budget.classLimit, effective: classLimit.limit, shared: classLimit.shared, spent: yield* spentIn(account, "class", names.class, budget.classWindow(now).start) },
         route: { limit: budget.routeLimit, effective: routeLimit.limit, shared: routeLimit.shared, spent: routeLimit.limit - slots.free.length, resetAt: slots.free.length < routeLimit.limit ? slots.resetAt : null },
         day: { limit: budget.dayLimit, effective: dayLimit.limit, shared: dayLimit.shared, spent: yield* spentIn(account, "day", "", budget.dayWindow(now).start) },
       };
+      return { ...counted, class: yield* withHold(counted.class, budget.classWindow(now), now), day: yield* withHold(counted.day, budget.dayWindow(now), now) };
     });
 
   const record = (row: Omit<HistoryRow, "at">) =>
@@ -706,7 +731,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       sql<{ readonly account: string; readonly entity: string; readonly epoch: number; readonly open: number }>`WITH requested AS (
           SELECT CAST(key AS INTEGER) AS ordinal, json_extract(value, '$.account') AS account, json_extract(value, '$.entity') AS entity FROM json_each(${JSON.stringify(keys)})
         )
-        SELECT requested.account, requested.entity, COALESCE(fence.epoch, 0) AS epoch,
+        SELECT requested.account, requested.entity, COALESCE(fence.epoch, (SELECT at FROM renewal), 0) AS epoch,
           EXISTS (SELECT 1 FROM claim JOIN invalidation ON invalidation.claim = claim.id
             WHERE claim.account = requested.account AND invalidation.entity = requested.entity AND claim.state = 'dispatched' AND claim.outcome IS NULL) AS open
         FROM requested LEFT JOIN fence ON fence.account = requested.account AND fence.entity = requested.entity
@@ -714,7 +739,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       (rows) => rows.map(({ account, entity, epoch, open }) => ({ account, entity, epoch, open: open === 1 })),
     );
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, coolDown, cooled, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, renewedAt, coolDown, cooled, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

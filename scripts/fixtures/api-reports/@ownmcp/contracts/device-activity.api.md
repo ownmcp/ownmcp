@@ -401,6 +401,26 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
     }>]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"storage renew">;
+    readonly target: Schema.Literals<readonly ["journal", "settings", "accounts"]>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"renewed">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>]>;
 }>]>;
 
 // @public (undocumented)
@@ -665,6 +685,26 @@ export const DeviceAttempts: Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
         }>]>;
+    }>, Schema.Struct<{
+        readonly action: Schema.Literal<"storage renew">;
+        readonly target: Schema.Literals<readonly ["journal", "settings", "accounts"]>;
+        readonly outcome: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"renewed">;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"failed">;
+            readonly error: Schema.String;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"unknown">;
+        }>]>;
+        readonly id: Schema.String;
+        readonly at: Schema.DateTimeUtcFromString;
+        readonly by: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"owner">;
+            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"assistant">;
+            readonly profile: Schema.String;
+        }>]>;
     }>]>>;
 }>;
 
@@ -792,6 +832,29 @@ export const ReclaimAttempt: Schema.Struct<{
         readonly remaining: Schema.Int;
         readonly skipped: Schema.Int;
         readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>]>;
+}>;
+
+// @public (undocumented)
+export const RenewalAttempt: Schema.Struct<{
+    readonly action: Schema.Literal<"storage renew">;
+    readonly target: Schema.Literals<readonly ["journal", "settings", "accounts"]>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"renewed">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;
         readonly error: Schema.String;

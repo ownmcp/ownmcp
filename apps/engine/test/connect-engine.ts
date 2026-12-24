@@ -16,7 +16,7 @@ import type { Enrolment } from "../src/engine.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
 import type { FenceStore } from "../src/platform.ts";
 import { scratch } from "./harness.ts";
-import { actionOver, callAction, type FixtureOptions, fixtureLogo, fixtureRecipe, fixtureRecipes, fixtureSite, integration, json, platformAt, runDaemon, testEndpoint } from "./platform-engine.ts";
+import { actionOver, callAction, type FixtureOptions, fixtureLogo, fixtureRecipe, fixtureRecipes, fixtureSite, integration, json, platformAt, runDaemon, type Special, testEndpoint } from "./platform-engine.ts";
 import { gate } from "./registered-accounts.ts";
 import { signedInAs, signIn } from "./saved-accounts.ts";
 
@@ -32,8 +32,8 @@ type Shown = { readonly key: string; readonly folder: string; raised: number; re
 
 const origins = [...fixtureRecipe.origins.keys()];
 
-export const scriptedBrowser = (root: string) => {
-  const site = fixtureSite((request) => (request.operation === "stations" ? json(200, { viewer: "nobody", stations: [] }) : undefined));
+export const scriptedBrowser = (root: string, special: Special = () => undefined) => {
+  const site = fixtureSite((request) => (request.operation === "stations" ? json(200, { viewer: "nobody", stations: [] }) : special(request)));
   const windows: Array<Shown> = [];
   const asked: Array<string> = [];
   const retired: Array<string> = [];

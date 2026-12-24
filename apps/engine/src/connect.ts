@@ -10,7 +10,7 @@ import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry, type Registered, Recipes } from "./accounts.ts";
 import { Candidates } from "./candidates.ts";
 import { unknownIntegration } from "./catalog-actions.ts";
-import { described, Mirror } from "./daemon.ts";
+import { described } from "./daemon.ts";
 import { AccountLease, type WindowEnd, type WindowFailure } from "./dispatch.ts";
 import { DeviceStores, FenceStore } from "./platform.ts";
 import { isConnected } from "./publication-rule.ts";
@@ -149,7 +149,6 @@ const make = Effect.gen(function* () {
   const candidates = yield* Candidates;
   const fence = yield* FenceStore;
   const stores = yield* DeviceStores;
-  const mirror = yield* Mirror;
   const recipes = yield* Recipes;
   const saved = yield* SavedAccounts;
   const chromes = yield* InstalledChromes;
@@ -244,7 +243,7 @@ const make = Effect.gen(function* () {
       key: account,
       prepare: Effect.gen(function* () {
         yield* closed(former);
-        if ((yield* mirror.current)._tag === "Unavailable") yield* stores.ensure;
+        yield* stores.ensure;
         yield* saved.inSettledTurn(account, Effect.void);
         const row = yield* rowOf;
         if (row !== undefined) yield* remaining(row);

@@ -114,6 +114,7 @@ describe("the audience of each action", () => {
       "activity device": owner,
       "storage show": desktop,
       "storage reclaim": desktop,
+      "storage renew": owner,
     });
   });
 
