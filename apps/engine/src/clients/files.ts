@@ -2,11 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fullOf, type StorageFull } from "@ownmcp/mirror/storage-authority";
 import { Effect } from "effect";
+import { system } from "../system.ts";
 import { digestOf } from "./document.ts";
 
 export type Observed =
   | { readonly _tag: "Absent"; readonly directory: boolean }
-  | { readonly _tag: "Present"; readonly bytes: Uint8Array; readonly generation: string }
+  | { readonly _tag: "Present"; readonly bytes: Uint8Array; readonly generation: string | undefined }
   | { readonly _tag: "Unreadable" };
 
 const codeOf = (error: unknown) => (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : undefined);
@@ -18,6 +19,8 @@ export const generationOf = (file: string | number, bytes: Uint8Array) => {
 
 const directoryExists = (file: string) => fs.statSync(path.dirname(file), { throwIfNoEntry: false })?.isDirectory() === true;
 
+const isLink = (file: string) => fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
 const read = (file: string): Observed => {
   let descriptor: number;
   try {
@@ -28,7 +31,7 @@ const read = (file: string): Observed => {
   try {
     if (!fs.fstatSync(descriptor).isFile()) return { _tag: "Unreadable" };
     const bytes = new Uint8Array(fs.readFileSync(descriptor));
-    return { _tag: "Present", bytes, generation: generationOf(descriptor, bytes) };
+    return { _tag: "Present", bytes, generation: isLink(file) ? undefined : generationOf(descriptor, bytes) };
   } catch {
     return { _tag: "Unreadable" };
   } finally {
@@ -76,7 +79,8 @@ export type Linked = { readonly _tag: "Linked" } | { readonly _tag: "Occupied" }
 export const publishVacant = (staged: string, file: string) =>
   Effect.sync((): Linked => {
     try {
-      fs.linkSync(staged, file);
+      if (system !== "win32" && isLink(staged)) fs.symlinkSync(fs.readlinkSync(staged), file);
+      else fs.linkSync(staged, file);
     } catch (error) {
       return codeOf(error) === "EEXIST" ? { _tag: "Occupied" } : failureAt(file, error);
     }

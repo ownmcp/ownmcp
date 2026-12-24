@@ -30,6 +30,15 @@ const fileRefusal = (file: string, reason: string): FileRefusal => ({ file, decl
 
 export const sizeRefusal = (file: string, size: bigint, limit: number): FileRefusal | undefined => (size > limit ? fileRefusal(file, `the file has ${size} bytes, above the limit of ${limit} bytes`) : undefined);
 
+export const checkContents = ({ recipe: source, logo }: { readonly recipe: Uint8Array | undefined; readonly logo: Uint8Array | undefined }): Pick<CheckedDirectory, "refusals" | "recipe"> => {
+  const issues = logo === undefined ? [] : checkLogo(logo).map(({ kind, detail }) => ({ ...fileRefusal(logoFile, detail), field: kind }));
+  if (source === undefined) return { refusals: issues, recipe: undefined };
+  return Result.match(validateRecipe(source), {
+    onFailure: (refusals) => ({ refusals: [...issues, ...refusals.map((refusal) => ({ ...refusal, file: recipeFile }))], recipe: undefined }),
+    onSuccess: (recipe) => ({ refusals: issues, recipe }),
+  });
+};
+
 export const checkDirectory = (directory: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -65,11 +74,9 @@ export const checkDirectory = (directory: string) =>
           })
         : Effect.succeed(Option.none<Uint8Array>());
     const logo = yield* read(logoFile);
-    if (Option.isSome(logo)) for (const issue of checkLogo(logo.value)) refusals.push({ ...fileRefusal(logoFile, issue.detail), field: issue.kind });
     const source = yield* read(recipeFile);
-    const validated = Option.isSome(source) ? validateRecipe(source.value) : undefined;
-    if (validated !== undefined && Result.isFailure(validated)) refusals.push(...validated.failure.map((refusal) => ({ ...refusal, file: recipeFile })));
-    const recipe = validated !== undefined && Result.isSuccess(validated) ? validated.success : undefined;
+    const { recipe, refusals: refusedContents } = checkContents({ recipe: Option.getOrUndefined(source), logo: Option.getOrUndefined(logo) });
+    refusals.push(...refusedContents);
     const casesSource = yield* read(casesFile);
     const decoded = recipe !== undefined && Option.isSome(casesSource) ? validateCases(casesSource.value, recipe) : undefined;
     if (decoded !== undefined && Result.isFailure(decoded)) refusals.push(...decoded.failure.map((refusal) => ({ ...refusal, file: casesFile })));

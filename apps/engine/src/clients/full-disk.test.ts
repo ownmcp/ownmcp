@@ -112,7 +112,18 @@ describe("a disk that gets full in the middle of", () => {
 
   const stopped: Prepared = (where) => Effect.scoped(Effect.flatMap(journal(where.data), (held) => held.claim({ ...planned(where.data), path: destinationIn(where, codex) })));
 
+  const replacedByHand: Prepared = (where) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const configurator = yield* configuratorIn(where);
+        yield* configurator.connect({ client: codex, profile: "work" });
+        const file = destinationIn(where, codex);
+        yield* Effect.sync(() => fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('"work"', '"default"')));
+      }),
+    );
+
   test.each<readonly [string, Prepared, "connect" | "undo", string, string]>([
+    ["a connect over an entry that the person replaced", replacedByHand, "connect", "already_registered", "already_registered"],
     ["a connect over an entry that the person removed", removedByHand, "connect", "applied", "already_registered"],
     ["an undo of an entry that the person removed", removedByHand, "undo", "already_absent", "already_absent"],
     ["a connect after a stopped one", stopped, "connect", "unresolved", "applied"],

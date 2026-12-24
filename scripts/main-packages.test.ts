@@ -12,6 +12,7 @@ type Attempt = { readonly age: number; readonly jobs?: Changed };
 
 const run = (id: number, ...attempts: readonly Attempt[]): Run => ({
   url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}`,
+  event: "push",
   jobsOfEveryAttempt: attempts.flatMap(({ age, jobs = {} }, index) =>
     packageJobs.flatMap((name): readonly Job[] => {
       const conclusion = name in jobs ? jobs[name] : "success";
@@ -179,9 +180,9 @@ describe("the report", () => {
   const iso = (at: number) => new Date(at).toISOString();
   type Issue = { readonly number: number; readonly title: string; readonly body: string; readonly pull_request?: unknown };
 
-  const reported = async (commits: readonly Commit[], issues: readonly Issue[] = [], events: Readonly<Record<string, string>> = {}) => {
+  const reported = async (commits: readonly Commit[], issues: readonly Issue[] = [], events: Readonly<Record<string, string>> = {}, trains: Readonly<Record<string, Run>> = {}, whole: readonly Run[] = [run(99, { age: 20 * hour })], countedFrom = 0) => {
     const runs = commits.flatMap((commit) => commit.runs.map((run) => ({ sha: commit.sha, run, id: Number(run.url.split("/").at(-1)) })));
-    const listed = (entries: typeof runs) => entries.map(({ sha, run, id }) => ({ id, html_url: run.url, head_sha: sha, event: events[id] ?? "push" }));
+    const listed = (entries: typeof runs) => entries.map(({ sha, run, id }) => ({ id, html_url: run.url, head_sha: sha, head_commit: { timestamp: iso(commits.find((commit) => commit.sha === sha)?.landed ?? 0) }, event: events[id] ?? "push" }));
     const read: string[] = [];
     const get: Get = (url) => {
       read.push(url);
@@ -189,17 +190,30 @@ describe("the report", () => {
       const query = at.searchParams;
       const jobs = /\/actions\/runs\/(\d+)\/jobs$/u.exec(at.pathname)?.[1];
       if (jobs !== undefined) {
-        const found = query.get("filter") === "all" ? runs.find(({ id }) => id === Number(jobs)) : undefined;
+        const ofTrains = Object.values(trains).map((run) => ({ run, id: Number(run.url.split("/").at(-1)) }));
+        const green = whole.map((run) => ({ run, id: Number(run.url.split("/").at(-1)) }));
+        const found = (query.get("filter") === "all" ? [...runs, ...ofTrains, ...green] : ofTrains).find(({ id }) => id === Number(jobs));
         return Promise.resolve({ next: undefined, body: { jobs: found?.run.jobsOfEveryAttempt.map(({ name, attempt, started, ended, conclusion }) => ({ name, run_attempt: attempt, started_at: iso(started), completed_at: ended === null ? null : iso(ended), conclusion })) } });
       }
       if (at.pathname.endsWith("/release.yml/runs")) {
         const sha = query.get("head_sha");
+        if (query.get("status") === "success" && query.get("event") !== "pull_request") {
+          return Promise.resolve({ next: undefined, body: { workflow_runs: whole.filter(({ event }) => event === query.get("event") || (event === "push" && query.get("event") === "schedule")).map(({ url: page }) => ({ id: Number(page.split("/").at(-1)), html_url: page, event: query.get("event") })) } });
+        }
+        if (query.get("event") === "schedule" || query.get("event") === "workflow_dispatch") {
+          return Promise.resolve({ next: undefined, body: { workflow_runs: listed(runs).filter(({ event }) => event === query.get("event")).toReversed().slice(0, Number(query.get("per_page"))) } });
+        }
+        if (query.get("event") === "pull_request") {
+          const tested = Object.entries(trains).map(([tree, { url: page }]) => ({ id: Number(page.split("/").at(-1)), html_url: page, event: "pull_request", conclusion: "success", head_sha: tree, head_branch: "train/1", head_repository: { full_name: repo }, head_commit: { tree_id: tree } }));
+          return Promise.resolve({ next: undefined, body: { total_count: tested.length, workflow_runs: tested } });
+        }
         if (sha !== null) return Promise.resolve({ next: undefined, body: { workflow_runs: listed(runs.filter((entry) => entry.sha === sha)) } });
         const pushes = listed(runs).filter(({ event }) => event === "push").toReversed();
         const page = Number(query.get("page") ?? 1);
         return Promise.resolve({ next: undefined, body: { total_count: pushes.length, workflow_runs: pushes.slice(page - 1, page) } });
       }
-      if (at.pathname.endsWith("/commits")) return Promise.resolve({ next: undefined, body: commits.toReversed().map(({ sha, landed }) => ({ sha, commit: { committer: { date: iso(landed) } } })) });
+      if (at.pathname.endsWith("/pulls")) return Promise.resolve({ next: undefined, body: Object.keys(trains).map((tree) => ({ head: { ref: "train/1", sha: tree }, base: { ref: query.get("base") } })) });
+      if (at.pathname.endsWith("/commits")) return Promise.resolve({ next: undefined, body: commits.toReversed().map(({ sha, landed }) => ({ sha, commit: { committer: { date: iso(landed) }, tree: { sha: `tree of ${sha}` } } })) });
       if (at.pathname.endsWith("/issues")) return Promise.resolve({ next: undefined, body: issues });
       return Promise.reject(new GitHubError(`unexpected ${url}`));
     };
@@ -208,7 +222,7 @@ describe("the report", () => {
       written.push([method, url, body]);
       return Promise.resolve({});
     };
-    const state = await report({ get, post: write("POST"), patch: write("PATCH"), repo, branch: "main", now });
+    const state = await report({ get, post: write("POST"), patch: write("PATCH"), repo, branch: "main", now, countedFrom });
     return { state: state.name, written, read };
   };
 
@@ -248,6 +262,86 @@ describe("the report", () => {
   test("closes the issue when main is clear, and writes nothing without one", async () => {
     expect((await reported([green], [other, { number: 7, title: issueTitle, body: "" }])).written).toEqual([["PATCH", "repos/ownmcp/ownmcp/issues/7", { state: "closed", state_reason: "completed" }]]);
     expect((await reported([green], [other])).written).toEqual([]);
+  });
+
+  test("counts the train that tested the tree of a commit", async () => {
+    const landed = commit("c".repeat(40), 5 * hour);
+    const old = commit("a".repeat(40), 9 * hour, run(1, { age: 9 * hour }));
+    expect((await reported([old, landed])).state).toBe("untested");
+    expect((await reported([old, landed], [], {}, { [`tree of ${landed.sha}`]: run(7, { age: 6 * hour }) })).state).toBe("clear");
+    expect((await reported([old, landed], [], {}, { [`tree of ${old.sha}`]: run(7, { age: 6 * hour }) })).state).toBe("untested");
+  });
+
+  test("stays red when the nightly run fails on a commit that a train had tested", async () => {
+    const push = run(6, { age: 5 * hour, jobs: all("skipped") });
+    const train = { [`tree of ${"c".repeat(40)}`]: run(7, { age: 6 * hour }) };
+    expect((await reported([commit("c".repeat(40), 5 * hour, push)], [], {}, train)).state).toBe("clear");
+    expect((await reported([commit("c".repeat(40), 5 * hour, push, run(8, { age: hour, jobs: red }))], [], { 8: "schedule" }, train)).state).toBe("red");
+  });
+
+  test.each([
+    ["stays red for a nightly run that failed after the train of the next commit started", 6, "red"],
+    ["is clear when the train of the next commit started after the nightly run had failed", 2, "clear"],
+  ])("%s", async (_, trainAge, expected) => {
+    const nightly = commit("b".repeat(40), 8 * hour, run(5, { age: 8 * hour }), run(8, { age: 4 * hour, jobs: red }));
+    const landed = commit("c".repeat(40), hour, run(9, { age: hour, jobs: all("skipped") }));
+    const trains = { [`tree of ${landed.sha}`]: run(7, { age: trainAge * hour }) };
+    const { state, written } = await reported([nightly, landed], [], { 8: "schedule" }, trains);
+    expect(state).toBe(expected as "red");
+    expect(JSON.stringify(written).includes("**Red** since [bbbbbbbb]")).toBe(expected === "red");
+  });
+
+  test("is clear when the train repairs a commit whose push run was red", async () => {
+    const broken = commit("b".repeat(40), 4 * hour, run(5, { age: 4 * hour, jobs: red }));
+    const landed = commit("c".repeat(40), hour, run(9, { age: hour, jobs: all("skipped") }));
+    expect((await reported([broken, landed], [], {}, { [`tree of ${landed.sha}`]: run(7, { age: 5 * hour }) })).state).toBe("clear");
+  });
+
+  describe("on the last green full run", () => {
+    const after = (...whole: readonly Run[]) => reported([green], [], {}, {}, whole);
+
+    test.each<[string, Run]>([
+      ["that ended 48 hours ago", run(98, { age: 48 * hour + 10 * minute })],
+      ["by hand", { ...run(98, { age: hour }), event: "workflow_dispatch" }],
+    ])("is clear after one %s", async (_, whole) => {
+      expect((await after(whole)).state).toBe("clear");
+    });
+
+    test("opens an issue when none has ended in 48 hours, also when GitHub started none", async () => {
+      const { state, written } = await after(run(98, { age: 48 * hour + 11 * minute }));
+      expect(state).toBe("overdue");
+      expect(written).toEqual([["POST", "repos/ownmcp/ownmcp/issues", { title: issueTitle, body: expect.any(String) }]]);
+      for (const part of ["**No green full run** for more than 48 hours", "2026-12-18T13:59:00.000Z", "actions/runs/98", "gh workflow run release.yml --repo ownmcp/ownmcp --ref main"]) expect(JSON.stringify(written)).toContain(part);
+    });
+
+    test("gives the first one 48 hours from the start of the count", async () => {
+      const counted = async (age: number, ...whole: readonly Run[]) => (await reported([green], [], {}, {}, whole, now - age)).state;
+      expect(await counted(48 * hour)).toBe("clear");
+      expect(await counted(48 * hour + 1)).toBe("overdue");
+      expect(await counted(60 * hour, run(98, { age: hour }))).toBe("clear");
+    });
+
+    test("opens an issue when there was none yet", async () => {
+      expect(JSON.stringify((await after()).written)).toContain("No full run has been green yet.");
+    });
+
+    test("does not count a run by hand without the macOS packages", async () => {
+      expect((await after({ ...run(97, { age: hour, jobs: all("skipped") }), event: "workflow_dispatch" }, run(98, { age: 60 * hour }))).state).toBe("overdue");
+    });
+
+    test("names a red commit first", async () => {
+      expect((await reported([green, redCommit], [], {}, {}, [])).state).toBe("red");
+    });
+
+    test("counts the newer one of a nightly run and a run by hand", async () => {
+      const byHand = (age: number): Run => ({ ...run(97, { age }), event: "workflow_dispatch" });
+      expect((await after(run(98, { age: 60 * hour }), byHand(hour))).state).toBe("clear");
+      expect((await after(run(98, { age: hour }), byHand(60 * hour))).state).toBe("clear");
+    });
+
+    test("closes the issue after a green one", async () => {
+      expect((await reported([green], [{ number: 7, title: issueTitle, body: "" }])).written).toEqual([["PATCH", "repos/ownmcp/ownmcp/issues/7", { state: "closed", state_reason: "completed" }]]);
+    });
   });
 
   test("ignores a pull request run on the same commit", async () => {

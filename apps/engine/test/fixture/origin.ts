@@ -215,6 +215,31 @@ describe("the origin rules of a signed-in account through its Chrome", () => {
     expect(seen).toEqual({ served: "service-worker", title: "Pat and Ada", requests: { conversation: 1 } });
   }, 120_000);
 
+  test("a read and a write that wait for their account proof while the person signs in again end with SessionChanged and send nothing more, their Chrome stays, and the same write is sent once", async () => {
+    const seen = await composedBehindFront({}, async ({ call, signedInAgain, site, chromeStarts, outcomes }, front) => {
+      await call("whoami", {});
+      const overtaken = async (proofs: number, work: () => ReturnType<typeof call>) => {
+        const held = heldOnce(asksSession, proofs);
+        return front.during(held.rule, async () => {
+          const running = work();
+          await held.reachedBy(running);
+          const before = front.requests().length;
+          await signedInAgain("a");
+          held.release();
+          return { answer: (await running).error, more: front.requests().length - before };
+        });
+      };
+      const write = () => call("send_message", { conversation: "c-1", text: "hello", intentId: "i-1" });
+      const read = await overtaken(0, () => call("get_conversation", { id: "c-1" }));
+      const written = await overtaken(3, write);
+      const stopped = await outcomes();
+      const next = [field((await call("get_conversation", { id: "c-1" })).result, "title"), field((await write()).result, "id"), field((await write()).result, "outcome")];
+      return { read, written, stopped, next, effects: (await Effect.runPromise(site.count("send"))).effects, starts: chromeStarts() };
+    });
+    const ended = { answer: "SessionChanged", more: 0 };
+    expect(seen).toEqual({ read: ended, written: ended, stopped: ["rejected"], next: ["Pat and Ada", "c-1-m4", "committed"], effects: 1, starts: 1 });
+  }, 120_000);
+
   test("when the tab signs in as b between the proof and the request, a write changes neither account and a read stores nothing for a", async () => {
     const session = (method: string, url: URL) => method === "GET" && url.pathname === "/session";
     const seen = await composedBehindFront({}, async ({ call, inTabs, site, root }, front) => {

@@ -4,7 +4,7 @@ import { BunServices } from "@effect/platform-bun";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { AccountList, type Grant, type Level } from "@ownmcp/contracts/grant";
 import { Effect, Layer, Option, Result, Schema, Stream } from "effect";
-import { freshSelector, layerAccountRegistry, layerRegistered } from "../src/account-registry.ts";
+import { freshSelector, layerAccountRegistry, layerRegistered, registryFile } from "../src/account-registry.ts";
 import { AccountRegistry, AccountSource, type Enrolled, Recipes } from "../src/accounts.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import type { Enrolment } from "../src/engine.ts";
@@ -33,7 +33,7 @@ const signedInAs = (personOf: (account: string) => string) => {
 
 const recipes = Layer.succeed(Recipes)({ ids: () => [...fixtureRecipes.keys()], of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.some(fixtureLogo) });
 
-const enrolmentWith = (lease: AccountLease["Service"]): Enrolment => Layer.mergeAll(
+export const enrolmentWith = (lease: AccountLease["Service"]): Enrolment => Layer.mergeAll(
   signedInAs((account) => account),
   recipes,
   Layer.succeed(AccountLease)(lease),
@@ -106,4 +106,33 @@ export const gate = () => {
   const reached = Promise.withResolvers<void>();
   const opened = Promise.withResolvers<void>();
   return { reached: reached.promise, open: opened.resolve, wait: Effect.promise(() => (reached.resolve(), opened.promise)) };
+};
+
+const holder = `
+import { Database } from "bun:sqlite";
+const db = new Database(process.env.REGISTRY);
+if (process.env.ALONE === "yes") db.exec("PRAGMA locking_mode = EXCLUSIVE");
+db.exec("BEGIN IMMEDIATE");
+console.log("held");
+await Bun.stdin.text();
+db.exec("ROLLBACK");
+db.close();
+`.replaceAll("\n", " ");
+
+export const holding = async (root: string, alone = false) => {
+  const other = Bun.spawn([process.execPath, "-e", holder], { env: { ...process.env, REGISTRY: registryFile(root), ALONE: alone ? "yes" : "no" }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  await other.stdout.getReader().read();
+  return async () => {
+    void other.stdin.end();
+    await other.exited;
+  };
+};
+
+export const whileHeld = async <A>(root: string, use: () => Promise<A>, alone = false) => {
+  const release = await holding(root, alone);
+  try {
+    return await use();
+  } finally {
+    await release();
+  }
 };

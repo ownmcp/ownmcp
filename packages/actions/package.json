@@ -10,6 +10,7 @@
     "./control": "./control.ts",
     "./clients": "./clients.ts",
     "./qualified": "./qualified.ts",
+    "./signals": "./signals.ts",
     "./cli": "./cli.ts"
   },
   "dependencies": {
