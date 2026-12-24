@@ -179,7 +179,7 @@ const sampled = <S>(opener: Opener<S>, file: string, services: Services, missing
   });
 
 const catalogOf = (store: string, file: string, error: unknown): Effect.Effect<CatalogError> => {
-  if (error instanceof StoreRefused) return Effect.succeed({ _tag: "StoreRefused" });
+  if (error instanceof StoreRefused) return Effect.succeed({ _tag: "StoreRefused", ...(error.reason === "KeyMissing" ? { reason: "key_missing" } : {}) });
   if (error instanceof CarrierUnavailable) return Effect.succeed({ _tag: "CarrierUnavailable" });
   if (error instanceof UnicodeUnavailable) return Effect.succeed({ _tag: "UnicodeUnavailable" });
   if (isStorageFull(error)) return Effect.succeed(error);

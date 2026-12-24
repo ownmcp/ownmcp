@@ -88,6 +88,11 @@ describe("the text of an error", () => {
     expect(errors.map((error) => failureText(error, places.runTool)).filter((text) => text.includes("hidden"))).toEqual([]);
   });
 
+  test("tells an absent, an old and a preview Chrome apart, and a store whose key is gone from one of another version", () => {
+    const errors: ReadonlyArray<CatalogError> = [...(["absent", "version", "channel"] as const).map((reason) => ({ _tag: "BrowserMissing" as const, reason })), { _tag: "StoreRefused" }, { _tag: "StoreRefused", reason: "key_missing" }];
+    expect(new Set(errors.map((error) => failureText(error, places.storage))).size).toBe(errors.length);
+  });
+
   test("gives the time of the next try, with the day unless it is today", () => {
     const wait = (at: Date) => failureText({ _tag: "Cooldown", until: DateTime.fromDateUnsafe(at), untilOrigin: "provider" }, places.runTool);
     const today = new Date();

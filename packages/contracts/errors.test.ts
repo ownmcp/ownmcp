@@ -60,6 +60,11 @@ describe("the error catalog", () => {
       InstalledCommandMissing: "installed_command_missing",
       ClientRegistrationChanged: "client_registration_changed",
       ClientRegistrationBusy: "client_registration_busy",
+      AccountIdentityMismatch: "account_mismatch",
+      AccountIdentityUnverified: "identity_unverified",
+      AccountLimitReached: "account_limit_reached",
+      BrowserMissing: "browser_missing",
+      ReceiptUnavailable: "receipt_unavailable",
     });
   });
 });
@@ -203,7 +208,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(45 * 45);
+    expect(pairs).toHaveLength(50 * 50);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning")
@@ -312,6 +317,16 @@ describe("the storage, network, session and settings classes", () => {
       meta: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: ["/expectedRevision"], read: "schedule show" } },
       diagnostics: ['Engine diagnostic: "expectedRevision is missing."', 'Engine diagnostic: "schedule show returns the current revision."'],
     });
+  });
+
+  test("does not send a person whose key is gone to another version of ownmcp", () => {
+    const [, detail = "", ...rest] = lines({ _tag: "StoreRefused", reason: "key_missing" });
+    expect({ key: detail.includes("key"), version: detail.includes("version"), lines: rest.length }).toEqual({ key: true, version: false, lines: 1 });
+  });
+
+  test("names the version for a store that is refused without a reason", () => {
+    const [, detail = "", ...rest] = lines({ _tag: "StoreRefused" });
+    expect({ version: detail.includes("version"), lines: rest.length }).toEqual({ version: true, lines: 1 });
   });
 
   test("names the store and a remedy of its own for each identified space limit, and a page ceiling claims no full volume", () => {
