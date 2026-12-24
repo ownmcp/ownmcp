@@ -1,7 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState, Grant, Principal } from "@ownmcp/contracts/grant";
-import type { LimitChange, LimitEdit, LimitRow } from "@ownmcp/contracts/settings";
+import type { LimitChange, LimitEdit, LimitRow, RuleShown, ScheduleChange, ScheduleReplacement, ScheduleShown } from "@ownmcp/contracts/settings";
 import type { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { checkGrant, listed } from "@ownmcp/core/grant";
 import { Result } from "effect";
@@ -42,6 +42,12 @@ type LimitSetting = typeof LimitEdit.Type;
 
 type Limited = { readonly rows: readonly Limit[]; readonly unread: CatalogError | null; readonly refused: CatalogError | null };
 
+type RuleRow = typeof RuleShown.Encoded;
+
+type Scheduled = { readonly on: boolean; readonly rules: readonly RuleRow[]; readonly revision: string; readonly from: string; readonly unread: CatalogError | null; readonly refused: CatalogError | null };
+
+type ScheduleSetting = { readonly action: "schedule set" | "schedule off"; readonly account: string; readonly expectedRevision: string } & Partial<Pick<typeof ScheduleReplacement.Encoded, "rules" | "on" | "closedDates">>;
+
 type Answered = { readonly state: AccountState } | { readonly refused: CatalogError };
 
 export type MockedShell = {
@@ -61,6 +67,7 @@ export type MockedShell = {
   pause: Answered;
   disconnect: Answered;
   limits: Limited;
+  schedule: Scheduled;
   refusing: unknown;
   readonly saves: unknown[];
   readonly resumes: string[];
@@ -71,6 +78,7 @@ export type MockedShell = {
   readonly writes: CatalogCall[];
   readonly reclaims: StorageReclaim[];
   readonly limitSets: LimitSetting[];
+  readonly scheduleSets: ScheduleSetting[];
   readonly phase: (state: EngineState) => void;
   readonly listeners: () => number;
   readonly restarts: () => readonly number[];
@@ -224,11 +232,9 @@ const unknownAccount = (account: string): CatalogError => ({
   paths: ["/account"],
 });
 
-const limitedOf = (account: unknown): { readonly refused: CatalogError } | Limited => {
-  const { access, limits } = window.ownmcpShell;
-  const held = access.accounts.find(({ selector }) => selector === account);
-  return held?.state === "active" || held?.state === "paused" || held?.state === "signedOut" ? limits : { refused: unknownAccount(String(account)) };
-};
+const enrolled = (account: unknown) => window.ownmcpShell.access.accounts.some(({ selector, state }) => selector === account && (state === "active" || state === "paused" || state === "signedOut"));
+
+const limitedOf = (account: unknown): { readonly refused: CatalogError } | Limited => (enrolled(account) ? window.ownmcpShell.limits : { refused: unknownAccount(String(account)) });
 
 const shownLimits = (account: unknown): unknown => {
   const held = limitedOf(account);
@@ -254,6 +260,29 @@ const setLimit = (payload: unknown): (typeof LimitChange.Encoded) | { readonly r
   const receipt = { change: crypto.randomUUID(), account: payload.account, action: "set", key: row.key, name: row.name, before: row.configured.revision, after: revision, principal: "owner", entry: "local", at: new Date().toISOString(), history: "retained", reverses: null } as const;
   return { status: "applied", revision, limit: payload.limit, receipt };
 };
+
+const shownSchedule = (account: unknown): (typeof ScheduleShown.Encoded) | { readonly refused: CatalogError } => {
+  if (!enrolled(account)) return { refused: unknownAccount(String(account)) };
+  const { on, rules, revision, from, unread } = window.ownmcpShell.schedule;
+  if (unread !== null) return { refused: unread };
+  return { account: String(account), on, closedDates: [], rules, revision, from, until: new Date(Date.parse(from) + 604_800_000).toISOString() };
+};
+
+const changeSchedule = (setting: ScheduleSetting): (typeof ScheduleChange.Encoded) | { readonly refused: CatalogError } => {
+  const { schedule, scheduleSets } = window.ownmcpShell;
+  scheduleSets.push(setting);
+  if (!enrolled(setting.account)) return { refused: unknownAccount(setting.account) };
+  if (schedule.refused !== null) return { refused: schedule.refused };
+  if (setting.expectedRevision !== schedule.revision) return { refused: { _tag: "SettingsConflict", read: "schedule show" } };
+  const on = setting.action === "schedule set" && (setting.on ?? schedule.on);
+  const rules = (setting.rules ?? schedule.rules).map(({ id = `r${schedule.rules.length + 1}`, rule }) => ({ id, rule, revision: `${id}.1`, next: schedule.rules.find((held) => held.id === id)?.next ?? null }));
+  const revision = `${schedule.revision}+`;
+  window.ownmcpShell.schedule = { ...schedule, on, rules, revision };
+  const receipt = { change: crypto.randomUUID(), account: setting.account, action: setting.action === "schedule set" ? "replace" : "off", ruleId: null, before: schedule.revision, after: revision, principal: "local-user", entry: "local", at: new Date().toISOString(), history: "unsupported", reverses: null } as const;
+  return { status: "applied", revision, schedule: { account: setting.account, on, closedDates: [], rules: rules.map(({ next: _next, ...entry }) => entry), revision }, receipt };
+};
+
+const isScheduleChange = (payload: unknown): payload is Omit<ScheduleSetting, "action"> => typeof payload === "object" && payload !== null && "account" in payload && "expectedRevision" in payload;
 
 let revisions = 1;
 let attempts = 0;
@@ -289,6 +318,11 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return shownLimits(channelOf(payload, "account"));
     case "limit set":
       return setLimit(payload);
+    case "schedule show":
+      return shownSchedule(channelOf(payload, "account"));
+    case "schedule set":
+    case "schedule off":
+      return isScheduleChange(payload) ? changeSchedule({ action: tag, ...payload }) : undefined;
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
       if (typeof integration === "string" && window.ownmcpShell.unreadableSites.includes(integration)) return { refused: unknownIntegration(integration) };
@@ -416,6 +450,7 @@ window.ownmcpShell = {
     unread: null,
     refused: null,
   },
+  schedule: { on: true, rules: [], revision: "schedule.0", from: "2026-12-24T09:30:00.000Z", unread: null, refused: null },
   refusing: null,
   saves: [],
   resumes: [],
@@ -426,6 +461,7 @@ window.ownmcpShell = {
   writes: [],
   reclaims: [],
   limitSets: [],
+  scheduleSets: [],
   phase: (state) => {
     snapshot = state;
     for (const listener of phases.values()) listener.onmessage(state);

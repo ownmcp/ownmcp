@@ -5,7 +5,7 @@ import { Effect, Fiber, Result, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
-import { failureText, type Place, places } from "./catalog.ts";
+import { failureText, missingAccount, type Place, places } from "./catalog.ts";
 import { failureLine, stoppedText } from "./pages/lines.ts";
 import { inTurnResult, rereading } from "./pages/reads.ts";
 import { Slider } from "./ui/slider.ts";
@@ -60,12 +60,10 @@ const idOf = ({ key, name }: Pick<LimitRow, "key" | "name">) => `${key} ${name ?
 
 const untouched: Edit = { draft: null, sent: null, note: null };
 
-const withoutLimits = (error: CatalogError) => error._tag === "InputInvalid" && error.paths?.includes("/account") === true;
-
-const readLimits = (account: string): Effect.Effect<ReadonlyArray<LimitRow>, CatalogError> =>
+export const readLimits = (account: string): Effect.Effect<ReadonlyArray<LimitRow>, CatalogError> =>
   Effect.scoped(Effect.flatMap(engine, (client) => client["limit show"]({ account }))).pipe(
     Effect.map(({ limits }) => limits),
-    Effect.catch((error) => (withoutLimits(error) ? Effect.succeed([]) : Effect.fail(error))),
+    Effect.catch((error) => (missingAccount(error) ? Effect.succeed([]) : Effect.fail(error))),
   );
 
 const standing = (edits: Model["edits"], limits: ReadonlyArray<LimitRow>): Model["edits"] =>
