@@ -27,7 +27,7 @@ test("a person removes an account: a message on its way arrives, then no assista
   expect(await sent).toMatchObject({ structuredContent: { id: "c-1-m2" } });
   await expect(badge(page)).toHaveText("Disconnected");
 
-  expect(await send(ben)).toMatchObject(refusedAs("GrantDenied"));
+  expect(await send(ben)).toMatchObject(refusedAs("AccountDisconnected"));
   expect(await send(ada)).toMatchObject({ structuredContent: { id: "c-1-m3" } });
 
   await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Accounts" }).click();
@@ -47,6 +47,6 @@ test("a read that runs while a person removes its account is refused, also when 
   await read.reached();
   await removeBen(page, engine);
   read.release();
-  expect(await answer).toMatchObject(refusedAs("GrantDenied"));
+  expect(await answer).toMatchObject(refusedAs("AccountDisconnected"));
   await expect(badge(page)).toHaveText("Disconnected");
 });
