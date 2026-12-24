@@ -247,7 +247,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
             return yield* redirected;
           }
           case "cookie":
-            if (signsIn && (yield* cookiesNamed(outcome.name, outcome.url)).length === 0) return yield* new ProofFailed({ failure: new Rejected({ operation: probe.operation, error: "SignedOut" }) });
+            if (signsIn && (yield* cookiesNamed(outcome.name, outcome.url)).length === 0) return yield* new ProofFailed({ failure: new Rejected({ operation: probe.operation, error: "SignedOut", sign: "unauthorized" }) });
             return yield* new ProofFailed({ failure: new UpstreamChanged({ operation: probe.operation, derived: outcome.header }) });
           case "header":
             return yield* new ProofFailed({ failure: new UpstreamChanged({ operation: probe.operation, derived: outcome.header }) });
