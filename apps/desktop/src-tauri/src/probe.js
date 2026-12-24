@@ -89,7 +89,7 @@
     return box === undefined ? null : { x: box.x, y: box.y, width: box.width, height: box.height };
   };
   const inputs = [];
-  const named = (target) => (target instanceof Element && target.matches("[data-location]") ? "content" : target instanceof Element ? (target.closest("[data-slot]")?.dataset.slot ?? target.localName) : null);
+  const named = (target) => (target instanceof Element && target.matches("[data-location], [data-location] > *") ? "content" : target instanceof Element ? (target.closest("[data-slot]")?.dataset.slot ?? target.localName) : null);
   const record = (event) =>
     inputs.push({ kind: event.type, target: named(event.target), x: event.clientX, y: event.clientY, button: event.button, detail: event.detail, trusted: event.isTrusted, focused: document.hasFocus() });
   for (const kind of ["pointerdown", "pointerup", "click"]) window.addEventListener(kind, record, true);
