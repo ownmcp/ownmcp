@@ -42,17 +42,25 @@ const open = async (page: Page, schedule: MockedShell["schedule"], state: Accoun
 };
 
 test.describe("the sentence of a rule", () => {
-  test.describe("on a device in another time zone", () => {
-    test.use({ timezoneId: "America/Los_Angeles" });
+  test.describe("on a device in Taipei, where the next day has begun", () => {
+    test.use({ timezoneId: "Asia/Taipei" });
 
-    test("has the days and times of its own zone", async ({ page }) => {
-      const { rows } = await open(page, schedules.auckland);
-      await expect(rows).toHaveText(["Monday to Friday, 08:00 to 18:00, Pacific/AucklandOpens today at 08:00"]);
+    test("has the day and the time of the zone it names", async ({ page }) => {
+      const { rows } = await open(page, schedules.openInBerlin);
+      await expect(rows).toHaveText([`${workweek}Closes today at 18:00`]);
+      await change(page, schedules.closedInBerlin);
+      await reread(page);
+      await expect(rows).toHaveText([`${workweek}Opens tomorrow at 08:00`]);
     });
 
     test("tells the day of an opening across the change to summer time", async ({ page }) => {
       const { rows } = await open(page, schedules.summerTime);
       await expect(rows).toHaveText(["Sunday, 08:00 to 18:00, Europe/BerlinOpens tomorrow at 08:00"]);
+    });
+
+    test("is followed by a closed date until that day is over in its zone", async ({ page }) => {
+      const { rows } = await open(page, { ...schedules.closedInBerlin, closedDates: ["2026-12-24"] });
+      await expect(rows).toHaveText([`${workweek}Opens tomorrow at 08:00`, "Closed on 24 December"]);
     });
   });
 
@@ -83,6 +91,40 @@ test.describe("the sentence of a rule", () => {
     await change(page, { on: false });
     await reread(page);
     await expect(rows).toHaveText([`Messages: ${workweek}`]);
+  });
+});
+
+test.describe("the closed dates", () => {
+  test("say why a rule opens later than its days, without the past ones and only while the times are on", async ({ page }) => {
+    const { only, rows } = await open(page, schedules.holidays);
+    await expect(rows).toHaveText([`${workweek}Opens Monday at 08:00`, "Closed on 24, 25 and 31 December"]);
+    await only.click();
+    await expect(rows).toHaveText([workweek]);
+    await expect(only).not.toHaveAttribute("aria-readonly", "true");
+    await only.click();
+    await expect(rows).toHaveText([`${workweek}Opens Monday at 08:00`, "Closed on 24, 25 and 31 December"]);
+  });
+
+  for (const [dates, text] of [
+    [["2026-12-24"], "Closed on 24 December"],
+    [["2026-12-24", "2026-12-31", "2027-01-01"], "Closed on 24 and 31 December and 1 January 2027"],
+    [["2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01"], "Closed on 24, 25, 31 December and 1 more day"],
+    [["2026-12-24", "2026-12-31", "2027-01-01", "2027-01-06", "2027-01-07"], "Closed on 24, 31 December, 1 January 2027 and 2 more days"],
+  ] as const) {
+    test(`read "${text}"`, async ({ page }) => {
+      const { rows } = await open(page, { ...schedules.holidays, closedDates: dates });
+      await expect(rows.last()).toHaveText(text);
+    });
+  }
+
+  test("have no row once all of them are over", async ({ page }) => {
+    const { rows } = await open(page, { ...schedules.holidays, closedDates: ["2026-12-01", "2026-12-22"] });
+    await expect(rows).toHaveText([`${workweek}Opens Monday at 08:00`]);
+  });
+
+  test("stay while the day lasts in the zone of one rule", async ({ page }) => {
+    const { rows } = await open(page, { ...schedules.twoZones, closedDates: ["2026-12-24"] });
+    await expect(rows).toHaveText([`${workweek}Opens tomorrow at 08:00`, "Monday to Friday, 08:00 to 18:00, Pacific/AucklandOpens today at 08:00", "Closed on 24 December"]);
   });
 });
 
