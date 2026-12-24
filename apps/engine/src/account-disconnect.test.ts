@@ -1,9 +1,10 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { type Grant, GrantAccess } from "@ownmcp/contracts/grant";
-import { type Executor, ReplyLost } from "@ownmcp/core/executor";
-import { Effect, Schema } from "effect";
+import { type Executor, ReplyLost, SessionUnavailable } from "@ownmcp/core/executor";
+import { Effect, Result, Schema } from "effect";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, fixtureRecipe, fixtureSite, integration } from "../test/platform-engine.ts";
 import { answerOf, assistantAt, closeAll, decodeAttempts, gate, grantedIn, inRegistry, joinedIn, startedAt, until } from "../test/registered-accounts.ts";
@@ -13,10 +14,12 @@ afterEach(closeAll);
 
 const decodeAccess = Schema.decodeUnknownSync(GrantAccess);
 
+const textOf = (reply: Awaited<ReturnType<Awaited<ReturnType<typeof assistantAt>>["called"]>>) => JSON.stringify(reply.result?.["content"] ?? "");
+
 const stateIn = (answer: unknown) => (typeof answer === "object" && answer !== null && "state" in answer ? answer.state : answer);
 
 describe("the disconnect of an account", () => {
-  test("ends a held read as GrantDenied and a held write as OutcomeUnknown, sends nothing of a call that waits or comes later, keeps the attempts readable, and another account answers all the while", async () => {
+  test("ends a held read as AccountDisconnected and a held write as OutcomeUnknown, sends nothing of a call that waits or comes later, keeps the attempts readable, and another account answers all the while", async () => {
     const root = scratch("disconnect-running");
     const [first = "", other = ""] = await joinedIn(root, 2);
     const site = fixtureSite();
@@ -62,10 +65,10 @@ describe("the disconnect of an account", () => {
     expect({ sent, stored, during, answers, ended, after, retired, requests: arrived - before }).toEqual({
       sent: { id: "c-1-m2" },
       stored: true,
-      during: { first: "GrantDenied", other: { id: other }, retired: [] },
+      during: { first: "AccountDisconnected", other: { id: other }, retired: [] },
       answers: [1, 2].map(() => ({ account: first, state: "disconnected" })),
-      ended: { read: "GrantDenied", write: "OutcomeUnknown", waiting: "GrantDenied" },
-      after: { repeated: "GrantDenied", attempts: ["committed", "maybe_committed"], other: { id: other } },
+      ended: { read: "AccountDisconnected", write: "OutcomeUnknown", waiting: "AccountDisconnected" },
+      after: { repeated: "AccountDisconnected", attempts: ["committed", "maybe_committed"], other: { id: other } },
       retired: [first, first],
       requests: 0,
     });
@@ -97,9 +100,9 @@ describe("the disconnect of an account", () => {
     expect({ stored, left: await leaving, read: await reading, write: await writing, waiting: await waiting }).toEqual({
       stored: true,
       left: { account, state: "disconnected" },
-      read: "GrantDenied",
+      read: "AccountDisconnected",
       write: { id: "c-1-m2" },
-      waiting: "GrantDenied",
+      waiting: "AccountDisconnected",
     });
   });
 
@@ -126,6 +129,94 @@ describe("the disconnect of an account", () => {
     const back = await inRegistry(root, (registry) => registry.connect(leaves, 2, "several"));
     const again = await callsAt((await startedAt(root, () => Effect.succeed(site.executor))).target);
     expect({ chosen, back: back._tag, returned: await again(leaves), stays: await again(stays) }).toEqual({ chosen: ["answered", "answered"], back: "Done", returned: ["GrantDenied", "answered"], stays: ["answered", "answered"] });
+  });
+
+  test("a repeat with the intent id and without an account names the disconnected account of the first attempt, and never leaves from the other account", async () => {
+    const root = scratch("disconnect-repeated");
+    const [first = "", other = ""] = await joinedIn(root, 2);
+    const site = fixtureSite();
+    const from: Array<string> = [];
+    const fails = { reply: false, session: false };
+    const executor: Executor = {
+      ...site.executor,
+      write: (request) =>
+        Effect.suspend(() => {
+          from.push(request.account);
+          return fails.reply ? Effect.fail(new ReplyLost({ operation: request.operation })) : site.executor.write(request);
+        }),
+    };
+    grantedIn(root, { [first]: "readWrite", [other]: "readWrite" });
+    const { target } = await startedAt(root, (account) => Effect.suspend(() => (fails.session ? Effect.fail(new SessionUnavailable({ account })) : Effect.succeed(executor))));
+    const { called, outcome } = await assistantAt(target);
+    const write = (intentId: string, account?: string) => outcome("send_message", { conversation: "c-1", text: `text of ${intentId}`, intentId, ...(account === undefined ? {} : { account }) });
+    fails.session = true;
+    const unsent = await write("unsent", first);
+    fails.session = false;
+    const sent = await write("sent", first);
+    fails.reply = true;
+    const unclear = await write("unclear", first);
+    fails.reply = false;
+    await callAction(target, "account disconnect", { account: first });
+    const repeated = [];
+    for (const intentId of ["unsent", "sent", "unclear"]) {
+      for (const named of [{}, { account: first }]) repeated.push(textOf(await called("send_message", { conversation: "c-1", text: `text of ${intentId}`, intentId, ...named })).includes(`The disconnected account is ${first}.`));
+    }
+    const next = await write("next");
+    expect({ unsent, sent, unclear, repeated, next, from }).toEqual({
+      unsent: "SessionUnavailable",
+      sent: { id: "c-1-m2" },
+      unclear: "OutcomeUnknown",
+      repeated: [true, true, true, true, true, true],
+      next: { id: "c-1-m3" },
+      from: [first, first, other],
+    });
+  });
+
+  test("is told to an assistant that may use the tool on the account, while one without this right gets the answer for an account that never existed, as does an account in a state from a later version", async () => {
+    const root = scratch("disconnect-told");
+    const [writes = "", reads = "", hidden = "", stays = "", later = ""] = await joinedIn(root, 5);
+    grantedIn(root, { [writes]: "readWrite", [reads]: "read", [stays]: "read", [later]: "readWrite" });
+    const db = new Database(registryFile(root));
+    db.query("UPDATE account SET state = 'resting' WHERE selector = ?").run(later);
+    db.close();
+    const { target } = await startedAt(root, () => Effect.die(new Error("No browser starts here.")));
+    for (const account of [writes, reads, hidden]) await callAction(target, "account disconnect", { account });
+    const { called } = await assistantAt(target);
+    const told = async (tool: "whoami" | "send_message", account?: string) => {
+      const text = textOf(await called(tool, { ...(tool === "send_message" ? { conversation: "c-1", text: "hi" } : {}), ...(account === undefined ? {} : { account }) }));
+      return [writes, reads, hidden, stays, later].filter((each) => text.includes(each)).concat(text.includes("GrantDenied") ? ["GrantDenied"] : []);
+    };
+    expect({
+      writes: [await told("whoami", writes), await told("send_message", writes)],
+      reads: [await told("whoami", reads), await told("send_message", reads)],
+      hidden: [await told("whoami", hidden), await told("whoami", freshSelector())],
+      later: await told("whoami", later),
+      unnamed: await told("send_message"),
+    }).toEqual({
+      writes: [[writes], [writes]],
+      reads: [[reads], ["GrantDenied"]],
+      hidden: [["GrantDenied"], ["GrantDenied"]],
+      later: ["GrantDenied"],
+      unnamed: [writes],
+    });
+  });
+
+  test("is told to the owner for the only account of a site, with and without its name, and for no other account or tool", async () => {
+    const root = scratch("disconnect-only");
+    const [account = ""] = await joinedIn(root, 1);
+    const { target } = await startedAt(root, () => Effect.die(new Error("No browser starts here.")));
+    await callAction(target, "account disconnect", { account });
+    const told = async (tool: string, named: { readonly account?: string }) => {
+      const answer = await actionOver(target, "tool call", { tool, input: {}, ...named });
+      return Result.isFailure(answer) ? answer.failure : "answered";
+    };
+    expect({
+      only: [await told("whoami", { account }), await told("whoami", {}), await told("send_message", { account })],
+      absent: [await told("whoami", { account: freshSelector() }), await told("no_such_tool", { account })],
+    }).toEqual({
+      only: [1, 2, 3].map(() => ({ _tag: "AccountDisconnected", accounts: [account] })),
+      absent: [1, 2].map(() => ({ _tag: "GrantDenied" })),
+    });
   });
 
   test("needs the right of limit set, answers a repeated call alike, and leaves one entry each in activity device, but none for a text longer than a selector", async () => {

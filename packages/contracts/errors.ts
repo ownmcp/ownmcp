@@ -65,6 +65,7 @@ export const CatalogError = Schema.Union([
     InstallationUnavailable: {},
     CaptureUnavailable: {},
     AccountPaused: {},
+    AccountDisconnected: { accounts: Schema.NonEmptyArray(Schema.String) },
     AccountRequired: { choices: Schema.optionalKey(Schema.Array(Schema.String)) },
     IntegrationDisabled: {},
     CapabilityNotGranted: {},
@@ -210,6 +211,12 @@ export const catalog = {
   },
   CaptureUnavailable: { code: "capture_unavailable", summary: "The capture store cannot record this action.", next: askTheUser },
   AccountPaused: { code: "account_paused", summary: "The account is paused.", next: askTheUser },
+  AccountDisconnected: {
+    code: "account_disconnected",
+    summary: "The account is disconnected, so no tool runs on it.",
+    details: ({ accounts }) => engineText(accounts.length === 1 ? `The disconnected account is ${accounts[0]}.` : `The disconnected accounts are ${accounts.join(", ")}.`),
+    next: askTheUser,
+  },
   AccountRequired: {
     code: "account_required",
     summary: "More than one account fits, and the call names none.",

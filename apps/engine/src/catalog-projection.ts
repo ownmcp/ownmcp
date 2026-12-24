@@ -1,7 +1,7 @@
 import type { Input } from "@ownmcp/actions/registry";
 import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
 import type { Dispatched } from "@ownmcp/core/dispatcher";
-import { type Authorities, grantDenied, listed } from "@ownmcp/core/grant";
+import { type Authorities, listed } from "@ownmcp/core/grant";
 import { isJournaled, outputOf, type ToolDefinition } from "@ownmcp/core/tool";
 import { Effect, Option, Schema } from "effect";
 import { PlatformDispatcher } from "./dispatch.ts";
@@ -54,7 +54,7 @@ export const runTool = (caller: Caller, { tool, account, input, intentId, fresh 
     if (nested !== undefined) return yield* Effect.fail(nestedControl(nested));
     const platform = yield* PlatformDispatcher;
     const definition = yield* platform.definitionOf(tool);
-    if (Option.isNone(definition)) return yield* Effect.fail(grantDenied);
+    if (Option.isNone(definition)) return yield* Effect.flatMap(platform.refusalOf({ tool, ...(account === undefined ? {} : { account }) }, caller), (refusal) => Effect.fail(refusal));
     if (isJournaled(definition.value) && intentId === undefined) return yield* Effect.fail(intentRequired);
     yield* toolInputOf(definition.value, input);
     const controls = { ...(intentId === undefined ? {} : { intentId }), ...(fresh === undefined ? {} : { fresh }) };
