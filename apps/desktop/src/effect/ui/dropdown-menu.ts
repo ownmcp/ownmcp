@@ -1,5 +1,6 @@
 import type { Html } from "effect/ui/html"
 import { Menu as MenuPrimitive, type ButtonElement } from "effect/ui/kit"
+import { Icon, type IconData } from "./icon.ts"
 import { popoverResetClass } from "./select.ts"
 import { cn } from "./utils.ts"
 
@@ -29,12 +30,13 @@ export const DropdownMenu = <Msg, V extends string>(
     readonly key: string
     readonly props: {
       readonly open: boolean
-      readonly items: ReadonlyArray<{ readonly value: V; readonly label: string; readonly disabled?: boolean | undefined }>
+      readonly items: ReadonlyArray<{ readonly value: V; readonly label: string; readonly disabled?: boolean | undefined; readonly icon?: IconData | undefined }>
       readonly disabled?: boolean | undefined
     }
     readonly trigger: (element: ButtonElement<Msg>) => ButtonElement<Msg>
     readonly onOpenChange: (open: boolean) => NoInfer<Msg> | undefined
     readonly onPick: (value: V) => NoInfer<Msg> | undefined
+    readonly align?: "start" | "end" | undefined
     readonly class?: string | undefined
   }
 ) => {
@@ -42,7 +44,7 @@ export const DropdownMenu = <Msg, V extends string>(
   const known = (value: string): value is V => values.has(value)
   return MenuPrimitive(h, {
     key: options.key,
-    props: { ...options.props, side: "bottom", align: "start", sideOffset: 4 },
+    props: { ...options.props, items: options.props.items.map(({ value, label, disabled }) => ({ value, label, disabled })), side: "bottom", align: options.align ?? "start", sideOffset: 4 },
     onEmit: {
       RequestedOpen: () => options.onOpenChange(true),
       RequestedClose: () => options.onOpenChange(false),
@@ -59,11 +61,11 @@ export const DropdownMenu = <Msg, V extends string>(
             .popup(h.div.class(cn(dropdownMenuContentClass, options.class)))
             .attr("data-slot", "dropdown-menu-content")
             .children(
-              options.props.items.map(({ value, label }) =>
+              options.props.items.map(({ value, label, icon }) =>
                 menu
                   .item({ element: h.div.class(dropdownMenuItemClass), value })
                   .attrs({ "data-slot": "dropdown-menu-item", "data-variant": "default" })
-                  .children(label)
+                  .children(icon === undefined ? null : Icon(h, icon), label)
               )
             )
         )

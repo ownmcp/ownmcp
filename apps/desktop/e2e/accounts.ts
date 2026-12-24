@@ -8,7 +8,7 @@ export const sites = { linkedin: { label: "LinkedIn", logo, actions: [] }, whats
 
 export const account = (selector: string, label: string, integration: keyof typeof sites, state: AccountState) => ({ selector, label, integration, state });
 
-export const set = (page: Page, change: Partial<Pick<MockedShell, "accountsFailing" | "unreadableSites" | "resume" | "pause" | "holding">>) => page.evaluate((next) => void Object.assign(window.ownmcpShell, next), change);
+export const set = (page: Page, change: Partial<Pick<MockedShell, "accountsFailing" | "unreadableSites" | "resume" | "pause" | "disconnect" | "holding">>) => page.evaluate((next) => void Object.assign(window.ownmcpShell, next), change);
 
 export const enroll = (page: Page, accounts: MockedShell["access"]["accounts"]) =>
   page.evaluate(
@@ -28,6 +28,6 @@ export const reread = (page: Page) => page.evaluate(() => void window.dispatchEv
 
 export const heldReplies = (page: Page) => page.evaluate(() => window.ownmcpShell.held());
 
-export const release = (page: Page) => page.evaluate(() => window.ownmcpShell.release());
+export const release = (page: Page, tag?: string) => page.evaluate((only) => window.ownmcpShell.release(only), tag);
 
 export const lists = (page: Page) => page.evaluate(() => window.ownmcpShell.requests.filter((sent) => sent === "account list").length);

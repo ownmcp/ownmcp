@@ -273,7 +273,7 @@ test.describe("the way to the page and back", () => {
       const row = page.locator("[data-location]").getByRole("listitem").filter({ hasText: "sam-lee" });
       const box = await row.boundingBox();
       if (box === null) throw new Error("The row has no box.");
-      await row.click({ position: { x: box.width - 20, y: box.height / 2 } });
+      await row.click({ position: { x: box.width - 100, y: box.height / 2 } });
     }],
     ["Enter", (page: Page) => page.getByRole("link", { name: /sam-lee/ }).press("Enter")],
   ] as const) {
