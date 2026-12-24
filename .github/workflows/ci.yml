@@ -10,9 +10,12 @@ on:
       platform:
         type: boolean
         required: true
+      request:
+        type: number
+        default: 1
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && (github.event.pull_request.number || github.event_name == 'push' && github.sha) || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && (github.event.pull_request.number || github.event_name == 'push' && github.sha) || github.run_id }}-${{ inputs.request }}
   cancel-in-progress: true
 
 permissions:
@@ -209,7 +212,7 @@ jobs:
         run: bun run e2e:agent-setup
       - &compare-the-chrome-build
         name: Compare the Chrome build with the one at the job start
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' && env.LEFT_THE_TEST != 'true' }}
         run: bash .github/chrome-stable.sh unchanged
       - &keyring-debs
         name: Describe the packages of the GNOME keyring
@@ -243,7 +246,7 @@ jobs:
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-${{ hashFiles('bun.lock') }}
       - &record
         name: Record the tested candidate
-        if: always()
+        if: always() && env.LEFT_THE_TEST != 'true'
         env:
           STATUS: ${{ job.status }}
         run: |
@@ -499,7 +502,7 @@ jobs:
           ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test gate -- --nocapture
       - &upload-the-gate-captures
         name: Upload the native captures of gate G-UI
-        if: always()
+        if: always() && env.LEFT_THE_TEST != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gate-shots-${{ runner.os }}
@@ -640,8 +643,27 @@ jobs:
     if: inputs.platform
     runs-on: macos-latest
     timeout-minutes: 75
+    permissions:
+      actions: read
+      contents: read
     env: *desktop-env
     steps:
+      - name: Leave the test to the first Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs=$(curl -sS --fail --max-time 20 --retry 2 -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100") || jobs='{}'
+          first=$(jq -r --arg runner "$RUNNER_NAME" '
+            [.jobs[] | select(.name | test("^platform( [23])? / platform macos-latest$"))]
+            | map(select(.status == "in_progress" and .runner_name == $runner)) as $own
+            | if ($own | length) != 1 then empty
+              else map(select(.conclusion == "success" or (.status == "in_progress" and [.started_at, .id] < ($own[0] | [.started_at, .id]))))[0].name // empty
+              end' <<< "$jobs") || first=
+          if [ -n "$first" ]; then
+            echo "::notice::The job $first has the test."
+            echo "LEFT_THE_TEST=true" >> "$GITHUB_ENV"
+            exit 1
+          fi
       - *checkout
       - *verify
       - *hold-the-chrome-build

@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { $ } from "bun";
 import { retry } from "./acquisition.ts";
 import { field, type Get } from "./github.ts";
+import { decide, macosTests, readCommits } from "./main-packages.ts";
 import { ci, dependencyReview, packages, platform, report } from "./required.ts";
+import { cacheRequest, trainRunOn } from "./tested-trees.ts";
 
 type Step = readonly [name: string, conclusion: string];
 type Listed = { readonly name: string; readonly conclusion: string; readonly started?: string; readonly steps?: readonly Step[] };
@@ -20,31 +26,35 @@ const left = (name: string, record = "skipped", leave = leaves("failure")): List
 const lost = (name: string): Listed => ({ name, conclusion: "cancelled", started: attemptStart, steps: [] });
 
 const succeeded = (names: readonly string[]): readonly Listed[] => names.map((name) => ({ name, conclusion: "success", started: before }));
-const besides = ["platform", "platform 2", "platform 3"].map((call): Listed => ({ name: `${call} / check ubuntu-latest`, conclusion: "skipped" }));
+const besides: readonly Listed[] = ["platform", "platform 2", "platform 3"].map((call) => ({ name: `${call} / check ubuntu-latest`, conclusion: "skipped" }));
 
 const jobsPage = (jobs: readonly Listed[]) => ({
   total_count: jobs.length,
-  jobs: jobs.map(({ name, conclusion, started = after, steps = [setUp, done] }, index) => ({ id: index + 1, run_attempt: 2, name, status: "completed", conclusion, started_at: started, steps: steps.map(([step, result], number) => ({ name: step, status: "completed", conclusion: result, number: number + 1 })) })),
+  jobs: jobs.map(({ name, conclusion, started = after, steps = [setUp, done] }, index) => ({ id: index + 1, run_attempt: 2, name, status: "completed", conclusion, started_at: started, completed_at: "2026-12-24T21:03:03Z", steps: steps.map(([step, result], number) => ({ name: step, status: "completed", conclusion: result, number: number + 1 })) })),
 });
+
+const skipped = (names: readonly string[]): readonly Listed[] => names.map((name) => ({ name, conclusion: "skipped" }));
 
 describe("the verdict on a train that asked for several Macs", () => {
   const train = "4c3d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f";
   const member = "1f0c7de06a3b4c5d8e9f00112233445566778899";
 
-  const judged = async (requests: readonly Listed[]) => {
+  const judged = async (requests: readonly Listed[], event = "pull_request") => {
     const jobs = [
       [ci.workflow, ci.shapes[0].map((name) => (name === "platform macos-latest" ? { name, conclusion: "skipped" } : { name, conclusion: "success" }))],
       [dependencyReview.workflow, succeeded(dependencyReview.shapes[0])],
       [packages.workflow, succeeded(packages.shapes[0])],
-      [platform.workflow, [...succeeded(["tested tree"]), ...requests, ...besides]],
+      [platform.workflow, [...succeeded(["tested tree"]), ...requests]],
     ] as const;
     const get: Get = async (url) => {
       const [, file, sha] = /^repos\/ownmcp\/ownmcp\/actions\/workflows\/([a-z-]+\.yml)\/runs\?head_sha=([0-9a-f]{40})&per_page=100$/u.exec(url) ?? [];
       if (file !== undefined && sha !== undefined) {
         const id = jobs.findIndex(([workflow]) => workflow.endsWith(`/${file}`));
-        const run = { id: id + 1, path: jobs[id]?.[0], head_sha: sha, head_branch: sha === train ? "train/1" : "member/a", head_repository: { full_name: "ownmcp/ownmcp" }, status: "completed", conclusion: "failure", event: "pull_request", run_attempt: 2, html_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id + 1}` };
+        const run = { id: id + 1, path: jobs[id]?.[0], head_sha: sha, head_branch: event === "push" ? "main" : sha === train ? "train/1" : "member/a", head_repository: { full_name: "ownmcp/ownmcp" }, status: "completed", conclusion: "failure", event, run_attempt: 2, html_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id + 1}` };
         return { body: { total_count: 1, workflow_runs: [run] }, next: undefined };
       }
+      if (url === `repos/ownmcp/ownmcp/compare/${train}...main?per_page=1`) return { body: { status: "identical" }, next: undefined };
+      if (url === `repos/ownmcp/ownmcp/contents/${ci.workflow}?ref=${train}`) return { body: { content: Buffer.from(JSON.stringify({ jobs: Object.fromEntries(ci.shapes[0].map((name, index) => [`job_${index}`, { name }])) })).toString("base64") }, next: undefined };
       const list = jobs[Number(/^repos\/ownmcp\/ownmcp\/actions\/runs\/(\d)\/jobs\?filter=latest&per_page=100$/u.exec(url)?.[1]) - 1];
       if (list === undefined) throw new Error(`unexpected request ${url}`);
       return { body: jobsPage(list[1]), next: undefined };
@@ -62,7 +72,17 @@ describe("the verdict on a train that asked for several Macs", () => {
     ["a Mac was green in an earlier attempt and the others leave again", [tester(first, "success", before), left(second), left(third)]],
     ["a Mac was green in an earlier attempt and GitHub has no other", [tester(first, "success", before), lost(second), lost(third)]],
   ])("passes when %s", async (_, requests) => {
-    expect((await judged(requests)).state).toBe("success");
+    expect((await judged([...requests, ...besides])).state).toBe("success");
+  });
+
+  const single = skipped(["platform 2", "platform 3"]);
+  test.each<[string, readonly Listed[], string]>([
+    ["passes", [tester(first), ...skipped(["platform / check ubuntu-latest"]), ...single], "success"],
+    ["passes, with a tree that a train had tested,", [...skipped(["platform"]), ...single], "success"],
+    ["fails, with a red Mac,", [tester(first, "failure"), ...skipped(["platform / check ubuntu-latest"]), ...single], "failure"],
+    ["fails, with a second Mac that was cancelled,", [tester(first), ...skipped(["platform / check ubuntu-latest", "platform 2"]), { name: "platform 3", conclusion: "cancelled" }], "failure"],
+  ])("%s on main, which asks for one Mac", async (_, jobs, state) => {
+    expect((await judged(jobs, "push")).state).toBe(state as "failure");
   });
 
   const nobody = `${first} did not run.`;
@@ -86,7 +106,7 @@ describe("the verdict on a train that asked for several Macs", () => {
     ["another job of the call tests", [left(first), left(second), tester("platform 3 / platform macos-latest-xlarge")], "holds the job platform 3 / platform macos-latest-xlarge"],
     ["two Macs have one name", [tester(first), tester(first), left(second)], `${first} ran 2 times.`],
   ])("fails when %s", async (_, requests, reason) => {
-    const { state, summary } = await judged(requests);
+    const { state, summary } = await judged([...requests, ...besides]);
     expect(state).toBe("failure");
     expect(summary).toContain(reason);
   });
@@ -119,6 +139,122 @@ describe("the retry of a train that asked for several Macs", () => {
   ])("%s", async (_, requests, expected) => {
     expect(await retried(requests)).toEqual([...expected]);
   });
+});
+
+describe("a tree on main that a train had tested on one of its Macs", () => {
+  const tree = "7a784e98c1f04b5d8e6f90a1b2c3d4e5f6a7b8c9";
+  const sha = "5e6f7a8b9c0d1e2f3a4b5c6d7e8f90a1b2c3d4e5";
+  const now = Date.parse("2026-12-25T14:00:00Z");
+  const source = (requests: readonly Listed[], others = succeeded(["tested tree"])) => ({
+    repo: "ownmcp/ownmcp",
+    branch: "main",
+    now,
+    get: (async (url) => {
+      const { pathname, searchParams } = new URL(url, "https://api.github.com/");
+      if (pathname.endsWith("/workflows/platform.yml/runs")) {
+        const pushed = { id: 6, event: "push", html_url: "https://github.com/ownmcp/ownmcp/actions/runs/6", head_sha: sha };
+        const ofTrain = { id: 7, event: "pull_request", html_url: "https://github.com/ownmcp/ownmcp/actions/runs/7", conclusion: "failure", head_sha: "a", head_branch: "train/1", head_repository: { full_name: "ownmcp/ownmcp" }, head_commit: { tree_id: tree } };
+        const listed = searchParams.get("event") === "pull_request" ? (searchParams.get("status") === "failure" ? [ofTrain] : []) : searchParams.has("head_sha") || searchParams.get("event") === "push" ? [pushed] : [];
+        return { body: { total_count: listed.length, workflow_runs: listed }, next: undefined };
+      }
+      if (pathname.endsWith("/pulls")) return { body: [{ head: { sha: "a" }, base: { ref: "main" } }], next: undefined };
+      if (pathname.endsWith("/commits")) return { body: [{ sha, commit: { tree: { sha: tree }, committer: { date: "2026-12-25T08:00:00Z" } } }], next: undefined };
+      if (pathname.endsWith("/runs/6/jobs")) return { body: jobsPage([...succeeded(["tested tree"]), ...skipped(["platform", "platform 2", "platform 3"])]), next: undefined };
+      if (pathname.endsWith("/runs/7/jobs")) return { body: jobsPage([...others, ...requests, ...besides]), next: undefined };
+      throw new Error(`unexpected request ${url}`);
+    }) satisfies Get,
+  });
+  const withoutCache: Listed = { ...tester(second), steps: [setUp, leaves("success"), [cacheRequest, "success"], done] };
+
+  test.each<[string, readonly Listed[], boolean, string]>([
+    ["the second Mac tested it", [left(first), tester(second), left(third)], true, "clear"],
+    ["the first Mac tested it and GitHub had no other", [tester(first), lost(second), lost(third)], true, "clear"],
+    ["the test is red", [left(first), tester(second, "failure"), left(third)], false, "untested"],
+    ["every Mac left", [left(first), left(second), left(third)], false, "untested"],
+    ["GitHub had no Mac", [lost(first), lost(second), lost(third)], false, "untested"],
+    ["the second Mac found an empty cache", [left(first), withoutCache, left(third)], false, "untested"],
+  ])("gets its answer when %s", async (_, requests, skips, state) => {
+    expect((await trainRunOn({ ...source(requests), workflow: macosTests.workflow, jobs: macosTests.jobs }, tree)) !== undefined).toBe(skips);
+    expect(decide(await readCommits({ ...source(requests), watched: macosTests }), now, macosTests).name).toBe(state as "clear");
+  });
+
+  test("needs its own Mac when another job of the train is red", async () => {
+    const requests = [left(first), tester(second), left(third)];
+    expect(await trainRunOn({ ...source(requests, [{ name: "tested tree", conclusion: "failure" }]), workflow: macosTests.workflow, jobs: macosTests.jobs }, tree)).toBeUndefined();
+  });
+});
+
+describe("the first step of each Mac", () => {
+  type Asked = { readonly id: number; readonly name: string; readonly status: string; readonly conclusion: string | null; readonly started_at: string; readonly runner_name: string | null };
+  const asked = (name: string, id: number, started_at: string, status = "in_progress", conclusion: string | null = null): Asked => ({ id, name, status, conclusion, started_at, runner_name: status === "queued" ? "" : `GitHub Actions ${id}` });
+  const own = asked(second, 20, "2026-12-24T20:13:28Z");
+  const earlier = asked(first, 30, "2026-12-24T20:13:03Z");
+  const later = asked(third, 10, "2026-12-24T20:13:39Z");
+
+  const leavesTest = async (answer: unknown, runner = own.runner_name): Promise<boolean> => {
+    const jobs = field(Bun.YAML.parse(await Bun.file(new URL("../.github/workflows/ci.yml", import.meta.url)).text()), "jobs");
+    const [step] = field(field(jobs, "platform_macos"), "steps") as readonly unknown[];
+    expect(field(step, "env")).toEqual({ GH_TOKEN: "${{ github.token }}" });
+    const requests: string[] = [];
+    const folder = await mkdtemp(join(tmpdir(), "first-mac-"));
+    const variables = join(folder, "env");
+    const server = Bun.serve({
+      port: 0,
+      fetch: ({ url, headers }) => {
+        const { pathname, search } = new URL(url);
+        requests.push(`${pathname}${search} ${headers.get("authorization")}`);
+        return answer instanceof Response ? answer : Response.json(answer);
+      },
+    });
+    try {
+      const env = { ...process.env, GH_TOKEN: "token", GITHUB_API_URL: `http://127.0.0.1:${server.port}`, GITHUB_REPOSITORY: "ownmcp/ownmcp", GITHUB_RUN_ID: "7", RUNNER_NAME: runner ?? "", GITHUB_ENV: variables };
+      const { exitCode } = await $`bash --noprofile --norc -eo pipefail -c ${String(field(step, "run"))}`.env(env).quiet().nothrow();
+      expect(requests).toEqual(["/repos/ownmcp/ownmcp/actions/runs/7/jobs?filter=latest&per_page=100 Bearer token"]);
+      expect((await Bun.file(variables).exists()) ? await Bun.file(variables).text() : "").toBe(exitCode === 0 ? "" : "LEFT_THE_TEST=true\n");
+      return exitCode !== 0;
+    } finally {
+      await server.stop(true);
+      await rm(folder, { recursive: true, force: true });
+    }
+  };
+
+  test.each<[string, readonly Asked[], boolean]>([
+    ["leaves the test to a Mac that started earlier", [own, earlier, later], true],
+    ["keeps the test when it started first", [own, later], false],
+    ["leaves the test to the smaller id after the same start", [own, { ...later, started_at: own.started_at }], true],
+    ["keeps the test with the smaller id after the same start", [own, { ...earlier, started_at: own.started_at }], false],
+    ["leaves the test when another Mac was green before", [own, asked(third, 10, "2026-12-24T19:24:13Z", "completed", "success")], true],
+    ["leaves the test when another Mac is green in the meantime", [own, asked(third, 10, "2026-12-24T20:13:39Z", "completed", "success")], true],
+    ["keeps the test when another Mac was red", [own, asked(first, 30, "2026-12-24T20:13:03Z", "completed", "failure")], false],
+    ["keeps the test when another Mac was lost", [own, asked(first, 30, "2026-12-24T20:11:18Z", "completed", "cancelled")], false],
+    ["keeps the test when the others wait", [own, asked(first, 30, "2026-12-24T20:11:18Z", "queued"), asked(third, 10, "2026-12-24T20:11:18Z", "queued")], false],
+    ["keeps the test beside an older job of another name", [own, asked("tested tree", 1, "2026-12-24T20:11:03Z", "completed", "success"), asked("platform 4 / platform macos-latest", 2, "2026-12-24T20:13:03Z"), asked("platform / platform macos-latest-xlarge", 3, "2026-12-24T20:13:03Z")], false],
+    ["keeps the test when the list lacks it", [earlier, later], false],
+    ["keeps the test when the list holds its runner twice", [own, { ...own, name: first, id: 21 }, { ...earlier, name: third }], false],
+    ["keeps the test when the list is empty", [], false],
+  ])("%s", async (_, jobs, expected) => {
+    expect(await leavesTest({ total_count: jobs.length, jobs })).toBe(expected);
+  });
+
+  test.each<[string, () => unknown]>([
+    ["refuses the list", () => new Response(JSON.stringify({ jobs: [own, earlier] }), { status: 403 })],
+    ["answers without a list", () => ({ message: "Not Found" })],
+    ["answers with half a list", () => new Response(JSON.stringify({ jobs: [own, earlier] }).slice(0, -9))],
+  ])("keeps the test when GitHub %s", async (_, answer) => {
+    expect(await leavesTest(answer())).toBe(false);
+  });
+
+  test("lets exactly one of three Macs test", async () => {
+    const all = [own, earlier, later];
+    const left = await Promise.all(all.map(async ({ runner_name }) => leavesTest({ jobs: all }, runner_name)));
+    expect(left).toEqual([true, false, true]);
+  });
+});
+
+test("the first step has the name that the verdict knows", async () => {
+  const jobs = field(Bun.YAML.parse(await Bun.file(new URL("../.github/workflows/ci.yml", import.meta.url)).text()), "jobs");
+  const steps = field(field(jobs, "platform_macos"), "steps");
+  expect(field(Array.isArray(steps) ? steps[0] : undefined, "name")).toBe(leaves("failure")[0]);
 });
 
 test("each job of the verdict checks out the list of the Macs", async () => {

@@ -68,7 +68,26 @@ test("only platform.yml calls ci.yml, and only after the job that knows a train 
       return isObject(jobs) ? Object.values(jobs).flatMap((job) => (field(job, "uses") === undefined ? [] : [{ workflow, needs: field(job, "needs"), uses: field(job, "uses"), with: field(job, "with"), permissions: field(job, "permissions") }])) : [];
     }),
   );
-  expect(called.flat()).toEqual([{ workflow: "platform.yml", needs: "tested", uses: "./.github/workflows/ci.yml", with: { platform: true }, permissions: { contents: "read" } }]);
+  const call = (inputs: object) => ({ workflow: "platform.yml", needs: "tested", uses: "./.github/workflows/ci.yml", with: { platform: true, ...inputs }, permissions: { actions: "read", contents: "read" } });
+  expect(called.flat()).toEqual([call({}), call({ request: 2 }), call({ request: 3 })]);
+});
+
+test("only a train asks for a second and a third Mac", async () => {
+  const jobs = field(Bun.YAML.parse(await Bun.file(new URL("platform.yml", workflows)).text()), "jobs");
+  expect([field(jobs, "platform_2"), field(jobs, "platform_3")].map((job) => [field(job, "name"), field(job, "if")])).toEqual([
+    ["platform 2", "github.event_name == 'pull_request'"],
+    ["platform 3", "github.event_name == 'pull_request'"],
+  ]);
+  expect(String(field(field(jobs, "tested"), "if"))).toContain("startsWith(github.head_ref, 'train/')");
+});
+
+test("a Mac that leaves the test runs no other step", async () => {
+  const steps = field(field(field(Bun.YAML.parse(await Bun.file(new URL("ci.yml", workflows)).text()), "jobs"), "platform_macos"), "steps");
+  const [first, ...later] = Array.isArray(steps) ? steps : [];
+  expect([field(first, "name"), field(first, "if")]).toEqual(["Leave the test to the first Mac", undefined]);
+  const afterRed = later.map((step) => String(field(step, "if"))).filter((condition) => /\b(?:always|cancelled|failure)\(\)/u.test(condition));
+  expect(afterRed.length).toBeGreaterThan(0);
+  for (const condition of afterRed) expect(condition).toMatch(/^(?:\$\{\{ )?[^|]+ && env\.LEFT_THE_TEST != 'true'(?: \}\})?$/u);
 });
 
 test("the macOS job asks main to fill each cache that it restores", async () => {
@@ -83,8 +102,10 @@ test("the macOS job asks main to fill each cache that it restores", async () => 
 test("a new push replaces the run of a pull request, and no other run replaces the push of a commit", async () => {
   const group = String(field(field(Bun.YAML.parse(await Bun.file(new URL("ci.yml", workflows)).text()), "concurrency"), "group"));
   const parts = [...group.matchAll(/\$\{\{(.*?)\}\}/gu)].map(([, part]) => part);
-  const of = (event_name: string, run_id: number, number?: number, run_attempt = 1) => new Function("github", `return [${parts.join(",")}].join("-");`)({ workflow: "platform", event_name, run_id, run_attempt, sha: "a", event: { pull_request: { number } } });
+  const of = (event_name: string, run_id: number, number?: number, run_attempt = 1, request?: number) => new Function("github", "inputs", `return [${parts.join(",")}].join("-");`)({ workflow: "platform", event_name, run_id, run_attempt, sha: "a", event: { pull_request: { number } } }, { request });
   expect(of("pull_request", 1, 440)).toBe(of("pull_request", 2, 440));
   expect(of("pull_request", 1, 440)).not.toBe(of("pull_request", 2, 441));
   expect(new Set([of("push", 1), of("schedule", 2), of("workflow_dispatch", 3), of("pull_request", 4, 440), of("pull_request", 4, 440, 2)]).size).toBe(5);
+  expect(new Set([1, 2, 3].map((request) => of("pull_request", 1, 440, 1, request))).size).toBe(3);
+  expect(of("pull_request", 1, 440, 1, 2)).toBe(of("pull_request", 2, 440, 1, 2));
 });
