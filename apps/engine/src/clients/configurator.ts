@@ -1,7 +1,8 @@
 import { alias, type Connected, type FileOperation, type Launch, launchOf, type LocalClient, localClients, type ManagedReason, type ObservedKind, type Step, type System, type Undone } from "@ownmcp/actions/clients";
 import type { CatalogError } from "@ownmcp/contracts/errors";
+import { defaultProfile, ProfileId } from "@ownmcp/contracts/profile";
 import { Context, Effect, Schema } from "effect";
-import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, digestOf, entryText, fingerprintOf, isSwitchedOff } from "./document.ts";
+import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, isSwitchedOff } from "./document.ts";
 import { asideOf, generationAt, identityOf, inodeOf, isRefusal, moveAside, type Observed, observe, publishVacant, removeFile, stage, stageOf } from "./files.ts";
 import type { Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, type Surroundings } from "./places.ts";
@@ -20,6 +21,7 @@ export type Settings = {
 };
 
 export type Configurator = {
+  readonly profileIn: (client: LocalClient) => Effect.Effect<string | undefined, CatalogError>;
   readonly connect: (request: { readonly client: LocalClient; readonly profile: string; readonly ready?: Effect.Effect<void, CatalogError> }) => Effect.Effect<Connected, CatalogError>;
   readonly undo: (request: { readonly client: LocalClient }) => Effect.Effect<Undone, CatalogError>;
   readonly reconcile: Effect.Effect<void, CatalogError>;
@@ -48,6 +50,8 @@ const kindOf = (seen: Seen, fingerprint: string): ObservedKind => (seen._tag ===
 
 const launchFlags = ["--client-profile", "--installation"];
 
+const isProfile = Schema.is(ProfileId);
+
 const isServed = (entry: Schema.Json | undefined, { command, args }: Launch) =>
   !isSwitchedOff(entry) && commandOf(entry) === command && argumentsOf(entry, launchFlags).length === args.length && launchFlags.every((flag) => argumentAfter(entry, flag) === argumentAfter({ args }, flag));
 
@@ -66,10 +70,10 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     return settings.command !== undefined && typeof profile === "string" && isServed(entry, launchOf(settings.command, profile, installation));
   };
 
-  const seenOf = (client: LocalClient, observed: Observed): Effect.Effect<Seen, CatalogError> => {
+  const seenOf = (client: LocalClient, observed: Observed, decode = decodeDocument): Effect.Effect<Seen, CatalogError> => {
     if (observed._tag === "Absent") return Effect.succeed(observed);
     if (observed._tag === "Unreadable") return Effect.fail({ _tag: "ConfigUnreadable" });
-    const decoded = decodeDocument(client.format, new TextDecoder().decode(observed.bytes));
+    const decoded = decode(client.format, new TextDecoder().decode(observed.bytes));
     if (decoded._tag === "Invalid") return Effect.fail({ _tag: "InvalidConfig", reason: decoded.reason });
     return Effect.succeed({ _tag: "File", fingerprint: decoded.entry === undefined ? undefined : fingerprintOf(decoded.entry), entry: decoded.entry, outdated: isOutdated(decoded.entry), digest: digestOf(observed.bytes), generation: observed.generation });
   };
@@ -164,6 +168,16 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       yield* journal.finish(id, { phase: "unresolved", outcome: kind });
       return { state: "unresolved", operation: id, destination: planned.path, observed: kind, step: addStep(client, wanted) };
     });
+
+  const profileIn: Configurator["profileIn"] = (client) => {
+    const file = destinationOf(client, system, settings.surroundings);
+    if (file === undefined) return Effect.succeed(undefined);
+    return Effect.map(Effect.flatMap(observe(file), (observed) => seenOf(client, observed, decodeLoosely)), (seen) => {
+      if (seen._tag !== "File" || settings.command === undefined || commandOf(seen.entry) !== settings.command) return undefined;
+      const named = argumentAfter(seen.entry, "--client-profile") ?? defaultProfile;
+      return isProfile(named) ? named : undefined;
+    });
+  };
 
   const connecting: Configurator["connect"] = ({ client, profile, ready = Effect.void }) =>
     Effect.gen(function* () {
@@ -290,5 +304,5 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const reconcile = Effect.flatMap(journal.open, (operations) => Effect.forEach(operations, (operation) => Effect.catchDefect(reconcileOne(operation), leftOpen(operation)), { discard: true }));
 
-  return { connect, undo, reconcile };
+  return { profileIn, connect, undo, reconcile };
 };

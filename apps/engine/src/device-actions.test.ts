@@ -36,7 +36,7 @@ const byHand: Connected & Undone = { state: "client_managed", destination, reaso
 
 const removed: Undone = { state: "removed", receipt: "secret-receipt", destination };
 
-const configurator = (connect: Effect.Effect<Connected, CatalogError>, undo: Effect.Effect<Undone, CatalogError>): Configurator => ({ connect: () => connect, undo: () => undo, reconcile: Effect.void });
+const configurator = (connect: Effect.Effect<Connected, CatalogError>, undo: Effect.Effect<Undone, CatalogError>): Configurator => ({ profileIn: () => Effect.succeed(undefined), connect: () => connect, undo: () => undo, reconcile: Effect.void });
 
 const working = configurator(Effect.succeed(applied), Effect.succeed(removed));
 
@@ -121,7 +121,7 @@ describe("the calls that change this device", () => {
       { setup },
     );
     expect(outcomes).toEqual([
-      ["client undo", "codex-cli", { kind: "failed", error: "ClientRegistrationChanged" }],
+      ["client undo", "codex-cli", { kind: "returned", state: "entry_left" }],
       ["client connect", "codex-cli", { kind: "returned", state: "client_managed", reason: "no_qualified_operation" }],
       ["client grant", stdio("work"), { kind: "failed", error: "SettingsConflict" }],
       ["client group", "ghost", { kind: "failed", error: "InputInvalid" }],
