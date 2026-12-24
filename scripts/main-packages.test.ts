@@ -12,6 +12,7 @@ type Attempt = { readonly age: number; readonly jobs?: Changed };
 
 const run = (id: number, ...attempts: readonly Attempt[]): Run => ({
   url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}`,
+  event: "push",
   jobsOfEveryAttempt: attempts.flatMap(({ age, jobs = {} }, index) =>
     packageJobs.flatMap((name): readonly Job[] => {
       const conclusion = name in jobs ? jobs[name] : "success";
@@ -181,7 +182,7 @@ describe("the report", () => {
 
   const reported = async (commits: readonly Commit[], issues: readonly Issue[] = [], events: Readonly<Record<string, string>> = {}, trains: Readonly<Record<string, Run>> = {}) => {
     const runs = commits.flatMap((commit) => commit.runs.map((run) => ({ sha: commit.sha, run, id: Number(run.url.split("/").at(-1)) })));
-    const listed = (entries: typeof runs) => entries.map(({ sha, run, id }) => ({ id, html_url: run.url, head_sha: sha, event: events[id] ?? "push" }));
+    const listed = (entries: typeof runs) => entries.map(({ sha, run, id }) => ({ id, html_url: run.url, head_sha: sha, head_commit: { timestamp: iso(commits.find((commit) => commit.sha === sha)?.landed ?? 0) }, event: events[id] ?? "push" }));
     const read: string[] = [];
     const get: Get = (url) => {
       read.push(url);
@@ -195,6 +196,9 @@ describe("the report", () => {
       }
       if (at.pathname.endsWith("/release.yml/runs")) {
         const sha = query.get("head_sha");
+        if (query.get("event") === "schedule" || query.get("event") === "workflow_dispatch") {
+          return Promise.resolve({ next: undefined, body: { workflow_runs: listed(runs).filter(({ event }) => event === query.get("event")).toReversed().slice(0, Number(query.get("per_page"))) } });
+        }
         if (query.get("event") === "pull_request") {
           const tested = Object.entries(trains).map(([tree, { url: page }]) => ({ id: Number(page.split("/").at(-1)), html_url: page, event: "pull_request", conclusion: "success", head_sha: tree, head_branch: "train/1", head_repository: { full_name: repo }, head_commit: { tree_id: tree } }));
           return Promise.resolve({ next: undefined, body: { total_count: tested.length, workflow_runs: tested } });
@@ -269,6 +273,24 @@ describe("the report", () => {
     const train = { [`tree of ${"c".repeat(40)}`]: run(7, { age: 6 * hour }) };
     expect((await reported([commit("c".repeat(40), 5 * hour, push)], [], {}, train)).state).toBe("clear");
     expect((await reported([commit("c".repeat(40), 5 * hour, push, run(8, { age: hour, jobs: red }))], [], { 8: "schedule" }, train)).state).toBe("red");
+  });
+
+  test.each([
+    ["stays red for a nightly run that failed after the train of the next commit started", 6, "red"],
+    ["is clear when the train of the next commit started after the nightly run had failed", 2, "clear"],
+  ])("%s", async (_, trainAge, expected) => {
+    const nightly = commit("b".repeat(40), 8 * hour, run(5, { age: 8 * hour }), run(8, { age: 4 * hour, jobs: red }));
+    const landed = commit("c".repeat(40), hour, run(9, { age: hour, jobs: all("skipped") }));
+    const trains = { [`tree of ${landed.sha}`]: run(7, { age: trainAge * hour }) };
+    const { state, written } = await reported([nightly, landed], [], { 8: "schedule" }, trains);
+    expect(state).toBe(expected as "red");
+    expect(JSON.stringify(written).includes("**Red** since [bbbbbbbb]")).toBe(expected === "red");
+  });
+
+  test("is clear when the train repairs a commit whose push run was red", async () => {
+    const broken = commit("b".repeat(40), 4 * hour, run(5, { age: 4 * hour, jobs: red }));
+    const landed = commit("c".repeat(40), hour, run(9, { age: hour, jobs: all("skipped") }));
+    expect((await reported([broken, landed], [], {}, { [`tree of ${landed.sha}`]: run(7, { age: 5 * hour }) })).state).toBe("clear");
   });
 
   test("ignores a pull request run on the same commit", async () => {

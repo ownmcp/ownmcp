@@ -4,13 +4,18 @@ import { isTrain } from "./train-merges.ts";
 
 const searched = 2 * 24 * 60 * 60 * 1000;
 
-export type Tested = { readonly get: Get; readonly repo: string; readonly branch: string; readonly workflow: string; readonly jobs: readonly string[]; readonly now: number };
+type Source = { readonly get: Get; readonly repo: string; readonly workflow: string; readonly now: number };
+type Tested = Source & { readonly branch: string; readonly jobs: readonly string[] };
 
-export const trainRunOn = async ({ get, repo, branch, workflow, jobs, now }: Tested, tree: string): Promise<unknown> => {
+export const greenTrainRuns = async ({ get, repo, workflow, now }: Source): Promise<readonly unknown[]> => {
   const since = new Date(now - searched).toISOString().slice(0, 19);
   const runs = await pages(get, `repos/${repo}/actions/workflows/${workflow}/runs?event=pull_request&status=success&created=%3E%3D${since}Z&per_page=100`, (body) => field(body, "workflow_runs"));
-  for (const run of runs) {
-    if (field(run, "conclusion") !== "success" || field(field(run, "head_commit"), "tree_id") !== tree || !isTrain(repo, field(run, "head_branch"), field(field(run, "head_repository"), "full_name"))) continue;
+  return runs.filter((run) => field(run, "conclusion") === "success" && isTrain(repo, field(run, "head_branch"), field(field(run, "head_repository"), "full_name")));
+};
+
+export const trainRunOn = async ({ get, repo, branch, jobs, ...source }: Tested, tree: string, runs = greenTrainRuns({ get, repo, ...source })): Promise<unknown> => {
+  for (const run of await runs) {
+    if (field(field(run, "head_commit"), "tree_id") !== tree) continue;
     const [owner, from] = [repo.split("/")[0], String(field(run, "head_branch"))];
     const pulls = await pages(get, `repos/${repo}/pulls?state=all&base=${branch}&head=${owner}:${encodeURIComponent(from)}&per_page=100`);
     if (!pulls.some((pull) => field(field(pull, "head"), "sha") === field(run, "head_sha") && field(field(pull, "base"), "ref") === branch)) continue;

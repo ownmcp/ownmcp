@@ -4,7 +4,7 @@ import { field, isObject } from "./github.ts";
 import { packageJobs } from "./main-packages.ts";
 
 const workflows = new URL("../.github/workflows/", import.meta.url);
-const packageGate = "${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) && (needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false') }}";
+const packageGate = "${{ !cancelled() && needs.inputs.outputs.macos != 'false' && (github.event_name != 'pull_request' || needs.inputs.result == 'success' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}";
 
 const macosJobs = async () => {
   const names = (await readdir(workflows)).filter((name) => name.endsWith(".yml")).sort();

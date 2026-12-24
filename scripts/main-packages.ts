@@ -1,16 +1,16 @@
 import { client, field, type Get, GitHubError, pages, type Post, workflowText } from "./github.ts";
-import { trainRunOn } from "./tested-trees.ts";
+import { greenTrainRuns, trainRunOn } from "./tested-trees.ts";
 
 export const packageJobs = ["package macos-latest", "update drill macos-latest"] as const;
 export const untestedAfter = 3 * 60 * 60 * 1000;
 
 type PackageJob = (typeof packageJobs)[number];
 export type Job = { readonly name: string; readonly attempt: number; readonly started: number; readonly ended: number | null; readonly conclusion: string | null };
-export type Run = { readonly url: string; readonly jobsOfEveryAttempt: readonly Job[] };
+export type Run = { readonly url: string; readonly event: string; readonly jobsOfEveryAttempt: readonly Job[] };
 export type Commit = { readonly sha: string; readonly landed: number; readonly runs: readonly Run[] };
 export type OldestFirst<T> = readonly T[];
 
-type Failure = { readonly name: PackageJob; readonly run: Run };
+type Failure = { readonly name: PackageJob; readonly run: Run; readonly ended: number };
 type Finding = { readonly commit: Commit; readonly tested: string | undefined; readonly since: OldestFirst<Commit> };
 export type State = { readonly name: "clear"; readonly tested: string | undefined } | ({ readonly name: "red"; readonly failures: readonly Failure[] } & Finding) | ({ readonly name: "untested" } & Finding);
 
@@ -27,17 +27,21 @@ const openFailures = ({ runs }: Commit): readonly Failure[] => {
     packageJobs.flatMap((name) =>
       run.jobsOfEveryAttempt
         .filter((job) => job.name === name && failed.has(job.conclusion) && !passing.some((pass) => (latest(pass, name)?.started ?? 0) > (job.ended ?? Infinity)))
-        .map(() => ({ name, run })),
+        .map(({ ended }) => ({ name, run, ended: ended ?? Infinity })),
     ),
   );
 };
+
+const staysOpen =
+  (later: OldestFirst<Commit>) =>
+  ({ name, run, ended }: Failure): boolean =>
+    run.event !== "push" && !later.some(({ runs }) => runs.some((pass) => passed(pass) && (pass.event !== "pull_request" || (latest(pass, name)?.started ?? 0) > ended)));
 
 export const decide = (commits: OldestFirst<Commit>, now: number): State => {
   const last = commits.findLastIndex(({ runs }) => runs.some(passed));
   const tested = commits[last]?.sha;
   for (const [index, commit] of commits.entries()) {
-    if (index < last) continue;
-    const failures = openFailures(commit);
+    const failures = index < last ? openFailures(commit).filter(staysOpen(commits.slice(index + 1))) : openFailures(commit);
     if (failures.length > 0) return { name: "red", commit, failures, tested, since: commits.slice(last + 1) };
   }
   const since = commits.slice(last + 1);
@@ -67,6 +71,7 @@ const readRun = async ({ get, repo }: Source, run: unknown): Promise<Run> => {
   const jobs = await pages(get, `repos/${repo}/actions/runs/${id(field(run, "id"), "run id")}/jobs?filter=all&per_page=100`, (body) => field(body, "jobs"));
   return {
     url: text(field(run, "html_url"), "run link"),
+    event: text(field(run, "event"), "event of a run"),
     jobsOfEveryAttempt: jobs.map((job): Job => {
       const conclusion = field(job, "conclusion") ?? null;
       return {
@@ -82,11 +87,13 @@ const readRun = async ({ get, repo }: Source, run: unknown): Promise<Run> => {
 
 const runsUrl = ({ repo }: Source): string => `repos/${repo}/actions/workflows/release.yml/runs`;
 
-const readCommit = async (source: Source, listed: unknown): Promise<Commit> => {
+const workflow = "release.yml";
+
+const readCommit = async (source: Source, listed: unknown, trains: Promise<readonly unknown[]>): Promise<Commit> => {
   const sha = text(field(listed, "sha"), "commit");
   const runs = (await pages(source.get, `${runsUrl(source)}?head_sha=${sha}&per_page=100`, (body) => field(body, "workflow_runs"))).filter((run) => field(run, "event") !== "pull_request");
   const tree = text(field(field(field(listed, "commit"), "tree"), "sha"), "tree");
-  const train = await trainRunOn({ ...source, workflow: "release.yml", jobs: packageJobs }, tree);
+  const train = await trainRunOn({ ...source, workflow, jobs: packageJobs }, tree, trains);
   if (train !== undefined) runs.push(train);
   return { sha, landed: time(field(field(field(listed, "commit"), "committer"), "date")), runs: await Promise.all(runs.map((run) => readRun(source, run))) };
 };
@@ -101,17 +108,25 @@ const firstPushed = async (source: Source): Promise<string | undefined> => {
   return text(field(Array.isArray(oldest) ? oldest[0] : undefined, "head_sha"), "commit of the oldest run");
 };
 
+const wholeRuns = async (source: Source, read: OldestFirst<Commit>): Promise<OldestFirst<Commit>> => {
+  const listed = await Promise.all(["schedule", "workflow_dispatch"].map(async (event) => field((await source.get(`${runsUrl(source)}?event=${event}&branch=${source.branch}&status=completed&per_page=3`)).body, "workflow_runs")));
+  const others = listed.flatMap((runs) => (Array.isArray(runs) ? runs : [])).filter((run) => !read.some(({ sha }) => sha === field(run, "head_sha")));
+  const commits = await Promise.all(others.map(async (run): Promise<Commit> => ({ sha: text(field(run, "head_sha"), "commit of a run"), landed: time(field(field(run, "head_commit"), "timestamp")), runs: [await readRun(source, run)] })));
+  return [...commits, ...read].toSorted((a, b) => a.landed - b.landed);
+};
+
 export const readCommits = async (source: Source): Promise<OldestFirst<Commit>> => {
   const first = await firstPushed(source);
   const newestFirst: Commit[] = [];
   if (first === undefined) return newestFirst;
+  const trains = greenTrainRuns({ ...source, workflow });
   for (let next: string | undefined = `repos/${source.repo}/commits?sha=${source.branch}&per_page=100`; next !== undefined; ) {
     const page = await source.get(next);
     if (!Array.isArray(page.body)) throw new GitHubError(`GitHub returned no commits for ${source.branch}.`);
     for (const listed of page.body) {
-      const commit = await readCommit(source, listed);
+      const commit = await readCommit(source, listed, trains);
       newestFirst.push(commit);
-      if (commit.runs.some(passed) || commit.sha === first) return newestFirst.toReversed();
+      if (commit.runs.some(passed) || commit.sha === first) return wholeRuns(source, newestFirst.toReversed());
     }
     next = page.next;
   }
