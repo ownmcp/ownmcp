@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import path from "node:path";
-import { Console, Context, Effect, Layer, type Scope } from "effect";
+import { Console, Context, Duration, Effect, Layer, type Scope } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { DesktopAppNotRunning } from "./errors.ts";
 import { type System, system } from "./system.ts";
@@ -9,19 +9,23 @@ const shells: { readonly [S in System]: string } = { darwin: "ownmcp-desktop", l
 
 export const desktopApp = (engine: string) => path.join(path.dirname(engine), shells[system]);
 
-export class DesktopApp extends Context.Service<DesktopApp, { readonly start: Effect.Effect<void, DesktopAppNotRunning, Scope.Scope> }>()("ownmcp/engine/DesktopApp") {
+export class DesktopApp extends Context.Service<DesktopApp, { readonly start: (window: Duration.Duration) => Effect.Effect<void, DesktopAppNotRunning, Scope.Scope> }>()("ownmcp/engine/DesktopApp") {
   static readonly layer = Layer.effect(this)(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const shell = desktopApp(process.execPath);
-      const command = ChildProcess.make(shell, ["--background"], { cwd: homedir(), detached: true, windowsHide: false, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      const args = ["--background"];
+      const started: Effect.Effect<unknown, unknown, Scope.Scope> =
+        system === "win32"
+          ? Effect.tryPromise(async () => (await import("@ownmcp/browser/windows")).startWithoutHandles(shell, args, homedir()))
+          : Effect.flatMap(spawner.spawn(ChildProcess.make(shell, args, { cwd: homedir(), detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" })), (handle) => handle.unref);
       return {
-        start: Console.error("Starting OwnMCP. Takes up to 10 seconds.").pipe(
-          Effect.andThen(spawner.spawn(command)),
-          Effect.flatMap((handle) => handle.unref),
-          Effect.mapError(() => new DesktopAppNotRunning()),
-          Effect.asVoid,
-        ),
+        start: (window) =>
+          Console.error(`Starting OwnMCP. Takes up to ${Duration.toSeconds(window)} seconds.`).pipe(
+            Effect.andThen(started),
+            Effect.mapError(() => new DesktopAppNotRunning()),
+            Effect.asVoid,
+          ),
       };
     }),
   );

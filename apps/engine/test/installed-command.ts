@@ -6,7 +6,7 @@ import { build, buildDevelopment, buildLaunchers, executable } from "../build.ts
 import { accountZone } from "../src/settings.ts";
 import { version } from "../src/version.ts";
 import { givenBy } from "./client-entry.ts";
-import { buildEngine, type Environment, isolatedEnvironment, onFinish, open, requestLines, row, run, scratch, script, startDaemon, stopPid, tracked, until, verdict } from "./harness.ts";
+import { answering, buildEngine, type Environment, isolatedEnvironment, onFinish, open, requestLines, row, run, scratch, script, startDaemon, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { endAll, long, processCount, type Target, targets } from "./installed-targets.ts";
 import { listsNoSite } from "./no-sites.ts";
 import { dataIn, entryArguments, stdioIn } from "./stdio-arguments.ts";
@@ -24,7 +24,9 @@ type Layout = {
 
 type Ran = Awaited<ReturnType<typeof run>>;
 
-const window = 11_000;
+const window = 26_000;
+
+const commandWindow = 31_000;
 
 const runtimes = ["bun", "node", "deno"].map(executable);
 
@@ -147,10 +149,10 @@ const installedLayout = (target: Target, label: string, root?: string): Layout =
 const commandRows = async (layout: Layout, env: Environment) => {
   const name = (text: string) => `${layout.label}: ${text}`;
   await layout.stop();
-  const status = await run([layout.command, "status", "show", "--json"], { env, cwd: unrelated("status"), timeoutMs: 30_000 });
+  const status = await run([layout.command, "status", "show", "--json"], { env, cwd: unrelated("status"), timeoutMs: 40_000 });
   const shells = await layout.shells();
   await row(name("status show through the command from an unrelated directory starts the desktop app once and reports the version and the command's resolved path"), async () =>
-    verdict(status.exitCode === 0 && status.ms < window && shells === 1 && status.stdout.trim() === reportedBy(layout), `${shown(status)}, ${shells} desktop apps, expected ${reportedBy(layout)}`),
+    verdict(status.exitCode === 0 && status.ms < commandWindow && shells === 1 && status.stdout.trim() === reportedBy(layout), `${shown(status)}, ${shells} desktop apps, expected ${reportedBy(layout)}`),
   );
 
   await row(name("the reported path answers a noun and verb from another unrelated directory while the desktop app runs, and no second desktop app starts"), async () => {
@@ -192,6 +194,45 @@ const commandRows = async (layout: Layout, env: Environment) => {
     const answer = JSON.stringify(answerTo(ran.stdout, 2));
     return verdict(ran.exitCode === 0 && answer.includes(`"structuredContent":${reportedBy(layout)}`), `${shown(ran)}, answer ${answer}`);
   });
+};
+
+const handingDownItsOutput = (command: readonly string[]) =>
+  process.platform === "win32" ? [process.execPath, path.join(import.meta.dir, "handing-parent.ts"), ...command] : ["/bin/sh", "-c", 'exec 9>&1; "$@"; exit $?', "sh", ...command];
+
+const outputRows = async (layout: Layout, env: Environment) => {
+  const read = async (command: readonly string[], input: { readonly stdin?: string; readonly closesInputAfter?: string } = {}) => {
+    await layout.stop();
+    const ran = await within(run(handingDownItsOutput(command), { env, cwd: unrelated("output"), ...input, timeoutMs: 30_000 }), 20_000, "The end of the output");
+    return { ran, shells: await layout.shells() };
+  };
+  const name = (entry: string) => `${layout.label}: the output of the ${entry} ends with it while the desktop app that it started runs on, also when its parent hands down one more handle of the pipe`;
+
+  await row(name("command"), async () => {
+    const { ran, shells } = await read([layout.command, "status", "show", "--json"]);
+    return verdict(ran.exitCode === 0 && ran.stdout.trim() === reportedBy(layout) && shells === 1, `${shown(ran)}, ${shells} desktop apps`);
+  });
+
+  await row(name("stdio entry"), async () => {
+    const { ran, shells } = await read([layout.stdio, ...entryArguments(dataIn(env))], { stdin: statusCall, closesInputAfter: '"id":2' });
+    return verdict(ran.exitCode === 0 && answerTo(ran.stdout, 2) !== undefined && shells === 1, `${shown(ran)}, ${shells} desktop apps`);
+  });
+
+  if (process.platform !== "win32") return;
+  const { startWithoutHandles } = await import("../../../packages/browser/windows.ts");
+  const entries: readonly (readonly [entry: string, executable: string, args: readonly string[]])[] = [
+    ["command", layout.command, ["status", "show"]],
+    ["stdio entry", layout.stdio, entryArguments(dataIn(env))],
+  ];
+  for (const [entry, executable, args] of entries) {
+    await row(`${layout.label}: the ${entry} starts the desktop app for a caller that has no console, no input and no output`, async () => {
+      await layout.stop();
+      startWithoutHandles(executable, args, unrelated("no-output"));
+      await until(() => answering(layout.engine, env), 20_000, "The answer of the engine that the desktop app starts");
+      const ran = await run([layout.command, "status", "show", "--json"], { env, timeoutMs: 40_000 });
+      const shells = await layout.shells();
+      return verdict(ran.exitCode === 0 && ran.stdout.trim() === reportedBy(layout) && shells === 1, `${shown(ran)}, ${shells} desktop apps`);
+    });
+  }
 };
 
 const entryRows = async (layout: Layout, env: Environment) => {
@@ -312,9 +353,9 @@ const sessionRows = async (layout: Layout, env: Environment) => {
     return verdict(ran.exitCode === 0 && ran.stdout.trim() === reportedBy(layout) && shells === 1, `${shown(ran)}, ${shells} desktop apps`);
   });
   await layout.stop();
-  await row(name("a remote shell without a display and without a running desktop app returns DesktopAppNotRunning within 11 s"), async () => {
-    const ran = await run([layout.command, "status", "show", "--json"], { env: withoutDisplay(env), timeoutMs: 30_000 });
-    return verdict(ran.exitCode === 3 && ran.ms < window && errorTag(ran.stdout) === "DesktopAppNotRunning", shown(ran));
+  await row(name("a remote shell without a display and without a running desktop app returns DesktopAppNotRunning within 31 s"), async () => {
+    const ran = await run([layout.command, "status", "show", "--json"], { env: withoutDisplay(env), timeoutMs: 40_000 });
+    return verdict(ran.exitCode === 3 && ran.ms < commandWindow && errorTag(ran.stdout) === "DesktopAppNotRunning", shown(ran));
   });
   await layout.stop();
 };
@@ -325,13 +366,13 @@ const unavailableRows = async (layout: Layout, env: Environment) => {
   const aside = `${layout.shell}.away`;
   await layout.move(layout.shell, aside);
   try {
-    await row(name("the stdio entry exits 3 within 11 s with DesktopAppNotRunning on stderr only while the desktop app cannot start"), async () => {
+    await row(name("the stdio entry exits 3 within 26 s with DesktopAppNotRunning on stderr only while the desktop app cannot start"), async () => {
       const ran = await run([layout.stdio], { env, stdin: statusCall, timeoutMs: 30_000 });
       return verdict(ran.exitCode === 3 && ran.ms < window && ran.stdout === "" && ran.stderr.includes("DesktopAppNotRunning"), shown(ran));
     });
-    await row(name("the command returns DesktopAppNotRunning as its structured error within 11 s while the desktop app cannot start"), async () => {
+    await row(name("the command returns DesktopAppNotRunning as its structured error within 31 s while the desktop app cannot start"), async () => {
       const ran = await run([layout.command, "status", "show", "--json"], { env, timeoutMs: 30_000 });
-      return verdict(ran.exitCode === 3 && ran.ms < window && errorTag(ran.stdout) === "DesktopAppNotRunning", shown(ran));
+      return verdict(ran.exitCode === 3 && ran.ms < commandWindow && errorTag(ran.stdout) === "DesktopAppNotRunning", shown(ran));
     });
   } finally {
     await layout.move(aside, layout.shell);
@@ -355,6 +396,7 @@ const runtimeRow = (env: Environment) =>
 const allRows = async (layout: Layout, env: Environment, sessions: boolean) => {
   onFinish(layout.stop);
   await commandRows(layout, env);
+  await outputRows(layout, env);
   await entryRows(layout, env);
   await environmentRows(layout, env);
   if (sessions) await sessionRows(layout, env);

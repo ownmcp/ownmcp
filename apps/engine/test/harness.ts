@@ -84,15 +84,24 @@ export const isolatedEnvironment = (): Environment => {
   return { ...inherited(), HOME: home };
 };
 
-export const run = async (command: readonly string[], options: { readonly env?: Environment; readonly cwd?: string; readonly stdin?: string; readonly timeoutMs?: number } = {}) => {
+export const run = async (command: readonly string[], options: { readonly env?: Environment; readonly cwd?: string; readonly stdin?: string; readonly closesInputAfter?: string; readonly timeoutMs?: number } = {}) => {
   const started = performance.now();
   const child = Bun.spawn([...command], { env: options.env ?? inherited(), ...(options.cwd === undefined ? {} : { cwd: options.cwd }), stdin: options.stdin === undefined ? "ignore" : "pipe", stdout: "pipe", stderr: "pipe" });
   if (options.stdin !== undefined && child.stdin !== undefined) {
     void child.stdin.write(options.stdin);
-    void child.stdin.end();
+    if (options.closesInputAfter === undefined) void child.stdin.end();
+    else void child.stdin.flush();
   }
+  const output = async () => {
+    let text = "";
+    for await (const part of child.stdout.pipeThrough(new TextDecoderStream())) {
+      text += part;
+      if (options.closesInputAfter !== undefined && text.includes(options.closesInputAfter)) void child.stdin?.end();
+    }
+    return text;
+  };
   const timer = setTimeout(() => child.kill("SIGKILL"), options.timeoutMs ?? 30_000);
-  const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]).finally(() => clearTimeout(timer));
+  const [stdout, stderr, exitCode] = await Promise.all([output(), child.stderr.text(), child.exited]).finally(() => clearTimeout(timer));
   return { stdout, stderr, exitCode, ms: Math.round(performance.now() - started) };
 };
 
