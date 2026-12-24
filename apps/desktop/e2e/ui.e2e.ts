@@ -221,4 +221,19 @@ test.describe("the dialog", () => {
     await page.mouse.click(...at);
     await expect(page.locator("#below")).toHaveText("1");
   });
+
+  test("the second half of a double click that opened it leaves it open", async ({ page }) => {
+    const { trigger, dialog, discarded } = view(page);
+    const box = await trigger.boundingBox();
+    if (box === null) throw new Error("The button has no box.");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(dialog).toBeFocused();
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await settle(page);
+    await expect(dialog).toBeVisible();
+    await expect(discarded).toHaveText("0 discarded");
+    await page.mouse.click(5, 5);
+    await expect(dialog).toHaveCount(0);
+  });
 });

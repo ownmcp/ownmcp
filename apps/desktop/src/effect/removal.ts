@@ -5,7 +5,7 @@ import { accountCopy } from "./account-copy.ts";
 import { CircleMinusIcon } from "./icons.ts";
 import { Logo } from "./logo.ts";
 import { Button } from "./ui/button.ts";
-import { DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
+import { DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
 import { DropdownMenu } from "./ui/dropdown-menu.ts";
 import { Icon } from "./ui/icon.ts";
 import { MoreHorizontalIcon } from "./ui/icons.ts";
@@ -39,13 +39,17 @@ export const RemovalContent = <Msg>(
     h,
     dialog,
     { closeLabel: accountCopy.close },
-    h.span.class("bg-muted flex size-10 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
+    h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
     DialogHeader(h).children(DialogTitle(h, dialog).children(accountCopy.removeTitle), DialogDescription(h, dialog).children(site === null ? label : accountCopy.removeWhich(label, site.label))),
-    h.dl.class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 leading-5").children(
-      h.dt.class("font-medium").children(accountCopy.ends),
-      h.dd.class("text-muted-foreground").children(accountCopy.endsText),
-      h.dt.class("font-medium").children(accountCopy.stays),
-      h.dd.class("text-muted-foreground").children(accountCopy.staysText),
+    DialogBody(
+      h,
+      { key: "facts", label: accountCopy.removeTitle },
+      h.dl.class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 leading-5").children(
+        h.dt.class("font-medium").children(accountCopy.ends),
+        h.dd.class("text-muted-foreground").children(accountCopy.endsText),
+        h.dt.class("font-medium").children(accountCopy.stays),
+        h.dd.class("text-muted-foreground").children(accountCopy.staysText),
+      ),
     ),
     DialogFooter(h).children(
       Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(accountCopy.cancel),

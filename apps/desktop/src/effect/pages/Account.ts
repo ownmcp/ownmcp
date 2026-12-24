@@ -1,13 +1,15 @@
 import { AccountList, AccountState } from "@ownmcp/contracts/grant";
+import { Bytes } from "@ownmcp/contracts/storage";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import { engine } from "$lib/shell.ts";
-import { listKnownAccounts, readSite, Site } from "../access/contract.ts";
+import { changeAccount, listKnownAccounts, readSite, Site } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
 import { inUse, removable, StateBadge, unmet } from "../account-state.ts";
 import { failureText, places } from "../catalog.ts";
 import { CopyButton, CopyText } from "../copy.ts";
+import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, offersRetry, seenIn, stoppedLine } from "../deletion.ts";
+import { DeleteData, Deletion, deletionOf, storedBytes } from "../deletion-run.ts";
 import { Hint } from "../hint.ts";
 import { AtSignIcon } from "../icons.ts";
 import { Limits } from "../limits.ts";
@@ -25,7 +27,7 @@ import { cn } from "../ui/utils.ts";
 import { waitingOrFailure } from "./lines.ts";
 import { inTurnResult, rereading } from "./reads.ts";
 
-const Found = Schema.Struct({ account: Schema.NullOr(AccountList.fields.accounts.value), site: Schema.NullOr(Site) });
+const Found = Schema.Struct({ account: Schema.NullOr(AccountList.fields.accounts.value), site: Schema.NullOr(Site), asked: Schema.Number });
 
 type Found = typeof Found.Type;
 
@@ -38,6 +40,11 @@ const AccountMessage = UiSchema.TaggedEnum({
   Failed: { failure: Schema.NullOr(Schema.String) },
   Toggled: { on: Schema.Boolean },
   ClickedRemove: {},
+  ClickedDelete: { entry: Entry },
+  ClickedAgain: {},
+  ReadForAgain: { found: Schema.NullOr(Found), focused: Part },
+  ChangedDeletion: { deletion: Schema.NullOr(Deletion), focused: Part },
+  Sized: { bytes: Schema.NullOr(Bytes) },
   Dismissed: {},
   Waited: {},
   Changed: { change: Change, state: Schema.NullOr(AccountState), failure: Schema.NullOr(Schema.String), found: Schema.NullOr(Found), focused: Part },
@@ -47,7 +54,8 @@ const AccountMessage = UiSchema.TaggedEnum({
 });
 
 const AccountEvents = UiSchema.TaggedEnum({
-  Named: { label: Schema.NullOr(Schema.String), removable: Schema.Boolean },
+  Named: { label: Schema.NullOr(Schema.String), offers: Schema.Array(Entry) },
+  Asked: { entry: Entry },
   Dismissed: {},
 });
 
@@ -57,18 +65,21 @@ const Model = Schema.Struct({
   refusal: Schema.NullOr(Schema.Struct({ change: Change, text: Schema.String })),
   pending: Schema.NullOr(Change),
   late: Schema.Boolean,
+  deletion: Schema.NullOr(Deletion),
+  bytes: Schema.NullOr(Bytes),
   copied: Schema.NullOr(Schema.Boolean),
 });
 
 type Model = typeof Model.Type;
 
 const readAccount = (selector: string) =>
-  Effect.flatMap(listKnownAccounts, (accounts): Effect.Effect<Found> => {
-    const account = accounts.find((held) => held.selector === selector) ?? null;
-    return account === null ? Effect.succeed({ account, site: null }) : Effect.map(readSite(account.integration), (site) => ({ account, site }));
+  Effect.suspend(() => {
+    const asked = performance.now();
+    return Effect.flatMap(listKnownAccounts, (accounts): Effect.Effect<Found> => {
+      const account = accounts.find((held) => held.selector === selector) ?? null;
+      return account === null ? Effect.succeed({ account, site: null, asked }) : Effect.map(readSite(account.integration), (site) => ({ account, site, asked }));
+    });
   });
-
-const leaving: ReadonlySet<string | null> = new Set(["use", "more", "limits", "times", "hint"]);
 
 const focusedPart = () => document.activeElement?.closest("[data-part]")?.getAttribute("data-part") ?? null;
 
@@ -78,7 +89,7 @@ class ChangeAccount extends Command.Service<ChangeAccount>()("ownmcp/ChangeAccou
 }) {
   static readonly layer = this.toLayer(({ account, label, change }) =>
     Effect.gen(function* () {
-      const done = yield* Effect.result(Effect.scoped(Effect.flatMap(engine, (client) => client[`account ${change}`]({ account }))));
+      const done = yield* Effect.result(changeAccount(change, account));
       const read = yield* inTurnResult(readAccount(account));
       return AccountMessage.Changed({
         change,
@@ -91,16 +102,37 @@ class ChangeAccount extends Command.Service<ChangeAccount>()("ownmcp/ChangeAccou
   );
 }
 
+class ReadAgain extends Command.Service<ReadAgain>()("ownmcp/ReadAgain", {
+  args: { selector: Schema.String },
+  success: AccountMessage,
+}) {
+  static readonly layer = this.toLayer(({ selector }) =>
+    Effect.map(inTurnResult(readAccount(selector)), (read) => (Result.isSuccess(read) ? AccountMessage.Read({ found: read.success, focused: focusedPart() }) : AccountMessage.Focused())),
+  );
+}
+
+class ReadForAgain extends Command.Service<ReadForAgain>()("ownmcp/ReadForAgain", {
+  args: { selector: Schema.String },
+  success: AccountMessage,
+}) {
+  static readonly layer = this.toLayer(({ selector }) => Effect.map(inTurnResult(readAccount(selector)), (read) => AccountMessage.ReadForAgain({ found: Result.isSuccess(read) ? read.success : null, focused: focusedPart() })));
+}
+
 const Use = Html.ref("Account.use", "div");
 
 const Back = Html.ref("Account.back", "a");
 
-const nameOf = ({ account, site }: Found) => (account === null ? null : (site?.label ?? account.label));
+const seenBy = ({ found, pending, deletion }: Pick<Model, "found" | "pending" | "deletion">) => {
+  const seen = seenIn(found, deletion);
+  return seen.account !== null && pending === "disconnect" ? { ...seen, state: "removing" as const } : seen;
+};
 
 const standing = (refusal: Model["refusal"], { account }: Found) => (refusal !== null && account !== null && unmet(refusal.change, account.state) ? refusal : null);
 
-const named = (found: Found | null, pending: Model["pending"]) =>
-  AccountEvents.Named({ label: found === null ? null : nameOf(found), removable: pending !== "disconnect" && found?.account != null && removable(found.account.state) });
+const named = (model: Pick<Model, "found" | "pending" | "deletion">) => {
+  const { account, state } = seenBy(model);
+  return AccountEvents.Named({ label: account === null ? null : (model.found?.site?.label ?? account.label), offers: entriesFor(state) });
+};
 
 const gone = <Msg>(h: Html.H<Msg>, dialog: DialogParts) =>
   Empty(h, { class: "max-md:px-0" }).children(
@@ -110,39 +142,61 @@ const gone = <Msg>(h: Html.H<Msg>, dialog: DialogParts) =>
 
 export const AccountNoDeps = Html.component({
   name: "Account",
-  props: Schema.Struct({ selector: Schema.String, waiting: Schema.NullOr(Schema.String), asking: Schema.Boolean }),
+  props: Schema.Struct({ selector: Schema.String, waiting: Schema.NullOr(Schema.String), asking: Schema.Boolean, entry: Entry }),
   model: Model,
   message: AccountMessage,
   events: AccountEvents,
 }).make({
-  init: () => ({ found: null, unread: null, refusal: null, pending: null, late: false, copied: null }),
+  init: () => ({ found: null, unread: null, refusal: null, pending: null, late: false, copied: null, deletion: null, bytes: null }),
   update: ($, message) => {
     const { found: before, refusal, pending } = $.model;
-    const show = (read: Found, focused: string | null, change: Partial<Model>) => {
-      const found = { account: read.account, site: read.site ?? before?.site ?? null };
-      const evolved = $.evolve({ ...change, found, refusal: standing(change.refusal ?? refusal, found) }).emit(named(found, change.pending === undefined ? pending : change.pending));
+    const refocused = (focused: string | null, change: Partial<Model>) => {
+      const next = { ...$.model, ...change };
+      const evolved = $.evolve(change).emit(named(next));
       const settled = () => AccountMessage.Focused();
-      if (found.account === null) return focused === null ? evolved : evolved.run(HtmlCommand.focus(Back, settled));
-      return leaving.has(focused) && !removable(found.account.state) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
+      const seen = seenBy(next);
+      if (seen.state === null) return next.found === null || focused === null ? evolved : evolved.run(HtmlCommand.focus(Back, settled));
+      const unused = !removable(seen.state);
+      const left = { use: unused, limits: unused, times: unused, hint: unused, more: entriesFor(seen.state).length === 0, again: !offersRetry(seen), details: seen.state === "deleting" };
+      return Object.entries(left).some(([part, gone]) => part === focused && gone) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
+    };
+    const show = (read: Found, focused: string | null, change: Partial<Model>) => {
+      const found = { ...read, site: read.site ?? before?.site ?? null };
+      return refocused(focused, { ...change, found, refusal: standing(change.refusal ?? refusal, found) });
     };
     const begin = (account: AccountList["accounts"][number], change: typeof Change.Type) =>
       $.evolve({ pending: change, late: false, refusal: null }).run(ChangeAccount.make({ account: account.selector, label: account.label, change }));
+    const deletes = (connected: boolean) => DeleteData.make({ account: $.props.selector, connected }).pipe(Command.asNoop);
     return AccountMessage.match(message, {
       Read: ({ found, focused }) => show(found, focused, { unread: null }),
-      Failed: ({ failure }) => $.evolve({ unread: failure }).emit(named(before, pending)),
+      Failed: ({ failure }) => $.evolve({ unread: failure }).emit(named($.model)),
       Toggled: ({ on }) => {
         const account = before?.account ?? null;
         return account === null || pending !== null ? $ : begin(account, on ? "resume" : "pause");
       },
       ClickedRemove: () => {
         const account = before?.account ?? null;
-        return account === null || pending === "disconnect" ? $ : begin(account, "disconnect").emit(named(before, "disconnect"));
+        return !$.props.asking || account === null || pending === "disconnect" ? $ : begin(account, "disconnect").emit(named({ ...$.model, pending: "disconnect" }));
       },
+      ClickedDelete: ({ entry }) => ($.props.asking && entriesFor(seenBy($.model).state).includes(entry) ? $.evolve({ refusal: null }).run(deletes(entry === "removeAndDelete")) : $),
+      ClickedAgain: () => (engineDeletes(seenBy($.model)) ? $.evolve({ refusal: null }).run(deletes(false)) : $.evolve({}).run(ReadForAgain.make({ selector: $.props.selector }))),
+      ReadForAgain: ({ found, focused }) => {
+        const shown = found === null ? $.evolve({}) : show(found, focused, { unread: null });
+        const seen = seenBy({ ...$.model, found: found ?? before });
+        if (engineDeletes(seen)) return shown.run(deletes(false));
+        const entry = entriesFor(seen.state).find((offered) => offered !== "remove");
+        return entry === undefined ? shown : shown.emit(AccountEvents.Asked({ entry }));
+      },
+      ChangedDeletion: ({ deletion, focused }) => {
+        const changed = refocused(focused, { deletion });
+        return deletion?.step === "stopped" && !deletion.over ? changed.run(ReadAgain.make({ selector: $.props.selector })) : changed;
+      },
+      Sized: ({ bytes }) => $.evolve({ bytes }),
       Dismissed: () => $.evolve({}).emit(AccountEvents.Dismissed()),
       Waited: () => $.evolve({ late: true }),
       Changed: ({ change, state, failure, found, focused }) => {
         const account = before?.account ?? null;
-        const answered: Found = { account: account === null ? null : { ...account, state: state ?? account.state }, site: null };
+        const answered: Found = { account: account === null ? null : { ...account, state: state ?? account.state }, site: null, asked: before?.asked ?? 0 };
         return show(found ?? answered, focused, { unread: null, refusal: failure === null ? null : { change, text: failure }, pending: pending === change ? null : pending });
       },
       ClickedCopy: () => $.evolve({ copied: null }).run(CopyText.make({ text: $.props.selector }).pipe(Command.map((done) => AccountMessage.Copied({ done })))),
@@ -150,18 +204,23 @@ export const AccountNoDeps = Html.component({
       Focused: () => $,
     });
   },
-  subscriptions: ({ props: { selector }, model: { pending, late } }) => [
+  subscriptions: ({ props: { selector, asking, entry }, model: { pending, late } }) => [
+    Subscription.make(`deletion ${selector}`, Stream.map(deletionOf(selector), (deletion) => AccountMessage.ChangedDeletion({ deletion, focused: focusedPart() }))),
+    ...(asking && entry !== "remove" ? [Subscription.make(`size ${selector}`, Stream.map(Stream.fromEffect(storedBytes(selector)), (bytes) => AccountMessage.Sized({ bytes })))] : []),
     Subscription.make(
       `account ${selector}`,
       rereading(readAccount(selector), places.account).pipe(Stream.map((read) => ("failure" in read ? AccountMessage.Failed({ failure: read.failure }) : AccountMessage.Read({ found: read.answer, focused: focusedPart() })))),
     ),
     ...(pending === "disconnect" && !late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
   ],
-  view: (h, { found, unread, refusal, pending, late, copied }) => {
-    const { waiting, asking } = h.props;
-    const account = found?.account ?? null;
+  view: (h, model) => {
+    const { found, unread, refusal, pending, late, copied, bytes } = model;
+    const { waiting, asking, entry } = h.props;
+    const seen = seenBy(model);
+    const { account, state } = seen;
     const site = found?.site ?? null;
-    const state = account === null ? null : pending === "disconnect" ? "removing" : account.state;
+    const told = DeletionRow(h, seen, { waits: waiting !== null, onAgain: AccountMessage.ClickedAgain() });
+    const offers = entriesFor(state);
     const use = state === null ? null : inUse(state);
     const page = (dialog: DialogParts) => {
       const usePanel = panel(h).key("use").ref(Use);
@@ -178,8 +237,8 @@ export const AccountNoDeps = Html.component({
             ),
         account === null
           ? null
-          : (use === null ? dialog.finalFocus(usePanel) : usePanel).class("outline-none").attrs({ "data-part": "use", tabindex: "-1" }).children(
-              state === "removing"
+          : (offers.length === 0 ? dialog.finalFocus(usePanel) : usePanel).class("outline-none").attrs({ "data-part": "use", tabindex: "-1" }).children(
+              told ?? (state === "removing"
                 ? row(h).key("removing").children(texts(h).children(h.p.class("text-sm leading-5 font-medium").children(accountCopy.removing), status(h).children(late ? accountCopy.removingLate : accountCopy.removingSoon)))
                 : use === null
                   ? row(h).key("unusable").children(h.p.class("text-sm leading-5 font-medium").children(accountCopy.unusable))
@@ -190,11 +249,12 @@ export const AccountNoDeps = Html.component({
                         onToggle: ({ checked }) => AccountMessage.Toggled({ on: checked }),
                         class: "data-readonly:cursor-not-allowed data-readonly:opacity-50",
                       }).attr("id", "account-use"),
-                    ),
+                    )),
             ),
-        account === null || site === null ? null : Limits(h, { key: `limits ${account.selector}`, props: { account: account.selector, state: account.state } }),
-        account === null || site === null ? null : Times(h, { key: `times ${account.selector}`, props: { account: account.selector, state: account.state, waits: waiting !== null } }),
-        account === null
+        account === null || site === null || state === null || !removable(state) ? null : Limits(h, { key: `limits ${account.selector}`, props: { account: account.selector, state: account.state } }),
+        account === null || site === null || state === null || !removable(state) ? null : Times(h, { key: `times ${account.selector}`, props: { account: account.selector, state: account.state, waits: waiting !== null } }),
+        account === null ? null : DataParts(h, seen),
+        account === null || state === "deleting"
           ? null
           : h.section.key("details").attrs({ "aria-labelledby": "account-details", "data-part": "details" }).class("flex flex-col gap-2").children(
               h.h2.attr("id", "account-details").class("text-muted-foreground text-xs leading-4 font-medium").children(accountCopy.details),
@@ -210,13 +270,17 @@ export const AccountNoDeps = Html.component({
                 ),
               ),
             ),
-        waitingOrFailure(h, found === null ? waiting : null, unread ?? refusal?.text ?? null),
+        waitingOrFailure(h, found === null ? waiting : null, unread ?? refusal?.text ?? stoppedLine(seen)),
         use === null || site === null ? null : Hint(h, { key: "hint", props: { sentence: accountCopy.hint(site.label) } }),
-        account === null ? null : RemovalContent(h, dialog, { label: account.label, site, waits: waiting !== null, onRemove: AccountMessage.ClickedRemove() }),
+        account === null || state === null
+          ? null
+          : entry === "remove"
+            ? RemovalContent(h, dialog, { label: account.label, site, waits: waiting !== null, onRemove: AccountMessage.ClickedRemove() })
+            : DeletionContent(h, dialog, { label: account.label, site, connected: entry === "removeAndDelete", bytes, waits: waiting !== null, onDelete: AccountMessage.ClickedDelete({ entry }) }),
       );
     };
-    return Dialog(h, { key: "remove", open: asking && use !== null, onClose: AccountMessage.Dismissed(), view: page });
+    return Dialog(h, { key: "remove", open: asking, onClose: AccountMessage.Dismissed(), view: page });
   },
 });
 
-export const Account = AccountNoDeps.pipe(Component.provide([ChangeAccount.layer, CopyText.layer]));
+export const Account = AccountNoDeps.pipe(Component.provide([ChangeAccount.layer, CopyText.layer, DeleteData.layer, ReadAgain.layer, ReadForAgain.layer]));

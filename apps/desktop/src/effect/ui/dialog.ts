@@ -6,6 +6,7 @@ import type * as View from "effect/ui/View"
 import { Button } from "./button.ts"
 import { Icon } from "./icon.ts"
 import { XIcon } from "./icons.ts"
+import { ScrollArea } from "./scroll-area.ts"
 import { cn } from "./utils.ts"
 
 export const dialogOverlayClass =
@@ -29,16 +30,22 @@ const presses = ["mousedown", "click"] as const
 const HoldSecondClick = Mount.make("ownmcp/HoldSecondClick", {}, (popup: HTMLElement) =>
   Effect.sync(() => {
     const dialog = popup.parentElement ?? popup
+    let pressed = false
     const hold = (event: MouseEvent) => {
       if (event.detail < 2) {
-        for (const press of presses) document.removeEventListener(press, hold, true)
-      } else if (!(event.target instanceof Node && dialog.contains(event.target))) {
+        for (const press of presses) window.removeEventListener(press, hold, true)
+      } else if (!pressed || !(event.target instanceof Node && dialog.contains(event.target))) {
         event.preventDefault()
         event.stopImmediatePropagation()
       }
     }
+    const watch = () => {
+      for (const press of presses) window.addEventListener(press, hold, true)
+    }
+    watch()
     dialog.addEventListener("click", () => {
-      for (const press of presses) document.addEventListener(press, hold, true)
+      pressed = true
+      watch()
     })
     return Component.noop
   }))
@@ -69,7 +76,7 @@ export const DialogContent = <Msg>(
   dialog.portal(h.div)?.children(
     dialog.backdrop(h.div.class(cn(dialogOverlayClass, "supports-backdrop-filter:backdrop-blur-none")))?.attr("data-slot", "dialog-overlay"),
     dialog
-      .popup(h.div.class(cn(dialogContentClass, options.class)))
+      .popup(h.div.class(cn(dialogContentClass, "flex max-h-[calc(100%-2rem)] flex-col", options.class)))
       .onMount(HoldSecondClick())
       .attr("data-slot", "dialog-content")
       .children(
@@ -81,6 +88,9 @@ export const DialogContent = <Msg>(
   )
 
 export const DialogHeader = <Msg>(h: Html.H<Msg>) => h.div.class(dialogHeaderClass).attr("data-slot", "dialog-header")
+
+export const DialogBody = <Msg>(h: Html.H<Msg>, options: { readonly key: string; readonly label: string }, ...children: ReadonlyArray<View.Content<NoInfer<Msg>>>) =>
+  ScrollArea(h, { key: options.key, label: options.label, class: "-mr-(--dialog-inset) flex min-h-0 flex-col", contentClass: "pr-(--dialog-inset)" }, ...children)
 
 export const DialogFooter = <Msg>(h: Html.H<Msg>) => h.div.class(dialogFooterClass).attr("data-slot", "dialog-footer")
 

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { bundled } from "../fixture.ts";
 import { askEngine, type Assistant, connectAssistant } from "./connections.ts";
 import { type Shell, shellFor } from "./shell.ts";
-import type { Held, Listening, Seeds, Start } from "./start.ts";
+import type { Held, Listening, Order, Seeds, Start } from "./start.ts";
 
 const entry = fileURLToPath(new URL("./engine.mts", import.meta.url));
 
@@ -23,14 +23,19 @@ const started = async (start: Start) => {
     if (done === true) throw new Error("The engine ended.");
     return value;
   };
+  const tell = (order: Order) => void child.stdin.write(`${JSON.stringify(order)}\n`);
   const { endpoint, installation }: Listening = JSON.parse(await said());
   return {
     endpoint,
     installation,
     hold: async (kind: Held) => {
-      child.stdin.write(`${kind}\n`);
+      tell({ do: "hold", kind });
       await said();
-      return { reached: said, release: () => void child.stdin.write("release\n") };
+      return { reached: said, release: () => tell({ do: "release" }) };
+    },
+    done: (order: Order) => {
+      tell(order);
+      return said();
     },
     stop: async () => {
       child.stdin.end();
@@ -44,6 +49,9 @@ export type Engine = {
   readonly selectorOf: (label: string) => Promise<string>;
   readonly sizeOf: (label: string) => Promise<number>;
   readonly hold: (kind: Held) => Promise<{ readonly reached: () => Promise<string>; readonly release: () => void }>;
+  readonly signIn: (subject: string, account?: string) => Promise<string>;
+  readonly block: (account: string) => Promise<string>;
+  readonly unblock: (account: string) => Promise<string>;
   readonly endpoint: () => string;
   readonly installation: () => string;
   readonly stop: () => Promise<void>;
@@ -87,6 +95,9 @@ export const test = base.extend<Fixtures, { script: string }>({
           return apparent;
         },
         hold: (kind) => running.hold(kind),
+        signIn: (subject, account) => running.done({ do: "signIn", subject, ...(account === undefined ? {} : { account }) }),
+        block: (account) => running.done({ do: "block", account }),
+        unblock: (account) => running.done({ do: "unblock", account }),
         endpoint: () => running.endpoint,
         installation: () => running.installation,
         stop: async () => {
