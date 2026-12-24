@@ -483,18 +483,22 @@ describe("runCase with the format mechanisms", () => {
     ]);
   });
 
-  test("rejects a write answered with the mismatch status of its condition as SessionChanged, and settles every other status by its predicates", async () => {
+  test("leaves a write answered with 401 or with the mismatch status of its condition unknown, also when the recipe declares that they have no effect, and settles every other status by its predicates", async () => {
     const conditioned = compiled((document) => {
       declareMechanisms(document);
       at(document, "operations", "sendMessage").condition = { provider: "the acting account in x-account", mismatch: 403 };
+      at(document, "operations", "sendMessage", "outcomes", 2).status = [401, 403, 409, 429];
     });
+    const refused = (status: number) => run(message({ status, json: { applied: false, token: "t1" } }, { expect: { error: "OutcomeUnknown", write: "maybe_committed" } }) as unknown as ReplayCase, conditioned);
     const verdicts = await Promise.all([
-      run(message({ status: 403 }, { expect: { error: "SessionChanged", write: "rejected" } }) as unknown as ReplayCase, conditioned),
+      refused(401),
+      refused(403),
       run(message({ status: 201, json: receipt("me", "t1") }, { expect: { result: { id: "m1" }, write: "committed" } }) as unknown as ReplayCase, conditioned),
       run(message({ status: 409, json: { applied: false, token: "t1" } }, { expect: { error: "UpstreamChanged", write: "rejected" } }) as unknown as ReplayCase, conditioned),
     ]);
     expect(verdicts.map((verdict) => ({ ...summary(verdict), calls: calls(verdict) }))).toEqual([
-      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ error: "SessionChanged", write: "rejected" }] },
+      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
       { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ result: { id: "m1" }, write: "committed" }] },
       { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ error: "UpstreamChanged", write: "rejected" }] },
     ]);
@@ -782,7 +786,7 @@ describe("runCase with the format mechanisms", () => {
     ]);
   });
 
-  test("fails a case whose repeat a zeroEffect outcome or the mismatch status rejects, and a case with a repeat on a read or on a rejected write", async () => {
+  test("fails a case whose repeat a zeroEffect outcome rejects, and a case with a repeat on a read or on a rejected write, and passes a repeat with the mismatch status", async () => {
     const repeated = (exchange: number, repeat: Node) => (replayCase: Node) => {
       at(replayCase, "exchanges", exchange).repeat = repeat;
     };
@@ -801,7 +805,7 @@ describe("runCase with the format mechanisms", () => {
     expect(Object.fromEntries(Object.entries(seen).map(([name, verdict]) => [name, { passed: verdict.passed, failures: summary(verdict).failures, repeated: verdict.repeated }]))).toEqual({
       used: { passed: true, failures: [], repeated: ["sendMessage"] },
       zeroEffect: { ...failed, repeated: ["sendMessage"] },
-      mismatch: { ...failed, repeated: ["sendMessage"] },
+      mismatch: { passed: true, failures: [], repeated: ["sendMessage"] },
       read: { ...failed, repeated: ["sendMessage"] },
       rejected: { ...failed, repeated: [] },
     });
@@ -823,9 +827,49 @@ describe("runCase with the format mechanisms", () => {
     const verdicts = [await run(unknown, without(412)), await run(unknown, without(409)), await run(lost)];
     expect(verdicts.map(({ passed, repeated }) => ({ passed, repeated }))).toEqual([
       { passed: true, repeated: ["sendMessage"] },
-      { passed: false, repeated: ["sendMessage"] },
+      { passed: true, repeated: ["sendMessage"] },
       { passed: true, repeated: ["sendMessage"] },
     ]);
+  });
+
+  describe.each([
+    ["with a token", false, "sendMessage"],
+    ["in the task single", true, "sendDirect"],
+  ] as const)("a committed repeat of a write %s", (_, single, id) => {
+    const direct = compiled((document) => {
+      const sending = structuredClone(at(document, "operations", "sendMessage"));
+      at(sending, "request", "body").value = { text: "{text}" };
+      delete at(sending, "request", "slots").token;
+      sending.outcomes = [{ status: 201, equal: { "#/conversationId": { from: "input", field: "conversation" } }, outcome: "committed" }];
+      at(document, "operations").sendDirect = sending;
+      at(document, "tools").send_direct = { description: "Sends a message in one request.", task: { kind: "single", operation: "sendDirect" } };
+    });
+    const replied = (messageId: string | null, storedAt = "10:00") => ({ status: 201, json: { ...receipt("a", "t-1"), conversationId: "c-1", messageId, storedAt } });
+    const first = replied("c-1-m4");
+    const repeatedWith = async (repeat: Node, lost = false) => {
+      const replayCase = caseOf("committed", (copy) => {
+        const writing = at(copy, "exchanges", 2);
+        Object.assign(writing, { reply: first, repeat });
+        if (lost) {
+          delete writing.reply;
+          copy.expect = { error: "OutcomeUnknown", write: "maybe_committed" };
+        }
+        if (!single) return;
+        at(writing, "request", "body").value = { text: "hello" };
+        Object.assign(copy, { tool: "send_direct", exchanges: [writing] });
+      });
+      const { passed, repeated } = await run(replayCase, direct);
+      return { passed, repeated };
+    };
+
+    test("passes with the result of the first reply, also when a field outside the projection differs", async () => {
+      expect({ same: await repeatedWith(first), later: await repeatedWith(replied("c-1-m4", "10:01")) }).toEqual({ same: { passed: true, repeated: [id] }, later: { passed: true, repeated: [id] } });
+    });
+
+    test("fails with the id of a second message, without a readable result, and when no first reply is recorded", async () => {
+      const failed = { passed: false, repeated: [id] };
+      expect({ second: await repeatedWith(replied("c-1-m5")), unreadable: await repeatedWith(replied(null)), lost: await repeatedWith(first, true) }).toEqual({ second: failed, unreadable: failed, lost: failed });
+    });
   });
 
   test("binds a cursor continuation to account, device, generation and input, and sends nothing for a stale or changed one", async () => {
