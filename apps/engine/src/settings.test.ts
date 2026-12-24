@@ -36,8 +36,8 @@ const gated = (gate: Gate) =>
       const inner = yield* SettingsStores;
       return {
         ...inner,
-        snapshot: (account: string) =>
-          Effect.tap(inner.snapshot(account), () =>
+        snapshot: (account, limits) =>
+          Effect.tap(inner.snapshot(account, limits), () =>
             Effect.suspend(() => {
               if (gate.passing === undefined) return Effect.void;
               if (gate.passing > 0) {

@@ -37,7 +37,7 @@ const served = <A, E>(program: (client: Client) => Effect.Effect<A, E, Scope.Sco
     return yield* Effect.scoped(Effect.flatMap(connected, program)).pipe(
       Effect.provide(layerActionsFor(caller).pipe(Layer.provideMerge(Layer.merge(layerProfiles(file).pipe(Layer.provide(layerNoPlatform)), layerNoPlatform)))),
       Effect.provideService(ClientConfigurator, configurator),
-      Effect.provideService(Installed, { known, ever: known, integrationOf: () => Option.none(), usable: () => [] }),
+      Effect.provideService(Installed, { known, ever: known, integrationOf: () => Option.none(), formerly: () => Option.none(), usable: () => [] }),
       (served) => (mirror === undefined ? served : Effect.provideService(served, Mirror, mirror)),
     );
   });

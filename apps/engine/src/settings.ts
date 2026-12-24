@@ -42,7 +42,7 @@ export interface Settings {
   readonly use: <A, E, R>(account: string, work: (stores: Stores) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | CatalogError, R>;
   readonly targets: (account: string) => Effect.Effect<Option.Option<ReadonlyArray<LimitTarget>>>;
   readonly permitted: <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
-  readonly snapshot: (account: string) => Effect.Effect<Snapshot, CatalogError | SqlError.SqlError>;
+  readonly snapshot: (account: string, limits: RecipeLimits) => Effect.Effect<Snapshot, CatalogError | SqlError.SqlError>;
   readonly limits: (account: string) => Effect.Effect<ReadonlyArray<LimitRow>, CatalogError | SqlError.SqlError | ShareExpired>;
   readonly activity: (request: ActivityRequest, reader: Actor) => Effect.Effect<ActivityPage, Unusable | SqlError.SqlError | InputInvalid | CursorExpired>;
 }
@@ -172,16 +172,14 @@ export const makeSettings = (device: SettingsDevice, limitsOf: (account: string)
       limits: rowsOf,
       activity: (request, reader) => device.use((sql) => makeActivity(sql, Rule).page(request, reader)),
       permitted: (account, work) => permitOf(account).withPermits(1)(work),
-      snapshot: (account) =>
-        Effect.flatMap(known(account), (limits) =>
-          device.use((sql) =>
-            Effect.gen(function* () {
-              const stores = storesIn(sql, limits);
-              const view = yield* stores.schedule.show(account);
-              const snapshot: Snapshot = { limits: yield* configured(stores, account, limits), schedule: { on: view.on, closedDates: view.closedDates, rules: view.rules.map(({ rule }) => rule) }, zone };
-              return snapshot;
-            }),
-          ),
+      snapshot: (account, limits) =>
+        device.use((sql) =>
+          Effect.gen(function* () {
+            const stores = storesIn(sql, limits);
+            const view = yield* stores.schedule.show(account);
+            const snapshot: Snapshot = { limits: yield* configured(stores, account, limits), schedule: { on: view.on, closedDates: view.closedDates, rules: view.rules.map(({ rule }) => rule) }, zone };
+            return snapshot;
+          }),
         ),
     };
     return settings;

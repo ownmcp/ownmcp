@@ -15,6 +15,7 @@ import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { type Disk, onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { fileCredentials, keyFile } from "../test/mirror-start.ts";
+import { changesOf } from "../test/recipe-changes.ts";
 import { actionOver, callAction, fixtureRecipe, fixtureRecipes, integration, openIntegration, platformAt, seedAccounts, shifted, storeRows } from "../test/platform-engine.ts";
 import { answerOf, assistantAt, closeAll, decodeAttempts, gate, grantedIn, inRegistry, until } from "../test/registered-accounts.ts";
 import { foldersIn, inFenceFile, keysIn, signedInAs, storesIn } from "../test/saved-accounts.ts";
@@ -521,6 +522,61 @@ describe("a person who repairs an account", () => {
     });
     const { root, engine, browser, account, scope, windows } = await afterUpdate("same-probe", updated);
     expect({ ended: stateOf(await engine.ends(await engine.start({ account }))), windows: browser.windows.length - windows, scope: scopeIn(root) }).toEqual({ ended: "connected", windows: 0, scope });
+  });
+
+  const changing = async (label: string) => {
+    const changes = changesOf();
+    return { ...(await withAnn(label, { follow: changes.follow })), ...changes };
+  };
+
+  test("while a new recipe arrives is asked, judged and saved by the recipe it began with, then the new one takes its place, and a sign-in that begins during the change runs on the new one", async () => {
+    const { root, engine, browser, account, replace } = await changing("replaced-in-repair");
+    const scope = scopeIn(root);
+    signedOut(root, account);
+    const attempt = await engine.start({ account });
+    await engine.waits(attempt);
+    const storing = gate();
+    const replacing = replace(otherProbe, storing.wait);
+    const during = await within(storing.reached, 300);
+    browser.signsIn("ann");
+    browser.closes();
+    const ended = stateOf(await engine.ends(attempt));
+    await storing.reached;
+    const kept = scopeIn(root) === scope;
+    const next = engine.start({ account });
+    const early = await within(next, 300);
+    storing.open();
+    await replacing;
+    const after = stateOf(await engine.ends(await next));
+    expect({ during, ended, kept, early, after, renewed: scopeIn(root) !== scope, folders: foldersIn(root).length }).toEqual({ during: "too late", ended: "connected", kept: true, early: "too late", after: "connected", renewed: true, folders: 1 });
+  });
+
+  test("while its recipe is withdrawn ends with RecipeRemoved, as a first sign-in does, their windows close, and no account and no folder comes or goes", async () => {
+    const { root, engine, browser, account, withdraw } = await changing("withdrawn-in-repair");
+    signedOut(root, account);
+    const repair = await engine.start({ account });
+    await engine.waits(repair);
+    const before = await savedOf(root, account);
+    await withdraw(fixtureRecipe);
+    const repaired = await engine.ends(repair);
+    const others = changesOf();
+    const first = await worldOf("withdrawn-in-add", { recipes: new Map([[integration, fixtureRecipe]]), follow: others.follow });
+    const adding = await first.engine.start({ integration });
+    await first.engine.waits(adding);
+    first.browser.signsIn("bob");
+    await others.withdraw(fixtureRecipe);
+    const added = await first.engine.ends(adding);
+    await until(async () => foldersIn(first.root).length === 0);
+    const later = [await engine.send({ account }), await engine.send({ integration }), await first.engine.send({ integration })];
+    expect({ repaired, added, later, open: [browser.openWindows(), first.browser.openWindows()], accounts: (await first.engine.list()).accounts, folders: foldersIn(first.root), after: await savedOf(root, account) }).toEqual({
+      repaired: { error: "RecipeRemoved" },
+      added: { error: "RecipeRemoved" },
+      later: [1, 2, 3].map(() => ({ error: "RecipeRemoved" })),
+      open: [0, 0],
+      accounts: [],
+      folders: [],
+      after: before,
+    });
   });
 
   test("while the account is disconnected gets a cancel by the engine, in the check and in the window, and nothing is written", async () => {
@@ -1164,7 +1220,7 @@ describe("an assistant", () => {
     const used: Array<string> = [];
     const attempt = Bun.randomUUIDv7();
     const using = (form: string) => () => Effect.sync(() => (used.push(form), { state: "checking" as const, attempt }));
-    const connects = Layer.succeed(Connects)({ start: using("start"), follow: using("follow"), present: using("present"), cancel: using("cancel"), running: Effect.succeed([{ attempt, integration, state: "waiting" }]), ended: () => Effect.void, repairs: () => Effect.succeed(false) });
+    const connects = Layer.succeed(Connects)({ start: using("start"), follow: using("follow"), present: using("present"), cancel: using("cancel"), running: Effect.succeed([{ attempt, integration, state: "waiting" }]), ended: () => Effect.void, repairs: () => Effect.succeed(false), between: (_, work) => work, removed: Effect.void });
     const profiles = layerProfiles(path.join(scratch("connect-assistant"), "profiles.json"));
     const seen = await Effect.gen(function* () {
       const client = yield* connected;

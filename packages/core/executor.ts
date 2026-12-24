@@ -22,7 +22,7 @@ export interface SessionRequest {
   readonly cookieHeaders?: Readonly<Record<string, CookieHeader>>;
   readonly subject?: SubjectCheck;
   readonly notAfter?: number;
-  readonly unpaused?: Effect.Effect<void, AccountPaused | ConnectionReplaced | AccountMarked | CoolingDown>;
+  readonly unpaused?: Effect.Effect<void, AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown>;
   readonly heard?: (reply: SessionReply) => Effect.Effect<void>;
 }
 
@@ -62,7 +62,9 @@ const marks = ["SignedOut", "AccountCheckpoint"] as const satisfies ReadonlyArra
 
 export class AccountMarked extends Schema.TaggedError<AccountMarked>()("AccountMarked", { account: Schema.String, mark: Schema.Literals(marks) }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
+export class RecipeWithdrawn extends Schema.TaggedError<RecipeWithdrawn>()("RecipeWithdrawn", { account: Schema.String }) {}
+
+export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
 
 export interface Executor {
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
