@@ -6,14 +6,14 @@ import { type AccountConnectRequest, AccountConnectState, type ConnectPhase } fr
 import { AccountList } from "@ownmcp/contracts/grant";
 import { type Executor, SessionChanged, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Clock, Deferred, Duration, Effect, Layer, Option, Result, Schema } from "effect";
+import { Clock, Deferred, Duration, Effect, Layer, Option, Result, Schema, Scope } from "effect";
 import { layerRegistered } from "../src/account-registry.ts";
 import { AccountSource, Recipes } from "../src/accounts.ts";
 import { Candidates } from "../src/candidates.ts";
 import { AccountLease, FolderKept, type SignInReport, type WindowEnd, WindowOpen } from "../src/dispatch.ts";
 import type { Endpoint } from "../src/endpoint.ts";
 import type { Enrolment } from "../src/engine.ts";
-import { type Instrument, layerChromeLease } from "../src/lease.ts";
+import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
 import type { FenceStore } from "../src/platform.ts";
 import { scratch } from "./harness.ts";
 import { actionOver, callAction, type FixtureOptions, fixtureLogo, fixtureRecipe, fixtureRecipes, fixtureSite, integration, json, platformAt, runDaemon, testEndpoint } from "./platform-engine.ts";
@@ -46,6 +46,7 @@ export const scriptedBrowser = (root: string) => {
     Effect.gen(function* () {
       const source = yield* AccountSource;
       const candidates = yield* Candidates;
+      const lifetime = yield* Scope.fork(yield* Effect.scope, "parallel");
       const knownAs = (key: string) =>
         Effect.gen(function* () {
           const held = (yield* source.current).find(({ account }) => account === key) ?? (yield* candidates.current).find(({ account }) => account === key);
@@ -110,6 +111,7 @@ export const scriptedBrowser = (root: string) => {
               if (gone !== undefined) Deferred.doneUnsafe(gone, Effect.fail(new SessionUnavailable({ account: key })));
             }),
           ),
+        fork: (_, work) => Effect.forkIn(work, lifetime),
       };
     }),
   );
@@ -168,7 +170,7 @@ export type Reply = AccountConnectState | { readonly error: string; readonly rea
 
 type Lease = { readonly lease: Layer.Layer<AccountLease, never, AccountSource | Recipes | Candidates | FenceStore> };
 
-export const chromeBrowser = (root: string, instrument?: Instrument): Lease => ({ lease: layerChromeLease(root, undefined, undefined, instrument).pipe(Layer.provide(BunServices.layer)) });
+export const chromeBrowser = (root: string, instrument?: Instrument, signsIn?: SignIn): Lease => ({ lease: layerChromeLease(root, signsIn, undefined, instrument).pipe(Layer.provide(BunServices.layer)) });
 
 export type ConnectOptions = { readonly chromes?: ReadonlyArray<InstalledChrome> | "installed"; readonly clock?: Clock.Clock; readonly fixture?: FixtureOptions; readonly recipes?: ReadonlyMap<string, CompiledRecipe> };
 
@@ -224,8 +226,8 @@ export const connectEngineAt = async (root: string, browser: Lease, { chromes = 
 
 export type ConnectEngine = Awaited<ReturnType<typeof connectEngineAt>>;
 
-export const connectedAs = async (engine: ConnectEngine, browser: ScriptedBrowser, subject: string, label?: string) => {
-  const attempt = await engine.start({ integration, ...(label === undefined ? {} : { label }) });
+export const connectedAs = async (engine: ConnectEngine, browser: ScriptedBrowser, subject: string, label?: string, site = integration) => {
+  const attempt = await engine.start({ integration: site, ...(label === undefined ? {} : { label }) });
   await engine.waits(attempt);
   browser.signsIn(subject);
   browser.closes();

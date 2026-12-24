@@ -11,10 +11,19 @@ import { stations } from "../../../../packages/browser/test/chrome.ts";
 import { suspended } from "../../../../packages/browser/test/hold.ts";
 import type { Enrolled } from "../../src/accounts.ts";
 import type { Grant } from "@ownmcp/contracts/grant";
+import { AccountTurns } from "../../src/account-turns.ts";
+import { Connects } from "../../src/connect.ts";
 import { AccountLease } from "../../src/dispatch.ts";
 import type { Endpoint } from "../../src/endpoint.ts";
-import type { Instrument } from "../../src/lease.ts";
-import { actionOver, chromeEnrolment, enrolled, enrolledOpen, errorClassOf, grantOver, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint } from "../platform-engine.ts";
+import { platformOf } from "../../src/engine.ts";
+import type { Instrument, SignIn } from "../../src/lease.ts";
+import { isConnected } from "../../src/publication-rule.ts";
+import { chromeBrowser, connectedAs, connectEngineAt, enrolmentWith, scriptedBrowser } from "../connect-engine.ts";
+import { actionOver, chromeEnrolment, enrolled, enrolledOpen, errorClassOf, type FixtureOptions, fixtureRecipe, grantOver, integration, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching } from "../platform-engine.ts";
+import { inRegistry } from "../registered-accounts.ts";
+import { foldersIn, inFenceFile, keysIn, storesIn } from "../saved-accounts.ts";
+import { siteRecipeWith } from "../edited-recipe.ts";
+import { closeByPerson, evaluateIn, settles, signedInAs } from "./person.ts";
 
 const roots: Array<string> = [];
 
@@ -290,5 +299,248 @@ describe("a write that lies in the pipe of a Chrome that hangs when the engine s
       }),
     );
     expect(observed).toEqual({ answer: expected, state: "maybe_committed", again: "OutcomeUnknown", sentAgain: 0, arrived: true });
+  }, 240_000);
+});
+
+describe("the stop of an engine while a person signs in", () => {
+  type Time = { readonly account: string; began: number | undefined; ended: number | undefined };
+
+  const timed = () => {
+    const watch = watching();
+    const times: Array<Time> = [];
+    const asked: Array<string> = [];
+    let since: number | undefined;
+    let hanging: ((pid: number) => Effect.Effect<unknown>) | undefined;
+    const instrument: Instrument = (account, chrome) =>
+      Effect.gen(function* () {
+        const time: Time = { account, began: undefined, ended: undefined };
+        times.push(time);
+        yield* Effect.forkDetach(Effect.andThen(chrome.stopped, Effect.sync(() => (time.ended = performance.now()))));
+        yield* Effect.addFinalizer(() => Effect.sync(() => (time.began = performance.now())));
+        const seen = yield* watch.instrument(account, chrome);
+        return {
+          ...seen,
+          call: (method, params, ...rest) => {
+            if (since !== undefined) asked.push(method);
+            const call = seen.call(method, params, ...rest);
+            return hanging === undefined || method !== "Runtime.evaluate" ? call : Effect.andThen(hanging(chrome.pid), call);
+          },
+        };
+      });
+    const last = () => {
+      const generation = watch.watched().at(-1);
+      if (generation === undefined) throw new Error("No Chrome started.");
+      return generation;
+    };
+    return {
+      instrument,
+      asked,
+      last,
+      hangs: Effect.asVoid(Effect.suspend(() => suspended(last().pid))),
+      allHang: Effect.suspend(() => Effect.forEach(watch.watched().filter(({ stopped }) => !stopped), ({ pid }) => suspended(pid), { discard: true })),
+      hangsAtNextProbe: Effect.gen(function* () {
+        const reached = yield* Deferred.make<void>();
+        const scope = yield* Effect.scope;
+        hanging = (pid) => Effect.andThen(Scope.provide(suspended(pid), scope), Deferred.succeed(reached, undefined));
+        return Deferred.await(reached);
+      }),
+      ends: () => times.filter(({ began }) => began !== undefined && since !== undefined && began >= since),
+      stopped: (name: string, stop: Effect.Effect<unknown>) =>
+        Effect.gen(function* () {
+          const from = performance.now();
+          since = from;
+          yield* stop;
+          const after = (at: number | undefined) => (at === undefined ? "never" : Math.round(at - from));
+          console.log(`the stop ${name} took ${after(performance.now())} ms, Chromes ended from and to ${JSON.stringify(times.flatMap(({ began, ended }) => (began === undefined || began < from ? [] : [[after(began), after(ended)]])))}`);
+        }),
+    };
+  };
+
+  const engineAt = (root: string, instrument?: Instrument, fixture?: FixtureOptions) =>
+    Effect.gen(function* () {
+      const scope = yield* Effect.acquireRelease(Scope.make(), (made) => Scope.close(made, Exit.void));
+      const context = yield* Scope.provide(Layer.build(platformOf(platformAt(root, fixture).place, enrolmentWith(chromeBrowser(root, instrument), "installed"))), scope);
+      const connects = Context.get(context, Connects);
+      const passes = (attempt: string, phase: "opening" | "waiting") => Effect.repeat(connects.follow(attempt, phase), { while: ({ state }) => state === phase });
+      return { connects, passes, turns: Context.get(context, AccountTurns), stop: Effect.exit(Scope.close(scope, Exit.void)) };
+    });
+
+  const leftIn = (root: string) => ({ folders: foldersIn(root), stores: storesIn(root), keys: keysIn(root), rows: ["candidate", "removal"].map((table) => inFenceFile(root, `SELECT count(*) FROM ${table}`)[0]?.[0]) });
+
+  const nothing = { folders: [], stores: [], keys: [], rows: [0, 0] };
+
+  const onlyOf = (account: string) => ({ folders: [account], stores: [account], keys: [account], rows: [0, 0] });
+
+  const holdersIn = (root: string, folder: string) => Effect.map(processTable(), (rows) => holdersOf(process.platform, rows, accountLayout(root, folder).profile).holders.map(({ pid }) => pid));
+
+  const afterNextStart = (root: string) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* engineAt(root);
+        yield* Effect.promise(() => settles(async () => leftIn(root).rows.every((count) => count === 0), "The end of what an attempt left").catch(() => undefined));
+        return leftIn(root);
+      }),
+    );
+
+  const savedOf = async (root: string) => ({ rows: await inRegistry(root, ({ known }) => known), identities: inFenceFile(root, "SELECT * FROM identity") });
+
+  const others = { a: "site-of-a", b: "site-of-b" } as const;
+
+  const recipes = new Map([
+    [integration, fixtureRecipe],
+    [others.a, fixtureRecipe],
+    [others.b, siteRecipeWith({ tools: { whoami_of_b: fixtureRecipe.document.tools["whoami"] } })],
+  ]);
+
+  const savedWithoutChrome = async (root: string, person: keyof typeof others, site: string = integration) => {
+    const browser = scriptedBrowser(root);
+    const engine = await connectEngineAt(root, browser, { recipes });
+    const account = await connectedAs(engine, browser, person, undefined, site);
+    await engine.stop();
+    rmSync(accountLayout(root, account).root, { recursive: true, force: true });
+    return account;
+  };
+
+  const signInOf: SignIn = ({ subject, evaluate }) => (subject === "a" || subject === "b" ? Effect.asVoid(evaluate(signedInAs(subject))) : Effect.void);
+
+  const signsIn = async (seen: ReturnType<typeof timed>, origin: string) => {
+    const generation = seen.last();
+    const at = { generation, page: generation.made.at(-1) ?? "" };
+    await settles(async () => (await evaluateIn(at, "location.origin")) === origin, "The page of the sign-in window");
+    await evaluateIn(at, signedInAs("a"));
+    return () => closeByPerson(generation, at.page);
+  };
+
+  const closesUntil = (closes: () => Promise<void>, reached: Effect.Effect<unknown>) => Effect.raceFirst(reached, Effect.forever(Effect.andThen(Effect.promise(() => closes().catch(() => undefined)), Effect.sleep(Duration.seconds(1)))));
+
+  test("after the person cancelled it waits for the Chrome that hangs, and leaves no Chrome and no file of the attempt", async () => {
+    const root = temporary();
+    const seen = timed();
+    const observed = await onSite(
+      Effect.gen(function* () {
+        const engine = yield* engineAt(root, seen.instrument);
+        const { attempt } = yield* engine.connects.start({ integration });
+        yield* engine.passes(attempt, "opening");
+        const [folder = ""] = foldersIn(root);
+        yield* seen.hangs;
+        const open = (yield* holdersIn(root, folder)).length > 0;
+        yield* engine.connects.cancel(attempt);
+        yield* Effect.sleep(Duration.millis(500));
+        yield* seen.stopped("after a cancel", engine.stop);
+        return { open, left: yield* holdersIn(root, folder), files: leftIn(root) };
+      }),
+    );
+    expect(observed).toEqual({ open: true, left: [], files: nothing });
+  }, 240_000);
+
+  test.each(["an account is added", "an account is repaired"] as const)("with an open window while %s answers follow before a Chrome that hangs has ended, asks that Chrome for nothing and leaves only what was saved", async (purpose) => {
+    const root = temporary();
+    const repaired = purpose === "an account is repaired" ? await savedWithoutChrome(root, "a") : undefined;
+    const before = repaired === undefined ? undefined : await savedOf(root);
+    const seen = timed();
+    const observed = await onSite(
+      Effect.gen(function* () {
+        const engine = yield* engineAt(root, seen.instrument);
+        const { attempt } = yield* engine.connects.start(repaired === undefined ? { integration } : { account: repaired });
+        yield* engine.passes(attempt, "opening");
+        const [folder = ""] = foldersIn(root);
+        yield* seen.hangs;
+        const following = yield* Effect.forkScoped(engine.connects.follow(attempt, "waiting"));
+        yield* Effect.sleep(Duration.millis(200));
+        const stopping = yield* Effect.forkScoped(seen.stopped(`while ${purpose}`, engine.stop));
+        const { attempt: _, ...end } = yield* Fiber.join(following);
+        const early = seen.ends().every(({ ended }) => ended === undefined) && stopping.pollUnsafe() === undefined;
+        yield* Fiber.join(stopping);
+        return { end, early, asked: seen.asked, left: yield* holdersIn(root, folder), files: leftIn(root), next: yield* afterNextStart(root) };
+      }),
+    );
+    const files = repaired === undefined ? nothing : onlyOf(repaired);
+    expect(observed).toEqual({ end: { state: "cancelled", by: "engine" }, early: true, asked: [], left: [], files, next: files });
+    if (before !== undefined) expect(await savedOf(root)).toEqual(before);
+  }, 240_000);
+
+  test("ends its Chrome beside the Chromes of two other accounts that hang, although a write is still open", async () => {
+    const root = temporary();
+    const a = await savedWithoutChrome(root, "a", others.a);
+    const b = await savedWithoutChrome(root, "b", others.b);
+    const seen = timed();
+    const observed = await onSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const engine = yield* Effect.acquireRelease(
+          Effect.promise(() => connectEngineAt(root, chromeBrowser(root, seen.instrument, signInOf), { chromes: "installed", recipes })),
+          ({ stop }) => Effect.promise(stop),
+        );
+        const read = yield* Effect.promise(() => actionOver(engine.target, "tool call", { tool: "whoami_of_b", account: b, input: {} }));
+        const reply = yield* site.hold("send", "after");
+        const sending = actionOver(engine.target, "tool call", { tool: "send_message", account: a, intentId: "i-1", input: { conversation: "c-1", text: "still open" } });
+        yield* reply.reached;
+        const attempt = yield* Effect.promise(() => engine.start({ integration }));
+        yield* Effect.promise(() => engine.waits(attempt));
+        const folders = foldersIn(root);
+        yield* seen.allHang;
+        yield* seen.stopped("with two more accounts and an open write", Effect.promise(engine.stop));
+        const ends = seen.ends();
+        const overlap = Math.max(...ends.map(({ began = Infinity }) => began)) < Math.min(...ends.map(({ ended = 0 }) => ended));
+        const left = yield* Effect.forEach(folders, (folder) => holdersIn(root, folder));
+        yield* reply.release;
+        const write = yield* Effect.promise(() => sending);
+        return { read: Result.isSuccess(read), write: Result.isFailure(write), accounts: new Set(ends.map(({ account }) => account)).size, overlap, left: left.flat() };
+      }),
+    );
+    expect(observed).toEqual({ read: true, write: true, accounts: 3, overlap: true, left: [] });
+  }, 240_000);
+
+  test("during the check of a Chrome that hangs leaves nothing of the attempt, and removes its files after that Chrome has ended", async () => {
+    const root = temporary();
+    const seen = timed();
+    const observed = await onSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const engine = yield* engineAt(root, seen.instrument);
+        const { attempt } = yield* engine.connects.start({ integration });
+        yield* engine.passes(attempt, "opening");
+        const [folder = ""] = foldersIn(root);
+        const closes = yield* Effect.promise(() => signsIn(seen, site.origin));
+        const hangs = yield* seen.hangsAtNextProbe;
+        yield* closesUntil(closes, hangs);
+        const { state } = yield* engine.connects.follow(attempt);
+        const { chrome } = seen.last();
+        yield* seen.stopped("during the check", engine.stop);
+        const { step } = yield* chrome.stopped;
+        return { state, asked: step > 1, left: yield* holdersIn(root, folder), files: leftIn(root), next: yield* afterNextStart(root), rows: (yield* Effect.promise(() => savedOf(root))).rows };
+      }),
+    );
+    expect(observed).toEqual({ state: "checking", asked: true, left: [], files: nothing, next: nothing, rows: [] });
+  }, 240_000);
+
+  test("during the publication waits for it although the Chrome ended before, and the account is complete after the next start", async () => {
+    const root = temporary();
+    const seen = timed();
+    const observed = await onSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const publishing = yield* Deferred.make<void>();
+        const executed = (_: string, text: string) => void (text.includes("FROM identity WHERE subject") && Deferred.doneUnsafe(publishing, Exit.void));
+        const engine = yield* engineAt(root, seen.instrument, { executed });
+        const { attempt } = yield* engine.connects.start({ integration });
+        yield* engine.passes(attempt, "opening");
+        const [folder = ""] = foldersIn(root);
+        const turn = yield* Deferred.make<void>();
+        yield* Effect.forkScoped(engine.turns.inTurn(folder, Deferred.await(turn)));
+        const closes = yield* Effect.promise(() => signsIn(seen, site.origin));
+        yield* closesUntil(closes, Deferred.await(publishing));
+        yield* seen.last().chrome.stopped;
+        const stopping = yield* Effect.forkScoped(seen.stopped("during the publication", engine.stop));
+        yield* Effect.sleep(Duration.millis(500));
+        const waits = stopping.pollUnsafe() === undefined;
+        yield* Deferred.succeed(turn, undefined);
+        yield* Fiber.join(stopping);
+        const { rows, identities } = yield* Effect.promise(() => savedOf(root));
+        return { waits, left: yield* holdersIn(root, folder), files: leftIn(root), next: yield* afterNextStart(root), complete: [rows.map((row) => [row.account, isConnected(row)]), identities.length], folder };
+      }),
+    );
+    const { folder, ...rest } = observed;
+    expect(rest).toEqual({ waits: true, left: [], files: onlyOf(folder), next: onlyOf(folder), complete: [[[folder, true]], 1] });
   }, 240_000);
 });
