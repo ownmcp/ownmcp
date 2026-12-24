@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import { engineEndpoint, run } from "../test/harness.ts";
+import { enrolled, entryEngine, fixtureSite, grantOver } from "../test/platform-engine.ts";
 import { socketIn } from "./endpoint.ts";
 import type { Duplex } from "./session.ts";
 import { listenSocket } from "./socket.ts";
@@ -35,14 +36,25 @@ const answered = async (duplex: Duplex, peer: Peer) => {
 
 const answer = (frame: (id: number) => Uint8Array): Peer => (duplex, id) => void duplex.write(frame(id)).catch(() => undefined);
 
+const statusAlone = (): Peer => {
+  let asked = 0;
+  return (duplex, id) => void ((asked += 1) === 1 ? duplex.write(exitFrame(id, { version })).catch(() => undefined) : undefined);
+};
+
 const peers: { readonly [name: string]: Peer | "end" } = {
   "a valid reply": answer((id) => exitFrame(id, { version })),
+  "a valid reply and silence to the setup": statusAlone(),
   "an immediate end of input": "end",
   silence: () => undefined,
   "a corrupt reply": answer(() => new TextEncoder().encode("\u0000not a frame\n")),
   "a wrong correlation": answer((id) => exitFrame(id + 1, { version })),
   "an invalid release": answer((id) => exitFrame(id, { version: "01.0.0" })),
   "a reply without a release": answer((id) => exitFrame(id, {})),
+};
+
+const doctorAt = async (env: { readonly [name: string]: string }) => {
+  const doctor = await run([process.execPath, entry, "doctor", "--json"], { env });
+  return { exitCode: doctor.exitCode, ...JSON.parse(doctor.stdout) };
 };
 
 const serve = async (socket: string, peer: Peer | "end") => {
@@ -75,7 +87,7 @@ const support = (engine: string, engineVersion: string | null) =>
   `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: engineVersion, managed_registration: "unknown", provider_session: "unknown", store: engine === "answering" && process.platform === "darwin" ? "locked" : "unknown", relay_link: "unknown" })}\n`;
 
 describe.skipIf(process.platform === "win32")("doctor --json against a private endpoint", () => {
-  test("connects and reports answering only for a valid reply, and not answering for silence, an end of input, a corrupt reply, a wrong correlation and an invalid release", async () => {
+  test("connects and reports answering only for a valid reply, also when nothing answers the setup, and not answering for silence, an end of input, a corrupt reply, a wrong correlation and an invalid release", async () => {
     const home = fs.mkdtempSync(path.join("/tmp", "ownmcp-route-"));
     cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }));
     const env = { PATH: process.env.PATH ?? "", HOME: home };
@@ -89,7 +101,8 @@ describe.skipIf(process.platform === "win32")("doctor --json against a private e
     }
     const quiet = (engine: string, engineVersion: string | null, exitCode: number) => ({ connected: true, exitCode, stdout: support(engine, engineVersion), stderr: "" });
     expect(seen).toEqual({
-      "a valid reply": quiet("answering", version, 0),
+      "a valid reply": { ...quiet("answering", version, 0), stderr: expect.stringContaining("cannot read the answer of client setup") },
+      "a valid reply and silence to the setup": quiet("answering", version, 0),
       "an immediate end of input": quiet("not_answering", null, 1),
       silence: quiet("not_answering", null, 1),
       "a corrupt reply": quiet("not_answering", null, 1),
@@ -98,4 +111,24 @@ describe.skipIf(process.platform === "win32")("doctor --json against a private e
       "a reply without a release": { ...quiet("not_answering", null, 1), stderr: expect.stringContaining("cannot read the answer of status show") },
     });
   }, 120_000);
+
+  test("names the store of the only account once a read has opened it", async () => {
+    const made = () => {
+      const directory = fs.mkdtempSync(path.join("/tmp", "ownmcp-support-"));
+      cleanups.push(() => fs.rmSync(directory, { recursive: true, force: true }));
+      return directory;
+    };
+    const engine = await entryEngine(made, [enrolled("a")], fixtureSite());
+    const seen = async () => {
+      await grantOver(engine.target, { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "read" }, newTools: "level", known: [], entries: [] }, ["a"]);
+      const before = await doctorAt(engine.env);
+      const client = await engine.stdio("default");
+      const read = await client.callTool({ name: "get_conversation", arguments: { account: "a", id: "c-1" } });
+      return { before, read: read.isError ?? false, after: await doctorAt(engine.env) };
+    };
+    const { before, read, after } = await seen().finally(engine.stop);
+    const document = { exitCode: 0, format: "ownmcp-support@1", doctor_version: version, engine: "answering", engine_version: version, managed_registration: "unknown", provider_session: "unknown", relay_link: "not_configured" };
+    const held = process.platform === "darwin" ? "locked" : undefined;
+    expect({ before, read, after }).toEqual({ before: { ...document, store: held ?? "unknown" }, read: false, after: { ...document, store: held ?? "ready" } });
+  }, 60_000);
 });
