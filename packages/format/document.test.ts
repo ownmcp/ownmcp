@@ -369,20 +369,23 @@ describe("validateRecipe", () => {
     expect(twins({ request: { query, slots } }, { request: { query, slots: { echo: slots.echo, id: slots.id } } })).toEqual([]);
   });
 
-  test("refuses two cached single tools whose bodies send the same form fields or JSON members in another order", () => {
+  test("refuses two cached single tools whose requests send the same form fields, JSON members or tuple members in another order", () => {
     const posting = (first: Node, second: Node) => {
       const document = JSON.parse(source.toString()) as Node;
       const operations = document["operations"] as Node;
       const english = operations["getConversation"] as Node;
-      const post = (body: Node): Node => ({ ...english, method: "POST", request: { ...(english["request"] as Node), body } });
+      const post = (sent: Node): Node => ({ ...english, method: "POST", request: { ...(english["request"] as Node), ...sent } });
       operations["getConversation"] = post(first);
       operations["getConversationTwin"] = post(second);
       (document["tools"] as Node)["get_conversation_twin"] = { description: "Reads a conversation again.", task: { kind: "single", operation: "getConversationTwin" } };
       return Result.match(validateRecipe(encode(JSON.stringify(document))), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
     };
     const refused = ["/tools/get_conversation_twin/task/operation the cached tools get_conversation and get_conversation_twin read the entity conversation with different requests, so one stored answer of conversation would serve both"];
-    expect(posting({ kind: "form", fields: { english: "en", german: "de" } }, { kind: "form", fields: { german: "de", english: "en" } })).toEqual(refused);
-    expect(posting({ kind: "json", value: { $type: "localized", Language: "en" } }, { kind: "json", value: { Language: "en", $type: "localized" } })).toEqual(refused);
+    expect(posting({ body: { kind: "form", fields: { english: "en", german: "de" } } }, { body: { kind: "form", fields: { german: "de", english: "en" } } })).toEqual(refused);
+    expect(posting({ body: { kind: "json", value: { $type: "localized", Language: "en" } } }, { body: { kind: "json", value: { Language: "en", $type: "localized" } } })).toEqual(refused);
+    const tuple = (members: Node): Node => ({ query: [{ name: "variables", tuple: members }] });
+    expect(posting(tuple({ count: "20", locale: "en" }), tuple({ locale: "en", count: "20" }))).toEqual(refused);
+    expect(posting(tuple({ count: "20", locale: "en" }), tuple({ count: "20", locale: "en" }))).toEqual([]);
   });
 
   test("accepts every recipe document in the repository", () => {
