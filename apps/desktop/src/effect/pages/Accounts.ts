@@ -56,7 +56,7 @@ type Model = typeof Model.Type;
 
 const siteOf = (integration: string) => Effect.map(readSite(integration), (site) => (site === null ? [] : [[integration, site] as const]));
 
-const list = Effect.flatMap(listKnownAccounts, (accounts) =>
+export const list = Effect.flatMap(listKnownAccounts, (accounts) =>
   Effect.map(Effect.forEach([...new Set(accounts.map(({ integration }) => integration))], siteOf), (sites): Listed => ({ accounts, sites: Object.fromEntries(sites.flat()) })),
 );
 
