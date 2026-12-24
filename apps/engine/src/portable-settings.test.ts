@@ -20,7 +20,7 @@ const known = Effect.succeed<ReadonlyArray<Known>>([
   { account: gone, integration: "site", number: 2, placement: "device", state: "disconnected" },
 ]);
 
-const seams = Layer.merge(accountsOf([{ kind: "account", account, integration: "site" }]), Layer.succeed(Installed)({ known, ever: known, integrationOf: () => Option.none(), usable: () => [] }));
+const seams = Layer.merge(accountsOf([{ kind: "account", account, integration: "site" }]), Layer.succeed(Installed)({ known, ever: known, integrationOf: () => Option.none(), usable: () => [], withoutAccounts: () => [] }));
 
 const monday: Rule = { weekdays: ["monday"], start: "09:00", end: "16:00", zone: "Europe/Berlin", interval: 1, anchor: "2027-01-04" };
 
