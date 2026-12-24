@@ -6,7 +6,7 @@ import { Duration, Effect, Exit, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { processTable, type Row } from "./processes.ts";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, LockHolders, resetProfiles, WindowsEnd, writeRecord } from "./profile.ts";
-import { longRunning, run, undeletable, withData } from "./test/support.ts";
+import { longRunning, run, undeletable, vacantPid, withData } from "./test/support.ts";
 
 const hashes = (directory: string) => {
   const found: Record<string, string> = {};
@@ -121,7 +121,9 @@ describe("the browser profile of each account", () => {
   }, 60_000);
 });
 
-const exiting: Row = { pid: 4242, name: undefined, owner: undefined, parent: 1, group: 4242, created: "1", zombie: false, args: undefined };
+const [first, second, third] = [vacantPid(0), vacantPid(1), vacantPid(2)];
+
+const exiting: Row = { pid: first, name: undefined, owner: undefined, parent: 1, group: first, created: "1", zombie: false, args: undefined };
 
 const tableOf = (unreadableReads: number) => {
   let reads = 0;
@@ -183,7 +185,7 @@ describe("the profile checks while a Chrome process exits", () => {
 
   test("U5: a recorded holder that outlives its end after a long unreadable row fails the check as lingering once 25 s end from the call, and not before", async () => {
     await withData(async (_, layout) => {
-      const holder: Row = { pid: 4243, name: undefined, owner: undefined, parent: 1, group: 4243, created: "1", zombie: false, args: ["chrome", `--user-data-dir=${layout.profile}`] };
+      const holder: Row = { pid: second, name: undefined, owner: undefined, parent: 1, group: second, created: "1", zombie: false, args: ["chrome", `--user-data-dir=${layout.profile}`] };
       await run(writeRecord(layout, { pid: holder.pid, created: "1", profile: layout.profile }));
       let reads = 0;
       const table = Effect.sync((): ReadonlyArray<Row> => (reads++ < 200 ? [exiting, holder] : [holder]));
@@ -216,7 +218,7 @@ const windowsChrome = (pid: number, parent: number, bornAt: number | undefined, 
   args,
 });
 
-const foreignChrome = [windowsChrome(5000, 1, -60_000), windowsChrome(5001, 5000, 0)];
+const foreignChrome = [windowsChrome(first, 1, -60_000), windowsChrome(second, first, 0)];
 
 const lockedBy = (holders: (file: string) => ReadonlyArray<number>) => (file: string) => Effect.sync(() => holders(file));
 
@@ -239,15 +241,15 @@ describe("a Chrome on Windows whose command line is unreadable", () => {
 
   test("L2: leaves the recorded Chrome on the profile to be ended, although that Chrome holds the lock file", async () => {
     await withData(async (_, layout) => {
-      await run(writeRecord(layout, { pid: 4000, created: windowsTime(-90_000), profile: layout.profile }));
-      const own = windowsChrome(4000, 1, -90_000, ["chrome.exe", `--user-data-dir=${layout.profile}`]);
+      await run(writeRecord(layout, { pid: third, created: windowsTime(-90_000), profile: layout.profile }));
+      const own = windowsChrome(third, 1, -90_000, ["chrome.exe", `--user-data-dir=${layout.profile}`]);
       const ended: Array<number> = [];
       const table = Effect.sync(() => (ended.includes(own.pid) ? foreignChrome : [own, ...foreignChrome]));
       const check = clearLeftovers(layout, "win32", table, Duration.seconds(25), Duration.seconds(25), table).pipe(
         Effect.provideService(LockHolders, lockedBy(() => (ended.includes(own.pid) ? [] : [own.pid]))),
         Effect.provideService(WindowsEnd, (pid) => Effect.sync(() => ended.push(pid))),
       );
-      expect({ cleared: await observed(check, [Duration.zero]), ended }).toEqual({ cleared: [1], ended: [4000] });
+      expect({ cleared: await observed(check, [Duration.zero]), ended }).toEqual({ cleared: [1], ended: [third] });
     });
   });
 
@@ -255,7 +257,7 @@ describe("a Chrome on Windows whose command line is unreadable", () => {
     await withData(async (data) => {
       const [a, b] = [accountLayout(data, "a"), accountLayout(data, "b")];
       const table = Effect.succeed(foreignChrome);
-      const holders = lockedBy((file) => (file === path.join(a.profile, "lockfile") ? [5000] : []));
+      const holders = lockedBy((file) => (file === path.join(a.profile, "lockfile") ? [first] : []));
       const steps = [Duration.millis(24_950), Duration.millis(50)];
       expect({
         a: await observed(start(a, table, holders), steps),
@@ -267,7 +269,7 @@ describe("a Chrome on Windows whose command line is unreadable", () => {
 
   test("L4: blocks for the first 10 s of its browser process while the lock file has no holder yet, or until that process ends", async () => {
     await withData(async (_, layout) => {
-      const young = [windowsChrome(5000, 1, -4_000)];
+      const young = [windowsChrome(first, 1, -4_000)];
       let reads = 0;
       const ending = Effect.sync(() => (reads++ < 3 ? young : []));
       expect({
@@ -279,8 +281,8 @@ describe("a Chrome on Windows whose command line is unreadable", () => {
 
   test.each<[string, ReadonlyArray<Row>, typeof LockHolders.Service]>([
     ["the holders of the lock file cannot be read", foreignChrome, () => Effect.fail("RmGetList failed")],
-    ["the lock file is held by a process outside the list", foreignChrome, lockedBy(() => [7000])],
-    ["the start time of its browser process is unknown", [windowsChrome(5000, 1, undefined)], nobody],
+    ["the lock file is held by a process outside the list", foreignChrome, lockedBy(() => [third])],
+    ["the start time of its browser process is unknown", [windowsChrome(first, 1, undefined)], nobody],
   ])("L5: blocks when %s", async (_, rows, holders) => {
     await withData(async (__, layout) => {
       expect(await observed(start(layout, Effect.succeed(rows), holders), [Duration.millis(24_950), Duration.millis(50)])).toEqual(["waiting", "ProfileHeld unverifiable"]);
@@ -312,15 +314,14 @@ test.skipIf(process.getuid?.() === 0)("R8: a reset that cannot delete a file of 
 }, 60_000);
 
 describe("a record without the creation time", () => {
-  const leader = 99_000;
-  const rowOf = (pid: number, args: ReadonlyArray<string>): Row => ({ pid, name: undefined, owner: process.getuid?.(), parent: leader, group: leader, created: String(pid - leader + 1), zombie: false, args });
+  const rowOf = (pid: number, args: ReadonlyArray<string>): Row => ({ pid, name: undefined, owner: process.getuid?.(), parent: first, group: first, created: String(pid - first + 1), zombie: false, args });
 
   const cleared = (holdsProfile: boolean) =>
     withData(async (_, layout) => {
-      await run(writeRecord(layout, { pid: leader, profile: layout.profile }));
+      await run(writeRecord(layout, { pid: first, profile: layout.profile }));
       const table = Effect.succeed([
-        rowOf(leader, ["chrome", holdsProfile ? `--user-data-dir=${layout.profile}` : "--user-data-dir=/elsewhere"]),
-        rowOf(leader + 1, ["chrome", "--type=renderer", `--user-data-dir=${layout.profile}`]),
+        rowOf(first, ["chrome", holdsProfile ? `--user-data-dir=${layout.profile}` : "--user-data-dir=/elsewhere"]),
+        rowOf(second, ["chrome", "--type=renderer", `--user-data-dir=${layout.profile}`]),
       ]);
       const exit = await run(Effect.exit(clearLeftovers(layout, process.platform, table)));
       return Exit.isSuccess(exit) ? exit.value : Exit.findErrorOption(exit).pipe(Option.map((error) => `${error._tag} ${"reason" in error ? error.reason : ""}`), Option.getOrUndefined);
@@ -332,11 +333,11 @@ describe("a record without the creation time", () => {
 
   const windowsOutcome = (recordCreated: string | undefined, leaderCreated: string | undefined) =>
     withData(async (_, layout) => {
-      await run(writeRecord(layout, { pid: 4000, ...(recordCreated === undefined ? {} : { created: recordCreated }), profile: layout.profile }));
+      await run(writeRecord(layout, { pid: first, ...(recordCreated === undefined ? {} : { created: recordCreated }), profile: layout.profile }));
       const holding = ["chrome", `--user-data-dir=${layout.profile}`];
       const table = Effect.succeed<ReadonlyArray<Row>>([
-        { pid: 4000, name: "chrome.exe", owner: undefined, parent: 1, group: undefined, created: leaderCreated, zombie: false, args: holding },
-        { pid: 6000, name: "chrome.exe", owner: undefined, parent: 4000, group: undefined, created: "100", zombie: false, args: holding },
+        { pid: first, name: "chrome.exe", owner: undefined, parent: 1, group: undefined, created: leaderCreated, zombie: false, args: holding },
+        { pid: second, name: "chrome.exe", owner: undefined, parent: first, group: undefined, created: "100", zombie: false, args: holding },
       ]);
       const ended: Array<number> = [];
       const exit = await run(Effect.exit(Effect.provideService(clearLeftovers(layout, "win32", table), WindowsEnd, (pid) => Effect.sync(() => ended.push(pid)))));
@@ -350,6 +351,6 @@ describe("a record without the creation time", () => {
   });
 
   test("R7: on Windows a record with the creation time still ends a child as old as the recorded process, and a record without it ends nothing", async () => {
-    expect({ complete: (await windowsOutcome("100", "100")).ended, partial: await windowsOutcome(undefined, "100") }).toEqual({ complete: [4000, 6000], partial: { outcome: "ProfileHeld foreign", ended: [] } });
+    expect({ complete: (await windowsOutcome("100", "100")).ended, partial: await windowsOutcome(undefined, "100") }).toEqual({ complete: [first, second], partial: { outcome: "ProfileHeld foreign", ended: [] } });
   });
 });

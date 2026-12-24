@@ -12,6 +12,8 @@ export const standIn = path.join(import.meta.dir, "stand-in.ts");
 
 export const services = Layer.mergeAll(BunServices.layer);
 
+export const vacantPid = (index: number) => 2_147_483_600 + index;
+
 export const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof services>>) => Effect.runPromise(Effect.provide(effect, services));
 
 export const withData = async <A>(use: (data: string, layout: Layout) => Promise<A>) => {

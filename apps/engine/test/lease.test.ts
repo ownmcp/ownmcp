@@ -7,7 +7,7 @@ import { TestClock } from "effect/testing";
 import { type Candidate, InstalledChromes } from "../../../packages/browser/locator.ts";
 import { processTable, type Row } from "../../../packages/browser/processes.ts";
 import { accountLayout, writeRecord } from "../../../packages/browser/profile.ts";
-import { undeletable } from "../../../packages/browser/test/support.ts";
+import { undeletable, vacantPid } from "../../../packages/browser/test/support.ts";
 import { layerNoSource } from "../src/accounts.ts";
 import { layerCandidates } from "../src/candidates.ts";
 import { AccountLease } from "../src/dispatch.ts";
@@ -40,7 +40,7 @@ describe("the Chrome lease of an installation without accounts", () => {
   test("E8: lists the processes once for two recorded profiles and removes both records", async () => {
     const data = scratch("lease-records");
     const layouts = ["a", "b"].map((account) => accountLayout(data, account));
-    for (const layout of layouts) await Effect.runPromise(writeRecord(layout, { pid: 2_147_483_646, created: "never", profile: layout.profile }));
+    for (const layout of layouts) await Effect.runPromise(writeRecord(layout, { pid: vacantPid(0), created: "never", profile: layout.profile }));
     let listings = 0;
     const table = Effect.suspend(() => {
       listings += 1;
@@ -163,12 +163,12 @@ describe("forgetting an account whose Chrome does not run", () => {
 });
 
 describe("the Chrome lease while a Chrome process of a recorded profile exits", () => {
-  const exiting: Row = { pid: 4242, name: undefined, owner: undefined, parent: 1, group: 4242, created: undefined, zombie: false, args: undefined };
+  const exiting: Row = { pid: vacantPid(1), name: undefined, owner: undefined, parent: 1, group: vacantPid(1), created: undefined, zombie: false, args: undefined };
 
   const recovery = async (unreadableReads: number, steps: ReadonlyArray<Duration.Duration>, stalled = false) => {
     const data = scratch("lease-exiting");
     const layout = accountLayout(data, "a");
-    await Effect.runPromise(writeRecord(layout, { pid: 2_147_483_646, created: "never", profile: layout.profile }));
+    await Effect.runPromise(writeRecord(layout, { pid: vacantPid(0), created: "never", profile: layout.profile }));
     let listings = 0;
     const table = stalled ? Effect.never : Effect.sync((): ReadonlyArray<Row> => (listings++ < unreadableReads ? [exiting] : []));
     return Effect.scoped(
@@ -208,7 +208,7 @@ describe("the Chrome lease while a Chrome process of a recorded profile exits", 
   test("E12: finishes recovery within 1 s of its start when the listings before the end of a recorded holder stall", async () => {
     const data = scratch("lease-stalled");
     const layout = accountLayout(data, "a");
-    await Effect.runPromise(writeRecord(layout, { pid: 2_147_483_600, created: "1", profile: layout.profile }));
+    await Effect.runPromise(writeRecord(layout, { pid: vacantPid(0), created: "1", profile: layout.profile }));
     let listings = 0;
     const table = Effect.suspend((): Effect.Effect<ReadonlyArray<Row>> => (listings++ === 0 ? Effect.succeed([exiting]) : Effect.never));
     const started = performance.now();
@@ -219,7 +219,7 @@ describe("the Chrome lease while a Chrome process of a recorded profile exits", 
   test("E13: waits past 1 s for a recorded holder that ends slowly after its end, and recovers it within 25 s", async () => {
     const data = scratch("lease-slow-end");
     const layout = accountLayout(data, "a");
-    const holder: Row = { pid: 2_147_483_600, name: undefined, owner: undefined, parent: 1, group: 2_147_483_600, created: "1", zombie: false, args: ["chrome", `--user-data-dir=${layout.profile}`] };
+    const holder: Row = { pid: vacantPid(0), name: undefined, owner: undefined, parent: 1, group: vacantPid(0), created: "1", zombie: false, args: ["chrome", `--user-data-dir=${layout.profile}`] };
     await Effect.runPromise(writeRecord(layout, { pid: holder.pid, created: "1", profile: layout.profile }));
     const started = performance.now();
     const table = Effect.sync((): ReadonlyArray<Row> => (performance.now() - started < 2_000 ? [holder] : []));
