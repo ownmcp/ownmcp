@@ -15,7 +15,7 @@ import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
 import { open } from "../mirror/store.ts";
-import { type Admission, type Budgets, type ClaimState, historySpan, type Journal, journalMigrations, makeJournal, type Outcome } from "./journal.ts";
+import { type Admission, type Budgets, type ClaimState, type CoolingDown, historySpan, type Journal, journalMigrations, makeJournal, type Outcome } from "./journal.ts";
 import { always, fencedBy, fixture, granted, jsonRole, keys, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones, type Schedule } from "./schedule.ts";
@@ -45,7 +45,7 @@ export type ASessionWriteOutsideTheHandoffFailsTheTypeCheck = Holds<Blocked<Retu
 
 type WriteReplyFailure = Effect.Error<ReturnType<WriteBinding["task"]["write"]["decode"]>>;
 
-export type AWriteReplyCannotEndAsStoppedBeforeTheSite = Holds<[Extract<WriteReplyFailure, OriginDenied | SessionUnavailable | AccountPaused | ProofFailed>] extends [never] ? true : false>;
+export type AWriteReplyCannotEndAsStoppedBeforeTheSite = Holds<[Extract<WriteReplyFailure, OriginDenied | SessionUnavailable | AccountPaused | CoolingDown | ProofFailed>] extends [never] ? true : false>;
 
 type Bound<T> = [T] extends [Session] ? true : false;
 
@@ -531,8 +531,8 @@ describe("the current authority at the four points of a dispatch", () => {
       ["unreadable commit", () => Effect.fail(new CommittedUnreadable({ operation }))],
       ["result too large", () => Effect.succeed({ text })],
       ["redirect", () => Effect.fail(new Redirected({ operation }))],
-      ["throttled without proof", () => Effect.fail(new Throttled({ operation, until: start + 1_000, zeroEffect: false }))],
-      ["throttled with zero effect", () => Effect.fail(new Throttled({ operation, until: start + 1_000, zeroEffect: true }))],
+      ["throttled without proof", () => Effect.fail(new Throttled({ operation, until: start + 1_000, untilOrigin: "provider", zeroEffect: false }))],
+      ["throttled with zero effect", () => Effect.fail(new Throttled({ operation, until: start + 1_000, untilOrigin: "provider", zeroEffect: true }))],
       ["rejected", () => Effect.fail(new Rejected({ operation, error: "RequestDenied" }))],
       ["session changed", () => Effect.fail(new SessionChanged({ account: session.account }))],
     ];
@@ -698,8 +698,8 @@ describe("the dispatcher over the journal and the session executor", () => {
 
   test("a failed proof releases a write before the dispatch marker and rejects it after, and the caller gets the class the proof found", async () => {
     const failures: ReadonlyArray<readonly [string, ProofFailed]> = [
-      ["cooldown", new ProofFailed({ failure: new Throttled({ operation: "session", until: start + 2_000, zeroEffect: true }) })],
-      ["declared cooldown", new ProofFailed({ failure: new Throttled({ operation: "session", until: start + 2_000, zeroEffect: false }) })],
+      ["cooldown", new ProofFailed({ failure: new Throttled({ operation: "session", until: start + 2_000, untilOrigin: "provider", zeroEffect: true }) })],
+      ["declared cooldown", new ProofFailed({ failure: new Throttled({ operation: "session", until: start + 2_000, untilOrigin: "provider", zeroEffect: false }) })],
       ["checkpoint", new ProofFailed({ failure: new Rejected({ operation: "session", error: "AccountCheckpoint" }) })],
       ["signed out", new ProofFailed({ failure: new Rejected({ operation: "session", error: "SignedOut" }) })],
       ["redirect", new ProofFailed({ failure: new Redirected({ operation: "session" }) })],
@@ -728,7 +728,7 @@ describe("the dispatcher over the journal and the session executor", () => {
   });
 
   test("a cooldown a proof found on a read or a write is stored with its deadline, and the next call is refused locally with no new claim", async () => {
-    const throttled = new ProofFailed({ failure: new Throttled({ operation: "session", until: start + 2_000, zeroEffect: true }) });
+    const throttled = new ProofFailed({ failure: new Throttled({ operation: "session", until: start + 2_000, untilOrigin: "provider", zeroEffect: true }) });
     const twice = (tool: "conversation_read" | "message_send", operation: string) =>
       staged(
         site(({ request }) => (request.operation === operation ? throttled : undefined)),
@@ -918,11 +918,11 @@ describe("the dispatcher over the journal and the session executor", () => {
     });
   });
 
-  test("a retry of a write another call still holds returns its record while a read on the same origin has set a cooldown", async () => {
+  test("a write that has already left keeps its answer when a read on the same origin sets a cooldown, and a retry of it returns its record", async () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
         const origin = makeOrigin(site(({ request }) => (request.operation === "conversation.read" ? throttled({ "retry-after": "120" }) : undefined)));
-        const paused = yield* pausing(origin.executor, "csrf.token");
+        const paused = yield* pausing(origin.executor, "message.send");
         const call = callOf(yield* dispatcherOf(journal, paused.executor));
         const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
         yield* paused.reached;
@@ -1555,7 +1555,7 @@ describe("the dispatcher over the journal and the session executor", () => {
         yield* paused.reached;
         yield* Fiber.interrupt(first);
         const done = yield* call("message_send", { text: "done", intentId: "s" });
-        yield* Effect.orDie(journal.coolDown(session.account, fixture, start + 120_000));
+        yield* Effect.orDie(journal.coolDown(session.account, fixture, { until: start + 120_000, untilOrigin: "provider" }));
         const before = { sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
         const resumed = yield* call("message_send", { text: "hello", intentId: "r" });
         const duplicate = yield* call("message_send", { text: "done", intentId: "s" });
@@ -1703,6 +1703,21 @@ describe("a pause of the account during a dispatch", () => {
       );
     const stopped = (prepared: number): Awaited<ReturnType<typeof written>> => ({ outcome: accountPaused, prepared, operations: ["conversation.live", "csrf.token"], mutations: 0, claims: [["released", "not_sent"]] });
     expect([await written("token"), await written("preparation")]).toEqual([stopped(0), stopped(1)]);
+  });
+
+  test("a running read that a hold reaches right before its request waits for the hold, and names the pause when the account is paused too", async () => {
+    const reached = (paused: boolean) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          const { bound, pause } = pausedAt(() => false);
+          const held = Effect.orDie(journal.coolDown(session.account, fixture, { until: start + 120_000, untilOrigin: "provider" }));
+          const stopping = Effect.andThen(held, paused ? pause : Effect.void);
+          const executor: Executor = { ...origin.executor, read: (request) => Effect.andThen(stopping, Effect.andThen(request.unpaused ?? Effect.void, origin.executor.read(request))) };
+          return { outcome: yield* callOf(yield* dispatcherOf(journal, executor, {}, bound))("conversation_read", {}), sent: origin.sent().length };
+        }),
+      );
+    expect({ held: await reached(false), both: await reached(true) }).toEqual({ held: { outcome: cooldown("2026-12-10T09:02:00.000Z"), sent: 0 }, both: { outcome: accountPaused, sent: 0 } });
   });
 
   test("a pause in the reply of the first request of a read sends none of the others and counts the one", async () => {
@@ -1946,7 +1961,7 @@ describe("the repeat of a write that never left", () => {
       AccountPaused: await run({ ...calm, lease: new AccountPaused({ account: session.account }) }),
       GrantDenied: await run({ ...calm, authorities: revoked }),
       OutsideSchedule: await run({ ...calm, schedule: closed }),
-      Cooldown: await run(calm, ({ journal }) => Effect.orDie(journal.coolDown(session.account, fixture, start + 60_000))),
+      Cooldown: await run(calm, ({ journal }) => Effect.orDie(journal.coolDown(session.account, fixture, { until: start + 60_000, untilOrigin: "provider" }))),
       RateLimited: await run(calm, ({ call }) => call("message_send", { text: "another" })),
     };
     const expected = (reason: string) => ({
@@ -2159,7 +2174,7 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
 
   test("a write stopped before it reached the site is sent once by the same call, and the next one gets its receipt", async () => {
     const proofs = [
-      new Throttled({ operation, until: start + 2_000, zeroEffect: false }),
+      new Throttled({ operation, until: start + 2_000, untilOrigin: "provider", zeroEffect: false }),
       new Rejected({ operation, error: "SignedOut" }),
       new Rejected({ operation, error: "AccountCheckpoint" }),
       new Redirected({ operation }),
@@ -2172,7 +2187,7 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
 
   test("a write the site refused is never sent again, and each repeat says that the first attempt was refused", async () => {
     const refused: SessionReply = { status: 403, headers: {}, body: "" };
-    const replies = [new Rejected({ operation, error: "RequestDenied" }), new SessionChanged({ account: session.account }), new Throttled({ operation, until: start + 2_000, zeroEffect: true })];
+    const replies = [new Rejected({ operation, error: "RequestDenied" }), new SessionChanged({ account: session.account }), new Throttled({ operation, until: start + 2_000, untilOrigin: "provider", zeroEffect: true })];
     const byReply = await Promise.all(replies.map((reply) => repeated(once(refused), hello, refusing(reply))));
     const byExecutor = await repeated(once(new SessionChanged({ account: session.account })), hello);
     const expected: Repeated = { failed: true, attempt: { state: "rejected", retry: "never" }, second: attemptRejected, third: attemptRejected, sentAgain: 0 };
@@ -2286,7 +2301,7 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
       Effect.gen(function* () {
         const origin = limited();
         yield* (yield* sending(journal, origin.executor, decode))(hello);
-        yield* Effect.orDie(journal.coolDown("account-b", fixture, start + 120_000));
+        yield* Effect.orDie(journal.coolDown("account-b", fixture, { until: start + 120_000, untilOrigin: "provider" }));
         const profile = yield* (yield* sending(journal, origin.executor, decode, otherProfile))(hello);
         const account = yield* (yield* sending(journal, origin.executor, decode, otherAccount))(hello);
         return { profile, account, mutations: origin.mutations() };
@@ -2323,7 +2338,7 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
             }),
           );
           const call = yield* sending(journal, origin.executor, writeBinding.task.write.decode);
-          if (where === "admission") yield* Effect.orDie(journal.coolDown(session.account, fixture, deadline));
+          if (where === "admission") yield* Effect.orDie(journal.coolDown(session.account, fixture, { until: deadline, untilOrigin: "provider" }));
           const first = yield* call(hello);
           const requests = origin.sent().length;
           const early = yield* call(hello);
@@ -2334,7 +2349,7 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
           return { first, early, equal, sentEarly, second: yield* call(hello), third: yield* call(hello), sentAgain: origin.mutations() - mutations };
         }),
       );
-    const proof = new ProofFailed({ failure: new Throttled({ operation: "session", until: deadline, zeroEffect: true }) });
+    const proof = new ProofFailed({ failure: new Throttled({ operation: "session", until: deadline, untilOrigin: "provider", zeroEffect: true }) });
     const waiting = cooldown(until);
     const expected = { first: waiting, early: waiting, equal: waiting, sentEarly: 0, second: sent, third: receipt, sentAgain: 1 };
     expect({ admission: await run("admission"), token: await run("csrf.token", throttled({ "retry-after": "120" })), proof: await run("conversation.live", proof), proofInWrite: await run("message.send", proof) }).toEqual({

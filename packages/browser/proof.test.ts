@@ -5,6 +5,7 @@ import path from "node:path";
 import { type ToolResultError } from "@ownmcp/contracts/errors";
 import { ceilings, makeDispatcher, type ReadBinding, settingsOf, type WhileOpen, type WriteBinding } from "@ownmcp/core/dispatcher";
 import { AccountPaused, type ExecutorFailure, fixedLease, ExecutorLease, type ProbeRole, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
+import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { ReadTool, WriteTool } from "@ownmcp/core/tool";
 import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
@@ -115,7 +116,7 @@ const classOf = (failure: ExecutorFailure | undefined) => {
   const wrapped = failure.failure;
   switch (wrapped._tag) {
     case "Rejected":
-      return { proof: wrapped._tag, error: wrapped.error };
+      return { proof: wrapped._tag, error: wrapped.error, ...(wrapped.cooldown === undefined ? {} : { until: wrapped.cooldown.until }) };
     case "Throttled":
       return { proof: wrapped._tag, until: wrapped.until };
     case "UpstreamChanged":
@@ -149,7 +150,9 @@ describe("the proof exchange behind a simulated page", () => {
       cooldownFirst: await counted([reply(429, "Verify it is you")], conversation, probeAt(origin, checkpointed)),
       redirected: await counted([{ kind: "redirected" }]),
       signedOut: await counted([reply(401, { error: "signed-out" })]),
-      unknownStatus: await counted([reply(999, {})]),
+      unknownStatus: await counted([reply(500, {})]),
+      denied: await counted([reply(999, {})]),
+      deniedFirst: await counted([reply(999, "Verify it is you", { "retry-after": "120" })], conversation, probeAt(origin, checkpointed)),
       cookie: await counted([{ kind: "cookie", name: "csrf", header: "x-csrf-token", url: `${origin}/session` }]),
       header: await counted([{ kind: "header", header: "x-unsettable" }]),
       otherSubject: await counted([reply(200, { account: { id: "b", name: "Bo" } })]),
@@ -168,6 +171,8 @@ describe("the proof exchange behind a simulated page", () => {
       redirected: { result: { proof: "Redirected" }, fetches: 1 },
       signedOut: { result: { proof: "Rejected", error: "SignedOut" }, fetches: 1 },
       unknownStatus: { result: { proof: "UpstreamChanged" }, fetches: 1 },
+      denied: { result: { proof: "Rejected", error: "RequestDenied", until: 3_600_000 }, fetches: 1 },
+      deniedFirst: { result: { proof: "Rejected", error: "RequestDenied", until: 120_000 }, fetches: 1 },
       cookie: { result: { proof: "UpstreamChanged", derived: "x-csrf-token" }, fetches: 0 },
       header: { result: { proof: "UpstreamChanged", derived: "x-unsettable" }, fetches: 0 },
       otherSubject: { result: { failure: "SessionChanged" }, fetches: 1 },
@@ -325,7 +330,7 @@ const beforeWrite: ReadonlyArray<Answer> = [signedInA, signedInA, signedInA, rep
 
 type Called = { readonly tool: string; readonly input: Schema.JsonObject };
 
-const dispatchedOver = (answers: ReadonlyArray<Answer>, called: Called, proof: ProbeRole = probeAt(origin), repeated = false, pausedAfter = Number.POSITIVE_INFINITY, intents: ReadonlyArray<string> = []) =>
+const dispatchedOver = (answers: ReadonlyArray<Answer>, called: Called, proof: ProbeRole = probeAt(origin), repeated = false, pausedAfter = Number.POSITIVE_INFINITY, intents: ReadonlyArray<string> = [], rest = 1) =>
   Effect.gen(function* () {
     let resumes = false;
     const directory = yield* Effect.acquireRelease(
@@ -352,15 +357,17 @@ const dispatchedOver = (answers: ReadonlyArray<Answer>, called: Called, proof: P
           const pending = yield* Effect.forkChild(call);
           if (answers.includes("stalled")) yield* Effect.andThen(double.stalled, TestClock.adjust(ceilings.timeMs + 1));
           const first = yield* Fiber.join(pending);
+          const sent = double.sent.length;
           const again = repeated ? yield* call : undefined;
+          const sentAgain = double.sent.length - sent;
           resumes = true;
-          const later = yield* Effect.forEach(intents, (intentId) => Effect.andThen(TestClock.adjust(1), calling(intentId)));
+          const later = yield* Effect.forEach(intents, (intentId) => Effect.andThen(TestClock.adjust(rest), calling(intentId)));
           const entries = yield* Effect.orDie(journal.claims);
           const claims = entries.map(({ state, outcome }) => [state, outcome]);
           const attempts = yield* Effect.forEach(entries, ({ id }) => Effect.map(Effect.orDie(journal.attemptOf(id)), Option.getOrUndefined));
           const history = (yield* Effect.orDie(journal.extract(session.account))).map(({ result }) => result);
           const mutations = double.sent.filter((sent) => sent.url.endsWith("/messages") && sent.send).length;
-          return { first, again, later, claims, attempts, history, mutations };
+          return { first, again, sentAgain, later, claims, attempts, history, mutations };
         }),
       { generation: "fresh" },
     );
@@ -459,13 +466,31 @@ describe("the dispatcher over the proof exchange", () => {
     const cooldown = await written(reply(429, {}, { "retry-after": "2" }), probeAt(origin), true);
     const declared = await written(reply(503, {}), probeAt(origin, (recipe) => ({ ...recipe, auth: { ...recipe.auth, errors: [{ status: 401, error: "SignedOut" }, { status: 503, error: "Cooldown" }] } })));
     const until: ToolResultError = { _tag: "Cooldown", until: DateTime.makeUnsafe(start + 2_000), untilOrigin: "provider" };
-    const fallback: ToolResultError = { _tag: "Cooldown", until: DateTime.makeUnsafe(start + 60_000), untilOrigin: "provider" };
+    const fallback: ToolResultError = { _tag: "Cooldown", until: DateTime.makeUnsafe(start + 60_000), untilOrigin: "core" };
     const redirected: ToolResultError = { _tag: "Redirected" };
     expect({ redirect: { first: redirect.first, claims: redirect.claims, mutations: redirect.mutations }, cooldown: { ...cooldown, attempts: cooldown.attempts.length, later: cooldown.later.length }, declared: { first: declared.first, claims: declared.claims, mutations: declared.mutations } }).toEqual({
       redirect: { first: redirected, claims: [["settled", "rejected"]], mutations: 0 },
-      cooldown: { first: until, again: until, claims: [["settled", "rejected"]], attempts: 1, later: 0, history: ["cooldown"], mutations: 0 },
+      cooldown: { first: until, again: until, sentAgain: 0, claims: [["settled", "rejected"]], attempts: 1, later: 0, history: ["cooldown"], mutations: 0 },
       declared: { first: fallback, claims: [["settled", "rejected"]], mutations: 0 },
     });
+  });
+
+  test("a proof answered 999 gives RequestDenied, holds the next call without a request for one hour, and the same call after the hold sends once", async () => {
+    const reading: Called = { tool: "conversation_read", input: {} };
+    const heldAfter = async (called: Called, denied: ReadonlyArray<Answer>, served: ReadonlyArray<Answer>) => {
+      const { first, again, sentAgain, later } = await dispatchedOver([...denied, reply(999, {}), ...served], called, probeAt(origin), true, Number.POSITIVE_INFINITY, ["intent-1"], 3_600_000);
+      return { first, again, sentAgain, later };
+    };
+    const wholeWrite = [...beforeWrite, signedInA, reply(201, {})];
+    const observed = {
+      read: await heldAfter(reading, [], [signedInA, reply(200, { account: { id: "a" } })]),
+      beforeWrite: await heldAfter(sending, [], wholeWrite),
+      inWrite: await heldAfter(sending, beforeWrite, wholeWrite),
+    };
+    const held: ToolResultError = { _tag: "Cooldown", until: DateTime.makeUnsafe(start + 3_600_000), untilOrigin: "core" };
+    const denied: ToolResultError = { _tag: "RequestDenied" };
+    const expected = (status: number) => ({ first: denied, again: held, sentAgain: 0, later: [{ status }] });
+    expect(observed).toEqual({ read: expected(200), beforeWrite: expected(201), inWrite: expected(201) });
   });
 
   test("a write whose proof is redirected to a declared checkpoint after the dispatch marker settles as rejected AccountCheckpoint with no mutation", async () => {
@@ -479,7 +504,7 @@ describe("the dispatcher over the proof exchange", () => {
     const alone = await written(signedInA, probeAt(origin), false, beforeWrite.length + 1);
     const resumed = await written(signedInA, probeAt(origin), false, beforeWrite.length + 1, { intents: ["intent-1", "intent-1"], answers: [...beforeWrite, signedInA, reply(201, {})] });
     expect({ alone, resumed: { first: resumed.first, later: resumed.later, claims: resumed.claims, mutations: resumed.mutations } }).toEqual({
-      alone: { first: refused, again: undefined, later: [], claims: [["settled", "rejected"]], attempts: [{ state: "rejected", retry: "as_is" }], history: ["sessionLost"], mutations: 0 },
+      alone: { first: refused, again: undefined, sentAgain: 0, later: [], claims: [["settled", "rejected"]], attempts: [{ state: "rejected", retry: "as_is" }], history: ["sessionLost"], mutations: 0 },
       resumed: { first: refused, later: [{ status: 201 }, { duplicateOf: expect.any(String), outcome: "committed" }], claims: [["settled", "rejected"], ["settled", "committed"]], mutations: 1 },
     });
   });
@@ -513,5 +538,69 @@ describe("the dispatcher over the proof exchange", () => {
       read: { first: noAnswer, claims: [["settled", "rejected"]], mutations: 0 },
       write: { first: noAnswer, claims: [["released", "not_sent"]], mutations: 0 },
     });
+  });
+
+  const together = (proof: ProbeRole, first: Called, answersOf: (released: Effect.Effect<void>) => ReadonlyArray<Answer>, cancelled = false, read = bare) =>
+    Effect.gen(function* () {
+      const directory = yield* Effect.acquireRelease(
+        Effect.promise(() => mkdtemp(path.join(tmpdir(), "ownmcp-proof-"))),
+        (made) => Effect.promise(() => rm(made, { recursive: true, force: true })),
+      );
+      const release = yield* Deferred.make<void>();
+      const double = yield* doubled(answersOf(Deferred.await(release)));
+      const executor = yield* boundOn(double.generation, proof);
+      let stored = 0;
+      const answers = MirrorAnswers.of({ get: () => Effect.succeed(Option.none()), update: () => Effect.sync(() => void (stored += 1)) });
+      const listed = "conversation.other";
+      const reading = (request: SessionRequest): ReadBinding => ({
+        ...listBinding,
+        operation: request.operation,
+        allowance: { invocation: 1, roles: { [request.operation]: 1 } },
+        task: { kind: "single", read: { request: () => request, decode: ({ status }) => Effect.succeed({ status }) } },
+        mirror: { entity: "conversation", key: () => "c-1", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) },
+      });
+      return yield* withJournal(
+        path.join(directory, "journal.sqlite"),
+        (journal) =>
+          Effect.gen(function* () {
+            const dispatcher = yield* makeDispatcher<never>(journal, settingsOf(limitsOf(), always), { message_send: sendBinding, conversation_read: reading(read), conversation_list: reading({ ...conversation, operation: listed }) }, session).pipe(
+              Effect.provideService(ExecutorLease, fixedLease(executor)),
+              Effect.provideService(MirrorAnswers, answers),
+              Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
+            );
+            const call = (called: Called) => Effect.map(Effect.result(dispatcher.dispatch(called)), (result): Schema.Json | ToolResultError => (Result.isSuccess(result) ? result.success.value : result.failure));
+            const running = yield* Effect.forkChild(call(first));
+            yield* double.stalled;
+            const other = yield* Effect.forkChild(call({ tool: "conversation_list", input: {} }));
+            while (!(yield* Effect.orDie(journal.claims)).some(({ operation, state }) => operation === listed && state !== "claimed")) yield* Effect.yieldNow;
+            for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow;
+            if (cancelled) yield* Fiber.interrupt(running);
+            yield* Deferred.succeed(release, undefined);
+            const outcomes = { running: cancelled ? "cancelled" : yield* Fiber.join(running), other: yield* Fiber.join(other), sent: double.sent.length, stored };
+            yield* TestClock.adjust(3_600_000);
+            return { ...outcomes, later: yield* call(first), storedLater: stored };
+          }),
+        { generation: "fresh" },
+      );
+    }).pipe(Effect.scoped, runAt);
+
+  const denial: ToolResultError = { _tag: "RequestDenied" };
+  const holding = (millis: number): ToolResultError => ({ _tag: "Cooldown", until: DateTime.makeUnsafe(start + millis), untilOrigin: "core" });
+
+  test.each([
+    [999, 3_600_000],
+    [429, 60_000],
+  ])("a proof answered %i after its caller cancelled still holds the account, and a read that waits behind it sends nothing", async (status, millis) => {
+    const observed = await together(probeAt(origin, located), sending, (released) => [{ until: released, then: { kind: "reply", status, headers: {}, body: "" } }, ...beforeWrite, signedInA, reply(201, {})], true);
+    expect(observed).toEqual({ running: "cancelled", other: holding(millis), sent: 1, stored: 0, later: { status: 201 }, storedLater: 0 });
+  });
+
+  test.each([
+    ["whose reply names the account keeps its result", conversation, { account: { id: "a" }, items: [] }, [], { status: 200 }, 1],
+    ["whose reply names no account gives no result and stores nothing without its second proof", bare, { items: ["secret of b"] }, [signedInA], holding(3_600_000), 0],
+  ])("a read that has left when another call gets a 999, and %s", async (_, request, body, secondProof, running, stored) => {
+    const answered: PageOutcome = { kind: "reply", status: 200, headers: {}, body: JSON.stringify(body) };
+    const observed = await together(probeAt(origin), { tool: "conversation_read", input: {} }, (released) => [signedInA, { until: released, then: answered }, reply(999, {}), signedInA, answered, ...secondProof], false, request);
+    expect(observed).toEqual({ running, other: denial, sent: 3, stored, later: { status: 200 }, storedLater: stored + 1 });
   });
 });
