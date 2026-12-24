@@ -129,6 +129,8 @@ export const catalog: {
             readonly kind: "ask_before_new_attempt";
             readonly after?: DateTime.Utc;
         } | {
+            readonly kind: "unlock_keyring";
+        } | {
             readonly read: "schedule show" | "limit show" | "client access";
             readonly kind: "read_current_settings";
         };
