@@ -2318,6 +2318,29 @@
                   "automatic",
                   "close_window"
                 ]
+              },
+              "cooldown": {
+                "type": "object",
+                "properties": {
+                  "until": {
+                    "type": "string"
+                  },
+                  "untilOrigin": {
+                    "type": "string",
+                    "enum": [
+                      "core",
+                      "integration",
+                      "provider",
+                      "caller",
+                      "unknown"
+                    ]
+                  }
+                },
+                "required": [
+                  "until",
+                  "untilOrigin"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [

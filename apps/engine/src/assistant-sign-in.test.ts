@@ -373,12 +373,12 @@ describe("a sign-in that ended without a connection", () => {
     "a closed window": { end: async ({ engine, closes }: World, attempt: string) => (closes(), engine.ends(attempt)), result: closedWindow },
     "a failed check": {
       end: async ({ engine, browser, closes }: World, attempt: string) => {
-        browser.script.probe = Effect.succeed({ status: 999 });
+        browser.script.probe = Effect.succeed({ status: 500 });
         closes();
         await engine.ends(attempt);
         browser.script.probe = undefined;
       },
-      result: () => "RequestDenied",
+      result: () => "UpstreamChanged",
     },
   } as const;
 

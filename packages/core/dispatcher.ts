@@ -261,6 +261,8 @@ export const cooldownUntil = (reply: SessionReply) =>
     });
   });
 
+export const asksToWait = ({ status }: SessionReply) => status === 429 || status === 999;
+
 const screened = (request: SessionRequest, reply: SessionReply, mutation: boolean) =>
   Effect.gen(function* () {
     if (reply.status === 429 && mutation) return reply;
@@ -486,7 +488,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
 
     const holdOf = (binding: Binding): Hold => ({
       over: Effect.andThen(unmarked, Effect.catchTag(journal.cooled(session.account, binding.origin), "SqlError", Effect.die)),
-      heard: (reply) => (reply.status === 429 || reply.status === 999 ? Effect.flatMap(cooldownUntil(reply), (cooldown) => coolDown(binding, cooldown)) : Effect.void),
+      heard: (reply) => (asksToWait(reply) ? Effect.flatMap(cooldownUntil(reply), (cooldown) => coolDown(binding, cooldown)) : Effect.void),
     });
 
     const cooledDown = (binding: Binding, failure: Failure) => {

@@ -47,6 +47,10 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
     readonly state: Schema.Literal<"opening">;
 }>, Schema.Struct<{
     readonly finish: Schema.Literals<readonly ["automatic", "close_window"]>;
+    readonly cooldown: Schema.optionalKey<Schema.Struct<{
+        readonly until: Schema.DateTimeUtcFromString;
+        readonly untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
+    }>>;
     readonly attempt: Schema.String;
     readonly state: Schema.Literal<"waiting">;
 }>, Schema.Struct<{

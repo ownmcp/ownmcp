@@ -1,21 +1,23 @@
 import { InstalledChromes, locate } from "@ownmcp/browser/locator";
-import type { AccountConnectState, ConnectFinish, ConnectPhase, RunningConnect } from "@ownmcp/contracts/connect";
+import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp/contracts/connect";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { markOf } from "@ownmcp/core/account";
 import { type Attempt, type AttemptEvent, next } from "@ownmcp/core/connect";
+import { asksToWait, cooldownUntil } from "@ownmcp/core/dispatcher";
+import type { Cooldown } from "@ownmcp/core/executor";
 import { grantDenied } from "@ownmcp/core/grant";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import type { Person } from "@ownmcp/mirror/fence";
-import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Latch, Layer, Option, Result, Schedule, Schema, Scope } from "effect";
+import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Latch, Layer, Option, Result, Schedule, Schema, Scope } from "effect";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry, type Registered, Recipes } from "./accounts.ts";
 import { Candidates } from "./candidates.ts";
 import { unknownIntegration } from "./catalog-actions.ts";
-import { described } from "./daemon.ts";
-import { AccountLease, type WindowEnd, type WindowFailure } from "./dispatch.ts";
-import { DeviceStores, FenceStore } from "./platform.ts";
+import { described, storeLockedBy } from "./daemon.ts";
+import { AccountLease, type SignInPause, SignInPaused, type WindowEnd, type WindowFailure } from "./dispatch.ts";
+import { DeviceJournal, DeviceStores, FenceStore } from "./platform.ts";
 import { isConnected } from "./publication-rule.ts";
-import { type Confirmed, type Prepared, type Published, SavedAccounts } from "./saved-accounts.ts";
+import { type Confirmed, forgottenOn, pauseNameOf, type Prepared, type Published, SavedAccounts } from "./saved-accounts.ts";
 import { unknownAccount } from "./settings-actions.ts";
 import { besideSaved, foundIn, refusedWith, type Reports, type SignInEvidence, type SignInFinding, signInOrigin, strangerRemoved } from "./sign-in-finding.ts";
 
@@ -118,7 +120,12 @@ const openWithin = Duration.seconds(90);
 
 const keptFor = Duration.toMillis(Duration.seconds(600));
 
-const windowError = (failure: WindowFailure): CatalogError => (failure._tag === "ChromeMissing" ? { _tag: "BrowserMissing", reason: failure.reason } : sessionUnavailable);
+const windowError = (failure: WindowFailure): CatalogError => {
+  if (failure._tag === "SignInPaused") return failure.error;
+  return failure._tag === "ChromeMissing" ? { _tag: "BrowserMissing", reason: failure.reason } : sessionUnavailable;
+};
+
+const cooldownError = ({ until, untilOrigin }: Cooldown): CatalogError => refusedWith({ _tag: "Throttled", until, untilOrigin });
 
 const windowClosed: { readonly [E in WindowEnd]: Event } = { personClosed: { _tag: "WindowClosed", by: "person" }, engineClosed: { _tag: "WindowClosed", by: "engine" }, chromeEnded: { _tag: "WindowClosed", by: "chrome" }, chromeSilent: refused(sessionUnavailable), scopeClosed: endedByEngine };
 
@@ -150,7 +157,7 @@ const holdsAt = (now: number, { state, prepared, givenUp, endedAt }: Held) => {
     case "Cancelled":
       return givenUp > 0 || state.result.by !== "engine";
     case "Failed":
-      return prepared && state.result.error._tag !== "BrowserMissing";
+      return prepared && state.result.error._tag !== "BrowserMissing" && state.result.error._tag !== "Cooldown";
   }
 };
 
@@ -177,7 +184,7 @@ const phaseOf = ({ state, attempt }: Held, busy: boolean): Result.Result<Account
     case "Clearing":
       return Result.succeed(state.before === "window" ? { state: "opening", attempt, ...(busy ? { wait: "running_action" } : {}) } : { state: "checking", attempt });
     case "Waiting":
-      return Result.succeed({ state: "waiting", attempt, finish: state.finish });
+      return Result.succeed({ state: "waiting", attempt, finish: state.finish, ...(state.cooldown === undefined ? {} : { cooldown: { until: DateTime.makeUnsafe(state.cooldown.until), untilOrigin: state.cooldown.untilOrigin } }) });
     case "Checking":
     case "Publishing":
       return Result.succeed({ state: "checking", attempt });
@@ -200,6 +207,7 @@ const make = Effect.gen(function* () {
   const candidates = yield* Candidates;
   const fence = yield* FenceStore;
   const stores = yield* DeviceStores;
+  const journal = yield* DeviceJournal;
   const recipes = yield* Recipes;
   const saved = yield* SavedAccounts;
   const chromes = yield* InstalledChromes;
@@ -316,39 +324,80 @@ const make = Effect.gen(function* () {
     };
   };
 
-  const identified = (key: string, { again, within }: Asking) =>
+  const pauseNames = (target: ConnectTarget) =>
+    "account" in target
+      ? Effect.succeed([target.account])
+      : Effect.map(Effect.all([registry.known, fence.use((held) => held.identities)]), ([rows, identities]) => [pauseNameOf(target.integration), ...forgottenOn(target.integration, rows, identities)]);
+
+  const pauseIn = (target: ConnectTarget) => Effect.flatMap(pauseNames(target), (names) => Effect.mapError(journal.use((held) => held.longestCooldown(names)), storeLockedBy));
+
+  const pauseAtStart = (target: ConnectTarget) => Effect.orElseSucceed(pauseIn(target), () => undefined);
+
+  const pauseAfter = (target: ConnectTarget, after: number) => Effect.catch(Effect.flatMap(pauseNames(target), (names) => journal.use((held) => held.cooldownAfter(names, after))), () => Effect.never);
+
+  const pauseOf = (target: Add | Repair): SignInPause => {
+    const name = target.kind === "add" ? pauseNameOf(target.integration) : target.account;
+    return {
+      over: Effect.mapError(
+        Effect.flatMap(pauseIn(target), (cooldown) => (cooldown === undefined ? Effect.void : Effect.fail(cooldownError(cooldown)))),
+        (error) => new SignInPaused({ error }),
+      ),
+      begins: pauseAfter(target, 0),
+      at: (origin) => ({
+        unpaused: Effect.catch(journal.use((held) => held.cooled(name, origin)), (failure) => (failure._tag === "CoolingDown" ? Effect.fail(failure) : Effect.void)),
+        heard: (reply) => {
+          if (!asksToWait(reply)) return Effect.void;
+          const stored = Effect.flatMap(cooldownUntil(reply), (cooldown) => journal.use((held) => held.coolDown(name, origin, cooldown)));
+          return Effect.uninterruptible(logged("The wait that a site asked for in a sign-in could not be stored", Effect.mapError(stored, storeLockedBy)));
+        },
+      }),
+    };
+  };
+
+  const identified = (key: string, pause: SignInPause, { again, within }: Asking) =>
     Effect.flatMap(
-      Effect.timeoutOption(Effect.mapError(Effect.retry(leases.identify(key), { times: again, schedule: betweenAsks }), () => sessionUnavailable), within),
+      Effect.timeoutOption(
+        Effect.mapError(
+          Effect.retry(Effect.andThen(pause.over, leases.identify(key, pause)), { times: again, schedule: betweenAsks, while: ({ _tag }) => _tag !== "SignInPaused" }),
+          (failure) => (failure._tag === "SignInPaused" ? failure.error : sessionUnavailable),
+        ),
+        within,
+      ),
       Option.match({ onNone: () => Effect.fail(networkUnavailable), onSome: Effect.succeed }),
     );
 
-  const found = (way: Way, asking: Asking) =>
-    Effect.matchEffect(identified(way.key, asking), { onFailure: (error) => Effect.succeed<SignInFinding>({ _tag: "Unknown", error }), onSuccess: way.found }).pipe(Effect.map((finding): Event => ({ _tag: "Found", finding })));
+  const found = (way: Way, pause: SignInPause, asking: Asking) =>
+    Effect.matchEffect(identified(way.key, pause, asking), { onFailure: (error) => Effect.succeed<SignInFinding>({ _tag: "Unknown", error }), onSuccess: way.found }).pipe(Effect.map((finding): Event => ({ _tag: "Found", finding })));
 
-  const opened = (key: string, origin: string) =>
-    Effect.timeoutOption(Effect.mapError(leases.window(key, origin), windowError), openWithin).pipe(
+  const opened = (key: string, origin: string, pause: SignInPause) =>
+    Effect.timeoutOption(Effect.mapError(leases.window(key, origin, pause), windowError), openWithin).pipe(
       Effect.flatMap(Option.match({ onNone: () => Effect.fail(sessionUnavailable), onSome: (window) => Effect.succeed<Event>({ _tag: "Opened", window }) })),
     );
 
   const eventOf = (held: Held, way: Way, restore: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>): Effect.Effect<Event, CatalogError, Scope.Scope> => {
     const { state, target } = held;
+    const pause = pauseOf(target);
     switch (state._tag) {
       case "Preparing":
         return Effect.map(restore(way.prepare), ({ look }) => ({ _tag: "Prepared", look }));
       case "Looking":
-        return restore(found(way, beforeWindow));
+        return restore(found(way, pause, beforeWindow));
       case "Clearing":
         return Effect.as(Effect.mapError(strangerRemoved(leases, state.other), () => sessionUnavailable), { _tag: "Cleared" });
       case "Opening":
-        return restore(opened(way.key, signInOrigin(target.recipe)));
+        return restore(opened(way.key, signInOrigin(target.recipe), pause));
       case "Waiting": {
         const { ended, asksNoMore } = state.window;
         const closing = Effect.map(ended, (end) => windowClosed[end]);
-        const silent = Effect.map(asksNoMore, (refusal): Event => ({ _tag: "AsksNoMore", refusal: refusal && refusedWith(refusal) }));
-        return restore(state.finish === "automatic" ? Effect.raceFirst(silent, closing) : closing);
+        const paused = Effect.map(pauseAfter(target, state.cooldown?.until ?? 0), (cooldown): Event => ({ _tag: "Paused", cooldown }));
+        const silent = Effect.map(asksNoMore, (refusal): Event => (refusal?._tag === "Throttled" ? { _tag: "Paused", cooldown: { until: refusal.until, untilOrigin: refusal.untilOrigin } } : { _tag: "AsksNoMore", refusal: refusal && refusedWith(refusal) }));
+        return restore(Effect.raceAllFirst([closing, paused, ...(state.finish === "automatic" ? [silent] : [])]));
       }
       case "Checking":
-        return state.refusal === undefined ? restore(found(way, afterWindow)) : Effect.succeed({ _tag: "Found", finding: { _tag: "Unknown", error: state.refusal } });
+        return Effect.flatMap(Clock.currentTimeMillis, (now) => {
+          const refusal = state.cooldown !== undefined && state.cooldown.until > now ? cooldownError(state.cooldown) : state.refusal;
+          return refusal === undefined ? restore(found(way, pause, afterWindow)) : Effect.succeed<Event>({ _tag: "Found", finding: { _tag: "Unknown", error: refusal } });
+        });
       case "Publishing":
         return way.publish(state.person);
       case "Ended":
@@ -404,11 +453,12 @@ const make = Effect.gen(function* () {
     return Effect.as(Effect.map(leases.fork(way.key, run(held, way)), (fiber) => fiber.addObserver(() => held.finished.openUnsafe())), held);
   };
 
-  const begun = (target: Add | Repair) =>
+  const begun = (target: Add | Repair, cooldown: Cooldown | undefined) =>
     Effect.uninterruptible(
       Effect.suspend(() => {
         const live = liveIn(joinedBy(target));
-        return live === undefined ? Effect.flatMap(begin(target), seen) : seen(live);
+        if (live !== undefined) return seen(live);
+        return cooldown === undefined ? Effect.flatMap(begin(target), seen) : Effect.fail(cooldownError(cooldown));
       }),
     );
 
@@ -450,8 +500,9 @@ const make = Effect.gen(function* () {
       return Effect.gen(function* () {
         if ("integration" in target) yield* Effect.fromResult(signedInWith(target.integration, "/integration", unknownIntegration(target.integration)));
         const found = yield* Effect.fromResult(targetIn(yield* registry.known, target));
-        yield* chromeThere;
-        return yield* begun(found);
+        const cooldown = yield* pauseAtStart(found);
+        if (cooldown === undefined) yield* chromeThere;
+        return yield* begun(found, cooldown);
       });
     });
 
@@ -490,6 +541,7 @@ const make = Effect.gen(function* () {
   const startFor: Connects["startFor"] = ({ profile, view: viewed }, target) =>
     Effect.gen(function* () {
       const chrome = yield* Effect.result(chromeThere);
+      const cooldown = yield* pauseAtStart(target);
       const view = yield* viewed;
       if (view === undefined) return yield* Effect.fail(grantDenied);
       const rows = yield* registry.known;
@@ -498,6 +550,7 @@ const make = Effect.gen(function* () {
         Effect.suspend(() => {
           const choice = "account" in target ? repairFor(view, rows, target.account, now) : addFor(view, rows, target, now);
           if (Result.isFailure(choice)) return Effect.fail(choice.failure);
+          if (cooldown !== undefined && ("begins" in choice.success || isOver(choice.success.held))) return Effect.fail(cooldownError(cooldown));
           if ("begins" in choice.success && Result.isFailure(chrome)) return Effect.fail(chrome.failure);
           return Effect.flatMap("held" in choice.success ? Effect.succeed(choice.success.held) : begin(choice.success.begins), (held) => {
             held.readers.add(profile);
@@ -509,16 +562,21 @@ const make = Effect.gen(function* () {
 
   const finishIn = (held: Held) => (held.state._tag === "Waiting" ? held.state.finish : undefined);
 
-  const another = (held: Held, known: ConnectPhase, finish: ConnectFinish | undefined): Effect.Effect<void> =>
-    Effect.suspend(() => {
+  const cooldownIn = (held: Held) => (held.state._tag === "Waiting" ? held.state.cooldown : undefined);
+
+  const another = (held: Held, known: ConnectPhase) => {
+    const [finish, cooldown] = [finishIn(held), cooldownIn(held)];
+    const moves: Effect.Effect<void> = Effect.suspend(() => {
       const phase = seenIn(held);
-      return Result.isSuccess(phase) && phase.success.state === known && finishIn(held) === finish ? Effect.andThen(held.changed.await, another(held, known, finish)) : Effect.void;
+      return Result.isSuccess(phase) && phase.success.state === known && finishIn(held) === finish && cooldownIn(held) === cooldown ? Effect.andThen(held.changed.await, moves) : Effect.void;
     });
+    return moves;
+  };
 
   const follow: Connects["follow"] = (attempt, known) =>
     Effect.gen(function* () {
       const held = yield* heldOf(attempt);
-      if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(another(held, known, finishIn(held)), followWithin));
+      if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(another(held, known), followWithin));
       return yield* seen(held);
     });
 
@@ -532,7 +590,7 @@ const make = Effect.gen(function* () {
     });
     return Effect.gen(function* () {
       const { held: before } = yield* allowed;
-      if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(Effect.raceFirst(another(before, known, finishIn(before)), leaves), followWithin));
+      if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(Effect.raceFirst(another(before, known), leaves), followWithin));
       const { rows, view, held } = yield* allowed;
       return yield* Effect.suspend(() => Effect.fromResult(answerTo(view, rows, held)));
     });

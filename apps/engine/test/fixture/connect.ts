@@ -608,6 +608,38 @@ describe("a sign-in that the engine notices", () => {
     expect({ signedOut, end, followed: await outcome("ownmcp_account_connect", { form: "follow", attempt }), next: await outcome("whoami", { account }) }).toEqual({ signedOut: "SignedOut", end: { state: "connected", attempt, account }, followed: { state: "connected", attempt, account }, next: { id: "a" } });
   }, 120_000);
 
+  test("gets one request when the site answers it with a 429 beside the window: the person closes the window, and the next sign-in opens none", async () => {
+    const seen = await behindFront(async (front) => {
+      const { engine, watch, windowOf, closes } = await worldAt("pause-add", frontOrigin);
+      let probes = 0;
+      const limited: Rule = { matches: asksSession, answer: () => ((probes += 1), new Response(null, { status: 429, headers: { "retry-after": "600" } })) };
+      return front.during(limited, async () => {
+        const attempt = await engine.start({ integration });
+        const at = await windowOf(attempt);
+        await evaluateIn(at, `void (location.href = "/next")`);
+        const told = await until(async () => "cooldown" in (await engine.follow(attempt)));
+        const end = stateOf(await closes(attempt, at));
+        const starts = watch.watched().length;
+        const next = stateOf(await engine.send({ integration }));
+        return { told, end, next, probes, starts: watch.watched().length - starts };
+      });
+    });
+    expect(seen).toEqual({ told: true, end: "Cooldown", next: "Cooldown", probes: 1, starts: 0 });
+  }, 120_000);
+
+  test("opens no window when the site answers the check before it with a 429", async () => {
+    const seen = await behindFront(async (front) => {
+      const { engine, watch, added, call } = await worldAt("pause-repair", frontOrigin);
+      const { account } = await added();
+      await call("whoami", account);
+      const starts = watch.watched().length;
+      const limited: Rule = { matches: asksSession, answer: () => new Response(null, { status: 429, headers: { "retry-after": "600" } }) };
+      const end = await front.during(limited, async () => stateOf(await engine.ends(await engine.start({ account }))));
+      return { end, next: stateOf(await engine.send({ account })), call: await call("whoami", account), starts: watch.watched().length - starts };
+    });
+    expect(seen).toEqual({ end: "Cooldown", next: "Cooldown", call: "Cooldown", starts: 0 });
+  }, 120_000);
+
   test("is asked for in a tab that nobody sees: one window is on the screen during a check, and a click on its cross cancels the sign-in", async () => {
     const seen = await behindFront(async (front) => {
       const { engine, windowOf, closes } = await worldAt("noticed-hidden", frontOrigin, recipes);

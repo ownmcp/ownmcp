@@ -10,7 +10,7 @@ import { Clock, Deferred, Duration, Effect, Layer, Option, Result, Schema, Scope
 import { layerRegistered } from "../src/account-registry.ts";
 import { AccountSource, Recipes } from "../src/accounts.ts";
 import { Candidates } from "../src/candidates.ts";
-import { AccountLease, ChromeMissing, FolderKept, type SignInRefusal, type SignInReport, type WindowEnd, WindowOpen } from "../src/dispatch.ts";
+import { AccountLease, ChromeMissing, FolderKept, noPause, type SignInPause, type SignInRefusal, type SignInReport, type WindowEnd, WindowOpen } from "../src/dispatch.ts";
 import type { Endpoint } from "../src/endpoint.ts";
 import type { Enrolment } from "../src/engine.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
@@ -35,13 +35,13 @@ type Shown = { readonly key: string; readonly folder: string; raised: number; re
 const origins = [...fixtureRecipe.origins.keys()];
 
 export const scriptedBrowser = (root: string, special: Special = () => undefined) => {
-  const site = fixtureSite((request) => (script.refusing === true ? json(999, {}) : request.operation === "stations" ? json(200, { viewer: "nobody", stations: [] }) : special(request)));
+  const site = fixtureSite((request) => (request.operation === "stations" ? json(200, { viewer: "nobody", stations: [] }) : special(request)));
   const windows: Array<Shown> = [];
   const asked: Array<string> = [];
   const retired: Array<string> = [];
   const rested: Array<string> = [];
   const open = new Map<string, Shown | undefined>();
-  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; chromeMissing?: boolean; report?: SignInReport | "no answer" | undefined; beside?: ((account: string) => Effect.Effect<CheckAnswer>) | undefined; refusing?: boolean } = {};
+  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; chromeMissing?: boolean; report?: SignInReport | "no answer" | undefined; beside?: ((account: string, pause: SignInPause) => Effect.Effect<CheckAnswer>) | undefined } = {};
   const leaving = new Map<string, Deferred.Deferred<void, SessionUnavailable>>();
   const reportOf = (folder: string): SignInReport | undefined => {
     if (script.report !== undefined) return script.report === "no answer" ? undefined : script.report;
@@ -60,7 +60,7 @@ export const scriptedBrowser = (root: string, special: Special = () => undefined
           const held = (yield* source.current).find(({ account }) => account === key) ?? (yield* candidates.current).find(({ account }) => account === key);
           return held?.folder === undefined ? yield* new SessionUnavailable({ account: key }) : { ...held, folder: held.folder };
         });
-      const window: AccountLease["Service"]["window"] = (key, origin) =>
+      const window: AccountLease["Service"]["window"] = (key, origin, pause = noPause) =>
         Effect.gen(function* () {
           const { folder, integration: site } = yield* knownAs(key);
           if (script.chromeMissing === true) return yield* new ChromeMissing({ account: key, reason: "absent" });
@@ -74,11 +74,12 @@ export const scriptedBrowser = (root: string, special: Special = () => undefined
             () => Effect.andThen(through(script.closing), Effect.sync(() => void open.delete(key))),
           );
           yield* through(script.opening);
+          yield* pause.over;
           const goes = (address: string) => Effect.runSyncWith(context)(arrivals.shows("page", new URL(address, origin).href));
           const shown: Shown = { key, folder, raised: 0, end: (why) => void (open.delete(key), Deferred.doneUnsafe(ended, Effect.succeed(why)), asking.interruptUnsafe()), goes };
           goes("/");
-          const beside = script.beside?.(key) ?? Effect.sync(() => reportOf(folder) ?? { _tag: "Unanswered" as const });
-          const asking = yield* Effect.forkScoped(Effect.map(arrivals.verdict(beside), (verdict) => (verdict._tag === "AsksNoMore" ? Deferred.doneUnsafe(asksNoMore, Effect.succeed(verdict.refusal)) : shown.end(windowEndOf[verdict._tag]))));
+          const beside = script.beside?.(key, pause) ?? Effect.sync(() => reportOf(folder) ?? { _tag: "Unanswered" as const });
+          const asking = yield* Effect.forkScoped(Effect.map(arrivals.verdict(beside, pause.begins), (verdict) => (verdict._tag === "AsksNoMore" ? Deferred.doneUnsafe(asksNoMore, Effect.succeed(verdict.refusal)) : shown.end(windowEndOf[verdict._tag]))));
           open.set(key, shown);
           windows.push(shown);
           return { ended: Deferred.await(ended), asksNoMore: Deferred.await(asksNoMore), raise: Effect.sync(() => void (shown.raised += 1)) };

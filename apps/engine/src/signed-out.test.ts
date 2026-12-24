@@ -429,7 +429,7 @@ describe("a repair of an account at a security check", () => {
         return engine().ends(attempt);
       }),
     );
-    expect({ end: end.value, probes: end.requests.filter(isSession).length }).toEqual({ end: { error: "RequestDenied" }, probes: 1 });
+    expect({ end: end.value, probes: end.requests.filter(isSession).length }).toEqual({ end: { error: "Cooldown" }, probes: 1 });
   });
 });
 
@@ -446,10 +446,11 @@ describe("a check beside the sign-in window", () => {
   };
 
   test.each([
-    ["a 999", { status: 999 }, "RequestDenied"],
-    ["a 429", { status: 429, headers: { "retry-after": "600" } }, "Cooldown"],
-  ] as const)("that gets %s is the last request of the attempt: the person closes the window, the attempt ends with that error, and the next call is sent", async (_, answer, error) => {
-    const { browser, engine, attempt, finish, during, call, showing } = await repairing("beside-refused");
+    ["a 403", { status: 403 }, "RequestDenied", undefined, ann],
+    ["a 999", { status: 999 }, "Cooldown", 60, "Cooldown"],
+    ["a 429", { status: 429, headers: { "retry-after": "600" } }, "Cooldown", 10, "Cooldown"],
+  ] as const)("that gets %s is the last request of the attempt: the person closes the window, and the attempt ends with that error", async (_, answer, error, minutes, next) => {
+    const { browser, engine, attempt, finish, during, call, showing } = await repairing("beside-refused", siteRecipeWith({ ...guards, "auth.errors": [{ status: 401, error: "SignedOut" }, { status: 403, error: "RequestDenied" }] }));
     const seen = await during(() =>
       showing(answer, async () => {
         const before = await finish();
@@ -463,10 +464,10 @@ describe("a check beside the sign-in window", () => {
     );
     const last: unknown = JSON.parse(engine().replies.at(-1) ?? "{}");
     const time = Date.parse(String(Reflect.get(Object(last), "until")));
-    expect({ seen, inTenMinutes: error === "Cooldown" ? Math.round((time - start) / 60_000) : undefined, next: await call("whoami") }).toEqual({
+    expect({ seen, minutes: Number.isNaN(time) ? undefined : Math.round((time - start) / 60_000), next: await call("whoami") }).toEqual({
       seen: { value: { before: "automatic", asked: true, end: { error } }, requests: ["GET /session"], starts: 0 },
-      inTenMinutes: error === "Cooldown" ? 10 : undefined,
-      next: ann,
+      minutes,
+      next,
     });
   });
 

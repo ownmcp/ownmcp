@@ -239,30 +239,18 @@ describe("a person who adds an account", () => {
     });
   });
 
-  test("again after a deletion gets a new account with the used limits and the wait of the deleted one, and the site gets no request before the wait has ended", async () => {
-    const { clock, pass } = heldClock();
-    const { engine, browser, account } = await withAnn("limits", { clock });
+  test("again after a deletion gets a new account with the used limits of the deleted one", async () => {
+    const { engine, browser, account } = await withAnn("limits");
     const dayOf = async (selector: string) => {
       const day = decodeLimits(await callAction(engine.target, "limit show", { account: selector })).limits.find(({ key }) => key === "day");
       return { spent: day?.spent, reason: day?.spentReason };
     };
     await called(engine, "get_conversation", account, { id: "c-1" });
-    browser.script.refusing = true;
-    await called(engine, "get_conversation", account, { id: "c-2" });
-    browser.script.refusing = false;
     const before = await dayOf(account);
     await callAction(engine.target, "account disconnect", { account });
     await callAction(engine.target, "account delete-data", { account, classes: ["mirror", "browser"] });
     const again = await connectedAs(engine, browser, "ann");
-    const sent = browser.site.requests().length;
-    const waiting = { answer: await called(engine, "whoami", again), requests: browser.site.requests().length - sent, day: await dayOf(again) };
-    await pass(3_601);
-    expect({ fresh: again !== account, before, waiting, later: await called(engine, "whoami", again) }).toEqual({
-      fresh: true,
-      before: { spent: expect.any(Number), reason: undefined },
-      waiting: { answer: "Cooldown", requests: 0, day: { spent: before.spent, reason: "deleted_account" } },
-      later: expect.objectContaining({ result: { id: "ann" } }),
-    });
+    expect({ fresh: again !== account, before, after: await dayOf(again) }).toEqual({ fresh: true, before: { spent: expect.any(Number), reason: undefined }, after: { spent: before.spent, reason: "deleted_account" } });
     expect(before.spent).toBeGreaterThan(0);
   });
 

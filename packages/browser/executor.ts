@@ -51,8 +51,10 @@ export type AppChromeExecutor = {
   readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
 };
 
+export type Watched = Pick<SessionRequest, "unpaused" | "heard">;
+
 export type AppChromeTab = {
-  readonly identify: Effect.Effect<Proof, ExecutorFailure>;
+  readonly identify: (watched: Watched) => Effect.Effect<Proof, ExecutorFailure>;
   readonly executorFor: (identity: Identity) => AppChromeExecutor;
 };
 
@@ -143,8 +145,6 @@ const wrapped = (failure: DecodeFailure): ExecutorFailure => {
 const signOf = (failure: ExecutorFailure) => (failure._tag === "ProofFailed" && failure.failure._tag === "Rejected" ? failure.failure.sign : undefined);
 
 const isSignedIn = (proof: Proof) => proof._tag === "Subject" && proof.subject !== undefined && proof.subject !== "";
-
-type Watched = Pick<SessionRequest, "unpaused" | "heard">;
 
 export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Effect<AppChromeTab, SessionChanged | SessionUnavailable> =>
   Effect.gen(function* () {
@@ -338,7 +338,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
       Effect.flatMap(run(identity, request, true, effect), (reply) => (reply === undefined ? Effect.fail(new ReplyLost({ operation: request.operation })) : Effect.succeed(reply)));
 
     return {
-      identify: Effect.flatMap(authority(probe.operation), (context) => Effect.map(probed(context, true, {}), ({ proof }) => proof)),
+      identify: (watched) => Effect.flatMap(authority(probe.operation), (context) => Effect.map(probed(context, true, watched), ({ proof }) => proof)),
       executorFor: (identity) => ({
         prepare: (request) => Effect.asVoid(run(identity, request, false, "write")),
         read: (request) => replied(identity, request, "read"),
