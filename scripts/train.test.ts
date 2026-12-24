@@ -364,28 +364,42 @@ describe("landing a train", () => {
 
 describe("closing a train", () => {
   const byTrain = (verdict: Verdict["state"], ...heads: readonly string[]) => heads.forEach((head) => state.verdicts.set(head, { state: verdict, summary: "Train #440: ci, dependency review and release succeeded on 2 pull requests." }));
+  const judged = (verdict: Verdict["state"]) => state.verdicts.set(state.pulls.get(440)?.head ?? "", { state: verdict, summary: "the train" });
+  const afterClose = (...numbers: readonly number[]) => numbers.map((number) => ({ number, train: "closed" }));
 
   beforeEach(async () => {
     await build(state.depot, both(), day);
     byTrain("success", first, second);
   });
 
-  const afterClose = (...numbers: readonly number[]) => numbers.map((number) => ({ number, train: "closed" }));
-
-  test("asks for a new verdict on each member that the train made green, after it is closed", async () => {
+  test("asks for a new verdict on each member that the train made green, after it is closed, and says how long it is green", async () => {
     await close(state.depot, 440);
     expect(state.pulls.get(440)?.state).toBe("closed");
     expect(await state.branches()).toEqual([]);
     expect(state.restarted).toEqual(afterClose(1, 2));
     expect(state.written).toEqual([]);
+    expect(state.printed.slice(-3)).toEqual(["#440 is closed.", ...[1, 2].map((number) => `#${number} gets a new verdict without #440. It can stay green until required has run again. Do not merge it before.`)]);
   });
 
   test("asks for a new verdict on the members of a train that somebody pushed to", async () => {
     await state.git(join(root, "work"), "fetch", "-q", state.remote, `train/${day}-1`);
     Object.assign(state.pulls.get(440) ?? {}, { head: await state.push(`train/${day}-1`, state.pulls.get(440)?.head ?? "", { "repair.txt": "repair\n" }) });
+    judged("failure");
     await close(state.depot, 440);
     expect(state.restarted).toEqual(afterClose(1, 2));
     expect(await state.branches()).toEqual([]);
+  });
+
+  test("asks for a new verdict on a member of a green train whose status is still on its way", async () => {
+    byTrain("pending", first);
+    await close(state.depot, 440);
+    expect(state.restarted).toEqual(afterClose(1, 2));
+  });
+
+  test("asks for a new verdict on each member when GitHub does not answer for the train", async () => {
+    byTrain("pending", first);
+    await close({ ...state.depot, tested: () => Promise.reject(new GitHubError("GitHub answered 502.")) }, 440);
+    expect(state.restarted).toEqual(afterClose(1, 2));
   });
 
   test.each<[string, () => void]>([
@@ -394,15 +408,26 @@ describe("closing a train", () => {
     ["is green by another train", () => state.verdicts.set(first, { state: "success", summary: "Train #4401: ci succeeded." })],
     ["is green by its own tests", () => state.verdicts.set(first, { state: "success", summary: "ci and dependency review succeeded." })],
     ["has a dependency review in progress", () => state.reviewing.add(1)],
-  ])("starts nothing again for a member that %s", async (_, change) => {
+    ["has landed", () => Object.assign(state.pulls.get(1) ?? {}, { state: "closed", merged: true })],
+    ["has a new head", () => Object.assign(state.pulls.get(1) ?? {}, { head: "f".repeat(40) })],
+  ])("starts nothing again for a member of an unfinished train that %s", async (_, change) => {
+    judged("pending");
     change();
+    await close(state.depot, 440);
+    expect(state.restarted).toEqual(afterClose(2));
+  });
+
+  test("leaves a member of a green train alone that is green by another train", async () => {
+    state.verdicts.set(first, { state: "success", summary: "Train #4401: ci succeeded." });
     await close(state.depot, 440);
     expect(state.restarted).toEqual(afterClose(2));
   });
 
   test("goes on after a member that GitHub refuses, names it, and finishes it in a second run", async () => {
     state.refused.add(1);
-    await expect(close(state.depot, 440)).rejects.toThrow(`${first} is still green by #440: GitHub answered 502`);
+    const stopped = close(state.depot, 440);
+    await expect(stopped).rejects.toThrow("#1 can still be green by #440: GitHub answered 502");
+    await expect(stopped).rejects.toThrow("Run the same command again, it goes on from here.");
     expect(state.restarted).toEqual(afterClose(2));
     expect(state.pulls.get(440)?.state).toBe("closed");
     state.refused.clear();
@@ -413,16 +438,20 @@ describe("closing a train", () => {
 
   test("names a member without a dependency review", async () => {
     state.unreviewed.add(1);
-    await expect(close(state.depot, 440)).rejects.toThrow(`${first} is still green by #440: GitHub holds no dependency review`);
+    await expect(close(state.depot, 440)).rejects.toThrow("#1 can still be green by #440: GitHub holds no dependency review");
     expect(state.restarted).toEqual(afterClose(2));
   });
 
-  test("cleans up in a second run when GitHub kept the branch", async () => {
+  test("names the green member and the branch when GitHub refuses both, and cleans up in a second run", async () => {
+    state.refused.add(1);
     await state.git(state.remote, "config", "receive.denyDeletes", "true");
-    await expect(close(state.depot, 440)).rejects.toThrow();
-    expect(state.restarted).toEqual(afterClose(1, 2));
+    const stopped = close(state.depot, 440);
+    await expect(stopped).rejects.toThrow("#1 can still be green by #440: GitHub answered 502");
+    await expect(stopped).rejects.toThrow(`The branch train/${day}-1 is still there:`);
+    state.refused.clear();
     await state.git(state.remote, "config", "receive.denyDeletes", "false");
     await close(state.depot, 440);
+    expect(state.restarted.map(({ number }) => number)).toContain(1);
     expect(await state.branches()).toEqual([]);
   });
 
@@ -435,8 +464,12 @@ describe("closing a train", () => {
     expect(await state.branches()).toEqual([`train/${day}-1`]);
   });
 
-  test("leaves a pull request alone that is no train", async () => {
-    await expect(close(state.depot, 1)).rejects.toThrow("#1 is no train into main.");
-    expect(state.pulls.get(1)?.state).toBe("open");
+  test.each<[string, number, () => void]>([
+    ["a pull request that is no train", 1, () => undefined],
+    ["a train into another branch", 440, () => Object.assign(state.pulls.get(440) ?? {}, { base: "feat/base" })],
+  ])("leaves %s alone", async (_, number, change) => {
+    change();
+    await expect(close(state.depot, number)).rejects.toThrow(`#${number} is no train into main.`);
+    expect(state.pulls.get(number)?.state).toBe("open");
   });
 });
