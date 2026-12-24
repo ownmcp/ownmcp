@@ -64,9 +64,7 @@ jobs:
             *) echo "::error::$OWNMCP_SHA is not on main of ownmcp/ownmcp."; exit 1 ;;
           esac
       - name: Refuse a served tree that no release signed or that is older than the public one
-        run: |
-          bun --no-install ownmcp/release/registry/root.ts check registry/roots "$FIRST_ROOT" "$ADDRESS"
-          bun --no-install ownmcp/release/registry/site.ts check renew served "$ADDRESS" registry/roots
+        run: bun --no-install ownmcp/release/registry/state.ts check-renew served "$ADDRESS" registry/roots "$FIRST_ROOT"
       - name: Sign a new timestamp.json
         env:
           REGISTRY_FRESHNESS_KEY: ${{ secrets.REGISTRY_FRESHNESS_KEY }}
@@ -117,9 +115,7 @@ jobs:
           bun-version: 1.4.5
           no-cache: true
       - name: Refuse a served tree that no release signed or that is older than the public one
-        run: |
-          bun --no-install ownmcp/release/registry/root.ts check registry/roots "$FIRST_ROOT" "$ADDRESS"
-          bun --no-install ownmcp/release/registry/site.ts check deploy served "$ADDRESS" registry/roots
+        run: bun --no-install ownmcp/release/registry/state.ts check-deploy served "$ADDRESS" registry/roots "$FIRST_ROOT"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: served
@@ -156,6 +152,6 @@ jobs:
           bun-version: 1.4.5
           no-cache: true
       - name: Show for how many days the devices accept the registry
-        run: bun --no-install ownmcp/release/registry/site.ts left served "$ADDRESS" registry/roots | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bun --no-install ownmcp/release/registry/state.ts left served "$ADDRESS" registry/roots "$FIRST_ROOT" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Fail while recipes have fewer than 60 days left or the root fewer than 120
         run: bun --no-install ownmcp/release/registry/sign.ts expiry served

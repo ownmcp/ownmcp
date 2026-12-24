@@ -43,7 +43,7 @@ const history = async () => {
     );
   await $`git init -q -b main`.cwd(registry).env(env);
   const ring = ringOf();
-  const now = Date.now();
+  const now = Date.now() - 60_000;
   const first = rootOf(1, ring, [ring.root[0], ring.root[1]], now);
   await writeRoots(path.join(registry, "roots"), [first]);
   await writeFile(path.join(folder, "app-root.json"), first);
@@ -197,14 +197,14 @@ describe("the summary that a release is approved with", () => {
     expect(shown(await build("publish.yml", "build")).change).toBe("new");
   });
 
-  test("lets the real version out in the release that withdraws a foreign 999.0.0 of a stolen key, and refuses it without the withdrawal", async () => {
+  test("lets the real version out in the release that withdraws a foreign 999.0.0 of a stolen key, and stops while that key still counts", async () => {
     const { change, build, steal, repair } = await history();
     await steal();
     await change();
     const kept = await build("publish.yml", "build");
     const publish = await repair();
     const approval = await build("publish.yml", "build");
-    expect({ kept: { failed: kept.failed, named: kept.stderr.includes("ServedVersionHigher") }, approval: { exitCode: approval.exitCode, stderr: approval.stderr.includes("vouches"), named: approval.text.includes(`- ${id} 999.0.0 through 999.0.0. Reason: `), foreign: approval.text.includes(`The withdrawal ${id} 1.0.0 through 998.0.0 is absent here`) }, served: await publish() }).toEqual({
+    expect({ kept: { failed: kept.failed, named: kept.stderr.includes("Check the clock of the runner.") }, approval: { exitCode: approval.exitCode, stderr: approval.stderr.includes("vouches"), named: approval.text.includes(`- ${id} 999.0.0 through 999.0.0. Reason: `), foreign: approval.text.includes(`The withdrawal ${id} 1.0.0 through 998.0.0 is absent here`) }, served: await publish() }).toEqual({
       kept: { failed: candidateStep, named: true },
       approval: { exitCode: 0, stderr: false, named: true, foreign: true },
       served: { hash: true, version: true, whole: true },
@@ -224,7 +224,7 @@ describe("the summary that a release is approved with", () => {
     await (await signed.rotated()).signAgain();
     await (await removed.rotated()).remove();
     const [again, gone] = await Promise.all([signed.build("publish.yml", "build"), removed.build("publish.yml", "build")]);
-    expect({ again: again.stderr.includes("OriginAdded"), gone: gone.stderr.includes("The host serves a valid root 2 that registry/roots does not hold."), failed: [again.failed, gone.failed] }).toEqual({ again: true, gone: true, failed: [candidateStep, candidateStep] });
+    expect({ again: again.stderr.includes("OriginAdded"), gone: gone.stderr.includes("holds a valid root 2 that registry/roots does not hold."), failed: [again.failed, gone.failed] }).toEqual({ again: true, gone: true, failed: [candidateStep, candidateStep] });
   });
 
   test("compares with a signed release that the host does not show yet", async () => {

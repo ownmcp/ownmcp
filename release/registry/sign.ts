@@ -2,8 +2,8 @@ import { createPrivateKey } from "node:crypto";
 import path from "node:path";
 import { descriptor, type Json, sha256, type Signer, signed, signerOf } from "../tuf/metadata.ts";
 import { bytesOf, sourceFile, stateIn } from "./bytes.ts";
-import { checkChain } from "./root.ts";
-import { clean, type Document, freshnessDays, isReadable, isWhole, type OnlineRole, place, rootsIn, type Served, servedIn, servedRoots, sizeLimit, targetName } from "./site.ts";
+import { reviewedRoots } from "./root.ts";
+import { checkOrder, clean, type Document, freshnessDays, isReadable, isWhole, type OnlineRole, place, servedIn, servedRoots, sizeLimit, targetName, versionAt } from "./site.ts";
 
 const day = 86_400_000;
 const recipesDays = 365;
@@ -22,15 +22,6 @@ const timestampOf = (snapshot: string, snapshotVersion: number, version: number,
   return signed({ _type: "timestamp", spec_version: "1.0.0", version, expires: expiresIn(now, freshnessDays), meta }, [signer]);
 };
 
-const versionAt = (now: number) => Math.floor(now / 1000);
-
-const checkOrder = ({ timestamp, snapshot, targets }: Served, version: number) => {
-  const highest = Math.max(timestamp.signed.version, snapshot.signed.version, targets.signed.version);
-  if (highest >= version) {
-    throw new Error(`The served version ${highest} is not lower than this second, ${version}, and a device takes only a higher number. Check the clock of the runner. When it is right, the served number lies in the future: wait until the clock has passed it, or replace the key that signed it with a new root.`);
-  }
-};
-
 export type Keys = { readonly recipes: Signer; readonly freshness: Signer };
 export type Release = { readonly tree: string; readonly registry: string; readonly sha256: string; readonly keys: Keys; readonly now: number };
 
@@ -40,11 +31,9 @@ export const release = async ({ tree, registry, sha256: expected, keys, now }: R
   const recipes = bytesOf(state);
   if (sha256(recipes) !== expected) throw new Error(`The reviewed commit gives a ${targetName} with the SHA-256 ${sha256(recipes)}, and the build reported ${expected}.`);
   if (recipes.byteLength > sizeLimit) throw new Error(`${targetName} has ${recipes.byteLength} bytes, above the limit of ${sizeLimit} bytes.`);
-  const roots = path.join(registry, "roots");
-  const reviewed = await rootsIn(roots);
+  const reviewed = await reviewedRoots(path.join(registry, "roots"));
   const root = reviewed.at(-1);
-  if (root === undefined) throw new Error(`${roots} has no root.`);
-  checkChain(reviewed.map(({ text }) => text));
+  if (root === undefined) throw new Error("No root is reviewed.");
   if (daysLeft(now, root) <= 0) throw new Error(`The root ${root.signed.version} expired on ${root.signed.expires}.`);
   authorized(root, "targets", keys.recipes);
   authorized(root, "snapshot", keys.recipes);
@@ -68,8 +57,7 @@ export const release = async ({ tree, registry, sha256: expected, keys, now }: R
 };
 
 export const renew = async (tree: string, registry: string, freshness: Signer, now: number) => {
-  const reviewed = await rootsIn(path.join(registry, "roots"));
-  checkChain(reviewed.map(({ text }) => text));
+  const reviewed = await reviewedRoots(path.join(registry, "roots"));
   const [served, roots] = await Promise.all([servedIn(tree), servedRoots(tree)]);
   const root = roots.at(-1);
   if (served === undefined || root === undefined) throw new Error("No release is served yet.");

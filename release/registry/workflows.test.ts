@@ -35,7 +35,7 @@ describe("the keys of the registry", () => {
     ]);
     expect(workflows.get("publish.yml")?.jobs.sign?.steps.filter(holdsKey).map((step) => step.if)).toEqual(["steps.newest.outputs.state == 'current'"]);
     expect(steps.flatMap(({ run = "" }) => run.match(/\b(?:bun (?:install|add|x)|bunx|npm|npx|cargo|pip|curl|wget)\b/gu) ?? [])).toEqual([]);
-    expect(jobs.find(({ place }) => place === "refresh.yml renew")?.job.steps.flatMap(({ run }) => run?.match(/registry\/(?:sign|site|root)\.ts \w+/gu) ?? [])).toEqual(["registry/root.ts check", "registry/site.ts check", "registry/sign.ts renew"]);
+    expect(jobs.find(({ place }) => place === "refresh.yml renew")?.job.steps.flatMap(({ run }) => run?.match(/registry\/(?:sign|site|root|state)\.ts [\w-]+/gu) ?? [])).toEqual(["registry/state.ts check-renew", "registry/sign.ts renew"]);
     expect(holders.filter(({ job }) => !job.if?.startsWith("github.ref == 'refs/heads/main'")).map(({ place }) => place)).toEqual([]);
   });
 
@@ -55,16 +55,31 @@ test("a pull request and a release run the same build", () => {
   expect([workflows.get("check.yml")?.env.AGAINST, workflows.get("publish.yml")?.env.AGAINST]).toEqual(["reviewed", "served"]);
 });
 
+test("every job that builds, signs, renews or deploys reads the current state with the same command for the same place", () => {
+  const place = 'served "$ADDRESS" registry/roots "$FIRST_ROOT"';
+  const readers = jobs.flatMap(({ place: name, job }) => job.steps.flatMap(({ run = "" }) => (run.match(/registry\/state\.ts [^|)\n]+/gu) ?? []).map((text) => [name, text.trim().replace(place, "<place>")])));
+  expect(readers).toEqual([
+    ["check.yml check", "registry/state.ts newest <place> served.json"],
+    ["publish.yml build", "registry/state.ts newest <place> served.json"],
+    ["publish.yml build", "registry/state.ts news <place> candidate/recipes.json"],
+    ["publish.yml sign", "registry/state.ts newest <place>"],
+    ["publish.yml deploy", "registry/state.ts check-deploy <place>"],
+    ["refresh.yml renew", "registry/state.ts check-renew <place>"],
+    ["refresh.yml deploy", "registry/state.ts check-deploy <place>"],
+    ["refresh.yml expiry", "registry/state.ts left <place>"],
+  ]);
+});
+
 test("each deployment uploads the tree that it has checked, without another checkout between", () => {
   const deployments = jobs.filter(({ job }) => job.environment === "github-pages");
   expect(deployments.map(({ place, job }) => [place, ...job.steps.slice(-3).map(({ run, uses, with: input }) => run ?? [uses?.split("@")[0], input?.path])])).toEqual(
-    ["publish.yml deploy", "refresh.yml deploy"].map((place) => [place, 'bun --no-install ownmcp/release/registry/root.ts check registry/roots "$FIRST_ROOT" "$ADDRESS"\nbun --no-install ownmcp/release/registry/site.ts check deploy served "$ADDRESS" registry/roots\n', ["actions/upload-pages-artifact", "served"], ["actions/deploy-pages", undefined]]),
+    ["publish.yml deploy", "refresh.yml deploy"].map((place) => [place, 'bun --no-install ownmcp/release/registry/state.ts check-deploy served "$ADDRESS" registry/roots "$FIRST_ROOT"', ["actions/upload-pages-artifact", "served"], ["actions/deploy-pages", undefined]]),
   );
 });
 
 test("a red renewal still shows for how many days the devices accept the registry", () => {
   const expiry = workflows.get("refresh.yml")?.jobs.expiry;
-  expect({ if: expiry?.if, shown: expiry?.steps.filter(({ run }) => run?.includes("site.ts left served") === true && run.endsWith('| tee -a "$GITHUB_STEP_SUMMARY"')).length }).toEqual({ if: "${{ !cancelled() }}", shown: 1 });
+  expect({ if: expiry?.if, shown: expiry?.steps.filter(({ run }) => run?.includes("state.ts left served") === true && run.endsWith('| tee -a "$GITHUB_STEP_SUMMARY"')).length }).toEqual({ if: "${{ !cancelled() }}", shown: 1 });
 });
 
 test("each action has a full commit, each workflow the same tools, and only the jobs that push or deploy may write", () => {
