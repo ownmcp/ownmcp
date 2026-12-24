@@ -29,7 +29,7 @@ const longestLook = "500 millis";
 export const listAccounts = Effect.gen(function* () {
   yield* Effect.timeoutOption(Effect.ignore(resumed), longestLook);
   const installed = yield* Installed;
-  const nameOf = (integration: string) => Option.match(installed.integrationOf(integration), { onNone: () => integration, onSome: ({ recipe }) => recipe.document.name });
+  const nameOf = (integration: string) => Option.match(installed.formerly(integration), { onNone: () => integration, onSome: ({ name }) => name });
   const known = yield* visibleTo(yield* installed.known);
   const accounts = known.toSorted(byNumber).map(({ account, integration, number, placement, state, label }) => ({ selector: account, label: label ?? `${nameOf(integration)} ${number}`, integration, executionPlacement: placement, state, integrationInstalled: Option.isSome(installed.integrationOf(integration)) }));
   const [first, ...others] = (yield* Principal)._tag === "Owner" ? yield* (yield* Connects).running : [];

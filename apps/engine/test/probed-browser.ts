@@ -5,7 +5,7 @@ import { compileRecipe } from "@ownmcp/core/recipe";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Effect, Layer, Option, PubSub, Result } from "effect";
 import { inPage, type PageOutcome, type PageRequest } from "../../../packages/browser/page.ts";
-import { AccountRegistry, AccountSource } from "../src/accounts.ts";
+import { AccountRegistry, AccountSource, Recipes } from "../src/accounts.ts";
 import { Candidates } from "../src/candidates.ts";
 import { AccountLease, noPause } from "../src/dispatch.ts";
 import { reported } from "../src/identity.ts";
@@ -98,6 +98,7 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
       const source = yield* AccountSource;
       const candidates = yield* Candidates;
       const registry = yield* AccountRegistry;
+      const recipes = yield* Recipes;
       running.clear();
       const heldOf = (account: string) =>
         Effect.gen(function* () {
@@ -108,7 +109,7 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
         const subject = bindings.find((binding) => binding.origin === origin)?.subject;
         const proof = Result.getOrThrow(compileRecipe(recipe, { account, device: source.device, generation: 0, subject })).probes[origin];
         if (proof === undefined) throw new Error(`The recipe declares no probe for ${origin}.`);
-        return { origin, subject, proof, watching: watchingAt(origin, recipe, registry, account, Effect.sync(() => void (rests += 1))) };
+        return { origin, subject, proof, watching: watchingAt(origin, recipe, recipes, registry, account, Effect.sync(() => void (rests += 1))) };
       };
       scripted.script.beside = (account, pause) =>
         Effect.gen(function* () {

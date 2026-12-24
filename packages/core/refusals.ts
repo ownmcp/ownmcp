@@ -30,6 +30,8 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
       return { _tag: "AccountPaused" };
     case "AccountMarked":
       return { _tag: failure.mark };
+    case "RecipeWithdrawn":
+      return { _tag: "RecipeRemoved" };
     case "Throttled":
       return { _tag: "Cooldown", until: instant(failure.until), untilOrigin: failure.untilOrigin };
     case "CeilingReached":
