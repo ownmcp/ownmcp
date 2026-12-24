@@ -277,7 +277,7 @@ export const AccountNoDeps = Html.component({
     const use = state === null ? null : inUse(state);
     const signIn = account === null || known === null ? null : signInFor(known, targetOf(account));
     const signsIn = signIn !== null && isRunning(signIn) && state !== "removing" && state !== "deleting";
-    const connecting = account === null || known === null || state === null || (told !== null && signIn === null) ? null : signInRow(h, known, account, state, waiting !== null);
+    const connecting = account === null || known === null || state === null || (told !== null && !signsIn) ? null : signInRow(h, known, account, state, waiting !== null);
     const page = (dialog: DialogParts) => {
       const usePanel = panel(h).key("use").ref(Use);
       return h.div.class("contents").children(
