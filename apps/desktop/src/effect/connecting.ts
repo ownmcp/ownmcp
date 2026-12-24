@@ -169,14 +169,17 @@ export const begun = (known: Known, wanted: Target, opener: string | null): Know
 
 export const starting = (known: Known, wanted: Target) => known.signIns.find((held) => held.step._tag === "Starting" && same(held, wanted)) ?? null;
 
+const withoutResult = (known: Known, held: SignIn, error: CatalogError): Known => {
+  const arrived = held.account === null ? holderOf(known, held.integration)?.selector : usable(stateOf(known, held.account)) && !usable(held.before) ? held.account : undefined;
+  return arrived === undefined ? ended(known, held, { _tag: "Failed", error, again: helps(error) }) : gone(known, held, arrived);
+};
+
 export const followed = (known: Known, attempt: string, end: FollowEnd): Known => {
   const held = known.signIns.find((one) => one.attempt === attempt);
   if (held === undefined || !isRunning(held)) return known;
   if (end._tag === "Failure") {
-    const failed = ended(known, held, { _tag: "Failed", error: end.error, again: helps(end.error) });
-    if (end.error._tag !== "ReceiptUnavailable") return failed;
-    const arrived = held.account === null ? holderOf(known, held.integration)?.selector : usable(stateOf(known, held.account)) && !usable(held.before) ? held.account : undefined;
-    return arrived === undefined ? failed : gone(known, held, arrived);
+    if (end.error._tag === "ReceiptUnavailable") return withoutResult(known, held, end.error);
+    return ended(known, held, { _tag: "Failed", error: end.error, again: helps(end.error) });
   }
   const { answer } = end;
   switch (answer.state) {
@@ -206,7 +209,8 @@ export const answered = (known: Known, wanted: Target, answer: AccountConnectSta
 
 export const refused = (known: Known, wanted: Target, error: CatalogError): Known => {
   const held = starting(known, wanted);
-  return held === null ? known : ended(known, held, { _tag: "Failed", error, again: helps(error) });
+  if (held === null) return known;
+  return error._tag === "OutcomeUnknown" ? withoutResult(known, held, error) : ended(known, held, { _tag: "Failed", error, again: helps(error) });
 };
 
 export const cancelling = (known: Known, wanted: Target): Known => {
