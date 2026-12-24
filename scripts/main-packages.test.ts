@@ -180,7 +180,7 @@ describe("the report", () => {
   const iso = (at: number) => new Date(at).toISOString();
   type Issue = { readonly number: number; readonly title: string; readonly body: string; readonly pull_request?: unknown };
 
-  const reported = async (commits: readonly Commit[], issues: readonly Issue[] = [], events: Readonly<Record<string, string>> = {}, trains: Readonly<Record<string, Run>> = {}) => {
+  const reported = async (commits: readonly Commit[], issues: readonly Issue[] = [], events: Readonly<Record<string, string>> = {}, trains: Readonly<Record<string, Run>> = {}, whole: readonly Run[] = [run(99, { age: 20 * hour })]) => {
     const runs = commits.flatMap((commit) => commit.runs.map((run) => ({ sha: commit.sha, run, id: Number(run.url.split("/").at(-1)) })));
     const listed = (entries: typeof runs) => entries.map(({ sha, run, id }) => ({ id, html_url: run.url, head_sha: sha, head_commit: { timestamp: iso(commits.find((commit) => commit.sha === sha)?.landed ?? 0) }, event: events[id] ?? "push" }));
     const read: string[] = [];
@@ -191,11 +191,15 @@ describe("the report", () => {
       const jobs = /\/actions\/runs\/(\d+)\/jobs$/u.exec(at.pathname)?.[1];
       if (jobs !== undefined) {
         const ofTrains = Object.values(trains).map((run) => ({ run, id: Number(run.url.split("/").at(-1)) }));
-        const found = (query.get("filter") === "all" ? [...runs, ...ofTrains] : ofTrains).find(({ id }) => id === Number(jobs));
+        const green = whole.map((run) => ({ run, id: Number(run.url.split("/").at(-1)) }));
+        const found = (query.get("filter") === "all" ? [...runs, ...ofTrains, ...green] : ofTrains).find(({ id }) => id === Number(jobs));
         return Promise.resolve({ next: undefined, body: { jobs: found?.run.jobsOfEveryAttempt.map(({ name, attempt, started, ended, conclusion }) => ({ name, run_attempt: attempt, started_at: iso(started), completed_at: ended === null ? null : iso(ended), conclusion })) } });
       }
       if (at.pathname.endsWith("/release.yml/runs")) {
         const sha = query.get("head_sha");
+        if (query.get("status") === "success" && query.get("event") !== "pull_request") {
+          return Promise.resolve({ next: undefined, body: { workflow_runs: whole.filter(({ event }) => event === query.get("event") || (event === "push" && query.get("event") === "schedule")).map(({ url: page }) => ({ id: Number(page.split("/").at(-1)), html_url: page, event: query.get("event") })) } });
+        }
         if (query.get("event") === "schedule" || query.get("event") === "workflow_dispatch") {
           return Promise.resolve({ next: undefined, body: { workflow_runs: listed(runs).filter(({ event }) => event === query.get("event")).toReversed().slice(0, Number(query.get("per_page"))) } });
         }
@@ -291,6 +295,40 @@ describe("the report", () => {
     const broken = commit("b".repeat(40), 4 * hour, run(5, { age: 4 * hour, jobs: red }));
     const landed = commit("c".repeat(40), hour, run(9, { age: hour, jobs: all("skipped") }));
     expect((await reported([broken, landed], [], {}, { [`tree of ${landed.sha}`]: run(7, { age: 5 * hour }) })).state).toBe("clear");
+  });
+
+  describe("on the last green full run", () => {
+    const after = (...whole: readonly Run[]) => reported([green], [], {}, {}, whole);
+
+    test.each<[string, Run]>([
+      ["that ended 48 hours ago", run(98, { age: 48 * hour + 10 * minute })],
+      ["by hand", { ...run(98, { age: hour }), event: "workflow_dispatch" }],
+    ])("is clear after one %s", async (_, whole) => {
+      expect((await after(whole)).state).toBe("clear");
+    });
+
+    test("opens an issue when none has ended in 48 hours, also when GitHub started none", async () => {
+      const { state, written } = await after(run(98, { age: 48 * hour + 11 * minute }));
+      expect(state).toBe("overdue");
+      expect(written).toEqual([["POST", "repos/ownmcp/ownmcp/issues", { title: issueTitle, body: expect.any(String) }]]);
+      for (const part of ["**No green full run** for more than 48 hours", "2026-12-18T13:59:00.000Z", "actions/runs/98", "gh workflow run release.yml --repo ownmcp/ownmcp --ref main"]) expect(JSON.stringify(written)).toContain(part);
+    });
+
+    test("opens an issue when there was none yet", async () => {
+      expect(JSON.stringify((await after()).written)).toContain("No full run has been green yet.");
+    });
+
+    test("does not count a run by hand without the macOS packages", async () => {
+      expect((await after({ ...run(97, { age: hour, jobs: all("skipped") }), event: "workflow_dispatch" }, run(98, { age: 60 * hour }))).state).toBe("overdue");
+    });
+
+    test("names a red commit first", async () => {
+      expect((await reported([green, redCommit], [], {}, {}, [])).state).toBe("red");
+    });
+
+    test("closes the issue after a green one", async () => {
+      expect((await reported([green], [{ number: 7, title: issueTitle, body: "" }])).written).toEqual([["PATCH", "repos/ownmcp/ownmcp/issues/7", { state: "closed", state_reason: "completed" }]]);
+    });
   });
 
   test("ignores a pull request run on the same commit", async () => {

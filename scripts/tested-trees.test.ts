@@ -125,10 +125,13 @@ const imported = async (file: string, known = new Set<string>()): Promise<Readon
   return known;
 };
 
-test("the report on main checks out every script that it imports", async () => {
-  const steps = field(field(field(await workflow("main-packages.yml"), "jobs"), "report"), "steps");
+test.each([
+  ["the report on main", "main-packages.yml", "report", "main-packages.ts"],
+  ["the retry", "retry.yml", "rerun", "acquisition.ts"],
+])("%s checks out every script that it imports", async (_, file, job, script) => {
+  const steps = field(field(field(await workflow(file), "jobs"), job), "steps");
   const listed = Array.isArray(steps) ? steps.map((step) => field(field(step, "with"), "sparse-checkout")).find((paths) => typeof paths === "string") : undefined;
-  expect(String(listed).trim().split("\n").sort()).toEqual([...(await imported("main-packages.ts"))].map((file) => `scripts/${file}`).sort());
+  expect(String(listed).trim().split("\n").sort()).toEqual([...(await imported(script))].map((file) => `scripts/${file}`).sort());
 });
 
 test.each<[string, Readonly<Record<string, string>>, number]>([
