@@ -11,16 +11,16 @@ import { Credentials, removedWith, type StoreState, storeStateOf } from "@ownmcp
 import type { Fence, Unnamed } from "@ownmcp/mirror/fence";
 import { keyringLocked, StoreLocked as Lock } from "@ownmcp/mirror/gate";
 import type { FenceCheck, Verdict } from "@ownmcp/mirror/mirror";
-import { storageFull } from "@ownmcp/mirror/storage-authority";
-import { creationLimitOf, diagnosed } from "@ownmcp/mirror/storage-limit";
+import { type StorageFull, storageFull } from "@ownmcp/mirror/storage-authority";
+import { cannotOpen, creationLimitOf, diagnosed } from "@ownmcp/mirror/storage-limit";
 import { mirrorStore, StoreRefused } from "@ownmcp/mirror/store";
 import { UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope, Semaphore } from "effect";
-import type { SqlClient } from "effect/sql";
+import { type SqlClient, SqlError } from "effect/sql";
 import { AccountRegistry } from "./accounts.ts";
 import { WriteJournal } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
-import { described, isStorageFull, type JournalServices, layerMirror, Mirror, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror, storeLockedBy } from "./daemon.ts";
+import { described, isStorageFull, type JournalServices, layerMirror, lostOnceSeen, Mirror, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror, storeLockedBy } from "./daemon.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 
 export const journalFile = (installation: string) => path.join(installation, "storage", "dispatch.sqlite");
@@ -39,25 +39,21 @@ const storeLocked: StoreLocked = { _tag: "StoreLocked" };
 
 const outcomeUnknown: LookupFailure = { _tag: "OutcomeUnknown" };
 
-type Held<S> = {
-  readonly status: Effect.Effect<JournalStatus>;
-  readonly use: <A, E, R>(work: (store: S) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R>;
-};
+type Use<S, Refusal> = <A, E, R>(work: (store: S) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | Refusal, R>;
+
+type Held<S, Refusal = StoreLocked> = { readonly status: Effect.Effect<JournalStatus>; readonly use: Use<S, Refusal> };
 
 export class DeviceJournal extends Context.Service<DeviceJournal, Held<Journal>>()("ownmcp/engine/DeviceJournal") {}
 
-export class SettingsFile extends Context.Service<SettingsFile, Held<SqlClient.SqlClient>>()("ownmcp/engine/SettingsFile") {}
+export class SettingsFile extends Context.Service<SettingsFile, Held<SqlClient.SqlClient, StoreLocked | StorageFull>>()("ownmcp/engine/SettingsFile") {}
 
-export class DispatchJournal extends Context.Service<
-  DispatchJournal,
-  { readonly use: <A, E, R>(work: (journal: Journal) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R> }
->()("ownmcp/engine/DispatchJournal") {}
+export class DispatchJournal extends Context.Service<DispatchJournal, { readonly use: Use<Journal, StoreLocked | StorageFull> }>()("ownmcp/engine/DispatchJournal") {}
 
 export class DeviceStores extends Context.Service<
   DeviceStores,
   {
     readonly ensure: Effect.Effect<void, CatalogError>;
-    readonly resume: Effect.Effect<void>;
+    readonly reopened: Effect.Effect<void, StorageFull>;
     readonly create: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly admit: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly connect: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
@@ -129,6 +125,8 @@ type Opener<S> = {
 
 const journalStore = "the device journal";
 
+const settingsStore = "the settings store";
+
 const journalOpener = (place: MirrorPlace): Opener<Journal> => ({
   name: journalStore,
   create: place.stores.created.journal,
@@ -144,7 +142,7 @@ const journalOpener = (place: MirrorPlace): Opener<Journal> => ({
     }),
 });
 
-const settingsOpener = (place: MirrorPlace): Opener<SqlClient.SqlClient> => ({ name: "the settings store", create: place.stores.created.settings, open: place.stores.settings, ready: (sql) => Effect.succeed(sql) });
+const settingsOpener = (place: MirrorPlace): Opener<SqlClient.SqlClient> => ({ name: settingsStore, create: place.stores.created.settings, open: place.stores.settings, ready: (sql) => Effect.succeed(sql) });
 
 const opened = <S>(opener: Opener<S>, file: string, services: Services) =>
   Effect.gen(function* () {
@@ -188,12 +186,29 @@ const catalogOf = (store: string, file: string, error: unknown): Effect.Effect<C
   return Effect.map(creationLimitOf(file, error), (limit) => (limit === undefined ? storeLockedBy(error) : storageFull(store, limit)));
 };
 
+const opensLater = (file: string, cause: unknown) => {
+  if (cause === undefined) return Effect.succeed(false);
+  return cause instanceof Lock || isStorageFull(cause) || cannotOpen(cause) ? Effect.succeed(true) : Effect.map(creationLimitOf(file, cause), (limit) => limit !== undefined);
+};
+
 const refusedAs = (store: string, file: string) => (error: unknown) => Effect.flatMap(catalogOf(store, file, error), Effect.fail);
+
+const sayingFull = (store: string, file: string) => {
+  const said = <E>(cause: unknown, otherwise: Effect.Effect<never, E>): Effect.Effect<never, E | StorageFull> =>
+    cause instanceof SqlError.SqlError ? Effect.flatMap(creationLimitOf(file, cause), (limit): Effect.Effect<never, E | StorageFull> => (limit === undefined ? otherwise : Effect.fail(storageFull(store, limit)))) : otherwise;
+  return <A, E, R>(work: Effect.Effect<A, E, R>): Effect.Effect<A, E | StorageFull, R> =>
+    work.pipe(
+      Effect.catch((error) => said(error, Effect.fail(error))),
+      Effect.catchDefect((defect) => said(defect, Effect.die(defect))),
+    );
+};
 
 const deviceAt = <S>(opener: Opener<S>, file: string, services: Services) =>
   Effect.gen(function* () {
     const lifetime = yield* Effect.scope;
     let current: Sampled<S> = fixed("absent");
+    const isLost = lostOnceSeen(Effect.sync(() => identityOf(file)._tag === "Absent"));
+    yield* isLost;
     const device: Held<S> = { status: Effect.suspend(() => current.status), use: (work) => Effect.suspend(() => current.use(work)) };
     const start = (missing: Missing) =>
       Effect.map(Scope.provide(sampled(opener, file, services, missing), lifetime), (next) => {
@@ -202,6 +217,8 @@ const deviceAt = <S>(opener: Opener<S>, file: string, services: Services) =>
     yield* start("absent");
     const settle = (missing: Missing) => Effect.flatMap(device.status, ({ readiness }) => (readiness === "absent" ? start(missing) : Effect.void));
     const ensure = Effect.gen(function* () {
+      const lost = yield* isLost;
+      if (!current.opened && lost) return yield* Effect.fail(storeLocked);
       if (!current.opened) yield* start("create");
       const { readiness, cause } = yield* device.status;
       if (readiness !== "ready") return yield* refusedAs(opener.name, file)(cause);
@@ -209,8 +226,13 @@ const deviceAt = <S>(opener: Opener<S>, file: string, services: Services) =>
     return { device, settle, ensure };
   });
 
-const lookup = <A>(device: Device, absent: A, read: (journal: Journal) => Effect.Effect<A, LookupFailure>) =>
-  Effect.flatMap(device.status, ({ readiness }) => (readiness === "absent" ? Effect.succeed(absent) : device.use(read)));
+const lookupIn =
+  (device: Device, reopened: Effect.Effect<void, StorageFull>) =>
+  <A>(absent: A, read: (journal: Journal) => Effect.Effect<A, LookupFailure>) =>
+    Effect.andThen(
+      reopened,
+      Effect.flatMap(device.status, ({ readiness }) => (readiness === "absent" ? Effect.succeed(absent) : device.use(read))),
+    );
 
 const recorded = <A extends { readonly attempt: StoredAttempt }>(row: Option.Option<A>) =>
   Option.match(row, {
@@ -218,17 +240,20 @@ const recorded = <A extends { readonly attempt: StoredAttempt }>(row: Option.Opt
     onSome: ({ attempt, ...rest }) => Effect.map(recordOf(Option.some(attempt)), Option.map((record) => ({ ...rest, record }))),
   });
 
-const adapterOf = (device: Device): WriteJournal["Service"] => ({
-  find: (authority, intentId) =>
-    lookup(device, Option.none(), (journal) =>
-      Effect.flatMap(
-        Effect.mapError(journal.attemptByIntent(authority.account, scopeOf(authority.principal), intentId), () => outcomeUnknown),
-        recorded,
+const adapterOf = (device: Device, reopened: Effect.Effect<void, StorageFull>): WriteJournal["Service"] => {
+  const lookup = lookupIn(device, reopened);
+  return {
+    find: (authority, intentId) =>
+      lookup(Option.none(), (journal) =>
+        Effect.flatMap(
+          Effect.mapError(journal.attemptByIntent(authority.account, scopeOf(authority.principal), intentId), () => outcomeUnknown),
+          recorded,
+        ),
       ),
-    ),
-  resolve: (scope, attemptId) => lookup(device, Option.none(), (journal) => Effect.flatMap(Effect.mapError(journal.attemptInScope(scope, attemptId), () => outcomeUnknown), recorded)),
-  list: (authority, limit) => lookup(device, [], (journal) => Effect.mapError(journal.attemptsOf(authority.account, scopeOf(authority.principal), authority.tool, limit), () => outcomeUnknown)),
-});
+    resolve: (scope, attemptId) => lookup(Option.none(), (journal) => Effect.flatMap(Effect.mapError(journal.attemptInScope(scope, attemptId), () => outcomeUnknown), recorded)),
+    list: (authority, limit) => lookup([], (journal) => Effect.mapError(journal.attemptsOf(authority.account, scopeOf(authority.principal), authority.tool, limit), () => outcomeUnknown)),
+  };
+};
 
 const fencesOf =
   (device: Device): FenceCheck =>
@@ -306,20 +331,23 @@ export const layerPlatform = (place: MirrorPlace) =>
         if (state._tag === "Unavailable") return state.lock;
         return lockIn(yield* device.status) ?? lockIn(yield* settings.device.status);
       });
+      const closed = Effect.gen(function* () {
+        const state = yield* mirror.current;
+        if (state._tag === "Unavailable") return yield* opensLater(fence, state.cause);
+        const journalWaits = yield* opensLater(journalFile(place.installation), (yield* device.status).cause);
+        return journalWaits || (yield* opensLater(settingsFile(place.installation), (yield* settings.device.status).cause));
+      });
       const [shared, renewed] = yield* Effect.cachedInvalidateWithTTL(
-        Effect.ignore(
-          Effect.gen(function* () {
-            const { keyring } = Context.get(yield* services, Credentials);
-            if ((yield* keyring)._tag === "Ready") yield* ensure;
-          }),
-        ),
+        Effect.gen(function* () {
+          const { keyring } = Context.get(yield* services, Credentials);
+          if ((yield* keyring)._tag === "Ready") yield* ensure;
+        }).pipe(Effect.catch((error) => (isStorageFull(error) ? Effect.fail(error) : Effect.void))),
         0,
       );
-      const resume = Effect.flatMap(lock, (found) => (found === undefined ? Effect.void : Effect.andThen(shared, renewed)));
-      const resuming = <S>({ status, use }: Held<S>): Held<S> => ({ status, use: (work) => Effect.andThen(resume, use(work)) });
+      const reopened = Effect.flatMap(closed, (again) => (again ? Effect.ensuring(shared, renewed) : Effect.void));
       const stores: DeviceStores["Service"] = {
         ensure,
-        resume,
+        reopened,
         create: (account, generation) =>
           alone(() => {
             const file = fileOf(account, generation);
@@ -348,21 +376,22 @@ export const layerPlatform = (place: MirrorPlace) =>
       const dispatching: DispatchJournal["Service"] = {
         use: (work) =>
           Effect.gen(function* () {
-            yield* resume;
+            yield* reopened;
             const left = yield* lock;
             if (keyringLocked(left)) return yield* Effect.fail(storeLockedBy(left));
             const held = yield* running;
             if (Option.isNone(held)) return yield* Effect.fail(storeLocked);
             return yield* device.use((opened) => work(held.value.decorated(opened)));
-          }),
+          }).pipe(sayingFull(journalStore, journalFile(place.installation))),
       };
+      const configuring: SettingsFile["Service"] = { status: settings.device.status, use: (work) => Effect.andThen(reopened, settings.device.use(work)).pipe(sayingFull(settingsStore, settingsFile(place.installation))) };
       return Context.make(Mirror, mirror).pipe(
         Context.add(DeviceStores, stores),
         Context.add(FenceStore, fences),
         Context.add(DeviceJournal, device),
-        Context.add(SettingsFile, resuming(settings.device)),
+        Context.add(SettingsFile, configuring),
         Context.add(DispatchJournal, dispatching),
-        Context.add(WriteJournal, adapterOf(resuming(device))),
+        Context.add(WriteJournal, adapterOf(device, reopened)),
         Context.add(MirrorAnswers, {
           get: (account, entity, key) => answersOr(({ answers }) => answers.get(account, entity, key), unfilled.get(account, entity, key)),
           update: (account, entity, key, next) => answersOr(({ answers }) => answers.update(account, entity, key, next), unfilled.update(account, entity, key, next)),

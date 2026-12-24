@@ -5,7 +5,7 @@ import type { Step } from "@ownmcp/core/account";
 import { grantDenied } from "@ownmcp/core/grant";
 import { Effect } from "effect";
 import { AccountTurns } from "./account-turns.ts";
-import { type Absent, Installed, stateOf } from "./accounts.ts";
+import { type Absent, Installed, stateOf, type Unsaved } from "./accounts.ts";
 import { visibleTo } from "./catalog-actions.ts";
 import { Connects } from "./connect.ts";
 import { Principal } from "./profiles.ts";
@@ -26,21 +26,36 @@ const answerOf = (account: string, step: Step | Absent): Effect.Effect<AccountCh
   }
 };
 
-const changed = (account: string, event: "pause" | "resume" | "disconnect") =>
+const notPaused: ReadonlySet<AccountState> = new Set(["active", "signedOut"]);
+
+const isUnsaved = (error: CatalogError): error is Unsaved | Extract<CatalogError, { readonly _tag: "StoreRefused" }> => error._tag === "StorageFull" || error._tag === "NotSaved" || error._tag === "StoreRefused";
+
+const pausing = (account: string) =>
+  Effect.gen(function* () {
+    const { known } = yield* Installed;
+    const { pause } = yield* AccountTurns;
+    return yield* Effect.catchIf(pause(account), isUnsaved, (error) =>
+      Effect.flatMap(Effect.orElseSucceed(known, () => []), (rows) => Effect.fail<CatalogError>(rows.some((row) => row.account === account && notPaused.has(row.state)) ? { ...error, accountRuns: true } : error)),
+    );
+  });
+
+const resuming = (account: string) => Effect.flatMap(AccountTurns, ({ resume }) => resume(account));
+
+const changed = <R>(account: string, change: Effect.Effect<Step | Absent, CatalogError, R>) =>
   Effect.gen(function* () {
     const { known } = yield* Installed;
     yield* authorizedAmong(
       Effect.map(known, (rows) => rows.map(({ account, integration }) => ({ kind: "account" as const, account, integration }))),
       account,
     );
-    return yield* answerOf(account, yield* (yield* AccountTurns)[event](account));
+    return yield* answerOf(account, yield* change);
   });
 
-export const pauseAccount = (account: string) => changed(account, "pause");
+export const pauseAccount = (account: string) => changed(account, pausing(account));
 
-export const resumeAccount = (account: string) => changed(account, "resume");
+export const resumeAccount = (account: string) => changed(account, resuming(account));
 
-export const disconnectAccount = (account: string) => changed(account, "disconnect");
+export const disconnectAccount = (account: string) => changed(account, Effect.flatMap(AccountTurns, ({ disconnect }) => disconnect(account)));
 
 export const connectAccount = (request: AccountConnectRequest) =>
   Effect.gen(function* () {

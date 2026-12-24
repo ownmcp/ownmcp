@@ -13,9 +13,12 @@ const notReported = { apparent: { unknown: "notReported" }, allocated: { unknown
 
 const absent: MirrorState = { _tag: "Absent" };
 
-const resumed = Effect.flatMap(Effect.serviceOption(DeviceStores), Option.match({ onNone: () => Effect.void, onSome: ({ resume }) => resume }));
+const reopened = Effect.flatMap(Effect.serviceOption(DeviceStores), Option.match({ onNone: () => Effect.void, onSome: (stores) => stores.reopened }));
 
-const mirrorState = Effect.andThen(resumed, Effect.flatMap(Effect.serviceOption(Mirror), Option.match({ onNone: () => Effect.succeed(absent), onSome: ({ current }) => current })));
+const mirrorState = Effect.andThen(
+  reopened,
+  Effect.flatMap(Effect.serviceOption(Mirror), Option.match({ onNone: () => Effect.succeed(absent), onSome: ({ current }) => current })),
+);
 
 const managedBy = (profiles: Profiles, accounts: Accounts["Service"], profile: string) =>
   Effect.gen(function* () {

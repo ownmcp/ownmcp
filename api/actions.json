@@ -8457,7 +8457,9 @@
                                       "unknownLimit",
                                       "conflict",
                                       "labelsNotImported",
-                                      "storeLocked"
+                                      "storeLocked",
+                                      "storageFull",
+                                      "notSaved"
                                     ]
                                   }
                                 },
@@ -8567,7 +8569,9 @@
                                       "unknownLimit",
                                       "conflict",
                                       "labelsNotImported",
-                                      "storeLocked"
+                                      "storeLocked",
+                                      "storageFull",
+                                      "notSaved"
                                     ]
                                   }
                                 },
@@ -12421,7 +12425,7 @@
   },
   "breaking": {
     "base": "sha256:fa7f464b35445296995f7d975ec930abd57ab7a46183b9efc9f50cc343b75c3c",
-    "candidate": "sha256:a9902e2d8cb153d1e253e0b82c26a36834178d66742432c6698b662f4696f397",
+    "candidate": "sha256:c94bbf35ddf85b30bcad77c31cea4c34fd333c572076656fbd3c801137130666",
     "names": [
       "activity device"
     ]

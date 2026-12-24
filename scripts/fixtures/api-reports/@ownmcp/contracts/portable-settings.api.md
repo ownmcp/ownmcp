@@ -18,7 +18,7 @@ export const ImportedAccount: Schema.Struct<{
             readonly status: Schema.Literal<"unchanged">;
         }>, Schema.Struct<{
             readonly status: Schema.Literal<"skipped">;
-            readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked"]>;
+            readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked", "storageFull", "notSaved"]>;
         }>, Schema.Struct<{
             readonly status: Schema.Literal<"refused">;
             readonly text: Schema.String;
@@ -36,7 +36,7 @@ export const ImportedAccount: Schema.Struct<{
             readonly status: Schema.Literal<"unchanged">;
         }>, Schema.Struct<{
             readonly status: Schema.Literal<"skipped">;
-            readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked"]>;
+            readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked", "storageFull", "notSaved"]>;
         }>, Schema.Struct<{
             readonly status: Schema.Literal<"refused">;
             readonly text: Schema.String;
@@ -61,7 +61,7 @@ export const ImportItem: Schema.Union<readonly [Schema.Struct<{
         readonly status: Schema.Literal<"unchanged">;
     }>, Schema.Struct<{
         readonly status: Schema.Literal<"skipped">;
-        readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked"]>;
+        readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked", "storageFull", "notSaved"]>;
     }>, Schema.Struct<{
         readonly status: Schema.Literal<"refused">;
         readonly text: Schema.String;
@@ -79,7 +79,7 @@ export const ImportItem: Schema.Union<readonly [Schema.Struct<{
         readonly status: Schema.Literal<"unchanged">;
     }>, Schema.Struct<{
         readonly status: Schema.Literal<"skipped">;
-        readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked"]>;
+        readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked", "storageFull", "notSaved"]>;
     }>, Schema.Struct<{
         readonly status: Schema.Literal<"refused">;
         readonly text: Schema.String;
@@ -98,7 +98,7 @@ export const ImportOutcome: Schema.Union<readonly [Schema.Struct<{
     readonly status: Schema.Literal<"unchanged">;
 }>, Schema.Struct<{
     readonly status: Schema.Literal<"skipped">;
-    readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked"]>;
+    readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked", "storageFull", "notSaved"]>;
 }>, Schema.Struct<{
     readonly status: Schema.Literal<"refused">;
     readonly text: Schema.String;
@@ -109,7 +109,7 @@ export const ImportOutcome: Schema.Union<readonly [Schema.Struct<{
 export type ImportOutcome = typeof ImportOutcome.Type;
 
 // @public (undocumented)
-export const ImportSkip: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked"]>;
+export const ImportSkip: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked", "storageFull", "notSaved"]>;
 
 // @public (undocumented)
 export type ImportSkip = typeof ImportSkip.Type;
@@ -203,7 +203,7 @@ export const SettingsImported: Schema.Struct<{
                 readonly status: Schema.Literal<"unchanged">;
             }>, Schema.Struct<{
                 readonly status: Schema.Literal<"skipped">;
-                readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked"]>;
+                readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked", "storageFull", "notSaved"]>;
             }>, Schema.Struct<{
                 readonly status: Schema.Literal<"refused">;
                 readonly text: Schema.String;
@@ -221,7 +221,7 @@ export const SettingsImported: Schema.Struct<{
                 readonly status: Schema.Literal<"unchanged">;
             }>, Schema.Struct<{
                 readonly status: Schema.Literal<"skipped">;
-                readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked"]>;
+                readonly reason: Schema.Literals<readonly ["unknownAccount", "uncoveredAccount", "unknownLimit", "conflict", "labelsNotImported", "storeLocked", "storageFull", "notSaved"]>;
             }>, Schema.Struct<{
                 readonly status: Schema.Literal<"refused">;
                 readonly text: Schema.String;

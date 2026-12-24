@@ -65,6 +65,20 @@ describe("settings import", () => {
     expect(seen).toEqual({ outcomes: ["conflict", "applied", "conflict"], kept: true, rules: [] });
   });
 
+  test("writes nothing after the store locked once, also when it opens again at once, and keeps what it applied", async () => {
+    const seen = await Effect.runPromise(
+      withStores(path.join(scratch("portable-settings-locked"), "settings.sqlite"), (stores, settings) => {
+        let uses = 0;
+        const use: Settings["use"] = (account, work) => (++uses === 3 ? Effect.fail({ _tag: "StoreLocked" as const }) : settings.use(account, work));
+        return Effect.gen(function* () {
+          const imported = yield* importSettings(file).pipe(Effect.provideService(SettingsStores, { ...settings, use }));
+          return { outcomes: imported.accounts[0]?.items.map(({ outcome }) => ("reason" in outcome ? outcome.reason : outcome.status)), saved: yield* stores.limits.saved(account), schedule: yield* stores.schedule.saved(account) };
+        }).pipe(Effect.provideService(Principal, owner), Effect.provide(seams));
+      }),
+    );
+    expect(seen).toEqual({ outcomes: ["applied", "storeLocked", "storeLocked"], saved: [{ key: "class", name: "message", limit: 9 }], schedule: Option.none() });
+  });
+
   test("and settings export leave out an account that is no longer connected", async () => {
     const other = { ...file, accounts: [{ account: gone, integration: "site", label: "site 2", limits: [{ key: "class", name: "message", limit: 9 }] }] };
     const seen = await Effect.runPromise(
