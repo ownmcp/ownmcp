@@ -12,11 +12,6 @@ test("a slider changes the limit of its account in the engine, and a limit chang
   const slider = page.getByRole("slider", { name: "message", exact: true });
   await expect(row).toHaveText("message20 a week");
 
-  await slider.press("PageUp");
-  await expect.poll(() => limitsIn(engine, ada)).toEqual({ ...before, message: 25 });
-  await expect(row).toHaveText("message25 a week");
-  expect(await limitsIn(engine, ben)).toEqual(before);
-
   const { limits } = await engine.ask("limit show", { account: ada });
   const held = limits.find(({ name }) => name === "message");
   if (held === undefined) throw new Error("The engine has no limit for messages.");
@@ -24,4 +19,9 @@ test("a slider changes the limit of its account in the engine, and a limit chang
   await slider.press("End");
   await expect(row).toHaveText("message7 a weekThis limit was changed somewhere else, so your change was not saved. The slider shows the current value.");
   expect(await limitsIn(engine, ada)).toEqual({ ...before, message: 7 });
+
+  await slider.press("PageUp");
+  await expect.poll(() => limitsIn(engine, ada)).toEqual({ ...before, message: 12 });
+  await expect(row).toHaveText("message12 a week");
+  expect(await limitsIn(engine, ben)).toEqual(before);
 });
