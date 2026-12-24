@@ -20,7 +20,7 @@ export type Told = { readonly sentence: string; readonly word: string | null; re
 export const activityCopy = {
   you: "You",
   goneAssistant: "An assistant that is no longer on this device",
-  goneAccount: "an account you removed",
+  goneAccount: "an account that is no longer on this device",
   running: "Running",
   unclear: "Unclear",
   notDone: "Not done",
@@ -31,7 +31,7 @@ export const activityCopy = {
   earlier: "Show earlier",
   unreadEarlier: "Earlier entries did not load.",
   unread: { writes: "Sent messages and other actions did not load.", settings: "Changes of limits and active times did not load.", device: "Changes on this device did not load." },
-  locked: `Your ${keyStore} is locked. Unlock it, then try again to see messages and changes of settings.`,
+  locked: `Your ${keyStore} is locked. Unlock it, then try again to see sent messages and changed settings.`,
   since: (day: string) => `OwnMCP started this list anew on ${day}. Earlier messages are not in it.`,
   details: (sentence: string) => `Details: ${sentence}`,
   facts: { account: "Account", action: "Action", result: "Result", ended: "Ended" },
@@ -55,7 +55,7 @@ const resultOf = (state: ListedWrite["state"], site: string) => {
     case "committed":
       return activityCopy.done;
     case "maybe_committed":
-      return `OwnMCP could not confirm this, so it may have gone through or not. Look on ${site} before you ask again.`;
+      return `OwnMCP could not confirm this. It may have gone through or not, so look on ${site} before you ask again.`;
     case "not_sent":
     case "rejected":
       return `This did not go through, so nothing changed on ${site}.`;
