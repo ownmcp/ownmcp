@@ -3,8 +3,9 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
-import { type LocalClient, localClients, type Signal } from "@ownmcp/actions/clients";
+import { type LocalClient, localClients, type Signal, signalText, type System } from "@ownmcp/actions/clients";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
+import { checkedSignals } from "@ownmcp/actions/signals";
 import { Effect, FileSystem, Layer, Result } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../../test/admission-seams.ts";
@@ -12,7 +13,7 @@ import { scratch } from "../../test/harness.ts";
 import { actionTools, layerActionsFor } from "../actions.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner } from "../profiles.ts";
 import { system } from "../system.ts";
-import { detect } from "./detect.ts";
+import { type Checks, detect } from "./detect.ts";
 import { destinationOf, resolve, type Surroundings, surroundingsOf } from "./places.ts";
 
 const fixture = (label: string): Surroundings => {
@@ -45,18 +46,17 @@ const install = (surroundings: Surroundings, signal: Signal) => {
 
 const signalsHere = (client: LocalClient): ReadonlyArray<Signal> => client.systems[system].signals;
 
-const checkedHere = (client: LocalClient, count = signalsHere(client).length): LocalClient => {
-  const checked = { date: "2026-12-01", system, program: client.name, versions: ["9.9.9"] } as const;
-  const signals = signalsHere(client).map(({ checked: _checked, ...signal }, index) => (index < count ? { ...signal, checked } : signal));
-  return { ...client, systems: { ...client.systems, [system]: { ...client.systems[system], signals } } };
+const checksOf = (on: System, client: LocalClient, count = client.systems[on].signals.length): Checks => {
+  const signals: ReadonlyArray<Signal> = client.systems[on].signals;
+  return signals.slice(0, count).map((signal) => ({ client: client.id, system: on, signal: signalText(on, signal) }));
 };
 
-const everyChecked = localClients.map((client) => checkedHere(client));
+const everyCheck = localClients.flatMap((client) => checksOf(system, client));
 
-const absentStatus = (client: LocalClient) => (signalsHere(client).length === 0 ? "unknown" : "not found");
+const absentStatus = (client: LocalClient) => (signalsHere(client).length === 0 || signalsHere(client).some(({ kind }) => kind === "loginPath") ? "unknown" : "not found");
 
-const detected = (definitions: ReadonlyArray<LocalClient>, surroundings: Surroundings, layer: Layer.Layer<FileSystem.FileSystem> = BunFileSystem.layer) =>
-  Effect.runPromise(detect(definitions, system, surroundings).pipe(Effect.provide(layer)));
+const detected = (definitions: ReadonlyArray<LocalClient>, surroundings: Surroundings, checked: Checks = everyCheck, layer: Layer.Layer<FileSystem.FileSystem> = BunFileSystem.layer) =>
+  Effect.runPromise(detect(definitions, system, surroundings, checked).pipe(Effect.provide(layer)));
 
 const spied = (calls: string[]) =>
   Layer.effect(FileSystem.FileSystem)(
@@ -84,7 +84,7 @@ describe("client detect on this system", () => {
       fs.mkdirSync(bin, { recursive: true });
       fs.writeFileSync(path.join(bin, "claude"), "", { mode: 0o755 });
       const relative = path.relative(process.cwd(), bin);
-      const clients = everyChecked.filter(({ id }) => id === "claude-code");
+      const clients = localClients.filter(({ id }) => id === "claude-code");
       const check = (env: { readonly HOME?: string; readonly PATH?: string }) => {
         const surroundings = surroundingsOf(system, env);
         return detected(clients, { ...surroundings, roots: { ...surroundings.roots, root: path.join(home, "root") } });
@@ -106,7 +106,7 @@ describe("client detect on this system", () => {
       cases.map(({ client, signal }) => {
         const surroundings = fixture("detect-signal");
         install(surroundings, signal);
-        return detected([checkedHere(client)], surroundings);
+        return detected([client], surroundings);
       }),
     );
     expect(seen).toEqual(cases.map(({ client, signal }) => [{ client: client.id, status: "found", signal: signal.kind }]));
@@ -136,7 +136,7 @@ describe("client detect on this system", () => {
       }
       return surroundings;
     });
-    const seen = await Promise.all([settings, swapped, ...others].map((surroundings) => detected(everyChecked, surroundings)));
+    const seen = await Promise.all([settings, swapped, ...others].map((surroundings) => detected(localClients, surroundings)));
     expect(seen).toEqual([settings, swapped, ...others].map(() => localClients.map((client) => ({ client: client.id, status: absentStatus(client) }))));
   });
 
@@ -144,7 +144,7 @@ describe("client detect on this system", () => {
     const surroundings = fixture("detect-spied");
     for (const signal of localClients.flatMap(signalsHere)) install(surroundings, signal);
     const calls: string[] = [];
-    const seen = await detected(everyChecked, surroundings, spied(calls));
+    const seen = await detected(localClients, surroundings, everyCheck, spied(calls));
     expect({ methods: [...new Set(calls)], statuses: seen.map(({ status }) => status) }).toEqual({
       methods: ["stat"],
       statuses: localClients.map((client) => (signalsHere(client).length === 0 ? "unknown" : "found")),
@@ -160,41 +160,29 @@ describe("client detect on this system", () => {
     const empty = fixture("detect-empty");
     const holding = fixture("detect-unchecked");
     install(holding, second);
-    const statusOf = async (count: number, surroundings: Surroundings) => (await detected([checkedHere(client, count)], surroundings)).map(({ status }) => status);
+    const statusOf = async (count: number, surroundings: Surroundings) => (await detected([client], surroundings, checksOf(system, client, count))).map(({ status }) => status);
     expect(await Promise.all([statusOf(0, empty), statusOf(1, empty), statusOf(1, holding), statusOf(2, empty), statusOf(2, holding)])).toEqual([["unknown"], ["unknown"], ["unknown"], ["not found"], ["found"]]);
   });
 
   describe.skipIf(system === "win32")("a program outside the PATH of the engine", () => {
     test.each(["darwin", "linux"] as const)("reads unknown on %s in an nvm folder, also with every documented place checked and empty, and found at its first documented place", async (on) => {
       const programs = { "claude-code": "claude", "codex-cli": "codex", "grok-terminal": "grok" };
-      const definitions = localClients
-        .filter(({ id }) => id in programs)
-        .map((client: LocalClient): LocalClient => {
-          const checked = { date: "2026-12-01", program: client.name, versions: ["9.9.9"] } as const;
-          const { darwin, linux } = client.systems;
-          return {
-            ...client,
-            systems: {
-              ...client.systems,
-              darwin: { ...darwin, signals: darwin.signals.map((signal) => (signal.kind === "loginPath" ? signal : { ...signal, checked: { ...checked, system: "darwin" } })) },
-              linux: { ...linux, signals: linux.signals.map((signal) => (signal.kind === "loginPath" ? signal : { ...signal, checked: { ...checked, system: "linux" } })) },
-            },
-          };
-        });
+      const definitions = localClients.filter(({ id }) => id in programs);
+      const checks = definitions.flatMap((client) => checksOf(on, client));
       const elsewhere = fixture(`detect-elsewhere-${on}`);
       for (const name of Object.values(programs)) install(elsewhere, { kind: "executable", at: ["home", ".nvm", "versions", "node", "v26.13.0", "bin", name] });
       const documented = fixture(`detect-documented-${on}`);
       for (const { systems } of definitions) for (const signal of systems[on].signals.slice(0, 1)) install(documented, signal);
-      const statuses = async (surroundings: Surroundings) => (await Effect.runPromise(detect(definitions, on, surroundings).pipe(Effect.provide(BunFileSystem.layer)))).map(({ status }) => status);
+      const statuses = async (surroundings: Surroundings) => (await Effect.runPromise(detect(definitions, on, surroundings, checks).pipe(Effect.provide(BunFileSystem.layer)))).map(({ status }) => status);
       expect({ elsewhere: await statuses(elsewhere), documented: await statuses(documented) }).toEqual({ elsewhere: ["unknown", "unknown", "unknown"], documented: ["found", "found", "found"] });
     });
   });
 
-  test("finds the three programs whose signal is checked on Linux, and answers unknown for every other program and system", async () => {
+  test("finds every program with the shipped checks, except the ChatGPT desktop app on Linux and Windows", async () => {
     const surroundings = fixture("detect-shipped");
     for (const signal of localClients.flatMap(signalsHere)) install(surroundings, signal);
-    const found = system === "linux" ? ["claude-desktop", "claude-code", "grok-build"] : [];
-    expect((await detected(localClients, surroundings)).map(({ client, status }) => [client, status])).toEqual(localClients.map(({ id }) => [id, found.includes(id) ? "found" : "unknown"]));
+    const seen = await detected(localClients, surroundings, checkedSignals);
+    expect(seen.map(({ client, status }) => [client, status])).toEqual(localClients.map(({ id }) => [id, id === "codex-desktop" && system !== "darwin" ? "unknown" : "found"]));
   });
 });
 
