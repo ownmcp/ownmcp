@@ -9,15 +9,14 @@ import { integrationHref } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
 import { dirty, levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
 import { accessReads, accountRows, accountsOf, Changed, changedLine, DraftModel, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
+import { StateBadge } from "../account-state.ts";
 import { failureText, places } from "../catalog.ts";
 import { Logo } from "../logo.ts";
-import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { DropdownMenu } from "../ui/dropdown-menu.ts";
 import { Icon } from "../ui/icon.ts";
 import { BotIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
-import { cn } from "../ui/utils.ts";
 import { lastUse } from "./Assistants.ts";
 import { waitingOrFailure } from "./lines.ts";
 import { inTurn, type Read, rereading } from "./reads.ts";
@@ -83,8 +82,6 @@ export const accessPlace = (principal: Principal) => (principal.entry === "deskt
 export const nameOf = (profile: ClientProfile) => profile.label ?? profile.id;
 
 const levels = (["readWrite", "read", "none"] as const).map((value) => ({ value, label: levelWord[value] }));
-
-const stateWord = { paused: "Paused", signedOut: "Signed out", disconnected: "Disconnected", deleting: "Being deleted", unsupported: "Not supported" } as const;
 
 const actionsOff = (count: number) => (count === 1 ? "1 action off" : `${count} actions off`);
 
@@ -200,12 +197,7 @@ export const AssistantNoDeps = Html.component({
                           h.p.class("truncate text-sm leading-5 font-medium").children(row.integration),
                           h.p.class("text-muted-foreground truncate text-sm leading-5").children(row.label),
                         ),
-                        row.state === "active"
-                          ? null
-                          : Badge(h, { variant: "outline" }).children(
-                              h.span.class(cn("size-1.5 rounded-full", row.state === "signedOut" ? "bg-destructive" : "bg-muted-foreground")).attr("aria-hidden", "true"),
-                              stateWord[row.state],
-                            ),
+                        row.state === "active" ? null : StateBadge(h, row.state),
                         h.div.class("flex w-36 shrink-0 flex-col px-2.5").children(
                           h.p.class("text-sm leading-5").children(levelWord[row.level]),
                           row.off === 0 ? null : h.p.class("text-muted-foreground text-xs leading-4").children(actionsOff(row.off)),
