@@ -13,10 +13,9 @@ import { Deferred, Effect, Exit, Fiber, Layer, Option, Result } from "effect";
 import { budgetOf, writeOf } from "../../../packages/core/test/journal-store.ts";
 import { scratch } from "../test/harness.ts";
 import { fileCredentials, markerBody } from "../test/mirror-start.ts";
-import { fixtureRecipe, fixtureRecipes, integration, platformAt, runDaemon, testEndpoint } from "../test/platform-engine.ts";
+import { fixtureRecipe, fixtureRecipes, integration, platformAt, recipesFrom, runDaemon, testEndpoint } from "../test/platform-engine.ts";
 import { connect, type Cut, cutting, type Engine, engineAt, foldersIn, inFenceFile, keysIn, personOf, prepareFor, type Seams, signedInAs, signIn, siteScope, storesIn } from "../test/saved-accounts.ts";
 import { freshSelector, registryFile } from "./account-registry.ts";
-import { Recipes } from "./accounts.ts";
 import { layerCandidates } from "./candidates.ts";
 import { layerChromeLease } from "./lease.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
@@ -212,7 +211,7 @@ describe("an account that is being saved", () => {
 
 const installedChrome: Candidate = { executable: process.execPath, channel: "stable", version: () => "999.0.0.0" };
 
-const recipes = Layer.succeed(Recipes)({ ids: () => [...fixtureRecipes.keys()], of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.none() });
+const recipes = recipesFrom(fixtureRecipes);
 
 const chromeLease = (root: string, table?: ProcessTable) => layerChromeLease(root, undefined, table).pipe(Layer.provide(Layer.mergeAll(recipes, layerCandidates, BunServices.layer)));
 

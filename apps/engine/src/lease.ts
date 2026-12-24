@@ -347,7 +347,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               const proof = compiled.success.probes[origin];
               if (proof === undefined) return yield* Effect.die(new Error(`The recipe of ${recipe.value.document.id} declares no probe for ${origin}.`));
               const identity: Identity | undefined = anonymous ? { _tag: "Anonymous" } : subject === undefined ? undefined : { _tag: "Subject", subject };
-              return { origin, identity, proof, watching: watchingAt(origin, recipe.value, registry, account, Effect.asVoid(resting(account))) };
+              return { origin, identity, proof, watching: watchingAt(origin, recipe.value, recipes, registry, account, Effect.asVoid(resting(account))) };
             }),
           );
           return { anonymous, bindings, document: recipe.value.document, layout: accountLayout(data, known.folder) };

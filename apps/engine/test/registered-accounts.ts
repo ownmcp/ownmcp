@@ -3,14 +3,15 @@ import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { AccountList, type Grant, type Level } from "@ownmcp/contracts/grant";
-import { Effect, Layer, Option, Result, Schema, Stream } from "effect";
+import { Effect, Layer, Result, Schema, Stream } from "effect";
 import { freshSelector, layerAccountRegistry, layerRegistered, registryFile } from "../src/account-registry.ts";
-import { AccountRegistry, AccountSource, type Enrolled, Recipes } from "../src/accounts.ts";
+import { AccountRegistry, AccountSource, type Enrolled } from "../src/accounts.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import type { Enrolment } from "../src/engine.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
+import type { RecipeFollower } from "../src/recipe-changes.ts";
 import { scratch } from "./harness.ts";
-import { type actionOver, callAction, enrolled, errorClassOf, fixtureLogo, fixtureRecipes, integration, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "./platform-engine.ts";
+import { type actionOver, callAction, enrolled, errorClassOf, fixtureRecipes, integration, mcpAt, platformAt, recipesFrom, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "./platform-engine.ts";
 
 const decodeList = Schema.decodeUnknownSync(AccountList);
 
@@ -33,11 +34,9 @@ const signedInAs = (personOf: (account: string) => string) => {
   ).pipe(Layer.provide(layerRegistered));
 };
 
-const recipesOf = (installed: typeof fixtureRecipes) => Layer.succeed(Recipes)({ ids: () => [...installed.keys()], of: (named) => Option.fromUndefinedOr(installed.get(named)), logoOf: () => Option.some(fixtureLogo) });
-
 export const enrolmentWith = (lease: AccountLease["Service"], installed = fixtureRecipes): Enrolment => Layer.mergeAll(
   signedInAs((account) => account),
-  recipesOf(installed),
+  recipesFrom(installed),
   Layer.succeed(AccountLease)(lease),
 );
 
@@ -46,7 +45,7 @@ export const chromeAs = (root: string, person: string, signIn: SignIn, instrumen
     Layer.provideMerge(
       Layer.merge(
         signedInAs(() => person),
-        recipesOf(fixtureRecipes),
+        recipesFrom(fixtureRecipes),
       ),
     ),
     Layer.provide(BunServices.layer),
@@ -66,9 +65,9 @@ export const withLostIn = async (root: string) => {
   return { kept, lost };
 };
 
-export const startedOn = async (root: string, enrolment: Enrolment) => {
+export const startedOn = async (root: string, enrolment: Enrolment, follow?: RecipeFollower) => {
   const target = testEndpoint(scratch("account-endpoint"));
-  const engine = runDaemon(platformAt(root).place, target, undefined, enrolment);
+  const engine = runDaemon(platformAt(root).place, target, undefined, enrolment, undefined, follow);
   await engine.announced;
   let stopping: Promise<unknown> | undefined;
   const stop = () => (stopping ??= engine.stop());

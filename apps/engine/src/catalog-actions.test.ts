@@ -10,7 +10,7 @@ import { Cause, Effect, Exit, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";
-import { Installed, type Known } from "./accounts.ts";
+import { Installed, type Known, toolsOf } from "./accounts.ts";
 import { layerActionsFor } from "./actions.ts";
 import { showIntegrationActions } from "./catalog-actions.ts";
 import { runTool } from "./catalog-projection.ts";
@@ -61,6 +61,7 @@ const installed = (known: ReadonlyArray<Known>, recipes: Readonly<Record<string,
     known: Effect.succeed(known),
     ever: Effect.succeed(known),
     integrationOf: (integration) => Option.map(Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined), (recipe) => ({ recipe, logo })),
+    formerly: (integration) => Option.map(Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined), (recipe) => ({ name: recipe.document.name, tools: toolsOf(integration, recipe) })),
     usable: () => [],
   });
 

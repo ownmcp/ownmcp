@@ -21,6 +21,7 @@ import {
   listThenDetail,
   lookupThenRead,
   type Rejected,
+  type RecipeWithdrawn,
   ReplyLost,
   type Role,
   SessionExecutor,
@@ -36,7 +37,7 @@ import {
 import { type Authorities, authorize, type Effect as Access, Expired, type Fenced, grantDenied, type GrantDenied, isWrite as grantsWrite, type Scope, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import { spentClasses, type ToolSummary } from "@ownmcp/format/summary";
-import { type Admission, type Admitted, type Budget, type Claim, type CoolingDown, type HistoryResult, type Journal, type Keys, NotDispatchable, type Occurrence, type RoleReservation, type Settlement, type SpentClasses } from "./journal.ts";
+import { type Admission, type Admitted, type Budget, type Claim, type CoolingDown, type HistoryResult, type Journal, type Keys, type LimitsGone, NotDispatchable, type Occurrence, type RoleReservation, type Settlement, type SpentClasses } from "./journal.ts";
 import { admitTask, type Balances } from "./limits.ts";
 import { type Answer, type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule, scopeFenceOf } from "./mirror-answers.ts";
 import { MirrorPages, type Paged, type PageFill, type PageRule } from "./mirror-pages.ts";
@@ -101,7 +102,7 @@ export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T
 
 export type WhileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | AccountPaused | ConnectionReplaced, R>;
 
-export type Session = { readonly account: string; readonly scope: Scope; readonly authorities: Fenced; readonly afterSend?: Fenced; readonly whileOpen?: WhileOpen; readonly unmarked?: Effect.Effect<void, AccountMarked> };
+export type Session = { readonly account: string; readonly scope: Scope; readonly authorities: Fenced; readonly afterSend?: Fenced; readonly whileOpen?: WhileOpen; readonly unmarked?: Effect.Effect<void, AccountMarked | RecipeWithdrawn> };
 
 export const region =
   (hold: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>, read: Effect.Effect<Authorities, GrantDenied>): Fenced =>
@@ -162,7 +163,7 @@ class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {}) {}
 
 class Unsent extends Schema.TaggedError<Unsent>()("Unsent", {}) {}
 
-type Failure = JournalRefusal | ExecutorFailure | UpstreamChanged | Rejected | CommittedUnreadable | TargetMismatch | NotDispatchable | OutsideSchedule | SettingsUnavailable | Withdrawn | Stalled;
+type Failure = JournalRefusal | LimitsGone | ExecutorFailure | UpstreamChanged | Rejected | CommittedUnreadable | TargetMismatch | NotDispatchable | OutsideSchedule | SettingsUnavailable | Withdrawn | Stalled;
 
 const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "LimitReached",
@@ -175,12 +176,14 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "AccountPaused",
   "ConnectionReplaced",
   "AccountMarked",
+  "RecipeWithdrawn",
   "ReplyLost",
   "Throttled",
   "CeilingReached",
   "UpstreamChanged",
   "TargetMismatch",
   "NotDispatchable",
+  "LimitsGone",
   "OutsideSchedule",
   "SettingsUnavailable",
   "OriginDenied",
@@ -212,7 +215,7 @@ const toolErrorOf = (failure: Failure, lost: ToolResultError = outcomeUnknown): 
   if (failure._tag === "ReplyLost") return lost;
   if (failure._tag === "Withdrawn") return grantDenied;
   if (failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return storeLocked;
-  if (failure._tag === "NotDispatchable" || failure._tag === "CommittedUnreadable") return outcomeUnknown;
+  if (failure._tag === "NotDispatchable" || failure._tag === "LimitsGone" || failure._tag === "CommittedUnreadable") return outcomeUnknown;
   if (failure._tag === "OutsideSchedule") return failure;
   if (failure._tag === "Rejected") return { _tag: failure.error };
   return failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure);
@@ -280,7 +283,7 @@ type Charge = { readonly role: string; readonly units: number };
 
 type Charging = { readonly chargeOf: (operation: string) => Charge; readonly spend: (charge: Charge) => Effect.Effect<void>; readonly performed: Map<string, number> };
 
-type Hold = { readonly over: Effect.Effect<void, AccountMarked | CoolingDown>; readonly heard: (reply: SessionReply) => Effect.Effect<void> };
+type Hold = { readonly over: Effect.Effect<void, AccountMarked | RecipeWithdrawn | CoolingDown>; readonly heard: (reply: SessionReply) => Effect.Effect<void> };
 
 const gated = (inner: Executor, allowance: Allowance, charging: Charging, whileOpen: WhileOpen, { over, heard }: Hold): Executor => {
   const spent = new Map<string, number>();
@@ -308,7 +311,7 @@ const gated = (inner: Executor, allowance: Allowance, charging: Charging, whileO
           if (first) perform(-1);
           return charging.spend({ ...charge, units: -charge.units });
         });
-        const sending = Effect.tapError(timed(request, send({ ...request, ...watched, unpaused })), (failure) => (failure._tag === "AccountMarked" && !begun ? uncounted : Effect.void));
+        const sending = Effect.tapError(timed(request, send({ ...request, ...watched, unpaused })), (failure) => ((failure._tag === "AccountMarked" || failure._tag === "RecipeWithdrawn") && !begun ? uncounted : Effect.void));
         return Effect.flatMap(Effect.andThen(mutation ? Effect.void : charging.spend(charge), sending), (reply) => screened(request, reply, mutation));
       });
   const read = pass(inner.read, false);
@@ -380,13 +383,18 @@ const receiptOf = (claim: Claim): Effect.Effect<Dispatched, ToolResultError> => 
   return Effect.fail(claim.outcome === "rejected" || claim.outcome === "not_sent" ? attemptRejected : outcomeUnknown);
 };
 
-const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "ConnectionReplaced" || _tag === "AccountMarked" || _tag === "CoolingDown" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "SessionUnavailable";
+const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "ConnectionReplaced" || _tag === "AccountMarked" || _tag === "RecipeWithdrawn" || _tag === "CoolingDown" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "SessionUnavailable";
 
 const provedUnchanged = (claim: Claim | undefined) => claim !== undefined && (claim.state === "claimed" || claim.outcome === "not_sent" || claim.outcome === "rejected");
 
 type BoundTools<Tools extends ToolDefinition> = NoInfer<Bindings<Tools>> & { readonly [tool: string]: Binding | undefined };
 
 export type DispatcherOf = <Tools extends ToolDefinition>(bindings: BoundTools<Tools>) => Dispatcher;
+
+const declaredIn =
+  ({ classes, routes }: Limits) =>
+  (keys: Keys) =>
+    Object.hasOwn(classes, keys.class) && Object.hasOwn(routes, keys.route);
 
 export const makeSession = (journal: Journal, settings: Settings, session: Session) =>
   Effect.gen(function* () {
@@ -514,7 +522,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         );
       });
 
-    const released = (claim: string, failure: LeaseFailure | ConnectionReplaced | AccountMarked) =>
+    const released = (claim: string, failure: LeaseFailure | ConnectionReplaced | AccountMarked | RecipeWithdrawn) =>
       Effect.andThen(Effect.ignore(journal.release(claim, "sessionLost", "as_is")), Effect.fail(catalogErrorOf(failure)));
 
     const leased = <A, E, R>(binding: Binding, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>) =>
@@ -702,9 +710,10 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
             "write",
             settings((snapshot) => {
               const budgetOf = budgetsOf(snapshot);
-              return journal.resume(claim.id, budgetOf, binding.allowance.invocation, opened(binding, snapshot, budgetOf));
+              return journal.resume(claim.id, budgetOf, binding.allowance.invocation, opened(binding, snapshot, budgetOf), declaredIn(snapshot.limits));
             }),
           );
+          if (Result.isFailure(replenished) && replenished.failure._tag === "LimitsGone") return yield* Effect.andThen(Effect.orDie(journal.release(claim.id, historyOf(replenished.failure))), Effect.fail(new Unsent()));
           if (Result.isFailure(replenished)) return yield* Effect.andThen(usable(binding), Effect.fail(toolErrorOf(replenished.failure)));
         }
         return yield* leased(binding, claim.id, (gate, spent) => dispatched(tool, binding, claim.id, content, gate, spent));

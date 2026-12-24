@@ -14,7 +14,7 @@ import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effec
 import { layerAccountTurns } from "./account-lifecycle.ts";
 import { layerAccountData } from "./account-data.ts";
 import { layerAccountRegistry, layerRegistered } from "./account-registry.ts";
-import { AccountSource, layerAccounts, type Recipes } from "./accounts.ts";
+import { AccountSource, layerAccounts, Recipes } from "./accounts.ts";
 import { layerActions, platformToolOf } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
 import { type Candidates, layerCandidates } from "./candidates.ts";
@@ -43,6 +43,7 @@ import { type FenceStore, layerPlatform } from "./platform.ts";
 import { layerProfiles } from "./profiles.ts";
 import { layerSavedAccounts } from "./saved-accounts.ts";
 import { layerSettings } from "./settings.ts";
+import { layerRecipeChanges, type RecipeFollower } from "./recipe-changes.ts";
 import { recipe } from "./recipe.ts";
 import { layerRecipes, noRecipes, type RecipeSource } from "./recipes.ts";
 import { stdio } from "./shim.ts";
@@ -144,13 +145,15 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
       yield* held.change({ added: yield* Effect.forEach(fresh, ({ definition }) => platformToolOf(definition)), removed });
     });
     yield* addNew;
-    yield* Effect.forkScoped(Stream.runForEach((yield* AccountSource).changes, () => addNew));
+    yield* Effect.forkScoped(Stream.runForEach(Stream.merge(Stream.asVoid((yield* AccountSource).changes), (yield* Recipes).changes), () => addNew));
     return held;
   });
 
-export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment) =>
+const followsNothing: RecipeFollower = () => Effect.void;
+
+export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment, follow: RecipeFollower = followsNothing) =>
   Layer.merge(layerActions, layerPlatformDispatcher).pipe(
-    Layer.provideMerge(Layer.mergeAll(layerProfiles(path.join(place.installation, "profiles.json")), layerDeviceActivity(path.join(place.installation, "activity.json")), Layer.provideMerge(layerAccountData, layerConnects))),
+    Layer.provideMerge(Layer.mergeAll(layerProfiles(path.join(place.installation, "profiles.json")), layerDeviceActivity(path.join(place.installation, "activity.json")), Layer.provideMerge(Layer.merge(layerAccountData, layerRecipeChanges(follow)), layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.provideMerge(enrolment, Layer.merge(layerPlatform(place), layerCandidates))),
@@ -160,10 +163,10 @@ export const platformOf = (place: MirrorPlace, installation: OwnInstallation, en
 export const fencedDaemon = (
   toolbox: ProductToolbox,
   place: MirrorPlace,
-  options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment; readonly recipes?: RecipeSource } = {},
+  options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment; readonly recipes?: RecipeSource; readonly follow?: RecipeFollower } = {},
 ) =>
   Effect.flatMap(heldInstallation(place.installation), (installation) =>
-    daemonWith(withPlatformTools(toolbox), installation, options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, installation, options.enrolment ?? registered(place.installation, options.recipes ?? noRecipes))),
+    daemonWith(withPlatformTools(toolbox), installation, options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, installation, options.enrolment ?? registered(place.installation, options.recipes ?? noRecipes), options.follow)),
   ).pipe(Effect.provide(options.daemonLayer ?? Layer.empty));
 
 const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands, recipes: RecipeSource) =>

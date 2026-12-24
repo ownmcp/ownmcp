@@ -13,7 +13,7 @@ import { actionTools, layerActionsFor } from "./actions.ts";
 import { accountsOf, layerNoAccounts, layerNoPlatform } from "../test/admission-seams.ts";
 import { noEdit, regranted } from "../test/grants.ts";
 import { fixtureRecipe } from "../test/platform-engine.ts";
-import { Installed, type Known } from "./accounts.ts";
+import { Installed, type Known, toolsOf } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal, WrittenTools } from "./admission.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { makeToolbox } from "./tools.ts";
@@ -54,7 +54,7 @@ const served = <A, E>(file: string, principal: ActionCaller, seams: Layer.Layer<
 
 const knownAs = (present: ReadonlyArray<Resource & { readonly kind: "account" }>, gone: ReadonlyArray<Resource & { readonly kind: "account" }>) => {
   const known = Effect.succeed([...present, ...gone].map(({ account, integration }, at): Known => ({ account, integration, number: at + 1, placement: "device", state: at < present.length ? "active" : "disconnected" })));
-  return Layer.succeed(Installed)({ known, ever: known, integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }), usable: () => [] });
+  return Layer.succeed(Installed)({ known, ever: known, integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }), formerly: (named) => Option.some({ name: fixtureRecipe.document.name, tools: toolsOf(named, fixtureRecipe) }), usable: () => [] });
 };
 
 describe("client grant", () => {
@@ -219,7 +219,7 @@ describe("client grant against its revision", () => {
     const seams = Layer.mergeAll(
       seamsWith([]),
       Layer.succeed(Accounts)({ current: present, changes: Stream.never }),
-      Layer.succeed(Installed)({ known, ever: known, integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }), usable: () => [] }),
+      Layer.succeed(Installed)({ known, ever: known, integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }), formerly: (named) => Option.some({ name: fixtureRecipe.document.name, tools: toolsOf(named, fixtureRecipe) }), usable: () => [] }),
     );
     const off: Grant = { ...grantOf("default", "readWrite"), newTools: "off" };
     const onIn = (grant: Grant, account: Resource) => Effect.map(present, (accounts) => listed(grant, [...accounts, brandNew].filter((held) => held === account), [send]).length);

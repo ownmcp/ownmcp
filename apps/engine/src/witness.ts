@@ -2,8 +2,9 @@ import type { Witness } from "@ownmcp/browser/executor";
 import { type AccountEvent, markOf } from "@ownmcp/core/account";
 import { traceOf } from "@ownmcp/core/log";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Clock, Effect } from "effect";
-import type { AccountRegistry } from "./accounts.ts";
+import { Clock, Effect, Option } from "effect";
+import type { AccountRegistry, Recipes } from "./accounts.ts";
+import { sharesChrome } from "./chrome-parts.ts";
 import { signInOrigin } from "./sign-in-finding.ts";
 
 type Registry = Pick<AccountRegistry, "known" | "apply">;
@@ -23,14 +24,14 @@ const eventOf = (seen: Seen, connection: number, at: number): Exclude<AccountEve
   }
 };
 
-const witnessOf = ({ known, apply }: Registry, account: string, marked: Effect.Effect<void>): Witness =>
+const witnessOf = ({ known, apply }: Registry, account: string, marked: Effect.Effect<void>, isJudge: () => boolean): Witness =>
   Effect.map(
     Effect.orElseSucceed(known, () => []),
     (rows) => {
       const connection = rows.find((row) => row.account === account)?.held?.connection;
       return (seen) => {
         if (connection === undefined) return Effect.void;
-        const stored = Effect.flatMap(Clock.currentTimeMillis, (at) => apply(account, eventOf(seen, connection, at)));
+        const stored = Effect.flatMap(Clock.currentTimeMillis, (at): ReturnType<Registry["apply"]> => (isJudge() ? apply(account, eventOf(seen, connection, at)) : Effect.succeed({ _tag: "Stale" })));
         return Effect.matchEffect(stored, {
           onFailure: (error) => Effect.logWarning(`What the site showed for account ${account} could not be stored: ${traceOf(error)}.`),
           onSuccess: (step) => (step._tag === "Moved" && markOf(step.account) !== undefined ? marked : Effect.void),
@@ -39,4 +40,5 @@ const witnessOf = ({ known, apply }: Registry, account: string, marked: Effect.E
     },
   );
 
-export const watchingAt = (origin: string, recipe: CompiledRecipe, registry: Registry, account: string, marked: Effect.Effect<void>): { readonly witness?: Witness } => (origin === signInOrigin(recipe) ? { witness: witnessOf(registry, account, marked) } : {});
+export const watchingAt = (origin: string, recipe: CompiledRecipe, recipes: Pick<Recipes["Service"], "of">, registry: Registry, account: string, marked: Effect.Effect<void>): { readonly witness?: Witness } =>
+  origin === signInOrigin(recipe) ? { witness: witnessOf(registry, account, marked, () => Option.exists(recipes.of(recipe.document.id), (current) => sharesChrome(current, recipe))) } : {};
