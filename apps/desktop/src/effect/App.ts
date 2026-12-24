@@ -12,6 +12,7 @@ import { appById, installedApps } from "./apps.ts";
 import { signedOutCounts } from "./attention.ts";
 import { listCatalog, listedIn } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
+import { AccountPageMenu, Entry as AccountEntry } from "./deletion.ts";
 import { AtSignIcon, HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
 import { Account } from "./pages/Account.ts";
 import { Accounts } from "./pages/Accounts.ts";
@@ -24,7 +25,7 @@ import { Inbox } from "./pages/Inbox.ts";
 import { Settings } from "./pages/Settings.ts";
 import { Storage } from "./pages/Storage.ts";
 import { Tool } from "./pages/Tool.ts";
-import { AccountMenu, menuStep, RemovalStep } from "./removal.ts";
+import { menuStep, RemovalStep } from "./removal.ts";
 import { AppRoute, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
 import { save, SavedView } from "./saved.ts";
 import { Scrolled } from "./scrolled.ts";
@@ -56,9 +57,11 @@ const AppMessage = UiSchema.TaggedEnum({
   ChangedSidebar: { open: Schema.Boolean },
   FollowedLink: { location: Schema.String, replace: Schema.Boolean },
   NamedAssistant: { label: Schema.NullOr(Schema.String) },
-  NamedAccount: { label: Schema.NullOr(Schema.String), removable: Schema.Boolean },
+  NamedAccount: { label: Schema.NullOr(Schema.String), offers: Schema.Array(AccountEntry) },
   ChangedMenu: { open: Schema.Boolean },
-  ChangedRemoval: { step: RemovalStep },
+  PickedEntry: { entry: AccountEntry },
+  AskedEntry: { entry: AccountEntry },
+  DismissedDialog: {},
   ChoseOpenLink: {},
   Focused: {},
   MovedEdge: { width: Schema.Number, done: Schema.Boolean },
@@ -227,8 +230,9 @@ export const App = Html.component({
     location: Schema.String,
     assistant: Schema.NullOr(Schema.String),
     naming: Schema.Boolean,
-    removable: Schema.Boolean,
+    offers: Schema.Array(AccountEntry),
     removal: RemovalStep,
+    entry: AccountEntry,
     arrivals: Schema.Number,
     sidebar: Schema.Boolean,
     apps: SavedView.fields.apps,
@@ -246,8 +250,9 @@ export const App = Html.component({
       location: $.props.location,
       assistant: null,
       naming: named($.props.route),
-      removable: false,
+      offers: [],
       removal: "closed" as const,
+      entry: "remove" as const,
       arrivals: 0,
       sidebar: $.props.sidebar,
       apps: $.props.apps,
@@ -265,7 +270,7 @@ export const App = Html.component({
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, naming: named(route), removable: false, removal: "closed", arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next));
+        return $.evolve({ route, location, assistant: null, naming: named(route), offers: [], removal: "closed", arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next));
       },
       ChangedSidebar: ({ open }) => {
         const next =
@@ -281,9 +286,11 @@ export const App = Html.component({
         return samePage ? visited.run(navigate, focus) : visited.run(navigate);
       },
       NamedAssistant: ({ label }) => $.evolve({ assistant: label, naming: false }),
-      NamedAccount: ({ label, removable }) => $.evolve({ assistant: label, naming: false, removable, removal: removable ? $.model.removal : "closed" }),
+      NamedAccount: ({ label, offers }) => $.evolve({ assistant: label, naming: false, offers, removal: offers.length > 0 && ($.model.removal === "menu" || offers.includes($.model.entry)) ? $.model.removal : "closed" }),
       ChangedMenu: ({ open }) => $.evolve({ removal: menuStep($.model.removal, open) }),
-      ChangedRemoval: ({ step }) => $.evolve({ removal: step }),
+      PickedEntry: ({ entry }) => $.evolve({ entry, removal: "dialog" }),
+      AskedEntry: ({ entry }) => ($.model.removal === "closed" ? $.evolve({ entry, removal: "dialog" }) : $),
+      DismissedDialog: () => $.evolve({ removal: "closed" }),
       ChoseOpenLink: () => $.evolve({}).run(HtmlCommand.focus(Heading, () => AppMessage.Focused())),
       Focused: () => $.model,
       MovedEdge: ({ width, done }) => {
@@ -391,14 +398,13 @@ export const App = Html.component({
                     )
                   : null,
                 h.h1.ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parent !== null ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
-                model.removable
+                model.offers.length > 0
                   ? h.div.attr("data-part", "more").class("ml-auto shrink-0").children(
-                      AccountMenu(h, {
-                        key: "account-menu",
-                        label: accountCopy.more,
+                      AccountPageMenu(h, {
+                        offers: model.offers,
                         step: model.removal,
                         onOpenChange: (open) => AppMessage.ChangedMenu({ open }),
-                        onRemove: AppMessage.ChangedRemoval({ step: "dialog" }),
+                        onPick: (entry) => AppMessage.PickedEntry({ entry }),
                       }),
                     )
                   : null,
@@ -426,8 +432,8 @@ export const App = Html.component({
                   Accounts: () => Accounts(h, { key: "/accounts", props: { waiting } }),
                   Account: ({ params }) => Account(h, {
                       key: location,
-                      props: { selector: params.selector, waiting, asking: model.removal === "dialog" },
-                      onEmit: { Named: ({ label, removable }) => AppMessage.NamedAccount({ label, removable }), Dismissed: () => AppMessage.ChangedRemoval({ step: "closed" }) },
+                      props: { selector: params.selector, waiting, asking: model.removal === "dialog", entry: model.entry },
+                      onEmit: { Named: ({ label, offers }) => AppMessage.NamedAccount({ label, offers }), Asked: ({ entry }) => AppMessage.AskedEntry({ entry }), Dismissed: () => AppMessage.DismissedDialog() },
                     }),
                   Assistants: () => Assistants(h, { key: "/assistants", props: { waiting } }),
                   Assistant: ({ params }) => Assistant(h, { key: location, props: { principal: stdio(params.id), waiting }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),

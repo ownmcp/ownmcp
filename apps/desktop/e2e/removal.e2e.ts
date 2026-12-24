@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp/contracts/grant";
-import { account, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
+import { account, closeSlowly, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 
 const alex = (state: AccountState) => account("linkedin-1", "alex-morgan", "linkedin", state);
@@ -18,6 +18,7 @@ const list = {
   more: "More for alex-morgan",
   part: (page: Page) => page.locator("[data-location]").getByRole("listitem").filter({ hasText: "alex-morgan" }),
   kept: (page: Page) => page.getByRole("link", { name: /alex-morgan/ }),
+  keepsMenu: false,
 };
 
 const own = {
@@ -26,6 +27,7 @@ const own = {
   more: "More",
   part: (page: Page) => page.locator("[data-location]"),
   kept: (page: Page) => page.locator("[data-part=use]"),
+  keepsMenu: true,
 };
 
 type Place = typeof list | typeof own;
@@ -71,7 +73,7 @@ for (const place of [list, own]) {
       await confirm.click();
       await expect(badge).toHaveText("Disconnected");
       await expect(dialog).toHaveCount(0);
-      await expect(more).toHaveCount(0);
+      await expect(more).toHaveCount(place.keepsMenu ? 1 : 0);
       await expect(page.locator("[data-location]")).toHaveAttribute("data-location", place.path);
       expect(await disconnects(page)).toEqual(["linkedin-1"]);
     });
@@ -203,23 +205,38 @@ for (const place of [list, own]) {
       await expect(failure).toHaveCount(0);
     });
 
-    test("an account disconnected elsewhere closes the open dialog, and the focus goes to the account", async ({ page }) => {
-      const { dialog, badge, kept } = await ask(page, place);
+    for (const key of ["Enter", "Space"]) {
+      test(`a second ${key} on the button while its dialog closes sends nothing after a refusal`, async ({ page }) => {
+        const { confirm, failure } = await ask(page, place);
+        await settle(page);
+        await set(page, { disconnect: { refused: { _tag: "StorageFull", store: "accounts", limit: "volume" } } });
+        await closeSlowly(page);
+        await confirm.focus();
+        await page.keyboard.press(key);
+        await expect(failure).toHaveText(refused);
+        await page.keyboard.press(key);
+        await settle(page);
+        expect(await disconnects(page)).toEqual(["linkedin-1"]);
+      });
+    }
+
+    test("an account disconnected elsewhere closes the open dialog, and the focus stays with the account", async ({ page }) => {
+      const { dialog, badge, kept, more } = await ask(page, place);
       await enroll(page, [alex("disconnected"), sam("paused")]);
       await reread(page);
       await expect(badge).toHaveText("Disconnected");
       await expect(dialog).toHaveCount(0);
-      await expect(kept).toBeFocused();
+      await expect(place.keepsMenu ? more : kept).toBeFocused();
     });
 
-    test("an account disconnected elsewhere takes its menu along, and the focus stays with the account", async ({ page }) => {
+    test(`an account disconnected elsewhere ${place.keepsMenu ? "keeps its menu" : "takes its menu along"}, and the focus stays with the account`, async ({ page }) => {
       const { more, badge, kept } = await open(page, place);
       await more.focus();
       await enroll(page, [alex("disconnected"), sam("paused")]);
       await reread(page);
       await expect(badge).toHaveText("Disconnected");
-      await expect(more).toHaveCount(0);
-      await expect(kept).toBeFocused();
+      await expect(more).toHaveCount(place.keepsMenu ? 1 : 0);
+      await expect(place.keepsMenu ? more : kept).toBeFocused();
     });
 
     test("a read leaves the open menu and its focus alone", async ({ page }) => {
@@ -260,8 +277,9 @@ for (const place of [list, own]) {
     for (const [state, offered] of [
       ["active", true],
       ["paused", true],
+      ["checkpoint", true],
       ["signedOut", true],
-      ["disconnected", false],
+      ["disconnected", place.keepsMenu],
       ["deleting", false],
       ["unsupported", false],
     ] as const) {

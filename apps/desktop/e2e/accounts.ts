@@ -8,7 +8,7 @@ export const sites = { linkedin: { label: "LinkedIn", logo, actions: [] }, whats
 
 export const account = (selector: string, label: string, integration: keyof typeof sites, state: AccountState) => ({ selector, label, integration, state });
 
-export const set = (page: Page, change: Partial<Pick<MockedShell, "accountsFailing" | "unreadableSites" | "resume" | "pause" | "disconnect" | "holding">>) => page.evaluate((next) => void Object.assign(window.ownmcpShell, next), change);
+export const set = (page: Page, change: Partial<Pick<MockedShell, "accountsFailing" | "unreadableSites" | "resume" | "pause" | "disconnect" | "deletion" | "schedule" | "storage" | "holding">>) => page.evaluate((next) => void Object.assign(window.ownmcpShell, next), change);
 
 export const enroll = (page: Page, accounts: MockedShell["access"]["accounts"]) =>
   page.evaluate(
@@ -17,6 +17,8 @@ export const enroll = (page: Page, accounts: MockedShell["access"]["accounts"]) 
     },
     { accounts, integrations: sites },
   );
+
+export const closeSlowly = (page: Page) => page.addStyleTag({ content: "[data-slot=dialog-content], [data-slot=dialog-overlay] { animation-duration: 1s !important }" });
 
 export const enter = (page: Page, phase: string) =>
   page.evaluate((next) => {
