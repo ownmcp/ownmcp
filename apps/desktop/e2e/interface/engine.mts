@@ -1,10 +1,14 @@
 import { rmSync } from "node:fs";
+import { ReplyLost } from "@ownmcp/core/executor";
+import { Effect, Layer } from "effect";
+import { AccountLease } from "../../../engine/src/dispatch.ts";
 import { connectEngineAt, scriptedBrowser } from "../../../engine/test/connect-engine.ts";
+import { gate } from "../../../engine/test/registered-accounts.ts";
 import { type Engine, engineAt, personOf, prepareFor } from "../../../engine/test/saved-accounts.ts";
 import { fixtureRecipe } from "../../../engine/test/platform-engine.ts";
 import { scratchDirectories } from "../../../engine/test/scratch-directories.ts";
+import type { Held, Listening, SeededState, Start } from "./start.ts";
 import { installationAt } from "../../../engine/test/stdio-arguments.ts";
-import type { Listening, SeededState, Start } from "./start.ts";
 
 const { root, accounts }: Start = JSON.parse(process.argv[2] ?? "");
 
@@ -24,6 +28,48 @@ const seed = async (engine: Engine, label: string, state: SeededState) => {
   }
 };
 
+type Hold = { readonly kind: Held; readonly gate: ReturnType<typeof gate>; account?: string; closed: boolean };
+
+const gates = () => {
+  let hold: Hold | undefined;
+  const replied = (kind: Held, account: string, operation: string) =>
+    Effect.suspend(() => {
+      const held = hold;
+      if (held === undefined || held.kind !== kind || held.account !== undefined) return Effect.void;
+      held.account = account;
+      return Effect.andThen(held.gate.wait, Effect.suspend(() => (held.closed ? Effect.fail(new ReplyLost({ operation })) : Effect.void)));
+    });
+  const browserClosed = (account: string) =>
+    Effect.sync(() => {
+      if (hold === undefined || hold.account !== account) return;
+      hold.closed = true;
+      hold.gate.open();
+    });
+  return {
+    through: (lease: ReturnType<typeof scriptedBrowser>["lease"]) =>
+      Layer.effect(AccountLease)(
+        Effect.map(AccountLease, (inner) => ({
+          ...inner,
+          retire: (account: string) => Effect.andThen(inner.retire(account), browserClosed(account)),
+          leaseOf: (account: string) => ({
+            acquire: (origin: string) =>
+              Effect.map(inner.leaseOf(account).acquire(origin), ({ prepare, read, write }) => ({
+                prepare,
+                read: (request: Parameters<typeof read>[0]) => Effect.tap(read(request), () => replied("read", account, request.operation)),
+                write: (request: Parameters<typeof write>[0]) => Effect.tap(write(request), () => replied("write", account, request.operation)),
+              })),
+          }),
+        })),
+      ).pipe(Layer.provide(lease)),
+    hold: (kind: Held) => {
+      hold = { kind, gate: gate(), closed: false };
+      console.log("held");
+      void hold.gate.reached.then(() => console.log("reached"));
+    },
+    release: () => hold?.gate.open(),
+  };
+};
+
 const seeds = Object.entries(accounts);
 
 if (seeds.length > 0) {
@@ -32,9 +78,14 @@ if (seeds.length > 0) {
   await engine.close();
 }
 
-const engine = await connectEngineAt(root, scriptedBrowser(root));
+const requests = gates();
+const engine = await connectEngineAt(root, { lease: requests.through(scriptedBrowser(root).lease) });
 console.log(JSON.stringify({ endpoint: engine.target.path, installation: installationAt(root) } satisfies Listening));
-await Bun.stdin.text();
+for await (const line of console) {
+  if (line === "release") requests.release();
+  else if (line === "read" || line === "write") requests.hold(line);
+}
+requests.release();
 await engine.stop();
 for (const directory of scratchDirectories) rmSync(directory, { recursive: true, force: true });
 process.exit(0);

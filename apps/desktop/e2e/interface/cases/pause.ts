@@ -1,8 +1,6 @@
-import { type Engine, expect, test } from "../fixture.ts";
+import { type Engine, expect, refusedAs, test } from "../fixture.ts";
 
 test.use({ accounts: { Ada: "active", Ben: "active" } });
-
-const refusedAs = (kind: string) => ({ isError: true, _meta: { "ownmcp/error": { class: kind } } });
 
 const allowOnly = async ({ ask }: Engine, allowed: string, removed: string) => {
   const { grant, revision } = await ask("client access", { principal: { entry: "stdio", profile: "default" } });
