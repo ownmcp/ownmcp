@@ -94,7 +94,7 @@ export const ConnectAttempt: Schema.Struct<{
     readonly target: Schema.String;
     readonly profile: Schema.String;
     readonly outcome: Schema.Union<readonly [Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["applied", "already_registered", "already_configured", "unresolved"]>;
+        readonly state: Schema.Literals<readonly ["applied", "already_registered", "already_configured", "not_supported", "unresolved"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly state: Schema.Literal<"client_managed">;
@@ -218,7 +218,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly target: Schema.String;
     readonly profile: Schema.String;
     readonly outcome: Schema.Union<readonly [Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["applied", "already_registered", "already_configured", "unresolved"]>;
+        readonly state: Schema.Literals<readonly ["applied", "already_registered", "already_configured", "not_supported", "unresolved"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly state: Schema.Literal<"client_managed">;
@@ -502,7 +502,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly target: Schema.String;
         readonly profile: Schema.String;
         readonly outcome: Schema.Union<readonly [Schema.Union<readonly [Schema.Struct<{
-            readonly state: Schema.Literals<readonly ["applied", "already_registered", "already_configured", "unresolved"]>;
+            readonly state: Schema.Literals<readonly ["applied", "already_registered", "already_configured", "not_supported", "unresolved"]>;
             readonly kind: Schema.Literal<"returned">;
         }>, Schema.Struct<{
             readonly state: Schema.Literal<"client_managed">;
