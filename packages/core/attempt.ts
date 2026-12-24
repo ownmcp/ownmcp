@@ -7,7 +7,7 @@ import type { ListedAttempt, StoredAttempt } from "./journal.ts";
 
 export type { AttemptRecord, ListedAttempt };
 
-export type LookupFailure = Extract<CatalogError, { readonly _tag: "StoreLocked" | "StoreMissing" | "StorageFull" | "OutcomeUnknown" }>;
+export type LookupFailure = Extract<CatalogError, { readonly _tag: "StoreLocked" | "StoreMissing" | "StoreRefused" | "StorageFull" | "OutcomeUnknown" }>;
 
 export type Found = { readonly tool: string | null; readonly record: AttemptRecord; readonly settledAt: number | null };
 

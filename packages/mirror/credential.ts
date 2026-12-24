@@ -58,24 +58,48 @@ export const keyFor = (ref: CredentialRef, generation: "fresh" | "retained") =>
         const key = Redacted.value(settled.key);
         return key.length === keyBytes ? key : yield* new StoreLocked({ cause: "Malformed" });
       }
-      case "Missing":
-        return generation === "fresh"
-          ? yield* new StoreLocked({ cause: "Indeterminate" })
-          : yield* new StoreRefused({ reason: "KeyMissing", detail: "the credential service holds no key for this store" });
+      case "Missing": {
+        if (generation === "fresh") return yield* new StoreLocked({ cause: "Indeterminate" });
+        const keyring = yield* credentials.keyring;
+        if (keyring._tag !== "Ready") return yield* new StoreLocked({ cause: keyring.cause });
+        return yield* new StoreRefused({ reason: "KeyMissing", detail: "the credential service holds no key for this store" });
+      }
       case "Unavailable":
         return yield* new StoreLocked({ cause: settled.cause });
     }
   });
 
+export const newKeyFor = (ref: CredentialRef) =>
+  Effect.gen(function* () {
+    const credentials = yield* Credentials;
+    const key = crypto.getRandomValues(new Uint8Array(keyBytes));
+    const stored = Effect.gen(function* () {
+      const made = yield* credentials.create(ref, key);
+      if (made._tag === "Unavailable") return yield* new StoreLocked({ cause: made.cause });
+      if (made._tag === "Missing" || !Buffer.from(Redacted.value(made.key)).equals(key)) return yield* new StoreLocked({ cause: "Indeterminate" });
+    });
+    return yield* keyFor(ref, "retained").pipe(
+      Effect.map((kept) => ({ key: kept, stored: Effect.void })),
+      Effect.catchTag("StoreRefused", () => Effect.succeed({ key, stored })),
+    );
+  });
+
 export const removedWith = (credentials: Credentials["Service"]) => (ref: CredentialRef) =>
   Effect.flatMap(credentials.remove(ref), (removed) => (removed._tag === "Unavailable" ? Effect.fail(new StoreLocked({ cause: removed.cause })) : Effect.succeed(removed._tag === "Removed")));
 
-export type StoreState = "ready" | "locked" | "key_missing" | "closed" | "unknown";
+export type StoreState = "ready" | "locked" | "key_missing" | "unreadable" | "closed" | "unknown";
+
+export const isMalformed = (error: unknown) => error instanceof StoreLocked && error.cause === "Malformed";
+
+const unreadable: ReadonlySet<StoreRefused["reason"]> = new Set<StoreRefused["reason"]>(["KeyRejected", "Damaged"]);
+
+export const isUnreadable = (error: unknown) => (error instanceof StoreRefused ? unreadable.has(error.reason) : isMalformed(error));
 
 export const storeStateOf = (exit: Exit.Exit<unknown, unknown>, current: boolean): StoreState => {
   if (!current) return "unknown";
   if (Exit.isSuccess(exit)) return "ready";
   const error = Cause.squash(exit.cause);
+  if (isUnreadable(error)) return "unreadable";
   if (error instanceof StoreLocked) return "locked";
   if (error instanceof StoreRefused && error.reason === "KeyMissing") return "key_missing";
   return "unknown";
