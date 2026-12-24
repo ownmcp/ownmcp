@@ -489,6 +489,12 @@ describe("validateRecipe", () => {
     expect(pointersOf(edited([["limits", "classes", "message", "recommended"], 60], [["operations", "sendMessage", "weight"], 51]))).toEqual(["/operations/sendMessage/weight", "/limits/classes/message/recommended"]);
   });
 
+  test("accepts a label on a class and a route, and refuses an empty one and one that is no text at its pointer", () => {
+    const labelled = (message: unknown, api: unknown) => pointersOf(edited([["limits", "classes", "message", "label"], message], [["limits", "routes", "api", "label"], api]));
+    const places = ["/limits/classes/message/label", "/limits/routes/api/label"];
+    expect({ words: labelled("Messages", "Anfragen für Beiträge"), empty: labelled("", ""), numbers: labelled(20, 30), nulls: labelled(null, null) }).toEqual({ words: [], empty: places, numbers: places, nulls: places });
+  });
+
   test("passes each embedded schema through the author profile with its role and an absolute pointer", () => {
     const pattern = { type: "object", properties: { id: { type: "string", pattern: "^x" } }, required: ["id"] };
     expect(refusalsOf(edited([["operations", "session", "output", "schema"], pattern], [["operations", "session", "input"], { type: "string" }]))).toEqual([
