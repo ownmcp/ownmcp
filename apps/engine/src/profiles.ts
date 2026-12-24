@@ -38,6 +38,7 @@ export type Profiles = {
   readonly disconnect: (ending: Ending) => Effect.Effect<Ended, CatalogError | ProfileShared>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
+  readonly answered: (id: string) => Effect.Effect<void>;
   readonly grant: (principal: GrantPrincipal) => Effect.Effect<Grant>;
   readonly grants: (principal: GrantPrincipal) => Stream.Stream<Grant>;
   readonly access: (principal: GrantPrincipal) => Effect.Effect<GrantAccess, CatalogError>;
@@ -368,6 +369,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
       }),
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
     used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, ...Option.match(label, { onNone: () => ({}), onSome: (named) => ({ label: named }) }), usedAt })))),
+    answered: (id) => Effect.flatMap(DateTime.now, (answeredAt) => Effect.ignore(change(id, (profile) => ({ ...profile, answeredAt })))),
     grant: (principal) => {
       const closed = closedGrant(principal);
       return Effect.map(SubscriptionRef.get(held), (state) => effective(state, principal, closed) ?? closed);

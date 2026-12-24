@@ -22,9 +22,10 @@ import { TestClock } from "effect/testing";
 import { always, granted, limitsOf, session, site, writeBinding } from "../../../packages/core/test/dispatch.ts";
 import { budgetOf, writeOf } from "../../../packages/core/test/journal-store.ts";
 import { makeOrigin } from "../../../packages/core/test/origin.ts";
-import { type Enrolled, layerAccounts } from "../src/accounts.ts";
+import { type Enrolled, Installed, layerAccounts } from "../src/accounts.ts";
 import { actionTools, platformToolOf } from "../src/actions.ts";
 import { Accounts, PlatformTools, WriteJournal } from "../src/admission.ts";
+import { showSetup } from "../src/client-setup.ts";
 import { Mirror, type MirrorState, openFence } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { type AccountLease, type PlatformCall, PlatformDispatcher, layerPlatformDispatcher } from "../src/dispatch.ts";
@@ -1167,6 +1168,27 @@ describe("a running engine creates the stores of its first account", () => {
       await daemon.stop();
       expect({ whileLocked, unlocked: Result.isSuccess(unlocked) }).toEqual({ whileLocked: Result.fail({ _tag: "StoreLocked", keyringLocked: true }), unlocked: true });
     });
+
+  test("S30: client setup calls the store of an account locked until another call opens the stores, and itself neither asks the key service nor opens a store", async () => {
+    const { service, fixture } = await lockable(installation());
+    const seen = await built(fixture, (context) =>
+      Effect.gen(function* () {
+        const ask = yield* asking(context);
+        const known = Effect.succeed([{ account: "a", integration: "site", number: 1, placement: "device", state: "active" as const }]);
+        const look = showSetup.pipe(
+          Effect.map(({ accounts }) => accounts?.map(({ store }) => store)),
+          Effect.provideService(Installed, { known, ever: known, integrationOf: () => Option.none(), usable: () => [] }),
+          Effect.provide(layerProfiles(path.join(installation(), "profiles.json")).pipe(Layer.provide(layerNoAccounts))),
+          Effect.provideContext(context),
+        );
+        service.locked = false;
+        const looked = [yield* look, yield* look];
+        const untouched = { asked: service.asked, opens: fixture.opens(), mirror: mirrorIn(context)._tag };
+        return { looked, untouched, answer: yield* ask, locked: (yield* look)?.includes("locked") };
+      }),
+    );
+    expect(seen).toEqual({ looked: [["locked"], ["locked"]], untouched: { asked: 0, opens: 0, mirror: "Unavailable" }, answer: { id: "a" }, locked: false });
+  });
 
   test("S29: a key service that is not locked but gives no key is not called locked", async () => {
     const causes = ["Denied", "PromptRequired", "ServiceAbsent", "Indeterminate"] as const;

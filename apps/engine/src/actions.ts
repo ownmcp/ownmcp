@@ -3,7 +3,7 @@ import type { AccountConnectRequest, AccountConnectState } from "@ownmcp/contrac
 import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, integrationList, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
@@ -14,8 +14,9 @@ import { accountEffective, connectAccount, deleteAccountData, disconnectAccount,
 import { accountsRead, inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { listAccounts, listIntegrations, showIntegrationActions } from "./catalog-actions.ts";
+import { showSetup } from "./client-setup.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
-import { ClientConfigurator, type Configurator, readersOf } from "./clients/configurator.ts";
+import { ClientConfigurator, type Configurator, programIn } from "./clients/configurator.ts";
 import { installedClients } from "./clients/detect.ts";
 import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
@@ -51,7 +52,7 @@ const definitionOf = (client: LocalDefinition["id"]) => {
 
 const programOf = (client: LocalDefinition["id"]) => {
   const definition = localClients.find(({ id }) => id === client);
-  return definition === undefined ? client : (readersOf(system, definition)[0] ?? client);
+  return definition === undefined ? client : programIn(system, definition);
 };
 
 const entriesIn = ({ profileIn }: Configurator) =>
@@ -159,7 +160,7 @@ const handlers = {
     Effect.gen(function* () {
       const profiles = yield* Profiles;
       const caller = yield* Principal;
-      if (caller._tag !== "Owner") return { profiles: Option.toArray(yield* profiles.find(caller.profile)) };
+      if (caller._tag !== "Owner") return { profiles: Option.toArray(yield* profiles.find(caller.profile)).map(({ answeredAt: _answeredAt, ...profile }) => profile) };
       const programsOf = yield* profiles.programsOf;
       return {
         profiles: (yield* profiles.all).map((profile) => {
@@ -193,6 +194,7 @@ const handlers = {
       (outcome) => ({ action: "client grant", target: request.grant.principal, outcome }),
     ),
   "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
+  "client setup": () => Principal.use((caller) => (caller._tag === "Owner" ? showSetup : Effect.fail(grantDenied))),
   "client connect": ({ client, profile, others = false }) =>
     Effect.flatMap(profile === undefined ? Profiles.use(({ chosenFor }) => chosenFor(programOf(client))) : Effect.succeed(profile), (id) =>
       recorded(
@@ -350,6 +352,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "client access": toolOf(clientAccess, handlers["client access"]),
   "client grant": toolOf(clientGrant, (request) => Effect.provideContext(handlers["client grant"](request), services)),
   "client detect": toolOf(clientDetect, handlers["client detect"]),
+  "client setup": toolOf(clientSetup, handlers["client setup"]),
   "client connect": toolOf(clientConnect, (request) => Effect.provideContext(handlers["client connect"](request), services)),
   "client undo": toolOf(clientUndo, handlers["client undo"]),
   "account list": toolOf(accountList, handlers["account list"]),

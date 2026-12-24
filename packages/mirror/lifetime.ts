@@ -1,6 +1,6 @@
 import { Deferred, Effect, Exit, Fiber, FiberSet, RcMap, Schema, Scope, Semaphore } from "effect";
 import { SqlClient } from "effect/sql";
-import { Credentials, keyFor, type Purpose, type StoreState } from "./credential.ts";
+import { Credentials, keyFor, type Purpose, type StoreOpening, type StoreState, storeStateOf } from "./credential.ts";
 import type { Fence } from "./fence.ts";
 import { lockOf, StoreLocked } from "./gate.ts";
 import { type FenceCheck, makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
@@ -84,13 +84,19 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
     const atFence = options.atFence ?? (() => Effect.void);
     const credentials = yield* Credentials;
     const closed = new Map<string, Deferred.Deferred<void>>();
+    const openings = new Map<string, { readonly key: string; readonly state: StoreOpening }>();
+
+    const remembered = (key: HandleKey) => (exit: Exit.Exit<unknown, unknown>) =>
+      Effect.sync(() => {
+        if (!Exit.hasInterrupts(exit)) openings.set(key.account, { key: keyText(key), state: storeStateOf(exit, true) });
+      });
 
     const tracked = (key: HandleKey) =>
       Effect.gen(function* () {
         const done = yield* Deferred.make<void>();
         closed.set(keyText(key), done);
         yield* Effect.addFinalizer(() => Deferred.succeed(done, undefined));
-        return yield* options.acquire(key);
+        return yield* Effect.onExit(options.acquire(key), remembered(key));
       });
 
     const holder = yield* (options.holder ?? rcmapHolder)(tracked);
@@ -290,6 +296,13 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
       return state.reason === "Locked" ? "locked" : "closed";
     };
 
+    const opening = (account: string): StoreOpening => {
+      const state = states.get(account);
+      if (state?._tag === "Retired" && state.reason === "Locked") return "locked";
+      const last = openings.get(account);
+      return state?._tag === "Open" && last?.key === keyText({ account, generation: state.generation, epoch: state.epoch }) ? last.state : "unknown";
+    };
+
     const signOut = (account: string) => Effect.sync(() => void signedOut.add(account));
     const signIn = (account: string) => Effect.sync(() => void signedOut.delete(account));
     const session = (account: string) => (signedOut.has(account) ? "signed_out" : "signed_in");
@@ -301,7 +314,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
       }),
     );
 
-    return { borrow, admit, retire, admitBrowser, connect, exclusive, status, signOut, signIn, session };
+    return { borrow, admit, retire, admitBrowser, connect, exclusive, status, opening, signOut, signIn, session };
   });
 
 export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;

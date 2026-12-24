@@ -264,6 +264,9 @@
                 "usedAt": {
                   "type": "string"
                 },
+                "answeredAt": {
+                  "type": "string"
+                },
                 "desktopControl": {
                   "type": "boolean"
                 },
@@ -326,6 +329,9 @@
             "type": "string"
           },
           "usedAt": {
+            "type": "string"
+          },
+          "answeredAt": {
             "type": "string"
           },
           "desktopControl": {
@@ -1223,6 +1229,210 @@
         },
         "required": [
           "clients"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "client setup": {
+      "effect": "read",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "clients": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "client": {
+                  "type": "string",
+                  "enum": [
+                    "claude-desktop",
+                    "claude-code",
+                    "grok-build",
+                    "codex-cli",
+                    "codex-desktop",
+                    "grok-terminal"
+                  ]
+                },
+                "registration": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "valid"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "other_installation"
+                          ]
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        },
+                        "step": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "add",
+                                "remove"
+                              ]
+                            },
+                            "key": {
+                              "type": "string"
+                            },
+                            "entry": {
+                              "type": "string"
+                            },
+                            "command": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "after": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "key",
+                            "after"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "profile",
+                        "step"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "needs_version_after"
+                          ]
+                        },
+                        "build": {
+                          "type": "string"
+                        },
+                        "profile": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "build",
+                        "profile"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "changed",
+                            "absent",
+                            "unknown"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "state"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "client",
+                "registration"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "accounts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "account": {
+                  "type": "string"
+                },
+                "session": {
+                  "type": "string",
+                  "enum": [
+                    "signed_in",
+                    "signed_out",
+                    "unknown"
+                  ]
+                },
+                "store": {
+                  "type": "string",
+                  "enum": [
+                    "ready",
+                    "locked",
+                    "key_missing",
+                    "unreadable",
+                    "unknown"
+                  ]
+                }
+              },
+              "required": [
+                "account",
+                "session",
+                "store"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "relay": {
+            "type": "string",
+            "enum": [
+              "not_configured"
+            ]
+          }
+        },
+        "required": [
+          "clients",
+          "relay"
         ],
         "additionalProperties": false
       }

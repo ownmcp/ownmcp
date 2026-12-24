@@ -77,6 +77,7 @@ export type LocalClient = Shown & {
   readonly entries: Entries;
   readonly commands?: Commands;
   readonly version?: Version;
+  readonly unsupported?: { readonly through: string };
   readonly after: string;
   readonly systems: { readonly [S in System]: OsSetup<S> };
 };
@@ -267,6 +268,7 @@ export const clients = [
       add: { stdio: ({ command, args }) => ["grok", "mcp", "add", alias, "--", command, ...args], http: (url) => ["grok", "mcp", "add", "--transport", "http", alias, url] },
       remove: ["grok", "mcp", "remove", alias],
     },
+    unsupported: { through: "2.0.25" },
     after: "In grok, open /mcps and press r.",
     systems: {
       darwin: { signals: [...executables("grok", grokInstall, grokBin, localBin, ...packageManagerBins), { kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
@@ -448,6 +450,27 @@ export const Step = Schema.Struct({
 });
 
 export type Step = typeof Step.Type;
+
+export const Registration = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("valid"), profile: ProfileId }),
+  Schema.Struct({ state: Schema.Literal("other_installation"), profile: ProfileId, step: Step }),
+  Schema.Struct({ state: Schema.Literal("needs_version_after"), build: Schema.String, profile: ProfileId }),
+  Schema.Struct({ state: Schema.Literals(["changed", "absent", "unknown"]) }),
+]);
+
+export type Registration = typeof Registration.Type;
+
+export const AccountStore = Schema.Literals(["ready", "locked", "key_missing", "unreadable", "unknown"]);
+
+export const Setup = Schema.Struct({
+  clients: Schema.Array(Schema.Struct({ client: LocalClientId, registration: Registration })),
+  accounts: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ account: Schema.String, session: Schema.Literals(["signed_in", "signed_out", "unknown"]), store: AccountStore })),
+  ),
+  relay: Schema.Literal("not_configured"),
+});
+
+export type Setup = typeof Setup.Type;
 
 export const observedKinds = ["absent", "own_fingerprint", "foreign_entry"] as const;
 

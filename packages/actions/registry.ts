@@ -11,7 +11,7 @@ import { ActivityList, ActivityPage, LimitChange, LimitSet, LimitShow, LimitShow
 import { ReclaimReceipt, StorageChecked, StorageReclaim, StorageRenew, StorageRenewal, StorageShown } from "@ownmcp/contracts/storage";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
-import { ConnectRequest, Connected, Detected, Disconnected, UndoRequest } from "./clients.ts";
+import { ConnectRequest, Connected, Detected, Disconnected, Setup, UndoRequest } from "./clients.ts";
 import { connectReport, deletionReport, integrationReport, renewalReport, undoReport } from "./reports.ts";
 
 export type EffectClass = "read" | "write";
@@ -226,13 +226,13 @@ export const settingsSet = action("settings set", {
   error: CatalogError,
 });
 
-export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.optionalKey(Schema.String), usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), desktopControl: Schema.Boolean, disconnected: Schema.optionalKey(Schema.Literal(true)) });
+export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.optionalKey(Schema.String), usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), answeredAt: Schema.optionalKey(Schema.DateTimeUtcFromString), desktopControl: Schema.Boolean, disconnected: Schema.optionalKey(Schema.Literal(true)) });
 
 export type ClientProfile = typeof ClientProfile.Type;
 
 export const clientList = action("client list", {
   description:
-    "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use and its desktop-control switch, and for the owner the assistant programs that client connect gave it to.",
+    "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use and its desktop-control switch, and for the owner the assistant programs that client connect gave it to and answeredAt, the last time a read or a confirmed write on an account succeeded.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -280,6 +280,17 @@ export const clientDetect = action("client detect", {
   mcp: "none",
   payload: Schema.Struct({}),
   success: Schema.Struct({ clients: Schema.Array(Detected) }),
+  error: CatalogError,
+});
+
+export const clientSetup = action("client setup", {
+  description:
+    "Says for each assistant program with local setup whether its personal settings file holds the entry that client connect would write now, and for each account whether it is signed in and whether its store opened. It takes the entry ownmcp from the settings files of these programs and nothing else from them, an entry of another installation comes with the step that replaces it, and needs_version_after names the last build of a program that cannot use a right entry. It starts no program, asks for no key, sends nothing and changes nothing. What it cannot tell within a second is unknown, and accounts is absent while the accounts cannot be read.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({}),
+  success: Setup,
   error: CatalogError,
 });
 
@@ -601,7 +612,7 @@ export const storageRenew = action("storage renew", {
   report: renewalReport,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, storageShow, storageCheck, storageReclaim, storageRenew);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, storageShow, storageCheck, storageReclaim, storageRenew);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

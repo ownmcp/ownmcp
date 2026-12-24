@@ -95,7 +95,9 @@ const unreadable: ReadonlySet<StoreRefused["reason"]> = new Set<StoreRefused["re
 
 export const isUnreadable = (error: unknown) => (error instanceof StoreRefused ? unreadable.has(error.reason) : isMalformed(error));
 
-export const storeStateOf = (exit: Exit.Exit<unknown, unknown>, current: boolean): StoreState => {
+export type StoreOpening = Exclude<StoreState, "closed">;
+
+export const storeStateOf = (exit: Exit.Exit<unknown, unknown>, current: boolean): StoreOpening => {
   if (!current) return "unknown";
   if (Exit.isSuccess(exit)) return "ready";
   const error = Cause.squash(exit.cause);

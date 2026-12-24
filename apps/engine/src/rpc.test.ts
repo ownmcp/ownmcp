@@ -69,6 +69,7 @@ const engine = Effect.gen(function* () {
     "client access": () => Effect.die(new Error("client access is not served here.")),
     "client grant": ({ grant, expectedRevision }) => Effect.succeed({ grant, revision: expectedRevision }),
     "client detect": () => Effect.succeed({ clients: [] }),
+    "client setup": () => Effect.succeed({ clients: [], relay: "not_configured" as const }),
     "client connect": () => Effect.succeed({ state: "already_configured" as const, destination: "" }),
     "client undo": () => Effect.succeed({ state: "already_absent" as const, destination: "" }),
     "account list": () => Effect.succeed({ accounts: [] }),
