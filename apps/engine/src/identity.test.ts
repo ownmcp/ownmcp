@@ -20,7 +20,7 @@ test("each answer of a site gives its own report, and a request without an answe
     checkpoint: failed(rejected("AccountCheckpoint")),
     denied: failed(rejected("RequestDenied")),
     changed: [rejected("UpstreamChanged"), new ProofFailed({ failure: new UpstreamChanged({ operation }) }), new ProofFailed({ failure: new Redirected({ operation }) }), new CeilingReached({ operation, ceiling: "body" })].map(failed),
-    throttled: failed(new ProofFailed({ failure: new Throttled({ operation, until: 7, zeroEffect: true }) })),
+    throttled: failed(new ProofFailed({ failure: new Throttled({ operation, until: 7, untilOrigin: "provider", zeroEffect: true }) })),
     unanswered: [new SessionChanged({ account: "a" }), new SessionUnavailable({ account: "a" }), new OriginDenied({ operation }), new ReplyLost({ operation })].map(failed),
   }).toEqual({
     subject: { _tag: "Subject", subject: "a" },

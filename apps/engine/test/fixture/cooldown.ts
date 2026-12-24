@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { shifted } from "../platform-engine.ts";
-import { type Answer, composed, composedBehindFront, field } from "./harness.ts";
+import { type Answer, composed, composedBehindFront, field, heldOnce } from "./harness.ts";
 
 const refusalOf = ({ error, meta }: Answer) => {
   const action = field(meta, "nextAction");
@@ -76,5 +76,41 @@ describe("cooldowns of a signed-in account through its Chrome", () => {
       effects: 0,
       outcomes: ["rejected", "maybe_committed", "maybe_committed", "maybe_committed"],
     });
+  }, 120_000);
+
+  test("a write whose token is read when another call gets a 999 sends nothing more and ends as not sent, and the same call after the hold sends once", async () => {
+    const time = shifted();
+    const start = Date.parse("2100-03-10T10:00:00.000Z");
+    time.at(new Date(start).toISOString());
+    const denying = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: (socket) => void socket.end("HTTP/1.1 999 Request denied\r\ncontent-length: 0\r\nconnection: close\r\n\r\n") } });
+    try {
+      const seen = await composedBehindFront({ clock: time.clock }, async ({ call, site, outcomes }, front) => {
+        await call("whoami", {});
+        const sessions = async () => (await Effect.runPromise(site.count("session"))).requests;
+        const write = () => call("send_message", { conversation: "c-1", text: "held", intentId: "i-held" });
+        const token = heldOnce((method, url) => method === "GET" && url.pathname === "/api/compose");
+        const stopped = await front.during(token.rule, async () => {
+          const running = write();
+          await token.reachedBy(running);
+          const denied = await front.during({ matches: (_, url) => url.pathname === "/api/conversations/c-2", answer: () => fetch(`http://127.0.0.1:${denying.port}/`) }, () => call("get_conversation", { id: "c-2" }));
+          const [requests, proofs] = [front.requests().length, await sessions()];
+          token.release();
+          const { text, ...answer } = await running;
+          const { error, next, until } = refusalOf({ ...answer, text });
+          return { denied: denied.error, error, next, minutes: Math.floor((Date.parse(String(until)) - start) / 300_000) * 5, computed: text.includes("The engine computed this time."), requests: front.requests().length - requests, proofs: (await sessions()) - proofs, outcomes: await outcomes() };
+        });
+        time.at(new Date(start + 65 * 60_000).toISOString());
+        const later = [field((await write()).result, "id"), field((await write()).result, "outcome")];
+        return { stopped, later, effects: (await Effect.runPromise(site.count("send"))).effects, outcomes: await outcomes() };
+      });
+      expect(seen).toEqual({
+        stopped: { denied: "RequestDenied", error: "Cooldown", next: "wait_until", minutes: 60, computed: true, requests: 0, proofs: 0, outcomes: ["not_sent"] },
+        later: ["c-1-m4", "committed"],
+        effects: 1,
+        outcomes: ["not_sent", "committed"],
+      });
+    } finally {
+      denying.stop(true);
+    }
   }, 120_000);
 });

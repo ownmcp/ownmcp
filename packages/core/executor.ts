@@ -1,5 +1,6 @@
+import { Origin } from "@ownmcp/contracts/errors";
 import { Context, Effect, Schema, type Scope } from "effect";
-import type { Admitted } from "./journal.ts";
+import type { Admitted, CoolingDown } from "./journal.ts";
 
 export const TaskKind = Schema.Literals(["single", "listPaged", "lookupThenRead", "listThenDetail", "tokenThenWrite"]);
 export type TaskKind = typeof TaskKind.Type;
@@ -20,7 +21,8 @@ export interface SessionRequest {
   readonly cookieHeaders?: Readonly<Record<string, CookieHeader>>;
   readonly subject?: SubjectCheck;
   readonly notAfter?: number;
-  readonly unpaused?: Effect.Effect<void, AccountPaused>;
+  readonly unpaused?: Effect.Effect<void, AccountPaused | CoolingDown>;
+  readonly heard?: (reply: SessionReply) => Effect.Effect<void>;
 }
 
 export interface SessionReply {
@@ -38,16 +40,19 @@ export class OriginDenied extends Schema.TaggedError<OriginDenied>()("OriginDeni
 export class Redirected extends Schema.TaggedError<Redirected>()("Redirected", { operation: Schema.String }) {}
 export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("TargetMismatch", { operation: Schema.String }) {}
 
-export class Throttled extends Schema.TaggedError<Throttled>()("Throttled", { operation: Schema.String, until: Schema.Number, zeroEffect: Schema.Boolean }) {}
+export const Cooldown = Schema.Struct({ until: Schema.Number, untilOrigin: Origin });
+export type Cooldown = typeof Cooldown.Type;
+
+export class Throttled extends Schema.TaggedError<Throttled>()("Throttled", { operation: Schema.String, ...Cooldown.fields, zeroEffect: Schema.Boolean }) {}
 export class CeilingReached extends Schema.TaggedError<CeilingReached>()("CeilingReached", { operation: Schema.String, ceiling: Schema.Literals(["requests", "body"]) }) {}
 
-export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged", "RequestDenied", "AccountCheckpoint"]) }) {}
+export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged", "RequestDenied", "AccountCheckpoint"]), cooldown: Schema.optionalKey(Cooldown) }) {}
 
 export class ProofFailed extends Schema.TaggedError<ProofFailed>()("ProofFailed", { failure: Schema.Union([Throttled, Rejected, Redirected, UpstreamChanged]) }) {}
 
 export class AccountPaused extends Schema.TaggedError<AccountPaused>()("AccountPaused", { account: Schema.String }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
+export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
 
 export interface Executor {
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
