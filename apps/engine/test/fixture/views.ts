@@ -4,7 +4,7 @@ import type { AppBridge, PostMessageTransport } from "@modelcontextprotocol/ext-
 import { type StyleTable, styleTable } from "@ownmcp/views/style";
 import { viewMime } from "@ownmcp/views/view";
 import { Duration, Effect, Schema } from "effect";
-import { data, started, tabOpened } from "../../../../packages/browser/test/chrome.ts";
+import { data, printSamplesAtTheEnd, started, tabOpened } from "../../../../packages/browser/test/chrome.ts";
 import type { Generation } from "../../../../packages/browser/supervisor.ts";
 import { composed, composedBehindFront, type Engine, field, type Front, listIn, rewritten } from "./harness.ts";
 
@@ -247,6 +247,8 @@ const titled = (id: string, title: string): Parameters<Front["during"]>[0] => ({
   matches: (method, url) => method === "GET" && url.pathname === `/api/conversations/${id}`,
   answer: rewritten((body) => ({ ...body, conversation: { ...Object(body["conversation"]), title } })),
 });
+
+printSamplesAtTheEnd();
 
 describe("the view of a recipe in a host in Chrome", () => {
   test("a view shows the title in its own isolate after the handshake with a host that names no platform, and nothing of a result sent before it", async () => {

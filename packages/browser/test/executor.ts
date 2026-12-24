@@ -21,6 +21,7 @@ import {
   openProbeAt,
   outcome,
   post,
+  printSamplesAtTheEnd,
   probeAt,
   probeOn,
   type Recipe,
@@ -91,6 +92,8 @@ const redirectedTo = (events: PubSub.Subscription<Event>, path: string) =>
       if (Option.isSome(sent) && new URL(sent.value.request.url).pathname.startsWith(path)) return;
     }
   });
+
+printSamplesAtTheEnd();
 
 describe("the Chrome executor against the fixture site", () => {
   test("a request to a second origin is refused inside the page, and the second origin sees no request", async () => {

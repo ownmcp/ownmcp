@@ -35,6 +35,19 @@ case "$mode" in
     echo "Google Chrome build at the job start: $(cat "$recorded")"
     exit 0
     ;;
+  offline)
+    if [ "${GITHUB_ACTIONS:-}" != true ]; then
+      echo "::error::offline changes the Chrome policy of this machine and runs only on GitHub Actions."
+      exit 1
+    fi
+    policy='/Library/Managed Preferences/com.google.Chrome.plist'
+    sudo mkdir -p "$(dirname "$policy")"
+    echo '{"ProxySettings":{"ProxyMode":"fixed_servers","ProxyServer":"127.0.0.1:9"}}' | sudo plutil -convert xml1 -o "$policy" -
+    sudo chmod 644 "$policy"
+    sudo killall cfprefsd
+    echo "Google Chrome reaches local addresses alone: $(plutil -convert json -o - "$policy")"
+    exit 0
+    ;;
   unchanged)
     if [ ! -f "$recorded" ]; then
       echo "::error::No Chrome build was recorded at the job start."

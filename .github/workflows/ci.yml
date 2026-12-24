@@ -57,9 +57,11 @@ jobs:
             fi
           fi
       - &hold-the-chrome-build
-        name: Turn off the Google updater and record the Chrome build
+        name: Turn off the Google updater, record the Chrome build and keep Chrome off the internet
         if: runner.os == 'macOS'
-        run: bash .github/chrome-stable.sh hold
+        run: |
+          bash .github/chrome-stable.sh hold
+          bash .github/chrome-stable.sh offline
       - &pin
         name: Require the lockfile and an exact Bun pin
         run: |
