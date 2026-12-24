@@ -518,6 +518,7 @@ test.describe("the end of a sign-in", () => {
     [{ _tag: "AccountLimitReached" }, "This version of OwnMCP connects one account per site, and for LinkedIn that is alex-morgan. To connect another one, remove that account first.", false],
     [{ _tag: "RecipeRemoved" }, "This version of OwnMCP can no longer sign in to LinkedIn.", false],
     [{ _tag: "StoreLocked" }, "OwnMCP cannot open your data. Quit OwnMCP and open it again.", false],
+    [{ _tag: "StoreMissing", store: "accounts" }, "A file with your OwnMCP data is missing from your device. If you moved it, put it back, then quit OwnMCP and open it again.", false],
     [{ _tag: "StoreRefused" }, "The data on your device does not match this version of OwnMCP. Update your copy of OwnMCP first.", false],
     [{ _tag: "CarrierUnavailable" }, "A part of OwnMCP is missing. Install OwnMCP again on your device.", false],
     [{ _tag: "UnicodeUnavailable" }, "A part of OwnMCP is missing. Install OwnMCP again on your device.", false],
@@ -1169,6 +1170,23 @@ test.describe("the page of one account", () => {
     await expect(page.locator("[data-location]").getByText("alex-m", { exact: true })).toBeVisible();
     await settle(page);
     await expect(button).toBeFocused();
+  });
+
+  test("offers one Try again when the data of the account is deleted during its sign-in", async ({ page }) => {
+    const { panel, dialog } = await own(page, "disconnected");
+    const badge = page.locator("[data-location] [data-slot=badge]");
+    await startedElsewhere(page, { integration: "linkedin", account: "linkedin-1" });
+    await reread(page);
+    await expect(badge).toHaveText("Signing in");
+    await set(page, { deletion: { state: "disconnected", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "held", cause: "locked" }] } });
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Delete data on this device" }).click();
+    await dialog.getByRole("button", { name: "Delete data", exact: true }).click();
+    await expect(panel).toContainText("Your device's keychain or keyring is locked");
+    await move(page, { state: "cancelled", by: "engine" });
+    await expect(badge).toHaveText("Disconnected");
+    await expect(panel.getByRole("button")).toHaveText(["Try again"]);
+    await expect(panel).not.toContainText("did not finish");
   });
 
   test("shows a connected account without a button of a sign-in", async ({ page }) => {
