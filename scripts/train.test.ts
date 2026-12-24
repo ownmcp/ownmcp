@@ -172,9 +172,9 @@ describe("building a train", () => {
     expect(await state.branches()).toEqual([]);
   });
 
-  test("refuses more than five pull requests, none and the same one twice", async () => {
-    const six = Array.from({ length: 6 }, (_, index) => ({ number: index + 1, head: first }));
-    for (const goes of [six, [], [...both(), { number: 1, head: first }]]) await expect(build(state.depot, goes, day)).rejects.toThrow("Name 1 to 5 different pull requests.");
+  test("refuses more than seven pull requests, none and the same one twice", async () => {
+    const eight = Array.from({ length: 8 }, (_, index) => ({ number: index + 1, head: first }));
+    for (const goes of [eight, [], [...both(), { number: 1, head: first }]]) await expect(build(state.depot, goes, day)).rejects.toThrow("Name 1 to 7 different pull requests.");
   });
 });
 
