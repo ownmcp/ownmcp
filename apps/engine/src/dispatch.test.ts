@@ -6,8 +6,8 @@ import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { type Executor, SessionUnavailable } from "@ownmcp/core/executor";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Deferred, Effect, Fiber, Layer, Result, Schema, type Scope, SubscriptionRef } from "effect";
-import { type Enrolled, layerAccounts } from "./accounts.ts";
+import { Deferred, Effect, Fiber, Layer, Option, Result, Scheduler, Schema, type Scope, SubscriptionRef } from "effect";
+import { AccountSource, type Enrolled, layerAccounts } from "./accounts.ts";
 import { platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { DispatchJournal } from "./platform.ts";
@@ -46,22 +46,28 @@ type Seen = Schema.Json | { readonly [key: string]: unknown };
 
 const seenOf = (result: Result.Result<Schema.Json, { readonly _tag: string }>): Seen => (Result.isSuccess(result) ? result.success : result.failure);
 
-const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string) => Effect.Effect<Executor, SessionUnavailable>, journal: Layer.Layer<never> | Layer.Layer<DispatchJournal> = Layer.empty) =>
+type Reading = (current: Effect.Effect<ReadonlyArray<Enrolled>>) => Effect.Effect<ReadonlyArray<Enrolled>>;
+
+type Stage = { readonly journal?: Layer.Layer<never> | Layer.Layer<DispatchJournal>; readonly reading?: Reading };
+
+const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string) => Effect.Effect<Executor, SessionUnavailable>, { journal = Layer.empty, reading = (current) => current }: Stage = {}) =>
   Effect.gen(function* () {
+    const source = sourceWith(accounts);
     const root = installation();
     yield* Effect.promise(() => seedAccounts(root));
     const { lease, acquired } = scriptedLease(executor);
-    const source = sourceWith(accounts);
+    const enrolment = enrolmentOf(source, lease);
+    const read = Layer.effect(AccountSource)(Effect.map(AccountSource, (held) => ({ ...held, current: reading(held.current) }))).pipe(Layer.provide(enrolment));
     const services = yield* Layer.build(
       layerPlatformDispatcher.pipe(
         Layer.provide(journal),
         Layer.provideMerge(Layer.merge(layerAccounts, layerSettings)),
-        Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(source, lease))),
+        Layer.provideMerge(Layer.mergeAll(platformAt(root).platform, enrolment, read)),
         Layer.provide(Layer.succeed(Unicode)(unicode)),
       ),
     );
     const tools = new Map<string, EngineTool>();
-    for (const definition of (yield* Effect.provideContext(platformDefinitions, services)).definitions) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
+    for (const { definition } of (yield* Effect.provideContext(platformDefinitions, services)).tools) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
     const call = (caller: Caller, name: string, input: Schema.Json) =>
       Effect.suspend(() => {
         const tool = tools.get(name);
@@ -362,7 +368,7 @@ describe("a repeat with an intent id and without an account", () => {
   test("a caller without access is denied while the journal is locked, and a caller with access learns that it is locked", async () => {
     const seen = await run(
       Effect.gen(function* () {
-        const { call, grant } = yield* composed([enrolled("a"), enrolled("b")], () => Effect.succeed(fixtureSite().executor), Layer.succeed(DispatchJournal)({ use: () => Effect.fail({ _tag: "StoreLocked" }) }));
+        const { call, grant } = yield* composed([enrolled("a"), enrolled("b")], () => Effect.succeed(fixtureSite().executor), { journal: Layer.succeed(DispatchJournal)({ use: () => Effect.fail({ _tag: "StoreLocked" }) }) });
         yield* grant(named({}));
         const without = yield* call(profile, "send_message", intent);
         yield* grant(everyAccount);
@@ -370,6 +376,148 @@ describe("a repeat with an intent id and without an account", () => {
       }),
     );
     expect(seen).toEqual({ without: denied, unnamed: { _tag: "StoreLocked" }, named: { _tag: "StoreLocked" } });
+  });
+});
+
+const signedInAs = (subject: string, connection: number): Enrolled => ({ ...enrolled("a"), connection, bindings: enrolled("a").bindings.map(({ origin }) => ({ origin, subject })) });
+
+const haltedAt = (step: number) => {
+  const inner = new Scheduler.MixedScheduler();
+  const reached = Promise.withResolvers<void>();
+  const resumed = Promise.withResolvers<void>();
+  let steps = 0;
+  let halting = false;
+  const scheduler: Scheduler.Scheduler = {
+    executionMode: "async",
+    shouldYield: () => {
+      steps += 1;
+      halting = steps === step;
+      return halting;
+    },
+    makeDispatcher: () => {
+      const dispatcher = inner.makeDispatcher();
+      return {
+        flush: () => dispatcher.flush(),
+        scheduleTask: (task, priority) => {
+          if (!halting) return dispatcher.scheduleTask(task, priority);
+          halting = false;
+          reached.resolve();
+          void resumed.promise.then(() => dispatcher.scheduleTask(task, priority));
+        },
+      };
+    },
+  };
+  return { scheduler, steps: () => steps, reached: reached.promise, resume: () => resumed.resolve() };
+};
+
+describe("a kept session of an account", () => {
+  test("takes no call that read the account before a new sign-in: the call is sent with the new one", async () => {
+    const site = fixtureSite();
+    const observed = await run(
+      Effect.gen(function* () {
+        const reached = yield* Deferred.make<void>();
+        const released = yield* Deferred.make<void>();
+        let armed = false;
+        const reading: Reading = (current) =>
+          Effect.suspend(() => {
+            if (!armed) return current;
+            armed = false;
+            return Effect.tap(current, () => Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(released)));
+          });
+        const { call, grant, source } = yield* composed([signedInAs("zoe", 1)], () => Effect.succeed(site.executor), { reading });
+        yield* grant(everyAccount);
+        armed = true;
+        const late = yield* Effect.forkChild(call(profile, "get_conversation", { account: "a", id: "c-1" }));
+        yield* Deferred.await(reached);
+        yield* SubscriptionRef.set(source, [signedInAs("a", 2)]);
+        const next = yield* call(profile, "get_conversation", { account: "a", id: "c-2" });
+        yield* Deferred.succeed(released, undefined);
+        return { next, late: yield* Fiber.join(late) };
+      }),
+    );
+    expect(observed).toEqual({ next: expect.objectContaining({ id: "c-2" }), late: expect.objectContaining({ id: "c-1" }) });
+  });
+
+  test("answers a call that a new sign-in overtakes at any step before it begins in its session, and sends its message once", async () => {
+    const site = fixtureSite();
+    const whole = haltedAt(0);
+    let leasedAt = 0;
+    const leased = Effect.sync(() => {
+      leasedAt ||= whole.steps();
+      return site.executor;
+    });
+    const answers = await run(
+      Effect.gen(function* () {
+        const connections = { a: 1, b: 1 };
+        const signedIn = () => [{ ...enrolled("a"), connection: connections.a }, { ...enrolled("b"), connection: connections.b }];
+        const { call, grant, source } = yield* composed(signedIn(), () => leased);
+        yield* grant(everyAccount);
+        yield* Effect.all([call(profile, "whoami", { account: "a" }), call(profile, "whoami", { account: "b" })]);
+        const sending = (account: string, text: string, { scheduler }: ReturnType<typeof haltedAt>) => Effect.provideService(call(profile, "send_message", { account, ...message(text) }), Scheduler.Scheduler, scheduler);
+        yield* sending("a", "whole", whole);
+        const seen = [];
+        let [overtaken, begun] = [0, leasedAt];
+        for (let turn = 0; begun - overtaken > 1; turn += 1) {
+          const step = Math.floor((overtaken + begun) / 2);
+          const account = turn % 2 === 0 ? "b" : "a";
+          const halted = haltedAt(step);
+          const sent = site.mutations();
+          const late = yield* Effect.forkChild(sending(account, `step ${step}`, halted));
+          yield* Effect.promise(() => halted.reached);
+          connections[account] += 1;
+          yield* SubscriptionRef.set(source, signedIn());
+          const next = yield* Effect.forkChild(call(profile, "whoami", { account }));
+          const passed = Option.isSome(yield* Effect.timeoutOption(Fiber.join(next), 200));
+          halted.resume();
+          const answer = yield* Fiber.join(late);
+          yield* Fiber.join(next);
+          if (passed) {
+            overtaken = step;
+            seen.push({ answer, sent: site.mutations() - sent });
+          } else begun = step;
+        }
+        return seen;
+      }),
+    );
+    expect(answers.length).toBeGreaterThan(0);
+    for (const answer of answers) expect(answer).toEqual({ answer: { id: expect.any(String) }, sent: 1 });
+  });
+
+  test("follows who is signed in: a call is signed out while nobody is, and answered once the person is back", async () => {
+    const site = fixtureSite();
+    const observed = await run(
+      Effect.gen(function* () {
+        const { call, grant, source } = yield* composed([signedInAs("a", 1)], () => Effect.succeed(site.executor));
+        yield* grant(everyAccount);
+        const read = () => call(profile, "get_conversation", { account: "a", id: "c-1", fresh: true });
+        const before = yield* read();
+        yield* SubscriptionRef.set(source, [{ ...signedInAs("a", 1), bindings: [] }]);
+        const without = yield* read();
+        yield* SubscriptionRef.set(source, [signedInAs("a", 1)]);
+        return { before, without, after: yield* read() };
+      }),
+    );
+    const answered = expect.objectContaining({ id: "c-1" });
+    expect(observed).toEqual({ before: answered, without: expect.objectContaining({ _tag: "SignedOut" }), after: answered });
+  });
+
+  test("gives nothing to a caller that lost its rights, before and after a new sign-in, and sends nothing", async () => {
+    const site = fixtureSite();
+    const observed = await run(
+      Effect.gen(function* () {
+        const { call, grant, source } = yield* composed([signedInAs("a", 1)], () => Effect.succeed(site.executor));
+        yield* grant(everyAccount);
+        const allowed = yield* call(profile, "get_conversation", { account: "a", id: "c-1" });
+        yield* grant(named({}));
+        const requests = site.requests().length;
+        const tried = () => Effect.all([call(profile, "get_conversation", { account: "a", id: "c-2" }), call(profile, "send_message", { account: "a", ...message("hi", { intentId: "k1" }) })]);
+        const kept = yield* tried();
+        yield* SubscriptionRef.set(source, [signedInAs("a", 2)]);
+        return { allowed, kept, renewed: yield* tried(), requests: site.requests().length - requests };
+      }),
+    );
+    const denied: [Seen, Seen] = [{ _tag: "GrantDenied" }, { _tag: "GrantDenied" }];
+    expect(observed).toEqual({ allowed: expect.objectContaining({ id: "c-1" }), kept: denied, renewed: denied, requests: 0 });
   });
 });
 
@@ -432,14 +580,14 @@ describe("the platform tools over the engine's MCP front", () => {
 
   test("an account that comes back under a new number answers with the subject of its new sign-in, for the same client in the same run", async () => {
     const engine = await served([enrolled("a")], fixtureSite());
-    const signedInAs = (subject: string, connection: number) => Effect.runPromise(SubscriptionRef.set(engine.source, [{ ...enrolled("a"), connection, bindings: enrolled("a").bindings.map(({ origin }) => ({ origin, subject })) }]));
+    const signIn = (subject: string, connection: number) => Effect.runPromise(SubscriptionRef.set(engine.source, [signedInAs(subject, connection)]));
     const read = async () => {
       const reply = await engine.client.called("get_conversation", { account: "a", id: "c-1" });
       return errorClassOf(reply) ?? (reply.result?.["structuredContent"] === undefined ? "no result" : "answered");
     };
-    await signedInAs("zoe", 1);
+    await signIn("zoe", 1);
     const former = [await read(), await read()];
-    await signedInAs("a", 3);
+    await signIn("a", 3);
     const back = [await read(), await read()];
     await engine.stop();
     expect({ former, back }).toEqual({ former: ["SessionChanged", "SessionChanged"], back: ["answered", "answered"] });
@@ -524,13 +672,18 @@ const mixedAccount = (account: string, paused = false): Enrolled => ({ ...enroll
 
 const mixedGrant: Grant = { ...everyAccount, entries: [{ kind: "account", account: "a", integration, level: "readWrite", exceptions: [] }, { kind: "account", account: "b", integration: "mixed", level: "readWrite", exceptions: [] }] };
 
-const servedMixed = async (mixed: CompiledRecipe, accounts: ReadonlyArray<Enrolled> = [enrolled("a"), mixedAccount("b")]) => {
+const servedMixed = async (mixed: CompiledRecipe, accounts: ReadonlyArray<Enrolled> = [enrolled("a"), mixedAccount("b")], answered: (operation: string) => Effect.Effect<void> = () => Effect.void) => {
   const site = fixtureSite();
+  const executor: Executor = {
+    ...site.executor,
+    read: (request) => Effect.tap(site.executor.read(request), () => answered(request.operation)),
+    write: (request) => Effect.tap(site.executor.write(request), () => answered(request.operation)),
+  };
   const root = installation();
   await seedAccounts(root);
   const recipes = new Map([[integration, fixtureRecipe], ["mixed", mixed]]);
   const source = sourceWith(accounts);
-  const { lease } = scriptedLease(() => Effect.succeed(site.executor));
+  const { lease } = scriptedLease(() => Effect.succeed(executor));
   const target = testEndpoint(installation());
   const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(source, lease, recipes));
   await Promise.race([daemon.announced, daemon.exit.then((exit) => Promise.reject(new Error(`The daemon stopped at start: ${String(exit)}`)))]);
@@ -545,6 +698,10 @@ const servedMixed = async (mixed: CompiledRecipe, accounts: ReadonlyArray<Enroll
     for (const deadline = Date.now() + 5_000; Date.now() < deadline; await Bun.sleep(10)) if ((await client.listed()).includes(name)) return;
     throw new Error(`MCP does not list ${name}.`);
   };
+  const listedResult = async (field: string) => {
+    const listed = async () => JSON.stringify((await client.tools()).find(({ name }) => name === "mixed_send_message")?.["outputSchema"] ?? null);
+    for (const deadline = Date.now() + 5_000; !(await listed()).includes(`"${field}"`); await Bun.sleep(10)) if (Date.now() > deadline) throw new Error(`MCP does not list a result with ${field}.`);
+  };
   const stop = async () => {
     client.close();
     await daemon.stop();
@@ -552,7 +709,7 @@ const servedMixed = async (mixed: CompiledRecipe, accounts: ReadonlyArray<Enroll
   const warnings = () => daemon.logs.filter((line) => line.includes("Its tools stay off"));
   const enrol = (held: ReadonlyArray<Enrolled>) => Effect.runPromise(SubscriptionRef.set(source, held));
   const claims = () => withJournal(root, "retained", (journal) => Effect.map(journal.claims, (held) => held.length));
-  return { site, target, client, replace, replaceUnannounced, logs: daemon.logs, enrol, claims, listedOnce, stop, warnings };
+  return { site, target, client, replace, replaceUnannounced, logs: daemon.logs, enrol, claims, listedOnce, listedResult, stop, warnings };
 };
 
 describe("an installed recipe that does not compile", () => {
@@ -666,7 +823,7 @@ describe("a recipe with a tool name that another integration holds", () => {
     });
   });
 
-  test("tells an open client once when an integration loses its last account, and once when the account returns", async () => {
+  test("tells an open client once when an integration loses its last account, once when the account returns, and once when its recipe is replaced", async () => {
     const engine = await servedMixed(recipeOf("mixed", "none"));
     const held = async () => (await engine.client.listed()).filter((name) => name.startsWith("mixed_")).length;
     engine.client.listen();
@@ -680,8 +837,9 @@ describe("a recipe with a tool name that another integration holds", () => {
     };
     const lost = await noticesOf(() => engine.enrol([enrolled("a")]), 0);
     const returned = await noticesOf(() => engine.enrol([enrolled("a"), mixedAccount("b")]), all);
+    const replaced = await noticesOf(() => engine.replace(recipeOf("mixed", "ReceiptRenamed"), false), all);
     await engine.stop();
-    expect({ several: all > 1, lost, returned }).toEqual({ several: true, lost: { tools: 0, notices: 1 }, returned: { tools: all, notices: 1 } });
+    expect({ several: all > 1, lost, returned, replaced }).toEqual({ several: true, lost: { tools: 0, notices: 1 }, returned: { tools: all, notices: 1 }, replaced: { tools: all, notices: 1 } });
   });
 
   test("does not take the name over in the running engine when the first integration loses its account", async () => {
@@ -719,4 +877,84 @@ test("a write whose result does not fit the listed schema reaches the site once,
     mutations: engine.site.mutations(),
     logged: engine.logs.filter((line) => line.includes("The tool mixed_send_message returned a value outside its output schema")).length,
   }).toEqual({ sent: "OutcomeUnknown", named: true, shown: expect.objectContaining({ state: "committed", value: { message: "c-1-m2" } }), mutations: 1, logged: 1 });
+});
+
+describe("a recipe that is replaced while a write runs", () => {
+  const sending = async (heldOperation: string) => {
+    const reached = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    let answers = 0;
+    const answered = (operation: string) =>
+      Effect.suspend(() => {
+        if (operation !== heldOperation) return Effect.void;
+        answers += 1;
+        if (answers > 1) return Effect.void;
+        reached.resolve();
+        return Effect.promise(() => released.promise);
+      });
+    const engine = await servedMixed(recipeOf("mixed", "none"), undefined, answered);
+    const send = async (intentId: string, text: string) => (await engine.client.called("mixed_send_message", { account: "b", ...message(text, { intentId }) })).result?.["structuredContent"];
+    const replaced = async (variant: Variant, field: string) => {
+      await engine.replace(recipeOf("mixed", variant), false);
+      await engine.listedResult(field);
+    };
+    const first = send("k1", "first");
+    await reached.promise;
+    return { engine, send, replaced, first, release: () => released.resolve() };
+  };
+
+  test("the write ends on the recipe it started with, and a new call runs the new recipe meanwhile", async () => {
+    const { engine, send, replaced, first, release } = await sending("sendMessage");
+    await replaced("ReceiptRenamed", "message");
+    const meanwhile = await send("k2", "second");
+    release();
+    const ended = await first;
+    await engine.stop();
+    expect({ meanwhile, ended, mutations: engine.site.mutations() }).toEqual({ meanwhile: { message: "c-1-m3" }, ended: { id: "c-1-m2" }, mutations: 2 });
+  });
+
+  test("a repeat of its intent id under the new recipe sends nothing and gets the outcome of the first", async () => {
+    const { engine, send, replaced, first, release } = await sending("composeToken");
+    await replaced("ReceiptRenamed", "message");
+    const repeat = send("k1", "first");
+    const other = await send("k2", "second");
+    release();
+    const ended = await first;
+    const repeated = await repeat;
+    await engine.stop();
+    expect({ other, ended, repeated, mutations: engine.site.mutations() }).toEqual({ other: { message: "c-1-m2" }, ended: { id: "c-1-m3" }, repeated: { duplicateOf: expect.any(String), outcome: "committed" }, mutations: 2 });
+  });
+
+  test("a second replacement leaves the first write running, and each call runs the recipe of its start", async () => {
+    const { engine, send, replaced, first, release } = await sending("sendMessage");
+    let running = true;
+    void first.then(() => (running = false));
+    await replaced("ReceiptRenamed", "message");
+    const second = await send("k2", "second");
+    await replaced("none", "id");
+    const third = await send("k3", "third");
+    const stillRunning = running;
+    release();
+    const ended = await first;
+    await engine.stop();
+    expect({ second, third, stillRunning, ended, mutations: engine.site.mutations() }).toEqual({ second: { message: "c-1-m3" }, third: { id: "c-1-m4" }, stillRunning: true, ended: { id: "c-1-m2" }, mutations: 3 });
+  });
+
+  test("a new sign-in together with a new recipe waits for the write, which ends on the old recipe, and the next call runs the new one", async () => {
+    const { engine, send, first, release } = await sending("sendMessage");
+    engine.replaceUnannounced(recipeOf("mixed", "ReceiptRenamed"));
+    await engine.enrol([enrolled("a"), { ...mixedAccount("b"), connection: 2 }]);
+    await engine.listedResult("message");
+    let answered = false;
+    const next = send("k2", "second").finally(() => {
+      answered = true;
+    });
+    await Bun.sleep(300);
+    const early = answered;
+    release();
+    const ended = await first;
+    const renewed = await next;
+    await engine.stop();
+    expect({ early, ended, renewed, mutations: engine.site.mutations() }).toEqual({ early: false, ended: { id: "c-1-m2" }, renewed: { message: "c-1-m3" }, mutations: 2 });
+  });
 });

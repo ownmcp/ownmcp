@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { errorMeta } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import type { Dispatcher, ToolCall } from "@ownmcp/core/dispatcher";
-import type { ToolDefinition } from "@ownmcp/core/tool";
+import type { ToolDefinition, View } from "@ownmcp/core/tool";
 import { Cause, Context, Effect, Exit, Fiber, Layer, Logger, Metric, Schema, Scope, Stream, Tracer } from "effect";
 import { McpSchema, McpServer } from "effect/ai";
 import { type ByteStreams, type Connection, type Front, openConnection, registrations } from "./server.ts";
@@ -12,7 +12,11 @@ type Message = { readonly [key: string]: unknown };
 
 const identity = { name: "ownmcp-fixture", version: "1.0.0" };
 const viewUri = "ui://fixture/view";
-const resources = [{ uri: viewUri, name: "view", mimeType: "text/html;profile=mcp-app", text: "<p>Fixture</p>" }] as const;
+const view: View = {
+  name: "view",
+  read: { contents: [{ uri: viewUri, mimeType: "text/html;profile=mcp-app", text: "<p>Fixture</p>", _meta: { ui: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [] } } } }] },
+  meta: () => ({}),
+};
 const Answer = Schema.Struct({ tool: Schema.String });
 
 const readTool = (name: string, description = `Reads ${name}.`): ToolDefinition => ({ name, description, input: Schema.Struct({}), output: Answer, annotations: { readOnlyHint: true } });
@@ -120,7 +124,7 @@ const gatedDispatcher = () => {
   return { dispatcher, calls, admitted: admitted.promise, release: held.resolve };
 };
 
-const catalogOf = (tools: readonly ToolDefinition[]) => Effect.runPromise(makeCatalog({ tools, resources }));
+const catalogOf = (tools: readonly ToolDefinition[]) => Effect.runPromise(makeCatalog({ tools }));
 
 const heldBy = (connection: Connection) => Effect.runPromise(Metric.value(Metric.withAttributes(registrations, { connection: connection.id })));
 
@@ -193,7 +197,7 @@ describe("two stdio peers at once", () => {
       Effect.acquireRelease(
         Effect.gen(function* () {
           acquired += 1;
-          const catalog = yield* makeCatalog({ tools: [readTool("base"), readTool("boom")], resources });
+          const catalog = yield* makeCatalog({ tools: [{ ...readTool("base"), annotations: { readOnlyHint: true }, view }, readTool("boom")] });
           const dispatcher: Dispatcher = {
             dispatch: (call) => Effect.suspend(() => (calls.push(call), call.tool === "boom" ? Effect.die(new Error("The test defect.")) : Effect.succeed({ value: { tool: call.tool } }))),
           };

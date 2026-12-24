@@ -81,6 +81,28 @@ describe("the view style sheet grammar", () => {
   });
 });
 
+describe("two megabytes from an author", () => {
+  const size = 2_000_000;
+
+  test.each([
+    ["a run of letters in a style sheet", () => sheet(`/*${"a".repeat(size)}*/`), undefined],
+    ["a run of digits in a style sheet", () => sheet(`/*${"1".repeat(size)}*/`), undefined],
+    ["elements without a binding", () => template("<br>".repeat(size / 4)), undefined],
+    ["bindings without an element", () => template("{{ a }}".repeat(size / 7)), undefined],
+    ["elements that stay open", () => template("<b>".repeat(size / 3)), "markup"],
+  ] as const)(
+    "with %s is checked within ten seconds",
+    (_, check, reason) => {
+      expect(check()).toBe(reason);
+    },
+    10_000,
+  );
+
+  test("rejects an address behind a number and behind a letter outside ASCII", () => {
+    expect([sheet(".a { background: 1url(a.png); }"), sheet(".a { background: éurl(a.png); }")]).toEqual(["css-remote", "css-remote"]);
+  });
+});
+
 describe("the isolate of a bound value", () => {
   test("keeps a well-formed language and a declared direction", () => {
     expect([isolateLanguage("ar"), isolateDirection("rtl")]).toEqual(["ar", "rtl"]);

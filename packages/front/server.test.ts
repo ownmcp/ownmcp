@@ -10,8 +10,8 @@ import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import { writeControls } from "@ownmcp/core/describe";
 import { type Dispatcher, makeDispatcher, settingsOf, type ToolCall } from "@ownmcp/core/dispatcher";
 import { compileRecipe } from "@ownmcp/core/recipe";
-import type { JsonObject, Meta, ToolDefinition, WriteTool } from "@ownmcp/core/tool";
-import { Clock, Effect, Fiber, Layer, Result, Schema, SchemaGetter, Stream } from "effect";
+import type { JsonObject, ToolDefinition, View, WriteTool } from "@ownmcp/core/tool";
+import { Clock, Effect, Fiber, Layer, Metric, Result, Schema, SchemaGetter, Stream } from "effect";
 import { Digest } from "effect/crypto";
 import { TestClock } from "effect/testing";
 import { ExecutorLease, fixedLease } from "../core/executor.ts";
@@ -21,7 +21,7 @@ import { withJournal } from "../core/test/journal-store.ts";
 import { makeOrigin } from "../core/test/origin.ts";
 import { validateRecipe } from "../format/document.ts";
 import { maxLineBytes } from "./lines.ts";
-import { type ByteStreams, type Connection, errorBurst, errorLength, errorWindow, type Front, maxOpenRequests, openConnection, serveConnection } from "./server.ts";
+import { type ByteStreams, type Connection, errorBurst, errorLength, errorWindow, type Front, maxOpenRequests, openConnection, serveConnection, viewReads } from "./server.ts";
 
 type Message = { readonly [key: string]: unknown };
 
@@ -42,13 +42,19 @@ const viewMime = "text/html;profile=mcp-app";
 const viewHtml = "<p>Fixture</p>";
 const ToolOutput = Schema.Struct({ tool: Schema.String });
 
-const readTool = (name: string, meta?: Meta): ToolDefinition => ({
+const viewOf = (uri: string, text = viewHtml): View => ({
+  name: "view",
+  read: { contents: [{ uri, mimeType: viewMime, text, _meta: { ui: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [] } } } }] },
+  meta: (output) => ({ "fixture/card": output }),
+});
+
+const readTool = (name: string, view?: View): ToolDefinition => ({
   name,
   description: `Reads ${name}.`,
   input: Schema.Struct({}),
   output: ToolOutput,
   annotations: { readOnlyHint: true },
-  ...(meta === undefined ? {} : { meta }),
+  ...(view === undefined ? {} : { view }),
 });
 
 const localTool: WriteTool = {
@@ -62,9 +68,7 @@ const localTool: WriteTool = {
 
 const writeTool: WriteTool = { ...localTool, name: "write", journaled: true };
 
-const fixtureTools = [readTool("read"), writeTool, readTool("view", { ui: { resourceUri: viewUri } })];
-
-const fixtureResources = [{ uri: viewUri, name: "view", mimeType: viewMime, text: viewHtml }] as const;
+const fixtureTools = [readTool("read"), writeTool, readTool("view", viewOf(viewUri))];
 
 const denied: ToolResultError = { _tag: "GrantDenied" };
 
@@ -204,7 +208,7 @@ const peerOf = async (front: Front) => {
 };
 
 const host = async (tools: readonly ToolDefinition[] = fixtureTools) => {
-  const catalog = await Effect.runPromise(makeCatalog({ tools, resources: fixtureResources }));
+  const catalog = await Effect.runPromise(makeCatalog({ tools }));
   const { dispatcher, calls } = fixtureDispatcher();
   const errors: Error[] = [];
   return { catalog, calls, dispatcher, errors, open: () => open(catalog, dispatcher, (error) => void errors.push(error)) };
@@ -241,7 +245,7 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
     expect(wire.received.find((message) => message.id === opening?.id)?.result).toMatchObject({
       supportedVersions: ["2026-07-28"],
       _meta: { "io.modelcontextprotocol/serverInfo": identity },
-      capabilities: { tools: { listChanged: true }, resources: {} },
+      capabilities: { tools: { listChanged: true }, resources: {}, extensions: { "io.modelcontextprotocol/ui": {} } },
     });
   });
 
@@ -293,7 +297,7 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
               Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
               Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
             );
-            const catalog = yield* makeCatalog({ tools: [send], resources: [] });
+            const catalog = yield* makeCatalog({ tools: [send] });
             return yield* Effect.promise(async () => {
               const connected = await open(catalog, dispatcher);
               const first = await connected.callTool("message_send", { text: "hello" });
@@ -332,7 +336,7 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
 
   test("reads the ui:// resource", async () => {
     const connected = await (await host()).open();
-    expect((await connected.readResource(viewUri)).contents).toEqual([{ uri: viewUri, mimeType: viewMime, text: viewHtml }]);
+    expect((await connected.readResource(viewUri)).contents).toEqual([{ uri: viewUri, mimeType: viewMime, text: viewHtml, _meta: { ui: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [] } } } }]);
   });
 
   test("returns a failure of the dispatcher to a client that listed the tool, with its stable code and no structured content", async () => {
@@ -356,7 +360,7 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
   test("refuses a call of a recipe tool with a field the tool does not publish as InputInvalid with zero dispatches, and dispatches its published fields", async () => {
     const recipe = Result.getOrThrow(validateRecipe(readFileSync(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url))));
     const { definitions } = Result.getOrThrow(compileRecipe(recipe, { account: "a", device: "", generation: 0, subject: "a" }));
-    const catalog = await Effect.runPromise(makeCatalog({ tools: definitions, resources: [] }));
+    const catalog = await Effect.runPromise(makeCatalog({ tools: definitions }));
     const calls: ToolCall[] = [];
     const dispatcher: Dispatcher = {
       dispatch: (call) =>
@@ -380,7 +384,7 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
   });
 
   test("ends a call of a tool its visibility refuses in the protocol error with zero dispatches while the catalog still holds it", async () => {
-    const catalog = await Effect.runPromise(makeCatalog({ tools: fixtureTools, resources: fixtureResources }));
+    const catalog = await Effect.runPromise(makeCatalog({ tools: fixtureTools }));
     const { dispatcher, calls } = fixtureDispatcher();
     let open = true;
     const connected = await peerOf({ identity, catalog, dispatcher, visible: (name) => Effect.sync(() => open || name !== "read") });
@@ -472,6 +476,85 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
   });
 });
 
+describe("the view of a tool", () => {
+  const notices = ({ wire }: Connected) => wire.received.flatMap(({ method }) => (typeof method === "string" && method.endsWith("list_changed") ? [method] : [])).sort();
+
+  const reads = () => Effect.runPromise(Effect.map(Metric.value(viewReads), ({ count }) => count));
+
+  const refusal = async ({ client }: Connected, uri: string) => {
+    const { code, message, data } = await client.readResource({ uri }).then(
+      () => ({ code: undefined, message: "answered", data: undefined }),
+      (error: { readonly code?: number; readonly message: string; readonly data?: unknown }) => ({ code: error.code, message: error.message, data: error.data }),
+    );
+    return JSON.parse(JSON.stringify({ code, message, data }).replaceAll(uri, "<uri>"));
+  };
+
+  const peerWith = async (tools: readonly ToolDefinition[], visible?: Front["visible"]) => {
+    const catalog = await Effect.runPromise(makeCatalog({ tools }));
+    const connected = await peerOf({ identity, catalog, dispatcher: fixtureDispatcher().dispatcher, ...(visible === undefined ? {} : { visible }) });
+    await connected.client.listen({ toolsListChanged: true, resourcesListChanged: true });
+    return { catalog, connected };
+  };
+
+  test("adds its card to the result, beside the whole output as structured content and as text", async () => {
+    const connected = await (await host()).open();
+    expect(await connected.callTool("view", {})).toMatchObject({ structuredContent: { tool: "view" }, content: [{ type: "text", text: '{"tool":"view"}' }], _meta: { "fixture/card": { tool: "view" } } });
+  });
+
+  test("refuses the read of a view as if no view had the address when its tool is invisible, and the read never reaches the handler", async () => {
+    let open = true;
+    const { connected } = await peerWith(fixtureTools, (name) => Effect.sync(() => open || name !== "view"));
+    const before = await reads();
+    await connected.readResource(viewUri);
+    const allowed = (await reads()) - before;
+    open = false;
+    const denied = await refusal(connected, viewUri);
+    const { resources } = await connected.client.listResources();
+    expect({ allowed, denied, resources, handled: (await reads()) - before }).toEqual({ allowed: 1, denied: await refusal(connected, "ui://fixture/absent"), resources: [], handled: 1 });
+    expect(denied.code).toBe(-32602);
+  });
+
+  test("serves a view that two tools share until the last of them is gone, and tells the client once", async () => {
+    const { catalog, connected } = await peerWith([readTool("read"), readTool("one", viewOf(viewUri)), readTool("two", viewOf(viewUri))]);
+    const fewer = connected.wire.arrival("notifications/tools/list_changed");
+    await Effect.runPromise(catalog.remove("one"));
+    await within(fewer);
+    const shared = (await connected.readResource(viewUri)).contents.length;
+    const gone = connected.wire.arrival("notifications/resources/list_changed");
+    await Effect.runPromise(catalog.remove("two"));
+    await within(gone);
+    expect({ shared, denied: await refusal(connected, viewUri), notices: notices(connected).filter((method) => method.includes("resources")).length }).toEqual({ shared: 1, denied: await refusal(connected, "ui://fixture/absent"), notices: 1 });
+  });
+
+  test("says nothing about the views when a tool returns with a new description and the same view", async () => {
+    const { catalog, connected } = await peerWith([readTool("view", viewOf(viewUri))]);
+    const again = connected.wire.arrival("notifications/tools/list_changed");
+    await Effect.runPromise(catalog.add({ ...readTool("view", viewOf(viewUri)), description: "Reads it again." }));
+    await within(again);
+    const { tools } = await connected.listTools();
+    const gone = connected.wire.arrival("notifications/resources/list_changed");
+    await Effect.runPromise(catalog.remove("view"));
+    await within(gone);
+    expect({ description: tools[0]?.description, notices: notices(connected).filter((method) => method.includes("resources")).length }).toEqual({ description: "Reads it again.", notices: 1 });
+  });
+
+  test("tells the client once about a view added at run time and nothing about a tool without one", async () => {
+    const { catalog, connected } = await peerWith([readTool("read")]);
+    const plain = connected.wire.arrival("notifications/tools/list_changed");
+    await Effect.runPromise(catalog.add(readTool("plain")));
+    await within(plain);
+    const without = { notices: notices(connected), listed: (await connected.client.listResources()).resources };
+    const added = Promise.all([connected.wire.arrival("notifications/tools/list_changed"), connected.wire.arrival("notifications/resources/list_changed")]);
+    await Effect.runPromise(catalog.add(readTool("view", viewOf(viewUri))));
+    await within(added);
+    expect({ without, notices: notices(connected), listed: (await connected.client.listResources()).resources.map(({ uri }) => uri) }).toEqual({
+      without: { notices: ["notifications/tools/list_changed"], listed: [] },
+      notices: ["notifications/resources/list_changed", "notifications/tools/list_changed", "notifications/tools/list_changed"],
+      listed: [viewUri],
+    });
+  });
+});
+
 test("holds the catalog's snapshot before it reads the peer's first request, also when the snapshot arrives late", async () => {
   const fixture = await host();
   const late = Promise.withResolvers<void>();
@@ -511,7 +594,7 @@ describe("the results of a tool registered from the catalog", () => {
   const card = { ui: { resourceUri: viewUri } };
   const results = async () => {
     const fixture = await host([
-      { ...readTool("card", card), output: Schema.Struct({ tool: Schema.String }) },
+      { ...readTool("card"), meta: card, output: Schema.Struct({ tool: Schema.String }) },
       writeTool,
       readTool("boom"),
       readTool("stray"),
@@ -554,7 +637,7 @@ describe("the results of a tool registered from the catalog", () => {
 
   test("answer a write outside the output schema as OutcomeUnknown with its attempt, also when the schema throws or the tool is listed as a read", async () => {
     const throwing = Schema.Struct({ tool: Schema.String.pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform((): string => { throw new Error("The schema throws."); }), encode: SchemaGetter.passthrough() })) });
-    const catalog = await Effect.runPromise(makeCatalog({ tools: [writeTool, { ...writeTool, name: "throwing", output: throwing }, localTool, readTool("listed_as_read")], resources: [] }));
+    const catalog = await Effect.runPromise(makeCatalog({ tools: [writeTool, { ...writeTool, name: "throwing", output: throwing }, localTool, readTool("listed_as_read")] }));
     const dispatcher: Dispatcher = { dispatch: ({ tool }) => Effect.succeed({ value: tool === "throwing" ? { tool } : { count: 1 }, ...(tool === "local" ? {} : { attemptId: `h-${tool}` }) }) };
     const errors: string[] = [];
     const connected = await open(catalog, dispatcher, (error) => void errors.push(error.message));
@@ -748,7 +831,7 @@ describe("the end of a connection", () => {
 
 const gatedHost = async (names: readonly string[] = ["first", "second", "never"]) => {
   const tools = names.map((name) => readTool(name));
-  const catalog = await Effect.runPromise(makeCatalog({ tools, resources: [] }));
+  const catalog = await Effect.runPromise(makeCatalog({ tools }));
   const signals = () => new Map(names.map((name) => [name, Promise.withResolvers<void>()]));
   const gates = signals();
   const started = signals();

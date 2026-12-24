@@ -72,7 +72,7 @@ const connected = async (target: Endpoint): Promise<Duplex> => {
 const running = async (sessionGrace = grace) => {
   const target = await testEndpoint();
   const called = Promise.withResolvers<void>();
-  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(sessionGrace), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))));
+  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(sessionGrace), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
   return { target, fiber, called: called.promise };
 };
@@ -81,7 +81,7 @@ const supervised = async () => {
   const target = await testEndpoint();
   const called = Promise.withResolvers<void>();
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
-  const toolbox = makeToolbox({ tools: [slowTool(called.resolve)], resources: [] });
+  const toolbox = makeToolbox({ tools: [slowTool(called.resolve)] });
   const engine = Effect.scoped(
     Effect.gen(function* () {
       const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => undefined });
