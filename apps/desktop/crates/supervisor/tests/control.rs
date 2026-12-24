@@ -12,7 +12,7 @@ const TIMING: Timing = Timing {
     hang_after: Duration::from_secs(10),
     restart_delay: Duration::from_millis(50),
     burst_limit: 5,
-    burst_window: Duration::from_secs(30),
+    burst_window: Duration::from_secs(300),
     stop_within: Duration::from_secs(5),
 };
 
@@ -54,7 +54,7 @@ impl Drop for Desktop {
 }
 
 fn main_ts() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../engine/src/main.ts")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../engine/test/own-login-main.ts")
 }
 
 fn environment(home: &Path) -> Vec<(String, PathBuf)> {
@@ -97,15 +97,17 @@ fn desktop_with(name: &str, refusal: Option<&str>, listener: Arc<dyn Fn(&Status)
         log: None,
     };
     let supervisor = Supervisor::start(engine, TIMING, entry.clone(), listener).expect("the supervisor starts");
-    supervisor
-        .wait_until(Duration::from_secs(30), |status| status.phase == Phase::Running && status.endpoint.is_some())
-        .unwrap_or_else(|| panic!("the engine is not ready: {:?}", supervisor.status()));
-    Desktop {
+    let desktop = Desktop {
         _one: one,
         home,
         entry,
         supervisor,
-    }
+    };
+    desktop
+        .supervisor
+        .wait_until(Duration::from_secs(30), |status| status.phase == Phase::Running && status.endpoint.is_some())
+        .unwrap_or_else(|| panic!("the engine is not ready: {:?}", desktop.supervisor.status()));
+    desktop
 }
 
 fn cli(desktop: &Desktop, args: &[&str]) -> (Option<i32>, Value) {
