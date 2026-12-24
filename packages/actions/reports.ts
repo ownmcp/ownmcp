@@ -1,6 +1,6 @@
 import type { ClassResult, DataDeletion, HeldCause } from "@ownmcp/contracts/account-data";
 import type { IntegrationList } from "@ownmcp/contracts/grant";
-import { type Connected, type ConnectRequest, localClients, type Step, type Undone, type UndoRequest } from "./clients.ts";
+import { type Connected, type ConnectRequest, type Disconnected, type LeftReason, localClients, type Step, type UndoRequest } from "./clients.ts";
 
 const plain = /^[\w@%+=:,./\\-]+$/u;
 
@@ -57,18 +57,36 @@ export const connectReport = (result: Connected, request: typeof ConnectRequest.
   return result.profile === undefined ? text : paragraphs(text, `${nameOf(request.client)} uses the ${result.profile} profile in OwnMCP.`);
 };
 
-export const undoReport = (result: Undone, { client }: typeof UndoRequest.Type) => {
-  const name = nameOf(client);
+const entryLeft: { readonly [reason in LeftReason]: string } = {
+  changed: "Somebody changed the entry for OwnMCP in its settings, so OwnMCP left it as it is.",
+  unreadable: "OwnMCP cannot read its settings, so the entry for OwnMCP can still be there.",
+  failed: "OwnMCP could not remove the entry from its settings. Run the same command again to remove it.",
+};
+
+const undoing = (result: Disconnected, name: string) => {
+  const ended = `${name} is disconnected from OwnMCP.`;
   switch (result.state) {
     case "removed":
-      return `${name} is no longer connected. ${result.destination} is gone, it had only the entry for OwnMCP.`;
+      return `${ended} ${result.destination} is gone, it had only the entry for OwnMCP.`;
     case "already_absent":
-      return `${name} is not connected. ${result.destination} has no entry for OwnMCP.`;
+      return `${ended} ${result.destination} has no entry for OwnMCP.`;
     case "client_managed":
-      return paragraphs(`${name} is still connected.`, removal(result.step, result.destination), result.step.after);
+      return paragraphs(`${ended} Its settings still have the entry for OwnMCP.`, removal(result.step, result.destination), result.step.after);
     case "unresolved":
-      return unfinished(result);
+      return paragraphs(ended, unfinished(result));
+    case "entry_left":
+      return `${ended} ${entryLeft[result.reason]}`;
   }
+};
+
+export const undoReport = (result: Disconnected, { client }: typeof UndoRequest.Type) => {
+  const { alsoDisconnected = [], closedProfile, maybeByHand } = result;
+  return paragraphs(
+    undoing(result, nameOf(client)),
+    ...alsoDisconnected.map((other) => `${nameOf(other)} used the same profile, so it is disconnected too.`),
+    ...(closedProfile === undefined ? [] : [`The entry named the ${closedProfile} profile, so OwnMCP closed that profile too.`]),
+    ...(maybeByHand === undefined ? [] : [`A program with the same name used the ${maybeByHand} profile in the last 30 days. That can be a setup by hand, for example in a project folder. To close it, open OwnMCP, go to Assistants, and choose No access for that profile.`]),
+  );
 };
 
 const dataNames: { readonly [name: string]: string } = { browser: "the browser folder with its sign-in", mirror: "the stored messages" };

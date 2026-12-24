@@ -2,10 +2,11 @@ import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Step } from "@ownmcp/core/account";
 import type { WhileOpen } from "@ownmcp/core/dispatcher";
 import { AccountPaused } from "@ownmcp/core/executor";
-import { Context, Duration, Effect, Exit, Fiber, Latch, Semaphore } from "effect";
+import { Context, Duration, Effect, Exit, Fiber, Semaphore } from "effect";
 import { type Absent, AccountRegistry, unreadRegistry } from "./accounts.ts";
+import { during, idleTurn, quietWithin, type Turn } from "./turn.ts";
 
-type Turn = { closed: boolean; running: number; readonly quiet: Latch.Latch; readonly changing: Semaphore.Semaphore };
+type AccountTurn = Turn & { closed: boolean; readonly changing: Semaphore.Semaphore };
 
 type Change = Effect.Effect<Step | Absent, CatalogError>;
 
@@ -20,8 +21,6 @@ export type AccountTurns = {
 
 export type Ends = { readonly rest: (account: string) => Effect.Effect<void>; readonly retire: (account: string) => Effect.Effect<void>; readonly fork: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<Fiber.Fiber<A, E>> };
 
-const quietWithin = Duration.seconds(60);
-
 const leaveWithin = Duration.seconds(5);
 
 const noEnds: Ends = { rest: () => Effect.void, retire: () => Effect.void, fork: Effect.forkDetach };
@@ -29,15 +28,15 @@ const noEnds: Ends = { rest: () => Effect.void, retire: () => Effect.void, fork:
 const accepted = (exit: Exit.Exit<Step | Absent, CatalogError>) => Exit.isSuccess(exit) && (exit.value._tag === "Moved" || exit.value._tag === "Unchanged");
 
 export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, retire, fork }: Ends): AccountTurns => {
-  const turns = new Map<string, Turn>();
+  const turns = new Map<string, AccountTurn>();
   const turnOf = (account: string) => {
     const known = turns.get(account);
     if (known !== undefined) return known;
-    const made: Turn = { closed: false, running: 0, quiet: Latch.makeUnsafe(true), changing: Semaphore.makeUnsafe(1) };
+    const made: AccountTurn = { ...idleTurn(), closed: false, changing: Semaphore.makeUnsafe(1) };
     turns.set(account, made);
     return made;
   };
-  const marked = (account: string, turn: Turn, event: "Pause" | "Resume" | "Disconnect") =>
+  const marked = (account: string, turn: AccountTurn, event: "Pause" | "Resume" | "Disconnect") =>
     Effect.suspend(() => {
       const before = turn.closed;
       if (event !== "Resume") turn.closed = true;
@@ -47,24 +46,13 @@ export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, ret
         }),
       );
     });
-  const changing = (account: string, turn: Turn, event: "Pause" | "Resume") => turn.changing.withPermit(Effect.uninterruptible(marked(account, turn, event)));
+  const changing = (account: string, turn: AccountTurn, event: "Pause" | "Resume") => turn.changing.withPermit(Effect.uninterruptible(marked(account, turn, event)));
   return {
-    whileOpen: (account, open) => <A, E, R>(work: Effect.Effect<A, E, R>) =>
-      Effect.uninterruptibleMask((restore) =>
-        Effect.flatMap(open, (stored): Effect.Effect<A, E | AccountPaused, R> => {
-          const turn = turnOf(account);
-          if (!stored || turn.closed) return Effect.fail(new AccountPaused({ account }));
-          turn.running += 1;
-          turn.quiet.closeUnsafe();
-          return Effect.ensuring(
-            restore(work),
-            Effect.sync(() => {
-              turn.running -= 1;
-              if (turn.running === 0) turn.quiet.openUnsafe();
-            }),
-          );
-        }),
-      ),
+    whileOpen: (account, open) => (work) =>
+      Effect.flatMap(open, (stored) => {
+        const turn = turnOf(account);
+        return during(turn, () => stored && !turn.closed, new AccountPaused({ account }))(work);
+      }),
     pause: (account) =>
       Effect.suspend(() => {
         const turn = turnOf(account);

@@ -4,6 +4,8 @@ import path from "node:path";
 import { InstalledChromes } from "@ownmcp/browser/locator";
 import { accountLayout } from "@ownmcp/browser/profile";
 import type { DataClass } from "@ownmcp/contracts/account-data";
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import { grantDenied } from "@ownmcp/core/grant";
 import { Context, Effect, Exit, Layer, Logger, Result, Scope } from "effect";
 import { connectedAs, connectEngineAt, enrolmentWith, scriptedBrowser, stableChrome } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
@@ -76,7 +78,7 @@ const worldOf = async (label: string, { fixture = () => ({}), locating }: Option
     waits: (attempt: string) => reaches(attempt, ["waiting"]),
     ends: (attempt: string) => reaches(attempt, ["connected", "cancelled", "failed"]),
     disconnect: () => Effect.runPromise(turns.disconnect(account)),
-    erase: (classes = everything) => answered(Context.get(context, AccountData).erase(account, classes)),
+    erase: (classes = everything, permitted: Effect.Effect<void, CatalogError> = Effect.void) => answered(Context.get(context, AccountData).erase(account, classes, permitted)),
     stateOf: async (selector = account) => (await Effect.runPromise(Context.get(context, AccountRegistry).known)).find((row) => row.account === selector)?.held?._tag,
   };
 };
@@ -92,6 +94,24 @@ const refusedWith = (text: string) => expect.objectContaining({ _tag: "InputInva
 const beingDeleted = refusedWith("This account is being deleted. A new sign-in adds a new account.");
 
 const unknown = refusedWith("No account of this name is connected on this device.");
+
+describe("a deletion that waits for its account", () => {
+  test("deletes nothing when its caller lost the right meanwhile", async () => {
+    const { root, account, turns, disconnect, erase, stateOf } = await worldOf("right");
+    await disconnect();
+    const before = leftIn(root);
+    const busy = gate();
+    const turn = Effect.runPromise(turns.inTurn(account, busy.wait));
+    await busy.reached;
+    let permitted = true;
+    const deletion = erase(everything, Effect.suspend(() => (permitted ? Effect.void : Effect.fail(grantDenied))));
+    await Bun.sleep(100);
+    permitted = false;
+    busy.open();
+    await turn;
+    expect({ answer: await deletion, state: await stateOf(), left: leftIn(root) }).toEqual({ answer: grantDenied, state: "Disconnected", left: before });
+  });
+});
 
 describe("a deletion that meets a repair of its account", () => {
   test.each([

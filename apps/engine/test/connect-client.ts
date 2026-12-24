@@ -460,6 +460,18 @@ describe("receipts and retries", () => {
     expect({ error: "error" in retried ? retried.error : undefined, bytes: bytesOf(file) }).toEqual({ error: { _tag: "ClientRegistrationChanged", receipt: String(field(first, "receipt")) }, bytes: changed });
   });
 
+  test("an entry of ours that a person gave a variable still counts as ours on the retry, and keeps its bytes", async () => {
+    const where = rootIn("retry-extended");
+    prepareDirectory(where, definition("claude-desktop"));
+    await connectIn(where, "claude-desktop");
+    const file = destinationIn(where, definition("claude-desktop"));
+    const held = JSON.parse(bytesOf(file) ?? "");
+    held.mcpServers.ownmcp.env = { DEBUG: "1" };
+    const extended = JSON.stringify(held);
+    fs.writeFileSync(file, extended);
+    expect({ retried: stateOf(await connectIn(where, "claude-desktop")), bytes: bytesOf(file) }).toEqual({ retried: "already_configured", bytes: extended });
+  });
+
   test("a user-deleted file is published again on the retry under a new receipt, with one entry", async () => {
     const where = rootIn("retry-deleted");
     prepareDirectory(where, definition("claude-desktop"));

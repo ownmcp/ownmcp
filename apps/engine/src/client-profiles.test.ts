@@ -13,7 +13,7 @@ import { BunServices } from "@effect/platform-bun";
 import { Command } from "effect/cli";
 import type { Executor } from "@ownmcp/core/executor";
 import { preface } from "@ownmcp/protocol/interface";
-import { Cause, Console, Effect, Exit, Result, Schema, SubscriptionRef } from "effect";
+import { Cause, Console, DateTime, Effect, Exit, Result, Schema, SubscriptionRef } from "effect";
 import { type Environment, isolatedEnvironment, requestLines, run, scratch } from "../test/harness.ts";
 import { forget, hear, heard, heardSoFar, within } from "../test/process-errors.ts";
 import { installationAt, stdioIn } from "../test/stdio-arguments.ts";
@@ -24,6 +24,7 @@ import { type System, system } from "./system.ts";
 import { connect, dial, Transport } from "./transport.ts";
 import { callerOver } from "./rpc.ts";
 import { noEdit } from "../test/grants.ts";
+import { freshGrant, stdio } from "./profiles.ts";
 import { currentUserSid } from "./windows/pipe.ts";
 
 const entry = path.join(import.meta.dir, "main.ts");
@@ -547,6 +548,107 @@ describe("the platform tools of a client profile", () => {
     const reply = await sent;
     await reduced;
     expect({ whileHeld, afterRelease: returned, reply: errorClassOf(reply), mutations: site.mutations() }).toEqual({ whileHeld: false, afterRelease: true, reply: "OutcomeUnknown", mutations: 1 });
+  });
+
+  test("a client undo waits for the write at the site, sends no call that waits, ends the session, refuses the next one and leaves the other assistant", async () => {
+    const root = scratch("undo-running");
+    await seedAccounts(root);
+    const both = ["default", "claude-code"];
+    fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: both.map((id) => ({ id, desktopControl: true })), grants: both.map((id) => freshGrant(stdio(id))) }));
+    const site = fixtureSite();
+    const [atSite, release, waiting, resume] = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    let writes = 0;
+    const executor: Executor = {
+      ...site.executor,
+      write: (request) =>
+        Effect.andThen(
+          Effect.promise(async () => {
+            if (request.operation !== "sendMessage" || ++writes > 1) return;
+            atSite.resolve();
+            await release.promise;
+          }),
+          site.executor.write(request),
+        ),
+    };
+    let leases = 0;
+    const { lease } = scriptedLease(() =>
+      Effect.promise(async () => {
+        if (++leases === 1) return executor;
+        if (leases === 3) waiting.resolve();
+        await resume.promise;
+        return executor;
+      }),
+    );
+    const target = testEndpoint(scratch("undo-running-endpoint"));
+    const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(sourceWith([enrolled("a")]), lease));
+    await engine.announced;
+    const assistant = await mcpAt(target, "claude-code");
+    const other = await mcpAt(target, "default");
+    closers.push(async () => {
+      release.resolve();
+      resume.resolve();
+      assistant.close();
+      other.close();
+      await engine.stop();
+    });
+    const outcome = (reply: Awaited<ReturnType<typeof other.called>>) => reply.error?.code ?? errorClassOf(reply) ?? "success";
+    const message = (intentId: string) => ({ account: "a", conversation: "c-1", text: "hi", intentId });
+    void assistant.called("send_message", message("i-1"));
+    await atSite.promise;
+    const answerTo = (call: ReturnType<typeof assistant.called>) => Promise.race([call.then(outcome), assistant.ended.then(() => "session ended")]);
+    const waits = Promise.all([answerTo(assistant.called("whoami", { account: "a" })), answerTo(assistant.called("send_message", message("i-3")))]);
+    await waiting.promise;
+    let returned = false;
+    const undone = callAction(target, "client undo", { client: "claude-code" }).then(() => {
+      returned = true;
+    });
+    const begun = async () => Schema.decodeUnknownSync(Schema.toType(DeviceAttempts))(await callAction(target, "activity device", {})).attempts.some(({ action }) => action === "client undo");
+    while (!(await begun())) await Bun.sleep(20);
+    for (let round = 0; round < 3; round += 1) await callAction(target, "client undo", { client: "codex-cli" });
+    const whileSent = returned;
+    release.resolve();
+    while (site.mutations() === 0) await Bun.sleep(20);
+    for (let round = 0; round < 3; round += 1) await callAction(target, "client undo", { client: "codex-cli" });
+    const whileBrowserStarts = returned;
+    resume.resolve();
+    await undone;
+    const waited = await waits;
+    await within(assistant.ended);
+    const requests = site.requests();
+    const next = await mcpAt(target, "claude-code");
+    await Bun.sleep(200);
+    const refusal = (await next.request("tools/list")).error;
+    next.close();
+    const refused = expect.stringMatching(/^(GrantDenied|session ended)$/u);
+    expect({ whileSent, whileBrowserStarts, waited, requests, refusal, other: outcome(await other.called("send_message", message("i-2"))), mutations: site.mutations() }).toEqual({
+      whileSent: false,
+      whileBrowserStarts: false,
+      waited: [refused, refused],
+      requests: ["liveConversation", "composeToken", "sendMessage"],
+      refusal: expect.objectContaining({ message: expect.stringContaining("AssistantDisconnected (assistant_disconnected): The user disconnected this assistant from OwnMCP.") }),
+      other: "success",
+      mutations: 2,
+    });
+  });
+
+  test("no device action of an assistant starts after the answer of its undo, however many wait", async () => {
+    const root = scratch("undo-actions");
+    fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: ["default", "claude-code"].map((id) => ({ id, desktopControl: true })), grants: [freshGrant(stdio("claude-code"))] }));
+    const target = testEndpoint(scratch("undo-actions-endpoint"));
+    const engine = runDaemon(platformAt(root).place, target);
+    await engine.announced;
+    const assistant = await mcpAt(target, "claude-code");
+    closers.push(async () => {
+      assistant.close();
+      await engine.stop();
+    });
+    const begun = async () => Schema.decodeUnknownSync(Schema.toType(DeviceAttempts))(await callAction(target, "activity device", {})).attempts.filter(({ by }) => by.kind === "assistant");
+    for (let call = 0; call < 1_000; call += 1) void assistant.called("ownmcp_account_pause", { account: "nobody" });
+    while ((await begun()).length === 0) await Bun.sleep(5);
+    await callAction(target, "client undo", { client: "claude-code" });
+    const answeredAt = Date.now();
+    await within(assistant.ended);
+    expect((await begun()).filter(({ at }) => DateTime.toEpochMillis(at) > answeredAt)).toEqual([]);
   });
 
   const principal: Grant["principal"] = { entry: "stdio", profile: "default" };

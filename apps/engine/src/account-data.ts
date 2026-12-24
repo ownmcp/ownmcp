@@ -10,7 +10,7 @@ import { SavedAccounts } from "./saved-accounts.ts";
 
 type Answer = ({ readonly _tag: "Done" } & Omit<DataDeletion, "account">) | Extract<Step, { readonly _tag: "Refused" }> | { readonly _tag: "Absent" };
 
-export type AccountData = { readonly erase: (account: string, classes: ReadonlyArray<DataClass>) => Effect.Effect<Answer, CatalogError> };
+export type AccountData = { readonly erase: (account: string, classes: ReadonlyArray<DataClass>, permitted?: Effect.Effect<void, CatalogError>) => Effect.Effect<Answer, CatalogError> };
 
 export const AccountData = Context.Reference<AccountData>("ownmcp/engine/AccountData", { defaultValue: () => ({ erase: () => Effect.fail({ _tag: "StoreRefused" }) }) });
 
@@ -34,11 +34,12 @@ export const layerAccountData = Layer.effect(AccountData)(
     const round = Effect.andThen(Effect.andThen(held.await, Effect.sleep(every)), Effect.exit(retried));
     yield* Effect.forkScoped(Effect.andThen(Effect.andThen(fence.opened, held.open), Effect.forever(round)));
     const isKept = (account: string) => Effect.map(registry.known, (rows) => rows.some((row) => row.account === account && isConnected(row)));
-    const erased = (account: string, classes: ReadonlyArray<DataClass>) =>
+    const erased = (account: string, classes: ReadonlyArray<DataClass>, permitted: Effect.Effect<void, CatalogError>) =>
       saved.inSettledTurn(
         account,
         Effect.uninterruptible(
           Effect.gen(function* () {
+            yield* permitted;
             if (!(yield* isKept(account)) && (yield* connects.repairs(account))) return undefined;
             yield* stores.ensure;
             const step = yield* registry.apply(account, { _tag: "Delete" });
@@ -49,11 +50,11 @@ export const layerAccountData = Layer.effect(AccountData)(
         ),
       );
     return {
-      erase: (account, classes) =>
+      erase: (account, classes, permitted = Effect.void) =>
         Effect.gen(function* () {
           for (;;) {
             if (!(yield* isKept(account))) yield* connects.ended(account);
-            const answer = yield* erased(account, classes);
+            const answer = yield* erased(account, classes, permitted);
             if (answer !== undefined) return answer;
           }
         }),

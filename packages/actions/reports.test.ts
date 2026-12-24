@@ -39,7 +39,13 @@ describe("what the command line says about a connect", () => {
 describe("what the command line says about an undo", () => {
   test("gives the command that removes the entry", () => {
     expect(undoReport({ state: "client_managed", destination, reason: "shared_file", step: { kind: "remove", key: step.key, command: ["claude", "mcp", "remove", "ownmcp"], after: "Start again." } }, { client: "claude-code" })).toBe(
-      "Claude Code is still connected.\n\nRun this command:\n\n  claude mcp remove ownmcp\n\nStart again.",
+      "Claude Code is disconnected from OwnMCP. Its settings still have the entry for OwnMCP.\n\nRun this command:\n\n  claude mcp remove ownmcp\n\nStart again.",
+    );
+  });
+
+  test("says that access ended also when the entry stays, names each other assistant and profile that ended with it, and hints at a setup by hand", () => {
+    expect(undoReport({ state: "entry_left", reason: "changed", alsoDisconnected: ["codex-cli"], closedProfile: "work", maybeByHand: "default" }, { client: "claude-code" })).toBe(
+      "Claude Code is disconnected from OwnMCP. Somebody changed the entry for OwnMCP in its settings, so OwnMCP left it as it is.\n\nCodex used the same profile, so it is disconnected too.\n\nThe entry named the work profile, so OwnMCP closed that profile too.\n\nA program with the same name used the default profile in the last 30 days. That can be a setup by hand, for example in a project folder. To close it, open OwnMCP, go to Assistants, and choose No access for that profile.",
     );
   });
 });

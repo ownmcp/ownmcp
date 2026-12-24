@@ -569,7 +569,7 @@ export const mcpAt = async (target: Endpoint, profile: string, capabilities: Sch
   const notices: Array<string> = [];
   const reader = duplex.readable.getReader();
   const decoder = new TextDecoder();
-  void (async () => {
+  const ended = (async () => {
     let held = "";
     for (let read = await reader.read(); !read.done; read = await reader.read()) {
       held += decoder.decode(read.value, { stream: true });
@@ -602,7 +602,7 @@ export const mcpAt = async (target: Endpoint, profile: string, capabilities: Sch
   const called = (name: string, args: { readonly [key: string]: Schema.Json }) => request("tools/call", { name, arguments: args });
   const listen = () => void request("subscriptions/listen", { notifications: { toolsListChanged: true } });
   const changes = () => notices.filter((method) => method === "notifications/tools/list_changed").length;
-  return { request, tools, listed, accountSchemaOf, called, listen, changes, notices: (): ReadonlyArray<string> => [...notices], close: () => duplex.destroy() };
+  return { request, tools, listed, accountSchemaOf, called, listen, changes, notices: (): ReadonlyArray<string> => [...notices], ended, close: () => duplex.destroy() };
 };
 
 const engineEntry = path.join(import.meta.dir, "..", "src", "main.ts");

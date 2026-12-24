@@ -213,6 +213,11 @@ export const catalog: {
         readonly summary: "This assistant is set up for another installation of OwnMCP. Run `ownmcp client connect` for it and change its entry as shown.";
         readonly next: () => NextAction;
     };
+    readonly AssistantDisconnected: {
+        readonly code: "assistant_disconnected";
+        readonly summary: "The user disconnected this assistant from OwnMCP. Only the user can connect it again, in the OwnMCP app under Assistants or with `ownmcp client connect`.";
+        readonly next: () => NextAction;
+    };
     readonly CaptureUnavailable: {
         readonly code: "capture_unavailable";
         readonly summary: "The capture store cannot record this action.";
@@ -512,6 +517,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly ResultTooLarge: Schema.TaggedStruct<"ResultTooLarge", {}>;
     readonly DesktopAppNotRunning: Schema.TaggedStruct<"DesktopAppNotRunning", {}>;
     readonly InstallationUnavailable: Schema.TaggedStruct<"InstallationUnavailable", {}>;
+    readonly AssistantDisconnected: Schema.TaggedStruct<"AssistantDisconnected", {}>;
     readonly CaptureUnavailable: Schema.TaggedStruct<"CaptureUnavailable", {}>;
     readonly AccountPaused: Schema.TaggedStruct<"AccountPaused", {}>;
     readonly AccountDisconnected: Schema.TaggedStruct<"AccountDisconnected", {
@@ -745,7 +751,7 @@ export type ToolResultError = Exclude<CatalogError, {
 export const toRefusal: (error: CatalogError) => {
     message: string;
     data: {
-        code: "signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "attempt_rejected" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "desktop_app_not_running" | "installation_unavailable" | "capture_unavailable" | "account_paused" | "account_disconnected" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "not_saved" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable";
+        code: "signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "attempt_rejected" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "desktop_app_not_running" | "installation_unavailable" | "assistant_disconnected" | "capture_unavailable" | "account_paused" | "account_disconnected" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "not_saved" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable";
         nextAction: {
             readonly kind: "sign_in_again";
         } | {

@@ -243,7 +243,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly action: Schema.Literal<"client undo">;
     readonly target: Schema.String;
     readonly outcome: Schema.Union<readonly [Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["removed", "already_absent", "unresolved"]>;
+        readonly state: Schema.Literals<readonly ["removed", "already_absent", "unresolved", "entry_left"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly state: Schema.Literal<"client_managed">;
@@ -507,7 +507,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly action: Schema.Literal<"client undo">;
         readonly target: Schema.String;
         readonly outcome: Schema.Union<readonly [Schema.Union<readonly [Schema.Struct<{
-            readonly state: Schema.Literals<readonly ["removed", "already_absent", "unresolved"]>;
+            readonly state: Schema.Literals<readonly ["removed", "already_absent", "unresolved", "entry_left"]>;
             readonly kind: Schema.Literal<"returned">;
         }>, Schema.Struct<{
             readonly state: Schema.Literal<"client_managed">;
@@ -838,7 +838,7 @@ export const UndoAttempt: Schema.Struct<{
     readonly action: Schema.Literal<"client undo">;
     readonly target: Schema.String;
     readonly outcome: Schema.Union<readonly [Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["removed", "already_absent", "unresolved"]>;
+        readonly state: Schema.Literals<readonly ["removed", "already_absent", "unresolved", "entry_left"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly state: Schema.Literal<"client_managed">;

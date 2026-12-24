@@ -10,7 +10,7 @@ import { scratch } from "../test/harness.ts";
 import { Accounts } from "./admission.ts";
 import { accountsOf } from "../test/admission-seams.ts";
 import { noEdit, regranted } from "../test/grants.ts";
-import { closedGrant, freshGrant, layerProfiles, Profiles, stdio } from "./profiles.ts";
+import { closedGrant, type Connection, freshGrant, layerProfiles, Profiles, stdio } from "./profiles.ts";
 
 const withoutGrants = {
   profiles: [
@@ -115,6 +115,46 @@ describe("grant storage", () => {
         { id: "work", label: undefined, desktopControl: false },
       ],
     });
+  });
+
+  test("a disconnected profile has no right in any check, keeps its saved ones over a restart and has them again once it is opened", async () => {
+    const file = storeWith(withoutGrants);
+    await opened(file, regranted(granted("work")));
+    const rights = Effect.gen(function* () {
+      const profiles = yield* Profiles;
+      return { checked: yield* grantsOf(profiles), saved: (yield* profiles.access(stdio("work"))).grant };
+    });
+    const ended = await opened(file, Effect.andThen(Effect.flatMap(Profiles, ({ disconnect }) => disconnect({ program: "claude-code", named: "work", withOthers: false })), rights));
+    const restarted = await opened(file, rights);
+    const again = await opened(file, Effect.andThen(Effect.flatMap(Profiles, ({ open }) => open("work", "claude-code")), rights));
+    const without = { checked: { default: closedGrant(stdio("default")), work: closedGrant(stdio("work")) }, saved: granted("work") };
+    expect({ ended, restarted, again }).toEqual({ ended: without, restarted: without, again: { checked: { ...without.checked, work: granted("work") }, saved: granted("work") } });
+  });
+
+  test("the end of a connection waits for a step that runs, and a call from before it stays refused after the next connection", async () => {
+    const seen = await opened(
+      storeWith(withoutGrants),
+      Effect.gen(function* () {
+        const { connectionOf, disconnect, open } = yield* Profiles;
+        const outcome = (connection: Connection) => Effect.map(Effect.result(connection.during("refused")(Effect.succeed("ran"))), Result.merge);
+        yield* open("work", "claude-code");
+        const before = yield* connectionOf("work");
+        const [begun, release] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const step = yield* Effect.forkChild(before.during("refused")(Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(release))));
+        yield* Deferred.await(begun);
+        let ended = false;
+        const ending = yield* Effect.forkChild(Effect.tap(disconnect({ program: "claude-code", named: undefined, withOthers: false }), () => Effect.sync(() => (ended = true))));
+        while ((yield* outcome(before)) === "ran") yield* Effect.sleep(5);
+        yield* Effect.sleep(50);
+        const whileItRuns = ended;
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(step);
+        yield* Fiber.join(ending);
+        yield* open("work", "claude-code");
+        return { whileItRuns, before: yield* outcome(before), next: yield* outcome(yield* connectionOf("work")) };
+      }),
+    );
+    expect(seen).toEqual({ whileItRuns: false, before: "refused", next: "ran" });
   });
 
   test("a stored grant of a profile that does not exist is dropped, and an unreadable store grants no account", async () => {

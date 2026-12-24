@@ -4,12 +4,12 @@ import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actio
 import { catalog, type CatalogError, toRefusal } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
-import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
+import { checkGrant, type CurrentTool, grantDenied, listed, type Resource } from "@ownmcp/core/grant";
 import { journalMigrations } from "@ownmcp/core/journal";
 import type { PublishedTool } from "@ownmcp/core/catalog";
 import { limitMigrations } from "@ownmcp/core/limit-store";
 import { scheduleMigrations } from "@ownmcp/core/schedule-store";
-import { type ByteStreams, type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
+import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
 import { keyringLocked, lockOf, StoreLocked } from "@ownmcp/mirror/gate";
@@ -30,11 +30,11 @@ import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { limitedConnection, limitedEngine } from "./log.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
-import { actingAs, Principal, Profiles, stdio } from "./profiles.ts";
+import { actingAs, type Connection, Principal, Profiles, stdio } from "./profiles.ts";
 import { settledAtOpening } from "./publication-rule.ts";
 import { RpcSurface } from "./rpc.ts";
 import { makeStorage, type Storage } from "./storage.ts";
-import { type Duplex, SessionTransport } from "./session.ts";
+import { closeGrace, type Duplex, type SessionHandle, SessionTransport } from "./session.ts";
 import type { Toolbox } from "./tools.ts";
 import { SupervisorChannel } from "./supervised.ts";
 import { Transport } from "./transport.ts";
@@ -287,21 +287,30 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl))
         : Effect.flatMap(profiles.grant(stdio(profile)), (grant) => Effect.map(grantedTo(grant), (decision) => decision.visible(name)));
 
-    const frontOf = (profile: string, onError: (error: Error) => void): Front => ({
+    const frontOf = (profile: string, connection: Connection, onError: (error: Error) => void): Front => ({
       ...front,
       onError,
       catalog: { ...catalog, tools: visibleTo(profile) },
-      dispatcher: { dispatch: (call) => Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile)) },
+      dispatcher: {
+        dispatch: (call) => {
+          const work = Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile));
+          return provider(call.tool) ? work : connection.during(grantDenied)(work);
+        },
+      },
       onClient: (name) => profiles.used(profile, name),
       visible: allowed(profile),
     });
 
-    const profileServed = (streams: ByteStreams, profile: string, onError: (error: Error) => void) =>
-      Effect.flatMap(profiles.find(profile), (held) =>
-        Option.isSome(held)
-          ? Effect.flatMap(openConnection(frontOf(profile, onError), streams), (connection) => connection.ended)
-          : refuseConnection(streams, { message: `No client profile is named ${profile} on this device. Run ownmcp client connect for this assistant again.` }),
-      );
+    const profileServed = ({ streams, endInput, forceEnd }: SessionHandle, profile: string, onError: (error: Error) => void) =>
+      Effect.gen(function* () {
+        const held = yield* profiles.find(profile);
+        if (Option.isNone(held)) return yield* refuseConnection(streams, { message: `No client profile is named ${profile} on this device. Run ownmcp client connect for this assistant again.` });
+        if (held.value.disconnected === true) return yield* refuseConnection(streams, toRefusal({ _tag: "AssistantDisconnected" }));
+        const disconnected = Stream.runHead(Stream.filter(profiles.changes(profile), (current) => current.disconnected === true));
+        yield* Effect.forkScoped(Effect.andThen(disconnected, Effect.andThen(endInput, Effect.andThen(Effect.sleep(closeGrace), forceEnd))));
+        const { ended } = yield* openConnection(frontOf(profile, yield* profiles.connectionOf(profile), onError), streams);
+        yield* ended;
+      });
 
     const serveMcp = (duplex: Duplex, { profile = defaultProfile, installation: named }: Pick<Routed, "profile" | "installation">) =>
       Effect.gen(function* () {
@@ -312,7 +321,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
           onSuccess: (own) => (own === named ? undefined : toRefusal({ _tag: "InstallationUnavailable" })),
           onFailure: toRefusal,
         });
-        const served = refusal === undefined ? profileServed(session.streams, profile, (error) => void log(Effect.logError(error))) : refuseConnection(session.streams, refusal);
+        const served = refusal === undefined ? profileServed(session, profile, (error) => void log(Effect.logError(error))) : refuseConnection(session.streams, refusal);
         yield* Effect.scoped(Effect.onInterrupt(served, () => session.forceEnd));
       });
 

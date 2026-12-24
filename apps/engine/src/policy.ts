@@ -5,7 +5,7 @@ import { Effect, Result } from "effect";
 import { inventory } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { AuthorityGate } from "./gate.ts";
-import { type Caller, Profiles, stdio } from "./profiles.ts";
+import { type Caller, type Connection, Profiles, stdio } from "./profiles.ts";
 
 type Granted = Exclude<Principal, { readonly _tag: "owner" }>;
 
@@ -52,6 +52,10 @@ const fencedOver = (caller: Caller, over: Effect.Effect<Held, never, Accounts | 
         : Effect.map(Effect.all({ grant: profiles.grant(grantHolder(acting)), current: held }), ({ grant, current }) => ({ ...current, principal: acting, grant }));
     return region(gate.holding, read);
   });
+
+const owned: Connection = { during: () => (work) => work };
+
+export const connectionFor = (caller: Caller): Effect.Effect<Connection> => (caller._tag === "Profile" ? Profiles.use(({ connectionOf }) => connectionOf(caller.profile)) : Effect.succeed(owned));
 
 export const fencedFor = (caller: Caller) => fencedOver(caller, present);
 
