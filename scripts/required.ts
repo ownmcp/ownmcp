@@ -13,6 +13,8 @@ export const ci: Check = {
     ["check ubuntu-latest", "desktop ubuntu-latest", macos, "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"],
   ],
 };
+const inPlatform = `platform / ${macos}`;
+export const platform: Check = { workflow: ".github/workflows/platform.yml", shapes: [["tested tree", inPlatform]] };
 export const dependencyReview: Check = { workflow: ".github/workflows/dependency-review.yml", shapes: [["dependency review"]] };
 const macosPackages: Shape = ["package macos-latest", "update drill macos-latest"];
 export const packages: Check = {
@@ -89,7 +91,7 @@ const skippedMacos = (job: Job): boolean => job.name === macos && skipped(job);
 
 const superseded = async (get: Get, repo: string, run: Run): Promise<boolean> => {
   if (run.conclusion !== "cancelled") return false;
-  const lost = (await jobsOf(get, repo, run.id)).filter((job) => job.conclusion !== "success" && !skippedMacos(job));
+  const lost = (await jobsOf(get, repo, run.id)).filter((job) => job.conclusion !== "success" && !skipped(job));
   if (lost.length === 0 || lost.some((job) => job.conclusion !== "cancelled" || job.started)) return false;
   const reasons = await Promise.all(lost.map((job) => annotationsOf(get, repo, job.id)));
   return reasons.every((annotations) => annotations.some((annotation) => takenOver.test(String(field(annotation, "message")))));
@@ -113,6 +115,16 @@ const evaluateCheck = async (get: Get, repo: string, head: string, check: Check)
   const run = await latestRun(get, repo, head, check);
   const jobs = await completedJobs(get, repo, run);
   return evaluateRun(check.workflow, run, () => verdict(check, jobs));
+};
+
+const besidesPlatform = (job: Job): boolean => job.name.startsWith("platform / ") && job.name !== inPlatform && skipped(job);
+
+const passedOn = (job: Job): Job => ({ ...job, conclusion: "success" });
+
+const evaluatePlatform = async (get: Get, repo: string, head: string, pushed: boolean): Promise<Verdict> => {
+  const run = await latestRun(get, repo, head, platform);
+  const jobs = (await completedJobs(get, repo, run)).filter((job) => !besidesPlatform(job)).map((job) => (pushed && skipped(job) && job.name === "platform" ? { name: inPlatform, conclusion: "success" } : job));
+  return evaluateRun(platform.workflow, run, () => verdict(platform, jobs));
 };
 
 const jobNames = (workflow: unknown): readonly string[] => {
@@ -154,8 +166,14 @@ const wasPullRequestHead = async (get: Get, repo: string, commit: string): Promi
   (await runsOf(get, repo, commit, ci.workflow)).some(({ event, branch, repository }) => event === "pull_request" && !isTrain(repo, branch, repository));
 
 const evaluateTrain = async ({ get, repo, members }: Source, head: string): Promise<Verdict> => {
-  const tested = await evaluateCheck(get, repo, head, ci);
+  const ciRun = await latestRun(get, repo, head, ci);
+  const ciJobs = await completedJobs(get, repo, ciRun);
+  const tested = evaluateRun(ci.workflow, ciRun, () => verdict(ci, ciJobs.map((job) => (skippedMacos(job) ? passedOn(job) : job))));
   if (tested.state !== "success") return tested;
+  if (ciJobs.some(skippedMacos)) {
+    const apart = await evaluatePlatform(get, repo, head, false);
+    if (apart.state !== "success") return apart;
+  }
   const review = await evaluateCheck(get, repo, head, dependencyReview);
   if (review.state !== "success") return review;
   const held = await members(head);
@@ -177,7 +195,12 @@ export const evaluateOwn = async (source: Source, head: string): Promise<{ reado
   const jobs = await completedJobs(get, repo, ciRun);
   const left = pull && isMember(repo, ciRun.branch, ciRun.repository) && jobs.every(skipped) ? skipped : skippedMacos;
   const waits = pull && jobs.some(left);
-  const ciVerdict = evaluateRun(ci.workflow, ciRun, () => verdict(check, waits ? jobs.map((job) => (left(job) ? { ...job, conclusion: "success" } : job)) : jobs));
+  const apart = pushed && jobs.some(skippedMacos);
+  const ciVerdict = evaluateRun(ci.workflow, ciRun, () => verdict(check, waits || apart ? jobs.map((job) => (left(job) ? passedOn(job) : job)) : jobs));
+  if (ciVerdict.state === "success" && apart) {
+    const mac = await evaluatePlatform(get, repo, head, true);
+    return { verdict: mac.state === "success" ? ciVerdict : mac, waits: false };
+  }
   if (ciVerdict.state !== "success" || !pull) return { verdict: ciVerdict, waits: false };
   const review = await evaluateCheck(get, repo, head, dependencyReview);
   if (review.state !== "success") return { verdict: review, waits: false };
