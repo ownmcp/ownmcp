@@ -270,6 +270,12 @@ test.describe("a page that cannot be read", () => {
     });
   }
 
+  test("a locked keyring is named once", async ({ page }) => {
+    const { unread } = await open(page, { shown: stored(both), unread: { _tag: "StoreLocked", keyringLocked: true } });
+    await expect(unread).toBeVisible();
+    expect((await page.locator("body").innerText()).split("keychain or keyring").length - 1).toBe(1);
+  });
+
   test("a read that fails after a clear replaces the old sizes", async ({ page }) => {
     const { clear, unread, total, status } = await open(page, { shown: stored({ ...both, selections: temporary }) });
     await hold(page, "storage reclaim");

@@ -246,7 +246,12 @@ export const catalog = {
   CursorExpired: { code: "cursor_expired", summary: "The cursor expired.", next: correctInput },
   SettingRefused: { code: "setting_refused", summary: "The operating system refused a setting of the desktop app.", details: (error) => [{ origin: "core", text: `The setting is ${error.setting}.` }], next: askTheUser },
   StorageFull: { code: "storage_full", summary: "A store could not grow to hold this change.", details: (error) => [...engineText(storageLimits[error.limit](error.store)), ...unpaused(error)], next: askTheUser },
-  StoreLocked: { code: "store_locked", summary: "A store this call needs is locked.", next: ({ keyringLocked }): NextAction => (keyringLocked === true ? { kind: "unlock_keyring" } : askTheUser()) },
+  StoreLocked: {
+    code: "store_locked",
+    summary: "A store this call needs is locked.",
+    details: ({ keyringLocked }): ReadonlyArray<Detail> => (keyringLocked === true ? engineText("Your device's keychain or keyring is locked, so unlock it first.") : []),
+    next: ({ keyringLocked }): NextAction => (keyringLocked === true ? { kind: "unlock_keyring" } : askTheUser()),
+  },
   StoreMissing: { code: "store_missing", summary: "A file of OwnMCP that this call needs is missing on this device.", details: ({ store }) => engineText(missingFiles[store]), next: askTheUser },
   NetworkUnavailable: { code: "network_unavailable", summary: "The site gave no answer, and the call had no effect. The user can check the device's internet connection or the site.", next: callAgain },
   SettingsConflict: { code: "settings_conflict", summary: "The edit names a revision that is no longer current or belongs to another target.", next: readCurrentSettings },
