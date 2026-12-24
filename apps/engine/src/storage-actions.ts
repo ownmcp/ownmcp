@@ -6,14 +6,12 @@ import { Effect, Option } from "effect";
 import { Accounts } from "./admission.ts";
 import { listAccounts } from "./catalog-actions.ts";
 import { Mirror, type MirrorState, storeLockedBy } from "./daemon.ts";
-import { DeviceStores } from "./platform.ts";
+import { resumed } from "./platform.ts";
 import { Principal, Profiles, stdio } from "./profiles.ts";
 
 const notReported = { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } as const;
 
 const absent: MirrorState = { _tag: "Absent" };
-
-const resumed = Effect.flatMap(Effect.serviceOption(DeviceStores), Option.match({ onNone: () => Effect.void, onSome: ({ resume }) => resume }));
 
 const mirrorState = Effect.andThen(resumed, Effect.flatMap(Effect.serviceOption(Mirror), Option.match({ onNone: () => Effect.succeed(absent), onSome: ({ current }) => current })));
 

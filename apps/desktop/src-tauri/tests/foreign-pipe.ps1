@@ -90,6 +90,7 @@ function Invoke-PipeServer($Name, $Result) {
         [System.IO.HandleInheritability]::None,
         [System.IO.Pipes.PipeAccessRights]0
     )
+    Set-Content -LiteralPath "$Result.pid" -Value $PID
     Set-Content -LiteralPath "$Result.partial" -Value $identity.Value
     Move-Item -LiteralPath "$Result.partial" -Destination "$Result.ready"
     $server.WaitForConnection()

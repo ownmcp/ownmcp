@@ -4,7 +4,7 @@ import { type CompiledRecipe, normalizeOrigin, probePartsOf } from "@ownmcp/form
 import { signInDigest } from "@ownmcp/format/registry";
 import type { Comparison, Person } from "@ownmcp/mirror/fence";
 import { Brand, DateTime } from "effect";
-import type { AccountLease, SignInReport, SignInWindow } from "./dispatch.ts";
+import type { AccountLease, SignInRefusal, SignInReport, SignInWindow } from "./dispatch.ts";
 
 export type Stranger = { readonly account: string } & Brand.Brand<"Stranger">;
 
@@ -34,6 +34,8 @@ const personIn = (recipe: CompiledRecipe, reports: Reports, subject: string): Pe
   bindings: [...reports].flatMap(([origin, report]) => (report._tag === "Subject" ? [{ origin, subject: report.subject }] : [])),
 });
 
+export const refusedWith = (refusal: SignInRefusal): CatalogError => (refusal._tag === "Denied" ? { _tag: "RequestDenied" } : { _tag: "Cooldown", until: DateTime.makeUnsafe(refusal.until), untilOrigin: "provider" });
+
 export const foundIn = (recipe: CompiledRecipe, reports: Reports): SignInFinding => {
   const report = reports.get(signInOrigin(recipe));
   switch (report?._tag) {
@@ -43,12 +45,11 @@ export const foundIn = (recipe: CompiledRecipe, reports: Reports): SignInFinding
       return { _tag: "Nobody" };
     case "Checkpoint":
       return unknown({ _tag: "AccountCheckpoint" });
-    case "Denied":
-      return unknown({ _tag: "RequestDenied" });
     case "Changed":
       return unknown({ _tag: "UpstreamChanged" });
+    case "Denied":
     case "Throttled":
-      return unknown({ _tag: "Cooldown", until: DateTime.makeUnsafe(report.until), untilOrigin: "provider" });
+      return unknown(refusedWith(report));
     case "NoSubject":
     case undefined:
       return unknown(unverified);

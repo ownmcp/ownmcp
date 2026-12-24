@@ -24,6 +24,8 @@ export const secrets = {
   end: "SECRET-END-4711",
 } as const;
 
+export const long = `first\n${"x".repeat(10_000)}`;
+
 const Labelled = Schema.Struct({ messages: Schema.Array(Schema.Struct({ text: Schema.String, labels: Schema.Record(Schema.String, Schema.Boolean) })) });
 
 const Query = Schema.Struct({ query: Schema.String });
@@ -57,12 +59,12 @@ if (import.meta.main) {
   const recipe = JSON.parse(readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8"));
   recipe.limits = { ...recipe.limits, classes: { ...recipe.limits.classes, message: { window: "utcWeek", recommended: 1_000, maximum: 1_000 } }, routes: { api: { perMinute: 1_000 }, send: { perMinute: 1_000 } } };
   const recipes = new Map([[integration, Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(recipe))))]]);
-  const toolbox = Effect.flatMap(end === "defect" ? Effect.sync(fail) : actionTools, (tools) => makeToolbox({ tools: [...tools, labelled, searched] }));
+  const toolbox = Effect.flatMap(end === "defect" ? Effect.sync(fail) : end === "long" ? Effect.andThen(Effect.logWarning(long), actionTools) : actionTools, (tools) => makeToolbox({ tools: [...tools, labelled, searched] }));
   const daemon = fencedDaemon(toolbox, platformAt(root).place, { target, enrolment: enrolmentOf(sourceWith([enrolled("a")]), scriptedLease(() => Effect.succeed(site.executor)).lease, recipes) });
   if (end === "exception") setTimeout(fail, 0);
-  if (end === "path")
+  if (end === "path" || end === "long path")
     setTimeout(() => {
-      throw new EndpointUnsafe({ path: root, reason: "is not private" });
+      throw new EndpointUnsafe({ path: end === "path" ? root : long, reason: "is not private" });
     }, 0);
   if (end === "rejection") void Promise.resolve().then(fail);
   await runCommand(

@@ -1,9 +1,9 @@
-import type { CancelledBy } from "@ownmcp/contracts/connect";
+import type { CancelledBy, ConnectFinish } from "@ownmcp/contracts/connect";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 
 export type Evidence = { readonly person: unknown; readonly other: unknown; readonly window: unknown };
 
-export type WindowClosedBy = "person" | "chrome";
+export type WindowClosedBy = "person" | "chrome" | "engine";
 
 export type AttemptResult = { readonly _tag: "Connected"; readonly account: string } | { readonly _tag: "Cancelled"; readonly by: CancelledBy } | { readonly _tag: "Failed"; readonly error: CatalogError };
 
@@ -12,8 +12,8 @@ export type Attempt<E extends Evidence> =
   | { readonly _tag: "Looking" }
   | { readonly _tag: "Clearing"; readonly before: "window" | "end"; readonly other: E["other"] }
   | { readonly _tag: "Opening" }
-  | { readonly _tag: "Waiting"; readonly window: E["window"] }
-  | { readonly _tag: "Checking"; readonly closedBy: WindowClosedBy }
+  | { readonly _tag: "Waiting"; readonly window: E["window"]; readonly finish: ConnectFinish; readonly refusal?: CatalogError | undefined }
+  | { readonly _tag: "Checking"; readonly closedBy: WindowClosedBy; readonly refusal?: CatalogError | undefined }
   | { readonly _tag: "Publishing"; readonly person: E["person"] }
   | { readonly _tag: "Ended"; readonly result: AttemptResult };
 
@@ -28,6 +28,7 @@ export type AttemptEvent<E extends Evidence> =
   | { readonly _tag: "Cleared" | "Superseded" }
   | { readonly _tag: "Opened"; readonly window: E["window"] }
   | { readonly _tag: "Found"; readonly finding: Finding<E> }
+  | { readonly _tag: "AsksNoMore"; readonly refusal?: CatalogError | undefined }
   | { readonly _tag: "WindowClosed"; readonly by: WindowClosedBy }
   | { readonly _tag: "Published"; readonly account: string }
   | { readonly _tag: "Cancel"; readonly by: "caller" | "engine" }
@@ -58,7 +59,7 @@ const afterWindow = <E extends Evidence>(finding: Finding<E>, closedBy: WindowCl
     case "Other":
       return { _tag: "Clearing", before: "end", other: finding.other };
     case "Nobody":
-      return closedBy === "person" ? cancelled("window") : failed({ _tag: "SessionUnavailable" });
+      return closedBy === "person" ? cancelled("window") : failed({ _tag: "SessionUnavailable", signIn: true });
     case "Unknown":
       return failed(finding.error);
   }
@@ -77,9 +78,10 @@ export const next = <E extends Evidence>(attempt: Attempt<E>, event: AttemptEven
       if (event._tag !== "Cleared") return attempt;
       return attempt.before === "window" ? { _tag: "Opening" } : failed({ _tag: "AccountIdentityMismatch" });
     case "Opening":
-      return event._tag === "Opened" ? { _tag: "Waiting", window: event.window } : attempt;
+      return event._tag === "Opened" ? { _tag: "Waiting", window: event.window, finish: "automatic" } : attempt;
     case "Waiting":
-      return event._tag === "WindowClosed" ? { _tag: "Checking", closedBy: event.by } : attempt;
+      if (event._tag === "AsksNoMore") return attempt.finish === "automatic" ? { ...attempt, finish: "close_window", refusal: event.refusal } : attempt;
+      return event._tag === "WindowClosed" ? { _tag: "Checking", closedBy: event.by, refusal: attempt.refusal } : attempt;
     case "Checking":
       return event._tag === "Found" ? afterWindow(event.finding, attempt.closedBy) : attempt;
     case "Publishing":
