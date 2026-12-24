@@ -57,6 +57,11 @@ fn main_ts() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../engine/src/main.ts")
 }
 
+#[cfg(windows)]
+fn pipe_end_engine() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../engine/test/pipe-end-engine.ts")
+}
+
 fn environment(home: &Path) -> Vec<(String, PathBuf)> {
     vec![
         ("HOME".into(), home.into()),
@@ -81,10 +86,27 @@ fn desktop(name: &str, refusal: Option<&str>) -> Desktop {
 }
 
 fn desktop_with(name: &str, refusal: Option<&str>, listener: Arc<dyn Fn(&Status) + Send + Sync>) -> Desktop {
-    let one = ONE_ENGINE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    desktop_at(&main_ts(), home(name), TIMING, refusal, listener)
+}
+
+fn home(name: &str) -> PathBuf {
     let root = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
     let home = root.join(format!("ownmcp-control-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&home).expect("a home directory");
+    home
+}
+
+#[cfg(windows)]
+fn desktop_without_next_pipe(name: &str, order: &str, timing: Timing) -> Desktop {
+    let home = home(name);
+    let local = home.join("AppData/Local");
+    std::fs::create_dir_all(&local).expect("a data directory");
+    std::fs::write(local.join("no-next-pipe"), order).expect("the order to fail");
+    desktop_at(&pipe_end_engine(), home, timing, None, Arc::new(|_| {}))
+}
+
+fn desktop_at(program: &Path, home: PathBuf, timing: Timing, refusal: Option<&str>, listener: Arc<dyn Fn(&Status) + Send + Sync>) -> Desktop {
+    let one = ONE_ENGINE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let entry = Arc::new(Entry {
         enabled: Mutex::new(false),
         refusal: refusal.map(str::to_owned),
@@ -92,11 +114,11 @@ fn desktop_with(name: &str, refusal: Option<&str>, listener: Arc<dyn Fn(&Status)
     });
     let engine = Engine {
         program: PathBuf::from("bun"),
-        args: vec![main_ts().into(), "daemon".into(), "--supervised".into()],
+        args: vec![program.into(), "daemon".into(), "--supervised".into()],
         envs: environment(&home).into_iter().map(|(key, value)| (key.into(), value.into())).collect(),
         log: None,
     };
-    let supervisor = Supervisor::start(engine, TIMING, entry.clone(), listener).expect("the supervisor starts");
+    let supervisor = Supervisor::start(engine, timing, entry.clone(), listener).expect("the supervisor starts");
     supervisor
         .wait_until(Duration::from_secs(30), |status| status.phase == Phase::Running && status.endpoint.is_some())
         .unwrap_or_else(|| panic!("the engine is not ready: {:?}", supervisor.status()));
@@ -193,6 +215,34 @@ fn running_as(desktop: &Desktop, spawns: u32) -> u32 {
         .wait_until(Duration::from_secs(30), |status| status.phase == Phase::Running && status.spawns == spawns)
         .and_then(|status| status.engine)
         .unwrap_or_else(|| panic!("engine {spawns} does not run: {:?}", desktop.supervisor.status()))
+}
+
+#[cfg(windows)]
+#[test]
+fn an_engine_that_can_take_no_connection_any_more_answers_the_last_command_and_the_next_one_answers_too() {
+    let desktop = desktop_without_next_pipe("pipe-end", "once", TIMING);
+    let last = cli(&desktop, &["settings", "show"]);
+    running_as(&desktop, 2);
+    let next = cli(&desktop, &["settings", "show"]);
+    let shown = (Some(0), json!({ "autostart": false }));
+    assert_eq!((last, next, desktop.supervisor.status().crashes), (shown.clone(), shown, 1));
+}
+
+#[cfg(windows)]
+#[test]
+fn engines_that_can_take_no_connection_any_more_one_after_the_other_stay_stopped_after_the_fifth() {
+    let desktop = desktop_without_next_pipe("pipe-burst", "always", Timing::PRODUCT);
+    for spawns in 1..=5 {
+        running_as(&desktop, spawns);
+        attach(&desktop.supervisor.status().endpoint.expect("an endpoint")).expect("the last connection");
+    }
+    desktop
+        .supervisor
+        .wait_until(Duration::from_secs(30), |status| status.phase == Phase::Stopped && status.retiring.is_none())
+        .unwrap_or_else(|| panic!("the supervisor still starts engines: {:?}", desktop.supervisor.status()));
+    std::thread::sleep(Timing::PRODUCT.restart_delay * 4);
+    let status = desktop.supervisor.status();
+    assert_eq!((status.phase, status.spawns, status.crashes, status.engine), (Phase::Stopped, 5, 5, None));
 }
 
 #[test]
