@@ -1,6 +1,6 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState } from "@ownmcp/contracts/grant";
-import type { Account, AccountEvent, Step } from "@ownmcp/core/account";
+import { type Account, type AccountEvent, markOf, type Step } from "@ownmcp/core/account";
 import { type CurrentTool, idOf, type Resource } from "@ownmcp/core/grant";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Context, Effect, Layer, Option, Stream } from "effect";
@@ -44,11 +44,15 @@ export const unreadRegistry: AccountRegistry = { known: refused, changes: Stream
 
 export const AccountRegistry = Context.Reference<AccountRegistry>("ownmcp/engine/AccountRegistry", { defaultValue: () => unreadRegistry });
 
+const markWord = { SignedOut: "signedOut", AccountCheckpoint: "checkpoint" } as const;
+
 export const stateOf = (held: Account | undefined): HeldState => {
   if (held === undefined) return "unsupported";
   switch (held._tag) {
-    case "Active":
-      return held.signedOut ? "signedOut" : "active";
+    case "Active": {
+      const mark = markOf(held);
+      return mark === undefined ? "active" : markWord[mark];
+    }
     case "Paused":
       return "paused";
     case "Disconnected":

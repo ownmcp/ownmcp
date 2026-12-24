@@ -168,7 +168,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
   const mappedError = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean): Effect.Effect<never, WriteDecodeFailure> | undefined => {
     const mapped = statusErrorOf(document, reply.status);
     if (mapped === undefined) return undefined;
-    if (mapped === "SignedOut") return Effect.fail(new Rejected({ operation: operation.id, error: "SignedOut" }));
+    if (mapped === "SignedOut") return Effect.fail(new Rejected({ operation: operation.id, error: "SignedOut", ...(reply.status === 401 && probes.has(operation.id) ? { sign: "unauthorized" } : {}) }));
     if (mapped === "RequestDenied" && reply.status === 999) return Effect.flatMap(cooldownUntil(reply), (cooldown) => Effect.fail(new Rejected({ operation: operation.id, error: "RequestDenied", cooldown })));
     if (mapped === "RequestDenied") return Effect.fail(new Rejected({ operation: operation.id, error: "RequestDenied" }));
     if (mapped === "UpstreamChanged") return Effect.fail(zeroEffect ? new Rejected({ operation: operation.id, error: "UpstreamChanged" }) : unchanged(operation));
@@ -177,19 +177,28 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
 
   const markers = document.auth.checkpoint ?? [];
 
-  const probeErrorOf = (operation: CompiledOperation, reply: SessionReply) => {
+  const namesPerson = (operation: CompiledOperation, reply: SessionReply) => {
+    const { subject } = operation.declaration;
+    const named = subject === undefined ? undefined : selected(readBody(reply.body), subject);
+    return reply.status >= 200 && reply.status < 300 && typeof named === "string" && named !== "";
+  };
+
+  const probeErrorOf = (operation: CompiledOperation, reply: SessionReply): Pick<Rejected, "error" | "sign"> | undefined => {
     if (reply.status >= 300 && reply.status < 400) {
       const sent = Result.getOrUndefined(requestOf(operation, {}, none));
-      return sent === undefined ? undefined : redirectErrorOf(document, sent.url, reply);
+      const error = sent === undefined ? undefined : redirectErrorOf(document, sent.url, reply);
+      return error === undefined ? undefined : { error, sign: error === "SignedOut" ? "signedOut" : "checkpoint" };
     }
     const body = readBody(reply.body);
-    return markers.some((marker) => ("text" in marker ? reply.body.includes(marker.text) : "selector" in marker && selected(body, marker.selector) !== undefined)) ? "AccountCheckpoint" : undefined;
+    if (markers.some((marker) => "selector" in marker && selected(body, marker.selector) !== undefined)) return { error: "AccountCheckpoint", sign: "checkpoint" };
+    if (!markers.some((marker) => "text" in marker && reply.body.includes(marker.text))) return undefined;
+    return { error: "AccountCheckpoint", sign: namesPerson(operation, reply) ? "signedIn" : "checkpoint" };
   };
 
   const classified = (operation: CompiledOperation) => (reply: SessionReply) =>
     Effect.gen(function* () {
-      const probeError = reply.status !== 999 && probes.has(operation.id) ? probeErrorOf(operation, reply) : undefined;
-      if (probeError !== undefined) return yield* new Rejected({ operation: operation.id, error: probeError });
+      const probeError = reply.status !== 429 && reply.status !== 999 && probes.has(operation.id) ? probeErrorOf(operation, reply) : undefined;
+      if (probeError !== undefined) return yield* new Rejected({ operation: operation.id, ...probeError });
       if (reply.status >= 300 && reply.status < 400) return yield* new Redirected({ operation: operation.id });
       const mapped = mappedError(operation, reply, false);
       if (mapped !== undefined) return yield* mapped;

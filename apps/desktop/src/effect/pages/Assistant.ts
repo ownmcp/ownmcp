@@ -84,7 +84,7 @@ export const nameOf = (profile: ClientProfile) => profile.label ?? profile.id;
 
 const levels = (["readWrite", "read", "none"] as const).map((value) => ({ value, label: levelWord[value] }));
 
-const stateWord = { paused: "Paused", signedOut: "Signed out", disconnected: "Disconnected", deleting: "Being deleted", unsupported: "Not supported" } as const;
+const stateWord = { paused: "Paused", checkpoint: "Check needed", signedOut: "Signed out", disconnected: "Disconnected", deleting: "Being deleted", unsupported: "Not supported" } as const;
 
 const actionsOff = (count: number) => (count === 1 ? "1 action off" : `${count} actions off`);
 

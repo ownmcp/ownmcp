@@ -1,8 +1,9 @@
 import { ChromeRefused } from "@ownmcp/browser/errors";
 import { type Controls, readControlProperties } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
+import { markOf } from "@ownmcp/core/account";
 import { type Binding, type Dispatched, type DispatcherOf, layerDispatch, makeSession, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
-import { ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
+import { AccountMarked, ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
@@ -12,7 +13,7 @@ import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Context, Deferred, Effect, Exit, type Fiber, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
 import { AccountTurns } from "./account-turns.ts";
-import { AccountSource, type Enrolled } from "./accounts.ts";
+import { AccountRegistry, AccountSource, type Enrolled } from "./accounts.ts";
 import { type Offer, Offered } from "./offered.ts";
 import { DispatchJournal } from "./platform.ts";
 import { fencedFor, fencedOverKnown, principalFor } from "./policy.ts";
@@ -113,6 +114,7 @@ const callsAtOnce = Number.MAX_SAFE_INTEGER;
 export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
   Effect.gen(function* () {
     const source = yield* AccountSource;
+    const { known } = yield* AccountRegistry;
     const offered = yield* Offered;
     const leases = yield* AccountLease;
     const journals = yield* DispatchJournal;
@@ -126,10 +128,16 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
 
     const open = ({ account, connection }: Enrolled) => Effect.map(source.current, (enrolled) => enrolled.some((held) => held.account === account && held.connection === connection && !held.paused));
 
+    const unmarked = (account: string) =>
+      Effect.flatMap(Effect.orElseSucceed(known, () => []), (rows) => {
+        const mark = markOf(rows.find((row) => row.account === account)?.held);
+        return mark === undefined ? Effect.void : Effect.fail(new AccountMarked({ account, mark }));
+      });
+
     const opened = (enrolled: Enrolled, scope: CallerScope, rights: { readonly authorities: Fenced; readonly afterSend: Fenced }, journal: Journal) => {
       const { account } = enrolled;
       const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(stores.snapshot(account), () => new SettingsUnavailable()), use));
-      return makeSession(journal, settings, { account, scope, ...rights, whileOpen: turns.whileOpen(account, open(enrolled)) }).pipe(
+      return makeSession(journal, settings, { account, scope, ...rights, whileOpen: turns.whileOpen(account, open(enrolled)), unmarked: unmarked(account) }).pipe(
         Effect.provideService(ExecutorLease, leases.leaseOf(account)),
         Effect.provideService(MirrorAnswers, answers),
         Effect.provideService(MirrorPages, pages),

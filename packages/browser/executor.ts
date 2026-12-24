@@ -11,11 +11,13 @@ import {
   ProofFailed,
   proves,
   Redirected,
+  Rejected,
   ReplyLost,
   SessionChanged,
   type SessionReply,
   type SessionRequest,
   SessionUnavailable,
+  type Sign,
   Throttled,
   UpstreamChanged,
 } from "@ownmcp/core/executor";
@@ -24,6 +26,8 @@ import { attach, browserOf, type Session } from "./cdp.ts";
 import type { BrowserFailure } from "./errors.ts";
 import { bindingMarker, expressionOf, type PageOutcome, type PageRequest } from "./page.ts";
 import type { Event, Generation } from "./supervisor.ts";
+
+export type Witness = Effect.Effect<(seen: Sign) => Effect.Effect<void>>;
 
 export type Binding = {
   readonly generation: Generation;
@@ -37,6 +41,7 @@ export type Binding = {
   readonly bodyCeiling?: number;
   readonly timeLimit?: number;
   readonly moved?: Effect.Effect<void>;
+  readonly witness?: Witness;
 };
 
 export type AppChromeExecutor = {
@@ -136,6 +141,10 @@ const wrapped = (failure: DecodeFailure): ExecutorFailure => {
   }
 };
 
+const signOf = (failure: ExecutorFailure) => (failure._tag === "ProofFailed" && failure.failure._tag === "Rejected" ? failure.failure.sign : undefined);
+
+const isSignedIn = (proof: Proof) => proof._tag === "Subject" && proof.subject !== undefined && proof.subject !== "";
+
 type Watched = Pick<SessionRequest, "unpaused" | "heard">;
 
 export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Effect<AppChromeTab, SessionChanged | SessionUnavailable> =>
@@ -228,6 +237,9 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
 
     const redirected = new ProofFailed({ failure: new Redirected({ operation: probe.operation }) });
 
+    const cookiesNamed = (name: string, url: string) =>
+      Effect.map(Effect.mapError(session.send("Network.getCookies", { urls: [url] }), lost(account)), ({ cookies }) => cookies.filter((cookie) => cookie.name === name));
+
     const exchanged = (context: string, watched: Watched): Effect.Effect<{ readonly reply: SessionReply; readonly proof: Proof }, ExecutorFailure> =>
       Effect.gen(function* () {
         const events = observed ? Option.some(yield* binding.generation.events) : Option.none();
@@ -238,8 +250,10 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
             if (Option.isSome(reply)) yield* Effect.mapError(binding.proof.decode(reply.value, undefined), wrapped);
             return yield* redirected;
           }
-          case "header":
           case "cookie":
+            if ((yield* cookiesNamed(outcome.name, outcome.url)).length === 0) return yield* new ProofFailed({ failure: new Rejected({ operation: probe.operation, error: "SignedOut" }) });
+            return yield* new ProofFailed({ failure: new UpstreamChanged({ operation: probe.operation, derived: outcome.header }) });
+          case "header":
             return yield* new ProofFailed({ failure: new UpstreamChanged({ operation: probe.operation, derived: outcome.header }) });
           case "ceiling":
             return yield* new CeilingReached({ operation: probe.operation, ceiling: "body" });
@@ -254,8 +268,21 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
         return { reply, proof };
       }).pipe(Effect.scoped, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
 
+    const { witness = Effect.succeed(() => Effect.void) } = binding;
+
+    const witnessed = (context: string, watched: Watched) =>
+      Effect.flatMap(witness, (seen) =>
+        exchanged(context, watched).pipe(
+          Effect.tap(({ proof }) => (isSignedIn(proof) ? seen("signedIn") : Effect.void)),
+          Effect.tapError((failure) => {
+            const sign = signOf(failure);
+            return sign === undefined ? Effect.void : seen(sign);
+          }),
+        ),
+      );
+
     const probed = (context: string, watched: Watched) => {
-      const proving = Effect.andThen(watched.unpaused ?? Effect.void, exchanged(context, watched));
+      const proving = Effect.andThen(watched.unpaused ?? Effect.void, witnessed(context, watched));
       return observed
         ? Effect.flatMap(
             Effect.uninterruptibleMask((restore) => Effect.andThen(restore(Semaphore.take(oneProof, 1)), Effect.forkDetach(Effect.ensuring(proving, Semaphore.release(oneProof, 1))))),
@@ -268,9 +295,7 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
       Effect.flatMap(Effect.catchTag(probed(context, watched), "CeilingReached", () => Effect.fail(changed)), ({ reply, proof }) => (proves(identity, proof) ? Effect.succeed(reply) : Effect.fail(changed)));
 
     const cookieFailure = (name: string, header: string, url: string, operation: string) =>
-      Effect.flatMap(Effect.mapError(session.send("Network.getCookies", { urls: [url] }), lost(account)), ({ cookies }) =>
-        Effect.fail(cookies.some((cookie) => cookie.name === name && cookie.httpOnly) ? new UpstreamChanged({ operation, derived: header }) : unavailable),
-      );
+      Effect.flatMap(cookiesNamed(name, url), (cookies) => Effect.fail(cookies.some(({ httpOnly }) => httpOnly) ? new UpstreamChanged({ operation, derived: header }) : unavailable));
 
     const run = (identity: Identity, request: SessionRequest, send: boolean, effect: "read" | "write") =>
       Effect.gen(function* () {

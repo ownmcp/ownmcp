@@ -7,7 +7,7 @@ import { type Executor, SessionUnavailable } from "@ownmcp/core/executor";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Scheduler, Schema, type Scope, SubscriptionRef } from "effect";
-import { AccountSource, type Enrolled, layerAccounts } from "./accounts.ts";
+import { AccountRegistry, AccountSource, type Enrolled, layerAccounts, unreadRegistry } from "./accounts.ts";
 import { platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { DispatchJournal } from "./platform.ts";
@@ -48,9 +48,9 @@ const seenOf = (result: Result.Result<Schema.Json, { readonly _tag: string }>): 
 
 type Reading = (current: Effect.Effect<ReadonlyArray<Enrolled>>) => Effect.Effect<ReadonlyArray<Enrolled>>;
 
-type Stage = { readonly journal?: Layer.Layer<never> | Layer.Layer<DispatchJournal>; readonly reading?: Reading };
+type Stage = { readonly journal?: Layer.Layer<never> | Layer.Layer<DispatchJournal>; readonly reading?: Reading; readonly known?: AccountRegistry["known"] };
 
-const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string) => Effect.Effect<Executor, SessionUnavailable>, { journal = Layer.empty, reading = (current) => current }: Stage = {}) =>
+const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string) => Effect.Effect<Executor, SessionUnavailable>, { journal = Layer.empty, reading = (current) => current, known = unreadRegistry.known }: Stage = {}) =>
   Effect.gen(function* () {
     const source = sourceWith(accounts);
     const root = installation();
@@ -60,7 +60,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
     const read = Layer.effect(AccountSource)(Effect.map(AccountSource, (held) => ({ ...held, current: reading(held.current) }))).pipe(Layer.provide(enrolment));
     const services = yield* Layer.build(
       layerPlatformDispatcher.pipe(
-        Layer.provide(journal),
+        Layer.provide(Layer.merge(journal, Layer.succeed(AccountRegistry)({ ...unreadRegistry, known }))),
         Layer.provideMerge(Layer.merge(layerAccounts, layerSettings)),
         Layer.provideMerge(Layer.mergeAll(platformAt(root).platform, enrolment, read)),
         Layer.provide(Layer.succeed(Unicode)(unicode)),
@@ -438,7 +438,7 @@ describe("a kept session of an account", () => {
     expect(observed).toEqual({ next: expect.objectContaining({ id: "c-2" }), late: expect.objectContaining({ id: "c-1" }) });
   });
 
-  test("answers a call that a new sign-in overtakes at any step before it begins in its session, and sends its message once", async () => {
+  test("answers a call that a new sign-in overtakes at any step before it begins in its session, also when the account was signed out until then, and sends its message once", async () => {
     const site = fixtureSite();
     const whole = haltedAt(0);
     let leasedAt = 0;
@@ -446,11 +446,13 @@ describe("a kept session of an account", () => {
       leasedAt ||= whole.steps();
       return site.executor;
     });
-    const answers = await run(
+    const { answers, marked } = await run(
       Effect.gen(function* () {
         const connections = { a: 1, b: 1 };
+        let signedOut = false;
         const signedIn = () => [{ ...enrolled("a"), connection: connections.a }, { ...enrolled("b"), connection: connections.b }];
-        const { call, grant, source } = yield* composed(signedIn(), () => leased);
+        const known = Effect.sync(() => signedIn().map(({ account, connection }, at) => ({ account, integration, number: at + 1, placement: "device", held: { _tag: "Active", connection, signedOut, checkpoint: false, unauthorizedAt: undefined } as const })));
+        const { call, grant, source } = yield* composed(signedIn(), () => leased, { known });
         yield* grant(everyAccount);
         yield* Effect.all([call(profile, "whoami", { account: "a" }), call(profile, "whoami", { account: "b" })]);
         const sending = (account: string, text: string, { scheduler }: ReturnType<typeof haltedAt>) => Effect.provideService(call(profile, "send_message", { account, ...message(text) }), Scheduler.Scheduler, scheduler);
@@ -476,11 +478,22 @@ describe("a kept session of an account", () => {
             seen.push({ answer, sent: site.mutations() - sent });
           } else begun = step;
         }
-        return seen;
+        signedOut = true;
+        const without = yield* call(profile, "whoami", { account: "a" });
+        const halted = haltedAt(overtaken);
+        const late = yield* Effect.forkChild(sending("a", "signed out until then", halted));
+        yield* Effect.raceFirst(Effect.promise(() => halted.reached), Fiber.await(late));
+        signedOut = false;
+        connections.a += 1;
+        yield* SubscriptionRef.set(source, signedIn());
+        yield* call(profile, "whoami", { account: "a" });
+        halted.resume();
+        return { answers: seen, marked: { without, late: yield* Fiber.join(late) } };
       }),
     );
     expect(answers.length).toBeGreaterThan(0);
     for (const answer of answers) expect(answer).toEqual({ answer: { id: expect.any(String) }, sent: 1 });
+    expect(marked).toEqual({ without: expect.objectContaining({ _tag: "SignedOut" }), late: { id: expect.any(String) } });
   });
 
   test("follows who is signed in: a call is signed out while nobody is, and answered once the person is back", async () => {

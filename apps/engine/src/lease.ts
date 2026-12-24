@@ -10,12 +10,13 @@ import { type Executor, type ExecutorFailure, type Identity, type LeaseFailure, 
 import { compileRecipe } from "@ownmcp/core/recipe";
 import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
 import { ChildProcessSpawner } from "effect/process";
-import { AccountSource, Recipes } from "./accounts.ts";
+import { AccountRegistry, AccountSource, Recipes } from "./accounts.ts";
 import { removed } from "./browser-folder.ts";
 import { Candidates } from "./candidates.ts";
 import { AccountLease, ChromeMissing, FolderKept, NoSignIn, type SignInReport, type SignInWindow, type WindowEnd, type WindowFailure, WindowOpen } from "./dispatch.ts";
 import { reported } from "./identity.ts";
 import { FenceStore } from "./platform.ts";
+import { watchingAt } from "./witness.ts";
 
 export type Tab = { readonly origin: string; readonly subject: string; readonly evaluate: (expression: string) => Effect.Effect<unknown, SessionUnavailable> };
 
@@ -264,6 +265,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const source = yield* AccountSource;
       const recipes = yield* Recipes;
       const candidates = yield* Candidates;
+      const registry = yield* AccountRegistry;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const lifetime = yield* Scope.fork(yield* Effect.scope, "parallel");
       const stopping = yield* Deferred.make<void>();
@@ -305,7 +307,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               const proof = compiled.success.probes[origin];
               if (proof === undefined) return yield* Effect.die(new Error(`The recipe of ${recipe.value.document.id} declares no probe for ${origin}.`));
               const identity: Identity | undefined = anonymous ? { _tag: "Anonymous" } : subject === undefined ? undefined : { _tag: "Subject", subject };
-              return { origin, identity, proof };
+              return { origin, identity, proof, watching: watchingAt(origin, recipe.value, registry, account) };
             }),
           );
           return { anonymous, bindings, layout: accountLayout(data, known.folder) };
@@ -369,11 +371,11 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             if (anonymous) yield* Effect.mapError(Scope.provide(foreignPages(chrome, own, end, beside), scope), () => unavailable);
             yield* Effect.mapError(Scope.provide(lostTab(chrome, tabs, end, beside), scope), () => unavailable);
             if (process.platform === "darwin") yield* loadExtension(chrome, layout, account);
-            for (const { origin, identity, proof } of bindings) {
+            for (const { origin, identity, proof, watching } of bindings) {
               const tab = yield* tabPlace.open(chrome, origin, unavailable, own);
               tabs.add(tab.targetId);
               if (identity?._tag === "Subject") yield* signIn({ origin, subject: identity.subject, evaluate: tab.evaluate });
-              const { identify, executorFor } = yield* bindAppChromeTab({ generation: chrome, current, target: tab.targetId, targetType: tabPlace.targetType, account, origin, proof, moved: Effect.asVoid(Effect.forkIn(end, beside)) });
+              const { identify, executorFor } = yield* bindAppChromeTab({ generation: chrome, current, target: tab.targetId, targetType: tabPlace.targetType, account, origin, proof, ...watching, moved: Effect.asVoid(Effect.forkIn(end, beside)) });
               identities.set(origin, reported(identify, unavailable));
               if (identity !== undefined) executors.set(origin, watched(executorFor(identity), end, running, beside));
             }
