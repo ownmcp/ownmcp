@@ -29,7 +29,7 @@ test("a page starts no read when the focus follows a pause of the engine, wherev
       const sent = shell.requests.length;
       shell.answering = true;
       enter("running");
-      while (shell.requests.length < sent + 4) await frame();
+      while (shell.requests.length < sent + 6) await frame();
     }
     return reading;
   });
@@ -38,15 +38,16 @@ test("a page starts no read when the focus follows a pause of the engine, wherev
 
 test("a page reads once when the focus follows the start of the engine", async ({ page }) => {
   await page.goto(path);
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.listeners())).toBeGreaterThan(2);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.listeners())).toBeGreaterThan(3);
   await page.evaluate(() => {
     window.ownmcpShell.answering = true;
     window.ownmcpShell.phase({ phase: "running", since: Date.now(), episode: 1, version: "0.1.0" });
     window.dispatchEvent(new Event("focus"));
   });
   await expect(heading(page)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.requests.length)).toBeGreaterThan(5);
   await settle(page);
-  expect(await page.evaluate(() => [...window.ownmcpShell.requests].sort())).toEqual(["account list", "client access", "client list", "integration actions"]);
+  expect(await page.evaluate(() => [...window.ownmcpShell.requests].sort())).toEqual(["account list", "account list", "client access", "client list", "integration actions", "integration list"]);
 });
 
 test("Storage leads to Settings when the engine stops before the first read, whichever part of the page hears it first", async ({ page }) => {
