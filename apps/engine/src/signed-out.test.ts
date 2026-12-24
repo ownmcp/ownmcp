@@ -167,7 +167,7 @@ describe("an account whose site shows a security check or a login page", () => {
     expect({ seen, warnings, rests: browser.rests(), state: await stateOf() }).toEqual({ seen: { value: ["AccountCheckpoint", "AccountCheckpoint", "SignedOut"], requests: ["GET /session", "GET /session", "GET /session"], starts: 0 }, warnings: 3, rests: 0, state: "active" });
   });
 
-  test.each(["AccountCheckpoint", "SignedOut"] as const)("on a disk that gets full under the probe answers %s, sends nothing while the disk is full, and is marked by the next probe once there is space", (mark) =>
+  test.each(["AccountCheckpoint", "SignedOut"] as const)("%s on a disk that gets full under the probe is not stored: the call names the full disk, nothing leaves while it is full, and the next probe marks the account once there is space", (mark) =>
     onDisk(`signed-out-${mark}`, async (disk) => {
       const { browser, call, during, engine, probed, stateOf } = await worldOf("full", guarded, disk);
       browser.script.probe = Effect.sync(() => {
@@ -183,7 +183,7 @@ describe("an account whose site shows a security check or a login page", () => {
       const state = await stateOf();
       await engine().stop();
       expect({ seen, full, unmarked, next, marked, state }).toEqual({
-        seen: { value: mark, requests: ["GET /session"], starts: 0 },
+        seen: { value: "StorageFull", requests: ["GET /session"], starts: 0 },
         full: { value: ["StorageFull", "StorageFull"], requests: [], starts: 0 },
         unmarked: "active",
         next: { value: mark, requests: ["GET /session"], starts: 0 },
