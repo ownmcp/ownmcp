@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,7 +12,7 @@ import { secrets } from "../test/log-engine.ts";
 import { servicesAt } from "../test/mirror-start.ts";
 import { actionOver, callAction, childEnvironment, childTarget, cliChild, fixtureStores, grantOver, installationServedAt, integration, mcpAt, seedAccounts, servesFrom, testEndpoint } from "../test/platform-engine.ts";
 import type { Endpoint } from "./endpoint.ts";
-import { connectionErrorBurst, engineErrorBurst, errorWindow, limitedConnection, limitedEngine } from "./log.ts";
+import { connectionErrorBurst, engineErrorBurst, errorWindow, limitedConnection, limitedEngine, lineLength, lineOf } from "./log.ts";
 import { settingsFile } from "./platform.ts";
 import { callerOver } from "./rpc.ts";
 import { endMarker } from "./session.ts";
@@ -395,6 +395,58 @@ test("an error that nothing caught has ~ in place of the home folder", async () 
   const { log } = await spawned({ end: "path", home, root: path.join(home, "data") });
   const written = await log;
   expect({ line: written.split("\n").find((line) => line.startsWith("An error that nothing caught")), leaked: written.includes("SECRET") }).toEqual({ line: expect.stringContaining(`EndpointUnsafe: ${path.join("~", "data")} is not private`), leaked: false });
+});
+
+describe("a line of the log", () => {
+  const line = lineOf("linux", ["/home/dan"]);
+
+  test("has ~ in place of a home folder that lies across its end", () => {
+    const text = `${"x".repeat(lineLength - 9)} `;
+    expect(line(`${text}/home/dan/data`)).toBe(`${text}~/data`);
+    expect(line(`${text}/home/dan/data/accounts.sqlite`)).toBe(`${text}~/data/a...`);
+  });
+
+  test("stays as it is when it is written a second time", () => {
+    const written = line("first\nsecond\u2028third");
+    expect([written, line(written)]).toEqual(["first\\u000asecond\\u2028third", written]);
+  });
+
+  test("has room for twice the longest trace, six errors with five places each", () => {
+    const failsWithFiveNamedPlaces = (cause: unknown) => {
+      const inTheStoreOfTheAccount = () => {
+        throw Object.assign(new Error("", { cause }), { name: "SqliteTransactionError", code: "SQLITE_CONSTRAINT_FOREIGNKEY", errno: 787, osErrno: 112, operation: "transaction" });
+      };
+      const inTheJournalOfTheDevice = () => {
+        inTheStoreOfTheAccount();
+      };
+      const inTheSessionOfTheCaller = () => {
+        inTheJournalOfTheDevice();
+      };
+      const inTheTurnOfTheAccount = () => {
+        inTheSessionOfTheCaller();
+      };
+      inTheTurnOfTheAccount();
+    };
+    const chained = Array.from({ length: 6 }).reduce<unknown>((cause) => {
+      try {
+        failsWithFiveNamedPlaces(cause);
+      } catch (error) {
+        return error;
+      }
+    }, undefined);
+    const trace = traceOf(chained);
+    expect({ errors: trace.split(", caused by ").length, places: trace.split(" at ").length - 1, fits: trace.length * 2 <= lineLength }).toEqual({ errors: 6, places: 30, fits: true });
+  });
+
+  test.each([
+    ["a warning", "long"],
+    ["an error that nothing caught", "long path"],
+  ])("is the whole of %s with a line break and 10,000 characters, and ends at the limit", async (_, end) => {
+    const { child, log } = await spawned({ end });
+    await child.stdin.end();
+    const lines = (await log).split("\n").filter((written) => written.includes("xxx"));
+    expect(lines.map((written) => [written.includes("first\\u000axxx"), written.length])).toEqual([[true, lineLength + "...".length]]);
+  });
 });
 
 const failure = /RangeError at .*log-engine\.ts:\d+:\d+/;
