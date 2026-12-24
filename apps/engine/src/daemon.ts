@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
-import { catalog, type CatalogError, type StoreName, toRefusal } from "@ownmcp/contracts/errors";
+import { catalog, type CatalogError, type StoreName, type ToolResultError, toRefusal } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { checkGrant, type CurrentTool, grantDenied, listed, type Resource } from "@ownmcp/core/grant";
@@ -40,7 +40,9 @@ import { SupervisorChannel } from "./supervised.ts";
 import { Transport } from "./transport.ts";
 import { version } from "./version.ts";
 
-const shutdownGrace = "5 seconds";
+const answersWithin = "4500 millis";
+
+const refusalsWithin = "500 millis";
 
 export const Broken = Context.Reference<Effect.Effect<void>>("ownmcp/engine/Broken", { defaultValue: () => Effect.never });
 
@@ -255,9 +257,9 @@ export type OwnInstallation = Effect.Effect<string, CatalogError>;
 const readAtStart = (installation: OwnInstallation) =>
   Effect.catch(Effect.asVoid(installation), (error) => Effect.logError(`every assistant is refused, because the installation id cannot be read: ${error._tag}`));
 
-const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, stopping: Deferred.Deferred<void>) =>
+const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, stopping: Deferred.Deferred<void>, cutting: Deferred.Deferred<void>) =>
   Effect.gen(function* () {
-    const { catalog, dispatcher, desktopControl, provider } = yield* toolbox;
+    const { catalog, dispatcher, desktopControl, provider, reads } = yield* toolbox;
     const profiles = yield* Profiles;
     const accounts = yield* Accounts;
     const platform = yield* PlatformTools;
@@ -301,6 +303,9 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl))
         : Effect.flatMap(profiles.grant(stdio(profile)), (grant) => Effect.map(grantedTo(grant), (decision) => decision.visible(name)));
 
+    const untilCut = <A, E, R>(tool: string, work: Effect.Effect<A, E, R>) =>
+      Effect.raceFirst(work, Effect.andThen(Deferred.await(cutting), Effect.fail<ToolResultError>({ _tag: reads(tool) ? "EngineStopped" : "OutcomeUnknown" })));
+
     const frontOf = (profile: string, connection: Connection, onError: (error: Error) => void): Front => ({
       ...front,
       onError,
@@ -308,7 +313,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
       dispatcher: {
         dispatch: (call) => {
           const work = Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile));
-          return provider(call.tool) ? work : Effect.flatMap(Effect.forkDetach(connection.during(grantDenied)(work)), Fiber.join);
+          return untilCut(call.tool, provider(call.tool) ? work : Effect.flatMap(Effect.forkDetach(connection.during(grantDenied)(work)), Fiber.join));
         },
       },
       onClient: (name) => profiles.used(profile, name),
@@ -381,6 +386,7 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
       const transport = yield* Transport;
       const log = Effect.runForkWith(yield* Effect.context<never>());
       const stopping = yield* Deferred.make<void>();
+      const cutting = yield* Deferred.make<void>();
       const started = yield* Deferred.make<void>();
       const listening = yield* Scope.fork(yield* Effect.scope);
       const admitted = yield* FiberSet.make<void>();
@@ -388,7 +394,7 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
       const listen = Scope.provide(transport.listen(where, (duplex) => void run(Effect.flatMap(Deferred.await(ready), (serve) => serve(duplex))), (error) => void log(Effect.logError(error))), listening);
       const served = Effect.provide(
         Effect.gen(function* () {
-          const serve = yield* serving(toolbox, installation, stopping);
+          const serve = yield* serving(toolbox, installation, stopping, cutting);
           yield* Deferred.succeed(started, undefined);
           yield* Deferred.succeed(ready, serve);
           yield* Effect.logInfo(`listening on ${where.path}`);
@@ -398,7 +404,11 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
           yield* Effect.logInfo(`stopping on ${yield* Effect.raceAllFirst(reasons)}`);
           yield* Scope.close(listening, Exit.void);
           yield* Deferred.succeed(stopping, undefined);
-          yield* Effect.timeoutOption(Effect.andThen(FiberSet.awaitEmpty(admitted), writesSettled), shutdownGrace);
+          const settled = Effect.andThen(FiberSet.awaitEmpty(admitted), writesSettled);
+          if (Option.isNone(yield* Effect.timeoutOption(settled, answersWithin))) {
+            yield* Deferred.succeed(cutting, undefined);
+            yield* Effect.timeoutOption(settled, refusalsWithin);
+          }
           const abandoned = yield* SubscriptionRef.get(yield* RunningWrites);
           if (abandoned > 0) yield* Effect.logWarning(`writes still running at the stop: ${abandoned}`);
           yield* FiberSet.clear(admitted);

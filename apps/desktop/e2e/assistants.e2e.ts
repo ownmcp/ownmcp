@@ -210,6 +210,23 @@ test.describe("the accounts of an assistant", () => {
     await expect(page.getByRole("alert")).toHaveCount(0);
   });
 
+  for (const read of ["account list", "client access"]) {
+    test(`stay in place when the engine stops during ${read}, under the line that says so, until the next good read`, async ({ page }) => {
+      await open(page, { accounts: [held("LinkedIn")] });
+      const icons = row(page, "Claude Code").getByRole("img");
+      await expect(icons).toHaveCount(1);
+      await page.evaluate((tag) => void (window.ownmcpShell.interrupting = [tag]), read);
+      await reread(page);
+      await expect(page.getByRole("alert")).toContainText("OwnMCP stopped or restarted before it answered.");
+      await settle(page);
+      await expect(icons).toHaveCount(1);
+      await page.evaluate(() => void (window.ownmcpShell.interrupting = []));
+      await reread(page);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      await expect(icons).toHaveCount(1);
+    });
+  }
+
   test("stay in place when the engine pauses in the middle of a read", async ({ page }) => {
     await open(page, { accounts: [held("LinkedIn")] });
     const icons = row(page, "Claude Code").getByRole("img");
