@@ -214,6 +214,7 @@ describe("building a train", () => {
   test("refuses more than ten pull requests, none and the same one twice", async () => {
     const eleven = Array.from({ length: 11 }, (_, index) => ({ number: index + 1, head: first }));
     for (const goes of [eleven, [], [...both(), { number: 1, head: first }]]) await expect(build(state.depot, goes, day)).rejects.toThrow("Name 1 to 10 different pull requests.");
+    await expect(build(state.depot, eleven.slice(1), day)).rejects.toThrow("unexpected request");
   });
 });
 
@@ -226,6 +227,7 @@ describe("landing a train", () => {
     await landBoth();
     expect(state.written).toEqual([1, 2].map(text).map(({ number, subject, body }) => ({ number, subject, body })));
     expect(await treeOf(state.remote, "main")).toBe(tree);
+    expect(state.printed).toContain(`main ${await state.main()} has the expected tree ${tree}.`);
     expect(state.pulls.get(440)?.state).toBe("closed");
     expect(await state.branches()).toEqual([]);
     expect(state.printed.filter((line) => /^#[12] [0-9a-f]{40} tree [0-9a-f]{40} \d{4}-/u.test(line))).toHaveLength(2);
@@ -244,6 +246,7 @@ describe("landing a train", () => {
   test.each([true, false])("says that every member landed when GitHub gives an error for the close, applied: %p", async (applied) => {
     await build(state.depot, both(), day);
     await expect(land(unanswered(applied), 440, [text(1), text(2)])).rejects.toThrow("GitHub answered 502.\nEvery member landed.");
+    expect(state.printed).not.toContain("#440 is closed.");
     await close(state.depot, 440);
     expect(state.pulls.get(440)?.state).toBe("closed");
     expect(await state.branches()).toEqual([]);
@@ -355,6 +358,22 @@ describe("landing a train", () => {
     await landBoth();
     expect(await treeOf(state.remote, "main")).toBe(expected);
     expect(state.printed).toContain(`main moved: the landing gives the tree ${expected}, and the train was tested with ${tested}.`);
+  });
+
+  test("says that every member landed when main moves right after the last one", async () => {
+    await build(state.depot, both(), day);
+    const put: Depot["put"] = async (url, body) => {
+      const answer = await state.depot.put(url, body);
+      if (state.written.length === 2) {
+        await state.git(join(root, "work"), "fetch", "-q", state.remote, "main");
+        await state.push("main", "FETCH_HEAD", { "other.txt": "other\n" });
+      }
+      return answer;
+    };
+    await expect(land({ ...state.depot, put }, 440, [text(1), text(2)])).rejects.toThrow('Every member landed. Run "bun scripts/train.ts close 440"');
+    await close(state.depot, 440);
+    expect(state.pulls.get(440)?.state).toBe("closed");
+    expect(await state.branches()).toEqual([]);
   });
 
   test("names one tree only when main did not move", async () => {
