@@ -16,13 +16,6 @@ const automated: Known = {
   signals: ["L2 page webdriver", "L2 cross-origin iframe webdriver"],
 };
 
-const consoleObserved: Known = {
-  id: "K6",
-  reason: "The executor enables the Runtime domain when it binds a tab",
-  decision: "open",
-  signals: ["L2 an error logged at load runs Error.prepareStackTrace", "L2 console runs Error.prepareStackTrace"],
-};
-
 type PerSystem<A> = { readonly [system in NodeJS.Platform]?: ReadonlyArray<A> };
 
 export const knownInReadTab: PerSystem<Known> = {
@@ -43,9 +36,8 @@ export const knownInReadTab: PerSystem<Known> = {
     },
     { id: "K4", reason: "The metrics override of the hidden target also sets the available height", decision: "open", signals: ["L2 available screen size"] },
     { id: "K5", reason: "The hidden target is created at the address of the site", decision: "open", signals: ["L1 navigation: header sec-fetch-user"] },
-    consoleObserved,
   ],
-  linux: [automated, consoleObserved],
+  linux: [automated],
 };
 
 export const knownInWindow: PerSystem<Known> = { darwin: [automated], linux: [automated] };
