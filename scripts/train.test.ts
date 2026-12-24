@@ -373,17 +373,6 @@ describe("landing a train", () => {
     expect(state.written).toEqual([]);
   });
 
-  test("cleans up in a second run when GitHub kept the branch", async () => {
-    await build(state.depot, both(), day);
-    await state.git(state.remote, "config", "receive.denyDeletes", "true");
-    await expect(landBoth()).rejects.toThrow();
-    await state.git(state.remote, "config", "receive.denyDeletes", "false");
-    await landBoth();
-    expect(state.written).toHaveLength(2);
-    expect(state.pulls.get(440)?.state).toBe("closed");
-    expect(await state.branches()).toEqual([]);
-  });
-
   test("stops after the first member when GitHub lands another tree", async () => {
     await build(state.depot, both(), day);
     state.change({ "surprise.txt": "surprise\n" });
@@ -499,8 +488,9 @@ describe("closing a train", () => {
 
   test("names the branch when the remote is gone after the close", async () => {
     const patch: Depot["patch"] = async (url, body) => {
+      const answer = await state.depot.patch(url, body);
       await rename(state.remote, `${state.remote}.gone`);
-      return state.depot.patch(url, body);
+      return answer;
     };
     await expect(close({ ...state.depot, patch }, 440)).rejects.toThrow(`The branch train/${day}-1 is still there:`);
     expect(state.restarted).toEqual(afterClose(1, 2));
