@@ -1,7 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
-import { settle } from "./fixture.ts";
+import { resize, settle } from "./fixture.ts";
 
 const mockedShell = async () => {
   const result = await build({
@@ -696,18 +696,18 @@ test("the sidebar toggle stays clear of the macOS window buttons in every frame 
 
 test("the sidebar toggle takes the focus when a resize or the shortcut hides the focused entry", async ({ page }) => {
   const trigger = page.locator('[data-sidebar="trigger"]');
-  await page.setViewportSize(narrow);
+  await resize(page, narrow);
   await expect(page.locator('[data-mobile="true"]')).toBeAttached();
   await trigger.focus();
   await page.keyboard.press("Enter");
   await expect(page.locator('[role="dialog"]')).toBeFocused();
-  await page.setViewportSize({ width: 1120, height: 720 });
+  await resize(page, { width: 1120, height: 720 });
   await expect(page.locator('[data-mobile="true"]')).toHaveCount(0);
   await expect(trigger).toBeFocused();
   await page.locator('nav[aria-label="Sections"] a').first().focus();
-  await page.setViewportSize(narrow);
+  await resize(page, narrow);
   await expect(trigger).toBeFocused();
-  await page.setViewportSize({ width: 1120, height: 720 });
+  await resize(page, { width: 1120, height: 720 });
   await expect(page.locator('[data-mobile="true"]')).toHaveCount(0);
   await page.locator('nav[aria-label="Sections"] a').first().focus();
   await page.keyboard.press("Control+b");
@@ -721,14 +721,14 @@ test("a resize leaves the focus alone after the user clicks outside the sidebar"
   await page.locator('nav[aria-label="Sections"] a').first().focus();
   await page.mouse.click(960, 655);
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
-  await page.setViewportSize(narrow);
+  await resize(page, narrow);
   await expect(page.locator('[data-mobile="true"]')).toBeAttached();
   await page.evaluate(() => new Promise((resolve) => { let frames = 12; const next = () => (--frames > 0 ? requestAnimationFrame(next) : resolve(null)); requestAnimationFrame(next); }));
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 });
 
 test("the narrow sidebar sheet takes the focus, keeps the page behind it out of reach and closes on Escape", async ({ page }) => {
-  await page.setViewportSize({ width: 600, height: 480 });
+  await resize(page, { width: 600, height: 480 });
   await expect(page.locator('[data-mobile="true"]')).toBeAttached();
   const trigger = page.locator('[data-sidebar="trigger"]');
   await trigger.focus();
