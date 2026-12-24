@@ -582,6 +582,7 @@ for (const { name, path, tags, content } of pages) {
       await running(page);
       await expect(content(page)).toBeVisible();
       await expect(line(page)).toHaveCount(0);
+      await expect.poll(() => reads(page, tags)).toEqual(once);
       await settle(page);
       expect(await reads(page, tags)).toEqual(once);
     });
@@ -642,6 +643,7 @@ for (const { name, path, tags, content } of pages) {
       await page.goto(path);
       await running(page);
       await expect(content(page)).toBeVisible();
+      await expect.poll(() => reads(page, tags)).toEqual(once);
       await enter(page, "stopped");
       await expect(page.getByRole("alert")).toHaveText(stopped);
       await expect(content(page)).toBeVisible();
