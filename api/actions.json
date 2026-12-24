@@ -188,7 +188,8 @@
                       "signed_out",
                       "account_disconnected",
                       "account_deleting",
-                      "account_unsupported"
+                      "account_unsupported",
+                      "integration_not_installed"
                     ]
                   }
                 },
@@ -1882,6 +1883,9 @@
                     "deleting",
                     "unsupported"
                   ]
+                },
+                "integrationInstalled": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -1889,7 +1893,8 @@
                 "label",
                 "integration",
                 "executionPlacement",
-                "state"
+                "state",
+                "integrationInstalled"
               ],
               "additionalProperties": false
             }

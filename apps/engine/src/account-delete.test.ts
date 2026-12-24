@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { accountLayout } from "@ownmcp/browser/profile";
 import { AccountList } from "@ownmcp/contracts/grant";
 import { Effect, Schema } from "effect";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, fixtureSite } from "../test/platform-engine.ts";
-import { answerOf, assistantAt, closeAll, decodeAttempts, grantedIn, joinedIn, startedAt } from "../test/registered-accounts.ts";
+import { answerOf, assistantAt, closeAll, decodeAttempts, grantedIn, joinedIn, startedAt, withLostIn } from "../test/registered-accounts.ts";
+import { filledStoresIn, foldersIn, inFenceFile, keysIn } from "../test/saved-accounts.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 
 afterEach(closeAll);
@@ -77,6 +79,33 @@ describe("account delete-data", () => {
       deleted: { account, state: "erased", classes: [{ name: "mirror", result: "erased" }] },
       gone: "GrantDenied",
       left: [other],
+    });
+  });
+
+  test("an account whose integration is not installed refuses while it is connected, loses its store, key, folder and row once it is disconnected, and leaves the other account whole", async () => {
+    const root = scratch("delete-without-recipe");
+    const { kept, lost } = await withLostIn(root);
+    for (const account of [kept, lost]) {
+      const folder = accountLayout(root, String(inFenceFile(root, `SELECT folder FROM identity WHERE account = '${account}'`)[0]?.[0])).root;
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path.join(folder, "profile"), account);
+    }
+    const held = () => ({ stores: filledStoresIn(root).toSorted(), keys: keysIn(root), folders: foldersIn(root).toSorted(), people: inFenceFile(root, "SELECT account FROM identity ORDER BY account").flat() });
+    const before = held();
+    const { target, stop } = await startedAt(root, () => Effect.succeed(fixtureSite().executor));
+    const erase = () => answerOf(actionOver(target, "account delete-data", { account: lost, classes: ["mirror", "browser"] }));
+    const connected = await erase();
+    await callAction(target, "account disconnect", { account: lost });
+    const deleted = await erase();
+    const listed = selectorsIn(await callAction(target, "account list", {}));
+    await stop();
+    const all = (accounts: Array<string>) => ({ stores: accounts, keys: accounts, folders: accounts, people: accounts });
+    expect({ before, connected, deleted, listed, after: held() }).toEqual({
+      before: all([kept, lost].toSorted()),
+      connected: ["InputInvalid", ["/account"]],
+      deleted: { account: lost, state: "erased", classes: ["mirror", "browser"].map((name) => ({ name, result: "erased" })) },
+      listed: [kept],
+      after: all([kept]),
     });
   });
 });
