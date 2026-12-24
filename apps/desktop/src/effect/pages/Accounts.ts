@@ -175,9 +175,11 @@ export const AccountsNoDeps = Html.component({
         refusal: known.accounts === null ? refusal : standing(change.refusal ?? refusal, known),
         step: accounts.some(({ selector, state }) => selector === asked && removable(state)) ? step : "closed",
       });
-      const row = accounts.find((held) => held.selector === focused?.account && ((focused.part === "step" && !hasStep(known, held)) || (focused.part === "more" && !removable(held.state)) || (focused.part === "about" && signInFor(known, { integration: held.integration, account: held.selector }) === null)));
+      const left = focused !== null && !lines(known).some(({ target }) => rowName(target) === focused.account);
+      const next = accounts.find((held) => left && removable(held.state) && rowName({ integration: held.integration, account: null }) === focused?.account);
+      const row = next ?? accounts.find((held) => held.selector === focused?.account && ((focused.part === "step" && !hasStep(known, held)) || (focused.part === "more" && !removable(held.state)) || (focused.part === "about" && signInFor(known, { integration: held.integration, account: held.selector }) === null)));
       if (row !== undefined) return evolved.run(HtmlCommand.focus(Row.at(row.selector), () => AccountsMessage.FocusedRow()));
-      return focused === null || lines(known).some(({ target }) => rowName(target) === focused.account) ? evolved : evolved.run(FocusAfterSignIn.make({ opener: openers.add, account: null }).pipe(Command.asNoop));
+      return left ? evolved.run(FocusAfterSignIn.make({ opener: openers.add, account: null }).pipe(Command.asNoop)) : evolved;
     };
     return AccountsMessage.match(message, {
       Changed: ({ known, focused }) => listed(known, focused, {}),

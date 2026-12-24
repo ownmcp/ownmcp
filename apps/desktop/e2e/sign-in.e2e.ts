@@ -341,6 +341,17 @@ test.describe("a hidden sign-in", () => {
     await expect(first).toBeFocused();
   });
 
+  test("of a new account that connects takes the focus from Continue to the row of that account", async ({ page }) => {
+    const { row, dialog, step } = await connecting(page);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await step("New account").focus();
+    await enroll(page, [alex("active")], oneSite);
+    await move(page, connected("linkedin-1"));
+    await expect(row("New account")).toHaveCount(0);
+    await expect(row("alex-morgan").getByRole("link")).toBeFocused();
+  });
+
   test("lets every other page load while its follow waits", async ({ page }) => {
     await page.addInitScript(() => (window.ownmcpShell.followsWithin = 25_000));
     await repairing(page);
