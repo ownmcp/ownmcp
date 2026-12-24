@@ -78,6 +78,7 @@ export const connectAccount = (request: AccountConnectRequest) =>
 
 export const deleteAccountData = ({ account, classes }: DataDeletionRequest) =>
   Effect.gen(function* () {
+    if ((yield* Principal)._tag !== "Owner") return yield* Effect.fail(grantDenied);
     yield* managed(account);
     const permitted = Effect.provideContext(Effect.asVoid(managed(account)), yield* Effect.context<Effect.Services<ReturnType<typeof managed>>>());
     const answer = yield* (yield* AccountData).erase(account, classes, permitted);
