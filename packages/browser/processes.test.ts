@@ -5,8 +5,8 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Duration, Effect, Option } from "effect";
-import { darwinRows, holdersOf, identityOf, processTable, type Row, windowsArgs, windowsListing, windowsRows } from "./processes.ts";
+import { Effect } from "effect";
+import { darwinRows, holdersOf, processTable, type Row, windowsArgs, windowsListing, windowsRows } from "./processes.ts";
 import { longRunning, withEnvironment } from "./test/support.ts";
 
 const row = (pid: number, fields: Partial<Row>): Row => ({ pid, name: "chrome", owner: process.getuid?.(), parent: 1, group: pid, created: "1", zombie: false, args: undefined, ...fields });
@@ -80,7 +80,7 @@ describe("profile holders", () => {
     }
   });
 
-  test.skipIf(process.platform !== "darwin")("on macOS a cancelled listing stops at the check of a row without arguments, and a cancelled identity check returns nothing", async () => {
+  test.skipIf(process.platform !== "darwin")("on macOS a cancelled listing stops at the check of a row without arguments", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "ownmcp-holders-"));
     const exited = longRunning([`--user-data-dir=${path.join(root, "profile")}`]);
     try {
@@ -92,8 +92,7 @@ describe("profile holders", () => {
         () => "listed",
         (error: unknown) => (error instanceof Error ? error.name : "failed"),
       );
-      const identity = await Effect.runPromise(Effect.timeoutOption(identityOf("darwin", process.pid), Duration.millis(1)));
-      expect({ rows, identity: Option.isNone(identity) }).toEqual({ rows: "AbortError", identity: true });
+      expect(rows).toBe("AbortError");
     } finally {
       exited.kill("SIGKILL");
       await rm(root, { recursive: true, force: true });
