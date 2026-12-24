@@ -27,8 +27,9 @@ const found = async (...runs: readonly Run[]) => {
       jobs: packageJobs,
       now,
       get: async (url) => {
-        if (url === `repos/${repo}/actions/workflows/release.yml/runs?event=pull_request&status=success&created=%3E%3D2026-12-22T14:00:00Z&per_page=100`) {
-          const listed = runs.map(({ branch = "train/2026-12-24-1", repository = repo, tree: tested = tree, conclusion = "success" }, id) => ({ id, event: "pull_request", conclusion, head_sha: `head ${id}`, head_branch: branch, head_repository: { full_name: repository }, head_commit: { id: "a", tree_id: tested } }));
+        const status = /^repos\/ownmcp\/ownmcp\/actions\/workflows\/release\.yml\/runs\?event=pull_request&status=(success|failure)&created=%3E%3D2026-12-22T14:00:00Z&per_page=100$/u.exec(url)?.[1];
+        if (status !== undefined) {
+          const listed = runs.flatMap(({ branch = "train/2026-12-24-1", repository = repo, tree: tested = tree, conclusion = "success" }, id) => conclusion !== status ? [] : ({ id, event: "pull_request", conclusion, head_sha: `head ${id}`, head_branch: branch, head_repository: { full_name: repository }, head_commit: { id: "a", tree_id: tested } }));
           return { body: { total_count: listed.length, workflow_runs: listed }, next: undefined };
         }
         if (url === `repos/${repo}/pulls?state=all&base=main&head=ownmcp:train%2F2026-12-24-1&per_page=100`) {
@@ -54,7 +55,7 @@ test.each<[string, Run]>([
   ["on a branch without the prefix", { branch: "feat/train/1" }],
   ["in a fork", { repository: "fork/ownmcp" }],
   ["into another branch", { base: "feat/base" }],
-  ["that is red", { conclusion: "failure" }],
+  ["that is red", { conclusion: "failure", jobs: [...green, { name: "package ubuntu-latest", conclusion: "failure" }] }],
   ...packageJobs.flatMap((name): readonly [string, Run][] => [
     [`that skipped ${name}`, { jobs: ended(name, "skipped") }],
     [`that got no Mac for ${name}`, { jobs: ended(name, "cancelled") }],
