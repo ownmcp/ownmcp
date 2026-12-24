@@ -4,9 +4,10 @@ import path from "node:path";
 import type { AttemptedBy } from "@ownmcp/contracts/device-activity";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
-import { Deferred, Effect, Fiber, Layer, Logger, Result } from "effect";
+import { Clock, Deferred, Effect, Fiber, Layer, Logger, Result } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
+import { heldClock } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
 import { attemptsPerCaller, DeviceActivity, layerDeviceActivity, observedOrRefused } from "./device-activity.ts";
@@ -18,10 +19,10 @@ const assistant = (profile: string): AttemptedBy => ({ kind: "assistant", profil
 
 const fresh = () => path.join(scratch("device-activity"), "activity.json");
 
-const opened = <A, E>(file: string, use: (activity: DeviceActivity) => Effect.Effect<A, E>) => {
+const opened = <A, E>(file: string, use: (activity: DeviceActivity) => Effect.Effect<A, E>, clock = heldClock(1_000).clock) => {
   const warnings: unknown[] = [];
   const logger = Logger.layer([Logger.make(({ message }) => void warnings.push(message))]);
-  return Effect.runPromise(Effect.flatMap(DeviceActivity, use).pipe(Effect.provide(layerDeviceActivity(file).pipe(Layer.provideMerge(logger))))).then((value) => ({ value, warnings: warnings.length }));
+  return Effect.runPromise(Effect.flatMap(DeviceActivity, use).pipe(Effect.provide(layerDeviceActivity(file).pipe(Layer.provideMerge(logger))), Effect.provideService(Clock.Clock, clock))).then((value) => ({ value, warnings: warnings.length }));
 };
 
 const autostart = (activity: DeviceActivity, by: AttemptedBy, wanted: boolean, change: Effect.Effect<boolean, CatalogError>) =>
@@ -108,6 +109,7 @@ describe("the record of device changes", () => {
         yield* Fiber.join(calls);
         return during;
       }),
+      Clock.Clock.defaultValue(),
     );
     expect({ value, warned: warnings > 0 }).toEqual({ value: [true, false], warned: true });
   });
