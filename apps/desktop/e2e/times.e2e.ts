@@ -248,7 +248,7 @@ test.describe("the section", () => {
     await enroll(page, [alex("disconnected")]);
     await reread(page);
     await expect(section).toHaveCount(0);
-    await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this account");
+    await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this accountConnect again");
   });
 
   test("says in one line that the times did not load", async ({ page }) => {
@@ -284,7 +284,7 @@ test.describe("the hint", () => {
     await enroll(page, [alex("disconnected")]);
     await reread(page);
     await expect(hint).toHaveCount(0);
-    await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this account");
+    await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this accountConnect again");
   });
 
   test("says when the copy did not work", async ({ page }) => {
