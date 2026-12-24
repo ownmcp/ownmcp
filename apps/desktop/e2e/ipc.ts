@@ -1,6 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState, Grant, Principal } from "@ownmcp/contracts/grant";
+import type { LimitChange, LimitEdit, LimitRow } from "@ownmcp/contracts/settings";
 import type { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { checkGrant, listed } from "@ownmcp/core/grant";
 import { Result } from "effect";
@@ -35,6 +36,12 @@ type Kept = "remaining" | ReclaimReceipt["skipped"][number]["reason"];
 
 type Stored = { readonly shown: StorageShown | null; readonly unread: CatalogError | null; readonly keeps: Readonly<Record<string, Kept>>; readonly refusals: Readonly<Record<string, CatalogError>> };
 
+type Limit = Pick<LimitRow, "key" | "name" | "label" | "window" | "configured" | "maximum">;
+
+type LimitSetting = typeof LimitEdit.Type;
+
+type Limited = { readonly rows: readonly Limit[]; readonly unread: CatalogError | null; readonly refused: CatalogError | null };
+
 type Answered = { readonly state: AccountState } | { readonly refused: CatalogError };
 
 export type MockedShell = {
@@ -53,6 +60,7 @@ export type MockedShell = {
   resume: Answered;
   pause: Answered;
   disconnect: Answered;
+  limits: Limited;
   refusing: unknown;
   readonly saves: unknown[];
   readonly resumes: string[];
@@ -62,6 +70,7 @@ export type MockedShell = {
   readonly calls: CatalogCall[];
   readonly writes: CatalogCall[];
   readonly reclaims: StorageReclaim[];
+  readonly limitSets: LimitSetting[];
   readonly phase: (state: EngineState) => void;
   readonly listeners: () => number;
   readonly restarts: () => readonly number[];
@@ -209,6 +218,43 @@ const switched = (account: unknown, answer: Answered, calls: string[]): unknown 
   return { account, state: answer.state };
 };
 
+const unknownAccount = (account: string): CatalogError => ({
+  _tag: "InputInvalid",
+  details: [{ origin: "core", text: "No account of this name is connected on this device." }, { origin: "caller", text: account }],
+  paths: ["/account"],
+});
+
+const limitedOf = (account: unknown): { readonly refused: CatalogError } | Limited => {
+  const { access, limits } = window.ownmcpShell;
+  const held = access.accounts.find(({ selector }) => selector === account);
+  return held?.state === "active" || held?.state === "paused" || held?.state === "signedOut" ? limits : { refused: unknownAccount(String(account)) };
+};
+
+const shownLimits = (account: unknown): unknown => {
+  const held = limitedOf(account);
+  if (!("rows" in held)) return held;
+  if (held.unread !== null) return { refused: held.unread };
+  return { account, limits: held.rows.map((row) => ({ ...row, effective: row.configured.limit, shared: false, spent: 0, remaining: row.configured.limit, scope: "install", resetAt: null })) };
+};
+
+const isLimitSetting = (payload: unknown): payload is LimitSetting => typeof payload === "object" && payload !== null && "key" in payload && "limit" in payload && "expectedRevision" in payload;
+
+const setLimit = (payload: unknown): (typeof LimitChange.Encoded) | { readonly refused: CatalogError } | undefined => {
+  if (!isLimitSetting(payload)) return undefined;
+  const { limits, limitSets } = window.ownmcpShell;
+  limitSets.push(payload);
+  const held = limitedOf(payload.account);
+  if (held.refused !== null) return { refused: held.refused };
+  const row = limits.rows.find(({ key, name }) => key === payload.key && name === (payload.name ?? null));
+  if (row === undefined || payload.limit > row.maximum) return { refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "The limit exceeds the maximum." }], paths: ["/limit"], read: "limit show" } };
+  if (row.configured.revision !== payload.expectedRevision) return { refused: { _tag: "SettingsConflict", read: "limit show" } };
+  if (row.configured.limit === payload.limit) return { status: "unchanged", revision: row.configured.revision };
+  const revision = `${row.configured.revision}+`;
+  window.ownmcpShell.limits = { ...limits, rows: limits.rows.map((other) => (other === row ? { ...row, configured: { limit: payload.limit, revision } } : other)) };
+  const receipt = { change: crypto.randomUUID(), account: payload.account, action: "set", key: row.key, name: row.name, before: row.configured.revision, after: revision, principal: "owner", entry: "local", at: new Date().toISOString(), history: "retained", reverses: null } as const;
+  return { status: "applied", revision, limit: payload.limit, receipt };
+};
+
 let revisions = 1;
 let attempts = 0;
 
@@ -239,6 +285,10 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return switched(channelOf(payload, "account"), window.ownmcpShell.pause, window.ownmcpShell.pauses);
     case "account disconnect":
       return switched(channelOf(payload, "account"), window.ownmcpShell.disconnect, window.ownmcpShell.disconnects);
+    case "limit show":
+      return shownLimits(channelOf(payload, "account"));
+    case "limit set":
+      return setLimit(payload);
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
       if (typeof integration === "string" && window.ownmcpShell.unreadableSites.includes(integration)) return { refused: unknownIntegration(integration) };
@@ -356,6 +406,16 @@ window.ownmcpShell = {
   resume: { state: "active" },
   pause: { state: "paused" },
   disconnect: { state: "disconnected" },
+  limits: {
+    rows: [
+      { key: "class", name: "message", label: "Messages", window: "utcDay", configured: { limit: 20, revision: "message.1" }, maximum: 50 },
+      { key: "class", name: "invite", label: "Connection requests", window: "utcWeek", configured: { limit: 100, revision: "invite.1" }, maximum: 200 },
+      { key: "route", name: "send", label: "Sending", window: "minute", configured: { limit: 6, revision: "send.1" }, maximum: 6 },
+      { key: "day", name: null, label: null, window: "day", configured: { limit: 2000, revision: "day.1" }, maximum: 2000 },
+    ],
+    unread: null,
+    refused: null,
+  },
   refusing: null,
   saves: [],
   resumes: [],
@@ -365,6 +425,7 @@ window.ownmcpShell = {
   calls: [],
   writes: [],
   reclaims: [],
+  limitSets: [],
   phase: (state) => {
     snapshot = state;
     for (const listener of phases.values()) listener.onmessage(state);
@@ -420,7 +481,11 @@ mockIPC((command, payload) => {
       }
       opened += 1;
       connections.set(opened, incoming);
-      return opened;
+      const id = opened;
+      if (!window.ownmcpShell.holding.includes(command)) return id;
+      return new Promise<number>((resolve) => {
+        held = [...held, { tag: command, send: () => resolve(id) }];
+      });
     }
     default:
       return Promise.reject(`The shell has no command ${command}.`);

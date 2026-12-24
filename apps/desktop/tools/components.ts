@@ -7,6 +7,7 @@ import { dropdownMenuContentClass, dropdownMenuItemClass } from "../src/effect/u
 import { scrollAreaClass, scrollAreaScrollbarClass, scrollAreaThumbClass, scrollAreaViewportClass } from "../src/effect/ui/scroll-area.ts";
 import { selectContentClass, selectIconClass, selectItemClass, selectItemIndicatorClass, selectTriggerClass, selectViewportClass } from "../src/effect/ui/select.ts";
 import { sidebarContainerClass, sidebarGapClass, sidebarInnerClass, sidebarInsetClass, sidebarWrapperClass } from "../src/effect/ui/sidebar.ts";
+import { sliderClass, sliderRangeClass, sliderThumbClass, sliderTrackClass } from "../src/effect/ui/slider.ts";
 
 export type Components = Readonly<Record<string, string>>;
 
@@ -75,6 +76,11 @@ const footerPhoneStack = ["flex-col-reverse", "sm:flex-row", "sm:justify-end"];
 
 const plainFooterRow: Difference = { starter: new Set([...footerBar, ...footerPhoneStack]), desktop: new Set(["justify-end"]) };
 
+const inputInThumb: Difference = {
+  starter: new Set(["focus-visible:ring-4", "focus-visible:outline-hidden", "disabled:pointer-events-none", "disabled:opacity-50"]),
+  desktop: new Set(["has-focus-visible:ring-4"]),
+};
+
 const literals = (expression: string) => {
   const file = ts.createSourceFile("class.ts", `(${expression})`, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
@@ -126,6 +132,10 @@ const slots: ReadonlyArray<readonly [name: string, file: string, marker: string,
   ["dialog-description", "dialog/dialog-description.svelte", 'data-slot="dialog-description"', dialogDescriptionClass],
   ["dropdown-menu-content", "dropdown-menu/dropdown-menu-content.svelte", 'data-slot="dropdown-menu-content"', dropdownMenuContentClass],
   ["dropdown-menu-item", "dropdown-menu/dropdown-menu-item.svelte", 'data-slot="dropdown-menu-item"', dropdownMenuItemClass],
+  ["slider", "slider/slider.svelte", 'data-slot="slider"', sliderClass],
+  ["slider-track", "slider/slider.svelte", 'data-slot="slider-track"', sliderTrackClass],
+  ["slider-range", "slider/slider.svelte", 'data-slot="slider-range"', sliderRangeClass],
+  ["slider-thumb", "slider/slider.svelte", 'data-slot="slider-thumb"', sliderThumbClass, inputInThumb],
   ["sidebar-wrapper", "sidebar/sidebar-provider.svelte", 'data-slot="sidebar-wrapper"', sidebarWrapperClass],
   ["sidebar-gap", "sidebar/sidebar.svelte", 'data-slot="sidebar-gap"', sidebarGapClass],
   ["sidebar-container", "sidebar/sidebar.svelte", 'data-slot="sidebar-container"', sidebarContainerClass],
