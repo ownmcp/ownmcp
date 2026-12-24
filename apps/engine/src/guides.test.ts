@@ -49,9 +49,9 @@ describe("the installed guides", () => {
     fs.rmdirSync(local);
     fs.writeFileSync(local, "setup");
     const one = guidesBeside(engine);
-    const startFresh = path.join(folder, "start-fresh.txt");
-    fs.writeFileSync(startFresh, "fresh start");
-    expect({ none, directory, one, both: guidesBeside(engine) }).toEqual({ none: {}, directory: {}, one: { local }, both: { local, startFresh } });
+    const [leaveClient, startFresh] = [path.join(folder, "leave-client.txt"), path.join(folder, "start-fresh.txt")];
+    for (const file of [leaveClient, startFresh]) fs.writeFileSync(file, "guide");
+    expect({ none, directory, one, all: guidesBeside(engine) }).toEqual({ none: {}, directory: {}, one: { local }, all: { local, leaveClient, startFresh } });
   });
 
   test.skipIf(process.platform === "win32")("are not named when a link leads out of the installation", () => {
@@ -63,8 +63,8 @@ describe("the installed guides", () => {
     expect(guidesBeside(engine)).toEqual({});
   });
 
-  test("name every assistant except the two that the app does not offer yet", () => {
-    const text = textOf("local.txt");
+  test.each(["local.txt", "leave-client.txt"])("%s names every assistant except the two that the app does not offer yet", (name) => {
+    const text = textOf(name);
     expect(localClients.map(({ id }) => id).filter((id) => !text.includes(id))).toEqual(["claude-desktop", "grok-terminal"]);
   });
 

@@ -85,6 +85,9 @@
               "local": {
                 "type": "string"
               },
+              "leaveClient": {
+                "type": "string"
+              },
               "startFresh": {
                 "type": "string"
               }
