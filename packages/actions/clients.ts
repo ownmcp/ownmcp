@@ -431,9 +431,13 @@ export const qualifiedBuilds = (qualified: ReadonlyArray<QualifiedOperation>, wa
 export const ConnectRequest = Schema.Struct({
   client: LocalClientId,
   profile: Schema.optionalKey(ProfileId.annotate({ description: "Chooses a new or existing OwnMCP profile that sets what this assistant can use (defaults to its last profile, or the client name on first connect)." })),
+  others: Schema.optionalKey(Schema.Boolean.annotate({ description: "Set to true to give disconnected assistants whose settings still name this profile, or cannot be read, their access back too. Otherwise nothing changes when there is one, and the answer names them." })),
 });
 
-export const UndoRequest = Schema.Struct({ client: LocalClientId });
+export const UndoRequest = Schema.Struct({
+  client: LocalClientId,
+  others: Schema.optionalKey(Schema.Boolean.annotate({ description: "Set to true to disconnect the other assistants on the same profile too. Otherwise nothing changes when there is one, and the answer names them." })),
+});
 
 export const Step = Schema.Struct({
   kind: Schema.Literals(["add", "remove"]),
@@ -459,7 +463,7 @@ const Managed = { state: Schema.Literal("client_managed"), destination: Schema.S
 
 const Registered = { receipt: Schema.String, destination: Schema.String, readiness: Schema.Literal("unverified"), next: Schema.String };
 
-const Access = { profile: Schema.optionalKey(ProfileId), withoutAccess: Schema.optionalKey(ProfileId) };
+const Access = { profile: Schema.optionalKey(ProfileId), withoutAccess: Schema.optionalKey(ProfileId), alsoConnected: Schema.optionalKey(Schema.Array(Schema.String)) };
 
 export const Connected = Schema.Union([
   Schema.Struct({ state: Schema.Literal("applied"), ...Registered, ...Access }),
@@ -471,11 +475,28 @@ export const Connected = Schema.Union([
 
 export type Connected = typeof Connected.Type;
 
-export const Undone = Schema.Union([
-  Schema.Struct({ state: Schema.Literal("removed"), receipt: Schema.String, destination: Schema.String }),
-  Schema.Struct({ state: Schema.Literal("already_absent"), destination: Schema.String, receipt: Schema.optionalKey(Schema.String) }),
-  Schema.Struct({ ...Managed, receipt: Schema.optionalKey(Schema.String) }),
-  Unresolved,
-]);
+const removed = { state: Schema.Literal("removed"), receipt: Schema.String, destination: Schema.String };
+
+const alreadyAbsent = { state: Schema.Literal("already_absent"), destination: Schema.String, receipt: Schema.optionalKey(Schema.String) };
+
+const stillThere = { ...Managed, receipt: Schema.optionalKey(Schema.String) };
+
+export const Undone = Schema.Union([Schema.Struct(removed), Schema.Struct(alreadyAbsent), Schema.Struct(stillThere), Unresolved]);
 
 export type Undone = typeof Undone.Type;
+
+const leftReasons = ["changed", "unreadable", "failed"] as const;
+
+export type LeftReason = (typeof leftReasons)[number];
+
+const endedToo = { alsoDisconnected: Schema.optionalKey(Schema.Array(Schema.String)), closedProfile: Schema.optionalKey(ProfileId), maybeByHand: Schema.optionalKey(ProfileId) };
+
+export const Disconnected = Schema.Union([
+  Schema.Struct({ ...removed, ...endedToo }),
+  Schema.Struct({ ...alreadyAbsent, ...endedToo }),
+  Schema.Struct({ ...stillThere, ...endedToo }),
+  Schema.Struct({ ...Unresolved.fields, ...endedToo }),
+  Schema.Struct({ state: Schema.Literal("entry_left"), reason: Schema.Literals(leftReasons), ...endedToo }),
+]);
+
+export type Disconnected = typeof Disconnected.Type;

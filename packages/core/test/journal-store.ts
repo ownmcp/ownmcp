@@ -73,6 +73,11 @@ export const withJournal = <A, E, R>(file: string, use: (journal: Journal) => Ef
     }),
   ).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer));
 
+export const migrationsBefore = (name: keyof typeof journalMigrations): Migrations => {
+  const all = Object.entries(journalMigrations);
+  return Object.fromEntries(all.slice(0, all.findIndex(([key]) => key === name)));
+};
+
 export const withSql = <A, E, R>(file: string, migrations: Migrations, use: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, R>, generation: "fresh" | "retained" = "retained") =>
   Effect.scoped(Effect.flatMap(open({ path: file, key: journalKey, identity: "dispatch", generation, migrations }), use)).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer));
 

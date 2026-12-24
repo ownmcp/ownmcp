@@ -63,6 +63,7 @@ export const CatalogError = Schema.Union([
     ResultTooLarge: {},
     DesktopAppNotRunning: {},
     InstallationUnavailable: {},
+    AssistantDisconnected: {},
     AccountPaused: {},
     AccountDisconnected: { accounts: Schema.NonEmptyArray(Schema.String) },
     AccountRequired: { choices: Schema.optionalKey(Schema.Array(Schema.String)) },
@@ -207,6 +208,11 @@ export const catalog = {
     summary: "This assistant is set up for another installation of OwnMCP. Run `ownmcp client connect` for it and change its entry as shown.",
     next: askTheUser,
   },
+  AssistantDisconnected: {
+    code: "assistant_disconnected",
+    summary: "The user disconnected this assistant from OwnMCP on purpose. This is no fault, so do not try again. Only the user can connect it again, in the OwnMCP app under Assistants.",
+    next: askTheUser,
+  },
   AccountPaused: { code: "account_paused", summary: "The account is paused.", next: askTheUser },
   AccountDisconnected: {
     code: "account_disconnected",
@@ -317,7 +323,7 @@ export const toRefusal = (error: CatalogError) => {
   return { message: [`${error._tag} (${code}): ${summary}`, ...reasonsOf(error)].join(" "), data: { code, nextAction } };
 };
 
-const outsideToolResults = ["DesktopAppNotRunning", "InstallationUnavailable"] as const;
+const outsideToolResults = ["DesktopAppNotRunning", "InstallationUnavailable", "AssistantDisconnected"] as const;
 
 type OutsideToolResults = (typeof outsideToolResults)[number];
 

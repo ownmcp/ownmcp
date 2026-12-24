@@ -12,6 +12,7 @@ export const accountCopy = {
   copy: "Copy identifier",
   copied: "Copied",
   uncopied: "Copying did not work. Select the identifier and copy it yourself.",
+  hint: (site: string) => `Let ${site} work on weekdays from 9 to 5`,
   gone: "This account is no longer on this device",
   back: "Back to Accounts",
   more: "More",

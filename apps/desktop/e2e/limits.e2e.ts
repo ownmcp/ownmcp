@@ -86,7 +86,7 @@ test.describe("what a person sees", () => {
     }
   });
 
-  for (const state of ["paused", "signedOut"] as const) {
+  for (const state of ["paused", "checkpoint", "signedOut"] as const) {
     test(`an account in the state ${state} keeps its limits, and they can change`, async ({ page }) => {
       await open(page, state);
       await grab(page, "Messages");

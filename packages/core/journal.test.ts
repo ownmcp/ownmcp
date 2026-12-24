@@ -8,7 +8,7 @@ import { TestClock } from "effect/testing";
 import type { Cooldown } from "./executor.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type ListedAttempt, type RoleReservation, type Step } from "./journal.ts";
-import { advance, budgetOf, day, hour, readOf, runAt, start, withJournal, withSql, writeOf } from "./test/journal-store.ts";
+import { advance, budgetOf, day, hour, migrationsBefore, readOf, runAt, start, withJournal, withSql, writeOf } from "./test/journal-store.ts";
 import { periodWindow } from "./windows.ts";
 
 const scratch = async <A>(use: (file: string) => Promise<A>) => {
@@ -174,7 +174,7 @@ describe("multi-key admission", () => {
   });
 
   test("a cooldown from before its source was stored still refuses until its end with an unknown source, and a longer one brings its own", async () => {
-    const { "7_cooldown_source": _, ...before } = journalMigrations;
+    const before = migrationsBefore("7_cooldown_source");
     const observed = await scratch((file) =>
       runAt(
         Effect.gen(function* () {
@@ -1050,7 +1050,7 @@ describe("the attempt migration", () => {
         ),
       "fresh",
     );
-  const cut = { ...journalMigrations, "8_cut": Effect.die(new Error("cut after the attempt migration ran")) };
+  const cut = { ...journalMigrations, [`${Object.keys(journalMigrations).length + 1}_cut`]: Effect.die(new Error("cut after the attempt migration ran")) };
 
   test("a cut before the commit keeps the old schema, and the store after the commit finds every original intent, answers incomplete and sends nothing again", async () => {
     await scratch((file) =>
@@ -1352,6 +1352,88 @@ describe("the charge of a write that Chrome may send twice", () => {
   });
 });
 
+describe("a new account of a site with deleted ones", () => {
+  const { origin } = writeOf();
+  const spend = (journal: Journal, account: string, identity: string, weight: number, requests: number) => journal.admit(budgetOf(), writeOf({ account, identity, weight, requests }));
+  const countsOf = (journal: Journal, account: string) =>
+    Effect.map(journal.balances(account, budgetOf(), names), ({ class: inClass, route, day: inDay }) => ({ class: [inClass.spent, inClass.taken], route: route.spent, day: [inDay.spent, inDay.taken] }));
+  const holdOf = (journal: Journal, account: string) => Effect.map(Effect.result(journal.cooled(account, origin)), (result) => (Result.isFailure(result) ? result.failure : "no hold"));
+
+  test("starts with the sum of what they have spent in each window that still runs and with their latest hold, the same after a second takeover, and counts its own use on top", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              yield* spend(journal, "gone-1", "i-1", 2, 3);
+              yield* advance(hour);
+              yield* spend(journal, "gone-1", "i-2", 1, 1);
+              yield* spend(journal, "gone-2", "i-1", 1, 1);
+              yield* spend(journal, "other", "i-1", 4, 4);
+              const now = start + hour;
+              yield* journal.coolDown("gone-1", origin, { until: now + hour, untilOrigin: "provider" });
+              yield* journal.coolDown("gone-2", origin, { until: now + 2 * hour, untilOrigin: "core" });
+              yield* journal.takeOver("new", ["gone-1", "gone-2"]);
+              yield* journal.takeOver("new", ["gone-1", "gone-2"]);
+              const taken = { counts: yield* countsOf(journal, "new"), hold: yield* holdOf(journal, "new"), other: yield* countsOf(journal, "other") };
+              yield* advance(2 * hour);
+              yield* spend(journal, "new", "i-1", 1, 1);
+              expect({ taken, later: { counts: yield* countsOf(journal, "new"), hold: yield* holdOf(journal, "new") } }).toEqual({
+                taken: { counts: { class: [2, 2], route: 0, day: [5, 5] }, hold: expect.objectContaining({ _tag: "CoolingDown", until: now + 2 * hour, untilOrigin: "core" }), other: { class: [4, 0], route: 4, day: [4, 0] } },
+                later: { counts: { class: [1, 0], route: 1, day: [6, 5] }, hold: "no hold" },
+              });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("keeps its own use and its own longer wait when it takes over again", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              yield* spend(journal, "gone", "i-1", 1, 3);
+              yield* journal.coolDown("gone", origin, { until: start + hour, untilOrigin: "core" });
+              yield* spend(journal, "new", "i-1", 1, 2);
+              yield* journal.coolDown("new", origin, { until: start + 2 * hour, untilOrigin: "provider" });
+              for (const _ of [1, 2]) yield* journal.takeOver("new", ["gone"]);
+              expect({ counts: yield* countsOf(journal, "new"), hold: yield* holdOf(journal, "new") }).toEqual({
+                counts: { class: [2, 1], route: 2, day: [5, 3] },
+                hold: expect.objectContaining({ until: start + 2 * hour, untilOrigin: "provider" }),
+              });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("counts nothing twice when the account that took over is deleted as well", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              yield* spend(journal, "gone-1", "i-1", 1, 3);
+              yield* journal.takeOver("gone-2", ["gone-1"]);
+              yield* journal.passedOn(["gone-1"]);
+              yield* spend(journal, "gone-2", "i-1", 1, 1);
+              yield* journal.takeOver("new", ["gone-1", "gone-2"]);
+              expect(yield* countsOf(journal, "new")).toEqual({ class: [2, 2], route: 0, day: [4, 4] });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+});
+
 describe("fence readers", () => {
   test("J1 invalidated lists the fence strings of a write claim sorted and none for a read", async () => {
     await scratch((file) =>
@@ -1416,10 +1498,12 @@ describe("the scope fence migration", () => {
     await scratch((file) =>
       runAt(
         Effect.gen(function* () {
-          const { "6_scope_fence": _, "7_cooldown_source": __, ...before } = journalMigrations;
-          yield* withSql(file, before, (sql) => sql`ALTER TABLE cooldown ADD COLUMN until_origin TEXT`, "fresh");
+          const before = migrationsBefore("6_scope_fence");
+          yield* withSql(file, before, (sql) => Effect.andThen(sql`ALTER TABLE cooldown ADD COLUMN until_origin TEXT`, sql`ALTER TABLE counter ADD COLUMN taken INTEGER NOT NULL DEFAULT 0`), "fresh");
           const claim = yield* withJournal(file, (journal) => Effect.map(journal.admit(budgetOf(), writeOf({ invalidates: ["message:k"] })), ({ claim }) => claim.id), { migrations: before });
-          yield* withSql(file, before, (sql) => Effect.andThen(sql`ALTER TABLE cooldown DROP COLUMN until_origin`, sql`DELETE FROM invalidation WHERE instr(entity, ':') = 0`));
+          yield* withSql(file, before, (sql) =>
+            Effect.all([sql`ALTER TABLE cooldown DROP COLUMN until_origin`, sql`ALTER TABLE counter DROP COLUMN taken`, sql`DELETE FROM invalidation WHERE instr(entity, ':') = 0`], { discard: true }),
+          );
           const observed = yield* withJournal(file, (journal) =>
             Effect.gen(function* () {
               yield* sent(journal, claim);
