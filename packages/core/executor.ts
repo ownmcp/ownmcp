@@ -81,7 +81,7 @@ export class CommittedUnreadable extends Schema.TaggedError<CommittedUnreadable>
 
 export type DecodeFailure = UpstreamChanged | OriginDenied | Redirected | SessionChanged | SessionUnavailable | Throttled | Rejected | CommittedUnreadable;
 
-export type WriteDecodeFailure = Exclude<DecodeFailure, OriginDenied | SessionUnavailable>;
+export type WriteDecodeFailure = Exclude<DecodeFailure, OriginDenied | SessionChanged | SessionUnavailable>;
 
 export interface Role<I, O, E = DecodeFailure> {
   request(input: I): SessionRequest;

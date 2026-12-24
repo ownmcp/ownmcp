@@ -534,7 +534,6 @@ describe("the current authority at the four points of a dispatch", () => {
       ["throttled without proof", () => Effect.fail(new Throttled({ operation, until: start + 1_000, untilOrigin: "provider", zeroEffect: false }))],
       ["throttled with zero effect", () => Effect.fail(new Throttled({ operation, until: start + 1_000, untilOrigin: "provider", zeroEffect: true }))],
       ["rejected", () => Effect.fail(new Rejected({ operation, error: "RequestDenied" }))],
-      ["session changed", () => Effect.fail(new SessionChanged({ account: session.account }))],
     ];
     const run = (decode: WriteBinding["task"]["write"]["decode"]) =>
       fresh((journal) =>
@@ -549,7 +548,7 @@ describe("the current authority at the four points of a dispatch", () => {
     const committed = held(unknownOutcome, "settled", "committed");
     const uncertain = held(unknownOutcome, "dispatched", "maybe_committed");
     const rejected = held(denied, "settled", "rejected");
-    expect(observed).toEqual({ "unreadable commit": committed, "result too large": committed, redirect: uncertain, "throttled without proof": uncertain, "throttled with zero effect": rejected, rejected, "session changed": rejected });
+    expect(observed).toEqual({ "unreadable commit": committed, "result too large": committed, redirect: uncertain, "throttled without proof": uncertain, "throttled with zero effect": rejected, rejected });
   });
 
   test("D17: a duplicate that waited for an original cut off after its send is unknown when the grant is revoked, and refused when the original was cut off before", async () => {
@@ -2248,7 +2247,7 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
     );
   };
 
-  const refusing = (reply: Rejected | SessionChanged | Throttled): WriteBinding["task"]["write"]["decode"] => (received) => (received.status === 403 ? Effect.fail(reply) : Effect.succeed({ text: "sent" }));
+  const refusing = (reply: Rejected | Throttled): WriteBinding["task"]["write"]["decode"] => (received) => (received.status === 403 ? Effect.fail(reply) : Effect.succeed({ text: "sent" }));
 
   const repeated = (origin: ReturnType<typeof makeOrigin>, input: Json, decode: WriteBinding["task"]["write"]["decode"] = writeBinding.task.write.decode) =>
     fresh((journal) =>
@@ -2281,11 +2280,11 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
 
   test("a write the site refused is never sent again, and each repeat says that the first attempt was refused", async () => {
     const refused: SessionReply = { status: 403, headers: {}, body: "" };
-    const replies = [new Rejected({ operation, error: "RequestDenied" }), new SessionChanged({ account: session.account }), new Throttled({ operation, until: start + 2_000, untilOrigin: "provider", zeroEffect: true })];
+    const replies = [new Rejected({ operation, error: "RequestDenied" }), new Throttled({ operation, until: start + 2_000, untilOrigin: "provider", zeroEffect: true })];
     const byReply = await Promise.all(replies.map((reply) => repeated(once(refused), hello, refusing(reply))));
     const byExecutor = await repeated(once(new SessionChanged({ account: session.account })), hello);
     const expected: Repeated = { failed: true, attempt: { state: "rejected", retry: "never" }, second: attemptRejected, third: attemptRejected, sentAgain: 0 };
-    expect([...byReply, byExecutor]).toEqual([expected, expected, expected, expected]);
+    expect([...byReply, byExecutor]).toEqual([expected, expected, expected]);
   });
 
   test("a write whose own reply was throttled names the time and asks for the user, and each repeat before and after that time is refused and sends nothing", async () => {
@@ -2475,10 +2474,10 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
   const sessionChanged = { error: { class: "SessionChanged", code: "session_changed", nextAction: { kind: "ask_the_user" } } };
   const refusal = new Rejected({ operation, error: "RequestDenied" });
 
-  const together = (origin: ReturnType<typeof makeOrigin>, inputs: readonly [Json, ...Array<Json>], decode: WriteBinding["task"]["write"]["decode"], later: ReadonlyArray<Json> = [], held = operation) =>
+  const together = (origin: ReturnType<typeof makeOrigin>, inputs: readonly [Json, ...Array<Json>], decode: WriteBinding["task"]["write"]["decode"], later: ReadonlyArray<Json> = [], held = operation, delivered = true) =>
     fresh((journal) =>
       Effect.gen(function* () {
-        const paused = yield* pausing(origin.executor, held, true);
+        const paused = yield* pausing(origin.executor, held, delivered);
         const call = yield* sending(journal, paused.executor, decode);
         const [input, ...others] = inputs;
         const first = yield* Effect.forkChild(call(input));
@@ -2492,11 +2491,11 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
       }),
     );
 
-  test("five equal calls at once without an intent id at a site that refuses send one request and get the same error, also for a reply that names another account", async () => {
+  test("five equal calls at once without an intent id at a site that refuses send one request and get the same error, also when the proof before the send names another account", async () => {
     const plain = { text: "hello" };
     const five = [plain, plain, plain, plain, plain] as const;
     const refusing403 = () => makeOrigin(site(({ effect }) => (effect === "write" ? denied403 : undefined)));
-    const observed = { denied: await together(refusing403(), five, refusing(refusal)), changed: await together(refusing403(), five, refusing(new SessionChanged({ account: session.account }))) };
+    const observed = { denied: await together(refusing403(), five, refusing(refusal)), changed: await together(makeOrigin(site(({ effect }) => (effect === "write" ? new SessionChanged({ account: session.account }) : undefined))), five, writeBinding.task.write.decode, [], operation, false) };
     const all = (error: Called) => ({ answers: [error, error, error, error, error], mutations: 1, later: [], sentLater: 0 });
     expect(observed).toEqual({ denied: all(requestDenied), changed: all(sessionChanged) });
   });

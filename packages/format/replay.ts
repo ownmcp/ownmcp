@@ -1,6 +1,6 @@
 import { Effect, Ref, Result, Schema } from "effect";
 import { type Binding, type Call, type Coverage, type ErrorClass, type Exchange, Generation, type RecordedReply, type ReplayCase, type WriteState } from "./cases.ts";
-import { type CompiledOperation, type CompiledRecipe, type Operand, type Paging, redirectErrorOf, type RoleName, rolesOf, statusErrorOf, translateInput } from "./document.ts";
+import { type CompiledOperation, type CompiledRecipe, type Operand, type Paging, redirectErrorOf, type RoleName, rolesOf, signInMayHaveChanged, statusErrorOf, translateInput } from "./document.ts";
 import { advance, type PageBinding, pageOf, type Sequence } from "./evidence.ts";
 import { isObject, type JsonObject, toolInputOf } from "./input.ts";
 import { buildRequest, type ConcreteRequest, matches, sameJson, withValues } from "./request.ts";
@@ -236,10 +236,10 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
       };
 
       const decideWrite = (operation: CompiledOperation, reply: RecordedReply | undefined, roles: ReadonlyMap<RoleName, Json>): WriteDecision => {
-        const { condition, outcomes } = operation.declaration;
+        const { outcomes } = operation.declaration;
         if (reply === undefined) return { write: "maybe_committed", error: "OutcomeUnknown" };
         if (reply.status >= 300 && reply.status < 400) return { write: "maybe_committed", error: "Redirected" };
-        if (reply.status === condition?.mismatch) return { write: "rejected", error: "SessionChanged" };
+        if (signInMayHaveChanged(operation.declaration, reply.status)) return { write: "maybe_committed", error: "OutcomeUnknown" };
         const body = readBody(textOf(reply));
         const matched = (outcomes ?? []).filter(({ status, equal = {} }) => {
           const statuses = typeof status === "number" ? [status] : status;
@@ -258,13 +258,23 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         return { write: "rejected", error: statusErrorOf(document, reply.status) ?? "UpstreamChanged" };
       };
 
-      const checkRepeat = (id: string, operation: CompiledOperation, repeat: RecordedReply, roles: ReadonlyMap<RoleName, Json>) => {
+      const resultOf = (operation: CompiledOperation, reply: RecordedReply | undefined) => (reply === undefined ? undefined : Result.getOrUndefined(evaluate(operation.projection, textOf(reply), operation.output.codec)));
+
+      const checkRepeat = (id: string, operation: CompiledOperation, { reply, repeat }: { readonly reply: RecordedReply | undefined; readonly repeat: RecordedReply }, roles: ReadonlyMap<RoleName, Json>) => {
         if (write === "rejected" || operation.declaration.effect === "read") {
           failures.push({ kind: "outcome", expected: "a repeat only on a write that the site may have applied", observed: `a repeat on ${id}` });
           return;
         }
         repeated.add(id);
-        if (decideWrite(operation, repeat, roles).write === "rejected") failures.push({ kind: "outcome", expected: `a repeat of ${id} that is not rejected`, observed: `a repeat with status ${repeat.status}` });
+        const decided = decideWrite(operation, repeat, roles).write;
+        if (decided === "rejected") failures.push({ kind: "outcome", expected: `a repeat of ${id} that is not rejected`, observed: `a repeat with status ${repeat.status}` });
+        const [first, second] = [resultOf(operation, reply), resultOf(operation, repeat)];
+        if (decided !== "committed" || (first !== undefined && second !== undefined && sameJson(first, second))) return;
+        failures.push({
+          kind: "outcome",
+          expected: `a repeat of ${id} with the result of the first reply or with an unknown outcome (the request needs a value that the site accepts only once)`,
+          observed: `a committed repeat with status ${repeat.status} without the result of the first reply`,
+        });
       };
 
       const probes = new Set([...recipe.origins.values()].map(({ probe }) => probe));
@@ -313,7 +323,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const { reply, repeat } = yield* send(request);
           const decision = declaration.effect === "write" ? decideWrite(operation, reply, roles) : undefined;
           if (decision !== undefined) write = decision.write;
-          if (repeat !== undefined) checkRepeat(id, operation, repeat, roles);
+          if (repeat !== undefined) checkRepeat(id, operation, { reply, repeat }, roles);
           if (decision !== undefined && decision.write !== "committed") return yield* refused(decision.error);
           if (reply === undefined) return yield* refused("NetworkUnavailable");
           const text = textOf(reply);

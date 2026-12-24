@@ -441,15 +441,41 @@ describe("a write that answers 409", () => {
 });
 
 describe("the write condition", () => {
-  test("a write with a condition carries its provider and mismatch status, and the mismatch status rejects it as SessionChanged", async () => {
+  test("a write with a condition carries its provider and mismatch status, and the mismatch status leaves it unknown", async () => {
     const committed = caseOf("send_message", "committed");
     const mismatched = withReply(committed, 2, { status: 412, json: { error: "account-mismatch" } });
     const condition = { provider: "the site applies a write only for the account in x-account", mismatch: 412 };
     const observed = { sent: await sentWith(committed), mismatched: await sentWith(mismatched) };
     expect(observed).toEqual({
       sent: { outcome: { result: { id: "c-1-m4" } }, sent: 3, claims: ["settled committed"], subjects: [{ reply: ["account"] }, { reply: ["account"] }, condition] },
-      mismatched: { outcome: { error: "SessionChanged" }, sent: 3, claims: ["settled rejected"], subjects: [{ reply: ["account"] }, { reply: ["account"] }, condition] },
+      mismatched: { outcome: { error: "OutcomeUnknown" }, sent: 3, claims: ["dispatched maybe_committed"], subjects: [{ reply: ["account"] }, { reply: ["account"] }, condition] },
     });
+  });
+
+  test("a write answered with 401 or with the mismatch status asks to check the site first and an equal call sends nothing, also when the recipe declares that they have no effect, and the format replay says the same", async () => {
+    const declared = withErrors([{ status: 401, error: "SignedOut" }], [401, 409, 412]);
+    const limiting = withErrors([{ status: 401, error: "Cooldown" }], [401, 409, 412]);
+    const answered = async (status: number, by = declared) => {
+      const replayCase = withReply(caseOf("send_message", "committed"), 2, { status, json: { applied: false, token: "t-1" } });
+      const [format] = (await Effect.runPromise(runCase(by, replayCase))).calls;
+      const engine = await inJournal((journal) =>
+        Effect.gen(function* () {
+          const origin = recorded(replayCase);
+          const dispatcher = yield* dispatcherOf(journal, origin.executor, Result.getOrThrow(compileRecipe(by, context)));
+          const write = Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool: "send_message", input: replayCase.input }), ({ value }) => value)), classOf);
+          const [first, equal] = [yield* write, yield* write];
+          const attempts = yield* Effect.forEach(yield* journal.claims, ({ id }) => Effect.map(journal.attemptOf(id), Option.getOrUndefined));
+          return { first, equal, attempts, sent: origin.sent().length };
+        }),
+      );
+      return { format, engine };
+    };
+    const error = "OutcomeUnknown" as const;
+    const tag = { _tag: "error" } as const;
+    const unknown = { format: { outcome: { ...tag, error }, write: "maybe_committed" as const }, engine: { first: { error }, equal: { error }, attempts: [{ state: "maybe_committed" as const, retry: "check_first" as const }], sent: 3 } };
+    const refused = { format: { outcome: { ...tag, error: "UpstreamChanged" as const }, write: "rejected" as const }, engine: expect.objectContaining({ first: { error: "UpstreamChanged" } }) };
+    const limited = { ...unknown, engine: expect.objectContaining({ first: { error }, attempts: [expect.objectContaining({ state: "maybe_committed", retry: "check_first" })], sent: 3 }) };
+    expect({ signedOut: await answered(401), limited: await answered(401, limiting), mismatched: await answered(412), refused: await answered(409) }).toEqual({ signedOut: unknown, limited, mismatched: unknown, refused });
   });
 
   test("a recipe with a write that declares no condition does not compile and names each operation's condition", () => {
