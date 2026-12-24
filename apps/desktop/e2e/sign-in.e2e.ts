@@ -943,8 +943,8 @@ test.describe("the sentence of a failed sign-in", () => {
     await page.clock.runFor("11:00");
     await expect(dialog.getByRole("button")).toHaveText(["Close", "Try again", ""]);
     await press("Try again").click();
+    await expect.poll(async () => (await calls(page)).starts).toHaveLength(2);
     await expect(dialog).toHaveAccessibleName("Opening LinkedIn");
-    expect((await calls(page)).starts).toHaveLength(2);
   });
 
   test("offers Try again as soon as a person comes back after the device has slept over the time", async ({ page }) => {
