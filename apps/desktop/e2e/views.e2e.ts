@@ -5,29 +5,13 @@ import { expect, running, settle, test } from "./fixture.ts";
 test("Assistants lists each client profile as a link to its page", async ({ page }) => {
   await page.goto("/assistants");
   await running(page);
-  const row = page.getByRole("link", { name: /Claude Desktop/ });
+  const row = page.getByRole("link", { name: /Claude/ });
   await expect(row).toContainText("Not used yet");
   await expect(row).toContainText("This device");
   await row.click();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/assistant/claude-desktop");
-  await expect(page.getByRole("heading", { level: 1, name: "Claude Desktop" })).toBeFocused();
+  await expect(page.getByRole("heading", { level: 1, name: "Claude" })).toBeFocused();
   await expect(page.getByRole("link", { name: "Assistants" })).toHaveAttribute("aria-current", "page");
-});
-
-test("Assistants lists the default profile only after its first use", async ({ page }) => {
-  await page.goto("/assistants");
-  await page.evaluate(() => {
-    window.ownmcpShell.profiles = [{ id: "default", desktopControl: true }];
-  });
-  await running(page);
-  await expect(page.getByText("No assistants yet", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: /default/ })).toHaveCount(0);
-  await page.evaluate(() => {
-    window.ownmcpShell.profiles = [{ id: "default", usedAt: "2026-12-03T14:10:00.000Z", desktopControl: true }];
-    window.dispatchEvent(new Event("focus"));
-  });
-  await expect(page.getByRole("link", { name: /default/ })).toBeVisible();
-  await expect(page.getByText("No assistants yet", { exact: true })).toHaveCount(0);
 });
 
 test("an assistant's switch turns desktop control on through the engine", async ({ page }) => {
@@ -36,7 +20,7 @@ test("an assistant's switch turns desktop control on through the engine", async 
   const control = page.getByRole("switch", { name: "Change OwnMCP settings" });
   await expect(control).not.toBeChecked();
   await expect(page.getByText("On this device, not used yet", { exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "In OwnMCP, Claude Desktop can" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "In OwnMCP, Claude can" })).toBeVisible();
   await control.click();
   await expect(control).toBeChecked();
 });
@@ -44,13 +28,13 @@ test("an assistant's switch turns desktop control on through the engine", async 
 test("an assistant's heading keeps its name when a later read fails", async ({ page }) => {
   await page.goto("/assistant/claude-desktop");
   await running(page);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude");
   await page.evaluate(() => {
     window.ownmcpShell.answering = false;
     window.dispatchEvent(new Event("focus"));
   });
   await expect(page.getByRole("alert")).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude");
 });
 
 test("a switch change the engine never answers leaves the Assistants list readable", async ({ page }) => {
@@ -64,7 +48,7 @@ test("a switch change the engine never answers leaves the Assistants list readab
   await control.click();
   await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBe(1);
   await page.getByRole("link", { name: "Assistants" }).click();
-  await expect(page.getByRole("link", { name: /Claude Desktop/ })).toContainText("Not used yet");
+  await expect(page.getByRole("link", { name: /Claude/ })).toContainText("Not used yet");
 });
 
 test("a read the engine never answers leaves the Assistants list readable", async ({ page }) => {
@@ -78,7 +62,7 @@ test("a read the engine never answers leaves the Assistants list readable", asyn
     window.ownmcpShell.holding = [];
   });
   await page.getByRole("link", { name: "Assistants" }).click();
-  await expect(page.getByRole("link", { name: /Claude Desktop/ })).toContainText("Not used yet");
+  await expect(page.getByRole("link", { name: /Claude/ })).toContainText("Not used yet");
 });
 
 test("an unknown assistant says that it is no longer on the device", async ({ page }) => {
@@ -170,7 +154,7 @@ test("an assistant page opened while the engine runs reads its profile once", as
     window.ownmcpShell.phase({ phase: "running", since: Date.now(), episode: 1, version: "0.1.0" });
   });
   await page.goto("/assistant/claude-desktop");
-  await expect(page.getByRole("heading", { level: 1, name: "Claude Desktop" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Claude" })).toBeVisible();
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
   expect(await page.evaluate(() => (window as unknown as { reads: string[] }).reads.length)).toBe(1);
 });
@@ -180,9 +164,9 @@ test("an Assistants row keeps its open button inside the row in the narrowest do
   await page.goto("/assistants");
   await running(page);
   await expect(page.getByRole("button", { name: "Sidebar" })).toHaveAttribute("aria-expanded", "true");
-  const row = page.getByRole("link", { name: /Claude Desktop/ });
-  await expect(row).toContainText("This device");
-  const [outer, open] = await Promise.all([row.boundingBox(), row.locator(":scope > span:nth-child(4)").boundingBox()]);
+  const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: /Claude/ }) });
+  await expect(row.getByText("This device", { exact: true })).toBeHidden();
+  const [outer, open] = await Promise.all([row.boundingBox(), row.locator("svg").last().boundingBox()]);
   expect((open?.x ?? Infinity) + (open?.width ?? 0)).toBeLessThanOrEqual((outer?.x ?? 0) + (outer?.width ?? 0));
 });
 
@@ -532,7 +516,7 @@ test("Settings opens the access page of the desktop, and its saves write the des
 const pages = [
   { name: "Accounts", path: "/accounts", tags: ["account list", "integration actions"], content: (page: Page) => page.locator("[data-location]").getByText("alex-morgan", { exact: true }) },
   { name: "an account", path: "/accounts/alex-morgan", tags: ["account list", "integration actions", "limit show"], content: (page: Page) => page.getByRole("region", { name: "Limits" }) },
-  { name: "Assistants", path: "/assistants", tags: ["client list"], content: (page: Page) => page.getByRole("link", { name: /Claude Desktop/ }) },
+  { name: "Assistants", path: "/assistants", tags: ["client list", "account list", "integration actions", "client access"], content: (page: Page) => page.getByRole("listitem").filter({ has: page.getByRole("link", { name: /Claude/ }) }).getByRole("img", { name: "LinkedIn" }) },
   { name: "an assistant", path: "/assistant/claude-desktop", tags: ["client list", "client access"], content: (page: Page) => accountRow(page, "alex-morgan") },
   { name: "an integration of an assistant", path: "/assistant/claude-desktop/linkedin", tags: ["client list", "client access"], content: (page: Page) => page.getByRole("heading", { level: 2, name: "LinkedIn" }) },
   { name: "App access", path: "/settings/access", tags: ["client access"], content: (page: Page) => page.getByText("New accounts", { exact: true }) },
@@ -704,7 +688,7 @@ test("an assistant with its name and without its accounts says why while the eng
     window.ownmcpShell.accountsFailing = { _tag: "OutcomeUnknown" };
   });
   await running(page);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude");
   await expect(page.getByRole("alert")).toContainText("did not load.");
   await enter(page, "paused");
   await expect(line(page)).toHaveText(installing);

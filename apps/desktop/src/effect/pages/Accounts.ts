@@ -57,7 +57,7 @@ type Model = typeof Model.Type;
 
 const siteOf = (integration: string) => Effect.map(readSite(integration), (site) => (site === null ? [] : [[integration, site] as const]));
 
-const list = Effect.flatMap(listKnownAccounts, (accounts) =>
+export const accountsWithSites = Effect.flatMap(listKnownAccounts, (accounts) =>
   Effect.map(Effect.forEach([...new Set(accounts.map(({ integration }) => integration))], siteOf), (sites): Listed => ({ accounts, sites: Object.fromEntries(sites.flat()) })),
 );
 
@@ -85,7 +85,7 @@ class RemoveAccount extends Command.Service<RemoveAccount>()("ownmcp/RemoveAccou
   static readonly layer = this.toLayer(({ account, label }) =>
     Effect.gen(function* () {
       const done = yield* Effect.result(Effect.scoped(Effect.flatMap(engine, (client) => client["account disconnect"]({ account }))));
-      const read = yield* inTurnResult(list);
+      const read = yield* inTurnResult(accountsWithSites);
       return AccountsMessage.Removed({
         account,
         state: Result.isSuccess(done) ? done.success.state : null,
@@ -165,7 +165,7 @@ export const AccountsNoDeps = Html.component({
   subscriptions: () => [
     Subscription.make(
       "accounts",
-      rereading(list, places.accounts).pipe(Stream.map((read) => ("failure" in read ? AccountsMessage.Failed({ failure: read.failure }) : AccountsMessage.Read({ ...read.answer, focused: focusedPart() })))),
+      rereading(accountsWithSites, places.accounts).pipe(Stream.map((read) => ("failure" in read ? AccountsMessage.Failed({ failure: read.failure }) : AccountsMessage.Read({ ...read.answer, focused: focusedPart() })))),
     ),
   ],
   view: (h, { accounts, sites, unread, refusal, pending, asked, step, removing }) => {
