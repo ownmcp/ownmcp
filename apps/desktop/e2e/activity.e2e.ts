@@ -69,6 +69,12 @@ test("writes, changes and device actions stand in one order, by caller and day",
   await expect(rows(page).nth(3).locator("dl")).toHaveText("Accountalex-morganActionsend_messageResultOwnMCP could not confirm this, so it may have gone through or not. Look on LinkedIn before you ask again.");
 });
 
+test("icons and sentences of all entries begin at one place, whatever the length of the time", async ({ page }) => {
+  await open(page, { writes: [write("w-2", at(14, 12)), write("w-1", at(11, 5)), write("w-0", at(9, 1), "maybe_committed")] });
+  const starts = await rows(page).evaluateAll((entries) => entries.map((entry) => [entry.children[1], entry.children[2]].map((part) => Math.round(part?.getBoundingClientRect().x ?? -1))));
+  expect(starts).toEqual([starts[0], starts[0], starts[0]]);
+});
+
 test("two accounts of one site stand on a second line, and an account that is gone has no identifier", async ({ page }) => {
   await open(page, { writes: [write("w-2", at(14, 12), "committed", { account: "consulting" }), write("w-1", at(14, 0), "committed", { account: "k3v9x2m7q4tz" })] }, [main, consulting]);
   await expect(rows(page).first()).toContainText("alex-morgan-consulting");
