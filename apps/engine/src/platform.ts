@@ -53,6 +53,7 @@ export class DeviceStores extends Context.Service<
   DeviceStores,
   {
     readonly ensure: Effect.Effect<void, CatalogError>;
+    readonly openRegister: Effect.Effect<void, CatalogError>;
     readonly resume: Effect.Effect<void, StorageFull>;
     readonly create: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly admit: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
@@ -344,6 +345,7 @@ export const layerPlatform = (place: MirrorPlace) =>
       );
       const alone = <A>(work: (state: StartedMirror) => Effect.Effect<A, CatalogError>) => one.withPermits(1)(Effect.uninterruptible(Effect.flatMap(started, work)));
       const ensure = alone(() => Effect.void);
+      const registerAlone = one.withPermits(1)(Effect.uninterruptible(Effect.tap(registerOpened, () => joined)));
       const lock = Effect.gen(function* () {
         const state = yield* mirror.current;
         if (state._tag === "Unavailable") return state.cause;
@@ -370,6 +372,7 @@ export const layerPlatform = (place: MirrorPlace) =>
         );
       const stores: DeviceStores["Service"] = {
         ensure,
+        openRegister: Effect.asVoid(registerAlone),
         resume,
         create: (account, generation) =>
           alone(() => {
@@ -390,7 +393,7 @@ export const layerPlatform = (place: MirrorPlace) =>
             return Effect.catch(gone, refusedAs(mirrorStore(store), fileOf(store, generation)));
           }),
         retire: (account) => Effect.flatMap(running, Option.match({ onNone: () => Effect.void, onSome: ({ handles }) => handles.retire(account, "Disconnected") })),
-        erase: (account, classes) => Effect.flatMap(alone(Effect.succeed), (state) => deleting(state, ({ erase }) => erase(account, classes))),
+        erase: (account, classes) => Effect.flatMap(registerAlone, (state) => deleting(state, ({ erase }) => erase(account, classes))),
         finish: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? deleting(state, ({ finish }) => finish(account)) : Effect.void)),
       };
       const fences: FenceStore["Service"] = {
