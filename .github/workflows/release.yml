@@ -30,6 +30,10 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'member/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     outputs:
       macos: ${{ steps.classify.outputs.macos }}
     steps:
@@ -41,15 +45,28 @@ jobs:
         with:
           bun-version: ${{ env.BUN_PIN }}
           no-cache: true
-      - name: Decide whether the merge changes an input of the macOS packages
+      - name: Compare the tree of the train with the tree under test
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')
+        env:
+          MERGE: ${{ github.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ! git diff --quiet "$HEAD" "$MERGE" --; then
+            echo "::error::main has moved since this train was built. Build it again."
+            exit 1
+          fi
+      - name: Decide whether the macOS packages need a run
         id: classify
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
           MERGE: ${{ github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           if [ "$EVENT" = pull_request ]; then
             bun scripts/package-inputs.ts "$MERGE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = push ]; then
+            bun scripts/tested-trees.ts release.yml 'package macos-latest' 'update drill macos-latest' | tee -a "$GITHUB_OUTPUT"
           else
             echo macos=true | tee -a "$GITHUB_OUTPUT"
           fi
@@ -57,7 +74,7 @@ jobs:
   package_macos:
     name: package macos-latest
     needs: inputs
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/') && (needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) && (needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false') }}
     runs-on: macos-latest
     timeout-minutes: 60
     env:
@@ -488,7 +505,7 @@ jobs:
   drill:
     name: update drill macos-latest
     needs: inputs
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/') && (needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) && (needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false') }}
     runs-on: macos-latest
     timeout-minutes: 75
     env:
