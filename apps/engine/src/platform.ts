@@ -16,6 +16,7 @@ import { mirrorStore, StoreRefused } from "@ownmcp/mirror/store";
 import { UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope, Semaphore } from "effect";
 import type { SqlClient } from "effect/sql";
+import { AccountRegistry } from "./accounts.ts";
 import { WriteJournal } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
 import { described, isStorageFull, type JournalServices, layerMirror, Mirror, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror } from "./daemon.ts";
@@ -59,6 +60,7 @@ export class DeviceStores extends Context.Service<
     readonly admit: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly connect: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly remove: (row: Unnamed) => Effect.Effect<void, CatalogError>;
+    readonly retire: (account: string) => Effect.Effect<void>;
   }
 >()("ownmcp/engine/DeviceStores") {}
 
@@ -244,8 +246,10 @@ const unfilled: MirrorAnswers["Service"] = { get: () => Effect.succeedNone, upda
 
 const unpaged: MirrorPages["Service"] = { paged: () => Effect.void };
 
-const reconciled = (mirror: MirrorState) =>
-  mirror._tag === "Started" ? Effect.forEach(mirror.accounts.filter((account) => !mirror.refused.includes(account)), (account) => Effect.exit(mirror.handles.borrow(account, () => Effect.void)), { discard: true }) : Effect.void;
+const reconciled = (registry: AccountRegistry, mirror: MirrorState) =>
+  Effect.flatMap(Effect.isSuccess(registry.known), (read) =>
+    read && mirror._tag === "Started" ? Effect.forEach(mirror.accounts.filter((account) => !mirror.refused.includes(account)), (account) => Effect.exit(mirror.handles.borrow(account, () => Effect.void)), { discard: true }) : Effect.void,
+  );
 
 const journalLine = ({ readiness, cause }: JournalStatus) => (readiness === "ready" || readiness === "absent" || cause === undefined ? `journal: ${readiness}` : `journal ${readiness}: ${described(cause)}`);
 
@@ -255,6 +259,7 @@ export const layerPlatform = (place: MirrorPlace) =>
   Layer.effectContext(
     Effect.gen(function* () {
       const lifetime = yield* Effect.scope;
+      const registry = yield* AccountRegistry;
       const { fence, fileOf, directoryOf } = mirrorLayout(place.installation);
       const services = yield* Effect.cached(Scope.provide(Layer.build(place.journalServices), lifetime));
       const journal = yield* deviceAt(journalOpener(place), journalFile(place.installation), services);
@@ -265,7 +270,7 @@ export const layerPlatform = (place: MirrorPlace) =>
       const settings = yield* deviceAt(settingsOpener(place), settingsFile(place.installation), services);
       yield* settings.settle(withoutFile(initial));
       const status = yield* device.status;
-      if (status.readiness === "ready") yield* reconciled(initial);
+      if (status.readiness === "ready") yield* reconciled(registry, initial);
       yield* Effect.logInfo(journalLine(status));
       let made: { readonly answers: ReturnType<typeof makeAnswers>; readonly decorated: (journal: Journal) => Journal } | undefined;
       const running = Effect.map(mirror.current, (state) => {
@@ -285,7 +290,7 @@ export const layerPlatform = (place: MirrorPlace) =>
         yield* journal.ensure;
         yield* settings.ensure;
         if (whole) return state;
-        yield* reconciled(state);
+        yield* reconciled(registry, state);
         yield* Effect.logInfo(mirrorLine(state));
         whole = true;
         return state;
@@ -311,6 +316,7 @@ export const layerPlatform = (place: MirrorPlace) =>
             });
             return Effect.catch(gone, refusedAs(mirrorStore(store), fileOf(store, generation)));
           }),
+        retire: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? state.handles.retire(account, "Disconnected") : Effect.void)),
       };
       const fences: FenceStore["Service"] = {
         open: Effect.map(mirror.current, ({ _tag }) => _tag === "Started"),

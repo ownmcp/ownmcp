@@ -2,15 +2,15 @@ import { splitControls } from "@ownmcp/contracts/controls";
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { type Connected, type LocalDefinition, localClients, type Undone } from "@ownmcp/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
-import { accountEffective, pauseAccount, resumeAccount } from "./account-actions.ts";
-import { Installed } from "./accounts.ts";
+import { accountEffective, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
+import { inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
@@ -18,7 +18,7 @@ import { ClientConfigurator, type Configurator, readersOf } from "./clients/conf
 import { installedClients } from "./clients/detect.ts";
 import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
-import { fencedFor } from "./policy.ts";
+import { fencedOverKnown } from "./policy.ts";
 import { type ActionCaller, actionCaller, desktop, opensNothing, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
@@ -127,10 +127,9 @@ const handlers = {
   "client grant": (request) =>
     recorded(
       Effect.gen(function* () {
-        yield* (yield* Installed).known;
         const profiles = yield* Profiles;
-        const inventory = Effect.all({ resources: (yield* Accounts).current, tools: (yield* PlatformTools).current });
-        return yield* profiles.save(request, inventory).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: ["/grant/principal/profile"], ...error } : error)));
+        const current = Effect.provideContext(inventory, yield* Effect.context<Accounts | PlatformTools>());
+        return yield* profiles.save(request, current).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: ["/grant/principal/profile"], ...error } : error)));
       }),
       endedOrFailed(() => ({ kind: "saved" as const })),
       (outcome) => ({ action: "client grant", target: request.grant.principal, outcome }),
@@ -162,15 +161,16 @@ const handlers = {
   "account list": () => listAccounts,
   "account pause": ({ account }) => recorded(pauseAccount(account), changedAccount, (outcome) => ({ action: "account pause", target: account, outcome })),
   "account resume": ({ account }) => recorded(resumeAccount(account), changedAccount, (outcome) => ({ action: "account resume", target: account, outcome })),
+  "account disconnect": ({ account }) => recorded(disconnectAccount(account), changedAccount, (outcome) => ({ action: "account disconnect", target: account, outcome })),
   "integration actions": showIntegrationActions,
   "attempt show": (request) =>
     Effect.gen(function* () {
-      const fenced = yield* fencedFor(yield* Principal);
+      const fenced = yield* fencedOverKnown(yield* Principal);
       return yield* readAttempt(fenced, request, yield* WriteJournal);
     }),
   "attempt list": ({ tool, account, limit }) =>
     Effect.gen(function* () {
-      const fenced = yield* fencedFor(yield* Principal);
+      const fenced = yield* fencedOverKnown(yield* Principal);
       return { attempts: yield* listAttempts(fenced, { tool, account, limit: limit ?? 20 }, yield* WriteJournal) };
     }),
   "tool call": (request) => Principal.use((caller) => runTool(caller, request)),
@@ -255,6 +255,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "account list": toolOf(accountList, handlers["account list"]),
   "account pause": toolOf(accountPause, handlers["account pause"]),
   "account resume": toolOf(accountResume, handlers["account resume"]),
+  "account disconnect": toolOf(accountDisconnect, handlers["account disconnect"]),
   "integration actions": toolOf(integrationActions, handlers["integration actions"]),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
   "attempt list": toolOf(attemptList, (request) => Effect.provideContext(handlers["attempt list"](request), services)),

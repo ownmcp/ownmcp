@@ -10,12 +10,12 @@ import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { compileRecipe, type CompiledTools } from "@ownmcp/core/recipe";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Context, Deferred, Effect, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope } from "effect";
+import { Context, Deferred, Effect, Exit, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountSource, type Enrolled } from "./accounts.ts";
 import { type Offer, Offered } from "./offered.ts";
 import { DispatchJournal } from "./platform.ts";
-import { fencedFor, principalFor } from "./policy.ts";
+import { fencedFor, fencedOverKnown, principalFor } from "./policy.ts";
 import { SettingsStores } from "./settings.ts";
 import type { Caller } from "./profiles.ts";
 
@@ -45,6 +45,8 @@ export class AccountLease extends Context.Service<
     readonly window: (account: string, origin: string) => Effect.Effect<SignInWindow, WindowFailure, Scope.Scope>;
     readonly identify: (account: string) => Effect.Effect<ReadonlyMap<string, SignInReport>, NoSignIn | SessionUnavailable>;
     readonly forget: (account: string) => Effect.Effect<void, FolderKept | SessionUnavailable>;
+    readonly rest: (account: string) => Effect.Effect<void>;
+    readonly retire: (account: string) => Effect.Effect<void>;
   }
 >()("ownmcp/engine/AccountLease") {}
 
@@ -96,6 +98,10 @@ const selected = (choices: ReadonlyArray<string>, attempted: ReadonlyArray<strin
   return first === undefined && others.length === 0 ? Effect.succeed(only) : Effect.fail({ _tag: "AccountRequired", choices: offered });
 };
 
+type Kept = { readonly dispatch: Dispatcher["dispatch"]; readonly close: Effect.Effect<void> };
+
+const callsAtOnce = Number.MAX_SAFE_INTEGER;
+
 export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
   Effect.gen(function* () {
     const source = yield* AccountSource;
@@ -108,31 +114,38 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
     const turns = yield* AccountTurns;
     const lifetime = yield* Effect.scope;
     const policy = yield* Effect.context<Effect.Services<ReturnType<typeof fencedFor>>>();
-    const dispatchers = new Map<string, Deferred.Deferred<Dispatcher>>();
+    const dispatchers = new Map<string, { readonly connection: number; readonly made: Deferred.Deferred<Kept> }>();
 
-    const pausedNow = (account: string) => Effect.map(source.current, (enrolled) => enrolled.some((held) => held.account === account && held.paused));
+    const open = ({ account, connection }: Enrolled) => Effect.map(source.current, (enrolled) => enrolled.some((held) => held.account === account && held.connection === connection && !held.paused));
 
-    const built = (enrolled: Enrolled, recipe: CompiledRecipe, scope: CallerScope, fenced: Fenced, journal: Journal) =>
+    const built = (enrolled: Enrolled, recipe: CompiledRecipe, scope: CallerScope, rights: { readonly authorities: Fenced; readonly afterSend: Fenced }, journal: Journal) =>
       Effect.gen(function* () {
         const bindings = yield* boundFor(enrolled, recipe, source.device);
         const settings: Settings = (use) => stores.permitted(enrolled.account, Effect.flatMap(Effect.mapError(stores.snapshot(enrolled.account), () => new SettingsUnavailable()), use));
-        return yield* makeDispatcher<never>(journal, settings, bindings, { account: enrolled.account, scope, authorities: fenced, whileOpen: turns.whileOpen(enrolled.account, pausedNow(enrolled.account)) }).pipe(
+        return yield* makeDispatcher<never>(journal, settings, bindings, { account: enrolled.account, scope, ...rights, whileOpen: turns.whileOpen(enrolled.account, open(enrolled)) }).pipe(
           Effect.provideService(ExecutorLease, leases.leaseOf(enrolled.account)),
           Effect.provideService(MirrorAnswers, answers),
           Effect.provideService(MirrorPages, pages),
           Effect.provide(layerDispatch),
           Effect.orDie,
-          Scope.provide(lifetime),
         );
       });
 
-    const dispatcherOf = (key: string, build: Effect.Effect<Dispatcher>) =>
+    const dispatcherOf = (key: string, connection: number, build: Effect.Effect<Dispatcher, never, Scope.Scope>) =>
       Effect.suspend(() => {
         const known = dispatchers.get(key);
-        if (known !== undefined) return Deferred.await(known);
-        const made = Deferred.makeUnsafe<Dispatcher>();
-        dispatchers.set(key, made);
-        return Effect.andThen(Effect.uninterruptible(Effect.flatMap(Effect.exit(build), (exit) => Deferred.done(made, exit))), Deferred.await(made));
+        if (known !== undefined && known.connection >= connection) return Deferred.await(known.made);
+        const made = Deferred.makeUnsafe<Kept>();
+        dispatchers.set(key, { connection, made });
+        const building = Effect.gen(function* () {
+          const former = known === undefined ? undefined : yield* Effect.exit(Deferred.await(known.made));
+          if (former !== undefined && Exit.isSuccess(former)) yield* former.value.close;
+          const scope = yield* Scope.fork(lifetime, "sequential");
+          const { dispatch } = yield* Scope.provide(build, scope);
+          const running = yield* Semaphore.make(callsAtOnce);
+          return { dispatch: (request) => running.withPermit(dispatch(request)), close: running.withPermits(callsAtOnce)(Scope.close(scope, Exit.void)) } satisfies Kept;
+        });
+        return Effect.andThen(Effect.forkIn(Effect.exit(Effect.onExit(building, (exit) => Deferred.done(made, exit))), lifetime), Deferred.await(made));
       });
 
     const enrolledFor = (account: string, tool: string) =>
@@ -156,13 +169,14 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         const principal = principalFor(caller);
         if (Result.isFailure(principal)) return yield* Effect.fail(principal.failure);
         const scope = scopeOf(principal.success);
+        const afterSend = yield* Effect.provideContext(fencedOverKnown(caller), policy);
         const fenced = yield* Effect.provideContext(fencedFor(caller), policy);
         const chosen = account ?? (yield* accountFor(tool, controls.intentId, scope, fenced));
         return yield* journals.use((journal) =>
           Effect.gen(function* () {
             const { enrolled, recipe } = yield* enrolledFor(chosen, tool);
-            const dispatcher = yield* dispatcherOf(JSON.stringify([chosen, scope, principal.success]), built(enrolled, recipe, scope, fenced, journal));
-            return yield* dispatcher.dispatch({ tool, input: { ...input, ...controls } });
+            const { dispatch } = yield* dispatcherOf(JSON.stringify([chosen, scope, principal.success]), enrolled.connection, built(enrolled, recipe, scope, { authorities: fenced, afterSend }, journal));
+            return yield* dispatch({ tool, input: { ...input, ...controls } });
           }),
         );
       });

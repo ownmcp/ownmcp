@@ -24,7 +24,7 @@ const answerOf = (account: string, step: Step | Absent): Effect.Effect<AccountCh
   }
 };
 
-const changed = (account: string, event: "pause" | "resume") =>
+const changed = (account: string, event: "pause" | "resume" | "disconnect") =>
   Effect.gen(function* () {
     const { known } = yield* Installed;
     yield* authorizedAmong(
@@ -37,6 +37,8 @@ const changed = (account: string, event: "pause" | "resume") =>
 export const pauseAccount = (account: string) => changed(account, "pause");
 
 export const resumeAccount = (account: string) => changed(account, "resume");
+
+export const disconnectAccount = (account: string) => changed(account, "disconnect");
 
 const blockedBy = { paused: "account_paused", signedOut: "signed_out", disconnected: "account_disconnected", unsupported: "account_unsupported" } as const satisfies { readonly [S in Exclude<AccountState, "active">]: string };
 
