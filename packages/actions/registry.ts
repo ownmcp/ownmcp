@@ -203,7 +203,7 @@ const EffectiveFor = Schema.Union([
 
 const Effective = Schema.Union([
   Schema.Struct({ state: Schema.Literal("available") }),
-  Schema.Struct({ state: Schema.Literal("blocked"), source: Schema.Literals(["group_off", "account_paused", "account_checkpoint", "signed_out", "account_disconnected", "account_deleting", "account_unsupported"]) }),
+  Schema.Struct({ state: Schema.Literal("blocked"), source: Schema.Literals(["group_off", "account_paused", "account_checkpoint", "signed_out", "account_disconnected", "account_deleting", "account_unsupported", "integration_not_installed"]) }),
 ]);
 
 export const settingsShow = action("settings show", {
