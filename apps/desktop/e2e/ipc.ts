@@ -1,10 +1,12 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Connected, ConnectRequest, Detected, Disconnected, Setup, UndoRequest } from "@ownmcp/actions/clients";
 import type { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
+import type { ListedWrite } from "@ownmcp/contracts/attempt";
 import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp/contracts/connect";
+import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState, Grant, Principal } from "@ownmcp/contracts/grant";
-import type { LimitChange, LimitEdit, LimitRow, RuleShown, ScheduleChange, ScheduleReplacement, ScheduleShown } from "@ownmcp/contracts/settings";
+import type { ActivityChange, LimitChange, LimitEdit, LimitRow, RuleShown, ScheduleChange, ScheduleReplacement, ScheduleShown } from "@ownmcp/contracts/settings";
 import type { CheckedStore, ReclaimReceipt, StorageReclaim, StorageRenewal, StorageShown, UsedLimit } from "@ownmcp/contracts/storage";
 import { checkGrant, listed } from "@ownmcp/core/grant";
 import { Result } from "effect";
@@ -67,6 +69,14 @@ type Answered = { readonly state: AccountState } | { readonly refused: CatalogEr
 
 type Deleting = Omit<DataDeletion, "account"> | { readonly refused: CatalogError };
 
+type Activity = {
+  readonly writes: ReadonlyArray<typeof ListedWrite.Encoded>;
+  readonly changes: Readonly<Record<string, ReadonlyArray<typeof ActivityChange.Encoded>>>;
+  readonly device: ReadonlyArray<typeof DeviceAttempt.Encoded>;
+  readonly journalSince: string | null;
+  readonly refused: Readonly<Record<string, CatalogError>>;
+};
+
 export type MockedShell = {
   answering: boolean;
   holding: readonly string[];
@@ -97,6 +107,7 @@ export type MockedShell = {
   renewal: CatalogError | null;
   usedLimits: readonly (typeof UsedLimit.Encoded)[];
   startFresh: string | null;
+  activity: Activity;
   refusing: unknown;
   signInRefusal: Refused | null;
   signInOpens: SignInMove;
@@ -442,6 +453,28 @@ const renewedStores = (payload: unknown): unknown => {
   return { renewed: window.ownmcpShell.stores.find(({ store }) => store === chosen)?.store ?? null, missing, usedLimits } satisfies typeof StorageRenewal.Encoded;
 };
 
+const pageAfter = <Item>(items: ReadonlyArray<Item>, idOf: (item: Item) => string, payload: unknown): { readonly page: ReadonlyArray<Item>; readonly cursor: string | null } | { readonly refused: CatalogError } => {
+  const [cursor, limit]: readonly [unknown, unknown] = [channelOf(payload, "cursor"), channelOf(payload, "limit")];
+  const start = cursor === undefined ? 0 : items.findIndex((item) => idOf(item) === cursor) + 1;
+  if (cursor !== undefined && start === 0) return { refused: { _tag: "CursorExpired" } };
+  const page = items.slice(start, start + (typeof limit === "number" ? limit : 20));
+  const last = page.at(-1);
+  return { page, cursor: last === undefined || start + page.length === items.length ? null : idOf(last) };
+};
+
+const listedActivity = (tag: "activity writes" | "activity list" | "activity device", payload: unknown): unknown => {
+  const { writes, changes, device, journalSince, refused } = window.ownmcpShell.activity;
+  const refusal = refused[channelOf(payload, "cursor") === undefined ? tag : `${tag} further`] ?? refused[tag];
+  if (refusal !== undefined) return { refused: refusal };
+  if (tag === "activity device") return { attempts: device };
+  if (tag === "activity writes") {
+    const read = pageAfter(writes, ({ attemptId }) => attemptId, payload);
+    return "refused" in read ? read : { writes: read.page, cursor: read.cursor, ...(journalSince === null ? {} : { journalSince }) };
+  }
+  const read = pageAfter(changes[String(channelOf(payload, "account"))] ?? [], ({ change }) => change, payload);
+  return "refused" in read ? read : { changes: read.page, cursor: read.cursor };
+};
+
 let revisions = 1;
 let attempts = 0;
 
@@ -488,6 +521,10 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return switched(channelOf(payload, "account"), window.ownmcpShell.pause, window.ownmcpShell.pauses);
     case "account disconnect":
       return switched(channelOf(payload, "account"), window.ownmcpShell.disconnect, window.ownmcpShell.disconnects);
+    case "activity writes":
+    case "activity list":
+    case "activity device":
+      return listedActivity(tag, payload);
     case "limit show":
       return shownLimits(channelOf(payload, "account"));
     case "limit set":
@@ -665,6 +702,7 @@ window.ownmcpShell = {
   renewal: null,
   usedLimits: [],
   startFresh: null,
+  activity: { writes: [], changes: {}, device: [], journalSince: null, refused: {} },
   refusing: null,
   signInRefusal: null,
   signInOpens: { state: "opening" },
