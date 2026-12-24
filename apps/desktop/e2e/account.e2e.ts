@@ -45,6 +45,7 @@ test.describe("what the page shows", () => {
   for (const [state, word, use] of [
     ["active", "Connected", true],
     ["paused", "Paused", false],
+    ["checkpoint", "Check needed", true],
     ["signedOut", "Signed out", true],
     ["disconnected", "Disconnected", null],
     ["deleting", "Deleting", null],
@@ -55,10 +56,11 @@ test.describe("what the page shows", () => {
       await expect(heading).toHaveText("LinkedIn");
       await expect(badge).toHaveText(word);
       await expect(panel.getByText("alex-morgan", { exact: true })).toBeVisible();
-      await expect(panel.getByText("Runs on", { exact: true })).toBeVisible();
-      await expect(panel.getByText(selector, { exact: true })).toBeVisible();
+      await expect(panel.getByText("Runs on", { exact: true })).toHaveCount(state === "deleting" ? 0 : 1);
+      await expect(panel.getByText(selector, { exact: true })).toHaveCount(state === "deleting" ? 0 : 1);
       await expect(control).toHaveCount(use === null ? 0 : 1);
-      await expect(unusable).toHaveCount(use === null ? 1 : 0);
+      await expect(unusable).toHaveCount(use === null && state !== "deleting" ? 1 : 0);
+      await expect(page.getByText("Some data of this account may still be on this device", { exact: true })).toHaveCount(state === "deleting" ? 1 : 0);
       if (use !== null) await expect(control).toBeChecked({ checked: use });
     });
   }
