@@ -6,6 +6,7 @@ import { $ } from "bun";
 import { Schema } from "effect";
 import { action, group } from "../packages/actions/registry.ts";
 import { CatalogError } from "../packages/contracts/errors.ts";
+import { resolve } from "../packages/format/inclusion.ts";
 import type { Json } from "../packages/format/source.ts";
 import { type Action, type Actions, at, currentActions, decodeSnapshot, isObject, lossesOf, render, snapshotFile, snapshotPath, verdict } from "../scripts/action-schema.ts";
 
@@ -41,6 +42,31 @@ const appended = (name: string) => (present: Json | undefined) => [...(Array.isA
 
 const omitted = (name: string) => (present: Json | undefined) => (isObject(present) ? Object.fromEntries(Object.entries(present).filter(([key]) => key !== name)) : true);
 
+const itemsOf = (value: Json | undefined): ReadonlyArray<Json> => (Array.isArray(value) ? value : []);
+
+const nodesIn = (value: Json): ReadonlyArray<Json> => [value, ...(isObject(value) ? Object.values(value) : itemsOf(value)).flatMap(nodesIn)];
+
+const hidesAForm = ({ output }: Action) => {
+  const definitions = at(output, "$defs");
+  const resolved = (schema: Json) => resolve(schema, isObject(definitions) ? definitions : {});
+  const formsOf = (schema: Json): ReadonlyArray<Json> => {
+    const union = at(resolved(schema), "anyOf");
+    return union === undefined ? [resolved(schema)] : itemsOf(union).flatMap(formsOf);
+  };
+  const valuesAt = (form: Json, field: string) => itemsOf(at(resolved(at(at(form, "properties"), field) ?? true), "enum"));
+  const hides = (first: Json, later: Json) =>
+    at(first, "properties") !== undefined &&
+    itemsOf(at(first, "required")).every((name) => {
+      const field = String(name);
+      const [left, right] = [valuesAt(first, field), valuesAt(later, field)];
+      return at(at(later, "properties"), field) !== undefined && (left.length === 0 || right.length === 0 || left.some((value) => right.includes(value)));
+    });
+  return nodesIn(output).some((node) => {
+    const forms = at(node, "anyOf") === undefined ? [] : formsOf(node);
+    return forms.some((first, index) => forms.slice(index + 1).some((later) => at(later, "properties") !== undefined && hides(first, later)));
+  });
+};
+
 const labels = ["properties", "profiles", "items", "properties"];
 
 const patterned = { type: "string", pattern: "^[a-z]+$" };
@@ -48,6 +74,17 @@ const patterned = { type: "string", pattern: "^[a-z]+$" };
 describe("the action schema snapshot", () => {
   test("api/actions.json holds the output of its generator", async () => {
     expect(await Bun.file(snapshotFile).text()).toBe(render({ actions: currentActions() }));
+  });
+
+  test("no answer has a smaller form before a larger one, which a client that leaves out unknown fields would read in its place", () => {
+    const form = (...fields: ReadonlyArray<string>) => ({ type: "object", properties: Object.fromEntries(fields.map((field) => [field, { type: "string" }])), required: fields });
+    const shown = (...forms: ReadonlyArray<Json>) => changed("status show", "output", ["anyOf"], set(forms));
+    const hiding = (from: Actions) => Object.entries(from).flatMap(([name, action]) => (hidesAForm(action) ? [name] : []));
+    expect({
+      now: hiding(currentActions()),
+      smallerFirst: hiding(shown(form("version"), form("version", "state"))),
+      largerFirst: hiding(shown(form("version", "state"), form("version"))),
+    }).toEqual({ now: [], smallerFirst: ["status show"], largerFirst: [] });
   });
 
   test("a removed or renamed output field, a new required input, a narrowed enum, a new write effect, a changed MCP exposure and a removed action each break", () => {
