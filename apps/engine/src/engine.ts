@@ -14,7 +14,7 @@ import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effec
 import { layerAccountTurns } from "./account-lifecycle.ts";
 import { layerAccountData } from "./account-data.ts";
 import { layerAccountRegistry, layerRegistered } from "./account-registry.ts";
-import { AccountSource, layerAccounts, layerNoRecipes, Recipes } from "./accounts.ts";
+import { AccountSource, layerAccounts, type Recipes } from "./accounts.ts";
 import { layerActions, platformToolOf } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
 import { type Candidates, layerCandidates } from "./candidates.ts";
@@ -43,6 +43,7 @@ import { layerProfiles } from "./profiles.ts";
 import { layerSavedAccounts } from "./saved-accounts.ts";
 import { layerSettings } from "./settings.ts";
 import { recipe } from "./recipe.ts";
+import { layerRecipes, noRecipes, type RecipeSource } from "./recipes.ts";
 import { stdio } from "./shim.ts";
 import { ShellControl, SupervisorChannel, supervisorChannel } from "./supervised.ts";
 import { system } from "./system.ts";
@@ -113,8 +114,8 @@ const fencedAt = (data: string, wait: Duration.Duration) =>
 
 export type Enrolment = Layer.Layer<AccountSource | Recipes | AccountLease, never, Candidates | FenceStore>;
 
-const registered = (data: string): Enrolment =>
-  layerChromeLease(data).pipe(Layer.provideMerge(Layer.merge(layerRegistered, layerNoRecipes)), Layer.provide(BunServices.layer));
+const registered = (data: string, recipes: RecipeSource): Enrolment =>
+  layerChromeLease(data).pipe(Layer.provideMerge(Layer.merge(layerRegistered, layerRecipes(recipes))), Layer.provide(BunServices.layer));
 
 const withPlatformTools = (toolbox: ProductToolbox) =>
   Effect.gen(function* () {
@@ -158,20 +159,20 @@ export const platformOf = (place: MirrorPlace, installation: OwnInstallation, en
 export const fencedDaemon = (
   toolbox: ProductToolbox,
   place: MirrorPlace,
-  options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment } = {},
+  options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment; readonly recipes?: RecipeSource } = {},
 ) =>
   Effect.flatMap(heldInstallation(place.installation), (installation) =>
-    daemonWith(withPlatformTools(toolbox), installation, options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, installation, options.enrolment ?? registered(place.installation))),
+    daemonWith(withPlatformTools(toolbox), installation, options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, installation, options.enrolment ?? registered(place.installation, options.recipes ?? noRecipes))),
   ).pipe(Effect.provide(options.daemonLayer ?? Layer.empty));
 
-const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
+const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands, recipes: RecipeSource) =>
   Command.make("ownmcp-engine").pipe(
     Command.withSubcommands([
       Command.make("daemon", { supervised: Flag.Boolean("supervised").pipe(Flag.withDefault(false)) }, ({ supervised }) =>
         Effect.flatMap(dataDirectory, (data) =>
           supervised
-            ? Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => fencedDaemon(toolbox, installedMirror(data), { daemonLayer }).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell))))
-            : fencedDaemon(toolbox, installedMirror(data), { daemonLayer }),
+            ? Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => fencedDaemon(toolbox, installedMirror(data), { daemonLayer, recipes }).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell))))
+            : fencedDaemon(toolbox, installedMirror(data), { daemonLayer, recipes }),
         ),
       ),
       Command.make(
@@ -206,11 +207,11 @@ const engineLayer = (grace: number, log: Logger.Logger<unknown, string>) =>
     DesktopApp.layer.pipe(Layer.provide(BunServices.layer)),
   ).pipe(Layer.provideMerge(Logger.layer([Logger.withConsoleError(log)])));
 
-const program = (toolbox: ProductToolbox, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
+const program = (toolbox: ProductToolbox, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>, commands: Commands, recipes: RecipeSource) =>
   Effect.gen(function* () {
     const [mode, ...rest] = args;
     if (mode === "cli") return yield* Command.runWith(publicCommand(commands), { version })(rest);
-    return yield* Command.runWith(modes(toolbox, grace, daemonLayer, commands), { version })(args);
+    return yield* Command.runWith(modes(toolbox, grace, daemonLayer, commands, recipes), { version })(args);
   });
 
 export const stopWithin = 20_000;
@@ -247,7 +248,7 @@ export const runCommand = async <E>(command: Effect.Effect<void, E, Layer.Succes
   Runtime.defaultTeardown(exit, (code) => process.exit(codeOf(code)));
 };
 
-export const runEngine = (toolbox: ProductToolbox, grace = writeGrace, daemonLayer: Layer.Layer<never> = Layer.empty, commands: Commands = productCommands) => {
+export const runEngine = (toolbox: ProductToolbox, grace = writeGrace, daemonLayer: Layer.Layer<never> = Layer.empty, commands: Commands = productCommands, recipes: RecipeSource = noRecipes) => {
   const args = process.argv.slice(2);
-  return runCommand(program(toolbox, args, grace, daemonLayer, commands), args, grace);
+  return runCommand(program(toolbox, args, grace, daemonLayer, commands, recipes), args, grace);
 };
