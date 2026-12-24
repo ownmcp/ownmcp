@@ -9,6 +9,8 @@ test("a page starts no read when the focus follows a pause of the engine, wherev
   await page.goto(path);
   await running(page);
   await expect(heading(page)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.requests.length)).toBeGreaterThan(5);
+  await settle(page);
   const stalls = await page.evaluate(async () => {
     const shell = window.ownmcpShell;
     const now = performance.now.bind(performance);
