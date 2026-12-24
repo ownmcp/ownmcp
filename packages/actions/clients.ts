@@ -25,15 +25,25 @@ type Located<S extends System> =
   | { readonly kind: "executable"; readonly at: Place<S> }
   | { readonly kind: "loginPath"; readonly name: string };
 
-export type Checked<S extends System = System> = { readonly date: string; readonly system: S; readonly program: string; readonly versions: readonly [string, ...string[]] };
-
-export type Signal<S extends System = System> = Located<S> & { readonly checked?: Checked<S>; readonly installPage?: `https://${string}` };
+export type Signal<S extends System = System> = Located<S> & { readonly installPage?: `https://${string}` };
 
 export type Variable = "CLAUDE_CONFIG_DIR" | "CODEX_HOME" | "GROK_HOME";
 
 export type Destination<S extends System = System> = { readonly at: Place<S>; readonly override?: { readonly variable: Variable; readonly file: string } };
 
 export type OsSetup<S extends System = System> = { readonly signals: ReadonlyArray<Signal<S>>; readonly destination: Destination<S> };
+
+const baseNames: { readonly [S in System]: { readonly [B in Base]?: string } } = {
+  darwin: { home: "~", root: "" },
+  linux: { home: "~", root: "" },
+  win32: { home: "%USERPROFILE%", localAppData: "%LOCALAPPDATA%", appData: "%APPDATA%", programFiles: "%ProgramFiles%" },
+};
+
+export const separators: { readonly [S in System]: string } = { darwin: "/", linux: "/", win32: "\\" };
+
+export const placeText = (system: System, [base, ...segments]: Place) => [baseNames[system][base] ?? base, ...segments].join(separators[system]);
+
+export const signalText = (system: System, signal: Signal) => (signal.kind === "loginPath" ? signal.name : placeText(system, signal.at));
 
 export const alias = "ownmcp";
 
@@ -83,8 +93,6 @@ const commandAndArgs = ({ command, args }: Launch): Entry => ({ command, args: [
 
 const urlOnly = (url: string): Entry => ({ url });
 
-const checkedOnLinux = (program: string, ...versions: Checked["versions"]): Checked<"linux"> => ({ date: "2026-12-09", system: "linux", program, versions });
-
 const bundles = (name: string) => [
   { kind: "bundle", at: ["root", "Applications", name] },
   { kind: "bundle", at: ["home", "Applications", name] },
@@ -97,10 +105,13 @@ const localBin = ["home", ".local", "bin"] as const;
 
 const grokBin = ["home", ".grok", "bin"] as const;
 
-const packageManagerBins = [
-  ["root", "opt", "homebrew", "bin"],
-  ["root", "usr", "local", "bin"],
-] as const;
+const usrLocalBin = ["root", "usr", "local", "bin"] as const;
+
+const usrBin = ["root", "usr", "bin"] as const;
+
+const packageManagerBins = [["root", "opt", "homebrew", "bin"], usrLocalBin] as const;
+
+const winGetLinks = ["localAppData", "Microsoft", "WinGet", "Links"] as const;
 
 const claudeCodeSetup = "https://code.claude.com/docs/en/setup";
 
@@ -123,7 +134,7 @@ export const clients = [
     systems: {
       darwin: { signals: bundles("Claude.app"), destination: { at: ["home", "Library", "Application Support", "Claude", "claude_desktop_config.json"] } },
       linux: {
-        signals: [{ kind: "executable", at: ["root", "usr", "bin", "claude-desktop"], checked: checkedOnLinux("claude-desktop", "18.35363.2") }, { kind: "loginPath", name: "claude-desktop" }],
+        signals: [{ kind: "executable", at: ["root", "usr", "bin", "claude-desktop"] }, { kind: "loginPath", name: "claude-desktop" }],
         destination: { at: ["home", ".config", "Claude", "claude_desktop_config.json"] },
       },
       win32: {
@@ -160,11 +171,11 @@ export const clients = [
         destination: { at: ["home", ".claude.json"], override: { variable: "CLAUDE_CONFIG_DIR", file: ".claude.json" } },
       },
       linux: {
-        signals: [{ kind: "executable", at: ["home", ".local", "bin", "claude"], checked: checkedOnLinux("Claude Code", "2.1.332", "2.1.326") }, { kind: "loginPath", name: "claude" }],
+        signals: [...executables("claude", claudeCodeSetup, localBin, usrLocalBin, usrBin), { kind: "loginPath", name: "claude" }],
         destination: { at: ["home", ".claude.json"], override: { variable: "CLAUDE_CONFIG_DIR", file: ".claude.json" } },
       },
       win32: {
-        signals: [{ kind: "executable", at: ["home", ".local", "bin", "claude.exe"] }, { kind: "loginPath", name: "claude.exe" }],
+        signals: [{ kind: "executable", at: ["home", ".local", "bin", "claude.exe"] }, { kind: "executable", at: [...winGetLinks, "claude.exe"] }, { kind: "loginPath", name: "claude.exe" }, { kind: "loginPath", name: "claude.cmd" }],
         destination: { at: ["home", ".claude.json"], override: { variable: "CLAUDE_CONFIG_DIR", file: ".claude.json" } },
       },
     },
@@ -181,9 +192,9 @@ export const clients = [
     entries: { stdio: commandAndArgs, http: urlOnly },
     after: "Restart Grok Build.",
     systems: {
-      darwin: { signals: [...bundles("Grok Build.app"), ...bundles("Cursor.app"), { kind: "loginPath", name: "cursor-agent" }], destination: { at: ["home", ".cursor", "mcp.json"] } },
+      darwin: { signals: [...bundles("Grok Build.app"), ...bundles("Cursor.app")], destination: { at: ["home", ".cursor", "mcp.json"] } },
       linux: {
-        signals: [{ kind: "executable", at: ["root", "usr", "share", "cursor", "cursor"], checked: checkedOnLinux("cursor", "3.33.38-1796777339") }, { kind: "loginPath", name: "cursor-agent" }],
+        signals: [{ kind: "executable", at: ["root", "usr", "share", "cursor", "cursor"] }],
         destination: { at: ["home", ".cursor", "mcp.json"] },
       },
       win32: {
@@ -213,9 +224,14 @@ export const clients = [
     after: "Start a new Codex session.",
     systems: {
       darwin: { signals: [...executables("codex", codexReadme, localBin, ...packageManagerBins), { kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
-      linux: { signals: [...executables("codex", codexReadme, localBin), { kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
+      linux: { signals: [...executables("codex", codexReadme, localBin, usrLocalBin), { kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
       win32: {
-        signals: [{ kind: "executable", at: ["localAppData", "Programs", "OpenAI", "Codex", "bin", "codex.exe"] }, { kind: "loginPath", name: "codex.exe" }],
+        signals: [
+          { kind: "executable", at: ["localAppData", "Programs", "OpenAI", "Codex", "bin", "codex.exe"] },
+          { kind: "executable", at: [...winGetLinks, "codex.exe"] },
+          { kind: "loginPath", name: "codex.exe" },
+          { kind: "loginPath", name: "codex.cmd" },
+        ],
         destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } },
       },
     },
@@ -253,9 +269,9 @@ export const clients = [
     },
     after: "In grok, open /mcps and press r.",
     systems: {
-      darwin: { signals: [...executables("grok", grokInstall, grokBin, localBin), { kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
+      darwin: { signals: [...executables("grok", grokInstall, grokBin, localBin, ...packageManagerBins), { kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
       linux: { signals: [...executables("grok", grokInstall, grokBin, localBin), { kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
-      win32: { signals: [{ kind: "loginPath", name: "grok.exe" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
+      win32: { signals: [{ kind: "executable", at: ["home", ".grok", "bin", "grok.exe"] }, { kind: "loginPath", name: "grok.exe" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
     },
   },
   {
@@ -299,6 +315,8 @@ const Observation = Schema.Struct({
 const unobserved = Schema.optionalKey(Observation);
 
 const Observations = Schema.Struct({
+  detection: unobserved,
+  settingsFile: unobserved,
   configuration: unobserved,
   creation: unobserved,
   removal: unobserved,
@@ -336,6 +354,7 @@ export const EvidenceRow = Schema.Struct({
   tier: Schema.optionalKey(Schema.String),
   runtime: Schema.optionalKey(Schema.String),
   settings: Schema.optionalKey(Schema.String),
+  foundBy: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
   observations: Observations,
   features: Features,
 });
@@ -361,6 +380,19 @@ export const verdictOf = (rows: ReadonlyArray<EvidenceRow>): Verdict => {
   }
   const revisions = observed.map(reachedRevision);
   return revisions.some((revision) => revision === "earlier" || (revision !== undefined && revision < protocolRevision)) ? "notSupported" : "unverified";
+};
+
+export const CheckedSignal = Schema.Struct({ client: LocalClientId, system: Schema.Literals(systems), signal: Schema.String });
+
+export type CheckedSignal = typeof CheckedSignal.Type;
+
+const isCheckedSignal = Schema.is(CheckedSignal);
+
+export const checkedSignalsIn = ({ rows }: Evidence): ReadonlyArray<CheckedSignal> => {
+  const found = rows.flatMap(({ client, system, class: kind, foundBy = [], observations: { detection } }) =>
+    kind === "observed" && detection?.outcome === "passed" ? foundBy.map((signal) => ({ client, system, signal })).filter(isCheckedSignal) : [],
+  );
+  return found.filter((each, index) => found.findIndex((other) => other.client === each.client && other.system === each.system && other.signal === each.signal) === index);
 };
 
 export const fileOperations = ["creation", "removal"] as const;
