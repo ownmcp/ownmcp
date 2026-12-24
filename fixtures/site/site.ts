@@ -236,6 +236,15 @@ const connectFinish = (state: State) =>
     withSetCookies(document("Signed in", `<script>opener.postMessage("signed-in", location.origin); close();</script>`), [`${sessionCookie}=${id}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax`]),
   );
 
+const loginFinish = (state: State, csrf: CsrfOptions, { searchParams }: URL) =>
+  Effect.gen(function* () {
+    const account = searchParams.get("account") === "b" ? "b" : "a";
+    const { id, session } = yield* state.signIn(account);
+    const lasting = searchParams.has("lasting") ? "; Max-Age=3600" : "";
+    const page = searchParams.has("popup") ? document("Signed in", `<script>opener.location.href = "/home"; close();</script>`) : HttpServerResponse.redirect("/home", { status: 302 });
+    return withSetCookies(page, [`${sessionCookie}=${id}; Path=/; HttpOnly; SameSite=Lax${lasting}`, csrfSetCookie(csrf, session.csrf)]);
+  });
+
 const seen = (state: State, cookies: CookieJar) =>
   Effect.flatMap(state.session(cookies[sessionCookie]), (session) => Effect.as(Option.isSome(session) ? state.request("seen") : Effect.void, HttpServerResponse.empty({ status: 204 })));
 
@@ -452,6 +461,10 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string, signedOut
       ),
     ),
     HttpRouter.route("GET", "/next", counted(state, "page", () => Effect.succeed(document("Next", "<h1>Next</h1>")))),
+    HttpRouter.route("GET", "/login", counted(state, "page", () => Effect.succeed(document("Sign in", "<h1>Sign in</h1>")))),
+    HttpRouter.route("GET", "/login/finish", counted(state, "page", (request) => loginFinish(state, csrf, located(request)))),
+    HttpRouter.route("GET", "/checkpoint/challenge/:id", counted(state, "page", () => Effect.succeed(document("Security check", "<h1>Security check</h1>")))),
+    HttpRouter.route("GET", "/home", counted(state, "page", () => Effect.succeed(document("Home", "<h1>Home</h1>")))),
     HttpRouter.route("GET", "/open/status", counted(state, "status", () => Effect.as(state.pass("status", "before"), openStatus()))),
     HttpRouter.route("GET", "/open/consent", counted(state, "status", (request) => Effect.succeed(request.cookies["consent"] === "yes" ? openStatus() : failure(403, "consent")))),
     HttpRouter.route("GET", "/open/stations", counted(state, "stations", (request) => stationList(state, request.cookies))),

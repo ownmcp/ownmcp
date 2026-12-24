@@ -1,5 +1,5 @@
 import { InstalledChromes, locate } from "@ownmcp/browser/locator";
-import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp/contracts/connect";
+import type { AccountConnectState, ConnectFinish, ConnectPhase, RunningConnect } from "@ownmcp/contracts/connect";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { markOf } from "@ownmcp/core/account";
 import { type Attempt, type AttemptEvent, next } from "@ownmcp/core/connect";
@@ -16,7 +16,7 @@ import { DeviceStores, FenceStore } from "./platform.ts";
 import { isConnected } from "./publication-rule.ts";
 import { type Confirmed, type Prepared, type Published, SavedAccounts } from "./saved-accounts.ts";
 import { unknownAccount } from "./settings-actions.ts";
-import { besideSaved, foundIn, type Reports, type SignInEvidence, type SignInFinding, signInOrigin, strangerRemoved } from "./sign-in-finding.ts";
+import { besideSaved, foundIn, refusedWith, type Reports, type SignInEvidence, type SignInFinding, signInOrigin, strangerRemoved } from "./sign-in-finding.ts";
 
 export type ConnectTarget = { readonly integration: string; readonly label?: string | undefined } | { readonly account: string };
 
@@ -58,7 +58,7 @@ const receiptUnavailable: CatalogError = { _tag: "ReceiptUnavailable" };
 
 const limitReached: CatalogError = { _tag: "AccountLimitReached" };
 
-const sessionUnavailable: CatalogError = { _tag: "SessionUnavailable" };
+const sessionUnavailable: CatalogError = { _tag: "SessionUnavailable", signIn: true };
 
 const networkUnavailable: CatalogError = { _tag: "NetworkUnavailable" };
 
@@ -95,7 +95,7 @@ const keptFor = Duration.toMillis(Duration.seconds(600));
 
 const windowError = (failure: WindowFailure): CatalogError => (failure._tag === "ChromeMissing" ? { _tag: "BrowserMissing", reason: failure.reason } : sessionUnavailable);
 
-const windowClosed: { readonly [E in WindowEnd]: Event } = { personClosed: { _tag: "WindowClosed", by: "person" }, chromeEnded: { _tag: "WindowClosed", by: "chrome" }, scopeClosed: endedByEngine };
+const windowClosed: { readonly [E in WindowEnd]: Event } = { personClosed: { _tag: "WindowClosed", by: "person" }, engineClosed: { _tag: "WindowClosed", by: "engine" }, chromeEnded: { _tag: "WindowClosed", by: "chrome" }, chromeSilent: refused(sessionUnavailable), scopeClosed: endedByEngine };
 
 const publicationOf = (answer: Published | Confirmed): Event => {
   switch (answer._tag) {
@@ -126,7 +126,7 @@ const phaseOf = ({ state, attempt }: Held, busy: boolean): Result.Result<Account
     case "Clearing":
       return Result.succeed(state.before === "window" ? { state: "opening", attempt, ...(busy ? { wait: "running_action" } : {}) } : { state: "checking", attempt });
     case "Waiting":
-      return Result.succeed({ state: "waiting", attempt, finish: "close_window" });
+      return Result.succeed({ state: "waiting", attempt, finish: state.finish });
     case "Checking":
     case "Publishing":
       return Result.succeed({ state: "checking", attempt });
@@ -290,10 +290,14 @@ const make = Effect.gen(function* () {
         return Effect.as(Effect.mapError(strangerRemoved(leases, state.other), () => sessionUnavailable), { _tag: "Cleared" });
       case "Opening":
         return restore(opened(way.key, signInOrigin(target.recipe)));
-      case "Waiting":
-        return Effect.map(restore(state.window.ended), (end) => windowClosed[end]);
+      case "Waiting": {
+        const { ended, asksNoMore } = state.window;
+        const closing = Effect.map(ended, (end) => windowClosed[end]);
+        const silent = Effect.map(asksNoMore, (refusal): Event => ({ _tag: "AsksNoMore", refusal: refusal && refusedWith(refusal) }));
+        return restore(state.finish === "automatic" ? Effect.raceFirst(silent, closing) : closing);
+      }
       case "Checking":
-        return restore(found(way, afterWindow));
+        return state.refusal === undefined ? restore(found(way, afterWindow)) : Effect.succeed({ _tag: "Found", finding: { _tag: "Unknown", error: state.refusal } });
       case "Publishing":
         return way.publish(state.person);
       case "Ended":
@@ -389,16 +393,18 @@ const make = Effect.gen(function* () {
       return "account" in target ? startRepair(target.account) : startAdd(target.integration, target.label);
     });
 
-  const another = (held: Held, known: ConnectPhase): Effect.Effect<void> =>
+  const finishIn = (held: Held) => (held.state._tag === "Waiting" ? held.state.finish : undefined);
+
+  const another = (held: Held, known: ConnectPhase, finish: ConnectFinish | undefined): Effect.Effect<void> =>
     Effect.suspend(() => {
       const phase = seenIn(held);
-      return Result.isSuccess(phase) && phase.success.state === known ? Effect.andThen(held.changed.await, another(held, known)) : Effect.void;
+      return Result.isSuccess(phase) && phase.success.state === known && finishIn(held) === finish ? Effect.andThen(held.changed.await, another(held, known, finish)) : Effect.void;
     });
 
   const follow: Connects["follow"] = (attempt, known) =>
     Effect.gen(function* () {
       const held = yield* heldOf(attempt);
-      if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(another(held, known), followWithin));
+      if (known !== undefined) yield* Effect.interruptible(Effect.timeoutOption(another(held, known, finishIn(held)), followWithin));
       return yield* seen(held);
     });
 

@@ -9,6 +9,9 @@ import { Result } from 'effect';
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const addressErrorOf: (document: RecipeDocument, input: URL) => "SignedOut" | "AccountCheckpoint" | undefined;
+
+// @public (undocumented)
 export interface AuthOrigin {
     // (undocumented)
     readonly derived: Derived;
