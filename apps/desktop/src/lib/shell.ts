@@ -15,12 +15,13 @@ export const deviceName = () => invoke<string>("device_name");
 
 export type EngineState = { readonly phase: string; readonly since: number; readonly episode: number; readonly version: string };
 
-export const engineStates = Stream.callback<EngineState>((queue) =>
+export const listenForStates = (onState: (state: EngineState) => void) =>
   Effect.acquireRelease(
-    Effect.promise(() => invoke<number>("phases", { listener: new Channel<EngineState>((state) => Queue.offerUnsafe(queue, state)) })),
+    Effect.promise(() => invoke<number>("phases", { listener: new Channel<EngineState>(onState) })),
     (id) => Effect.promise(() => invoke("phases_close", { id }).catch(() => undefined)),
-  ),
-);
+  );
+
+export const engineStates = Stream.callback<EngineState>((queue) => listenForStates((state) => Queue.offerUnsafe(queue, state)));
 
 export const enginePhases = Stream.map(engineStates, (state) => state.phase);
 
