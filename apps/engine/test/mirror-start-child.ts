@@ -44,7 +44,7 @@ const killed = Effect.sync(kill);
 
 const oldKey: CredentialRef = { purpose: "mirror", account: "a", generation: "g1" };
 const newKey: CredentialRef = { purpose: "mirror", account: "a", generation: "g2" };
-const refs: ReadonlyArray<CredentialRef> = [oldKey, newKey, { purpose: "mirror", account: "b", generation: "g1" }, { purpose: "mirror", account: "b", generation: "g2" }, { purpose: "journal", account: "fence", generation: "0" }];
+const refs: ReadonlyArray<CredentialRef> = [oldKey, newKey, { purpose: "mirror", account: "b", generation: "g1" }, { purpose: "mirror", account: "b", generation: "g2" }, ...["fence", "dispatch", "settings"].map((name) => ({ purpose: "journal", account: name, generation: "0" }) as const)];
 
 const tagOf = (ref: CredentialRef) => Effect.map(Effect.flatMap(Credentials, (credentials) => credentials.lookup(ref)), (looked) => looked._tag);
 
@@ -81,6 +81,9 @@ const seed = Effect.gen(function* () {
   }
   mkdirSync(path.dirname(layout.fence), { recursive: true });
   const fence = yield* openFence(root, "fresh");
+  const { created } = storesFor("linux");
+  yield* created.journal(journalFile(root));
+  yield* created.settings(settingsFile(root));
   for (const name of accounts) yield* joined(fence, name);
 });
 

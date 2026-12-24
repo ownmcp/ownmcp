@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -208,7 +208,7 @@ export const withJournal = <A, E>(root: string, generation: "fresh" | "retained"
     Effect.scoped(
       Effect.gen(function* () {
         mkdirSync(path.dirname(journalFile(root)), { recursive: true });
-        return yield* use(makeJournal(yield* fixtureStores.journal(journalFile(root), generation)));
+        return yield* use(makeJournal(yield* fixtureStores.journal(journalFile(root), existsSync(journalFile(root)) ? "retained" : generation)));
       }),
     ).pipe(Effect.provide(servicesAt(root))),
   );
