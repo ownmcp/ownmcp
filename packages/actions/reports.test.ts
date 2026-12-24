@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { connectReport, undoReport } from "./reports.ts";
+import { connectReport, deletionReport, undoReport } from "./reports.ts";
 
 const destination = "/home/ada/.claude.json";
 
@@ -41,5 +41,61 @@ describe("what the command line says about an undo", () => {
     expect(undoReport({ state: "client_managed", destination, reason: "shared_file", step: { kind: "remove", key: step.key, command: ["claude", "mcp", "remove", "ownmcp"], after: "Start again." } }, { client: "claude-code" })).toBe(
       "Claude Code is still connected.\n\nRun this command:\n\n  claude mcp remove ownmcp\n\nStart again.",
     );
+  });
+});
+
+describe("what the command line says about a deletion", () => {
+  test("names what is gone, what is not gone yet with its reason and what happens next, and what was not asked for", () => {
+    expect(
+      deletionReport({
+        account: "a",
+        state: "disconnected",
+        classes: [
+          { name: "mirror", result: "erased" },
+          { name: "browser", result: "held", cause: "inUse" },
+          { name: "capture", result: "retained" },
+        ],
+      }),
+    ).toBe(
+      [
+        "Deleted: the stored messages.",
+        "Not deleted yet: the browser folder with its sign-in. Another program still uses it.",
+        "OwnMCP tries again every 30 seconds and at its next start. Until then the account cannot be connected.",
+        "Still on this device: capture.",
+      ].join("\n\n"),
+    );
+  });
+
+  test("says that an account is being deleted while the keyring keeps the last key, and that a new sign-in adds a new account", () => {
+    expect(
+      deletionReport({
+        account: "a",
+        state: "deleting",
+        classes: [
+          { name: "browser", result: "erased" },
+          { name: "mirror", result: "held", cause: "locked" },
+        ],
+      }),
+    ).toBe(
+      [
+        "Deleted: the browser folder with its sign-in.",
+        "Not deleted yet: the key of the stored messages. The keyring of this device is locked.",
+        "The account is being deleted. OwnMCP tries again every 30 seconds and at its next start. A new sign-in adds a new account.",
+      ].join("\n\n"),
+    );
+  });
+
+  test("says that an account without data is gone, and promises no further try where nothing is held", () => {
+    expect([
+      deletionReport({ account: "a", state: "erased", classes: [{ name: "browser", result: "erased" }] }),
+      deletionReport({
+        account: "a",
+        state: "disconnected",
+        classes: [
+          { name: "browser", result: "erased" },
+          { name: "mirror", result: "retained" },
+        ],
+      }),
+    ]).toEqual(["The account and its data are deleted from this device. A new sign-in adds a new account.", "Deleted: the browser folder with its sign-in.\n\nStill on this device: the stored messages."]);
   });
 });

@@ -1,10 +1,13 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
+import type { DataClass } from "@ownmcp/contracts/account-data";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { accountLayout, type ProcessTable } from "@ownmcp/browser/profile";
 import type { Fence, Person } from "@ownmcp/mirror/fence";
 import type { StoreState } from "@ownmcp/mirror/credential";
-import { Context, Effect, Exit, Layer, Logger, Result, Scope } from "effect";
+import { Context, Duration, Effect, Exit, Layer, Logger, Result, Scope } from "effect";
+import { AccountData, HeldRetry, layerAccountData } from "../src/account-data.ts";
+import { EraserTable } from "../src/account-erasers.ts";
 import { layerAccountTurns } from "../src/account-lifecycle.ts";
 import { layerAccountRegistry, layerRegistered } from "../src/account-registry.ts";
 import { AccountTurns } from "../src/account-turns.ts";
@@ -22,6 +25,7 @@ export type Seams = {
   readonly registry?: (registry: AccountRegistry) => AccountRegistry;
   readonly stores?: (stores: DeviceStores["Service"]) => DeviceStores["Service"];
   readonly table?: ProcessTable;
+  readonly retry?: Duration.Duration;
   readonly lease?: Layer.Layer<AccountLease, never, AccountSource | FenceStore>;
 };
 
@@ -36,12 +40,15 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
   const registry = Layer.effect(AccountRegistry)(Effect.map(AccountRegistry, seams.registry ?? ((held) => held))).pipe(Layer.provide(layerAccountRegistry(root)));
   const stores = Layer.effect(DeviceStores)(Effect.map(DeviceStores, seams.stores ?? ((held) => held)));
   const { lease } = scriptedLease(() => Effect.die(new Error("No account of this test calls its site.")));
-  const layer = layerSavedAccounts(root, seams.table ?? noProcesses).pipe(
+  const layer = layerAccountData.pipe(
+    Layer.provideMerge(layerSavedAccounts(root, seams.table ?? noProcesses)),
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.merge(stores, seams.lease ?? Layer.succeed(AccountLease)(lease))),
     Layer.provideMerge(layerRegistered),
     Layer.provideMerge(platformAt(root, seams.fixture).platform),
     Layer.provideMerge(registry),
+    Layer.provideMerge(Layer.succeed(EraserTable)(seams.table ?? noProcesses)),
+    Layer.provideMerge(Layer.succeed(HeldRetry)(seams.retry ?? Duration.seconds(30))),
     Layer.provideMerge(Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))])),
   );
   const scope = Effect.runSync(Scope.make());
@@ -80,6 +87,7 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
     logs,
     run,
     saved,
+    erase: (account: string, classes: ReadonlyArray<DataClass>) => run(Context.get(context, AccountData).erase(account, classes)),
     registry: Context.get(context, AccountRegistry),
     turns: Context.get(context, AccountTurns),
     source: Context.get(context, AccountSource),
@@ -130,6 +138,8 @@ const namesIn = (directory: string) => (existsSync(directory) ? readdirSync(dire
 export const foldersIn = (root: string) => namesIn(path.join(root, "browser")).map((name) => Buffer.from(name, "hex").toString("utf8"));
 
 export const storesIn = (root: string) => namesIn(mirrorLayout(root).root);
+
+export const filledStoresIn = (root: string) => storesIn(root).filter((account) => readdirSync(mirrorLayout(root).directoryOf(account), { recursive: true, withFileTypes: true }).some((entry) => entry.isFile()));
 
 export const keysIn = (root: string) => [...new Set(namesIn(path.join(root, "keys")).flatMap((name) => /^mirror-(.+)-[^-]+\.key$/.exec(name)?.[1] ?? []))].toSorted();
 

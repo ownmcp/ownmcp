@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { lstatSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { Context, Effect, Schema } from "effect";
+import { Context, Effect, Result, Schema } from "effect";
 import type { CredentialRef } from "./credential.ts";
 import type { Erasure, Fence } from "./fence.ts";
 import type { StoreLocked } from "./gate.ts";
@@ -21,6 +21,7 @@ export interface ErasedScope {
 export interface ClassEraser {
   readonly name: string;
   readonly erase: (scope: ErasedScope) => Effect.Effect<number, ClassHeld>;
+  readonly present: (scope: ErasedScope) => Effect.Effect<boolean, ClassHeld>;
 }
 
 export type ClassOutcome = { readonly name: string } & ({ readonly _tag: "Erased"; readonly removed: number } | { readonly _tag: "Held"; readonly cause: ClassHeld["cause"] | "unknownClass" });
@@ -47,7 +48,7 @@ export const mirrorClass = "mirror";
 
 const codeOf = (error: unknown) => (error instanceof Error && "code" in error ? error.code : undefined);
 
-const heldBy = (error: unknown) => {
+export const heldBy = (error: unknown) => {
   const code = codeOf(error);
   return new ClassHeld({ cause: code === "EBUSY" || (process.platform === "win32" && code === "EPERM") ? "inUse" : "fileError" });
 };
@@ -63,22 +64,23 @@ const listed = (directory: string) => {
 
 const tombstonesIn = (directory: string) => listed(directory).flatMap((entry) => (entry.isFile() && entry.name.includes(".reclaim-") ? [path.join(directory, entry.name)] : []));
 
+const onDisk = (files: ReadonlyArray<string>) => files.filter((file) => lstatSync(file, { throwIfNoEntry: false }) !== undefined);
+
 const removedFiles = (filesOf: () => ReadonlyArray<string>) =>
-  Effect.try({
-    try: () => {
-      const files = filesOf();
-      const present = files.filter((file) => lstatSync(file, { throwIfNoEntry: false }) !== undefined);
-      for (const file of present) rmSync(file);
-      const directories = [...new Set(files.map((file) => path.dirname(file)))].filter((directory) => lstatSync(directory, { throwIfNoEntry: false }) !== undefined);
-      if (process.platform !== "win32") for (const directory of directories) nodeHost.syncDirectory(directory);
-      return present.length;
-    },
-    catch: heldBy,
+  Effect.gen(function* () {
+    const files = yield* Effect.try({ try: filesOf, catch: heldBy });
+    const present = yield* Effect.try({ try: () => onDisk(files), catch: heldBy });
+    const removals = yield* Effect.forEach(present, (file) => Effect.result(Effect.try({ try: () => rmSync(file), catch: heldBy })));
+    const directories = yield* Effect.try({ try: () => onDisk([...new Set(files.map((file) => path.dirname(file)))]), catch: heldBy });
+    if (process.platform !== "win32") for (const directory of directories) yield* Effect.try({ try: () => nodeHost.syncDirectory(directory), catch: heldBy });
+    return yield* Effect.fromResult(Result.map(Result.all(removals), ({ length }) => length));
   });
 
 type Renew = (from: string, to: string) => Effect.Effect<void>;
 
 const freshGeneration = () => randomBytes(6).toString("hex");
+
+const totalOf = (counts: ReadonlyArray<number>) => counts.reduce((total, removed) => total + removed, 0);
 
 export const makeEraser = (options: EraseOptions) => {
   const { handles, fence, storeOf, directoryOf } = options;
@@ -94,9 +96,9 @@ export const makeEraser = (options: EraseOptions) => {
     return [storeFiles(storeOf(account, generation))[part]];
   };
 
-  const partOf = (part: Part): ClassEraser => ({
+  const partOf = (part: Part) => ({
     name: part,
-    erase: ({ account, generation }) => (part === "credential" ? removedKey(account, generation) : removedFiles(() => filesOf(account, generation, part))),
+    erase: ({ account, generation }: ErasedScope) => (part === "credential" ? removedKey(account, generation) : removedFiles(() => filesOf(account, generation, part))),
   });
 
   const generationsOf = ({ account, generation }: ErasedScope) =>
@@ -104,25 +106,49 @@ export const makeEraser = (options: EraseOptions) => {
 
   const storedFiles = (store: string) => [...Object.values(storeFiles(store)), `${store}-journal`, ...partialFiles(store), ...copyFiles(store), ...tombstonesIn(path.dirname(store))];
 
+  const mirrorFiles = (account: string, generations: ReadonlyArray<string>) => {
+    const directory = directoryOf(account);
+    return [
+      path.join(directory, selectorName),
+      path.join(directory, stagedSelectorName),
+      ...tombstonesIn(directory).filter((file) => path.basename(file).startsWith(stagedSelectorName)),
+      ...generations.flatMap((generation) => storedFiles(storeOf(account, generation))),
+    ];
+  };
+
+  const storesOf = (scope: ErasedScope) =>
+    Effect.map(Effect.orDie(Effect.all([fence.removals, fence.lifetimes])), ([removals, lifetimes]): ReadonlyArray<ErasedScope> => [
+      scope,
+      ...removals.flatMap(({ account, store, generation }) => (account !== scope.account || store === null || generation === null || lifetimes.some((held) => held.account === store) ? [] : [{ account: store, generation }])),
+    ]);
+
+  const erasedStore = (scope: ErasedScope) =>
+    Effect.gen(function* () {
+      const listing = yield* Effect.result(generationsOf(scope));
+      const generations = Result.getOrElse(listing, () => [scope.generation]);
+      const files = yield* Effect.result(removedFiles(() => mirrorFiles(scope.account, generations)));
+      const keys = yield* Effect.forEach(generations, (generation) => Effect.result(removedKey(scope.account, generation)));
+      yield* Effect.fromResult(listing);
+      return totalOf(yield* Effect.fromResult(Result.all([files, ...keys])));
+    });
+
   const mirror: ClassEraser = {
     name: mirrorClass,
     erase: (scope) =>
       Effect.gen(function* () {
-        const { account } = scope;
-        const directory = directoryOf(account);
-        const generations = yield* generationsOf(scope);
-        const files = yield* removedFiles(() => [
-          path.join(directory, selectorName),
-          path.join(directory, stagedSelectorName),
-          ...tombstonesIn(directory).filter((file) => path.basename(file).startsWith(stagedSelectorName)),
-          ...generations.flatMap((generation) => storedFiles(storeOf(account, generation))),
-        ]);
-        const keys = yield* Effect.forEach(generations, (generation) => removedKey(account, generation));
-        return keys.reduce((total, removed) => total + removed, files);
+        const stores = yield* Effect.forEach(yield* storesOf(scope), (store) => Effect.result(erasedStore(store)));
+        return totalOf(yield* Effect.fromResult(Result.all(stores)));
+      }),
+    present: (scope) =>
+      Effect.gen(function* () {
+        const stores = yield* Effect.forEach(yield* storesOf(scope), (store) => Effect.map(generationsOf(store), (generations) => [store.account, generations] as const));
+        return yield* Effect.try({ try: () => onDisk(stores.flatMap(([account, generations]) => mirrorFiles(account, generations))).length > 0, catch: heldBy });
       }),
   };
 
-  const classes: ReadonlyMap<string, ClassEraser> = new Map([...ownedParts.map(partOf), mirror, ...(options.classes ?? [])].map((eraser) => [eraser.name, eraser] as const));
+  const known: ReadonlyArray<ClassEraser> = [mirror, ...(options.classes ?? [])];
+
+  const classes: ReadonlyMap<string, Pick<ClassEraser, "erase">> = new Map([...ownedParts.map(partOf), ...known].map((eraser) => [eraser.name, eraser] as const));
 
   const outcomeOf = (name: string, scope: ErasedScope): Effect.Effect<ClassOutcome> => {
     const eraser = classes.get(name);
@@ -163,9 +189,16 @@ export const makeEraser = (options: EraseOptions) => {
       }),
     );
 
+  const left = (account: string) =>
+    Effect.gen(function* () {
+      const scope = { account, generation: yield* generationOf(account) };
+      const found = yield* Effect.filter(known, ({ present }) => Effect.orElseSucceed(present(scope), () => true));
+      return found.map(({ name }) => name);
+    });
+
   const recovered = Effect.flatMap(fence.pending, (pending) =>
     Effect.forEach(pending, ({ account, generation }) => handles.exclusive(account, (release, _reopen, _settle, renew) => completed(account, release, renew, fence.erasure(account, generation)))),
   );
 
-  return { erase, recovered };
+  return { erase, left, recovered };
 };

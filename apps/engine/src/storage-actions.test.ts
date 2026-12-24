@@ -78,7 +78,9 @@ const heldAccounts = Layer.mergeAll(
   Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
 );
 
-const installedAccounts = Layer.succeed(Installed)({ known: Effect.succeed(["a", "b"].map((account, at) => ({ account, integration: "site", number: at + 1, placement: "device", state: "active" as const }))), integrationOf: () => Option.none() });
+const twoAccounts = Effect.succeed(["a", "b"].map((account, at) => ({ account, integration: "site", number: at + 1, placement: "device", state: "active" as const })));
+
+const installedAccounts = Layer.succeed(Installed)({ known: twoAccounts, ever: twoAccounts, integrationOf: () => Option.none() });
 
 const grantOn = (selection: Grant["selection"], entries: Grant["entries"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, newTools: "level", known: [], entries });
 
