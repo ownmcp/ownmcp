@@ -181,7 +181,7 @@ export const catalog: {
     };
     readonly GrantDenied: {
         readonly code: "grant_denied";
-        readonly summary: "The grant of this client does not cover the call.";
+        readonly summary: "OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Accounts page adds an account, and the page of this assistant under Assistants allows it.";
         readonly next: () => NextAction;
     };
     readonly RecipeRemoved: {
