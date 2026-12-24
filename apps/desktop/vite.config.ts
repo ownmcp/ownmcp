@@ -1,13 +1,14 @@
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { recordInputs } from "./inputs.ts";
 
 const local = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 export default defineConfig(({ mode }) => {
   const variant = mode === "gate" ? "" : ".off";
   return {
-    plugins: [tailwindcss()],
+    plugins: [tailwindcss(), ...(mode === "gate" ? [] : [recordInputs])],
     resolve: {
       alias: {
         $lib: local("./src/lib"),

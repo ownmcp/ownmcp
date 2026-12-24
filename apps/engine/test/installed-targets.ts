@@ -29,6 +29,7 @@ export type Target = {
   readonly command: string;
   readonly stdio: string;
   readonly repair: string;
+  readonly licences: string;
   readonly addon: string;
   readonly unicode: { readonly library: string; readonly data: string };
   readonly tree: readonly string[];
@@ -92,6 +93,7 @@ const linux = async (bundle: string): Promise<Target> => {
     command: "/usr/bin/ownmcp",
     stdio: "/usr/bin/ownmcp-stdio",
     repair: "/usr/lib/ownmcp/repair.txt",
+    licences: "/usr/lib/ownmcp/licences.txt",
     addon: "/usr/lib/ownmcp/ownmcp-sqlcipher.node",
     unicode: { library: "/usr/lib/ownmcp/libownmcp-icu.so", data: "/usr/lib/ownmcp/icudt79l.dat" },
     tree: files,
@@ -130,7 +132,8 @@ const windows = async (bundle: string): Promise<Target> => {
   const command = path.join(root, "ownmcp.exe");
   const stdio = path.join(root, "ownmcp-stdio.exe");
   const repair = path.join(root, "repair.txt");
-  const payload = [shell, command, stdio, path.join(root, "ownmcp-engine.exe"), repair, path.join(root, "uninstall.exe")];
+  const licences = path.join(root, "licences.txt");
+  const payload = [shell, command, stdio, path.join(root, "ownmcp-engine.exe"), repair, licences, path.join(root, "uninstall.exe")];
   const run_ = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
   const uninstall = async (...flags: readonly string[]) => {
     const ran = await run([path.join(root, "uninstall.exe"), "/S", ...flags], { timeoutMs: long });
@@ -149,6 +152,7 @@ const windows = async (bundle: string): Promise<Target> => {
     command,
     stdio,
     repair,
+    licences,
     addon: path.join(root, "ownmcp-sqlcipher.node"),
     unicode: { library: path.join(root, "ownmcp-icu.dll"), data: path.join(root, "icudt79l.dat") },
     tree: [root],
@@ -193,6 +197,7 @@ const macos = async (bundle: string): Promise<Target> => {
     command: path.join(app, "Contents", "MacOS", "ownmcp"),
     stdio: path.join(app, "Contents", "MacOS", "ownmcp-stdio"),
     repair: path.join(app, "Contents", "Resources", "repair.txt"),
+    licences: path.join(app, "Contents", "Resources", "licences.txt"),
     addon: path.join(app, "Contents", "Frameworks", "ownmcp-sqlcipher.node"),
     unicode: { library: path.join(app, "Contents", "Frameworks", "libownmcp-icu.dylib"), data: path.join(app, "Contents", "Resources", "icudt79l.dat") },
     tree: [app],

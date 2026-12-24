@@ -5,6 +5,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { version } from "../src/version.ts";
+import { installedProblems } from "../../../scripts/release/licences.ts";
 import { stdioIn } from "./stdio-arguments.ts";
 import { long, type Removal, read, shown, type Startup, type Target, targets } from "./installed-targets.ts";
 
@@ -124,6 +125,12 @@ const repairCase = (target: Target) =>
       help.exitCode === 0 && lines[0] === heading && missing.length === 0 && shownLines.some((line) => line.endsWith(` for ${target.release}.`)),
       `first line ${JSON.stringify(lines[0] ?? null)}, expected ${JSON.stringify(heading)}, help ${shown(help)}, lines missing from help ${JSON.stringify(missing)}`,
     );
+  });
+
+const licencesCase = (target: Target) =>
+  row(`licences: ${target.licences} has the licence texts of the shell's crates, the bundled packages, the vendored sources and the installed engine's Bun`, async () => {
+    const { parts, problems } = await installedProblems(target, target.release);
+    return verdict(parts.length > 0 && problems.length === 0, `${parts.length} parts, problems ${JSON.stringify(problems)}`);
   });
 
 const startupCase = async (target: Target, startup: Startup) => {
@@ -373,6 +380,7 @@ await script(async () => {
   const installed = await target.install();
   if (installed.exitCode !== 0) throw new Error(`The install failed: ${shown(installed)}`);
   await repairCase(target);
+  await licencesCase(target);
   await loginItemCase(target);
   if (target.startup !== undefined) await startupCase(target, target.startup);
   await deepLinkCase(target);

@@ -10,6 +10,14 @@ Run the unit tests with `bun run test` from the repository root. The command giv
 
 GitHub may skip `pull_request_target` for a branch whose name looks like a commit SHA, so `attribution` and `changelog` never appear and the pull request cannot merge. Push the branch under another name and open a new pull request from it.
 
+## Licence texts
+
+Each package holds `licences.txt` with the licences of all software of others in it. `scripts/release/licences.ts` writes the file while the package builds, and `bun run e2e:installed` checks it in the installed app. The list of allowed licences is `allowed` in `scripts/release/licence-parts.ts`.
+
+The texts for Bun, the Rust standard library, NSIS, ICU, the logos and crates without a licence file are in `scripts/release/licences/`. A new version of one of them stops the build. Then run `bun scripts/release/licence-collect.ts <work directory> <name>`, with the name `bun`, `rust`, `others` or `crates`, and commit the changed file. The command needs `git`, `cargo`, `unzip` and the network.
+
+When you add a file from others to `apps/` or `packages/`, name its part in `covers` in `scripts/release/licences.ts`.
+
 ## Changelog fragments
 
 The author of a pull request with a `feat`, `fix` or `perf` title, or a breaking one (`type!:`), adds one fragment for each published package that the pull request changes. A pull request with the scope `deps` needs none.

@@ -1,13 +1,13 @@
 {
   "build": {
-    "beforeBuildCommand": "bun run build && bun ../../scripts/release/repair.ts target/ownmcp-repair/repair.txt"
+    "beforeBuildCommand": "bun run build && bun ../../scripts/release/repair.ts target/ownmcp-repair/repair.txt && bun ../../scripts/release/licences.ts target/ownmcp-licences/licences.txt"
   },
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": true,
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/macos/icon.icns", "icons/icon.ico"],
     "externalBin": ["binaries/ownmcp-engine"],
-    "resources": { "../target/ownmcp-repair/repair.txt": "repair.txt" },
+    "resources": { "../target/ownmcp-repair/repair.txt": "repair.txt", "../target/ownmcp-licences/licences.txt": "licences.txt" },
     "macOS": { "signingIdentity": "-", "hardenedRuntime": false },
     "linux": { "deb": { "desktopTemplate": "linux/main.desktop", "postRemoveScript": "linux/postrm", "depends": ["libayatana-appindicator3-1", "xvfb", "xauth", "openbox"] } },
     "windows": {

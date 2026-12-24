@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
@@ -84,6 +85,10 @@ const development: Refusal = async (metafile, written) =>
 
 const writtenFile = (outfile: string) => (process.platform === "win32" && !outfile.endsWith(".exe") ? `${outfile}.exe` : outfile);
 
+const inputsFile = (outfile: string) => `${outfile}.inputs.json`;
+
+export const engineInputs = (outfile = engineOutfile): readonly string[] => JSON.parse(readFileSync(inputsFile(outfile), "utf8"));
+
 const compile = async (entry: string, outfile: string, flags: readonly string[], refusals: readonly Refusal[]) => {
   const work = await mkdtemp(path.join(tmpdir(), "ownmcp-build-"));
   try {
@@ -96,7 +101,10 @@ const compile = async (entry: string, outfile: string, flags: readonly string[],
     const meta: Metafile = await Bun.file(metafile).json();
     const written = writtenFile(outfile);
     const reasons = (await Promise.all(refusals.map((refusal) => refusal(meta, written)))).filter((reason) => reason !== undefined);
-    if (reasons.length === 0) return outfile;
+    if (reasons.length === 0) {
+      await Bun.write(inputsFile(outfile), JSON.stringify(Object.keys(meta.inputs).map((file) => path.resolve(file))));
+      return outfile;
+    }
     await rm(written, { force: true });
     throw new Error(reasons.map((reason) => `The bundle of ${entry} ${reason}`).join("\n"));
   } finally {

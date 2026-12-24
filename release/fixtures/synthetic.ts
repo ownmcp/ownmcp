@@ -275,6 +275,7 @@ export const darwinTree = (options: Payloads = {}): Tree => {
     ["Contents/Frameworks/libownmcp-icu.dylib", file(macho(cpu, "darwin icu library", options.frameworkSigning ?? signing))],
     ["Contents/Resources/icudt79l.dat", file(synthetic("darwin icu data"))],
     ["Contents/Resources/repair.txt", file(synthetic("darwin repair text"))],
+    ["Contents/Resources/licences.txt", file(synthetic("darwin licence texts"))],
     ["Contents/Resources/bridge.lock.json", file(options.lock ?? lockFixture)],
     ["Contents/Resources/mappings/whatsapp.mjs", file(mappingFixture)],
   ]);
@@ -290,6 +291,7 @@ export const windowsTree = (options: Payloads = {}): Tree =>
     ["ownmcp-icu.dll", file(synthetic("windows icu library"))],
     ["icudt79l.dat", file(synthetic("windows icu data"))],
     ["repair.txt", file(synthetic("windows repair text"))],
+    ["licences.txt", file(synthetic("windows licence texts"))],
     ["bridge.lock.json", file(options.lock ?? lockFixture)],
     ["mappings/whatsapp.mjs", file(mappingFixture)],
   ]);
@@ -305,6 +307,7 @@ export const linuxTree = (options: Payloads = {}): Tree =>
     ["usr/lib/ownmcp/icudt79l.dat", file(synthetic("linux icu data"))],
     [gstPlugin.member, file(synthetic("linux gstreamer plugin"))],
     ["usr/lib/ownmcp/repair.txt", file(synthetic("linux repair text"))],
+    ["usr/lib/ownmcp/licences.txt", file(synthetic("linux licence texts"))],
     ["usr/share/applications/ownmcp.desktop", file(synthetic("linux desktop entry"))],
     ["usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png", file(synthetic("linux icon 32"))],
     ["usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png", file(synthetic("linux icon 128"))],

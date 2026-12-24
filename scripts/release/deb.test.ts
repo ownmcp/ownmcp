@@ -33,6 +33,7 @@ const built = new Map([
   ["usr/lib/ownmcp/icudt79l.dat", "208a8392975e81a351fd9e3759f7a2c7a5659c97ef258c7a7435e2d9c31a61ce"],
   ["usr/lib/ownmcp/ownmcp-sqlcipher.node", "636cd2b50b2ff5cea472c46550211120c5ae54f466b021c71eb9ad6c6cfcc2e5"],
   ["usr/lib/ownmcp/repair.txt", "cdc993bd0df33de022ddeef6a612f3e1f02e4506d0ea2cf7eef63e93888e8fd8"],
+  ["usr/lib/ownmcp/licences.txt", "d294b8a95bfdd1a68bd6303a579391cc43031c6316bc9f7f81f1250fc2d056be"],
   ["usr/lib/ownmcp/gstreamer-1.0/libgsttauriasset.so", "7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8"],
 ]);
 
