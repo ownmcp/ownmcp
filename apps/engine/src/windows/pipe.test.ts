@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Logger } from "effect";
 import { pipeOf } from "../endpoint.ts";
 import { connect } from "../transport.ts";
+import { win32 } from "./ffi.ts";
 import { currentUserSid, listenPipe } from "./pipe.ts";
 
 const cleanups: (() => void)[] = [];
@@ -37,5 +38,31 @@ describe.skipIf(process.platform !== "win32")("the engine pipe", () => {
     }
     await admitted.promise;
     expect(errors).toEqual([refused]);
+  });
+
+  test("takes a connection after user32.dll did not load, and logs that once", async () => {
+    const endpoint = pipeOf(`ownmcp-test-${crypto.randomUUID()}`, currentUserSid());
+    const api = win32();
+    const { LoadLibraryW } = api;
+    Object.assign(api, { LoadLibraryW: () => 0n });
+    cleanups.push(() => Object.assign(api, { LoadLibraryW }));
+    const logs: string[] = [];
+    const admitted = Promise.withResolvers<void>();
+    const listener = await Effect.runPromise(
+      listenPipe(
+        endpoint,
+        (duplex) => {
+          cleanups.push(duplex.destroy);
+          admitted.resolve();
+        },
+        admitted.reject,
+      ).pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]))),
+    );
+    cleanups.push(listener.close);
+    const duplex = await Effect.runPromise(connect(endpoint));
+    if (duplex === "absent") throw new Error("The pipe is absent.");
+    cleanups.push(duplex.destroy);
+    await admitted.promise;
+    expect(logs).toEqual([expect.stringMatching(/^user32\.dll not loaded: LoadLibraryW failed with error \d+$/)]);
   });
 });
