@@ -84,6 +84,9 @@
             "properties": {
               "local": {
                 "type": "string"
+              },
+              "startFresh": {
+                "type": "string"
               }
             },
             "additionalProperties": false

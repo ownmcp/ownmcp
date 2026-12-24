@@ -30,6 +30,7 @@ export const required: Required = {
     { member: "Contents/Resources/icudt79l.dat" },
     { member: "Contents/Resources/repair.txt" },
     { member: "Contents/Resources/guides/local.txt" },
+    { member: "Contents/Resources/guides/start-fresh.txt" },
   ],
   "windows-x86_64": [
     { member: "ownmcp-desktop.exe" },
@@ -41,6 +42,7 @@ export const required: Required = {
     { member: "icudt79l.dat" },
     { member: "repair.txt" },
     { member: "guides/local.txt" },
+    { member: "guides/start-fresh.txt" },
   ],
   "linux-x86_64": [
     { member: "usr/bin/ownmcp-desktop", mode: "0755" },
@@ -52,6 +54,7 @@ export const required: Required = {
     { member: "usr/lib/ownmcp/icudt79l.dat" },
     { member: "usr/lib/ownmcp/repair.txt" },
     { member: "usr/lib/ownmcp/guides/local.txt" },
+    { member: "usr/lib/ownmcp/guides/start-fresh.txt" },
     gstPlugin,
     { member: "usr/share/applications/ownmcp.desktop" },
     { member: "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png" },
