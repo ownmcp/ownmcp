@@ -12,6 +12,7 @@ import { scratch } from "../harness.ts";
 import { actionOver, callAction, integration, testEndpoint, watching } from "../platform-engine.ts";
 import { answerOf, until } from "../registered-accounts.ts";
 import { foldersIn, inFenceFile, keysIn, storesIn } from "../saved-accounts.ts";
+import { behindFront, type Front } from "./harness.ts";
 import { closeByPerson, evaluateIn, settles, signedInAs } from "./person.ts";
 
 const closers: Array<() => Promise<unknown>> = [];
@@ -26,9 +27,8 @@ const siteRunning = async () => {
   return runtime.runPromise(FixtureSite);
 };
 
-const worldOf = async (label: string, recipes?: ConnectOptions["recipes"]) => {
+const worldAt = async (label: string, origin: string, recipes?: ConnectOptions["recipes"]) => {
   const root = scratch(`connect-chrome-${label}`);
-  const site = await siteRunning();
   const watch = watching();
   const engine = await connectEngineAt(root, chromeBrowser(root, watch.instrument), { chromes: "installed", ...(recipes === undefined ? {} : { recipes }) });
   closers.push(engine.stop);
@@ -38,7 +38,7 @@ const worldOf = async (label: string, recipes?: ConnectOptions["recipes"]) => {
     const page = generation?.made.at(-1);
     if (!("state" in reply) || reply.state !== "waiting" || generation === undefined || page === undefined) throw new Error(`No sign-in window opened: ${JSON.stringify(reply)}.`);
     const at = { generation, page };
-    await settles(async () => (await evaluateIn(at, "location.origin")) === site.origin, "The page of the sign-in window");
+    await settles(async () => (await evaluateIn(at, "location.origin")) === origin, "The page of the sign-in window");
     return at;
   };
   const closes = async (attempt: string, at: Awaited<ReturnType<typeof windowOf>>) => {
@@ -64,8 +64,27 @@ const worldOf = async (label: string, recipes?: ConnectOptions["recipes"]) => {
     if (!("account" in end)) throw new Error(`The account did not connect: ${JSON.stringify(end)}.`);
     return { before, account: end.account };
   };
-  return { root, site, watch, engine, windowOf, closes, signsIn, call, added };
+  return { root, watch, engine, windowOf, closes, signsIn, call, added };
 };
+
+const worldOf = async (label: string, recipes?: ConnectOptions["recipes"]) => {
+  const site = await siteRunning();
+  return { ...(await worldAt(label, site.origin, recipes)), site };
+};
+
+type Rule = Parameters<Front["during"]>[0];
+
+const atCheck = (reached = async () => {}): Rule => ({
+  matches: (method, url) => method === "GET" && url.pathname === "/session",
+  answer: async () => {
+    await reached();
+    return new Response(null, { status: 302, headers: { location: "/checkpoint/challenge" } });
+  },
+});
+
+const checkedRecipes = new Map([[integration, siteRecipeWith({ "auth.checkpoint": [{ location: "/checkpoint/challenge" }] })]]);
+
+const frontOrigin = `http://127.0.0.1:${fixedPorts.origin}`;
 
 const stateOf = (reply: Awaited<ReturnType<ConnectEngine["send"]>>) => ("state" in reply ? reply.state : reply.error);
 
@@ -220,5 +239,59 @@ describe("account connect with Chrome", () => {
     const engine = await connectEngineAt(root, chromeBrowser(root), { chromes: "installed" });
     closers.push(engine.stop);
     expect({ open, left: await settledIn(root), holders: await holdersIn(root, folder), listed: await engine.list() }).toEqual({ open: [true, 1, 1], left: nothing, holders: 0, listed: { accounts: [] } });
+  }, 120_000);
+});
+
+describe("the Chrome of an account at a security check", () => {
+  test("ends, so that a page that asks the site by itself asks no more, also after a repair that ends at the check, and a repair with a sign-in connects in a new Chrome", async () => {
+    const seen = await behindFront(async (front) => {
+      const { added, engine, watch, windowOf, closes, signsIn, call } = await worldAt("at-check", frontOrigin, checkedRecipes);
+      const { account } = await added();
+      let [asked, news] = [0, 0];
+      const asking: Rule = { matches: (method, url) => method === "GET" && url.pathname === "/", answer: () => new Response(`<!doctype html><title>News</title><script>setInterval(() => fetch("/news"), 200)</script>`, { headers: { "content-type": "text/html" } }) };
+      const told: Rule = { matches: (_, url) => ((asked += 1), url.pathname === "/news" && (news += 1) > 0), answer: () => new Response(null, { status: 204 }) };
+      const silent = async () => {
+        await settles(async () => watch.watched().every(({ stopped }) => stopped), "The end of Chrome");
+        const before = asked;
+        await Bun.sleep(2_000);
+        return asked - before;
+      };
+      return front.during(asking, () =>
+        front.during(told, async () => {
+          const marked = await front.during(atCheck(() => settles(async () => news > 1, "A question of the page")), async () => {
+            const answer = await call("whoami", account);
+            const afterCall = await silent();
+            const attempt = await engine.start({ account });
+            const end = stateOf(await closes(attempt, await windowOf(attempt)));
+            return { answer, afterCall, end, afterRepair: await silent() };
+          });
+          const chromes = watch.watched().length;
+          const repaired = stateOf((await signsIn(await engine.start({ account }), "a")).end);
+          return { marked, repaired, next: await call("whoami", account), started: watch.watched().length > chromes };
+        }),
+      );
+    });
+    expect(seen).toEqual({ marked: { answer: "AccountCheckpoint", afterCall: 0, end: "AccountCheckpoint", afterRepair: 0 }, repaired: "connected", next: expect.objectContaining({ result: { id: "a" } }), started: true });
+  }, 240_000);
+
+  test("stays while its sign-in window is open, where the person signs in after a call that met the check", async () => {
+    const seen = await behindFront(async (front) => {
+      const { added, engine, watch, windowOf, closes, call } = await worldAt("window-at-check", frontOrigin, checkedRecipes);
+      const { account } = await added();
+      await call("whoami", account);
+      const reading = watch.watched().at(-1);
+      const page = reading?.made[0];
+      if (reading === undefined || page === undefined) throw new Error("No Chrome reads for the account.");
+      await evaluateIn({ generation: reading, page }, `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`);
+      const attempt = await engine.start({ account });
+      const at = await windowOf(attempt);
+      const answer = await front.during(atCheck(), () => call("whoami", account));
+      await Bun.sleep(1_000);
+      const during = [stateOf(await engine.follow(attempt)), (await engine.list()).accounts.map(({ state }) => state)];
+      await evaluateIn(at, signedInAs("a"));
+      return { answer, during, end: stateOf(await closes(attempt, at)), next: await call("whoami", account) };
+    });
+    const reads = process.platform === "darwin";
+    expect(seen).toEqual({ answer: reads ? "AccountCheckpoint" : "SessionUnavailable", during: ["waiting", [reads ? "checkpoint" : "active"]], end: "connected", next: expect.objectContaining({ result: { id: "a" } }) });
   }, 120_000);
 });

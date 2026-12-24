@@ -122,7 +122,7 @@ const readCurrentSettings = ({ read }: { readonly read: SettingsRead }): NextAct
 
 const engineText = (text: string): ReadonlyArray<Detail> => [{ origin: "core", text }];
 
-const onlyAtTheDevice = () => engineText("Only the user can end this, at the device. Do not call this account again before that.");
+const onlyAtTheDevice = () => engineText("Only a new sign-in by the user at the device ends this.");
 
 const reasons = {
   shareExpired: "Share expired.",

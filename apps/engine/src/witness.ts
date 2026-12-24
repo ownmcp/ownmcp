@@ -1,5 +1,5 @@
 import type { Witness } from "@ownmcp/browser/executor";
-import type { AccountEvent } from "@ownmcp/core/account";
+import { type AccountEvent, markOf } from "@ownmcp/core/account";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Clock, Effect } from "effect";
 import type { AccountRegistry } from "./accounts.ts";
@@ -23,7 +23,7 @@ const eventOf = (seen: Seen, connection: number, at: number): Exclude<AccountEve
   }
 };
 
-const witnessOf = ({ known, apply }: Registry, account: string): Witness =>
+const witnessOf = ({ known, apply }: Registry, account: string, marked: Effect.Effect<void>): Witness =>
   Effect.map(
     Effect.orElseSucceed(known, () => []),
     (rows) => {
@@ -31,9 +31,12 @@ const witnessOf = ({ known, apply }: Registry, account: string): Witness =>
       return (seen) => {
         if (connection === undefined) return Effect.void;
         const stored = Effect.flatMap(Clock.currentTimeMillis, (at) => apply(account, eventOf(seen, connection, at)));
-        return Effect.catch(Effect.asVoid(stored), (error) => Effect.logWarning(`What the site showed for account ${account} could not be stored: ${described(error)}.`));
+        return Effect.matchEffect(stored, {
+          onFailure: (error) => Effect.logWarning(`What the site showed for account ${account} could not be stored: ${described(error)}.`),
+          onSuccess: (step) => (step._tag === "Moved" && markOf(step.account) !== undefined ? marked : Effect.void),
+        });
       };
     },
   );
 
-export const watchingAt = (origin: string, recipe: CompiledRecipe, registry: Registry, account: string): { readonly witness?: Witness } => (origin === signInOrigin(recipe) ? { witness: witnessOf(registry, account) } : {});
+export const watchingAt = (origin: string, recipe: CompiledRecipe, registry: Registry, account: string, marked: Effect.Effect<void>): { readonly witness?: Witness } => (origin === signInOrigin(recipe) ? { witness: witnessOf(registry, account, marked) } : {});

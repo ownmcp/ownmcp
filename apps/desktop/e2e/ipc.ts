@@ -1,6 +1,6 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Grant, Principal } from "@ownmcp/contracts/grant";
+import type { AccountState, Grant, Principal } from "@ownmcp/contracts/grant";
 import type { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { checkGrant, listed } from "@ownmcp/core/grant";
 import { Result } from "effect";
@@ -11,7 +11,7 @@ type Listener = { readonly onmessage: (message: unknown) => void };
 
 type Restart = { readonly episode: number; readonly settle: (accepted: boolean) => void };
 
-type Listed = { readonly selector: string; readonly label: string; readonly integration: string; readonly state: "active" | "paused" | "signedOut" | "disconnected" };
+type Listed = { readonly selector: string; readonly label: string; readonly integration: string; readonly state: AccountState };
 
 type Offered = { readonly name: string; readonly effect: "read" | "write"; readonly origins: readonly string[]; readonly group?: string; readonly entities: readonly { readonly id: string; readonly label?: string }[] };
 

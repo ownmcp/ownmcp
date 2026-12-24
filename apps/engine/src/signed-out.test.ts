@@ -157,13 +157,13 @@ describe("an account whose site shows a security check or a login page", () => {
   });
 
   test("leaves the answer of a call as it is when the mark cannot be stored, asks the site again at the next call, and names it in the log", async () => {
-    const { root, probed, during, engine, stateOf } = await worldOf("unstored");
+    const { root, browser, probed, during, engine, stateOf } = await worldOf("unstored");
     const db = new Database(registryFile(root));
     db.exec("CREATE TRIGGER full BEFORE UPDATE ON account BEGIN SELECT RAISE(ABORT, 'no space'); END");
     db.close();
     const seen = await during(async () => [await probed(checked), await probed(checked), await probed(signedOut)]);
     const warnings = engine().logs.filter((line) => line.startsWith("What the site showed")).length;
-    expect({ seen, warnings, state: await stateOf() }).toEqual({ seen: { value: ["AccountCheckpoint", "AccountCheckpoint", "SignedOut"], requests: ["GET /session", "GET /session", "GET /session"], starts: 0 }, warnings: 3, state: "active" });
+    expect({ seen, warnings, rests: browser.rests(), state: await stateOf() }).toEqual({ seen: { value: ["AccountCheckpoint", "AccountCheckpoint", "SignedOut"], requests: ["GET /session", "GET /session", "GET /session"], starts: 0 }, warnings: 3, rests: 0, state: "active" });
   });
 
   test("answers a stored conversation and the receipt of a repeated write, and neither while it is paused", async () => {
@@ -184,17 +184,17 @@ describe("an account whose site shows a security check or a login page", () => {
 });
 
 describe("a 401 at the probe", () => {
-  test("marks the account at the second time after 60 seconds, a good probe between them starts anew, and 59 seconds are too few", async () => {
-    const { probed, during, call, stateOf } = await worldOf("twice");
+  test("marks the account and rests its Chrome at the second time after 60 seconds, a good probe between them starts anew, and 59 seconds are too few", async () => {
+    const { browser, probed, during, call, stateOf } = await worldOf("twice");
     const states: Array<unknown> = [];
     const answers = [];
     for (const [seconds, answer] of [[0, unauthorized], [30, undefined], [70, unauthorized], [129, unauthorized], [131, unauthorized]] as const) {
       answers.push(await probed(answer, seconds));
-      states.push(await stateOf());
+      states.push([await stateOf(), browser.rests()]);
     }
     expect({ answers, states, after: await during(() => call("whoami")) }).toEqual({
       answers: ["SignedOut", ann, "SignedOut", "SignedOut", "SignedOut"],
-      states: ["active", "active", "active", "active", "signedOut"],
+      states: [["active", 0], ["active", 0], ["active", 0], ["active", 0], ["signedOut", 1]],
       after: { value: "SignedOut", requests: [], starts: 0 },
     });
   });
@@ -363,7 +363,7 @@ describe("a repair of an account at a security check", () => {
     expect({ requests: opened.requests, windows: browser.scripted.windows.length, end, state: await stateOf() }).toEqual({ requests: [], windows: 2, end: { error: "AccountCheckpoint" }, state: "checkpoint" });
   });
 
-  test("ends with a 999 after the window, and the site gets no second request", async () => {
+  test("ends with a 999 after the window, and that origin gets no second request", async () => {
     const { browser, account, engine, probed, during, showing } = await worldOf("refused");
     await probed(checked);
     const attempt = await engine().start({ account });
