@@ -5,16 +5,17 @@ import { type Admit, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
 import { Effect, Option } from "effect";
 import { Accounts } from "./admission.ts";
 import { listAccounts } from "./catalog-actions.ts";
-import { Mirror, type MirrorState } from "./daemon.ts";
+import { Mirror, type MirrorState, storeLockedBy } from "./daemon.ts";
+import { DeviceStores } from "./platform.ts";
 import { Principal, Profiles, stdio } from "./profiles.ts";
-
-const storeLocked: CatalogError = { _tag: "StoreLocked" };
 
 const notReported = { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } as const;
 
 const absent: MirrorState = { _tag: "Absent" };
 
-const mirrorState = Effect.flatMap(Effect.serviceOption(Mirror), Option.match({ onNone: () => Effect.succeed(absent), onSome: ({ current }) => current }));
+const resumed = Effect.flatMap(Effect.serviceOption(DeviceStores), Option.match({ onNone: () => Effect.void, onSome: ({ resume }) => resume }));
+
+const mirrorState = Effect.andThen(resumed, Effect.flatMap(Effect.serviceOption(Mirror), Option.match({ onNone: () => Effect.succeed(absent), onSome: ({ current }) => current })));
 
 const managedBy = (profiles: Profiles, accounts: Accounts["Service"], profile: string) =>
   Effect.gen(function* () {
@@ -25,7 +26,7 @@ const managedBy = (profiles: Profiles, accounts: Accounts["Service"], profile: s
 
 export const showStorage = Effect.gen(function* () {
   const mirror = yield* mirrorState;
-  if (mirror._tag === "Unavailable") return yield* Effect.fail(storeLocked);
+  if (mirror._tag === "Unavailable") return yield* Effect.fail(storeLockedBy(mirror.lock));
   const selectors = (yield* listAccounts).accounts.map(({ selector }) => selector);
   if (mirror._tag === "Absent") return { destinations: [], selections: [], accounts: selectors.map((selector) => ({ selector, ...notReported })), other: notReported } satisfies StorageShown;
   const principal = yield* Principal;
@@ -52,6 +53,6 @@ export const reclaimStorage = ({ selections }: StorageReclaim) =>
       yield* admit(selections.map(() => undefined));
       return { completed: [], remaining: [], skipped: selections.map((id) => ({ id, reason: "Unknown" as const })), capacity: { destination: null, available: { unknown: "notReported" as const } } } satisfies ReclaimReceipt;
     }
-    if (mirror._tag === "Unavailable") return yield* Effect.fail(storeLocked);
+    if (mirror._tag === "Unavailable") return yield* Effect.fail(storeLockedBy(mirror.lock));
     return yield* mirror.storage.reclaim(selections, admit);
   });

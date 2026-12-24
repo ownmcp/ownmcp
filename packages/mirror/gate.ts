@@ -23,6 +23,10 @@ export type LockCause = typeof LockCause.Type;
 
 export class StoreLocked extends Schema.TaggedError<StoreLocked>()("StoreLocked", { cause: LockCause }) {}
 
+const endedByUnlocking: ReadonlySet<LockCause> = new Set<LockCause>(["ItemLocked", "DefaultLocked"]);
+
+export const keyringLocked = (error: unknown) => error instanceof StoreLocked && endedByUnlocking.has(error.cause);
+
 export const lockOf = (platform: string) => {
   const choice = choiceOf(platform);
   return choice?.state === "held" ? new StoreLocked({ cause: choice.block }) : undefined;
