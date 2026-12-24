@@ -8,7 +8,7 @@ use semver::Version;
 use serde_json::Value;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use tough::schema::{RoleType, Root, Signed, Target};
+use tough::schema::{RoleType, Root, Signed};
 use tough::{ExpirationEnforcement, IntoVec, Prefix, RepositoryLoader, TargetName, Transport};
 use url::Url;
 
@@ -90,7 +90,7 @@ pub enum Error {
         role: String,
     },
     KeyForm {
-        role: String,
+        keyid: String,
     },
     NoUpdaterKey,
     KeyBinding {
@@ -131,7 +131,7 @@ impl fmt::Display for Error {
             Self::Corrupt(error) => write!(f, "the desktop trust state is not valid JSON: {error}"),
             Self::Tough(error) => write!(f, "the release metadata does not verify: {error}"),
             Self::DuplicateKey { role } => write!(f, "the {role} role lists one public key under two key IDs"),
-            Self::KeyForm { role } => write!(f, "the {role} role lists a public key that is no plain Ed25519 or P-256 key"),
+            Self::KeyForm { keyid } => write!(f, "the public key {keyid} is no plain Ed25519 or P-256 key"),
             Self::NoUpdaterKey => write!(f, "the top-level targets role authorizes no {UPDATER_KEY}"),
             Self::KeyBinding { expected, actual } => write!(f, "the target {UPDATER_KEY} binds keyId to {actual:?}, and its key has {expected}"),
             Self::KeyChanged { expected, actual } => write!(
@@ -211,7 +211,7 @@ async fn contents(loaded: &tough::Repository, Wanted { name, most, known }: Want
     let target = TargetName::new(name)?;
     let absent = || Error::NoTarget(name.to_owned());
     let descriptor = loaded.targets().signed.targets.get(&target).ok_or_else(absent)?;
-    let sha256 = sha256_of(descriptor);
+    let sha256 = hex(&descriptor.hashes.sha256);
     if known == Some(sha256.as_str()) {
         return Ok(Document::Unchanged);
     }
@@ -231,8 +231,8 @@ async fn contents(loaded: &tough::Repository, Wanted { name, most, known }: Want
     Ok(Document::New { bytes, sha256 })
 }
 
-fn sha256_of(descriptor: &Target) -> String {
-    descriptor.hashes.sha256.iter().map(|byte| format!("{byte:02x}")).collect()
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 struct Verified {
@@ -367,6 +367,6 @@ async fn release(store: &Store, loaded: &tough::Repository, request: &Request, k
             actual: length,
         });
     }
-    let sha256 = sha256_of(descriptor);
+    let sha256 = hex(&descriptor.hashes.sha256);
     Ok(StagedTarget { name, path, length, sha256 })
 }

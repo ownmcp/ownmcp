@@ -1,6 +1,9 @@
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::SystemRandom;
-use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
+use aws_lc_rs::rsa::KeySize;
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair, RsaKeyPair};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use futures_util::stream;
 use ownmcp_trust::{Document, Error, Repository, Store, Wanted, document};
 use serde::de::DeserializeOwned;
@@ -250,10 +253,12 @@ fn a_lock_held_for_a_moment_delays_a_refresh() {
     release.join().expect("the lock is released");
 }
 
-fn signed_by<T: Role + DeserializeOwned>(ids: &[String], body: &Value, sign: impl Fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
+type Sign<'a> = &'a dyn Fn(&[u8]) -> Vec<u8>;
+
+fn signed_by<T: Role + DeserializeOwned>(signers: &[(String, Sign<'_>)], body: &Value) -> Vec<u8> {
     let role: T = serde_json::from_value(body.clone()).expect("a role");
     let text = role.canonical_form().expect("the canonical text");
-    let signatures: Vec<Value> = ids.iter().map(|id| json!({ "keyid": id, "sig": hex(&sign(&text)) })).collect();
+    let signatures: Vec<Value> = signers.iter().map(|(id, sign)| json!({ "keyid": id, "sig": hex(&sign(&text)) })).collect();
     serde_json::to_vec(&json!({ "signed": body, "signatures": signatures })).expect("JSON")
 }
 
@@ -270,7 +275,7 @@ impl Signer {
     }
 
     fn signed<T: Role + DeserializeOwned>(&self, body: &Value) -> Vec<u8> {
-        signed_by::<T>(&[self.id.clone()], body, |text| self.pair.sign(text).as_ref().to_vec())
+        signed_by::<T>(&[(self.id.clone(), &|text| self.pair.sign(text).as_ref().to_vec())], body)
     }
 
     fn body(kind: &str, version: u64, fields: &Value) -> Value {
@@ -329,50 +334,107 @@ fn first_under(root: &[u8], online: &Signer) -> Result<Document, Error> {
     block_on(document(&device.store(), root, online.feed(1), &memory(), recipes(None)))
 }
 
+fn key_id(key: &Value) -> String {
+    hex(&serde_json::from_value::<Key>(key.clone()).expect("a key").key_id().expect("a key id"))
+}
+
+fn root_with(listed: &[(Value, Option<Sign<'_>>)], unlisted: &[Value], online: &Signer) -> Vec<u8> {
+    let ids: Vec<String> = listed.iter().map(|(key, _)| key_id(key)).collect();
+    let mut keys: serde_json::Map<String, Value> = listed.iter().map(|(key, _)| key).chain(unlisted).map(|key| (key_id(key), key.clone())).collect();
+    keys.insert(online.id.clone(), json!(online.pair.tuf_key()));
+    let one = json!({ "keyids": [online.id], "threshold": 1 });
+    let fields = json!({
+        "consistent_snapshot": true,
+        "keys": keys,
+        "roles": { "root": { "keyids": ids, "threshold": 2 }, "targets": one, "snapshot": one, "timestamp": one },
+    });
+    let signers: Vec<(String, Sign<'_>)> = ids.into_iter().zip(listed).filter_map(|(id, (_, sign))| Some((id, (*sign)?))).collect();
+    signed_by::<Root>(&signers, &Signer::body("root", 1, &fields))
+}
+
+fn ed25519(public: &[u8]) -> Value {
+    json!({ "keytype": "ed25519", "scheme": "ed25519", "keyval": { "public": hex(public) } })
+}
+
+fn p256(public: &str) -> Value {
+    json!({ "keytype": "ecdsa", "scheme": "ecdsa-sha2-nistp256", "keyval": { "public": public } })
+}
+
+const ED25519_DER: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
+const P256_DER: [u8; 26] = [
+    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+];
+
+fn curve_key(parity: u8) -> EcdsaKeyPair {
+    std::iter::repeat_with(|| EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING).expect("a key"))
+        .find(|pair| pair.public_key().as_ref()[64] & 1 == parity)
+        .expect("every second key fits")
+}
+
 #[test]
-fn one_root_key_in_two_forms_is_no_second_signature() {
+fn one_root_key_under_two_texts_counts_once() {
     let random = SystemRandom::new();
     let online = Signer::new(Ed25519KeyPair::generate_pkcs8(&random).expect("a key").as_ref());
-    let plain = online.pair.public_key().as_ref();
-    let curve = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING).expect("a key");
-    let point = curve.public_key().as_ref();
-    let parity = point[64] & 1;
-    let ed25519 = |public: &[u8]| json!({ "keytype": "ed25519", "scheme": "ed25519", "keyval": { "public": hex(public) } });
-    let p256 = |public: &[u8]| json!({ "keytype": "ecdsa", "scheme": "ecdsa-sha2-nistp256", "keyval": { "public": hex(public) } });
-    let der = |prefix: &str, public: &[u8]| {
-        let start: Vec<u8> = (0..prefix.len())
-            .step_by(2)
-            .map(|at| u8::from_str_radix(&prefix[at..at + 2], 16).expect("hex"))
-            .collect();
-        [start.as_slice(), public].concat()
-    };
-    let p256_der = der("3059301306072a8648ce3d020106082a8648ce3d030107034200", point);
-    let forms = [
-        ("Ed25519 as DER", ed25519(plain), ed25519(&der("302a300506032b6570032100", plain))),
-        ("P-256 as DER", p256(point), p256(&p256_der)),
-        ("P-256 compressed", p256(point), p256(&[&[2 + parity], &point[1..33]].concat())),
-        ("P-256 hybrid", p256(point), p256(&[&[6 + parity], &point[1..]].concat())),
-    ];
-    for (name, first, second) in forms {
-        let id = |key: &Value| hex(&serde_json::from_value::<Key>(key.clone()).expect("a key").key_id().expect("a key id"));
-        let ids = [id(&first), id(&second)];
-        let one = json!({ "keyids": [online.id], "threshold": 1 });
-        let fields = json!({
-            "consistent_snapshot": true,
-            "keys": { ids[0].as_str(): first, ids[1].as_str(): second, online.id.as_str(): online.pair.tuf_key() },
-            "roles": { "root": { "keyids": ids, "threshold": 2 }, "targets": one, "snapshot": one, "timestamp": one },
-        });
-        let root = signed_by::<Root>(&ids, &Signer::body("root", 1, &fields), |text| {
-            if name.starts_with("Ed25519") {
-                online.pair.sign(text).as_ref().to_vec()
+    let own = online.pair.public_key().as_ref();
+    let by_own = |text: &[u8]| online.pair.sign(text).as_ref().to_vec();
+    let der = [&ED25519_DER, own].concat();
+    let root = root_with(&[(ed25519(own), Some(&by_own)), (ed25519(&der), Some(&by_own))], &[], &online);
+    let read = first_under(&root, &online);
+    assert!(matches!(read, Err(Error::KeyForm { .. })), "Ed25519 as DER: {read:?}");
+
+    for parity in [0, 1] {
+        let curve = curve_key(parity);
+        let by_curve = |text: &[u8]| curve.sign(&random, text).expect("a signature").as_ref().to_vec();
+        let point = curve.public_key().as_ref();
+        let der = [&P256_DER, point].concat();
+        let pem = format!("-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n", STANDARD.encode(&der));
+        let compressed = [&[2 + parity], &point[1..33]].concat();
+        let hybrid = [&[6 + parity], &point[1..]].concat();
+        for (name, second, same_form) in [
+            ("PEM", pem, true),
+            ("DER", hex(&der), false),
+            ("compressed", hex(&compressed), false),
+            ("hybrid", hex(&hybrid), false),
+        ] {
+            let root = root_with(&[(p256(&hex(point)), Some(&by_curve)), (p256(&second), Some(&by_curve))], &[], &online);
+            let read = first_under(&root, &online);
+            let refused = if same_form {
+                matches!(read, Err(Error::DuplicateKey { .. }))
             } else {
-                curve.sign(&random, text).expect("a signature").as_ref().to_vec()
-            }
-        });
-        let read = first_under(&root, &online);
-        assert!(matches!(read, Err(Error::KeyForm { .. })), "{name}: {read:?}");
+                matches!(read, Err(Error::KeyForm { .. }))
+            };
+            assert!(refused, "P-256 {name}, parity {parity}: {read:?}");
+        }
     }
-    first_under(&online.root(1), &online).expect("a root with plain keys verifies");
+}
+
+#[test]
+fn a_root_with_one_odd_key_is_refused_although_two_holders_signed_it() {
+    let random = SystemRandom::new();
+    let online = Signer::new(Ed25519KeyPair::generate_pkcs8(&random).expect("a key").as_ref());
+    let curve = curve_key(0);
+    let point = curve.public_key().as_ref();
+    let by_own = |text: &[u8]| online.pair.sign(text).as_ref().to_vec();
+    let by_curve = |text: &[u8]| curve.sign(&random, text).expect("a signature").as_ref().to_vec();
+    let holders: [(Value, Option<Sign<'_>>); 2] = [(ed25519(online.pair.public_key().as_ref()), Some(&by_own)), (p256(&hex(point)), Some(&by_curve))];
+    first_under(&root_with(&holders, &[], &online), &online).expect("two holders are enough");
+
+    let other = curve_key(1);
+    let compressed = [&[3], &other.public_key().as_ref()[1..33]].concat();
+    let mut beside = other.public_key().as_ref().to_vec();
+    beside[64] ^= 1;
+    let rsa = RsaKeyPair::generate(KeySize::Rsa2048).expect("a key").tuf_key();
+    for (name, odd) in [
+        ("compressed", p256(&hex(&compressed))),
+        ("beside the curve", p256(&hex(&beside))),
+        ("RSA", json!(rsa)),
+    ] {
+        let listed = [holders.as_slice(), &[(odd.clone(), None)]].concat();
+        for root in [root_with(&listed, &[], &online), root_with(&holders, &[odd], &online)] {
+            let read = first_under(&root, &online);
+            assert!(matches!(read, Err(Error::KeyForm { .. })), "{name}: {read:?}");
+        }
+    }
 }
 
 fn root_of(version: u64) -> u64 {
