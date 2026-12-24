@@ -8,34 +8,15 @@ on:
 permissions: {}
 
 jobs:
-  head:
-    name: ci head
-    if: (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.head_branch == github.event.repository.default_branch) && (github.event.action != 'in_progress' || github.event.workflow_run.run_attempt > 1) && (github.event.workflow_run.name != 'release' || startsWith(github.event.workflow_run.head_branch, 'train/'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    outputs:
-      sha: ${{ steps.head.outputs.sha }}
-    steps:
-      - name: Read the head commit of the ci run
-        id: head
-        run: |
-          sha=$(jq -r '.workflow_run.head_sha' "$GITHUB_EVENT_PATH")
-          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::The event holds no head commit."
-            exit 1
-          fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-
   required:
     name: required verdict
-    needs: head
+    if: (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.head_branch == github.event.repository.default_branch) && (github.event.action != 'in_progress' || github.event.workflow_run.run_attempt > 1) && (github.event.action != 'requested' || github.event.workflow_run.name == 'ci') && (github.event.workflow_run.name != 'release' || startsWith(github.event.workflow_run.head_branch, 'train/'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       members: ${{ steps.verdict.outputs.members }}
     concurrency:
-      group: required-${{ needs.head.outputs.sha }}
+      group: required-${{ github.event.workflow_run.head_sha }}
       cancel-in-progress: false
       queue: max
     permissions: &verdict-permissions
