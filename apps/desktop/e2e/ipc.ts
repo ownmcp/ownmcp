@@ -29,7 +29,7 @@ type CatalogCall = { readonly tool: string; readonly account: string; readonly i
 
 type Settling = { readonly outcome: "committed" | "rejected" | "maybe_committed"; readonly error: CatalogError };
 
-type Attempt = { readonly attemptId: string; readonly outcome: Settling["outcome"] | "not_sent" };
+type Attempt = { readonly attemptId: string; readonly outcome: Settling["outcome"] | "not_sent"; readonly content: string };
 
 type Kept = "remaining" | ReclaimReceipt["skipped"][number]["reason"];
 
@@ -115,16 +115,24 @@ const desktopView = () => {
   return { grant, resources, current, shown: tools.filter((tool) => shown.some(({ name, integration }) => name === tool.name && integration === tool.integration)) };
 };
 
-const journal = new Map<string, Attempt>();
+const journalKey = "ownmcp-mock.journal";
+
+const journal = new Map<string, Attempt>(JSON.parse(sessionStorage.getItem(journalKey) ?? "[]"));
+
+const contentOf = ({ tool, account, input }: CatalogCall) => JSON.stringify([tool, account, Object.entries(input).sort(([left], [right]) => (left < right ? -1 : 1))]);
+
+const otherContent: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "The intent id already names a call with other content." }], reason: "intentConflict" };
 
 const written = (call: CatalogCall): unknown => {
   const { access, settling, results, writes } = window.ownmcpShell;
   const known = call.intentId === undefined ? undefined : journal.get(call.intentId);
+  if (known !== undefined && known.content !== contentOf(call)) return { refused: otherContent };
   if (known?.outcome === "committed") return { result: { duplicateOf: known.attemptId, outcome: known.outcome } };
   if (known !== undefined && known.outcome !== "not_sent") return { refused: { _tag: known.outcome === "rejected" ? "AttemptRejected" : "OutcomeUnknown" } };
   const paused = access.accounts.some(({ selector, state }) => selector === call.account && state === "paused");
-  const attempt: Attempt = { attemptId: crypto.randomUUID(), outcome: paused ? "not_sent" : (settling?.outcome ?? "committed") };
+  const attempt: Attempt = { attemptId: crypto.randomUUID(), outcome: paused ? "not_sent" : (settling?.outcome ?? "committed"), content: contentOf(call) };
   if (call.intentId !== undefined) journal.set(call.intentId, attempt);
+  sessionStorage.setItem(journalKey, JSON.stringify([...journal]));
   if (paused) return { refused: { _tag: "AccountPaused" } };
   writes.push(call);
   return settling === null ? { result: results[call.tool] ?? {}, attemptId: attempt.attemptId } : { refused: settling.error };
