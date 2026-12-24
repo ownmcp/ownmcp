@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { type BoundElement, render, schemer, type Size, sizer, textWithoutCard, themer } from "./render.ts";
+import { type BoundElement, luminanceIn, render, schemeOf, type Size, sizer, textWithoutCard, themer } from "./render.ts";
 
 const profile: unknown = await Bun.file(path.join(import.meta.dir, "synthetic", "profile.json")).json();
 
@@ -92,10 +92,13 @@ describe("the endpoint's host theme", () => {
     expect(Object.fromEntries(properties)).toEqual({ "--color-text-primary": "black" });
   });
 
-  test("takes light and dark, and keeps the last of them through any other value", () => {
-    const themes: Array<string> = [];
-    const apply = schemer({ setProperty: (_, value) => themes.push(value) });
-    for (const theme of ["dark", undefined, "sepia", "light"]) apply(theme);
-    expect(themes).toEqual(["dark", "light"]);
+  test("takes the scheme of the host, then the one whose text is easier to read on its background, then none", () => {
+    const foreground = { light: 0.003, dark: 0.955 };
+    const chosen = [schemeOf("dark", 1, foreground), schemeOf("light", 0, foreground), schemeOf(undefined, 1, foreground), schemeOf("sepia", 0.01, foreground), schemeOf(undefined, undefined, foreground)];
+    expect(chosen).toEqual(["dark", "light", "light", "dark", undefined]);
+  });
+
+  test("reads the luminance of a computed color, and none of a color that lets all of the page through", () => {
+    expect(["color(xyz-d65 0.95 1 1.08)", "color(xyz-d65 0.1 0.2 0.3 / 0.5)", "color(xyz-d65 0 0 0 / 0)", "rgba(0, 0, 0, 0)"].map(luminanceIn)).toEqual([1, 0.2, undefined, undefined]);
   });
 });

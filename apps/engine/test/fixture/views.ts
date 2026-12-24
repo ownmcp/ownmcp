@@ -14,7 +14,9 @@ type Frame = { src: string; readonly style: { cssText: string; height: string };
 
 declare const document: { readonly createElement: (name: string) => Frame; readonly body: { readonly append: (...nodes: ReadonlyArray<object>) => void } };
 
-type Context = { readonly theme?: "light" | "dark"; readonly styles?: { readonly variables: StyleTable } };
+type Theme = "light" | "dark";
+
+type Context = { readonly theme?: Theme; readonly styles?: { readonly variables: StyleTable } };
 
 type ToolResult = Parameters<AppBridge["sendToolResult"]>[0];
 
@@ -159,7 +161,28 @@ const inView = {
     addEventListener("message", ({ data }) => { if (data?.id === id) resolve(data.error === undefined ? "answered" : "refused"); });
     parent.postMessage({ jsonrpc: "2.0", id, method: "tools/call", params: ${JSON.stringify({ name, arguments: input })} }, "*");
   })`,
-  look: `(({ body, documentElement: root }) => ({ font: getComputedStyle(root).fontFamily, color: getComputedStyle(body).color, background: getComputedStyle(body).backgroundColor, root: getComputedStyle(root).backgroundColor }))(document)`,
+  values: (names: Readonly<Record<string, string>>, dark = false) => `(() => {
+    const shown = document.body.appendChild(document.createElement("i"));
+    shown.classList.toggle("dark", ${dark});
+    const values = Object.entries(${JSON.stringify(names)}).map(([name, property]) => {
+      shown.style.setProperty(property, \`var(\${name})\`);
+      return getComputedStyle(shown).getPropertyValue(property);
+    });
+    shown.remove();
+    return values;
+  })()`,
+  reading: `(() => {
+    const paint = document.createElement("canvas").getContext("2d");
+    const luminance = (color) => {
+      paint.fillStyle = color;
+      paint.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...paint.getImageData(0, 0, 1, 1).data].map((part) => part / 255).map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+    };
+    const { color, backgroundColor } = getComputedStyle(document.body);
+    const [text, page] = [luminance(color), luminance(backgroundColor)];
+    return { scheme: getComputedStyle(document.documentElement).colorScheme, readable: Math.max(text, page) / Math.min(text, page) >= 4.5 };
+  })()`,
   variables: (names: ReadonlyArray<string>) => `Object.fromEntries(${JSON.stringify(names)}.map((name) => [name, getComputedStyle(document.documentElement).getPropertyValue(name)]))`,
 };
 
@@ -190,6 +213,7 @@ const hostOver = async (chrome: Generation, client: Client, broken: boolean) => 
   });
   const page = await Effect.runPromise(tabOpened(chrome, `http://localhost:${pages.port}`));
   const inHost = (expression: string) => evaluatedAt(chrome, page.sessionId, expression);
+  let shownIn: string | undefined;
   const mount = async (tool: string, { context = {}, early, patience = 45_000 }: { readonly context?: Context; readonly early?: Result; readonly patience?: number } = {}) => {
     const uri = field(field(field(tools.find(({ name }) => name === tool), "_meta"), "ui"), "resourceUri");
     if (typeof uri !== "string") throw new Error(`${tool} links to no view.`);
@@ -206,6 +230,7 @@ const hostOver = async (chrome: Generation, client: Client, broken: boolean) => 
     const target = targetInfos.find(({ url }) => url === address);
     if (target === undefined) throw new Error("The mounted view has no target in Chrome.");
     const { sessionId } = await answered(chrome, Attached, "Target.attachToTarget", { targetId: target.targetId, flatten: true });
+    shownIn = sessionId;
     return (expression: string) => evaluatedAt(chrome, sessionId, expression);
   };
   return {
@@ -217,6 +242,9 @@ const hostOver = async (chrome: Generation, client: Client, broken: boolean) => 
       const view = await mount(tool, options);
       if (view === undefined) throw new Error("The view did not finish its handshake.");
       return view;
+    },
+    device: async (scheme: Theme) => {
+      for (const sessionId of [page.sessionId, shownIn]) await answered(chrome, Schema.Struct({}), "Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] }, sessionId);
     },
     send: (result: Result) => inHost(`host.send(${JSON.stringify(result)})`),
     sizes: async () => Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ width: Schema.Number, height: Schema.Number })))(await inHost("host.sizes")),
@@ -242,6 +270,8 @@ const hosting = <A>(engine: Engine, use: (host: Host) => Promise<A>, { capabilit
 const read = "get_conversation";
 
 const fixtureRecipe = JSON.parse(readFileSync(new URL("../../../../fixtures/site/recipe/recipe.json", import.meta.url), "utf8"));
+
+const tokensCss = readFileSync(new URL("../../../desktop/src/effect/tokens.css", import.meta.url), "utf8");
 
 const styled = (css: string) => Outcome.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify({ ...fixtureRecipe, views: { conversation: { html: "<h1>{{ title }}</h1>", css, bindings: { title: "#/title" } } } }))));
 
@@ -369,8 +399,8 @@ describe("the view of a recipe in a host in Chrome", () => {
 
   test("a view takes light and dark values as CSS variables, drops those a sparse table lacks, and keeps the rest through a change without styles", async () => {
     const tables = {
-      light: styleTable({ "--color-text-primary": "rgb(1, 2, 3)", "--color-background-primary": "rgb(250, 251, 252)" }),
-      dark: styleTable({ "--color-text-primary": "rgb(240, 241, 242)", "--color-background-primary": "rgb(4, 5, 6)" }),
+      light: styleTable({ "--color-text-primary": "rgb(1, 2, 3)", "--color-text-tertiary": "rgb(250, 251, 252)" }),
+      dark: styleTable({ "--color-text-primary": "rgb(240, 241, 242)", "--color-text-tertiary": "rgb(4, 5, 6)" }),
       sparse: styleTable({ "--color-text-primary": "rgb(7, 8, 9)" }),
     };
     const themed = (theme: "light" | "dark", variables: StyleTable) => ({ theme, styles: { variables } });
@@ -391,55 +421,81 @@ describe("the view of a recipe in a host in Chrome", () => {
         return { light, dark, sparse, unstyled };
       }),
     );
-    const sparse = { "--color-text-primary": "rgb(7, 8, 9)", "--color-background-primary": "" };
+    const sparse = { "--color-text-primary": "rgb(7, 8, 9)", "--color-text-tertiary": "" };
     expect(shown).toEqual({ light: tables.light, dark: tables.dark, sparse, unstyled: sparse });
   }, 120_000);
 
-  test("a view without a style takes font, text color and background from the host, or from the system in the theme of the host, also after a change in the open view", async () => {
-    const variables = (color: string, background: string) => styleTable({ "--font-sans": "monospace", "--color-text-primary": color, "--color-background-primary": background });
+  test("a view has the values of tokens.css in the theme of a host without styles, also after a change, and again after the host takes its own values back", async () => {
+    const variables = styleTable({ "--font-sans": "fantasy", "--color-text-primary": "rgb(240, 241, 242)", "--color-background-primary": "rgb(4, 5, 6)" });
+    const named = { "--color-text-secondary": "color", "--color-text-danger": "color", "--color-background-secondary": "background-color", "--color-border-primary": "border-top-color", "--color-ring-primary": "outline-color", "--border-radius-xl": "border-top-left-radius" };
+    const tokens = { "--muted-foreground": "color", "--destructive": "color", "--secondary": "background-color", "--border": "border-top-color", "--ring": "outline-color", "--radius-xl": "border-top-left-radius" };
+    const lookIn = Schema.decodeUnknownSync(Schema.Struct({ page: Schema.Array(Schema.String), named: Schema.Array(Schema.String) }));
+    const page = { "--font-sans": "font-family", "--foreground": "color", "--background": "background-color" };
     const shown = await composed({ recipe: styled("") }, (engine) =>
       hosting(engine, async (host) => {
+        await host.inHost(`document.head.append(Object.assign(document.createElement("style"), { textContent: ${JSON.stringify(tokensCss.replace("@theme inline", ":root"))} }))`);
+        const app = async (theme: Theme) => lookIn({ page: await host.inHost(inView.values(page, theme === "dark")), named: await host.inHost(inView.values(tokens, theme === "dark")) });
         const view = await host.mounted(read, { context: { theme: "dark" } });
-        const dark = await view(inView.look);
+        const look = async () => lookIn(await view(`(({ fontFamily, color }, { backgroundColor }) => ({ page: [fontFamily, color, backgroundColor], named: ${inView.values(named)} }))(getComputedStyle(document.documentElement), getComputedStyle(document.body))`));
         const turned = async (context: Context) => {
-          const before = JSON.stringify(await view(inView.look));
+          const before = JSON.stringify(await look());
           await host.inHost(`host.turn(${JSON.stringify(context)})`);
-          return until("A new look", () => view(inView.look), (look) => JSON.stringify(look) !== before);
+          return until("A new look", look, (next) => JSON.stringify(next) !== before);
         };
+        const dark = await look();
         const light = await turned({ theme: "light" });
-        const darkAgain = await turned({ theme: "dark" });
-        const fromHost = await turned({ theme: "dark", styles: { variables: variables("rgb(240, 241, 242)", "rgb(4, 5, 6)") } });
-        const withoutColors = await turned({ theme: "dark", styles: { variables: {} } });
-        const started = await (await host.mounted(read, { context: { theme: "light", styles: { variables: variables("rgb(1, 2, 3)", "rgb(250, 251, 252)") } } }))(inView.look);
-        return { dark, light, darkAgain, fromHost, withoutColors, started };
+        const fromHost = await turned({ theme: "dark", styles: { variables } });
+        const takenBack = await turned({ theme: "dark", styles: { variables: {} } });
+        return { app: { light: await app("light"), dark: await app("dark") }, dark, light, fromHost, takenBack };
       }),
     );
-    const root = "rgba(0, 0, 0, 0)";
-    const system = { font: "system-ui, sans-serif", root };
-    const dark = { ...system, color: "rgb(255, 255, 255)", background: "rgb(18, 18, 18)" };
-    expect(shown).toEqual({
-      dark,
-      light: { ...system, color: "rgb(0, 0, 0)", background: "rgb(255, 255, 255)" },
-      darkAgain: dark,
-      fromHost: { font: "monospace", color: "rgb(240, 241, 242)", background: "rgb(4, 5, 6)", root },
-      withoutColors: dark,
-      started: { font: "monospace", color: "rgb(1, 2, 3)", background: "rgb(250, 251, 252)", root },
-    });
+    const { app, ...views } = shown;
+    expect(JSON.stringify(app.light)).not.toBe(JSON.stringify(app.dark));
+    expect(views).toEqual({ dark: app.dark, light: app.light, fromHost: { page: ["fantasy", "rgb(240, 241, 242)", "rgb(4, 5, 6)"], named: app.dark.named }, takenBack: app.dark });
   }, 120_000);
 
-  test("a plain rule of the recipe for everything or for the body wins over the host in font, text color and background", async () => {
-    const own = "font-family: cursive; color: rgb(9, 8, 7); background: rgb(6, 5, 4);";
+  test("without a theme, a view is light or dark as its text is easier to read on the background of the host, and as the device without a background", async () => {
+    const on = (color: string) => `{ styles: { variables: { "--color-background-primary": ${JSON.stringify(color)} } } }`;
+    const both = "light-dark(#ffffff, #1c1e21)";
+    const steps: ReadonlyArray<readonly [string, Theme, string, string]> = [
+      ["a dark background on a light device", "light", on("#1c1e21"), "dark"],
+      ["a white background on a dark device", "dark", on("#ffffff"), "light"],
+      ["a background for both on a dark device, after a light one", "dark", on(both), "dark"],
+      ["the same background after the device turns light", "light", on(both), "light"],
+      ["a theme against the background", "light", `{ theme: "dark", ...${on("#ffffff")} }`, "dark"],
+      ["the theme taken back", "light", `{ theme: undefined, ...${on("#ffffff")} }`, "light"],
+      ["the background taken back", "dark", "{ styles: undefined }", "light dark"],
+    ];
+    const Reading = Schema.Struct({ scheme: Schema.String, readable: Schema.Boolean });
+    const shown = await composed({ recipe: styled("") }, (engine) =>
+      hosting(engine, async (host) => {
+        const view = await host.mounted(read);
+        const readings: Array<readonly [string, boolean]> = [];
+        for (const [step, device, context, scheme] of steps) {
+          await host.device(device);
+          await host.inHost(`host.turn(${context})`);
+          const { readable } = await until(`The scheme ${scheme} for ${step}`, async () => Schema.decodeUnknownSync(Reading)(await view(inView.reading)), (reading) => reading.scheme === scheme);
+          readings.push([step, readable]);
+        }
+        return readings;
+      }),
+    );
+    expect(shown).toEqual(steps.map(([step]) => [step, step !== "a theme against the background"]));
+  }, 240_000);
+
+  test("a plain rule of the recipe for everything or for the body wins over the host and over the values of a view", async () => {
+    const own = { "font-family": "cursive", color: "rgb(9, 8, 7)", "background-color": "rgb(6, 5, 4)", "--color-text-secondary": "rgb(3, 2, 1)" };
     const looks: Array<Schema.Json | undefined> = [];
-    for (const selector of ["*", "body"]) {
-      await composed({ recipe: styled(`${selector} { ${own} }`) }, (engine) =>
+    for (const [selector, element] of [["*", "document.documentElement"], ["body", "document.body"]]) {
+      const css = `${selector} { ${Object.entries(own).map(([name, value]) => `${name}: ${value};`).join(" ")} }`;
+      await composed({ recipe: styled(css) }, (engine) =>
         hosting(engine, async (host) => {
           const view = await host.mounted(read, { context: { theme: "dark", styles: { variables: styleTable({ "--font-sans": "monospace", "--color-text-primary": "rgb(240, 241, 242)", "--color-background-primary": "rgb(1, 1, 1)" }) } } });
-          looks.push(await view(`(({ fontFamily, color, backgroundColor }) => ({ fontFamily, color, backgroundColor }))(getComputedStyle(document.body))`));
+          looks.push(await view(`((style) => Object.fromEntries(${JSON.stringify(Object.keys(own))}.map((name) => [name, style.getPropertyValue(name)])))(getComputedStyle(${element}))`));
         }),
       );
     }
-    const wins = { fontFamily: "cursive", color: "rgb(9, 8, 7)", backgroundColor: "rgb(6, 5, 4)" };
-    expect(looks).toEqual([wins, wins]);
+    expect(looks).toEqual([own, own]);
   }, 180_000);
 
   test("the host learns the height of the view, learns it again after a longer result, and gets an answer to its teardown", async () => {
