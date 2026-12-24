@@ -17,7 +17,7 @@ describe("what the command line says about a connect", () => {
 
   test("gives the entry and its file for a program without a command", () => {
     expect(connectReport({ state: "client_managed", destination, reason: "missing_directory", step }, { client: "claude-desktop" })).toBe(
-      `Claude is not connected yet.\n\nAdd this to ${destination}:\n\n  {\n    "mcpServers": {\n      "ownmcp": {}\n    }\n  }\n\nStart again.`,
+      `Claude is not connected yet.\n\nAdd this entry to ${destination} and keep any existing entries. If the file does not exist yet, create it with this content:\n\n  {\n    "mcpServers": {\n      "ownmcp": {}\n    }\n  }\n\nStart again.`,
     );
   });
 

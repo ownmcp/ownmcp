@@ -396,7 +396,10 @@ export const qualifiedBuilds = (qualified: ReadonlyArray<QualifiedOperation>, wa
     row.client === wanted.client && row.system === wanted.system && row.filesystem === wanted.filesystem && row.route === wanted.route && row.scope === wanted.scope && row.operation === wanted.operation ? [row.build] : [],
   );
 
-export const ConnectRequest = Schema.Struct({ client: LocalClientId, profile: Schema.optionalKey(ProfileId) });
+export const ConnectRequest = Schema.Struct({
+  client: LocalClientId,
+  profile: Schema.optionalKey(ProfileId.annotate({ description: "Chooses a new or existing OwnMCP profile that sets what this assistant can use (defaults to its last profile, or the client name on first connect)." })),
+});
 
 export const UndoRequest = Schema.Struct({ client: LocalClientId });
 
