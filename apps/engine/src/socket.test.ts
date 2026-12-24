@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
@@ -23,7 +23,7 @@ const endpointIn = async (directoryMode = 0o700): Promise<SocketEndpoint> => {
 };
 
 const listened = async (endpoint: SocketEndpoint) => {
-  const exit = await Effect.runPromiseExit(listenSocket(endpoint, (duplex) => duplex.destroy()));
+  const exit = await Effect.runPromiseExit(listenSocket(endpoint, (duplex) => duplex.destroy(), () => undefined));
   if (Exit.isSuccess(exit)) cleanups.push(() => exit.value.close());
   return exit;
 };
@@ -58,6 +58,31 @@ const fillBacklog = async (file: string) => {
 };
 
 describe.skipIf(process.platform === "win32")("the engine socket", () => {
+  test("reports every error of its server after the start, and takes the next connection", async () => {
+    const endpoint = await endpointIn();
+    const made = spyOn(net, "createServer");
+    cleanups.push(() => made.mockRestore());
+    const errors: Error[] = [];
+    const accepted = Promise.withResolvers<void>();
+    const listener = await Effect.runPromise(
+      listenSocket(
+        endpoint,
+        (duplex) => {
+          duplex.destroy();
+          accepted.resolve();
+        },
+        (error) => void errors.push(error),
+      ),
+    );
+    cleanups.push(() => listener.close());
+    const full = [new Error("accept EMFILE"), new Error("accept ENFILE")];
+    const servers = made.mock.results.flatMap(({ value }) => (value instanceof net.Server ? [value] : []));
+    for (const error of full) for (const server of servers) server.emit("error", error);
+    await attempt(endpoint.path);
+    await accepted.promise;
+    expect({ servers: servers.length, errors }).toEqual({ servers: 1, errors: full });
+  });
+
   test("is a socket with mode 600 in a directory with mode 700", async () => {
     const endpoint = await endpointIn();
     expect(Exit.isSuccess(await listened(endpoint))).toBe(true);
@@ -142,7 +167,7 @@ describe.skipIf(process.platform === "win32")("the engine socket", () => {
 
   test("leaves a socket that replaced its path when it closes", async () => {
     const endpoint = await endpointIn();
-    const exit = await Effect.runPromiseExit(listenSocket(endpoint, (duplex) => duplex.destroy()));
+    const exit = await Effect.runPromiseExit(listenSocket(endpoint, (duplex) => duplex.destroy(), () => undefined));
     if (Exit.isFailure(exit)) throw new Error("The first engine did not listen.");
     fs.rmSync(endpoint.path);
     const replacement = net.createServer();
@@ -155,7 +180,7 @@ describe.skipIf(process.platform === "win32")("the engine socket", () => {
 
   test("removes its own socket when it closes", async () => {
     const endpoint = await endpointIn();
-    const exit = await Effect.runPromiseExit(listenSocket(endpoint, (duplex) => duplex.destroy()));
+    const exit = await Effect.runPromiseExit(listenSocket(endpoint, (duplex) => duplex.destroy(), () => undefined));
     if (Exit.isFailure(exit)) throw new Error("The engine did not listen.");
     exit.value.close();
     expect(fs.existsSync(endpoint.path)).toBe(false);
