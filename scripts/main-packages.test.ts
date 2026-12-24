@@ -180,7 +180,7 @@ describe("the report", () => {
   const iso = (at: number) => new Date(at).toISOString();
   type Issue = { readonly number: number; readonly title: string; readonly body: string; readonly pull_request?: unknown };
 
-  const reported = async (commits: readonly Commit[], issues: readonly Issue[] = [], events: Readonly<Record<string, string>> = {}, trains: Readonly<Record<string, Run>> = {}, whole: readonly Run[] = [run(99, { age: 20 * hour })]) => {
+  const reported = async (commits: readonly Commit[], issues: readonly Issue[] = [], events: Readonly<Record<string, string>> = {}, trains: Readonly<Record<string, Run>> = {}, whole: readonly Run[] = [run(99, { age: 20 * hour })], countedFrom = 0) => {
     const runs = commits.flatMap((commit) => commit.runs.map((run) => ({ sha: commit.sha, run, id: Number(run.url.split("/").at(-1)) })));
     const listed = (entries: typeof runs) => entries.map(({ sha, run, id }) => ({ id, html_url: run.url, head_sha: sha, head_commit: { timestamp: iso(commits.find((commit) => commit.sha === sha)?.landed ?? 0) }, event: events[id] ?? "push" }));
     const read: string[] = [];
@@ -222,7 +222,7 @@ describe("the report", () => {
       written.push([method, url, body]);
       return Promise.resolve({});
     };
-    const state = await report({ get, post: write("POST"), patch: write("PATCH"), repo, branch: "main", now });
+    const state = await report({ get, post: write("POST"), patch: write("PATCH"), repo, branch: "main", now, countedFrom });
     return { state: state.name, written, read };
   };
 
@@ -312,6 +312,13 @@ describe("the report", () => {
       expect(state).toBe("overdue");
       expect(written).toEqual([["POST", "repos/ownmcp/ownmcp/issues", { title: issueTitle, body: expect.any(String) }]]);
       for (const part of ["**No green full run** for more than 48 hours", "2026-12-18T13:59:00.000Z", "actions/runs/98", "gh workflow run release.yml --repo ownmcp/ownmcp --ref main"]) expect(JSON.stringify(written)).toContain(part);
+    });
+
+    test("gives the first one 48 hours from the start of the count", async () => {
+      const counted = async (age: number, ...whole: readonly Run[]) => (await reported([green], [], {}, {}, whole, now - age)).state;
+      expect(await counted(48 * hour)).toBe("clear");
+      expect(await counted(48 * hour + 1)).toBe("overdue");
+      expect(await counted(60 * hour, run(98, { age: hour }))).toBe("clear");
     });
 
     test("opens an issue when there was none yet", async () => {
