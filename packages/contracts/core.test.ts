@@ -14,6 +14,14 @@ describe("core@1 Message", () => {
     }
   });
 
+  test("takes the conversation of a message in every state, and a message without one", () => {
+    const content = { normal: { text: "hello" }, expiring: { expiresAt: at }, view_once: {}, withheld: {} };
+    for (const [contentState, rest] of Object.entries(content)) {
+      const message = { id: "m1", sentAt: at, contentState, ...rest };
+      expect({ contentState, named: accepts(Message, { ...message, conversationId: "c1" }), unnamed: accepts(Message, message), empty: accepts(Message, { ...message, conversationId: "" }) }).toEqual({ contentState, named: true, unnamed: true, empty: false });
+    }
+  });
+
   test("lets an expiring message alone carry expiresAt and refuses an unknown state", () => {
     expect(accepts(Message, { id: "m1", sentAt: at, contentState: "expiring", expiresAt: at })).toBe(true);
     expect(accepts(Message, { id: "m1", sentAt: at, contentState: "view_once", expiresAt: at })).toBe(false);

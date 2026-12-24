@@ -28,14 +28,13 @@ export const Conversation = Schema.Struct({
   updatedAt: Schema.optionalKey(Instant),
 }).annotate({ identifier: "Conversation" });
 
-const withheldContent = { id: Id, sentAt: Instant };
+const withheldContent = { id: Id, sentAt: Instant, conversationId: Schema.optionalKey(Id) };
 
 export const Message = Schema.Union([
   Schema.Struct({
     ...withheldContent,
     contentState: Schema.Literal("normal"),
     text: Schema.String,
-    conversationId: Schema.optionalKey(Id),
     senderId: Schema.optionalKey(Id),
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
   }),
