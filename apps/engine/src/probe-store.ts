@@ -1,10 +1,12 @@
 import { existsSync } from "node:fs";
 import { Carrier, CarrierUnavailable, layerInstalled } from "@ownmcp/mirror/carrier";
+import { type CredentialRef, Credentials, keyFor, layerFor } from "@ownmcp/mirror/credential";
 import { type Migrations, open, StoreRefused, type StoreOptions } from "@ownmcp/mirror/store";
 import { Console, Effect, Layer, Schema } from "effect";
 import { Argument, Command } from "effect/cli";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
+import { build } from "./version.ts";
 
 type Journal = "wal" | "delete";
 
@@ -176,4 +178,21 @@ const fixture = Command.make("fixture", { file, mode: Argument.Literals("mode", 
   ),
 );
 
-export const probeStore = Command.make("store").pipe(Command.withSubcommands([writer, check, fixture]));
+const systemRef: CredentialRef = { purpose: "mirror", account: "probe", generation: "system" };
+
+const system = Command.make("system", { file, mode: Argument.Literals("mode", ["create", "read", "remove"]) }, ({ file, mode }) =>
+  installed(
+    "system",
+    Effect.gen(function* () {
+      const kept =
+        mode === "remove"
+          ? (yield* (yield* Credentials).remove(systemRef))._tag
+          : yield* Effect.flatMap(keyFor(systemRef, mode === "create" ? "fresh" : "retained"), (key) =>
+              withStore(optionsOf(file, "wal", { key, generation: mode === "create" ? "fresh" : "retained" }), Effect.andThen(mode === "create" ? write(`kept by ${build.id}`) : Effect.void, bodies)),
+            );
+      yield* emit({ name: "system", mode, build: build.id, kept });
+    }).pipe(Effect.provide(layerFor())),
+  ),
+);
+
+export const probeStore = Command.make("store").pipe(Command.withSubcommands([writer, check, fixture, system]));

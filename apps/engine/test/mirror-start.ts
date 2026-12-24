@@ -10,7 +10,7 @@ import { Unicode, unicodeAt } from "@ownmcp/mirror/unicode";
 import { Effect, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
-import { type MirrorPlace, storesFor } from "../src/daemon.ts";
+import { type MirrorPlace, stores } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 
 type Native = Carrier["Service"];
@@ -77,7 +77,7 @@ export const systemServices = Layer.mergeAll(Layer.succeed(Carrier)(nativeCarrie
 
 export const placeAt = (root: string, options: { readonly carrier?: Native; readonly hold?: Effect.Effect<void> } = {}): MirrorPlace => ({
   installation: root,
-  stores: storesFor(process.platform),
+  stores,
   journalServices: journalServicesAt(root, options.carrier, options.hold),
   unicode: Layer.succeed(Unicode)(unicode),
 });

@@ -12,7 +12,7 @@ import { scheduleMigrations } from "@ownmcp/core/schedule-store";
 import { type Front, openConnection, refuseConnection, useInterval } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, isMalformed, isUnreadable, keyFor, newKeyFor, removedWith } from "@ownmcp/mirror/credential";
-import { keyringLocked, lockOf, StoreLocked } from "@ownmcp/mirror/gate";
+import { keyringLocked, StoreLocked } from "@ownmcp/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type HandleKey, type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { type FenceCheck, mirrorMigrations } from "@ownmcp/mirror/mirror";
@@ -63,43 +63,29 @@ const settingsKind: StoreKind = { ref: { purpose: "journal", account: "settings"
 
 const mirrorKind = (account: string, generation: string): StoreKind => ({ ref: { purpose: "mirror", account, generation }, identity: account, migrations: mirrorMigrations });
 
-export const storesFor = (platform: string) => {
-  const unlocked = Effect.gen(function* () {
-    const locked = lockOf(platform);
-    if (locked !== undefined) return yield* locked;
-  });
-  const opened = ({ ref, identity, migrations }: StoreKind) => (file: string, generation: "fresh" | "retained", onDamage: () => void = () => undefined) =>
-    Effect.gen(function* () {
-      yield* unlocked;
-      return yield* open({ path: file, key: yield* keyFor(ref, generation), identity, generation, migrations, onDamage });
-    });
-  const created = ({ ref, identity, migrations }: StoreKind) => (file: string) =>
-    Effect.gen(function* () {
-      yield* unlocked;
-      yield* create({ path: file, key: yield* keyFor(ref, "fresh"), identity, migrations });
-    });
-  const renewed = ({ ref, identity, migrations }: StoreKind) => (file: string) =>
-    Effect.gen(function* () {
-      yield* unlocked;
-      const { key, stored } = yield* newKeyFor(ref);
-      yield* create({ path: file, key, identity, migrations, renewing: true, prepared: (sql) => Effect.andThen(markRenewed(sql), stored) });
-    });
-  return {
-    mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck) => mirrorAcquire(pathOf, platform, mirrorMigrations, growth, fence),
-    journal: opened(journalKind),
-    settings: opened(settingsKind),
-    created: {
-      fence: created(fenceKind),
-      journal: created(journalKind),
-      settings: created(settingsKind),
-      mirror: (account: string, generation: string) => created(mirrorKind(account, generation)),
-    },
-    keys: { fence: keyFor(fenceKind.ref, "retained"), journal: keyFor(journalKind.ref, "retained"), settings: keyFor(settingsKind.ref, "retained") },
-    renewed: { journal: renewed(journalKind), settings: renewed(settingsKind) },
-  };
+const opened = ({ ref, identity, migrations }: StoreKind) => (file: string, generation: "fresh" | "retained", onDamage: () => void = () => undefined) =>
+  Effect.flatMap(keyFor(ref, generation), (key) => open({ path: file, key, identity, generation, migrations, onDamage }));
+
+const created = ({ ref, identity, migrations }: StoreKind) => (file: string) => Effect.flatMap(keyFor(ref, "fresh"), (key) => create({ path: file, key, identity, migrations }));
+
+const renewed = ({ ref, identity, migrations }: StoreKind) => (file: string) =>
+  Effect.flatMap(newKeyFor(ref), ({ key, stored }) => create({ path: file, key, identity, migrations, renewing: true, prepared: (sql) => Effect.andThen(markRenewed(sql), stored) }));
+
+export const stores = {
+  mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck) => mirrorAcquire(pathOf, mirrorMigrations, growth, fence),
+  journal: opened(journalKind),
+  settings: opened(settingsKind),
+  created: {
+    fence: created(fenceKind),
+    journal: created(journalKind),
+    settings: created(settingsKind),
+    mirror: (account: string, generation: string) => created(mirrorKind(account, generation)),
+  },
+  keys: { fence: keyFor(fenceKind.ref, "retained"), journal: keyFor(journalKind.ref, "retained"), settings: keyFor(settingsKind.ref, "retained") },
+  renewed: { journal: renewed(journalKind), settings: renewed(settingsKind) },
 };
 
-export type Stores = ReturnType<typeof storesFor>;
+export type Stores = typeof stores;
 
 export interface MirrorPlace {
   readonly installation: string;

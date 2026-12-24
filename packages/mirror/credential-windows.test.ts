@@ -27,7 +27,7 @@ const refusedRetained = async (directory: string, ref: CredentialRef, layer: Lay
   const before = await hashes(directory);
   const { key: _, ...options } = optionsOf(file);
   const exit = await Effect.runPromise(
-    protectedOpen(options, keyFor(ref, "retained"), "win32", layerAt(carrier.path)).pipe(
+    protectedOpen(options, keyFor(ref, "retained"), layerAt(carrier.path)).pipe(
       Effect.flatMap(() => Effect.void),
       Effect.exit,
       Effect.scoped,

@@ -6,13 +6,14 @@ import type { Grant } from "@ownmcp/contracts/grant";
 import type { LimitTarget } from "@ownmcp/core/limit-store";
 import { Clock, DateTime, Deferred, Effect, Layer, Option, Result, Stream } from "effect";
 import { AccountSource, type Enrolled, layerNoRecipes } from "../src/accounts.ts";
+import { stores } from "../src/daemon.ts";
 import { journalFile, settingsFile } from "../src/platform.ts";
 import type { Executor } from "@ownmcp/core/executor";
 import { makeJournal } from "@ownmcp/core/journal";
 import { layerSettings, makeSettings, SettingsStores } from "../src/settings.ts";
 import { siteRecipeWith } from "./edited-recipe.ts";
 import { servicesAt } from "./mirror-start.ts";
-import { actionOver, callAction, grantOver, enrolled, enrolmentOf, errorClassOf, fixtureRecipe, fixtureRecipes, fixtureSite, fixtureStores, integration, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, sourceWith, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
+import { actionOver, callAction, grantOver, enrolled, enrolmentOf, errorClassOf, fixtureRecipe, fixtureRecipes, fixtureSite, integration, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, sourceWith, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -282,8 +283,8 @@ describe("the window limit show reads", () => {
     const rows = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const journal = makeJournal(yield* fixtureStores.journal(journalFile(root), "retained"));
-          const sql = yield* fixtureStores.settings(settingsFile(root), "retained");
+          const journal = makeJournal(yield* stores.journal(journalFile(root), "retained"));
+          const sql = yield* stores.settings(settingsFile(root), "retained");
           const settings = yield* makeSettings({ use: (work) => work(sql) }, () => Effect.succeed(Option.some(fixtureRecipe.document.limits)), "Etc/UTC", (account, budget, names, at) => journal.balances(account, budget, names, at));
           return yield* Effect.provideService(settings.limits("a"), Clock.Clock, stepping("2027-03-10T23:59:59.999Z", "2027-03-11T00:00:00.000Z"));
         }),

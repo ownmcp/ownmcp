@@ -84,7 +84,7 @@ const serve = async (socket: string, peer: Peer | "end") => {
 };
 
 const support = (engine: string, engineVersion: string | null) =>
-  `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: engineVersion, managed_registration: "unknown", provider_session: "unknown", store: engine === "answering" && process.platform === "darwin" ? "locked" : "unknown", relay_link: "unknown" })}\n`;
+  `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: engineVersion, managed_registration: "unknown", provider_session: "unknown", store: "unknown", relay_link: "unknown" })}\n`;
 
 describe.skipIf(process.platform === "win32")("doctor --json against a private endpoint", () => {
   test("connects and reports answering only for a valid reply, also when nothing answers the setup, and not answering for silence, an end of input, a corrupt reply, a wrong correlation and an invalid release", async () => {
@@ -128,7 +128,6 @@ describe.skipIf(process.platform === "win32")("doctor --json against a private e
     };
     const { before, read, after } = await seen().finally(engine.stop);
     const document = { exitCode: 0, format: "ownmcp-support@1", doctor_version: version, engine: "answering", engine_version: version, managed_registration: "unknown", provider_session: "unknown", relay_link: "not_configured" };
-    const held = process.platform === "darwin" ? "locked" : undefined;
-    expect({ before, read, after }).toEqual({ before: { ...document, store: held ?? "unknown" }, read: false, after: { ...document, store: held ?? "ready" } });
+    expect({ before, read, after }).toEqual({ before: { ...document, store: "unknown" }, read: false, after: { ...document, store: "ready" } });
   }, 60_000);
 });
