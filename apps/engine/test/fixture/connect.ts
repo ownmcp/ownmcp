@@ -285,10 +285,9 @@ describe("a sign-in that the engine notices", () => {
 
   const signals = process.platform !== "win32";
 
-  const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ type: Schema.String, url: Schema.String })) });
+  const Created = Schema.Struct({ targetId: Schema.String });
 
-  const hiddenIn = async ({ generation }: At) =>
-    Schema.decodeUnknownSync(Targets)(await Effect.runPromise(generation.chrome.call("Target.getTargets", { filter: [{}] }))).targetInfos.filter(({ type, url }) => type === "other" && /^(?:about:blank|https?:.*)$/u.test(url)).length;
+  const Targets = Schema.Struct({ targetInfos: Schema.Array(Created) });
 
   const probesAt = (site: Awaited<ReturnType<typeof siteRunning>>) => Effect.runPromise(site.requestsAt("origin", "session"));
 
@@ -408,28 +407,32 @@ describe("a sign-in that the engine notices", () => {
 
   test("closes a hidden tab that Chrome names only 8 seconds later, and the one of the next check too", async () => {
     const site = await siteRunning();
-    let delays = false;
+    let watches = false;
+    const named: Array<string> = [];
     const late: Instrument = (_, chrome) => {
       const call: Generation["call"] = (method, params, sessionId, within) =>
         Effect.suspend(() => {
           const answered = chrome.call(method, params, sessionId, within);
-          if (!delays || method !== "Target.createTarget") return answered;
-          delays = false;
-          return Effect.tap(answered, () => Effect.sleep(Duration.seconds(8)));
+          if (!watches || method !== "Target.createTarget") return answered;
+          return Effect.tap(answered, (created) => {
+            named.push(Schema.decodeUnknownSync(Created)(created).targetId);
+            return named.length === 1 ? Effect.sleep(Duration.seconds(8)) : Effect.void;
+          });
         });
       return Effect.succeed({ ...chrome, call });
     };
     const { engine, windowOf } = await worldAt("late-tab", site.origin, recipes, { around: late });
     const attempt = await engine.start({ integration });
     const at = await windowOf(attempt);
-    const [tabs, probes] = [await hiddenIn(at), await probesAt(site)];
-    delays = true;
+    const open = async () => Schema.decodeUnknownSync(Targets)(await Effect.runPromise(at.generation.chrome.call("Target.getTargets", { filter: [{}] }))).targetInfos.filter(({ targetId }) => named.includes(targetId)).length;
+    const probes = await probesAt(site);
+    watches = true;
     await goes(at, "/home");
     await Bun.sleep(5_000);
-    const during = await hiddenIn(at);
+    const during = await open();
     await settles(async () => (await probesAt(site)) > probes, "The next check");
     await Bun.sleep(1_000);
-    expect({ during: during - tabs, after: (await hiddenIn(at)) - tabs, state: stateOf(await engine.follow(attempt)) }).toEqual({ during: 1, after: 0, state: "waiting" });
+    expect({ during, after: await open(), named: named.length, state: stateOf(await engine.follow(attempt)) }).toEqual({ during: 1, after: 0, named: 2, state: "waiting" });
   }, 120_000);
 
   test.skipIf(!signals || rounds < 2)("goes on after the computer slept for 120 seconds during a check, and connects the person who then signs in", async () => {
