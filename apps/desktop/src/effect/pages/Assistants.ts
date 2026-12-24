@@ -9,6 +9,7 @@ import { engine } from "$lib/shell.ts";
 import { readAccess, stdio } from "../access/contract.ts";
 import { levelOf } from "../access/draft.ts";
 import { firstOf, wordOf } from "../account-state.ts";
+import { readInTurn } from "../accounts.ts";
 import { failureText, places } from "../catalog.ts";
 import { PlugIcon } from "../icons.ts";
 import { Logo, nameOf, ProgramLogo } from "../logo.ts";
@@ -18,7 +19,6 @@ import { Icon } from "../ui/icon.ts";
 import { ChevronRightIcon } from "../ui/icons.ts";
 import { Tooltip } from "../ui/tooltip.ts";
 import { cn } from "../ui/utils.ts";
-import { list as accountsWithSites } from "./Accounts.ts";
 import { waitingOrFailure } from "./lines.ts";
 import { rereading } from "./reads.ts";
 
@@ -38,16 +38,17 @@ const AssistantsMessage = UiSchema.TaggedEnum({
 
 const listProfiles = Effect.scoped(Effect.flatMap(engine, (client) => Effect.map(client["client list"]({}), (answer) => answer.profiles.filter((profile) => profile.id !== defaultProfile || profile.usedAt !== undefined))));
 
-const usedSites = (grant: Grant, { accounts, sites }: Effect.Success<typeof accountsWithSites>): ReadonlyArray<UsedSite> =>
+const usedSites = (grant: Grant, { accounts, sites }: Effect.Success<typeof readInTurn>): ReadonlyArray<UsedSite> =>
   [...new Set(accounts.map(({ integration }) => integration))].flatMap((integration) => {
     const usable = accounts.filter((held) => held.integration === integration && levelOf(grant, { kind: "account", account: held.selector, integration }) !== "none");
     const state = firstOf(usable.map((held) => held.state));
-    return state === undefined ? [] : [{ integration, label: sites[integration]?.label ?? integration, logo: sites[integration]?.logo ?? null, state }];
+    const site = sites.find((held) => held.integration === integration);
+    return state === undefined ? [] : [{ integration, label: site?.label ?? integration, logo: site?.logo ?? null, state }];
   });
 
 const list = Effect.gen(function* () {
   const profiles = yield* listProfiles;
-  const known = yield* Effect.result(accountsWithSites);
+  const known = yield* Effect.result(readInTurn);
   const sitesOf = Effect.fnUntraced(function* ({ id, disconnected }: ClientProfile) {
     if (disconnected === true) return null;
     const held = yield* Effect.fromResult(known);
