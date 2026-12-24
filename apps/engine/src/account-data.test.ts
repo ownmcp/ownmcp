@@ -48,7 +48,7 @@ describe("the deletion of the data of an account", () => {
     await engine.disconnect(a);
     const deleted = await engine.erase(a, [mirrorClass]);
     expect({ early, deleted, state: await stateIn(engine, a), signedIn: [signedInAs(root, a), signedInAs(root, b)], keys: keysIn(root), persons: await personsIn(engine), message: await engine.messageIn(b) }).toEqual({
-      early: { answer: { _tag: "Refused", reason: "connected" }, state: { _tag: "Active", connection: 1, signedOut: false }, message: markerBody(a) },
+      early: { answer: { _tag: "Refused", reason: "connected" }, state: { _tag: "Active", connection: 1, signedOut: false, checkpoint: false, unauthorizedAt: undefined }, message: markerBody(a) },
       deleted: { _tag: "Done", state: "disconnected", classes: [{ name: "mirror", result: "erased" }, { name: "browser", result: "retained" }] },
       state: { _tag: "Disconnected", connection: 3 },
       signedIn: ["alice", "bob"],
