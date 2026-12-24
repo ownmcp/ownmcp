@@ -7,19 +7,29 @@ use tough::schema::{Delegations, Root, Signed, Targets};
 
 use crate::Error;
 
-fn material(key: &Key) -> Vec<u8> {
-    let (kind, public): (&[u8], &[u8]) = match key {
-        Key::Rsa { keyval, .. } => (b"rsa", keyval.public.as_ref()),
-        Key::Ed25519 { keyval, .. } => (b"ed25519", keyval.public.as_ref()),
-        Key::Ecdsa { keyval, .. } | Key::EcdsaOld { keyval, .. } => (b"ecdsa", keyval.public.as_ref()),
-    };
-    [kind, b":", public].concat()
+const ED25519_KEY: usize = 32;
+const UNCOMPRESSED_POINT: u8 = 4;
+const P256_POINT: usize = 65;
+
+fn only_form(key: &Key) -> Option<&[u8]> {
+    match key {
+        Key::Ed25519 { keyval, .. } => {
+            let public: &[u8] = keyval.public.as_ref();
+            (public.len() == ED25519_KEY).then_some(public)
+        }
+        Key::Ecdsa { keyval, .. } | Key::EcdsaOld { keyval, .. } => {
+            let public: &[u8] = keyval.public.as_ref();
+            (public.len() == P256_POINT && public[0] == UNCOMPRESSED_POINT).then_some(public)
+        }
+        Key::Rsa { .. } => None,
+    }
 }
 
 fn distinct(keys: &HashMap<Decoded<Hex>, Key>, keyids: &[Decoded<Hex>], role: &str) -> Result<(), Error> {
     let mut seen = HashSet::new();
     for key in keyids.iter().filter_map(|keyid| keys.get(keyid)) {
-        if !seen.insert(material(key)) {
+        let form = only_form(key).ok_or_else(|| Error::KeyForm { role: role.to_owned() })?;
+        if !seen.insert(form) {
             return Err(Error::DuplicateKey { role: role.to_owned() });
         }
     }

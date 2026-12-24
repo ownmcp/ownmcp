@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { canonical, type Json, sha256, signerOf } from "./metadata.ts";
+import { canonical, future, type Json, sha256, signed, signerOf } from "./metadata.ts";
 
 type Key = { readonly [field: string]: Json } & { readonly keytype: string; readonly keyval: { readonly public: string } };
 type Signed = {
@@ -38,11 +38,22 @@ describe("the canonical text", () => {
     expect(refused).toEqual(["wrong-key/targets.json"]);
   });
 
+  test("sorts its fields by their written bytes and escapes the quote and the backslash alone", () => {
+    expect(canonical({ "e\u0301": "e\u0301", "id 2": 1, id: 'a"b\\c\nd', "\u{1f600}": 2, "\uff01": 3, f: null })).toBe('{"f":null,"id 2":1,"id":"a\\"b\\\\c\nd","\u00e9":"\u00e9","\uff01":3,"\u{1f600}":2}');
+  });
+
   test("names every key of the fixtures by its hash", () => {
     const named = scenarios.flatMap(({ keys }) => [...keys]);
     expect(new Set(named.map(([, { keytype }]) => keytype))).toEqual(new Set(["ed25519", "ecdsa"]));
     expect(named.filter(([keyid, key]) => sha256(canonical(key)) !== keyid)).toEqual([]);
   });
+});
+
+test.each([
+  ["a date with milliseconds", { expires: new Date(0).toISOString() }],
+  ["a fraction", { expires: future, custom: 1.5 }],
+])("%s is not signed", (_, body) => {
+  expect(() => signed(body, [])).toThrow();
 });
 
 test.each([

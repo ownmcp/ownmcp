@@ -89,6 +89,9 @@ pub enum Error {
     DuplicateKey {
         role: String,
     },
+    KeyForm {
+        role: String,
+    },
     NoUpdaterKey,
     KeyBinding {
         expected: String,
@@ -128,6 +131,7 @@ impl fmt::Display for Error {
             Self::Corrupt(error) => write!(f, "the desktop trust state is not valid JSON: {error}"),
             Self::Tough(error) => write!(f, "the release metadata does not verify: {error}"),
             Self::DuplicateKey { role } => write!(f, "the {role} role lists one public key under two key IDs"),
+            Self::KeyForm { role } => write!(f, "the {role} role lists a public key that is no plain Ed25519 or P-256 key"),
             Self::NoUpdaterKey => write!(f, "the top-level targets role authorizes no {UPDATER_KEY}"),
             Self::KeyBinding { expected, actual } => write!(f, "the target {UPDATER_KEY} binds keyId to {actual:?}, and its key has {expected}"),
             Self::KeyChanged { expected, actual } => write!(

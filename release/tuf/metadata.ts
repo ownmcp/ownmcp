@@ -6,10 +6,11 @@ const text = (value: string) => `"${value.normalize("NFC").replace(/["\\]/gu, "\
 
 export const canonical = (value: Json): string => {
   if (typeof value === "string") return text(value);
+  if (typeof value === "number" && !Number.isSafeInteger(value)) throw new Error(`Canonical JSON has whole numbers only, and ${value} is none.`);
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  const entries = Object.entries(value as { readonly [key: string]: Json }).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
-  return `{${entries.map(([key, entry]) => `${text(key)}:${canonical(entry)}`).join(",")}}`;
+  const entries = Object.entries(value as { readonly [key: string]: Json }).map(([key, entry]) => [text(key), canonical(entry)] as const);
+  return `{${entries.toSorted(([left], [right]) => Buffer.compare(Buffer.from(left), Buffer.from(right))).map((entry) => entry.join(":")).join(",")}}`;
 };
 
 export const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
@@ -31,7 +32,10 @@ export const signerOf = (privateKey: KeyObject, extra: Readonly<Record<string, J
 
 export type Role = { readonly signers: readonly Signer[]; readonly threshold: number };
 
-export const signed = (body: Json, signers: readonly Signer[]) => {
+export type Body = { readonly [field: string]: Json; readonly expires: string };
+
+export const signed = (body: Body, signers: readonly Signer[]) => {
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/u.test(body.expires)) throw new Error(`An expiry date has whole seconds, as in ${future}, and ${body.expires} has not.`);
   const bytes = Buffer.from(canonical(body));
   return `${JSON.stringify({ signed: body, signatures: signers.map((signer) => ({ keyid: signer.keyid, sig: sign(signer.private.asymmetricKeyType === "ed25519" ? null : "sha256", bytes, signer.private).toString("hex") })) }, null, 2)}\n`;
 };
@@ -39,7 +43,7 @@ export const signed = (body: Json, signers: readonly Signer[]) => {
 export const future = "2100-01-01T00:00:00Z";
 export const past = "2001-01-01T00:00:00Z";
 
-export const root = (version: number, roles: Readonly<Record<"root" | "targets" | "snapshot" | "timestamp", Role>>, expires = future, consistent = false): Json => {
+export const root = (version: number, roles: Readonly<Record<"root" | "targets" | "snapshot" | "timestamp", Role>>, expires = future, consistent = false): Body => {
   const all = Object.values(roles).flatMap((role) => role.signers);
   return {
     _type: "root",
