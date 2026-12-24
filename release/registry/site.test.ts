@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { sha256 } from "../tuf/metadata.ts";
+import { sha256, signed } from "../tuf/metadata.ts";
 import { onlineKey, type Ring, ringOf, rootOf, writeRoots, writeSource } from "./keys.fixture.ts";
 import { release, renew } from "./sign.ts";
 import { baseOf, sizeLimit } from "./site.ts";
@@ -45,17 +45,36 @@ const run = async (...args: readonly string[]) => {
 
 describe("the served file", () => {
   test("is loaded through the metadata, is empty when nothing is served, never holds what no reviewed root signed, and fails without an answer", async () => {
-    const [{ folder, tree, roots, publish, recipes }, foreign] = await Promise.all([registry(), registry()]);
+    const [{ folder, tree, roots, publish, recipes, freshness }, foreign] = await Promise.all([registry(), registry()]);
     await Promise.all([publish(), foreign.publish()]);
     const other = serve(async (name) => new Response(Bun.file(path.join(foreign.tree, "1", name))));
     const mixed = serve(async (name) => new Response(Bun.file(path.join(name.endsWith("root.json") ? tree : foreign.tree, "1", name))));
+    const changed = async (change: (file: (name: string) => string) => Promise<unknown>) => {
+      const copy = await mkdtemp(path.join(folder, "changed-"));
+      await cp(tree, copy, { recursive: true });
+      const names = await readdir(path.join(copy, "1", "metadata"));
+      await change((name) => path.join(copy, "1", "metadata", names.find((held) => held.endsWith(name)) ?? name));
+      return serve(async (name) => new Response(Bun.file(path.join(copy, "1", name))));
+    };
+    const later = async (file: string) => {
+      const text = (await readFile(file, "utf8")).replace(/"expires": "\d{4}/u, '"expires": "2099');
+      await writeFile(file, text);
+      return sha256(text);
+    };
+    const targets = await changed((file) => later(file(".targets.json")));
+    const snapshot = await changed(async (file) => {
+      const hash = await later(file(".snapshot.json"));
+      const { signed: body } = JSON.parse(await readFile(file("timestamp.json"), "utf8")) as { signed: { expires: string; meta: { "snapshot.json": { hashes: { sha256: string } } } } };
+      body.meta["snapshot.json"].hashes.sha256 = hash;
+      await writeFile(file("timestamp.json"), signed(body, [freshness]));
+    });
     const swapped = serve(async (name) => (name.startsWith("targets/") ? new Response("{}") : new Response(Bun.file(path.join(tree, "1", name)))));
     const whole = serve(async (name) => new Response(Bun.file(path.join(tree, "1", name))));
     const none = serve(() => new Response("Not found", { status: 404 }));
     const broken = serve((name) => (name === "metadata/timestamp.json" ? new Response("{}") : new Response("", { status: 404 })));
     const down = serve(() => new Response("", { status: 503 }));
     const seen = await Promise.all(
-      Object.entries({ whole, none, broken, other, mixed, swapped, down }).map(async ([name, address]) => {
+      Object.entries({ whole, none, broken, other, mixed, targets, snapshot, swapped, down }).map(async ([name, address]) => {
         const file = path.join(folder, `${name}.json`);
         const { exitCode } = await run("download", address, roots, file);
         return [name, exitCode, await readFile(file, "utf8").catch(() => "absent")];
@@ -67,6 +86,8 @@ describe("the served file", () => {
       ["broken", 0, "unreadable"],
       ["other", 0, "unreadable"],
       ["mixed", 0, "unreadable"],
+      ["targets", 0, "unreadable"],
+      ["snapshot", 0, "unreadable"],
       ["swapped", 0, "unreadable"],
       ["down", 1, "absent"],
     ]);

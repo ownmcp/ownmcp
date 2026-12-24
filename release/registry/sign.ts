@@ -48,7 +48,7 @@ export const release = async ({ tree, registry, sha256: expected, base, keys, no
   const root = reviewed.at(-1);
   if (root === undefined) throw new Error(`${roots} has no root.`);
   checkChain(reviewed.map(({ text }) => text));
-  if (daysLeft(now, root) <= 0) throw new Error(`The root ${root.version} expired on ${root.signed.expires}.`);
+  if (daysLeft(now, root) <= 0) throw new Error(`The root ${root.signed.version} expired on ${root.signed.expires}.`);
   authorized(root, "targets", keys.recipes);
   authorized(root, "snapshot", keys.recipes);
   authorized(root, "timestamp", keys.freshness);

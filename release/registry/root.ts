@@ -1,4 +1,4 @@
-import { createPublicKey, type KeyObject, verify } from "node:crypto";
+import { createPublicKey, verify } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { canonical, type Json, keyObject, root, sha256 } from "../tuf/metadata.ts";
@@ -13,12 +13,10 @@ type Signed = { readonly signed: Body; readonly signatures: readonly { readonly 
 
 const kinds = { root: "ec", online: "ed25519" } as const;
 
-const inOneForm = (key: KeyObject) => createPublicKey({ key: key.export({ format: "jwk" }), format: "jwk" });
-
 const keyOf = (pem: string, kind: keyof typeof kinds): Key => {
   const publicKey = createPublicKey(pem);
   if (publicKey.asymmetricKeyType !== kinds[kind]) throw new Error(`A key of the ${kind} role is of the kind ${publicKey.asymmetricKeyType}.`);
-  const key = keyObject(inOneForm(publicKey));
+  const key = keyObject(publicKey);
   return { keyid: sha256(canonical(key)), key };
 };
 
@@ -45,7 +43,7 @@ const fingerprints = (body: Json) => {
 const checkForms = ({ version, keys }: Body) => {
   for (const [keyid, key] of Object.entries(keys)) {
     const held = key.keytype === "ed25519" ? ed25519Of(key.keyval.public) : createPublicKey(key.keyval.public);
-    const plain = canonical(keyObject(inOneForm(held)));
+    const plain = canonical(keyObject(held));
     if (plain !== canonical(key) || sha256(plain) !== keyid) throw new Error(`The root ${version} holds the key ${keyid} in another form than the app accepts.`);
   }
 };

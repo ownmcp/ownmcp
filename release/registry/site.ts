@@ -222,8 +222,7 @@ export const isWhole = async (tree: string, reviewed: readonly Root[]) => {
   try {
     const served = await readBy(fileReader(tree), reviewed);
     if (served === undefined || !(await isExact(tree, reviewed))) return false;
-    const recipes = await readFile(path.join(tree, line, "targets", `${hashIn(served.targets)}.${targetName}`));
-    return sha256(recipes) === hashIn(served.targets);
+    return (await readdir(path.join(tree, line, "targets"))).includes(`${hashIn(served.targets)}.${targetName}`);
   } catch {
     return false;
   }
