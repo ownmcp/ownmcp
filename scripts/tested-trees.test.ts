@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { field } from "./github.ts";
 import { packageJobs } from "./main-packages.ts";
-import { trainRunOn } from "./tested-trees.ts";
+import { cacheRequest, trainRunOn } from "./tested-trees.ts";
 
 const repo = "ownmcp/ownmcp";
 const tree = "7a784e98c1f04b5d8e6f90a1b2c3d4e5f6a7b8c9";
 const now = Date.parse("2026-12-24T14:00:00Z");
-type Job = { readonly name: string; readonly conclusion: string | null };
+type Step = { readonly name: string; readonly conclusion: string };
+type Job = { readonly name: string; readonly conclusion: string | null; readonly steps?: readonly Step[] };
 type Run = { readonly branch?: string; readonly repository?: string; readonly tree?: string; readonly conclusion?: string; readonly base?: string; readonly jobs?: readonly Job[] };
 
 const green = packageJobs.map((name): Job => ({ name, conclusion: "success" }));
@@ -62,6 +63,14 @@ test.each<[string, Run]>([
   ]),
 ])("does not count a train %s", async (_, run) => {
   expect(await found(run)).toBeUndefined();
+});
+
+test.each<[string, string, number | undefined]>([
+  ["does not count a train whose job found an empty cache", "success", undefined],
+  ["counts a train whose job found every cache", "skipped", 0],
+])("%s", async (_, conclusion, run) => {
+  const jobs = green.map((job, index) => (index === 0 ? { ...job, steps: [{ name: "Test", conclusion: "success" }, { name: cacheRequest, conclusion }] } : job));
+  expect(await found({ jobs })).toBe(run as undefined);
 });
 
 const root = join(import.meta.dir, "..");

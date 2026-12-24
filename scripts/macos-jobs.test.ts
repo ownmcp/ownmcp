@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { field, isObject } from "./github.ts";
 import { packageJobs } from "./main-packages.ts";
+import { cacheRequest } from "./tested-trees.ts";
 
 const workflows = new URL("../.github/workflows/", import.meta.url);
 const packageGate = "${{ !cancelled() && needs.inputs.outputs.macos != 'false' && (github.event_name != 'pull_request' || needs.inputs.result == 'success' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')) }}";
@@ -15,7 +16,7 @@ const macosJobs = async () => {
       const jobs = field(parsed, "jobs");
       if (!isObject(on) || !("pull_request" in on || "pull_request_target" in on) || !isObject(jobs)) return [];
       return Object.values(jobs).flatMap((job) => {
-        const system = field(job, "runs-on");
+        const system = field(job, "runs-on") ?? (field(job, "uses") === "./.github/workflows/ci.yml" ? "the runners of ci.yml" : undefined);
         if (typeof system !== "string" || system.includes("${{")) throw new Error(`${workflow} holds a job without a literal runner.`);
         return system.includes("macos") ? [{ workflow, name: field(job, "name"), needs: field(job, "needs"), if: field(job, "if") }] : [];
       });
@@ -26,7 +27,7 @@ const macosJobs = async () => {
 
 test("a pull request starts macOS jobs only as a train, and the package jobs only through the gate on the package inputs", async () => {
   expect(await macosJobs()).toEqual([
-    { workflow: "ci.yml", name: "platform macos-latest", needs: undefined, if: "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')" },
+    { workflow: "ci.yml", name: "platform macos-latest", needs: undefined, if: "inputs.platform" },
     { workflow: "coherence.yml", name: "coherence macos-latest", needs: undefined, if: "github.event_name != 'pull_request'" },
     { workflow: "release.yml", name: "package macos-latest", needs: "inputs", if: packageGate },
     { workflow: "release.yml", name: "update drill macos-latest", needs: "inputs", if: packageGate },
@@ -36,4 +37,24 @@ test("a pull request starts macOS jobs only as a train, and the package jobs onl
 test("the report on main counts exactly the macOS jobs of release.yml", async () => {
   const jobs = (await macosJobs()).filter(({ workflow }) => workflow === "release.yml");
   expect(jobs.map(({ name }) => name)).toEqual([...packageJobs]);
+});
+
+test("only platform.yml calls ci.yml, and only after the job that knows a train and a tested tree", async () => {
+  const names = (await readdir(workflows)).filter((name) => name.endsWith(".yml"));
+  const called = await Promise.all(
+    names.map(async (workflow) => {
+      const jobs = field(Bun.YAML.parse(await Bun.file(new URL(workflow, workflows)).text()), "jobs");
+      return isObject(jobs) ? Object.values(jobs).flatMap((job) => (field(job, "uses") === undefined ? [] : [{ workflow, needs: field(job, "needs"), uses: field(job, "uses"), with: field(job, "with"), permissions: field(job, "permissions") }])) : [];
+    }),
+  );
+  expect(called.flat()).toEqual([{ workflow: "platform.yml", needs: "tested", uses: "./.github/workflows/ci.yml", with: { platform: true }, permissions: { contents: "read" } }]);
+});
+
+test("the macOS job asks main to fill each cache that it restores", async () => {
+  const steps = field(field(field(Bun.YAML.parse(await Bun.file(new URL("ci.yml", workflows)).text()), "jobs"), "platform_macos"), "steps");
+  if (!Array.isArray(steps)) throw new Error("The macOS job holds no steps.");
+  const restored = steps.filter((step) => String(field(step, "uses")).startsWith("actions/cache/restore@")).map((step) => `steps.${String(field(step, "id"))}.outputs.cache-hit != 'true'`);
+  const request = steps.find((step) => field(step, "name") === cacheRequest);
+  expect(restored.length).toBeGreaterThan(0);
+  expect(String(field(request, "if")).split(" || ").sort()).toEqual(restored.sort());
 });
