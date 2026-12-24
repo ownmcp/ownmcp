@@ -8,7 +8,7 @@ import { TestClock } from "effect/testing";
 import type { Cooldown } from "./executor.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, type Step } from "./journal.ts";
-import { advance, budgetOf, day, hour, migrationsBefore, readOf, runAt, start, withJournal, withSql, writeOf } from "./test/journal-store.ts";
+import { advance, budgetOf, carrier, day, hour, migrationsBefore, readOf, runAt, start, withJournal, withSql, writeOf } from "./test/journal-store.ts";
 import { dataVersion, offsetAt, offsetChanges, type TimeZone } from "./time.ts";
 import { periodWindow, zonedBudget } from "./windows.ts";
 
@@ -391,6 +391,72 @@ describe("write identity", () => {
             }),
           fresh,
         ),
+      ),
+    );
+  });
+});
+
+describe("the search for open calls", () => {
+  test("reads the indexes of open calls alone, at the start and before a read is saved", async () => {
+    await scratch(async (file) => {
+      const prepared = new Set<string>();
+      const listening = { ...carrier, prepare: (...[handle, statement]: Parameters<typeof carrier.prepare>) => (prepared.add(statement), carrier.prepare(handle, statement)) };
+      const asking = (journal: Journal) =>
+        Effect.gen(function* () {
+          yield* journal.recover;
+          yield* journal.storable("account-a", "conversation:1", 0);
+          yield* journal.fences([{ account: "account-a", entity: "conversation:1" }]);
+        });
+      await runAt(withJournal(file, asking, { ...fresh, carrier: listening }));
+      const searches = [...prepared].filter((statement) => /^\s*(?:SELECT|WITH)\b.*\bFROM claim\b/su.test(statement));
+      const plans = await runAt(
+        withSql(file, journalMigrations, (sql) =>
+          Effect.forEach(searches, (search) =>
+            Effect.map(sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${search}`, Array.from(search.matchAll(/\?/gu), () => null)), (steps) => steps.flatMap(({ detail }) => detail.match(/\b(?:SCAN|SEARCH) claim\b.*/u) ?? [])),
+          ),
+        ),
+      );
+      const search = "SEARCH claim USING INDEX claim_running (account=?)";
+      expect(plans.flat().toSorted()).toEqual(["SCAN claim USING INDEX claim_running", "SCAN claim USING INDEX claim_waiting", search, search]);
+    });
+  });
+});
+
+describe("the migration to the indexes of open calls", () => {
+  const fullAfter = (pages: number) => ({
+    ...carrier,
+    openExisting: (...[file, key]: Parameters<typeof carrier.openExisting>) => {
+      const connection = carrier.openExisting(file, key);
+      const first = (query: string) => {
+        const statement = carrier.prepare(connection, query);
+        try {
+          return Number(carrier.values(statement)[0]?.[0]);
+        } finally {
+          carrier.finalize(statement);
+        }
+      };
+      first(`PRAGMA max_page_count = ${first("PRAGMA page_count") + pages}`);
+      return connection;
+    },
+  });
+
+  test.each([0, 1])("on a disk that is full after %s more pages keeps the old journal, and runs once there is space", async (pages) => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const before = migrationsBefore("10_open_calls");
+          const indexes = (migrations: typeof before) =>
+            withSql(file, migrations, (sql) => Effect.map(sql<{ readonly name: string }>`SELECT name FROM sqlite_master WHERE name IN ('claim_running', 'claim_waiting') ORDER BY name`, (rows) => rows.map(({ name }) => name)));
+          const claim = yield* withJournal(
+            file,
+            (journal) => Effect.flatMap(journal.admit(budgetOf(), writeOf({ invalidates: ["conversation:1"] })), ({ claim: { id } }) => Effect.as(sent(journal, id), id)),
+            { ...fresh, migrations: before },
+          );
+          const full = yield* Effect.exit(withJournal(file, () => Effect.void, { carrier: fullAfter(pages) }));
+          const kept = yield* indexes(before);
+          const recovered = yield* withJournal(file, (journal) => journal.recover);
+          expect({ full: Exit.isFailure(full), kept, recovered, indexes: yield* indexes(journalMigrations) }).toEqual({ full: true, kept: [], recovered: { unknown: [claim], eligible: [] }, indexes: ["claim_running", "claim_waiting"] });
+        }),
       ),
     );
   });

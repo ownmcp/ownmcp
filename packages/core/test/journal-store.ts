@@ -63,6 +63,7 @@ export interface Session {
   readonly migrations?: Migrations;
   readonly key?: Uint8Array;
   readonly options?: JournalOptions;
+  readonly carrier?: Carrier["Service"];
 }
 
 export const withJournal = <A, E, R>(file: string, use: (journal: Journal) => Effect.Effect<A, E, R>, session: Session = {}) =>
@@ -71,7 +72,7 @@ export const withJournal = <A, E, R>(file: string, use: (journal: Journal) => Ef
       const sql = yield* open({ path: file, key: session.key ?? journalKey, identity: "dispatch", generation: session.generation ?? "retained", migrations: session.migrations ?? journalMigrations });
       return yield* use(makeJournal(sql, session.options));
     }),
-  ).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer));
+  ).pipe(Effect.provideService(Carrier, session.carrier ?? carrier), Effect.provide(Reactivity.layer));
 
 export const migrationsBefore = (name: keyof typeof journalMigrations): Migrations => {
   const all = Object.entries(journalMigrations);
