@@ -53,7 +53,11 @@ const byLabel = Order.combine(
   Order.mapInput(byText, ({ integration }: Site) => integration),
 );
 
-export const listIntegrations = Effect.map(Installed, ({ usable }) => ({ integrations: usable().map(({ integration, recipe, logo }) => ({ integration, label: recipe.document.name, logo, auth: recipe.document.auth.kind })).toSorted(byLabel) }) satisfies IntegrationList);
+export const listIntegrations = Effect.gen(function* () {
+  const { usable, withoutAccounts } = yield* Installed;
+  const sites = (yield* Principal)._tag === "Owner" ? usable() : withoutAccounts();
+  return { integrations: sites.map(({ integration, recipe, logo }) => ({ integration, label: recipe.document.name, logo, auth: recipe.document.auth.kind })).toSorted(byLabel) } satisfies IntegrationList;
+});
 
 export const showIntegrationActions = ({ integration }: IntegrationActionsRequest) =>
   Effect.gen(function* () {
