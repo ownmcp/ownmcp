@@ -107,6 +107,7 @@ describe("a merge that changes an input of the macOS packages", () => {
     ["the shell", { "apps/desktop/src-tauri/src/main.rs": "fn main() { }\n" }],
     ["the map from Rust triples to release targets", { "apps/engine/src/version.ts": "export const target = 1;\n" }],
     ["the engine build", { "apps/engine/build.ts": "export const build = 1;\n" }],
+    ["an installed guide", { "docs/guides/local.md": "# Set up\n" }],
     ["an installed test", { "apps/engine/test/installed-store.ts": "export const store = 1;\n" }],
     ["the lock", { "bun.lock": "{ }\n" }],
     ["a build input", { "packages/sqlcipher/build.ts": "export const build = 1;\n" }],

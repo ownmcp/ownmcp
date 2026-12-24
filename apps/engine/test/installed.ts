@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { guides } from "./guides.ts";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { version } from "../src/version.ts";
 import { stdioIn } from "./stdio-arguments.ts";
@@ -125,6 +126,16 @@ const repairCase = (target: Target) =>
       `first line ${JSON.stringify(lines[0] ?? null)}, expected ${JSON.stringify(heading)}, help ${shown(help)}, lines missing from help ${JSON.stringify(missing)}`,
     );
   });
+
+const guidesCase = async (target: Target) => {
+  for (const { name, bytes } of guides) {
+    await row(`guides: ${path.join(target.guides, name)} has the bytes of its source`, async () => {
+      const file = path.join(target.guides, name);
+      const installed = fs.existsSync(file) ? fs.readFileSync(file) : undefined;
+      return verdict(installed?.equals(bytes) === true, `${installed?.length ?? "no"} bytes installed, ${bytes.length} bytes in the source`);
+    });
+  }
+};
 
 const startupCase = async (target: Target, startup: Startup) => {
   const cases = [
@@ -373,6 +384,7 @@ await script(async () => {
   const installed = await target.install();
   if (installed.exitCode !== 0) throw new Error(`The install failed: ${shown(installed)}`);
   await repairCase(target);
+  await guidesCase(target);
   await loginItemCase(target);
   if (target.startup !== undefined) await startupCase(target, target.startup);
   await deepLinkCase(target);

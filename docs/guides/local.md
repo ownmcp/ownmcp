@@ -1,0 +1,68 @@
+# Set up OwnMCP on this device
+
+Before you start, install OwnMCP, Google Chrome and one of the assistants listed below on this computer.
+
+## 1. Open a terminal and check OwnMCP
+
+On Linux, any terminal works as it is. On macOS, open Terminal and run this line first:
+
+    alias ownmcp="/Applications/OwnMCP.app/Contents/MacOS/ownmcp"
+
+On Windows, open PowerShell and run this line first:
+
+    Set-Alias ownmcp "$env:LOCALAPPDATA\OwnMCP\ownmcp.exe"
+
+That line works only in that window. A new window needs it again. If OwnMCP is installed in another folder, put that folder into the line.
+
+Check that OwnMCP answers. This command opens OwnMCP if it is closed and shows its version:
+
+    ownmcp status show
+
+## 2. Add an account
+
+This command adds your LinkedIn account:
+
+    ownmcp account connect --integration linkedin
+
+Chrome opens a window of its own for the sign-in, separate from your normal Chrome. Sign in there. The window closes by itself once you are signed in. If it stays open, close it.
+
+List your accounts. The new account has the state active:
+
+    ownmcp account list
+
+If the account is not in the list, ask OwnMCP for the reason. The first command printed a line with the word attempt and a long id. Put that id in place of ATTEMPT:
+
+    ownmcp account connect --form follow --attempt ATTEMPT
+
+OwnMCP keeps this answer for 10 minutes after the sign-in has ended.
+
+## 3. Connect an assistant
+
+See which assistants OwnMCP finds on this computer:
+
+    ownmcp client detect
+
+The answer says found, not found or unknown for each name. Unknown means that OwnMCP cannot tell on this system. Connecting can still work.
+
+You can connect these assistants:
+
+- claude-code: Claude Code
+- grok-build: Grok Build editor
+- codex-cli: Codex in the terminal
+- codex-desktop: Codex in the ChatGPT desktop app
+
+Put the name of your assistant in place of claude-code and run this command:
+
+    ownmcp client connect --client claude-code
+
+The answer is one of three: the assistant is connected, there is a command to run, or there is text to add to a file. Do what the answer says. It also says how to restart the assistant. The assistant sees OwnMCP only after that restart.
+
+A newly connected assistant can read and write in all your accounts. You can change that in OwnMCP under Assistants.
+
+## 4. Check the first read
+
+Ask the assistant to show your LinkedIn profile through OwnMCP. Setup is finished when the answer has the data of your own account. Only that data proves that the assistant reaches your account.
+
+## Help
+
+If something does not work, read repair.txt. It has the first repair for OwnMCP on this system. In the installed copy it is one folder above this guide.
