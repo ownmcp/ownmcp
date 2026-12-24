@@ -220,6 +220,7 @@ const taken = Effect.fnUntraced(function* (endpoint: PipeEndpoint) {
 
 export const listenPipe = Effect.fnUntraced(function* (endpoint: PipeEndpoint, accept: (duplex: Duplex) => void, report: (error: Error) => void) {
   const api = win32();
+  if (api.LoadLibraryW(wide("user32.dll")) === 0n) yield* Effect.logWarning(`user32.dll not loaded: LoadLibraryW failed with error ${api.GetLastError()}`);
   const security = securityAttributes(endpoint);
   if (!security.ok) return yield* new EndpointUnavailable({ endpoint: endpoint.path, reason: reasonOf("ConvertStringSecurityDescriptorToSecurityDescriptorW", security.error) });
   const create = (first: boolean) =>
