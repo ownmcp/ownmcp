@@ -233,7 +233,7 @@ describe("who is signed in to an account", () => {
       }
       return { reports, now: Date.now() };
     });
-    const throttled = { _tag: "Throttled", until: expect.any(Number) };
+    const throttled = { _tag: "Throttled", until: expect.any(Number), untilOrigin: "provider" };
     expect(seen.reports).toEqual(Object.fromEntries(Object.entries(states).map(([name, { report }]) => [name, { at: report === "Throttled" ? throttled : { _tag: report }, beside: { _tag: "SignedOut" }, probes: [1, 1] }])));
     const until = Reflect.get(Object(Reflect.get(Object(seen.reports["limited"]), "at")), "until") - seen.now;
     expect(until > 100_000 && until <= 120_000).toBe(true);

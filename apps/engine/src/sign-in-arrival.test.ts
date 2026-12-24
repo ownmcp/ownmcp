@@ -153,7 +153,7 @@ describe("the answer to a check", () => {
     ["a person closes the window", () => ({ _tag: "Subject", subject: "ann" }), 1, { _tag: "SignedIn" }],
     ["a person at the third check closes the window", (check) => (check === 3 ? { _tag: "Subject", subject: "ann" } : signedOut), 3, { _tag: "SignedIn" }],
     ["a refusal is the last one", () => ({ _tag: "Denied" }), 1, { _tag: "AsksNoMore", refusal: { _tag: "Denied" } }],
-    ["a limit is the last one and keeps its time", () => ({ _tag: "Throttled", until }), 1, { _tag: "AsksNoMore", refusal: { _tag: "Throttled", until } }],
+    ["a limit is the last one and keeps its time", () => ({ _tag: "Throttled", until, untilOrigin: "core" }), 1, { _tag: "AsksNoMore", refusal: { _tag: "Throttled", until, untilOrigin: "core" } }],
     ["a security check, no person and a changed site keep the window and are asked for at the next arrival", (check) => ({ _tag: (["Checkpoint", "NoSubject", "Changed"] as const)[check - 1] ?? "SignedOut" }), 5, undefined],
   ])("%s", async (_, answer, checks, verdict) => {
     const seen = await seenIn(visits(["/a", "/b", "/c", "/d", "/e"]), answer);
