@@ -1,7 +1,7 @@
 import { ClientProfile } from "@ownmcp/actions/registry";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { GrantAccess, GrantSave, Level, Principal } from "@ownmcp/contracts/grant";
-import { Effect, Result, Schema, Stream } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
@@ -27,7 +27,7 @@ const AssistantMessage = UiSchema.TaggedEnum({
   Toggled: { desktopControl: Schema.Boolean },
   Grouped: { profile: Schema.NullOr(ClientProfile), failure: Schema.NullOr(Schema.String), at: Schema.Number },
   AccessRead: { snapshot: Snapshot },
-  AccessFailed: { error: Schema.NullOr(CatalogError) },
+  AccessFailed: { failure: Schema.NullOr(Schema.String) },
   ChangedMenu: { open: Schema.Boolean },
   PickedNewAccounts: { level: Level },
   Cancelled: {},
@@ -115,7 +115,7 @@ export const AssistantNoDeps = Html.component({
       Grouped: ({ profile, failure, at }) =>
         profile === null ? $.evolve({ failure, unread: null, pending: false, now: at }) : $.evolve({ profile, failure: null, unread: null, pending: false, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
       AccessRead: ({ snapshot }) => $.evolve({ access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered }, accessFailure: null, accessUnread: null }),
-      AccessFailed: ({ error }) => $.evolve({ accessUnread: error === null ? null : failureText(error, accessPlace($.props.principal)) }),
+      AccessFailed: ({ failure }) => $.evolve({ accessUnread: failure }),
       ChangedMenu: ({ open }) => $.evolve({ menuOpen: open }),
       PickedNewAccounts: ({ level }) =>
         access === null || level === newAccountsLevel(access.draft.grant)
@@ -147,8 +147,8 @@ export const AssistantNoDeps = Html.component({
       : []),
     Subscription.make(
       `access ${principal.profile ?? principal.entry}`,
-      accessReads(principal).pipe(
-        Stream.map((result) => (Result.isSuccess(result) ? AssistantMessage.AccessRead({ snapshot: result.success }) : AssistantMessage.AccessFailed({ error: result.failure }))),
+      accessReads(principal, accessPlace(principal)).pipe(
+        Stream.map((read) => ("failure" in read ? AssistantMessage.AccessFailed(read) : AssistantMessage.AccessRead({ snapshot: read.answer }))),
       ),
     ),
   ],

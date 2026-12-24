@@ -10,7 +10,7 @@ const view = (page: Page) => ({
   temporary: page.getByRole("listitem").filter({ hasText: "Temporary files" }),
   status: page.getByRole("status"),
   clear: page.getByRole("button", { name: "Clear temporary files" }),
-  empty: page.getByText("Nothing stored yet", { exact: true }),
+  empty: page.getByText("No account data yet", { exact: true }),
   unread: page.getByText("Storage cannot be read right now", { exact: true }),
 });
 
@@ -49,10 +49,10 @@ test.describe("what the page shows", () => {
     ["before the device has a store", null],
     ["while the store holds no file", stored({})],
   ] as const) {
-    test(`without an account, ${name}, it says that nothing is stored`, async ({ page }) => {
+    test(`without an account, ${name}, it says that there is no account data yet`, async ({ page }) => {
       const { empty, accounts, others, total } = await open(page, { shown }, false);
       await expect(empty).toBeVisible();
-      await expect(page.getByText("Your accounts show up here with their size.", { exact: true })).toBeVisible();
+      await expect(page.getByText("Your connected accounts show up here with their size.", { exact: true })).toBeVisible();
       await expect(accounts.or(others).or(total)).toHaveCount(0);
     });
   }
@@ -287,13 +287,10 @@ test.describe("the engine", () => {
     await phase(page, "stopped");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(view(page).unread).toBeVisible();
-    await expect(page.getByText("OwnMCP got no answer. This page loads again every minute and when you return to the window. Quit and reopen OwnMCP if this keeps happening.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveText("Storage cannot be read right nowThis page cannot load while the engine is stopped. Open Settings to restart it.");
   });
 
-  for (const [next, reads] of [
-    ["stopped", 1],
-    ["restarting", 0],
-  ] as const) {
+  for (const next of ["stopped", "restarting"]) {
     test(`an engine that goes ${next} keeps the sizes, disables Clear and reads again once it runs`, async ({ page }) => {
       const { clear, total, unread } = await open(page, { shown: stored({ ...both, selections: temporary }) });
       await expect(clear).toBeEnabled();
@@ -305,7 +302,7 @@ test.describe("the engine", () => {
         return window.ownmcpShell.refused();
       });
       await settle(page);
-      await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBe(before + reads);
+      await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBe(before);
       await expect(total).toHaveText("OwnMCP uses 352 MB on this device.");
       await expect(unread).toHaveCount(0);
       await prepare(page, { shown: stored({ ...both, selections: temporary.slice(1) }) });
@@ -456,6 +453,6 @@ test.describe("the keyboard and a screen reader", () => {
     await clear.focus();
     await page.keyboard.press("Enter");
     await expect(empty).toBeVisible();
-    await expect(page.locator(":focus")).toContainText("Nothing stored yet");
+    await expect(page.locator(":focus")).toContainText("No account data yet");
   });
 });
