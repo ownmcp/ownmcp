@@ -4,6 +4,7 @@ import { resourceLevel } from "@ownmcp/core/grant";
 import { summarize, type ToolSummary } from "@ownmcp/format/summary";
 import { Effect, Option, Order, Result } from "effect";
 import { Installed, type Known } from "./accounts.ts";
+import { Connects } from "./connect.ts";
 import { Principal, Profiles, stdio } from "./profiles.ts";
 
 const byText = Order.String;
@@ -25,11 +26,12 @@ export const listAccounts = Effect.gen(function* () {
   const installed = yield* Installed;
   const nameOf = (integration: string) => Option.match(installed.integrationOf(integration), { onNone: () => integration, onSome: ({ recipe }) => recipe.document.name });
   const known = yield* visibleTo(yield* installed.known);
-  const accounts = known.toSorted(byNumber).map(({ account, integration, number, placement, state }) => ({ selector: account, label: `${nameOf(integration)} ${number}`, integration, executionPlacement: placement, state }));
-  return { accounts } satisfies AccountList;
+  const accounts = known.toSorted(byNumber).map(({ account, integration, number, placement, state, label }) => ({ selector: account, label: label ?? `${nameOf(integration)} ${number}`, integration, executionPlacement: placement, state }));
+  const [first, ...others] = (yield* Principal)._tag === "Owner" ? yield* (yield* Connects).running : [];
+  return { accounts, ...(first === undefined ? {} : { attempts: [first, ...others] }) } satisfies AccountList;
 });
 
-const unknownIntegration = (integration: string): CatalogError => ({
+export const unknownIntegration = (integration: string): CatalogError => ({
   _tag: "InputInvalid",
   details: [{ origin: "core", text: "No installed integration has this name on this device." }, { origin: "caller", text: integration }],
   paths: ["/integration"],

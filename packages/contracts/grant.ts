@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import { RunningConnect } from "./connect.ts";
 import { ProfileId } from "./profile.ts";
 
 export const Level = Schema.Literals(["none", "read", "readWrite"]);
@@ -60,7 +61,10 @@ export const AccountChange = Schema.Struct({ account: Schema.String, state: Acco
 
 export type AccountChange = typeof AccountChange.Type;
 
-export const AccountList = Schema.Struct({ accounts: Schema.Array(Schema.Struct({ selector: Schema.String, label: Schema.String, integration: Schema.String, executionPlacement: Schema.String, state: AccountState })) });
+export const AccountList = Schema.Struct({
+  accounts: Schema.Array(Schema.Struct({ selector: Schema.String, label: Schema.String, integration: Schema.String, executionPlacement: Schema.String, state: AccountState })),
+  attempts: Schema.optionalKey(Schema.NonEmptyArray(RunningConnect)),
+});
 
 export type AccountList = typeof AccountList.Type;
 

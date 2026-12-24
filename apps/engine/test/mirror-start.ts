@@ -82,16 +82,18 @@ export const placeAt = (root: string, options: { readonly carrier?: Native; read
   unicode: Layer.succeed(Unicode)(unicode),
 });
 
+const seedScope = { recipe: "seed", origin: "https://seed.example", selector: "/id", probe: "the probe of the seed" };
+
 export const joined = (fence: Fence, account: string, folder = account) =>
   Effect.gen(function* () {
     const attempt = Bun.randomUUIDv7();
     yield* fence.proposed(attempt, account, "g1");
-    yield* fence.claimed(attempt, { scope: { recipe: "seed", origin: "https://seed.example", selector: "/id" }, subject: account, bindings: [] }, []);
+    yield* fence.claimed(attempt, { scope: seedScope, subject: account, bindings: [] }, []);
     yield* fence.finished(attempt);
     if (folder === account) return;
     const next = Bun.randomUUIDv7();
     yield* fence.proposed(next, folder, "g1");
-    yield* fence.rejoined(next, account, 1);
+    yield* fence.rejoined(next, account, 1, seedScope);
     const removal = yield* fence.finished(next);
     const row = removal === undefined ? undefined : yield* fence.removable(removal.folder);
     if (row !== undefined) yield* fence.removed(row);
