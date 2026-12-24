@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { Effect, Fiber, Logger, Queue, Schema, type Scope, Stream } from "effect";
+import { Cause, Effect, Exit, Fiber, Logger, Queue, Schema, type Scope, Stream } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { connect, connectCaller, type Methods } from "./client.ts";
@@ -125,7 +125,7 @@ const failures = {
 } as const;
 
 describe("a client with two calls in flight", () => {
-  test.each(Object.keys(failures) as (keyof typeof failures)[])("ends both in OutcomeUnknown after %s, sends no request again, and a new connection serves a fresh request", async (name) => {
+  test.each(Object.keys(failures) as (keyof typeof failures)[])("says after %s that the outcome of the write is unknown and that the read can be tried again, sends no request again, and a new connection serves a fresh request", async (name) => {
     const seen = await run(
       Effect.gen(function* () {
         const engine = yield* standIn;
@@ -139,7 +139,7 @@ describe("a client with two calls in flight", () => {
         return { ended, sent: engine.sent.map(({ action }) => action), fresh: yield* fresh.client["settings show"]({}) };
       }),
     );
-    expect(seen).toEqual({ ended: [{ _tag: "OutcomeUnknown" }, { _tag: "OutcomeUnknown" }], sent: ["settings set", "settings show"], fresh: { autostart: false } });
+    expect(seen).toEqual({ ended: [{ _tag: "OutcomeUnknown" }, { _tag: "EngineStopped" }], sent: ["settings set", "settings show"], fresh: { autostart: false } });
   });
 
   test("answers a later call on the lost connection with OutcomeUnknown and sends it nowhere", async () => {
@@ -189,27 +189,27 @@ describe("the record of a call's method", () => {
         return { later: new Set(later.map((error) => error._tag)), records: methods.size };
       }),
     );
-    expect(seen).toEqual({ later: new Set(["OutcomeUnknown"]), records: 0 });
+    expect(seen).toEqual({ later: new Set(["EngineStopped"]), records: 0 });
   });
 
   test.each([
-    ["a Defect frame", '{"_tag":"Defect","defect":"The engine failed."}\n'],
-    ["a line that is no JSON", "garbage\n"],
-  ])("is gone for two pending calls after %s", async (_, line) => {
+    ["a Defect frame", '{"_tag":"Defect","defect":"The engine failed."}\n', "OutcomeUnknown"],
+    ["a line that is no JSON", "garbage\n", "EngineStopped"],
+  ])("is gone for two pending calls after %s", async (_, line, read) => {
     const methods: Methods = new Map();
     const seen = await run(
       Effect.gen(function* () {
         const engine = yield* standInWith(methods);
         const write = yield* Effect.forkChild(Effect.flip(engine.client["settings set"]({ autostart: true })));
-        const read = yield* Effect.forkChild(Effect.flip(engine.client["settings show"]({})));
+        const reading = yield* Effect.forkChild(Effect.flip(engine.client["settings show"]({})));
         yield* engine.arrived;
         yield* engine.arrived;
         const pending = methods.size;
         yield* engine.line(line);
-        return { pending, ended: [yield* Fiber.join(write), yield* Fiber.join(read)], records: methods.size };
+        return { pending, ended: [yield* Fiber.join(write), yield* Fiber.join(reading)], records: methods.size };
       }),
     );
-    expect(seen).toEqual({ pending: 2, ended: [{ _tag: "OutcomeUnknown" }, { _tag: "OutcomeUnknown" }], records: 0 });
+    expect(seen).toEqual({ pending: 2, ended: [{ _tag: "OutcomeUnknown" }, { _tag: read }], records: 0 });
   });
 });
 
@@ -244,6 +244,34 @@ const answeredInTurn = async (calls: ReadonlyArray<readonly [name: string, exit:
   );
   return { answers, logs };
 };
+
+describe("an interrupt", () => {
+  const interrupt = { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: 104 }] };
+
+  test("of the engine is EngineStopped for a read and OutcomeUnknown for a write, and the connection serves the next call", async () => {
+    expect(await answeredInTurn([["probe show", interrupt], ["probe run", interrupt], ["probe show", success({ state: "old" })]])).toEqual({
+      answers: [{ refused: "EngineStopped" }, { refused: "OutcomeUnknown" }, { state: "old" }],
+      logs: [],
+    });
+  });
+
+  test("of the caller stays an interrupt, and the late answer of the engine reaches nobody", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const engine = yield* probed;
+        const read = yield* Effect.forkChild(engine.client("probe show", {}));
+        const request = yield* engine.arrived;
+        yield* Fiber.interrupt(read);
+        const exit = yield* Fiber.await(read);
+        yield* engine.answer(request, interrupt);
+        const next = yield* Effect.forkChild(settled(engine.client("probe show", {})));
+        yield* engine.answer(yield* engine.arrived, success({ state: "old" }));
+        return { interrupted: Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause), next: yield* Fiber.join(next) };
+      }),
+    );
+    expect(seen).toEqual({ interrupted: true, next: { state: "old" } });
+  });
+});
 
 describe("an answer from another version", () => {
   test("is read without the fields this version does not know, which a log line names without their values", async () => {

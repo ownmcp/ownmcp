@@ -166,6 +166,11 @@ export const catalog: {
         readonly summary: "This copy of OwnMCP cannot read the engine's answer. This happens when OwnMCP was updated while it was open. Quit OwnMCP and open it again.";
         readonly next: () => NextAction;
     };
+    readonly EngineStopped: {
+        readonly code: "engine_stopped";
+        readonly summary: "OwnMCP stopped or restarted before it answered. This call only reads, so it changed nothing and a new try is safe.";
+        readonly next: () => NextAction;
+    };
     readonly AttemptRejected: {
         readonly code: "attempt_rejected";
         readonly summary: "The first attempt was refused. This intent id never sends again.";
@@ -493,6 +498,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     }>;
     readonly OutcomeUnknown: Schema.TaggedStruct<"OutcomeUnknown", {}>;
     readonly AnswerUnreadable: Schema.TaggedStruct<"AnswerUnreadable", {}>;
+    readonly EngineStopped: Schema.TaggedStruct<"EngineStopped", {}>;
     readonly AttemptRejected: Schema.TaggedStruct<"AttemptRejected", {}>;
     readonly Redirected: Schema.TaggedStruct<"Redirected", {}>;
     readonly GrantDenied: Schema.TaggedStruct<"GrantDenied", {}>;
@@ -614,7 +620,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"read_current_settings">;
     }>]>;
 }>, ...Schema.Struct<{
-    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "AttemptRejected" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "ResultTooLarge" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved">;
+    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "ResultTooLarge" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved">;
     code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "answer_unreadable" | "attempt_rejected" | "redirected" | "grant_denied" | "recipe_removed" | "result_too_large" | "account_paused" | "account_disconnected" | "account_required" | "cursor_expired" | "setting_refused" | "storage_full" | "store_locked" | "store_missing" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "not_saved" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable">;
     nextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"sign_in_again">;
