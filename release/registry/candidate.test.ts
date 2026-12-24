@@ -306,7 +306,7 @@ test("the command stops without the served file, and without a reviewed state be
   await Promise.all([writeFile(none, ""), writeFile(broken, "{")]);
   const [absent, unreviewed, misnamed, unreadable, first] = await Promise.all([attempt(after, path.join(folder, "absent.json")), attempt(empty, served), attempt(path.join(folder, "misnamed"), none), attempt(after, broken), attempt(empty, broken)]);
   expect({ absent: absent.includes("absent.json is absent."), unreviewed: unreviewed.includes("has no registry.json to compare with."), misnamed: misnamed.includes("ENOENT"), unreadable: unreadable.includes("unreadable"), first: first.trimEnd().split("\n").map((text) => text.startsWith("The served file is unreadable")) }).toEqual({ absent: true, unreviewed: true, misnamed: true, unreadable: true, first: [true] });
-  expect(await readFile(path.join(folder, "out", "summary.md"), "utf8")).toEndWith("The host serves a file that no device can read. The release was not compared with it.\n");
+  expect(await readFile(path.join(folder, "out", "summary.md"), "utf8")).toEndWith("No reviewed root vouches for the state on the host. The release was not compared with it. Find the reason before you approve.\n");
 });
 
 test("the command prints each refusal on one short line, whatever name the recipe holds", async () => {

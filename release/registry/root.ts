@@ -2,7 +2,7 @@ import { createPublicKey, verify } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { canonical, type Json, keyObject, root, sha256 } from "../tuf/metadata.ts";
-import { ed25519Of, rootsIn } from "./site.ts";
+import { bodyOf, ed25519Of, metadataLimit, type Reader, rootsIn, webReader } from "./site.ts";
 
 const threshold = 2;
 const years = 2;
@@ -82,6 +82,31 @@ export const checkChain = (roots: readonly string[]) => {
   }, undefined);
 };
 
+const follows = (text: string, previous: string) => {
+  try {
+    const { signed, signatures } = JSON.parse(text) as Signed;
+    join(
+      signed as unknown as Json,
+      signatures.map(({ sig }) => new Uint8Array(Buffer.from(sig, "hex"))),
+      previous,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const unreviewedRoot = async (read: Reader, reviewed: readonly string[]) => {
+  for (let version = 1; ; version += 1) {
+    const bytes = await read(`metadata/${version}.root.json`, metadataLimit);
+    if (bytes === undefined) return undefined;
+    const text = Buffer.from(bytes).toString("utf8");
+    const [held, previous] = [reviewed[version - 1], reviewed[version - 2]];
+    if (held !== undefined && bodyOf(text) === bodyOf(held)) continue;
+    return previous !== undefined && follows(text, previous) ? version : undefined;
+  }
+};
+
 const showKeys = (body: Json) => {
   fingerprints(body).forEach((fingerprint, index) => {
     console.log(`Root key ${index + 1}: ${fingerprint}`);
@@ -114,10 +139,14 @@ if (import.meta.main) {
     const [roots, first] = await Promise.all([rootsIn(directory), versionText === undefined ? undefined : readFile(versionText, "utf8")]);
     if (roots.length === 0) throw new Error(`${directory} has no root.`);
     if (first !== undefined && roots[0]?.text !== first) throw new Error(`The first root in ${directory} is not ${versionText}, the one inside the app.`);
-    checkChain(roots.map(({ text }) => text));
+    const texts = roots.map(({ text }) => text);
+    checkChain(texts);
+    const [address] = rest;
+    const unreviewed = address === undefined ? undefined : await unreviewedRoot(webReader(address), texts);
+    if (unreviewed !== undefined) throw new Error(`The host serves a valid root ${unreviewed} that ${directory} does not hold. A device keeps it, so put its file back.`);
     console.error(`The ${roots.length} roots follow each other.`);
   } else {
-    console.error("Usage: bun release/registry/root.ts prepare <directory> <version> <root key 1> <root key 2> <root key 3> <recipes key> <freshness key>\n       bun release/registry/root.ts join <directory> <version> <signature>...\n       bun release/registry/root.ts check <directory> [<first root inside the app>]");
+    console.error("Usage: bun release/registry/root.ts prepare <directory> <version> <root key 1> <root key 2> <root key 3> <recipes key> <freshness key>\n       bun release/registry/root.ts join <directory> <version> <signature>...\n       bun release/registry/root.ts check <directory> [<first root inside the app> [<address that ends with />]]");
     process.exitCode = 2;
   }
 }

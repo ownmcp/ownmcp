@@ -102,6 +102,28 @@ const history = async () => {
       return { hash: served?.targets.signed.targets?.["recipes.json"]?.hashes.sha256 === sha256(bytes), version: served?.timestamp.signed.version === Math.floor((now + 1000) / 1000), whole: await isWhole(tree, reviewed) };
     };
   };
+  const rotated = async () => {
+    const next: Ring = { ...ring, recipes: onlineKey() };
+    const second = (by: Parameters<typeof rootOf>[2]) => rootOf(2, next, by, now, first);
+    const roots = path.join(registry, "roots");
+    await writeRoots(roots, [first, second(ring.root)]);
+    await release({ tree, registry, sha256: sha256(bytesOf(state)), base: "none", keys: { recipes: next.recipes.signer, freshness: next.freshness.signer }, now });
+    await commit("feat: Replace a key");
+    const merge = async () => {
+      await writeFile(file, (await readFile(file, "utf8")).replaceAll("http://127.0.0.1:8788", "http://127.0.0.1:8789"));
+      await change();
+    };
+    return {
+      signAgain: async () => {
+        await writeRoots(roots, [first, second([ring.root[0], ring.root[1]])]);
+        await merge();
+      },
+      remove: async () => {
+        await rm(path.join(roots, "2.root.json"));
+        await merge();
+      },
+    };
+  };
   const forge = async () => {
     const own: Ring = { ...ring, root: ringOf().root };
     await writeRoots(path.join(registry, "roots"), [rootOf(1, own, [own.root[0], own.root[1]], now)]);
@@ -128,7 +150,7 @@ const history = async () => {
     }
     return { exitCode: 0, failed: undefined, stderr: "", text: texts.join("\n") };
   };
-  return { publish, change, build, steal, squat, repair, forge };
+  return { publish, change, build, steal, squat, repair, forge, rotated };
 };
 
 const shown = ({ exitCode, text }: { readonly exitCode: number; readonly text: string }) => ({ exitCode, change: /^\| fixture-site \|.*\| ([^|]+) \| [^|]+ \|$/mu.exec(text)?.[1], old: text.includes(`- "${firstText}"`), new: text.includes(`+ "${secondText}"`), source: text.includes(`| ownmcp-integrations/fixture@${"a".repeat(40)} |`) });
@@ -155,7 +177,7 @@ describe("the summary that a release is approved with", () => {
     const kept = await build("publish.yml", "build");
     const publish = await repair();
     const approval = await build("publish.yml", "build");
-    expect({ kept: { failed: kept.failed, named: kept.stderr.includes("ServedVersionHigher") }, approval: { exitCode: approval.exitCode, stderr: approval.stderr.includes("no device can read"), named: approval.text.includes(`- ${id} 999.0.0 through 999.0.0. Reason: `), foreign: approval.text.includes(`The withdrawal ${id} 1.0.0 through 998.0.0 is absent here`) }, served: await publish() }).toEqual({
+    expect({ kept: { failed: kept.failed, named: kept.stderr.includes("ServedVersionHigher") }, approval: { exitCode: approval.exitCode, stderr: approval.stderr.includes("vouches"), named: approval.text.includes(`- ${id} 999.0.0 through 999.0.0. Reason: `), foreign: approval.text.includes(`The withdrawal ${id} 1.0.0 through 998.0.0 is absent here`) }, served: await publish() }).toEqual({
       kept: { failed: candidateStep, named: true },
       approval: { exitCode: 0, stderr: false, named: true, foreign: true },
       served: { hash: true, version: true, whole: true },
@@ -170,12 +192,20 @@ describe("the summary that a release is approved with", () => {
     expect({ failed, named: stderr.includes("the one inside the app") }).toEqual({ failed: candidateStep, named: true });
   });
 
+  test("still compares with the host when two merges give a later root other signatures, and is refused when they remove it", async () => {
+    const [signed, removed] = await Promise.all([history(), history()]);
+    await (await signed.rotated()).signAgain();
+    await (await removed.rotated()).remove();
+    const [again, gone] = await Promise.all([signed.build("publish.yml", "build"), removed.build("publish.yml", "build")]);
+    expect({ again: again.stderr.includes("OriginAdded"), gone: gone.stderr.includes("The host serves a valid root 2 that registry/roots does not hold."), failed: [again.failed, gone.failed] }).toEqual({ again: true, gone: true, failed: [candidateStep, candidateStep] });
+  });
+
   test("is not blocked by a registry on the host that no reviewed root vouches for, and does not take it for the last state", async () => {
     const { change, build, squat } = await history();
     await squat();
     await change();
     const { exitCode, text } = await build("publish.yml", "build");
-    expect({ exitCode, change: shown({ exitCode, text }).change, foreign: text.includes("999.0.0"), named: text.includes("The host serves a file that no device can read.") }).toEqual({ exitCode: 0, change: "new", foreign: false, named: true });
+    expect({ exitCode, change: shown({ exitCode, text }).change, foreign: text.includes("999.0.0"), named: text.includes("No reviewed root vouches for the state on the host.") }).toEqual({ exitCode: 0, change: "new", foreign: false, named: true });
   });
 
   test("fails in each step whose summary is above the size that GitHub still shows", async () => {

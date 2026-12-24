@@ -221,7 +221,13 @@ describe("the daily renewal", () => {
       }),
       timestamp: await attempt(() => edit(timestamp, "2027-01-24", "2027-01-25")),
       targets: await attempt(() => edit(targets, "2028", "2029")),
-      otherBytes: await attempt(() => edit(snapshot, '"signed"', ' "signed"')),
+      otherSnapshot: await attempt(async () => {
+        const { signed: body } = JSON.parse(await readFile(snapshot ?? "", "utf8")) as { signed: { expires: string } };
+        await writeFile(snapshot ?? "", signed({ ...body, expires: "2029-01-01T00:00:00Z" }, [ring.recipes.signer]));
+      }),
+      secondBody: await attempt(() => edit(targets, "{", '{\n  "signed": {},')),
+      foreignField: await attempt(() => edit(targets, "{", '{\n  "foreign": 1,')),
+      foreignSignature: await attempt(() => edit(targets, '"signatures": [', '"signatures": [\n    {},')),
       foreignFile: await attempt(() => writeFile(path.join(tree, "index.html"), "foreign")),
       unnamedFile: await attempt(() => writeFile(path.join(tree, "1", "targets", `${sha256("foreign")}.recipes.json`), "foreign")),
       folder: await attempt(() => mkdir(path.join(tree, "1", "targets", "folder"))),
@@ -233,7 +239,7 @@ describe("the daily renewal", () => {
       unreviewedRoot: await attempt(() => writeFile(path.join(tree, "1", "metadata", "2.root.json"), rootOf(2, ring, [ring.root[0], ring.root[1]], now, first))),
       untouched: await attempt(() => Promise.resolve()),
     };
-    expect(seen).toEqual({ snapshot: unsigned, snapshotAndTimestamp: unsigned, timestamp: unsigned, targets: unsigned, otherBytes: unsigned, foreignFile: unsigned, unnamedFile: unsigned, folder: unsigned, nestedFile: unsigned, notFound: unsigned, recipes: unsigned, absent: unsigned, root: unsigned, unreviewedRoot: unsigned, untouched: "" });
+    expect(seen).toEqual({ snapshot: unsigned, snapshotAndTimestamp: unsigned, timestamp: unsigned, targets: unsigned, otherSnapshot: unsigned, secondBody: unsigned, foreignField: unsigned, foreignSignature: unsigned, foreignFile: unsigned, unnamedFile: unsigned, folder: unsigned, nestedFile: unsigned, notFound: unsigned, recipes: unsigned, absent: unsigned, root: unsigned, unreviewedRoot: unsigned, untouched: "" });
   });
 
   test("ends with the expiry of timestamp.json, and a release signs a new one", async () => {

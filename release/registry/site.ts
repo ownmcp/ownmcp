@@ -7,7 +7,7 @@ export const line = "1";
 export const targetName = "recipes.json";
 export const sizeLimit = 4_000_000;
 export const freshnessDays = 14;
-const metadataLimit = 1_000_000;
+export const metadataLimit = 1_000_000;
 const notFound = { name: "404.html", text: "Not found\n" } as const;
 
 type Meta = Readonly<Record<string, { readonly version: number; readonly hashes?: { readonly sha256: string } } | undefined>>;
@@ -41,7 +41,7 @@ const hashIn = ({ signed }: Document) => {
   return hash;
 };
 
-type Reader = (name: string, limit: number) => Promise<Uint8Array | undefined>;
+export type Reader = (name: string, limit: number) => Promise<Uint8Array | undefined>;
 
 const servedBy = async (read: Reader): Promise<Served | undefined> => {
   const text = async (name: string) => {
@@ -72,7 +72,7 @@ const fileReader =
 
 export class Unreachable extends Error {}
 
-const webReader =
+export const webReader =
   (address: string): Reader =>
   async (name, limit) => {
     const url = new URL(name, address);
@@ -94,11 +94,12 @@ export type OnlineRole = "targets" | "snapshot" | "timestamp";
 
 const isSigned = ({ text }: Document, role: OnlineRole, { signed: { keys, roles } }: Document) => {
   const { signed, signatures } = JSON.parse(text) as Metadata;
-  const bytes = Buffer.from(canonical(signed as unknown as Json));
-  return signatures.some(({ keyid, sig }) => {
-    const key = roles?.[role]?.keyids.includes(keyid) === true ? keys?.[keyid]?.keyval.public : undefined;
-    return key !== undefined && verify(null, bytes, ed25519Of(key), Buffer.from(sig, "hex"));
-  });
+  const [signature] = signatures;
+  if (signature === undefined) return false;
+  const { keyid, sig } = signature;
+  const key = roles?.[role]?.keyids.includes(keyid) === true ? keys?.[keyid]?.keyval.public : undefined;
+  if (key === undefined || text !== `${JSON.stringify({ signed, signatures: [{ keyid, sig }] }, null, 2)}\n`) return false;
+  return verify(null, Buffer.from(canonical(signed as unknown as Json)), ed25519Of(key), Buffer.from(sig, "hex"));
 };
 
 const isLinked = ({ timestamp, snapshot, targets }: Served, root: Document) =>
@@ -117,10 +118,18 @@ export const isReadable = (served: Served, root: Document) => {
   }
 };
 
+export const bodyOf = (text: string) => {
+  try {
+    return canonical((JSON.parse(text) as { readonly signed: Json }).signed);
+  } catch {
+    return undefined;
+  }
+};
+
 const readBy = async (read: Reader, reviewed: readonly Root[]) => {
   const served = await servedBy(read);
   if (served === undefined) return undefined;
-  const held = await Promise.all(reviewed.map(async ({ name, text }) => Buffer.from((await read(`metadata/${name}`, metadataLimit)) ?? []).toString("utf8") === text));
+  const held = await Promise.all(reviewed.map(async ({ name, text }) => bodyOf(Buffer.from((await read(`metadata/${name}`, metadataLimit)) ?? []).toString("utf8")) === bodyOf(text)));
   const other = held.indexOf(false);
   const root = reviewed.at(other === -1 ? -1 : other - 1);
   if (other === 0 || root === undefined || !isReadable(served, root)) throw new Error("No reviewed root that it serves names the keys that signed it.");
@@ -256,7 +265,7 @@ const download = async (address: string, roots: string, output: string) => {
   };
   const recipes = await loaded().catch((error: unknown) => {
     if (error instanceof Unreachable) throw error;
-    console.error(`The host serves a registry that no device can read: ${JSON.stringify(String(error)).slice(0, 500)}`);
+    console.error(`No reviewed root vouches for the state on the host: ${JSON.stringify(String(error)).slice(0, 500)}`);
     return new Uint8Array(Buffer.from("unreadable"));
   });
   await writeFile(output, recipes);

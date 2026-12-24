@@ -58,7 +58,7 @@ jobs:
       - name: Build the candidate
         id: candidate
         run: |
-          bun ownmcp/release/registry/root.ts check registry/roots "$FIRST_ROOT"
+          bun ownmcp/release/registry/root.ts check registry/roots "$FIRST_ROOT" "$ADDRESS"
           git -C registry worktree add --quiet --detach ../reviewed HEAD^1
           bun ownmcp/release/registry/site.ts download "$ADDRESS" registry/roots served.json
           bun ownmcp/release/registry/candidate.ts registry reviewed served.json "$AGAINST" candidate | tee -a "$GITHUB_OUTPUT"
