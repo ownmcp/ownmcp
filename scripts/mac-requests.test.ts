@@ -20,31 +20,35 @@ const left = (name: string, record = "skipped", leave = leaves("failure")): List
 const lost = (name: string): Listed => ({ name, conclusion: "cancelled", started: attemptStart, steps: [] });
 
 const succeeded = (names: readonly string[]): readonly Listed[] => names.map((name) => ({ name, conclusion: "success", started: before }));
-const besides = ["platform", "platform 2", "platform 3"].map((call): Listed => ({ name: `${call} / check ubuntu-latest`, conclusion: "skipped" }));
+const besides: readonly Listed[] = ["platform", "platform 2", "platform 3"].map((call) => ({ name: `${call} / check ubuntu-latest`, conclusion: "skipped" }));
 
 const jobsPage = (jobs: readonly Listed[]) => ({
   total_count: jobs.length,
   jobs: jobs.map(({ name, conclusion, started = after, steps = [setUp, done] }, index) => ({ id: index + 1, run_attempt: 2, name, status: "completed", conclusion, started_at: started, steps: steps.map(([step, result], number) => ({ name: step, status: "completed", conclusion: result, number: number + 1 })) })),
 });
 
+const skipped = (names: readonly string[]): readonly Listed[] => names.map((name) => ({ name, conclusion: "skipped" }));
+
 describe("the verdict on a train that asked for several Macs", () => {
   const train = "4c3d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f";
   const member = "1f0c7de06a3b4c5d8e9f00112233445566778899";
 
-  const judged = async (requests: readonly Listed[]) => {
+  const judged = async (requests: readonly Listed[], event = "pull_request") => {
     const jobs = [
       [ci.workflow, ci.shapes[0].map((name) => (name === "platform macos-latest" ? { name, conclusion: "skipped" } : { name, conclusion: "success" }))],
       [dependencyReview.workflow, succeeded(dependencyReview.shapes[0])],
       [packages.workflow, succeeded(packages.shapes[0])],
-      [platform.workflow, [...succeeded(["tested tree"]), ...requests, ...besides]],
+      [platform.workflow, [...succeeded(["tested tree"]), ...requests]],
     ] as const;
     const get: Get = async (url) => {
       const [, file, sha] = /^repos\/ownmcp\/ownmcp\/actions\/workflows\/([a-z-]+\.yml)\/runs\?head_sha=([0-9a-f]{40})&per_page=100$/u.exec(url) ?? [];
       if (file !== undefined && sha !== undefined) {
         const id = jobs.findIndex(([workflow]) => workflow.endsWith(`/${file}`));
-        const run = { id: id + 1, path: jobs[id]?.[0], head_sha: sha, head_branch: sha === train ? "train/1" : "member/a", head_repository: { full_name: "ownmcp/ownmcp" }, status: "completed", conclusion: "failure", event: "pull_request", run_attempt: 2, html_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id + 1}` };
+        const run = { id: id + 1, path: jobs[id]?.[0], head_sha: sha, head_branch: event === "push" ? "main" : sha === train ? "train/1" : "member/a", head_repository: { full_name: "ownmcp/ownmcp" }, status: "completed", conclusion: "failure", event, run_attempt: 2, html_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id + 1}` };
         return { body: { total_count: 1, workflow_runs: [run] }, next: undefined };
       }
+      if (url === `repos/ownmcp/ownmcp/compare/${train}...main?per_page=1`) return { body: { status: "identical" }, next: undefined };
+      if (url === `repos/ownmcp/ownmcp/contents/${ci.workflow}?ref=${train}`) return { body: { content: Buffer.from(JSON.stringify({ jobs: Object.fromEntries(ci.shapes[0].map((name, index) => [`job_${index}`, { name }])) })).toString("base64") }, next: undefined };
       const list = jobs[Number(/^repos\/ownmcp\/ownmcp\/actions\/runs\/(\d)\/jobs\?filter=latest&per_page=100$/u.exec(url)?.[1]) - 1];
       if (list === undefined) throw new Error(`unexpected request ${url}`);
       return { body: jobsPage(list[1]), next: undefined };
@@ -62,7 +66,17 @@ describe("the verdict on a train that asked for several Macs", () => {
     ["a Mac was green in an earlier attempt and the others leave again", [tester(first, "success", before), left(second), left(third)]],
     ["a Mac was green in an earlier attempt and GitHub has no other", [tester(first, "success", before), lost(second), lost(third)]],
   ])("passes when %s", async (_, requests) => {
-    expect((await judged(requests)).state).toBe("success");
+    expect((await judged([...requests, ...besides])).state).toBe("success");
+  });
+
+  const single = skipped(["platform 2", "platform 3"]);
+  test.each<[string, readonly Listed[], string]>([
+    ["passes", [tester(first), ...skipped(["platform / check ubuntu-latest"]), ...single], "success"],
+    ["passes, with a tree that a train had tested,", [...skipped(["platform"]), ...single], "success"],
+    ["fails, with a red Mac,", [tester(first, "failure"), ...skipped(["platform / check ubuntu-latest"]), ...single], "failure"],
+    ["fails, with a second Mac that was cancelled,", [tester(first), ...skipped(["platform / check ubuntu-latest", "platform 2"]), { name: "platform 3", conclusion: "cancelled" }], "failure"],
+  ])("%s on main, which asks for one Mac", async (_, jobs, state) => {
+    expect((await judged(jobs, "push")).state).toBe(state as "failure");
   });
 
   const nobody = `${first} did not run.`;
@@ -86,7 +100,7 @@ describe("the verdict on a train that asked for several Macs", () => {
     ["another job of the call tests", [left(first), left(second), tester("platform 3 / platform macos-latest-xlarge")], "holds the job platform 3 / platform macos-latest-xlarge"],
     ["two Macs have one name", [tester(first), tester(first), left(second)], `${first} ran 2 times.`],
   ])("fails when %s", async (_, requests, reason) => {
-    const { state, summary } = await judged(requests);
+    const { state, summary } = await judged([...requests, ...besides]);
     expect(state).toBe("failure");
     expect(summary).toContain(reason);
   });

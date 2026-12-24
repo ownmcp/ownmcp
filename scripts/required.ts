@@ -118,7 +118,7 @@ const evaluateCheck = async (get: Get, repo: string, head: string, check: Check)
   return evaluateRun(check.workflow, run, () => verdict(check, jobs));
 };
 
-const besidesPlatform = (job: Job): boolean => /^platform( [23])? \/ /u.test(job.name) && job.name !== inPlatform && skipped(job);
+const besidesPlatform = (job: Job): boolean => /^platform( [23]$|( [23])? \/ )/u.test(job.name) && job.name !== inPlatform && skipped(job);
 
 const passedOn = (job: Job): Job => ({ ...job, conclusion: "success" });
 
