@@ -331,7 +331,7 @@ describe("calls that run while an account gets its mark", () => {
     expect({ end: "state" in end ? end.state : end.error, state: await stateOf(), next: await call("whoami") }).toEqual({ end: "connected", state: "active", next: ann });
   });
 
-  test("a call that began before a repair does not learn of a mark that came after it", async () => {
+  test("a call that began before a repair ends with SessionChanged, and does not learn of a mark that came after it", async () => {
     const { browser, call, assistant, repaired, stateOf } = await worldOf("earlier");
     const outcome = await assistant();
     const held = gated(browser, [undefined]);
@@ -343,7 +343,7 @@ describe("calls that run while an account gets its mark", () => {
     const later = await outcome("whoami", {});
     const state = await stateOf();
     held.open();
-    expect({ later, state, old: await old }).toEqual({ later: "SignedOut", state: "signedOut", old: "AccountPaused" });
+    expect({ later, state, old: await old }).toEqual({ later: "SignedOut", state: "signedOut", old: "SessionChanged" });
   });
 });
 
