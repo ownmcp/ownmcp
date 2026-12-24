@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { type BoundElement, render, type Size, sizer, textWithoutCard, themer } from "./render.ts";
+import { type BoundElement, render, schemer, type Size, sizer, textWithoutCard, themer } from "./render.ts";
 
 const profile: unknown = await Bun.file(path.join(import.meta.dir, "synthetic", "profile.json")).json();
 
@@ -46,6 +46,11 @@ describe("the endpoint's text of a result without a card", () => {
     expect(textWithoutCard(result)).toBe("Denied <b>now</b>\nAsk the user");
   });
 
+  test("gives the sentence for a person in place of the text blocks", () => {
+    const content = [{ type: "text", text: "Engine advice: Ask the user" }];
+    expect([textWithoutCard({ content, _meta: { "ownmcp/sentence": "Not allowed <b>here</b>" } }), textWithoutCard({ content, _meta: { "ownmcp/sentence": 7 } })]).toEqual(["Not allowed <b>here</b>", "Engine advice: Ask the user"]);
+  });
+
   test("gives no text for a result with a card, also an empty one, and empty text for a result without any", () => {
     const content = [{ type: "text", text: "{}" }];
     expect([textWithoutCard({ content, _meta: { "ownmcp/card": { a: "x" } } }), textWithoutCard({ content, _meta: { "ownmcp/card": {} } }), textWithoutCard({ _meta: {} }), textWithoutCard(undefined)]).toEqual([undefined, undefined, "", ""]);
@@ -85,5 +90,12 @@ describe("the endpoint's host theme", () => {
     expect(Object.fromEntries(properties)).toEqual({ "--color-text-primary": "red", "--color-text-secondary": "blue" });
     apply({ "--color-text-primary": "black" });
     expect(Object.fromEntries(properties)).toEqual({ "--color-text-primary": "black" });
+  });
+
+  test("takes light and dark, and keeps the last of them through any other value", () => {
+    const themes: Array<string> = [];
+    const apply = schemer({ setProperty: (_, value) => themes.push(value) });
+    for (const theme of ["dark", undefined, "sepia", "light"]) apply(theme);
+    expect(themes).toEqual(["dark", "light"]);
   });
 });

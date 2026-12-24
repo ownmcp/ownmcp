@@ -40,7 +40,7 @@ export type ViewRead = {
   ];
 };
 
-export type View = { readonly name: string; readonly read: ViewRead; readonly meta: (output: Schema.Json) => Meta };
+export type View = { readonly name: string; readonly read: ViewRead; readonly meta: (output: Schema.Json) => Meta; readonly refusal: (sentence: string) => Meta };
 
 export type ReadTool = Described & { readonly annotations: ReadAnnotations; readonly view?: View };
 

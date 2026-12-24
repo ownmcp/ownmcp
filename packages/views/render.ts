@@ -1,5 +1,5 @@
 import { isolateDirection, isolateLanguage } from "@ownmcp/format/view";
-import { cardMeta } from "./card.ts";
+import { cardMeta, sentenceMeta } from "./card.ts";
 import { isStyleKey } from "./style.ts";
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -30,6 +30,8 @@ export const render = (fields: Iterable<BoundElement>, result: unknown) => {
 
 export const textWithoutCard = (result: unknown): string | undefined => {
   if (isFields(at(result, "_meta", cardMeta))) return undefined;
+  const sentence = at(result, "_meta", sentenceMeta);
+  if (typeof sentence === "string") return sentence;
   const content = at(result, "content");
   return Array.isArray(content) ? content.flatMap((block: unknown) => (at(block, "type") === "text" ? [textOf(block)] : [])).join("\n") : "";
 };
@@ -56,4 +58,8 @@ export const themer = (style: StyleTarget) => {
       applied.add(name);
     }
   };
+};
+
+export const schemer = (style: Pick<StyleTarget, "setProperty">) => (theme: unknown) => {
+  if (theme === "light" || theme === "dark") style.setProperty("--ownmcp-theme", theme);
 };
