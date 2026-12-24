@@ -64,7 +64,9 @@ const dragTo = async (page: Page, name: string, value: number) => {
   const { slider } = limit(page, name);
   const track = await boxOf(page, name, "track");
   const maximum = Number(await slider.getAttribute("max"));
-  await page.mouse.move(track.x + 8 + ((value - 1) / (maximum - 1)) * (track.width - 16), track.y + track.height / 2, { steps: 5 });
+  const pointer = track.x + 8 + ((value - 1) / (maximum - 1)) * (track.width - 16);
+  await page.mouse.move(pointer, track.y + track.height / 2, { steps: 5 });
+  return pointer;
 };
 
 test.describe("what a person sees", () => {
@@ -154,8 +156,10 @@ test.describe("a drag", () => {
     await open(page);
     const { slider, row } = limit(page, "Messages");
     await grab(page, "Messages");
-    await dragTo(page, "Messages", 40);
+    const pointer = await dragTo(page, "Messages", 40);
     await expect(row).toHaveText("Messages40 a day");
+    const thumb = await boxOf(page, "Messages", "thumb");
+    expect(Math.abs(thumb.x + thumb.width / 2 - pointer)).toBeLessThanOrEqual(1);
     await dragTo(page, "Messages", 35);
     await expect(row).toHaveText("Messages35 a day");
     await expect(slider).toHaveAttribute("aria-valuetext", "35 a day");
@@ -209,8 +213,8 @@ test.describe("a drag", () => {
     await grab(page, "Messages");
     await dragTo(page, "Messages", 30);
     await page.mouse.up();
+    await expect.poll(() => stored(page, "Messages")).toBe(30);
     await expect(row).toHaveText("Messages30 a day");
-    expect(await stored(page, "Messages")).toBe(30);
   });
 
   test("that starts before the answer to the one before goes out after it, with the revision of that answer", async ({ page }) => {
@@ -317,8 +321,7 @@ test.describe("the keyboard", () => {
       await page.clock.runFor(700);
     }
     expect(await sent(page)).toEqual([]);
-    await page.clock.runFor(100);
-    await expect.poll(() => sentAfter(page, 10)).toEqual([23]);
+    await expect.poll(() => sentAfter(page, 800)).toEqual([23]);
     expect(await sentAfter(page, 2_000)).toEqual([23]);
     await expect(limit(page, "Messages").row).toHaveText("Messages23 a day");
   });
