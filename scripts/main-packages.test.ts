@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Get, GitHubError } from "./github.ts";
-import { type Commit, decide, issueTitle, type Job, packageJobs, report, type Run } from "./main-packages.ts";
+import { type Commit, decide, issueTitle, type Job, packageJobs, report, type Run, wholeCountedFrom } from "./main-packages.ts";
 
 const minute = 60 * 1000;
 const hour = 60 * minute;
@@ -201,7 +201,7 @@ describe("the report", () => {
           return Promise.resolve({ next: undefined, body: { workflow_runs: whole.filter(({ event }) => event === query.get("event") || (event === "push" && query.get("event") === "schedule")).map(({ url: page }) => ({ id: Number(page.split("/").at(-1)), html_url: page, event: query.get("event") })) } });
         }
         if (query.get("event") === "schedule" || query.get("event") === "workflow_dispatch") {
-          return Promise.resolve({ next: undefined, body: { workflow_runs: listed(runs).filter(({ event }) => event === query.get("event")).toReversed().slice(0, Number(query.get("per_page"))) } });
+          return Promise.resolve({ next: undefined, body: { workflow_runs: listed(query.get("status") === "completed" ? runs.filter(({ run }) => run.jobsOfEveryAttempt.every(({ conclusion }) => conclusion !== null)) : runs).filter(({ event }) => event === query.get("event")).toReversed().slice(0, Number(query.get("per_page"))) } });
         }
         if (query.get("event") === "pull_request") {
           const tested = Object.entries(trains).map(([tree, { url: page }]) => ({ id: Number(page.split("/").at(-1)), html_url: page, event: "pull_request", conclusion: "success", head_sha: tree, head_branch: "train/1", head_repository: { full_name: repo }, head_commit: { tree_id: tree } }));
@@ -291,6 +291,31 @@ describe("the report", () => {
     expect(JSON.stringify(written).includes("**Red** since [bbbbbbbb]")).toBe(expected === "red");
   });
 
+  describe("on a full run of an older commit, behind a train that started before it", () => {
+    const landed = commit("c".repeat(40), hour, run(9, { age: hour, jobs: all("skipped") }));
+    const trains = { [`tree of ${landed.sha}`]: run(7, { age: 6 * hour }) };
+    const older = async (runs: readonly Run[], events: Readonly<Record<string, string>>) => (await reported([commit("b".repeat(40), 9 * hour, ...runs), landed], [], events, trains)).state;
+    const failed = run(8, { age: 4 * hour, jobs: red });
+
+    test.each<[string, "red" | "clear", readonly Run[], Readonly<Record<string, string>>]>([
+      ["stays red while a person runs it again", "red", [run(8, { age: 4 * hour, jobs: red }, { age: 10 * minute, jobs: all(null) })], { 8: "schedule" }],
+      ["stays red after an older green run by hand", "red", [run(5, { age: 5 * hour }), failed], { 5: "workflow_dispatch", 8: "schedule" }],
+      ["is clear after a newer green run by hand", "clear", [failed, run(10, { age: 3 * hour })], { 8: "workflow_dispatch", 10: "workflow_dispatch" }],
+      ["stays red after a newer one without a Mac", "red", [failed, run(10, { age: 3 * hour, jobs: all("cancelled") })], { 8: "schedule", 10: "schedule" }],
+    ])("%s", async (_, expected, runs, events) => {
+      expect(await older(runs, events)).toBe(expected);
+    });
+
+    test("compares a red update drill with the start of the drill on the train", async () => {
+      const drill = run(8, { age: 4 * hour, jobs: { "update drill macos-latest": "failure" } });
+      const [first, second] = run(7, { age: 6 * hour }).jobsOfEveryAttempt as [Job, Job];
+      const late = { ...second, started: now - 2 * hour, ended: now - 2 * hour + 10 * minute };
+      const state = async (jobsOfEveryAttempt: readonly Job[]) => (await reported([commit("b".repeat(40), 9 * hour, drill), landed], [], { 8: "schedule" }, { [`tree of ${landed.sha}`]: { url: "https://github.com/ownmcp/ownmcp/actions/runs/7", event: "pull_request", jobsOfEveryAttempt } })).state;
+      expect(await state([first, late])).toBe("clear");
+      expect(await state([{ ...first, started: now - 2 * hour }, second])).toBe("red");
+    });
+  });
+
   test("is clear when the train repairs a commit whose push run was red", async () => {
     const broken = commit("b".repeat(40), 4 * hour, run(5, { age: 4 * hour, jobs: red }));
     const landed = commit("c".repeat(40), hour, run(9, { age: hour, jobs: all("skipped") }));
@@ -337,6 +362,16 @@ describe("the report", () => {
       const byHand = (age: number): Run => ({ ...run(97, { age }), event: "workflow_dispatch" });
       expect((await after(run(98, { age: 60 * hour }), byHand(hour))).state).toBe("clear");
       expect((await after(run(98, { age: hour }), byHand(60 * hour))).state).toBe("clear");
+    });
+
+    test("counts from the end of its last job", async () => {
+      const [first, second] = run(98, { age: 47 * hour }).jobsOfEveryAttempt as [Job, Job];
+      const early = { ...first, started: now - 60 * hour, ended: now - 59 * hour };
+      expect((await after({ url: "https://github.com/ownmcp/ownmcp/actions/runs/98", event: "push", jobsOfEveryAttempt: [early, second] })).state).toBe("clear");
+    });
+
+    test("opens the first issue on 26 December 2026 at 18:00 UTC", () => {
+      expect(new Date(wholeCountedFrom + 48 * hour).toISOString()).toBe("2026-12-26T18:00:00.000Z");
     });
 
     test("closes the issue after a green one", async () => {
