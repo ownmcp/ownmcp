@@ -15,6 +15,7 @@ import { AccountTurns } from "../../src/account-turns.ts";
 import { Connects } from "../../src/connect.ts";
 import { AccountLease } from "../../src/dispatch.ts";
 import type { Endpoint } from "../../src/endpoint.ts";
+import { installationIn } from "../../src/clients/installation.ts";
 import { platformOf } from "../../src/engine.ts";
 import type { Instrument, SignIn } from "../../src/lease.ts";
 import { isConnected } from "../../src/publication-rule.ts";
@@ -359,7 +360,7 @@ describe("the stop of an engine while a person signs in", () => {
   const engineAt = (root: string, instrument?: Instrument, fixture?: FixtureOptions) =>
     Effect.gen(function* () {
       const scope = yield* Effect.acquireRelease(Scope.make(), (made) => Scope.close(made, Exit.void));
-      const context = yield* Scope.provide(Layer.build(platformOf(platformAt(root, fixture).place, enrolmentWith(chromeBrowser(root, instrument), "installed"))), scope);
+      const context = yield* Scope.provide(Layer.build(platformOf(platformAt(root, fixture).place, installationIn(root), enrolmentWith(chromeBrowser(root, instrument), "installed"))), scope);
       const connects = Context.get(context, Connects);
       const passes = (attempt: string, phase: "opening" | "waiting") => Effect.repeat(connects.follow(attempt, phase), { while: ({ state }) => state === phase });
       return { connects, passes, turns: Context.get(context, AccountTurns), stop: Effect.exit(Scope.close(scope, Exit.void)) };

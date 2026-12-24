@@ -15,6 +15,7 @@ import { AccountData } from "./account-data.ts";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Connects, type ConnectTarget } from "./connect.ts";
+import { installationIn } from "./clients/installation.ts";
 import { platformOf } from "./engine.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 
@@ -49,7 +50,7 @@ const worldOf = async (label: string, { fixture = () => ({}), locating }: Option
   await engine.stop();
   const scope = Scope.makeUnsafe();
   const chromes = Layer.succeed(InstalledChromes)(Effect.as(locating?.wait ?? Effect.void, [stableChrome]));
-  const layer = platformOf(platformAt(root, fixture(root)).place, Layer.merge(enrolmentWith(browser, [stableChrome]), chromes)).pipe(Layer.provide(Logger.layer([])));
+  const layer = platformOf(platformAt(root, fixture(root)).place, installationIn(root), Layer.merge(enrolmentWith(browser, [stableChrome]), chromes)).pipe(Layer.provide(Logger.layer([])));
   const context = await Effect.runPromise(Scope.provide(Layer.build(layer), scope));
   closers.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
   const connects = Context.get(context, Connects);

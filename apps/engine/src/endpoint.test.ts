@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { ConfigProvider, Effect, Exit } from "effect";
 import { requestLines, scratch } from "../test/harness.ts";
+import { stdioIn } from "../test/stdio-arguments.ts";
 import { version } from "./version.ts";
 import { endpointOn, loginRuntimeDirectory, profilesFileOn, runtimeEndpoint } from "./endpoint.ts";
 
@@ -114,7 +115,7 @@ describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", ()
     if (!log.includes(`listening on ${socket}`)) throw new Error(`The spawned daemon does not listen on ${socket}: ${log}`);
     const foreignBus = { DBUS_SYSTEM_BUS_ADDRESS: "unix:path=/nonexistent/system_bus_socket" };
     const doctor = await run(["doctor"], {});
-    const shim = await run(["stdio"], foreignBus, requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]));
+    const shim = await run(stdioIn({ XDG_DATA_HOME: data }), foreignBus, requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]));
     const group = await run(["cli", "client", "group", "--id", "default", "--desktopControl", "false", "--json"], { ...foreignBus, XDG_DATA_HOME: "/nonexistent/caller", XDG_RUNTIME_DIR: "/nonexistent/caller" });
     expect({
       doctor: [doctor.exitCode, doctor.stdout.includes(`engine: answering, ${version}`), doctor.stdout.includes(socket)],
