@@ -26,6 +26,8 @@ export type InputInvalidReason = typeof InputInvalidReason.Type;
 
 const ReadCurrent = { read: SettingsRead };
 
+const Unpaused = { accountRuns: Schema.optionalKey(Schema.Literal(true)) };
+
 export const NextAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("sign_in_again") }),
   Schema.Struct({ kind: Schema.Literal("correct_input") }),
@@ -70,7 +72,7 @@ export const CatalogError = Schema.Union([
     CursorExpired: {},
     ProviderOrderViolation: {},
     SettingRefused: { setting: Schema.String },
-    StorageFull: { store: Schema.String, limit: Schema.Literals(["volume", "quota", "pageCeiling", "cannotGrow"]) },
+    StorageFull: { store: Schema.String, limit: Schema.Literals(["volume", "quota", "pageCeiling", "cannotGrow"]), ...Unpaused },
     StoreLocked: { keyringLocked: Schema.optionalKey(Schema.Literal(true)) },
     NetworkUnavailable: {},
     SettingsConflict: ReadCurrent,
@@ -79,14 +81,14 @@ export const CatalogError = Schema.Union([
     SessionUnavailable: {},
     UnicodeUnavailable: {},
     CarrierUnavailable: {},
-    StoreRefused: { reason: Schema.optionalKey(Schema.Literal("key_missing")) },
+    StoreRefused: { reason: Schema.optionalKey(Schema.Literal("key_missing")), ...Unpaused },
     AccountCheckpoint: {},
     RequestDenied: {},
     NameInUse: {},
     InvalidConfig: { reason: Schema.Literals(["malformed", "duplicate_key", "unsupported_syntax"]) },
     ConfigUnreadable: {},
     ReadOnly: {},
-    NotSaved: {},
+    NotSaved: Unpaused,
     InstalledCommandMissing: {},
     ClientRegistrationChanged: { receipt: Schema.String },
     ClientRegistrationBusy: { operation: Schema.String },
@@ -136,6 +138,8 @@ const storageLimits: { readonly [L in Member<"StorageFull">["limit"]]: (store: s
   pageCeiling: (store) => `${store} reached its configured page ceiling, and its volume may still have space. The store cannot grow past that ceiling; storage show lists its reusable bytes.`,
   cannotGrow: (store) => `${store} could not grow. Free space at its destination; storage show lists the space of each destination.`,
 };
+
+const unpaused = ({ accountRuns }: { readonly accountRuns?: true }) => (accountRuns === undefined ? [] : engineText("The account is not paused, so assistants can still use it."));
 
 const configReasons: { readonly [R in Member<"InvalidConfig">["reason"]]: string } = {
   malformed: "The file is malformed.",
@@ -210,7 +214,7 @@ export const catalog = {
   CursorExpired: { code: "cursor_expired", summary: "The cursor expired.", next: correctInput },
   ProviderOrderViolation: { code: "provider_order_violation", summary: "The provider returned rows out of order.", next: repairIntegration },
   SettingRefused: { code: "setting_refused", summary: "The operating system refused a setting of the desktop app.", details: (error) => [{ origin: "core", text: `The setting is ${error.setting}.` }], next: askTheUser },
-  StorageFull: { code: "storage_full", summary: "A store could not grow to hold this change.", details: (error) => engineText(storageLimits[error.limit](error.store)), next: askTheUser },
+  StorageFull: { code: "storage_full", summary: "A store could not grow to hold this change.", details: (error) => [...engineText(storageLimits[error.limit](error.store)), ...unpaused(error)], next: askTheUser },
   StoreLocked: { code: "store_locked", summary: "A store this call needs is locked.", next: ({ keyringLocked }): NextAction => (keyringLocked === true ? { kind: "unlock_keyring" } : askTheUser()) },
   NetworkUnavailable: { code: "network_unavailable", summary: "The site gave no answer, and the call had no effect. The user can check the device's internet connection or the site.", next: callAgain },
   SettingsConflict: { code: "settings_conflict", summary: "The edit names a revision that is no longer current or belongs to another target.", next: readCurrentSettings },
@@ -222,7 +226,10 @@ export const catalog = {
   StoreRefused: {
     code: "store_refused",
     summary: "OwnMCP cannot open a local store.",
-    details: (error) => engineText(error.reason === undefined ? "The store does not fit this version of ownmcp." : "The key of this store is no longer on this device. Nothing was deleted, and a new try does not help."),
+    details: (error) => [
+      ...engineText(error.reason === undefined ? "The store does not fit this version of ownmcp." : "The key of this store is no longer on this device. Nothing was deleted, and a new try does not help."),
+      ...unpaused(error),
+    ],
     next: askTheUser,
   },
   AccountCheckpoint: { code: "account_checkpoint", summary: "The site holds the account at a security check that the user passes at the device.", next: askTheUser },
@@ -231,7 +238,7 @@ export const catalog = {
   InvalidConfig: { code: "invalid_config", summary: "The configuration file of this program cannot be read as its format, so ownmcp leaves it untouched.", details: (error) => engineText(configReasons[error.reason]), next: askTheUser },
   ConfigUnreadable: { code: "config_unreadable", summary: "The configuration file of this program cannot be read.", next: askTheUser },
   ReadOnly: { code: "read_only", summary: "The folder of this program's configuration file refuses new files.", next: askTheUser },
-  NotSaved: { code: "not_saved", summary: "Your device did not let OwnMCP save this, so nothing changed. Check if another program, such as a virus scanner, has OwnMCP's files open.", next: callAgain },
+  NotSaved: { code: "not_saved", summary: "Your device did not let OwnMCP save this, so nothing changed. Check if another program, such as a virus scanner, has OwnMCP's files open.", details: unpaused, next: callAgain },
   InstalledCommandMissing: { code: "installed_command_missing", summary: "This engine runs outside an installed copy, so no client entry can name its command.", next: askTheUser },
   ClientRegistrationChanged: {
     code: "client_registration_changed",

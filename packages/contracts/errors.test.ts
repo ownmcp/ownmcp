@@ -330,6 +330,13 @@ describe("the storage, network, session and settings classes", () => {
     expect({ version: detail.includes("version"), lines: rest.length }).toEqual({ version: true, lines: 1 });
   });
 
+  test("adds that the account still runs to each answer that names a pause it could not save", () => {
+    const errors = [{ _tag: "StorageFull", store: "the list of accounts", limit: "volume" }, { _tag: "NotSaved" }, { _tag: "StoreRefused" }] as const;
+    const added = errors.map((error) => lines({ ...error, accountRuns: true }).filter((line) => !lines(error).includes(line)));
+    expect(added.map((shown) => shown.map((line) => line.startsWith("Engine diagnostic: ")))).toEqual([[true], [true], [true]]);
+    expect(new Set(added.flat()).size).toBe(1);
+  });
+
   test("names the store and a remedy of its own for each identified space limit, and a page ceiling claims no full volume", () => {
     const store = "the mirror of account A";
     const shown = (["volume", "quota", "pageCeiling", "cannotGrow"] as const).map((limit) => lines({ _tag: "StorageFull", store, limit })[1]);

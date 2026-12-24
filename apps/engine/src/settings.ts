@@ -10,6 +10,7 @@ import { type Actor, type InputInvalid, makeScheduleStore, type ScheduleStore } 
 import { dataVersion, offsetAt, offsetChanges, type TimeZone, timeZoneNames } from "@ownmcp/core/time";
 import { zonedBudget } from "@ownmcp/core/windows";
 import type { RecipeDocument } from "@ownmcp/format/document";
+import type { StorageFull } from "@ownmcp/mirror/storage-authority";
 import { Clock, Context, DateTime, Effect, Layer, Option, Semaphore } from "effect";
 import type { SqlClient, SqlError } from "effect/sql";
 import { AccountSource, Recipes } from "./accounts.ts";
@@ -24,20 +25,22 @@ export interface Stores {
 
 export type StoreLocked = Extract<CatalogError, { readonly _tag: "StoreLocked" }>;
 
+type Unusable = StoreLocked | StorageFull;
+
 const storeLocked: StoreLocked = { _tag: "StoreLocked" };
 
 export interface SettingsDevice {
-  readonly use: <A, E, R>(work: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R>;
+  readonly use: <A, E, R>(work: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | Unusable, R>;
 }
 
-export type BalancesOf = (account: string, budget: Budget, names: Names, at: number) => Effect.Effect<Balances, StoreLocked | SqlError.SqlError | ShareExpired>;
+export type BalancesOf = (account: string, budget: Budget, names: Names, at: number) => Effect.Effect<Balances, Unusable | SqlError.SqlError | ShareExpired>;
 
 export interface Settings {
-  readonly use: <A, E, R>(account: string, work: (stores: Stores) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R>;
+  readonly use: <A, E, R>(account: string, work: (stores: Stores) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | Unusable, R>;
   readonly permitted: <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
-  readonly snapshot: (account: string) => Effect.Effect<Snapshot, StoreLocked | SqlError.SqlError>;
-  readonly limits: (account: string) => Effect.Effect<ReadonlyArray<LimitRow>, StoreLocked | SqlError.SqlError | ShareExpired>;
-  readonly activity: (request: ActivityRequest, reader: Actor) => Effect.Effect<ActivityPage, StoreLocked | SqlError.SqlError | InputInvalid | CursorExpired>;
+  readonly snapshot: (account: string) => Effect.Effect<Snapshot, Unusable | SqlError.SqlError>;
+  readonly limits: (account: string) => Effect.Effect<ReadonlyArray<LimitRow>, Unusable | SqlError.SqlError | ShareExpired>;
+  readonly activity: (request: ActivityRequest, reader: Actor) => Effect.Effect<ActivityPage, Unusable | SqlError.SqlError | InputInvalid | CursorExpired>;
 }
 
 export class SettingsStores extends Context.Reference<Settings>("ownmcp/engine/SettingsStores", {
@@ -52,15 +55,17 @@ const pairLimit = 32;
 
 const shape = { rule: Rule, closedDates: Schedule.fields.closedDates };
 
+const own = <V>(held: { readonly [name: string]: V }, name: string | null) => (name !== null && Object.hasOwn(held, name) ? held[name] : undefined);
+
 export const boundsIn =
   (limits: RecipeLimits) =>
   (target: LimitTarget): Bounds => {
     if (target.key === "day") return { initial: limits.accountPerDay, maximum: limits.accountPerDay };
     if (target.key === "route") {
-      const route = target.name === null ? undefined : limits.routes[target.name];
+      const route = own(limits.routes, target.name);
       return route === undefined ? { initial: 1, maximum: 1 } : { initial: route.perMinute, maximum: route.perMinute };
     }
-    const named = target.name === null ? undefined : limits.classes[target.name];
+    const named = own(limits.classes, target.name);
     return named === undefined ? { initial: 1, maximum: 1 } : { initial: named.recommended, maximum: named.maximum };
   };
 

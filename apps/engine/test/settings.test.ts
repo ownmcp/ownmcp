@@ -193,6 +193,19 @@ describe("the limits limit show names", () => {
       same: before,
     });
   });
+
+  test.each(["class", "route"] as const)("limit set refuses a %s named like a member of every object as it refuses an unknown name, and the limits stay as they were", async (key) => {
+    const root = await installed();
+    const time = shifted();
+    time.at("2027-03-10T10:00:00.000Z");
+    const engine = await engineAt(root, fixtureSite(), time.clock);
+    const limits = async () => rowsOf(await actionOver(engine.target, "limit show", { account: "a" }));
+    const before = await limits();
+    const unknown = await limitTo(engine, root, { account: "a", key, name: "unknown" }, 5);
+    const answers = [];
+    for (const name of ["constructor", "toString", "__proto__"]) answers.push(await limitTo(engine, root, { account: "a", key, name }, 5));
+    expect({ unknown: refusal(unknown), answers, limits: await limits() }).toEqual({ unknown: "InputInvalid", answers: [unknown, unknown, unknown], limits: before });
+  });
 });
 
 const stepping = (first: string, then: string): Clock.Clock => {

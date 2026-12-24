@@ -7,13 +7,16 @@ import { type Account, firstConnection, next } from "@ownmcp/core/account";
 import { said, traceOf } from "@ownmcp/core/log";
 import type { AccountIdentity } from "@ownmcp/mirror/fence";
 import { nodeHost } from "@ownmcp/mirror/storage";
+import { fullOf } from "@ownmcp/mirror/storage-authority";
 import { Effect, Layer, Result, Stream, SubscriptionRef } from "effect";
-import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Recorded, type Registered, stateOf, unreadRegistry } from "./accounts.ts";
+import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Recorded, type Registered, stateOf, type Unsaved } from "./accounts.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { FenceStore } from "./platform.ts";
 import { system } from "./system.ts";
 
 const refused: CatalogError = { _tag: "StoreRefused" };
+
+const notSaved: CatalogError = { _tag: "NotSaved" };
 
 const unclear: Publication = { _tag: "Unclear" };
 
@@ -95,20 +98,25 @@ const create = (file: string) => {
   if (system !== "win32") nodeHost.syncDirectory(directory);
 };
 
-const openAt = (installation: string) => {
+const patience = 10_000;
+
+const isEmpty = (installation: string) => (fs.lstatSync(registryFile(installation), { throwIfNoEntry: false })?.size ?? 0) === 0;
+
+const openAt = (installation: string, wait: number, wasThere: boolean) => {
   const file = registryFile(installation);
-  if ((fs.lstatSync(file, { throwIfNoEntry: false })?.size ?? 0) === 0) {
-    if (fs.lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined) throw said`it is missing or empty beside the stores of this device`;
+  if (isEmpty(installation)) {
+    if (wasThere || fs.lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined) throw said`it is missing or empty beside the stores of this device`;
     create(file);
   }
   const db = new Database(file, { readwrite: true, strict: true });
   try {
-    db.exec("PRAGMA busy_timeout = 10000");
+    db.exec(`PRAGMA busy_timeout = ${wait}`);
     const found = db.query<{ readonly user_version: number }, []>("PRAGMA user_version").get()?.user_version;
     if (found !== version) throw said`it has version ${found ?? 0}, and this engine reads version ${version}`;
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA synchronous = FULL");
-    return db;
+    db.exec(`PRAGMA busy_timeout = ${patience}`);
+    return prepared(db);
   } catch (error) {
     db.close();
     throw error;
@@ -124,53 +132,94 @@ const prepared = (db: Database) => {
   );
   const update = db.query("UPDATE account SET connection = $connection, state = $state, signed_out = $signedOut WHERE selector = $account");
   const read = (): ReadonlyArray<Registered> => all.all().map((row) => ({ account: row.selector, integration: row.integration, number: row.number, placement: row.placement, held: heldOf(row) }));
-  return { find, connectedOn, insert, update, read, first: read() };
+  return { db, find, connectedOn, insert, update, read };
 };
 
-const registryOver = (db: Database) =>
+type Table = ReturnType<typeof prepared>;
+
+const listName = "the list of accounts";
+
+const isBusy = (error: unknown) => error instanceof Error && "code" in error && typeof error.code === "string" && error.code.startsWith("SQLITE_BUSY");
+
+const makeRegistry = (installation: string) =>
   Effect.gen(function* () {
-    const { find, connectedOn, insert, update, read, first } = yield* Effect.try({ try: () => prepared(db), catch: traceOf });
-    const rows = yield* SubscriptionRef.make<Result.Result<ReadonlyArray<Registered>, string>>(Result.succeed(first));
-    const changing = <A>(work: () => A) =>
-      Effect.uninterruptible(
-        SubscriptionRef.modifyEffect(rows, () => Effect.sync(() => [Result.try(() => db.transaction(work).immediate()), Result.try({ try: read, catch: traceOf })] as const)),
-      );
-    const full = (integration: string, limit: AccountLimit) => limit === "one" && (connectedOn.get(integration, states.Active, states.Paused)?.held ?? 0) > 0;
-    const publishing = (work: () => Publication) => Effect.map(changing(work), Result.getOrElse(() => unclear));
+    const refusalOf = (error: unknown): CatalogError => fullOf(listName, installation, error) ?? refused;
+    let table: Table | undefined;
+    let wasThere = false;
+    const close = () => {
+      table?.db.close();
+      table = undefined;
+    };
+    yield* Effect.addFinalizer(() => Effect.sync(close));
+    const reading = (wait: number) =>
+      Result.try({
+        try: () => {
+          wasThere ||= !isEmpty(installation);
+          return (table ??= openAt(installation, wait, wasThere)).read();
+        },
+        catch: (error) => {
+          close();
+          return error;
+        },
+      });
+    const first = reading(patience);
+    if (Result.isFailure(first)) yield* Effect.logWarning(`The accounts in ${registryFile(installation)} cannot be read, so no account is active: ${traceOf(first.failure)}.`);
+    const rows = yield* SubscriptionRef.make(Result.mapError(first, refusalOf));
+    const readAgain = () => Result.mapError(reading(0), refusalOf);
+    const reread = SubscriptionRef.modifyEffect(rows, (current) =>
+      Effect.sync(() => {
+        const next = Result.isSuccess(current) ? current : readAgain();
+        return [next, next] as const;
+      }),
+    );
+    const known = Effect.flatMap(
+      Effect.flatMap(SubscriptionRef.get(rows), (held) => (Result.isSuccess(held) ? Effect.succeed(held) : reread)),
+      Effect.fromResult,
+    );
+    const changed = <A>(work: (held: Table) => A): Result.Result<A, CatalogError> => {
+      const held = table;
+      if (held === undefined) return Result.fail(refused);
+      return Result.try({ try: () => held.db.transaction(() => work(held)).immediate(), catch: (error) => (isBusy(error) ? notSaved : refusalOf(error)) });
+    };
+    const changing = <A>(work: (held: Table) => A) =>
+      Effect.andThen(
+        known,
+        Effect.uninterruptible(SubscriptionRef.modifyEffect(rows, () => Effect.sync(() => [changed(work), readAgain()] as const))),
+      ).pipe(Effect.flatMap(Effect.fromResult));
+    const full = ({ connectedOn }: Table, integration: string, limit: AccountLimit) => limit === "one" && (connectedOn.get(integration, states.Active, states.Paused)?.held ?? 0) > 0;
+    const publishing = (work: (held: Table) => Publication) =>
+      Effect.catch(changing(work), (error): Effect.Effect<Publication, Unsaved> => (error._tag === "StorageFull" || error._tag === "NotSaved" ? Effect.fail(error) : Effect.succeed(unclear)));
     const registry: AccountRegistry = {
-      known: Effect.flatMap(SubscriptionRef.get(rows), (held) => Effect.mapError(Effect.fromResult(held), () => refused)),
+      known,
       changes: Stream.map(SubscriptionRef.changes(rows), Result.getOrElse(() => [])),
       enrol: (account, integration, limit) =>
-        publishing(() => {
-          if (find.get(account) !== null) return voided("exists");
-          if (full(integration, limit)) return voided("limit");
-          insert.run({ account, integration, placement: device, ...columnsOf(firstConnection) });
+        publishing((open) => {
+          if (open.find.get(account) !== null) return voided("exists");
+          if (full(open, integration, limit)) return voided("limit");
+          open.insert.run({ account, integration, placement: device, ...columnsOf(firstConnection) });
           return { _tag: "Done", account, connection: firstConnection.connection };
         }),
       connect: (account, connection, limit) =>
-        publishing(() => {
-          const row = find.get(account);
+        publishing((open) => {
+          const row = open.find.get(account);
           const held = row === null ? undefined : heldOf(row);
           if (row === null || held === undefined) return voided("absent");
           if (held._tag === "Deleting" || held._tag === "Erased") return voided("erased");
           const step = next(held, { _tag: "Connect", connection });
           if (step._tag !== "Moved") return voided("number");
-          if (held._tag === "Disconnected" && full(row.integration, limit)) return voided("limit");
-          update.run({ account, ...columnsOf(step.account) });
+          if (held._tag === "Disconnected" && full(open, row.integration, limit)) return voided("limit");
+          open.update.run({ account, ...columnsOf(step.account) });
           return { _tag: "Done", account, connection: step.account.connection };
         }),
       apply: (account, event) =>
-        Effect.flatMap(
-          changing(() => {
-            const row = find.get(account);
-            const held = row === null ? undefined : heldOf(row);
-            if (held === undefined) return absent;
-            const step = next(held, event);
-            if (step._tag === "Moved") update.run({ account, ...columnsOf(step.account) });
-            return step;
-          }),
-          (answer) => Effect.mapError(Effect.fromResult(answer), () => refused),
-        ),
+        changing(({ find, update }) => {
+          const row = find.get(account);
+          const held = row === null ? undefined : heldOf(row);
+          if (held === undefined) return absent;
+          const step = next(held, event);
+          if (step._tag === "Moved") update.run({ account, ...columnsOf(step.account) });
+          return step;
+        }),
     };
     return registry;
   });
@@ -202,10 +251,4 @@ export const layerRegistered = Layer.effect(AccountSource)(
   }),
 );
 
-export const layerAccountRegistry = (installation: string) =>
-  Layer.effect(AccountRegistry)(
-    Effect.acquireRelease(Effect.try({ try: () => openAt(installation), catch: traceOf }), (db) => Effect.sync(() => db.close())).pipe(
-      Effect.flatMap(registryOver),
-      Effect.catch((reason) => Effect.as(Effect.logWarning(`The accounts in ${registryFile(installation)} cannot be read, so no account is active: ${reason}.`), unreadRegistry)),
-    ),
-  );
+export const layerAccountRegistry = (installation: string) => Layer.effect(AccountRegistry)(makeRegistry(installation));
