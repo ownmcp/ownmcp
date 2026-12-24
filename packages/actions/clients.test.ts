@@ -101,6 +101,14 @@ describe("the assistant program definitions", () => {
     ]);
   });
 
+  test("an observed passing write by the program itself qualifies on its system, whatever the filesystem", () => {
+    const { filesystem: _, ...elsewhere } = { ...passing, system: "darwin" as const, observations: { vendorWrite: { outcome: "passed" as const } } };
+    const wanted = { client: "codex-cli", system: "darwin", route: "localStdio", scope: "personal", operation: "vendorWrite" } as const;
+    const failed: EvidenceRow = { ...elsewhere, observations: { vendorWrite: { outcome: "failed" } } };
+    const buildsIn = (...rows: ReadonlyArray<EvidenceRow>) => qualifiedBuilds(qualifiedIn({ rows }), wanted);
+    expect([buildsIn(elsewhere), buildsIn({ ...elsewhere, filesystem: "unknown" }), buildsIn({ ...elsewhere, system: "win32" }), buildsIn(failed), buildsIn({ ...elsewhere, class: "synthetic" })]).toEqual([["0.172.0"], ["0.172.0"], [], [], []]);
+  });
+
   test.each<readonly [string, EvidenceRow]>([
     ["a synthetic row", { ...passing, class: "synthetic" }],
     ["a vendor-declared row", { ...passing, class: "vendor-declared" }],

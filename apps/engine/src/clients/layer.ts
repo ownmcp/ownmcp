@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { type FileOperation, type LocalClient, qualifiedBuilds, type QualifiedOperation, type Signal, type System, unknownFilesystem } from "@ownmcp/actions/clients";
+import { type LocalClient, type Operation, qualifiedBuilds, type QualifiedOperation, type Signal, type System, unknownFilesystem } from "@ownmcp/actions/clients";
 import { qualifiedOperations } from "@ownmcp/actions/qualified";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { classOf } from "@ownmcp/core/log";
@@ -13,6 +13,7 @@ import { isExecutable, placesOf } from "./detect.ts";
 import { refused } from "./installation.ts";
 import { openJournal } from "./journal.ts";
 import { type Surroundings, surroundingsOf } from "./places.ts";
+import { answersItself, writerIn } from "./programs.ts";
 
 const linuxFilesystems: { readonly [magic: number]: string } = { 0xef53: "ext4", 0x01021994: "tmpfs", 0x9123683e: "btrfs", 0x58465342: "xfs", 0x794c7630: "overlayfs" };
 
@@ -29,7 +30,9 @@ const targetOf = (on: System, place: string) => {
   }
 };
 
-const copiesOf = (on: System, surroundings: Surroundings, client: LocalClient) => {
+const programAt = (place: string, { behind = [] }: { readonly behind?: ReadonlyArray<string> }) => behind.map((file) => path.join(path.dirname(place), file)).find((file) => fs.existsSync(file)) ?? place;
+
+export const copiesOf = (on: System, surroundings: Surroundings, client: LocalClient) => {
   const signals: ReadonlyArray<Signal> = client.systems[on].signals;
   const copies = new Map<string, string>();
   for (const signal of signals) {
@@ -37,7 +40,7 @@ const copiesOf = (on: System, surroundings: Surroundings, client: LocalClient) =
     for (const place of placesOf(on, surroundings, signal)) {
       const target = targetOf(on, place);
       if (target === undefined) continue;
-      if (!copies.has(target)) copies.set(target, place);
+      if (!copies.has(target)) copies.set(target, programAt(place, signal.kind === "loginPath" ? signal : {}));
       break;
     }
   }
@@ -68,12 +71,17 @@ export const buildsOf =
     );
   };
 
+const isRelease = /^\d+\.\d+\.\d+/u;
+
+const reaches = (build: string, passed: ReadonlyArray<string>) => isRelease.test(build) && passed.some((from) => Bun.semver.order(build, from) >= 0);
+
 export const qualifiedBy =
   (qualified: ReadonlyArray<QualifiedOperation>, on: System, builds: (client: LocalClient) => Effect.Effect<Builds>): Settings["qualifies"] =>
-  (client: LocalClient, operation: FileOperation, destination: string) => {
-    const passed = qualifiedBuilds(qualified, { client: client.id, system: on, filesystem: filesystemOf(on, path.dirname(destination)), route: "localStdio", scope: "personal", operation });
+  (client: LocalClient, operation: Operation, destination: string) => {
+    const place = operation === "vendorWrite" ? {} : { filesystem: filesystemOf(on, path.dirname(destination)) };
+    const passed = qualifiedBuilds(qualified, { client: client.id, system: on, ...place, route: "localStdio", scope: "personal", operation });
     if (passed.length === 0) return Effect.succeed(false);
-    return Effect.map(builds(client), (found) => found.length > 0 && found.every(Option.exists((build) => passed.includes(build))));
+    return Effect.map(builds(client), (found) => found.length > 0 && found.every(Option.exists((build) => reaches(build, passed))));
   };
 
 export const osUserOf = (on: System) => (on === "win32" ? currentUserSid() : `uid:${process.getuid?.() ?? -1}`);
@@ -94,6 +102,8 @@ const openIn = (directory: string, own: Effect.Effect<string, CatalogError>) =>
       installation,
       command: stdioBeside(process.execPath),
       qualifies: qualifiedBy(qualifiedOperations, system, buildsOf(system, surroundings)),
+      write: writerIn((client) => copiesOf(system, surroundings, client), process.env),
+      answers: answersItself,
     });
     yield* configurator.reconcile;
     return configurator;

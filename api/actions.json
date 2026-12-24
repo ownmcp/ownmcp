@@ -1289,6 +1289,12 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "changed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -1419,6 +1425,12 @@
                   "entry": {
                     "type": "string"
                   },
+                  "commandBefore": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "command": {
                     "type": "array",
                     "items": {
@@ -1435,6 +1447,12 @@
                   "after"
                 ],
                 "additionalProperties": false
+              },
+              "changed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "profile": {
                 "type": "string",
@@ -1479,7 +1497,8 @@
                 "enum": [
                   "absent",
                   "own_fingerprint",
-                  "foreign_entry"
+                  "foreign_entry",
+                  "unreadable"
                 ]
               },
               "step": {
@@ -1498,6 +1517,12 @@
                   "entry": {
                     "type": "string"
                   },
+                  "commandBefore": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "command": {
                     "type": "array",
                     "items": {
@@ -1514,6 +1539,12 @@
                   "after"
                 ],
                 "additionalProperties": false
+              },
+              "changed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -1573,6 +1604,12 @@
               "destination": {
                 "type": "string"
               },
+              "changed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "alsoDisconnected": {
                 "type": "array",
                 "items": {
@@ -1590,7 +1627,6 @@
             },
             "required": [
               "state",
-              "receipt",
               "destination"
             ],
             "additionalProperties": false
@@ -1669,6 +1705,12 @@
                   "entry": {
                     "type": "string"
                   },
+                  "commandBefore": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "command": {
                     "type": "array",
                     "items": {
@@ -1685,6 +1727,12 @@
                   "after"
                 ],
                 "additionalProperties": false
+              },
+              "changed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "receipt": {
                 "type": "string"
@@ -1732,7 +1780,8 @@
                 "enum": [
                   "absent",
                   "own_fingerprint",
-                  "foreign_entry"
+                  "foreign_entry",
+                  "unreadable"
                 ]
               },
               "step": {
@@ -1751,6 +1800,12 @@
                   "entry": {
                     "type": "string"
                   },
+                  "commandBefore": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "command": {
                     "type": "array",
                     "items": {
@@ -1767,6 +1822,12 @@
                   "after"
                 ],
                 "additionalProperties": false
+              },
+              "changed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "alsoDisconnected": {
                 "type": "array",

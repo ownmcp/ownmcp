@@ -25,6 +25,25 @@ describe("what the command line says about a connect", () => {
     expect(connectReport({ state: "applied", receipt: "r", destination, readiness: "unverified", next: "Start again." }, { client: "claude-code" })).toBe(`Claude Code is connected through ${destination}.\nStart again.`);
   });
 
+  test("gives the two commands that replace an older entry, in their order", () => {
+    const command = ["claude", "mcp", "add", "ownmcp"];
+    expect(connectReport({ state: "client_managed", destination, reason: "replacement", step: { ...step, commandBefore: ["claude", "mcp", "remove", "ownmcp"], command } }, { client: "claude-code" })).toBe(
+      "Claude Code still has an older entry for OwnMCP.\n\nRun these two commands, one after the other:\n\n  claude mcp remove ownmcp\n  claude mcp add ownmcp\n\nStart again.",
+    );
+  });
+
+  test("names what else changed in the file, at a connect and at an undo", () => {
+    const changed = ["mcpServers.github", "mcpServers.notes"];
+    const warning = `Something else in ${destination} changed or disappeared at the same moment: mcpServers.github and mcpServers.notes. Check it in the file. OwnMCP keeps no copy.`;
+    expect([
+      connectReport({ state: "applied", receipt: "r", destination, readiness: "unverified", next: "Start again.", changed }, { client: "claude-code" }),
+      undoReport({ state: "removed", destination, changed }, { client: "claude-code" }),
+    ]).toEqual([
+      `Claude Code is connected through ${destination}.\nStart again.\n\n${warning}`,
+      `Claude Code is disconnected from OwnMCP. The entry for OwnMCP is gone from ${destination}.\n\n${warning}`,
+    ]);
+  });
+
   test("names the profile when it is not the one of the program", () => {
     expect(connectReport({ state: "already_configured", destination, profile: "work" }, { client: "claude-code" })).toBe(`Claude Code is already connected through ${destination}.\n\nClaude Code uses the work profile in OwnMCP.`);
   });

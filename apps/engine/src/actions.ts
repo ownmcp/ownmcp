@@ -201,18 +201,22 @@ const handlers = {
             const definition = yield* definitionOf(client);
             const profiles = yield* Profiles;
             const program = programOf(client);
-            const { entries, unread } = yield* entriesIn(configurator);
-            const back = yield* profiles.returningWith(id, program, entries, unread);
-            const { returning } = back;
-            if (returning.length + back.unread.length > 0 && !others) return yield* Effect.fail(returningTo(back));
-            const result = yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id, program) });
-            if (result.state === "unresolved") return result;
-            return {
-              ...result,
-              ...(id === program ? {} : { profile: id }),
-              ...(returning.length === 0 ? {} : { alsoConnected: returning }),
-              ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}),
-            };
+            const connecting = (ready: Effect.Effect<void, CatalogError>) =>
+              Effect.gen(function* () {
+                const { entries, unread } = yield* entriesIn(configurator);
+                const back = yield* profiles.returningWith(id, program, entries, unread);
+                const { returning } = back;
+                if (returning.length + back.unread.length > 0 && !others) return yield* Effect.fail(returningTo(back));
+                const result = yield* configurator.connect({ client: definition, profile: id, ready });
+                if (result.state === "unresolved") return result;
+                return {
+                  ...result,
+                  ...(id === program ? {} : { profile: id }),
+                  ...(returning.length === 0 ? {} : { alsoConnected: returning }),
+                  ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}),
+                };
+              });
+            return yield* profiles.trying(id, program, connecting, ({ state }) => state !== "unresolved");
           }),
         ),
         endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),

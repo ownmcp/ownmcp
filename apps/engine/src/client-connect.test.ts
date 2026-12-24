@@ -4,15 +4,15 @@ import promises from "node:fs/promises";
 import path from "node:path";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { Grant } from "@ownmcp/contracts/grant";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Deferred, Effect, Fiber, Layer, Result, Schedule, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { configuratorIn, definition, destinationIn, installationOf, prepareDirectory, type Root, rootIn } from "../test/configurator-fixture.ts";
+import { configuratorIn, definition, destinationIn, installationOf, installVendor, type Options, prepareDirectory, type Root, rootIn, vendorCalls } from "../test/configurator-fixture.ts";
 import { noEdit } from "../test/grants.ts";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { layerActionsFor } from "./actions.ts";
-import { ClientConfigurator, type Configurator } from "./clients/configurator.ts";
+import { ClientConfigurator, type Configurator, type Point } from "./clients/configurator.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
 import { closedGrant, type Entries, freshGrant, layerProfiles, owner, stdio } from "./profiles.ts";
 
@@ -44,8 +44,8 @@ const served = async <A, E>(file: string, program: (client: Client) => Effect.Ef
   return { answer: await Effect.runPromise(answered(file, configurator, program)), launched };
 };
 
-const onDevice = <A, E>(where: Root, program: (client: Client) => Effect.Effect<A, E>, profiles = path.join(where.data, "profiles.json")) =>
-  Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(where), (configurator) => answered(profiles, configurator, program))));
+const onDevice = <A, E>(where: Root, program: (client: Client) => Effect.Effect<A, E>, profiles = path.join(where.data, "profiles.json"), options: Options = {}) =>
+  Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(where, options), (configurator) => answered(profiles, configurator, program))));
 
 const listed = (client: Client) => Effect.map(client["client list"]({}), ({ profiles }) => profiles.map(({ id, desktopControl }) => [id, desktopControl]));
 
@@ -215,11 +215,14 @@ describe("client connect", () => {
     });
   });
 
-  const grokOn = (where: Root, profile: string) => `"mcpServers": { "ownmcp": ${JSON.stringify({ command: where.command, args: ["--client-profile", profile, "--installation", installationOf(where)] })} }`;
+  const grokOn = (where: Root, profile: string, command = where.command) => `"mcpServers": { "ownmcp": ${JSON.stringify({ command, args: ["--client-profile", profile, "--installation", installationOf(where)] })} }`;
 
   test.each([
     ["names an assistant whose settings cannot be read", () => "{ not json", "OwnMCP cannot read the settings of Grok Build (grok-build). If Grok Build still uses this profile, it gets its access back too."],
     ["names an assistant whose settings have comments and name the profile", (where: Root) => `{ // mine\n ${grokOn(where, "work")}, }`, "it also belongs to Grok Build (grok-build), which would get its access back too."],
+    ["names an assistant whose settings name the command without its folder", (where: Root) => `{ ${grokOn(where, "work", process.platform === "win32" ? "OwnMCP-Stdio" : "ownmcp-stdio")} }`, "it also belongs to Grok Build (grok-build), which would get its access back too."],
+    ["names an assistant whose settings name the command in another folder", (where: Root) => `{ ${grokOn(where, "work", path.join(where.root, "older", path.basename(where.command)))} }`, "it also belongs to Grok Build (grok-build), which would get its access back too."],
+    ["asks nothing when the settings name another command", (where: Root) => `{ ${grokOn(where, "work", "theirs-stdio")} }`, undefined],
     ["asks nothing when settings with comments name another profile", (where: Root) => `{ // mine\n ${grokOn(where, "grok-build")}, }`, undefined],
     ["asks nothing when settings with comments have no entry", () => "{ // mine\n }", undefined],
     ["asks nothing when a settings file is empty", () => "", undefined],
@@ -277,6 +280,17 @@ describe("client connect", () => {
     fs.writeFileSync(file, JSON.stringify({ profiles, chosen: { "claude-code": "claude-code" } }));
     const { answer } = await served(file, (client) => Effect.all({ undone: client["client undo"]({ client: "claude-code" }), ended: endedIn(client) }));
     expect({ hint: answer.undone.maybeByHand, ended: answer.ended }).toEqual({ hint: maybeByHand, ended: ["claude-code"] });
+  });
+
+  test("an undo ends the profile that an entry written by hand with the command alone names, and leaves that entry", async () => {
+    const where = rootIn("client-undo-by-hand");
+    prepareDirectory(where, definition("grok-build"));
+    const file = destinationIn(where, definition("grok-build"));
+    const byHand = `{ ${grokOn(where, "work", "ownmcp-stdio")} }`;
+    fs.writeFileSync(file, byHand);
+    fs.writeFileSync(path.join(where.data, "profiles.json"), JSON.stringify({ profiles: ["default", "work"].map((id) => ({ id, desktopControl: true })) }));
+    const seen = await onDevice(where, (client) => Effect.all({ undone: client["client undo"]({ client: "grok-build" }), ended: endedIn(client) }));
+    expect({ ...seen, kept: fs.readFileSync(file, "utf8") === byHand }).toEqual({ undone: { state: "entry_left", reason: "changed", closedProfile: "work" }, ended: ["work"], kept: true });
   });
 
   test("an undo ends the access also when the settings of the assistant cannot be read, and says what is left", async () => {
@@ -488,8 +502,8 @@ describe("client connect", () => {
 
   test.each<[string, (text: string) => string, unknown]>([
     ["deletes its entry", () => "{}", { state: "client_managed", profile: "work" }],
-    ["writes the name of the program into its entry", named("claude-code"), { _tag: "NameInUse" }],
-    ["writes an unknown name into its entry", named("stray"), { _tag: "NameInUse" }],
+    ["writes the name of the program into its entry", named("claude-code"), { state: "client_managed", reason: "replacement", profile: "work" }],
+    ["writes an unknown name into its entry", named("stray"), { state: "client_managed", reason: "replacement", profile: "work" }],
   ])("keeps a restricted assistant on the profile that the owner chose when it %s", async (_, edit, answer) => {
     const where = rootIn("client-connect-restricted");
     const file = await connectedByHand(where, "work");
@@ -559,6 +573,102 @@ describe("client connect", () => {
       }),
     );
     expect(seen).toEqual({ failed: "NameInUse", next: ["client_managed", false], profiles: [["default", true], ["grok-build", true]] });
+  });
+
+  test.each([
+    ["a new profile", "other"],
+    ["the profile of the program", undefined],
+  ])("changes neither the profiles nor the chosen one when OwnMCP fails its own test for %s", async (_, profile) => {
+    const where = rootIn("client-connect-own-side");
+    prepareDirectory(where, definition("codex-cli"));
+    fs.writeFileSync(path.join(where.data, "profiles.json"), JSON.stringify({ profiles: ["default", "work"].map((id) => ({ id, desktopControl: true })), chosen: { "codex-cli": "work" } }));
+    let answers = false;
+    const seen = await onDevice(
+      where,
+      (client) =>
+        Effect.gen(function* () {
+          const failed = yield* Effect.flip(client["client connect"]({ client: "codex-cli", ...(profile === undefined ? {} : { profile }) }));
+          const profiles = yield* listed(client);
+          answers = true;
+          return { failed: failed._tag, profiles, next: yield* client["client connect"]({ client: "codex-cli" }) };
+        }),
+      undefined,
+      { answers: () => Effect.sync(() => answers) },
+    );
+    expect(seen).toEqual({ failed: "InstalledCommandFailed", profiles: [["default", true], ["work", true]], next: expect.objectContaining({ state: "applied", profile: "work" }) });
+  });
+
+  const disconnectedOn = (where: Root) =>
+    fs.writeFileSync(
+      path.join(where.data, "profiles.json"),
+      JSON.stringify({ profiles: [{ id: "default", desktopControl: true }, { id: "work", desktopControl: true, disconnected: true }], grants: [readOnly("work")], chosen: { "claude-code": "work" }, connected: { "claude-code": [] } }),
+    );
+
+  test.each<readonly [string, string, Options, "InstalledCommandFailed" | "unresolved" | "NameInUse"]>([
+    ["whose own test fails", "none", { answers: () => Effect.succeed(false) }, "InstalledCommandFailed"],
+    ["whose program breaks the settings", "breaks", {}, "unresolved"],
+    ["whose name is taken meanwhile", "taken", {}, "NameInUse"],
+  ])("a connect %s leaves the access of a disconnected assistant ended, and the next one gives it back with its rights", async (_, fault, options, expected) => {
+    if (process.platform === "win32" && fault !== "none") return;
+    const where = rootIn("client-connect-ended");
+    const file = destinationIn(where, definition("claude-code"));
+    const settings = '{"mcpServers":{"other":{"command":"x"}}}';
+    fs.writeFileSync(file, settings);
+    installVendor(where, "claude-code", { fault });
+    disconnectedOn(where);
+    const failing = await onDevice(where, (client) => Effect.all([Effect.result(client["client connect"]({ client: "claude-code" })), endedIn(client)]), undefined, options);
+    fs.writeFileSync(file, settings);
+    installVendor(where, "claude-code");
+    const next = await onDevice(where, (client) => Effect.all({ again: connectsAs(client, "claude-code"), ended: endedIn(client), work: Effect.map(grantOf(client, "work"), ({ grant }) => grant) }));
+    const [outcome, ended] = failing;
+    expect({ outcome: Result.isFailure(outcome) ? outcome.failure._tag : outcome.success.state, ended, next }).toEqual({
+      outcome: expected,
+      ended: ["work"],
+      next: { again: expect.objectContaining({ state: process.platform === "win32" ? "client_managed" : "applied", profile: "work" }), ended: [], work: readOnly("work") },
+    });
+  });
+
+  test("starts no program and no own test before the caller agrees to give another assistant its access back", async () => {
+    const where = rootIn("client-connect-asks");
+    prepareDirectory(where, definition("claude-code"));
+    fs.writeFileSync(destinationIn(where, definition("claude-code")), '{"mcpServers":{}}');
+    if (process.platform !== "win32") installVendor(where, "claude-code");
+    disconnectedOn(where);
+    prepareDirectory(where, definition("grok-build"));
+    fs.writeFileSync(destinationIn(where, definition("grok-build")), JSON.stringify({ mcpServers: { ownmcp: { command: where.command, args: ["--client-profile", "work", "--installation", installationOf(where)] } } }));
+    const started: Array<string> = [];
+    const noted = <A>(name: string, answer: A) => () => Effect.sync(() => (started.push(name), answer));
+    const seen = await onDevice(where, (client) => Effect.all({ refused: Effect.flip(connectsAs(client, "claude-code")), ended: endedIn(client) }), undefined, { answers: noted("own test", true), qualifies: noted("build", true) });
+    expect({ refused: seen.refused, ended: seen.ended, started, calls: fs.existsSync(vendorCalls(where)) }).toEqual({ refused: expect.objectContaining({ paths: ["/others"] }), ended: ["work"], started: [], calls: false });
+  });
+
+  test.skipIf(process.platform === "win32").each(["connect", "undo"] as const)("finishes the write, the comparison and the receipt of a %s whose caller goes away", async (kind) => {
+    const where = rootIn("client-connect-away");
+    const file = destinationIn(where, definition("claude-code"));
+    fs.writeFileSync(file, '{"mcpServers":{"other":{"command":"x"}}}');
+    installVendor(where, "claude-code");
+    const arrived = Deferred.makeUnsafe<void>();
+    const go = Deferred.makeUnsafe<void>();
+    const reached = (point: Point) => (point === `${kind}:asked` ? Effect.andThen(Deferred.succeed(arrived, undefined), Deferred.await(go)) : Effect.void);
+    const seen = await onDevice(
+      where,
+      (client) =>
+        Effect.gen(function* () {
+          const seen = (result: { readonly state: string }) => ({ again: result.state, receipt: "receipt" in result });
+          const ask = kind === "connect" ? Effect.map(client["client connect"]({ client: "claude-code" }), seen) : Effect.map(client["client undo"]({ client: "claude-code" }), seen);
+          const busy = { again: "entry_left", receipt: false };
+          if (kind === "undo") yield* client["client connect"]({ client: "claude-code" });
+          const caller = yield* Effect.forkChild(ask);
+          yield* Deferred.await(arrived);
+          yield* Fiber.interrupt(caller);
+          yield* Deferred.succeed(go, undefined);
+          const answer = Effect.catch(ask, (error) => (error._tag === "ClientRegistrationBusy" ? Effect.succeed(busy) : Effect.fail(error)));
+          return yield* Effect.repeat(answer, { until: ({ again }) => again !== busy.again, schedule: Schedule.spaced("50 millis") });
+        }),
+      undefined,
+      { reached },
+    );
+    expect({ ...seen, entries: Object.keys(JSON.parse(fs.readFileSync(file, "utf8")).mcpServers) }).toEqual(kind === "connect" ? { again: "already_registered", receipt: true, entries: ["other", "ownmcp"] } : { again: "removed", receipt: true, entries: ["other"] });
   });
 
   test("keeps the rights of stored profiles that name no chosen one", async () => {
