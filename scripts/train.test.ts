@@ -3,14 +3,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
-import { field, type Get } from "./github.ts";
+import { field, type Get, GitHubError } from "./github.ts";
 import type { Verdict } from "./required.ts";
 import { build, type Depot, land, type Text } from "./train.ts";
 import { membersOf, treeOf } from "./train-merges.ts";
 
 const repo = "ownmcp/ownmcp";
 const day = "2026-12-23";
-type Pull = { number: number; head: string; branch: string; repository: string; base: string; state: string; draft: boolean; merged: boolean };
+type Pull = { number: number; head: string; branch: string; repository: string; base: string; state: string; draft: boolean; merged: boolean; commit?: string };
 type Files = Readonly<Record<string, string>>;
 
 const green: Verdict = { state: "success", summary: "green" };
@@ -49,12 +49,17 @@ const world = async (root: string) => {
   const unposted = new Set<string>();
   const written: { readonly number: number; readonly subject: unknown; readonly body: unknown }[] = [];
   const printed: string[] = [];
+  const pauses: number[] = [];
   let changeLanding: Files | undefined;
 
+  const shown = ({ number, state, draft, merged, commit: landed, head, branch, repository, base }: Pull) => ({ number, state, draft, merged, merged_at: merged ? "2026-12-23T10:00:00Z" : null, merge_commit_sha: landed ?? null, head: { sha: head, ref: branch, repo: { full_name: repository } }, base: { ref: base } });
   const get: Get = async (url) => {
+    if (url === "repos/ownmcp/ownmcp/pulls?state=open&base=main&per_page=100") return { body: [...pulls.values()].filter((pull) => pull.state === "open" && pull.base === "main").map(shown), next: undefined };
+    const holds = /^repos\/ownmcp\/ownmcp\/commits\/([0-9a-f]{40})\/pulls\?per_page=100$/u.exec(url)?.[1];
+    if (holds !== undefined) return { body: [...pulls.values()].filter((pull) => pull.head === holds).map(shown), next: undefined };
     const number = Number(/^repos\/ownmcp\/ownmcp\/pulls\/(\d+)$/u.exec(url)?.[1]);
     const pull = pulls.get(number);
-    if (pull) return { body: { number, state: pull.state, draft: pull.draft, merged: pull.merged, head: { sha: pull.head, ref: pull.branch, repo: { full_name: pull.repository } }, base: { ref: pull.base } }, next: undefined };
+    if (pull) return { body: shown(pull), next: undefined };
     const [, sha, name] = /^repos\/ownmcp\/ownmcp\/commits\/([0-9a-f]{40})\/check-runs\?check_name=(\w+)&filter=latest&per_page=100$/u.exec(url) ?? [];
     if (sha !== undefined) return { body: { check_runs: (redChecks.has(`${name} ${sha}`) ? ["success", "failure"] : ["cancelled", "success"]).map((conclusion, id) => ({ id, name, conclusion })) }, next: undefined };
     const status = /^repos\/ownmcp\/ownmcp\/commits\/([0-9a-f]{40})\/status\?per_page=100$/u.exec(url)?.[1];
@@ -74,7 +79,7 @@ const world = async (root: string) => {
   const patch = async (url: string, body: unknown) => Object.assign(pulls.get(Number(url.split("/").at(-1))) ?? {}, body);
   const put = async (url: string, body: unknown) => {
     const pull = pulls.get(Number(/^repos\/ownmcp\/ownmcp\/pulls\/(\d+)\/merge$/u.exec(url)?.[1]));
-    if (pull === undefined || pull.head !== field(body, "sha") || field(body, "merge_method") !== "squash") throw new Error("GitHub answered 409.");
+    if (pull === undefined || pull.head !== field(body, "sha") || field(body, "merge_method") !== "squash") throw new GitHubError("GitHub answered 409.");
     const main = await git(remote, "rev-parse", "main");
     let tree = await git(remote, "merge-tree", "--write-tree", main, pull.head);
     if (changeLanding) {
@@ -83,13 +88,13 @@ const world = async (root: string) => {
     }
     const sha = await git(remote, "commit-tree", tree, "-p", main, "-m", String(field(body, "commit_title")), "-m", String(field(body, "commit_message")));
     await git(remote, "update-ref", "refs/heads/main", sha);
-    Object.assign(pull, { state: "closed", merged: true });
+    Object.assign(pull, { state: "closed", merged: true, commit: sha });
     written.push({ number: pull.number, subject: field(body, "commit_title"), body: field(body, "commit_message") });
     return { sha, merged: true };
   };
   const judge = async (head: string) => verdicts.get(head) ?? green;
-  const depot: Depot = { get, post, patch, put, repo, base: "main", remote, folder, own: judge, tested: judge, print: (line) => printed.push(line) };
-  return { git, remote, folder, open, push, pulls, verdicts, redChecks, unposted, written, printed, depot, main: () => git(remote, "rev-parse", "main"), branches: async () => (await git(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/train")).split("\n").filter(Boolean), change: (files: Files) => (changeLanding = files) };
+  const depot: Depot = { get, post, patch, put, repo, base: "main", remote, folder, own: judge, tested: judge, print: (line) => printed.push(line), pause: async (milliseconds) => void pauses.push(milliseconds) };
+  return { git, remote, folder, open, push, pulls, verdicts, redChecks, unposted, written, printed, pauses, depot, main: () => git(remote, "rev-parse", "main"), branches: async () => (await git(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/train")).split("\n").filter(Boolean), change: (files: Files) => (changeLanding = files) };
 };
 
 const text = (number: number): Text => ({ number, subject: `feat(engine): Land member ${number} (#${number})`, body: `I checked the text of ${number}.` });
@@ -220,6 +225,42 @@ describe("landing a train", () => {
     await build(state.depot, both(), day);
     await expect(land(state.depot, 440, texts)).rejects.toThrow(message);
     expect(state.written).toEqual([]);
+  });
+
+  const failing = (fails: (merge: number) => boolean, afterwards = false): Depot => {
+    let merges = 0;
+    const put = async (url: string, body: unknown) => {
+      const fail = fails(++merges);
+      const answer = fail && !afterwards ? undefined : await state.depot.put(url, body);
+      if (fail) throw new GitHubError("GitHub answered 502.");
+      return answer;
+    };
+    return { ...state.depot, put };
+  };
+
+  test.each<[string, (merge: number) => boolean, boolean, number]>([
+    ["GitHub refuses the first member twice", (merge) => merge <= 2, false, 2],
+    ["GitHub refuses the last member four times", (merge) => merge >= 2 && merge <= 5, false, 4],
+    ["GitHub lands a member and gives an error", (merge) => merge === 1, true, 1],
+  ])("lands each member once when %s", async (_, fails, afterwards, waits) => {
+    await build(state.depot, both(), day);
+    const tree = await treeOf(state.remote, `train/${day}-1`);
+    await land(failing(fails, afterwards), 440, [text(1), text(2)]);
+    expect(state.written.map(({ number }) => number)).toEqual([1, 2]);
+    expect(await treeOf(state.remote, "main")).toBe(tree);
+    expect(state.pauses).toHaveLength(waits);
+    expect(state.pulls.get(440)?.state).toBe("closed");
+  });
+
+  test("names what is missing after five tries, holds back a new train and lands the rest in a second run", async () => {
+    await build(state.depot, both(), day);
+    await expect(land(failing((merge) => merge >= 2), 440, [text(1), text(2)])).rejects.toThrow("GitHub answered 502.\nStop: #2 of #440 did not land. Run the same command again, it goes on from here.");
+    expect(state.pauses).toHaveLength(4);
+    await expect(build(state.depot, [{ number: 2, head: second }], day)).rejects.toThrow("Nothing was changed.\n#1 of the open train #440 has landed. Land the rest of #440 or close it.");
+    expect(await state.branches()).toEqual([`train/${day}-1`]);
+    await landBoth();
+    expect(state.written.map(({ number }) => number)).toEqual([1, 2]);
+    expect(await state.branches()).toEqual([]);
   });
 
   test("goes on after a landing that stopped halfway", async () => {

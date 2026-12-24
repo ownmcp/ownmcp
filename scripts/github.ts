@@ -19,6 +19,8 @@ export const client = (token: string, root = "https://api.github.com"): { readon
       method,
       headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "Content-Type": "application/json", "X-GitHub-Api-Version": "2022-11-28" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }).catch((error: unknown) => {
+      throw new GitHubError(`GitHub gave no answer for ${method} ${url}: ${String(error)}`);
     });
     if (!response.ok) throw new GitHubError(`GitHub answered ${response.status} for ${method} ${url}.`);
     return { body: await response.json(), next: nextLink(response.headers.get("link")) };
