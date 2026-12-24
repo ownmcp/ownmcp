@@ -14,7 +14,7 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
     case "ShareExpired":
       return { _tag: "RateLimited", reason: "shareExpired" };
     case "CoolingDown":
-      return { _tag: "Cooldown", until: instant(failure.until), untilOrigin: "provider" };
+      return { _tag: "Cooldown", until: instant(failure.until), untilOrigin: "provider", ...(failure.attempted === true ? { attempted: true } : {}) };
     case "IntentConflict":
       return { _tag: "InputInvalid", details: [{ origin: "core", text: "The intent id already names a call with other content." }], reason: "intentConflict" };
     case "RepeatInvalid":

@@ -17,7 +17,6 @@ import type { Paged, PageRule } from "./mirror-pages.ts";
 import {
   CommittedUnreadable,
   type CookieHeader,
-  type DecodeFailure,
   OriginDenied,
   type ProbeRole,
   type Proof,
@@ -29,6 +28,8 @@ import {
   type SessionRequest,
   Throttled,
   UpstreamChanged,
+  type WriteDecodeFailure,
+  type WriteRole,
 } from "./executor.ts";
 import { sameJson } from "@ownmcp/format/request";
 import type { JsonObject as ToolObject, ToolDefinition } from "./tool.ts";
@@ -166,7 +167,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
   const throttled = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean) =>
     Effect.flatMap(cooldownUntil(reply), (until) => Effect.fail(new Throttled({ operation: operation.id, until, zeroEffect })));
 
-  const mappedError = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean): Effect.Effect<never, DecodeFailure | Throttled> | undefined => {
+  const mappedError = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean): Effect.Effect<never, WriteDecodeFailure> | undefined => {
     const mapped = statusErrorOf(document, reply.status);
     if (mapped === undefined) return undefined;
     if (mapped === "SignedOut") return Effect.fail(new Rejected({ operation: operation.id, error: "SignedOut" }));
@@ -462,7 +463,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           decode: (reply, raw) =>
             Effect.flatMap(decodeRead(tokenOperation)(reply), (value) => Effect.map(routed(writeOperation, sure(inputFor(raw), "the input"), new Map<RoleName, Json>([["token", value]])), (request) => ({ value, request }))),
         };
-        const write: Role<{ readonly input: Json; readonly token: Token }, Json> = {
+        const write: WriteRole<{ readonly input: Json; readonly token: Token }, Json> = {
           request: ({ token: { request } }) => request,
           decode: (reply, { input, token: { value } }) => decodeWrite(writeOperation)(reply, sure(inputFor(input), "the input"), new Map<RoleName, Json>([["token", value]])),
         };

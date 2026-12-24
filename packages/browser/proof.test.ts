@@ -412,14 +412,27 @@ describe("the dispatcher over the proof exchange", () => {
     expect({ first: held.first, claims: held.claims, mutations: held.mutations }).toEqual({ first: checkpoint, claims: [["settled", "rejected"]], mutations: 0 });
   });
 
-  test("a write whose account is paused during the proof after the dispatch marker sends nothing, and after the resume its intent id answers that it was rejected while a new one sends once", async () => {
+  test("a write whose account is paused during the proof after the dispatch marker sends nothing, and after the resume the same intent id sends once and then gets its receipt", async () => {
     const refused: ToolResultError = { _tag: "AccountPaused" };
     const alone = await written(signedInA, probeAt(origin), false, beforeWrite.length + 1);
-    const resumed = await written(signedInA, probeAt(origin), false, beforeWrite.length + 1, { intents: ["intent-1", "intent-2"], answers: [...beforeWrite, signedInA, reply(201, {})] });
+    const resumed = await written(signedInA, probeAt(origin), false, beforeWrite.length + 1, { intents: ["intent-1", "intent-1"], answers: [...beforeWrite, signedInA, reply(201, {})] });
     expect({ alone, resumed: { first: resumed.first, later: resumed.later, claims: resumed.claims, mutations: resumed.mutations } }).toEqual({
       alone: { first: refused, again: undefined, later: [], claims: [["settled", "rejected"]], attempts: [{ state: "rejected", retry: "as_is" }], history: ["sessionLost"], mutations: 0 },
-      resumed: { first: refused, later: [{ duplicateOf: expect.any(String), outcome: "rejected" }, { status: 201 }], claims: [["settled", "rejected"], ["settled", "committed"]], mutations: 1 },
+      resumed: { first: refused, later: [{ status: 201 }, { duplicateOf: expect.any(String), outcome: "committed" }], claims: [["settled", "rejected"], ["settled", "committed"]], mutations: 1 },
     });
+  });
+
+  test("a write stopped by its proof or its lost Chrome after the dispatch marker sends nothing, and the same intent id sends once", async () => {
+    const outcomeOf = async (proofInWrite: Answer) => {
+      const { first, later, attempts, mutations } = await written(proofInWrite, probeAt(origin), false, Number.POSITIVE_INFINITY, { intents: ["intent-1", "intent-1"], answers: [...beforeWrite, signedInA, reply(201, {})] });
+      return { first, later, stored: attempts.map((attempt) => attempt?.state), mutations };
+    };
+    const once = (first: ToolResultError): Awaited<ReturnType<typeof outcomeOf>> => ({ first, later: [{ status: 201 }, { duplicateOf: expect.any(String), outcome: "committed" }], stored: ["rejected", "committed"], mutations: 1 });
+    expect({
+      signedOut: await outcomeOf(reply(401, { error: "signed-out" })),
+      redirected: await outcomeOf({ kind: "redirected" }),
+      pipeLost: await outcomeOf("pipeLost"),
+    }).toEqual({ signedOut: once({ _tag: "SignedOut" }), redirected: once({ _tag: "Redirected" }), pipeLost: once({ _tag: "SessionUnavailable" }) });
   });
 
   test("a proof that outlasts the time ceiling inside the write leaves the outcome unknown with no mutation", async () => {

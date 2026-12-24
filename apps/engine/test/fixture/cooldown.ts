@@ -5,7 +5,7 @@ import { type Answer, composed, composedBehindFront, field } from "./harness.ts"
 
 const refusalOf = ({ error, meta }: Answer) => {
   const action = field(meta, "nextAction");
-  return { error, next: field(action, "kind"), until: field(action, "until") };
+  return { error, next: field(action, "kind"), until: field(action, "until") ?? field(action, "after") };
 };
 
 describe("cooldowns of a signed-in account through its Chrome", () => {
@@ -36,7 +36,7 @@ describe("cooldowns of a signed-in account through its Chrome", () => {
     expect(Date.parse(String(until)) - start).toBeWithin(600_000, 660_000);
   }, 120_000);
 
-  test("a write answered 429 is rejected only with the token of its own attempt, stays unknown otherwise, and is never sent again after the deadline or a restart", async () => {
+  test("a write answered 429 asks for the user only with the token of its own attempt, stays unknown otherwise, and is never sent again after the deadline or a restart", async () => {
     const time = shifted();
     const start = Date.parse("2027-03-10T10:00:00.000Z");
     const minute = (count: number) => time.at(new Date(start + count * 60_000).toISOString());
@@ -50,7 +50,8 @@ describe("cooldowns of a signed-in account through its Chrome", () => {
         await Effect.runPromise(site.reply("send", [reply]));
         const { value, requests } = await sent(() => write(reply));
         const held = await sent(() => call("get_conversation", { id: "c-2", fresh: true }));
-        first.push({ error: value.error, sends: requests.send, held: held.value.error, reads: held.requests });
+        const { next, until } = refusalOf(value);
+        first.push({ error: value.error, next, wait: typeof until, sends: requests.send, held: refusalOf(held.value).next, reads: held.requests });
       }
       minute(10);
       await restart();
@@ -62,15 +63,16 @@ describe("cooldowns of a signed-in account through its Chrome", () => {
       const { effects } = await Effect.runPromise(site.count("send"));
       return { first, again, effects, outcomes: await outcomes() };
     });
-    const held = { sends: 1, held: "Cooldown", reads: {} };
+    const held = { sends: 1, held: "wait_until", reads: {} };
+    const unknown = { error: "OutcomeUnknown", next: "check_outcome", wait: "undefined" as const, ...held };
     expect(seen).toEqual({
       first: [
-        { error: "Cooldown", ...held },
-        { error: "OutcomeUnknown", ...held },
-        { error: "OutcomeUnknown", ...held },
-        { error: "OutcomeUnknown", ...held },
+        { error: "Cooldown", next: "ask_before_new_attempt", wait: "string", ...held },
+        unknown,
+        unknown,
+        unknown,
       ],
-      again: { value: ["rejected", "OutcomeUnknown", "OutcomeUnknown", "OutcomeUnknown"], requests: {}, proved: false },
+      again: { value: ["AttemptRejected", "OutcomeUnknown", "OutcomeUnknown", "OutcomeUnknown"], requests: {}, proved: false },
       effects: 0,
       outcomes: ["rejected", "maybe_committed", "maybe_committed", "maybe_committed"],
     });

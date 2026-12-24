@@ -34,6 +34,7 @@ export const NextAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("check_outcome") }),
   Schema.Struct({ kind: Schema.Literal("call_again") }),
   Schema.Struct({ kind: Schema.Literal("ask_the_user") }),
+  Schema.Struct({ kind: Schema.Literal("ask_before_new_attempt"), after: Schema.optionalKey(Instant) }),
   Schema.Struct({ kind: Schema.Literal("read_current_settings"), ...ReadCurrent }),
 ]).pipe(Schema.toTaggedUnion("kind"));
 
@@ -47,10 +48,11 @@ export const CatalogError = Schema.Union([
   Schema.TaggedUnion({
     SignedOut: {},
     InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)), read: Schema.optionalKey(SettingsRead), reason: Schema.optionalKey(InputInvalidReason) },
-    Cooldown: Deadline,
+    Cooldown: { ...Deadline, attempted: Schema.optionalKey(Schema.Literal(true)) },
     OriginDenied: {},
     UpstreamChanged: { derived: Schema.optionalKey(Schema.String) },
     OutcomeUnknown: {},
+    AttemptRejected: {},
     DeviceOffline: {},
     RecordingOff: {},
     Redirected: {},
@@ -157,7 +159,11 @@ export const catalog = {
     details: (error) => ("reason" in error ? engineText(reasons[error.reason]) : []),
     next: (error) => ("reason" in error ? askTheUser() : waitUntil(error.opensAt)),
   },
-  Cooldown: { code: "cooldown", summary: "The site asked the device to slow down.", next: waitUntil },
+  Cooldown: {
+    code: "cooldown",
+    summary: "The site asked the device to slow down.",
+    next: ({ attempted, until, untilOrigin }) => (attempted === true ? { kind: "ask_before_new_attempt", after: until } : waitUntil({ until, untilOrigin })),
+  },
   OriginDenied: { code: "origin_denied", summary: "The request would reach an origin the recipe does not declare.", next: repairIntegration },
   UpstreamChanged: {
     code: "upstream_changed",
@@ -166,6 +172,11 @@ export const catalog = {
     next: repairIntegration,
   },
   OutcomeUnknown: { code: "outcome_unknown", summary: "The call may have taken effect, but its result is not available.", next: checkOutcome },
+  AttemptRejected: {
+    code: "attempt_rejected",
+    summary: "The first attempt was refused. This intent id never sends again.",
+    next: () => ({ kind: "ask_before_new_attempt" }),
+  },
   DeviceOffline: { code: "device_offline", summary: "The device does not answer.", next: askTheUser },
   RecordingOff: { code: "recording_off", summary: "Recording is switched off for this client.", next: askTheUser },
   Redirected: { code: "redirected", summary: "The site redirected the request.", next: repairIntegration },
@@ -244,6 +255,10 @@ const instructions: { readonly [K in NextAction["kind"]]: (action: Extract<NextA
   check_outcome: () => "Check the outcome of this attempt through its journal entry or receipt. Do not send the call again while its outcome is unknown.",
   call_again: () => "Call again once without asking the user first, and after a second failure stop and ask the user.",
   ask_the_user: () => "Ask the user to act at the device, then call again.",
+  ask_before_new_attempt: ({ after }) =>
+    after === undefined
+      ? "Ask the user. Call again only if they clearly want a new attempt, with a new intent id."
+      : `Wait until ${DateTime.formatIso(after)}. Then check whether the change is already on the site. Call again only if the change is missing and the user clearly agrees, with a new intent id.`,
   read_current_settings: (action) => `Read the current settings through ${action.read}, then edit from the revision it returns.`,
 };
 

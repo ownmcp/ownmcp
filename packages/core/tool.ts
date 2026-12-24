@@ -35,7 +35,7 @@ export type WriteTool = Described & { readonly annotations: WriteAnnotations; re
 
 export type ToolDefinition = ReadTool | WriteTool;
 
-export const Receipt = Schema.Struct({ duplicateOf: Schema.String, outcome: Schema.Literals(["committed", "rejected", "not_sent"]) });
+export const Receipt = Schema.Struct({ duplicateOf: Schema.String, outcome: Schema.Literal("committed") });
 
 export type Receipt = typeof Receipt.Type;
 

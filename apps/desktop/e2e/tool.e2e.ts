@@ -574,7 +574,7 @@ test("the next Run after a refusal by the site sends the change once more and sh
   expect(await writes(page)).toHaveLength(2);
 });
 
-test("Run on an account that is still paused asks about the last try, tries once more and shows the pause again", async ({ page }) => {
+test("Run on an account that is still paused tries the same change once more and shows the pause again", async ({ page }) => {
   await openSend(page);
   await pause(page, true);
   await run(page).click();
@@ -583,12 +583,11 @@ test("Run on an account that is still paused asks about the last try, tries once
   await hold(page);
   await run(page).click();
   await release(page);
-  await called(page, 3);
+  await called(page, 2);
   await expect(run(page)).toBeEnabled();
   await expect(alert(page)).toHaveText(pausedText);
-  const [first, asked, tried, ...more] = await calls(page);
-  expect(asked?.intentId).toBe(first?.intentId);
-  expect(tried?.intentId).not.toBe(first?.intentId);
+  const [first, second, ...more] = await calls(page);
+  expect(second).toEqual(first);
   expect(more).toEqual([]);
   expect(await writes(page)).toEqual([]);
 });
@@ -715,9 +714,7 @@ test("Run after a signed-out refusal on the only account sends nothing and asks 
   expect(await writes(page)).toEqual([]);
 });
 
-test("Run after a visit to Settings during a paused run sends nothing and asks once a second account is connected", async ({ page }) => {
-  await openOnOnlyAccount(page);
-  await pause(page, true);
+const leaveDuringRun = async (page: Page) => {
   await hold(page);
   await run(page).click();
   await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBe(1);
@@ -727,10 +724,28 @@ test("Run after a visit to Settings during a paused run sends nothing and asks o
     window.ownmcpShell.holding = [];
   });
   await connect(page, two);
+};
+
+test("Run after a visit to Settings during a paused run sends the change once, to the account of that run, with a second account connected", async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await pause(page, true);
+  await leaveDuringRun(page);
+  expect(await writes(page)).toEqual([]);
+  await expect(selector(page)).toHaveText("Alex Consulting");
+  await run(page).click();
+  await expect(result(page)).toContainText('"c-1-m2"');
+  expect((await writes(page)).map(({ account }) => account)).toEqual(["alex-morgan-consulting"]);
+});
+
+test("Run after a visit to Settings during a refused run sends nothing more and asks once a second account is connected", async ({ page }) => {
+  await openOnOnlyAccount(page);
+  await settling(page, refused);
+  await leaveDuringRun(page);
+  await settling(page, null);
   await run(page).click();
   await expect(selector(page)).toHaveText("Choose an account");
   await expect(run(page)).toHaveAccessibleDescription(reason);
-  expect(await writes(page)).toEqual([]);
+  expect(await writes(page)).toHaveLength(1);
 });
 
 test("a Run that still waits when the person leaves the page sends nothing and leaves no account behind for the next visit", async ({ page }) => {

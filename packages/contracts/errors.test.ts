@@ -51,6 +51,7 @@ describe("the error catalog", () => {
       StoreRefused: "store_refused",
       AccountCheckpoint: "account_checkpoint",
       RequestDenied: "request_denied",
+      AttemptRejected: "attempt_rejected",
       NameInUse: "name_in_use",
       InvalidConfig: "invalid_config",
       ConfigUnreadable: "config_unreadable",
@@ -202,7 +203,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(44 * 44);
+    expect(pairs).toHaveLength(45 * 45);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning")
@@ -253,6 +254,28 @@ describe("the storage, network, session and settings classes", () => {
       text: [
         "NetworkUnavailable (network_unavailable): The site gave no answer, and the call had no effect. The user can check the device's internet connection or the site.",
         "Engine advice: Call again once without asking the user first, and after a second failure stop and ask the user.",
+      ],
+    });
+  });
+
+  test("tells a caller whose first attempt was refused that this intent id never sends again and to ask the user before a new attempt", () => {
+    const result = toToolResult({ _tag: "AttemptRejected" });
+    expect({ meta: result._meta[errorMeta], text: lines({ _tag: "AttemptRejected" }) }).toEqual({
+      meta: { class: "AttemptRejected", code: "attempt_rejected", nextAction: { kind: "ask_before_new_attempt" } },
+      text: [
+        "AttemptRejected (attempt_rejected): The first attempt was refused. This intent id never sends again.",
+        "Engine advice: Ask the user. Call again only if they clearly want a new attempt, with a new intent id.",
+      ],
+    });
+  });
+
+  test("tells a caller whose write was throttled by the site to wait, to look for the change there and to call again only with the consent of the user", () => {
+    const error: ToolResultError = { _tag: "Cooldown", until: DateTime.makeUnsafe("2026-11-27T09:30:00.000Z"), untilOrigin: "provider", attempted: true };
+    expect({ meta: toToolResult(error)._meta[errorMeta], text: lines(error) }).toEqual({
+      meta: { class: "Cooldown", code: "cooldown", nextAction: { kind: "ask_before_new_attempt", after: "2026-11-27T09:30:00.000Z" } },
+      text: [
+        "Cooldown (cooldown): The site asked the device to slow down.",
+        "Engine advice: Wait until 2026-11-27T09:30:00.000Z. Then check whether the change is already on the site. Call again only if the change is missing and the user clearly agrees, with a new intent id.",
       ],
     });
   });

@@ -98,7 +98,7 @@ const frontOver = (origin: string) => {
 
 export type Front = ReturnType<typeof frontOver>;
 
-const arrival = (reached: Promise<void>) => (call: Promise<unknown>) =>
+export const arrival = (reached: Promise<void>) => (call: Promise<unknown>) =>
   Promise.race([
     reached,
     call.then(() => {

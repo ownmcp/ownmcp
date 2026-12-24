@@ -18,7 +18,7 @@ const peers = ["Pat", "Lee", "Kim", "Max", "Sam", "Ari", "Jo", "Noa", "Rae", "Ta
 
 export type WriteOperation = "send" | "transport";
 
-export type HeldOperation = WriteOperation | "held" | "alternate" | "status";
+export type HeldOperation = WriteOperation | "compose" | "held" | "alternate" | "status";
 
 export type Operation = WriteOperation | "page" | "session" | "conversations" | "conversation" | "search" | "messages" | "compose" | "receipt" | "limited" | "redirect" | "probe" | "alternate" | "worker" | "stream" | "held" | "download" | "status" | "stations" | "seen";
 
@@ -112,7 +112,7 @@ export const makeState = Effect.sync(() => {
   const receipts = new Map<string, Receipt>();
   const tokens = new Map<string, { readonly account: AccountId; readonly conversationId: string; readonly spent: boolean }>();
   const connections = new WeakSet<object>();
-  const armed = { misdirections: 0, drops: 0, secondOriginRequests: 0 };
+  const armed: { misdirections: number; drops: number; repeatsAfter: string | undefined; secondOriginRequests: number } = { misdirections: 0, drops: 0, repeatsAfter: undefined, secondOriginRequests: 0 };
   const secondOriginPaths: string[] = [];
   const streamEnds = { cancelled: 0, completed: 0 };
 
@@ -250,6 +250,11 @@ export const makeState = Effect.sync(() => {
       armed.drops -= 1;
       return true;
     }),
+    limitRepeats: (retryAfter: string) =>
+      Effect.sync(() => {
+        armed.repeatsAfter = retryAfter;
+      }),
+    repeatsAfter: Effect.sync(() => armed.repeatsAfter),
   };
 });
 
