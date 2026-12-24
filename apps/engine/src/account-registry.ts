@@ -7,7 +7,7 @@ import { type Account, firstConnection, next } from "@ownmcp/core/account";
 import type { AccountIdentity } from "@ownmcp/mirror/fence";
 import { nodeHost } from "@ownmcp/mirror/storage";
 import { Effect, Layer, Result, Stream, SubscriptionRef } from "effect";
-import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Known, type Publication, type Registered, stateOf, unreadRegistry } from "./accounts.ts";
+import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Recorded, type Registered, stateOf, unreadRegistry } from "./accounts.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { FenceStore } from "./platform.ts";
 import { system } from "./system.ts";
@@ -183,7 +183,7 @@ const enrolledIn = (rows: ReadonlyArray<Registered>, identities: ReadonlyArray<A
     return [{ account, integration, connection: held.connection, paused: held._tag === "Paused", bindings: identity?.bindings ?? [], folder: identity?.folder }];
   });
 
-const knownIn = ({ account, integration, number, placement, held }: Registered, identities: ReadonlyArray<AccountIdentity>): Known => {
+const knownIn = ({ account, integration, number, placement, held }: Registered, identities: ReadonlyArray<AccountIdentity>): Recorded => {
   const label = identities.find((known) => known.account === account)?.label ?? "";
   return { account, integration, number, placement, state: stateOf(held), ...(label === "" ? {} : { label }) };
 };

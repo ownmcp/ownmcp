@@ -139,6 +139,8 @@ export const foldersIn = (root: string) => namesIn(path.join(root, "browser")).m
 
 export const storesIn = (root: string) => namesIn(mirrorLayout(root).root);
 
+export const filledStoresIn = (root: string) => storesIn(root).filter((account) => readdirSync(mirrorLayout(root).directoryOf(account), { recursive: true, withFileTypes: true }).some((entry) => entry.isFile()));
+
 export const keysIn = (root: string) => [...new Set(namesIn(path.join(root, "keys")).flatMap((name) => /^mirror-(.+)-[^-]+\.key$/.exec(name)?.[1] ?? []))].toSorted();
 
 export const inFenceFile = (root: string, text: string) => {
