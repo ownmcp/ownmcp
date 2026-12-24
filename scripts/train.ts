@@ -193,23 +193,35 @@ export const land = async (depot: Depot, number: number, texts: readonly Text[],
   print(`${base} ${after} has the expected tree ${expected}. #${number} is closed.`);
 };
 
-export const close = async (depot: Depot, number: number): Promise<void> => {
-  const { get, post, patch, repo, base, remote, folder, tested, print } = depot;
-  const train = await readPull(depot, number);
-  if (train.state !== "open" || train.base !== base || !isTrain(repo, train.branch, train.repository)) throw new TrainError(`#${number} is no open train into ${base}.`);
-  const members = (await membersOf(folder, await fetched(depot, [train.head]), train.head)) ?? [];
-  const green = (await tested(train.head)).state === "success";
-  await patch(`repos/${repo}/pulls/${number}`, { state: "closed" });
-  await $`git push -q ${remote} --delete ${train.branch}`.cwd(folder);
-  print(`#${number} is closed.`);
-  if (!green) return;
-  for (const member of members) {
-    const run = field((await get(`repos/${repo}/actions/workflows/dependency-review.yml/runs?head_sha=${member}&per_page=1`)).body, "workflow_runs");
-    const id = Array.isArray(run) ? field(run[0], "id") : undefined;
-    if (typeof id !== "number") throw new TrainError(`${member} is still green by #${number}: GitHub holds no dependency review of it to start again.`);
-    await post(`repos/${repo}/actions/runs/${id}/rerun`, {});
-    print(`${member} gets a new verdict without #${number}.`);
+const reviewedAgain = async (depot: Depot, number: number, member: string): Promise<readonly string[]> => {
+  const { get, post, repo, print } = depot;
+  try {
+    if (!(await posted(depot, member)).summary.startsWith(`required is success: Train #${number}:`)) return [];
+    const runs = field((await get(`repos/${repo}/actions/workflows/dependency-review.yml/runs?head_sha=${member}&per_page=1`)).body, "workflow_runs");
+    const run: unknown = Array.isArray(runs) ? runs[0] : undefined;
+    const id = field(run, "id");
+    if (typeof id !== "number") throw new GitHubError("GitHub holds no dependency review of it to start again.");
+    if (field(run, "status") === "completed") await post(`repos/${repo}/actions/runs/${id}/rerun`, {});
+    print(`${member} gets a new verdict without #${number}. It stays green until its dependency review has started again. Do not merge it before.`);
+    return [];
+  } catch (error) {
+    if (!(error instanceof GitHubError)) throw error;
+    return [`${member} is still green by #${number}: ${error.message}`];
   }
+};
+
+export const close = async (depot: Depot, number: number): Promise<void> => {
+  const { patch, repo, base, remote, folder, print } = depot;
+  const train = await readPull(depot, number);
+  if (train.base !== base || !isTrain(repo, train.branch, train.repository)) throw new TrainError(`#${number} is no train into ${base}.`);
+  const main = await fetched(depot, [train.head]);
+  const merges = (await $`git log --first-parent --merges --format=%P ${`${main}..${train.head}`}`.cwd(folder).text()).split("\n").filter(Boolean);
+  if (train.state === "open") await patch(`repos/${repo}/pulls/${number}`, { state: "closed" });
+  print(`#${number} is closed.`);
+  const problems = await Promise.all(merges.flatMap((parents) => parents.split(" ").slice(1)).toReversed().map((member) => reviewedAgain(depot, number, member)));
+  const branch = `refs/heads/${train.branch}`;
+  if ((await $`git ls-remote ${remote} ${branch}`.cwd(folder).text()).startsWith(`${train.head}\t`)) await $`git push -q ${remote} --delete ${branch}`.cwd(folder);
+  if (problems.flat().length > 0) throw new TrainError([...problems.flat(), "Run the same command again, it goes on from here."].join("\n"));
 };
 
 const usage = `Usage:
