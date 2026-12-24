@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
-import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect";
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope, SubscriptionRef } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { NoAnswer, Refused } from "../../../packages/browser/errors.ts";
 import { locate } from "../../../packages/browser/locator.ts";
@@ -43,6 +43,7 @@ import {
   watching,
   withJournal,
 } from "./platform-engine.ts";
+import { assistantAt, chromeAs, closeAll, grantedIn, joinedIn, startedOn } from "./registered-accounts.ts";
 
 const directories: Array<string> = [];
 
@@ -1928,6 +1929,221 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
       ],
     });
   }, 120_000);
+});
+
+describe("an account that rests or leaves", () => {
+  const leased = (site: FixtureSite["Service"], hold: (launch: number) => Effect.Effect<void> = () => Effect.void) =>
+    Effect.gen(function* () {
+      const started: Array<{ readonly account: string; readonly pid: number }> = [];
+      const instrument: Instrument = (account, chrome) =>
+        Effect.gen(function* () {
+          started.push({ account, pid: chrome.pid });
+          if (account === "a") yield* hold(started.filter((launch) => launch.account === "a").length);
+          return chrome;
+        });
+      const source = sourceOf(["a", "b"]);
+      const lease = Context.get(yield* Layer.build(chromeEnrolment(temporary("ownmcp-browsers-"), source, instrument).enrolment), AccountLease);
+      const read = (account: string) =>
+        Effect.map(
+          Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf(account).acquire(site.origin), (executor) => executor.read({ account, operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })))),
+          outcomeOf,
+        );
+      const running = (account: string) => started.some((launch) => launch.account === account && alive(launch.pid));
+      const gone = SubscriptionRef.update(source, (rows) => rows.filter(({ account }) => account !== "a"));
+      const pausing = (paused: boolean) => SubscriptionRef.update(source, (rows) => rows.map((row) => (row.account === "a" ? { ...row, paused } : row)));
+      const endsSoon = Effect.map(Effect.promise(() => until(() => !running("a"), 10_000)), () => !running("a"));
+      return { lease, read, running, gone, pausing, endsSoon, starts: () => started.filter(({ account }) => account === "a").length };
+    });
+
+  test("a rest ends the Chrome of a paused a alone, the next read of a starts a new one, a rest that a resume overtakes leaves it, and one beside the sign-in window of a ends the Chrome of a once the window closes", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, read, running, pausing, endsSoon, starts } = yield* leased(site);
+        const first = [yield* read("a"), yield* read("b")];
+        yield* pausing(true);
+        yield* lease.rest("a");
+        const resting = { a: running("a"), b: running("b"), starts: starts() };
+        yield* pausing(false);
+        const next = { read: yield* read("a"), starts: starts() };
+        yield* lease.rest("a");
+        const resumed = running("a");
+        const scope = yield* Scope.make();
+        const window = yield* Scope.provide(lease.window("a", site.origin), scope);
+        yield* pausing(true);
+        yield* lease.rest("a");
+        const beside = { running: running("a"), ended: Option.isSome(yield* Effect.timeoutOption(window.ended, "1 second")) };
+        yield* Scope.close(scope, Exit.void);
+        return { first, resting, next, resumed, beside, closed: yield* endsSoon };
+      }),
+    );
+    expect(observed).toEqual({ first: [200, 200], resting: { a: false, b: true, starts: 1 }, next: { read: 200, starts: 2 }, resumed: true, beside: { running: true, ended: false }, closed: true });
+  }, 120_000);
+
+  test("a pause and a resume beside the open sign-in window of a leave its reads and its Chrome as they are without them", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, read, running, pausing } = yield* leased(site);
+        yield* read("a");
+        const scope = yield* Scope.make();
+        yield* Scope.provide(lease.window("a", site.origin), scope);
+        const before = yield* read("a");
+        yield* pausing(true);
+        yield* lease.rest("a");
+        yield* pausing(false);
+        const after = yield* read("a");
+        yield* Scope.close(scope, Exit.void);
+        yield* Effect.sleep("2 seconds");
+        return { before, after, kept: running("a") };
+      }),
+    );
+    const read = process.platform === "darwin" ? 200 : "SessionUnavailable";
+    expect(observed).toEqual({ before: read, after: read, kept: process.platform === "darwin" });
+  }, 120_000);
+
+  test("a Chrome that starts for a paused a ends after its work, for the question who is signed in and for a sign-in window, and stays for the question once a is resumed", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, running, pausing, endsSoon, starts } = yield* leased(site);
+        yield* pausing(true);
+        const asked = [(yield* lease.identify("a")).size > 0, yield* endsSoon, starts()];
+        const scope = yield* Scope.make();
+        yield* Scope.provide(lease.window("a", site.origin), scope);
+        const opened = running("a");
+        yield* Scope.close(scope, Exit.void);
+        const closed = yield* endsSoon;
+        yield* pausing(false);
+        yield* lease.identify("a");
+        yield* Effect.sleep("2 seconds");
+        return { asked, opened, closed, resumed: running("a") };
+      }),
+    );
+    expect(observed).toEqual({ asked: [true, true, 1], opened: true, closed: true, resumed: true });
+  }, 120_000);
+
+  test("a rest waits for a request that still runs, which gets its answer, and then ends the Chrome of a", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, read, running, pausing } = yield* leased(site);
+        const hold = yield* site.hold("held", "before");
+        const reading = yield* Effect.forkChild(read("a"));
+        yield* hold.reached;
+        yield* pausing(true);
+        const resting = yield* Effect.forkChild(lease.rest("a"));
+        yield* Effect.sleep("1 second");
+        const early = { running: running("a"), rested: resting.pollUnsafe() !== undefined };
+        yield* hold.release;
+        const answer = yield* Fiber.join(reading);
+        yield* Fiber.join(resting);
+        return { early, answer, after: running("a") };
+      }),
+    );
+    expect(observed).toEqual({ early: { running: true, rested: false }, answer: 200, after: false });
+  }, 120_000);
+
+  test.skipIf(process.platform === "win32")("a send_message in the pipe of a held Chrome when its account is disconnected ends with OutcomeUnknown and stays maybe_committed, also when that Chrome goes on", async () => {
+    const root = temporary("ownmcp-browsers-");
+    const [account = ""] = await joinedIn(root, 1);
+    grantedIn(root, { [account]: "readWrite" });
+    const sending = Promise.withResolvers<number>();
+    const carriesText = (params: object = {}) => ['"send":true', "in the pipe"].every((part) => String(Reflect.get(params, "expression")).includes(part));
+    const watch = watching((_, chrome) => (method, params, ...rest) =>
+      Effect.suspend(() => {
+        if (method === "Runtime.evaluate" && carriesText(params)) {
+          chromes.push(chrome.pid);
+          process.kill(chrome.pid, "SIGSTOP");
+          sending.resolve(chrome.pid);
+        }
+        return chrome.call(method, params, ...rest);
+      }),
+    );
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const hold = yield* site.hold("send", "after");
+        return yield* Effect.promise(async () => {
+          try {
+            const { target } = await startedOn(root, chromeAs(root, "a", sessionOf, watch.instrument));
+            const { outcome } = await assistantAt(target);
+            const intentId = "i-1";
+            const answer = outcome("send_message", { account, conversation: "c-1", text: "in the pipe", intentId });
+            const pid = await sending.promise;
+            const leaving = callAction(target, "account disconnect", { account });
+            await Bun.sleep(6_000);
+            process.kill(pid, "SIGCONT");
+            const left = await leaving;
+            return { left, answer: await answer, attempt: await outcome("ownmcp_attempt_show", { tool: "send_message", account, intentId }), ended: !alive(pid) };
+          } finally {
+            await Effect.runPromise(hold.release);
+            await closeAll();
+          }
+        });
+      }),
+    );
+    expect(observed).toEqual({ left: { account, state: "disconnected" }, answer: "OutcomeUnknown", attempt: expect.objectContaining({ state: "maybe_committed" }), ended: true });
+  }, 120_000);
+
+  test("a that leaves between two reads loses its Chrome and gets no new one, and b keeps its own", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, read, running, gone, starts } = yield* leased(site);
+        const first = [yield* read("a"), yield* read("b")];
+        yield* gone;
+        yield* lease.retire("a");
+        const after = { a: running("a"), b: running("b") };
+        return { first, after, reads: [yield* read("a"), yield* read("b")], starts: starts() };
+      }),
+    );
+    expect(observed).toEqual({ first: [200, 200], after: { a: false, b: true }, reads: ["SessionUnavailable", 200], starts: 1 });
+  }, 120_000);
+
+  test("a that leaves loses its open sign-in window and its Chrome, gets no new window, and b keeps its Chrome", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, read, running, gone } = yield* leased(site);
+        const first = [yield* read("a"), yield* read("b")];
+        const window = yield* lease.window("a", site.origin);
+        yield* gone;
+        yield* lease.retire("a");
+        const after = { a: running("a"), b: running("b"), ended: yield* window.ended };
+        return { first, after, reads: [yield* read("a"), yield* read("b")], again: (yield* Effect.flip(lease.window("a", site.origin)))._tag };
+      }),
+    );
+    expect(observed).toEqual({ first: [200, 200], after: { a: false, b: true, ended: "scopeClosed" }, reads: ["SessionUnavailable", 200], again: "SessionUnavailable" });
+  }, 120_000);
+
+  for (const launch of process.platform === "darwin" ? [1] : [1, 2]) {
+    test(`a that leaves while its sign-in window opens, at the start of Chrome number ${launch}, gets no window and leaves no Chrome`, async () => {
+      const observed = await withSite(
+        Effect.gen(function* () {
+          const site = yield* FixtureSite;
+          const reached = yield* Deferred.make<void>();
+          const released = yield* Deferred.make<void>();
+          const { lease, running, gone } = yield* leased(site, (at) => (at === launch ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(released)) : Effect.void));
+          const scope = yield* Scope.make();
+          const opening = yield* Effect.forkChild(Effect.exit(Scope.provide(lease.window("a", site.origin), scope)));
+          yield* Deferred.await(reached);
+          yield* gone;
+          const leaving = yield* Effect.forkChild(lease.retire("a"));
+          yield* Effect.sleep("500 millis");
+          yield* Deferred.succeed(released, undefined);
+          yield* Fiber.join(leaving);
+          const exit = yield* Fiber.join(opening);
+          const opened = Exit.isSuccess(exit) ? "opened" : Option.match(Exit.findErrorOption(exit), { onNone: () => "interrupted", onSome: ({ _tag }) => _tag });
+          yield* Effect.sleep("2 seconds");
+          const left = running("a");
+          yield* Scope.close(scope, Exit.void);
+          return { opened, left };
+        }),
+      );
+      expect(observed).toEqual({ opened: "SessionUnavailable", left: false });
+    }, 120_000);
+  }
 });
 
 describe("an anonymous account across Chrome generations", () => {

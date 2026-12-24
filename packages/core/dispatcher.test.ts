@@ -308,6 +308,15 @@ describe("the current authority at the four points of a dispatch", () => {
     expect(observed).toEqual({ outcome: unknownOutcome, mutations: 1, claims: [["settled", "committed"]] });
   });
 
+  test("an account that leaves in the reply gives a write its result as long as the grant covers it, and withholds that of a read", async () => {
+    const leaving = (left: Authorities, tool: Tools["name"], input: Json) => {
+      const { answer, bound } = revoking(({ effect }) => tool === "conversation_read" || effect === "write");
+      return staged(answer, ({ call }) => call(tool, input), {}, { ...bound, afterSend: fencedBy(Effect.succeed(left)) });
+    };
+    const written = { text: "hello", intentId: "intent-1" };
+    expect([await leaving(granted, "message_send", written), await leaving(revoked, "message_send", written), await leaving(granted, "conversation_read", {})]).toEqual([{ result: { text: "sent" } }, unknownOutcome, denied]);
+  });
+
   test("D4: the owner writes in the owner scope with no grant", async () => {
     const owned: Authorities = { principal: owner, accounts: granted.accounts, tools: granted.tools };
     const observed = await staged(
@@ -2863,5 +2872,43 @@ describe("a marker commit that fails and a committed value outside the output", 
       ),
     );
     expect(observed).toEqual({ outcome: unknownOutcome, mutations: 1, shown: Result.succeed({ state: "committed", receipt: true, value: null }), stored: false });
+  });
+});
+
+describe("a write without a sign-in", () => {
+  test("ends as not sent before any browser, names the sign-in before a used-up limit and uses up nothing, and a repeated write still has its receipt", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const lease = leasing(origin.executor);
+        const writing = <A>(signedOut: boolean, limits: Limits, use: (write: (input: Json) => Effect.Effect<Called>) => Effect.Effect<A>) =>
+          Effect.scoped(
+            Effect.flatMap(
+              makeDispatcher<typeof send>(journal, settingsOf(limits, always), { message_send: { ...writeBinding, signedOut } }, session).pipe(Effect.provideService(ExecutorLease, lease.service), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones))),
+              (dispatcher) => use((input) => callOf(dispatcher)("message_send", input)),
+            ),
+          );
+        const first = yield* writing(false, limitsOf(), (write) => write({ text: "hello", intentId: "intent-1" }));
+        const before = (yield* ledger(journal, sends)).spent;
+        yield* advance(1);
+        const [repeated, unsent] = yield* writing(true, limitsOf(), (write) => Effect.all([write({ text: "hello", intentId: "intent-1" }), write({ text: "bye", intentId: "intent-2" })]));
+        const after = (yield* ledger(journal, sends)).spent;
+        const limited = yield* writing(true, limitsOf({ classLimit: 0 }), (write) => write({ text: "later" }));
+        const [written] = yield* Effect.orDie(journal.claims);
+        return { first, repeated, id: written?.id ?? "", unsent, limited, used: JSON.stringify(after) === JSON.stringify(before) ? "nothing" : { before, after }, acquired: lease.acquired(), claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toMatchObject({
+      first: { result: { text: "sent" } },
+      repeated: { result: { duplicateOf: observed.id, outcome: "committed" } },
+      unsent: { error: { class: "SignedOut" } },
+      limited: { error: { class: "SignedOut" } },
+      used: "nothing",
+      acquired: 1,
+      claims: [
+        ["settled", "committed"],
+        ["released", "not_sent"],
+      ],
+    });
   });
 });

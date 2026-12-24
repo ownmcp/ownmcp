@@ -95,7 +95,7 @@ export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T
 
 export type WhileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | AccountPaused, R>;
 
-export type Session = { readonly account: string; readonly scope: Scope; readonly authorities: Fenced; readonly whileOpen?: WhileOpen };
+export type Session = { readonly account: string; readonly scope: Scope; readonly authorities: Fenced; readonly afterSend?: Fenced; readonly whileOpen?: WhileOpen };
 
 export const region =
   (hold: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>, read: Effect.Effect<Authorities, GrantDenied>): Fenced =>
@@ -440,8 +440,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
 
     const checked = (current: Authorities, tool: string, effect: Access): Effect.Effect<void, Withdrawn> => (holds(current, tool, effect) ? Effect.void : Effect.fail(new Withdrawn()));
 
-    const verified = (tool: string, effect: Access): Effect.Effect<void, ToolResultError> =>
-      Effect.mapError(session.authorities((current) => checked(current, tool, effect)), (error) => (error._tag === "Expired" ? storeLocked : grantDenied));
+    const verified = (tool: string, effect: Access, rights = session.authorities): Effect.Effect<void, ToolResultError> =>
+      Effect.mapError(rights((current) => checked(current, tool, effect)), (error) => (error._tag === "Expired" ? storeLocked : grantDenied));
 
     const withheld = (claim: string | undefined, refused: Effect.Effect<never, ToolResultError>) =>
       claim === undefined ? refused : Effect.flatMap(Effect.orElseSucceed(journal.find(claim), () => undefined), (found) => (provedUnchanged(found) ? refused : Effect.fail(outcomeUnknown)));
@@ -519,6 +519,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
     };
 
     const signedOut: ToolResultError = { _tag: "SignedOut" };
+
+    const usable = (binding: Binding) => Effect.andThen(unpaused, binding.signedOut === true ? Effect.fail(signedOut) : Effect.void);
 
     const read = (tool: string, binding: ReadBinding, call: Json) =>
       Effect.gen(function* () {
@@ -653,6 +655,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
 
     const resumed = (tool: string, binding: WriteBinding, claim: Claim, resuming: boolean, content: Schema.JsonObject) =>
       Effect.gen(function* () {
+        const unusable = yield* Effect.result(usable(binding));
+        if (Result.isFailure(unusable)) return yield* Effect.andThen(Effect.ignore(journal.release(claim.id, "sessionLost", "as_is")), Effect.fail(unusable.failure));
         if (resuming) {
           const replenished = yield* accepted(
             tool,
@@ -662,7 +666,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
               return journal.resume(claim.id, budgetOf, binding.allowance.invocation, opened(binding, snapshot, budgetOf));
             }),
           );
-          if (Result.isFailure(replenished)) return yield* Effect.andThen(unpaused, Effect.fail(toolErrorOf(replenished.failure)));
+          if (Result.isFailure(replenished)) return yield* Effect.andThen(usable(binding), Effect.fail(toolErrorOf(replenished.failure)));
         }
         return yield* leased(binding, claim.id, (gate, spent) => dispatched(tool, binding, claim.id, content, gate, spent));
       });
@@ -692,9 +696,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         if (controls.fresh !== undefined) return yield* Effect.fail(freshOnWrite);
         const refusal = unfit(binding, content);
         if (Option.isSome(refusal)) return yield* Effect.fail(refusal.value);
-        if (binding.signedOut === true) return yield* Effect.fail(signedOut);
         const { live, token } = binding.task;
-        if (!carries(binding.allowance, [live.request(content).operation, token.request(content).operation, binding.operation])) return yield* unroutable;
+        if (binding.signedOut !== true && !carries(binding.allowance, [live.request(content).operation, token.request(content).operation, binding.operation])) return yield* unroutable;
         const admission: Admission = {
           ...admissionOf(tool, binding, "write"),
           identity: yield* identityOf(binding.canonical?.(content) ?? content),
@@ -710,7 +713,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
             return journal.admit(budgetOf, admission, opened(binding, snapshot, budgetOf));
           }),
         );
-        if (Result.isFailure(admitted)) return yield* Effect.andThen(unpaused, Effect.fail(toolErrorOf(admitted.failure)));
+        if (Result.isFailure(admitted)) return yield* Effect.andThen(usable(binding), Effect.fail(toolErrorOf(admitted.failure)));
         const { _tag, claim } = admitted.success;
         admittedAs(claim.id);
         const running = held.get(claim.id);
@@ -743,7 +746,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           const answer = Effect.catchDefect(answering, (defect) => Effect.tapError(withheld(claim, Effect.die(defect)), () => Effect.logError(Cause.die(defect))));
           return Effect.flatMap(Effect.result(answer), (result) =>
             Effect.andThen(
-              Effect.catch(verified(tool, effect), (refusal) => withheld(claim, Effect.fail(refusal))),
+              Effect.catch(verified(tool, effect, isWrite(binding) && Result.isSuccess(result) ? session.afterSend : session.authorities), (refusal) => withheld(claim, Effect.fail(refusal))),
               Effect.fromResult(result),
             ),
           );

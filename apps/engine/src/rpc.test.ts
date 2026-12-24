@@ -72,6 +72,7 @@ const engine = Effect.gen(function* () {
     "account list": () => Effect.succeed({ accounts: [] }),
     "account pause": ({ account }) => Effect.succeed({ account, state: "paused" as const }),
     "account resume": ({ account }) => Effect.succeed({ account, state: "active" as const }),
+    "account disconnect": ({ account }) => Effect.succeed({ account, state: "disconnected" as const }),
     "integration actions": ({ integration }) => Effect.succeed({ integration, label: integration, logo: "", actions: [] }),
     "attempt show": () => Effect.succeed({ state: "absent" as const }),
     "attempt list": () => Effect.succeed({ attempts: [] }),

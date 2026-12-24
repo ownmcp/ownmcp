@@ -5,13 +5,15 @@ import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { AttemptRecord, AttemptState } from "@ownmcp/contracts/attempt";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Entry, Grant, GrantEdit, Level } from "@ownmcp/contracts/grant";
-import { type CurrentTool, listed, type Resource, scopeOf } from "@ownmcp/core/grant";
-import { DateTime, Effect, Layer, Option, Result } from "effect";
+import { type CurrentTool, listed, type Resource, resourceLevel, scopeOf } from "@ownmcp/core/grant";
+import { DateTime, Effect, Layer, Option, Result, Stream } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { scratch } from "../test/harness.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
 import { accountsOf, layerNoAccounts, layerNoPlatform } from "../test/admission-seams.ts";
 import { noEdit, regranted } from "../test/grants.ts";
+import { fixtureRecipe } from "../test/platform-engine.ts";
+import { Installed, type Known } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { makeToolbox } from "./tools.ts";
@@ -49,6 +51,12 @@ const connected = Effect.gen(function* () {
 
 const served = <A, E>(file: string, principal: ActionCaller, seams: Layer.Layer<AdmissionServices>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) =>
   Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.mergeAll(layerActionsFor(principal).pipe(Layer.provide(seams)), layerProfiles(file).pipe(Layer.provide(seams))))));
+
+const knownAs = (present: ReadonlyArray<Resource & { readonly kind: "account" }>, gone: ReadonlyArray<Resource & { readonly kind: "account" }>) =>
+  Layer.succeed(Installed)({
+    known: Effect.succeed([...present, ...gone].map(({ account, integration }, at): Known => ({ account, integration, number: at + 1, placement: "device", state: at < present.length ? "active" : "disconnected" }))),
+    integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }),
+  });
 
 describe("client grant", () => {
   test("writes a grant that a restart keeps, refuses an unknown profile at its field, and is no MCP tool", async () => {
@@ -165,6 +173,86 @@ describe("client grant against its revision", () => {
     const edit = { accepted: [a1, a2].map((resource) => ({ resource, names: [send.name] })), removed: [] };
     const saved = await savedFrom([a1], off, { ...off, known: [send.name] }, edit);
     expect(saved.entries).toEqual([held(a1, "readWrite"), held(a2, "readWrite", [send.name])]);
+  });
+
+  const brandNew = { kind: "account", account: "a9", integration: "site" } as const;
+
+  const savedBeside = (gone: ReadonlyArray<typeof a1 | typeof a2>, saved: Grant, ...saves: ReadonlyArray<{ readonly grant: Grant; readonly edit?: GrantEdit }>) =>
+    served(store(), owner, Layer.merge(seamsWith([a1]), knownAs([a1], gone)), (client) =>
+      Effect.gen(function* () {
+        yield* regranted(saved);
+        for (const { grant, edit = noEdit } of saves) {
+          const { revision } = yield* client["client access"]({ principal: stdio("default") });
+          yield* client["client grant"]({ grant, expectedRevision: revision, edit });
+        }
+        return (yield* client["client access"]({ principal: stdio("default") })).grant;
+      }),
+    );
+
+  const levelsIn = (grant: Grant) => ({ left: resourceLevel(grant, a2), brandNew: resourceLevel(grant, brandNew) });
+
+  test("K3: a disconnected account without an entry keeps its level when a Save raises the one for new accounts, and a brand-new account gets the new one", async () => {
+    const raised = { ...grantOf("default", "readWrite"), entries: [held(a1, "read")] };
+    expect(levelsIn(await savedBeside([a2], grantOf("default", "read"), { grant: raised }))).toEqual({ left: "read", brandNew: "readWrite" });
+  });
+
+  test("K3: a disconnected account does not come back with more access after one Save to No access and one to Read and write", async () => {
+    const none: Grant = { ...grantOf("default", "read"), selection: { kind: "allAccounts", defaultLevel: "none" }, entries: [held(a1, "read")] };
+    const raised = { ...grantOf("default", "readWrite"), entries: [held(a1, "read")] };
+    expect(levelsIn(await savedBeside([a2], grantOf("default", "read"), { grant: none }, { grant: raised }))).toEqual({ left: "none", brandNew: "readWrite" });
+  });
+
+  test("K3: an action that a Save turns on stays off on a disconnected account without an entry, also when the Save names that account, and is on for a brand-new one", async () => {
+    const off: Grant = { ...grantOf("default", "readWrite"), newTools: "off" };
+    const saved = await Promise.all(
+      [[a1], [a1, a2]].map((accepted) => savedBeside([a2], off, { grant: { ...off, known: [send.name] }, edit: { accepted: accepted.map((resource) => ({ resource, names: [send.name] })), removed: [] } })),
+    );
+    expect(saved.map((grant) => [a1, a2, brandNew].map((account) => listed(grant, [account], [send]).length))).toEqual([
+      [1, 0, 1],
+      [1, 0, 1],
+    ]);
+  });
+
+  test("K3: an action that a Save turns on for another account is off on an account that left after the page was opened, also after its return, and on for one that was never there", async () => {
+    let left = false;
+    const present = Effect.sync(() => (left ? [a1] : [a1, a2]));
+    const seams = Layer.mergeAll(
+      seamsWith([]),
+      Layer.succeed(Accounts)({ current: present, changes: Stream.never }),
+      Layer.succeed(Installed)({
+        known: Effect.sync(() => [a1, a2].map(({ account, integration }, at): Known => ({ account, integration, number: at + 1, placement: "device", state: left && account === a2.account ? "disconnected" : "active" }))),
+        integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }),
+      }),
+    );
+    const off: Grant = { ...grantOf("default", "readWrite"), newTools: "off" };
+    const onIn = (grant: Grant, account: Resource) => Effect.map(present, (accounts) => listed(grant, [...accounts, brandNew].filter((held) => held === account), [send]).length);
+    const seen = await served(store(), owner, seams, (client) =>
+      Effect.gen(function* () {
+        yield* regranted(off);
+        const page = yield* client["client access"]({ principal: stdio("default") });
+        const shown = { ...page.grant, known: [send.name], entries: [held(a1, "readWrite"), held(a2, "readWrite")] };
+        left = true;
+        yield* client["client grant"]({ grant: shown, expectedRevision: page.revision, edit: { accepted: [{ resource: a1, names: [send.name] }], removed: [] } });
+        left = false;
+        const { grant } = yield* client["client access"]({ principal: stdio("default") });
+        return { chosen: yield* onIn(grant, a1), returned: yield* onIn(grant, a2), brandNew: yield* onIn(grant, brandNew) };
+      }),
+    );
+    expect(seen).toEqual({ chosen: 1, returned: 0, brandNew: 1 });
+  });
+
+  test("K3: an action that was off stays off on disconnected accounts with and without an entry when new actions start on, and is on for a brand-new one", async () => {
+    const a3 = { kind: "account", account: "a3", integration: "site" } as const;
+    const off: Grant = { ...grantOf("default", "readWrite"), newTools: "off", known: ["whoami"], entries: [held(a2, "readWrite")] };
+    const saved = await served(store(), owner, Layer.merge(seamsWith([a1]), knownAs([a1], [a2, a3])), (client) =>
+      Effect.gen(function* () {
+        yield* regranted(off);
+        const { revision } = yield* client["client access"]({ principal: stdio("default") });
+        return (yield* client["client grant"]({ grant: { ...off, newTools: "level", entries: [] }, expectedRevision: revision, edit: noEdit })).grant;
+      }),
+    );
+    const tools: ReadonlyArray<CurrentTool> = [{ name: "send_message", effect: "write", integration: "site" }, { name: "whoami", effect: "read", integration: "site" }];
+    expect([a1, a2, a3, brandNew].map((account) => listed(saved, [account], tools).map(({ name }) => name))).toEqual([["send_message", "whoami"], ["whoami"], ["whoami"], ["send_message", "whoami"]]);
   });
 
   test("K2: two successive Saves, each with the revision the one before returned, both succeed", async () => {
@@ -361,5 +449,37 @@ describe("attempt list", () => {
     );
     const answers = await served(store(), owner, seams, (client) => Effect.all([client["attempt list"]({ tool: send.name, account: "a1" }), client["attempt list"]({ tool: send.name, account: "a1", limit: 7 })]));
     expect({ answers, limits }).toEqual({ answers: [{ attempts: [] }, { attempts: [] }], limits: [20, 7] });
+  });
+});
+
+describe("the attempts of an account that left as the last one of its site", () => {
+  const left = { kind: "account", account: "a1", integration: "site" } as const;
+  const write = { tool: "send_message", account: left.account };
+  const seams = Layer.mergeAll(
+    layerNoPlatform,
+    Layer.succeed(WriteJournal)({
+      find: () => Effect.succeed(Option.some({ ...found, tool: write.tool })),
+      resolve: () => Effect.succeed(Option.some({ ...found, tool: write.tool, account: left.account })),
+      list: () => Effect.succeed([{ attemptId: "h1", state: "committed" as const }]),
+    }),
+    knownAs([], [left]),
+  );
+  const seen = (caller: ActionCaller, level: Level) =>
+    served(store(), caller, seams, (client) =>
+      Effect.gen(function* () {
+        yield* regranted({ ...grantOf("work", "read"), entries: [{ ...left, level, exceptions: [] }] });
+        const show = (request: Parameters<typeof client["attempt show"]>[0]) => Effect.map(Effect.result(client["attempt show"](request)), (result) => (Result.isSuccess(result) ? result.success.state : result.failure._tag));
+        const list = Effect.map(Effect.result(client["attempt list"](write)), (result) => (Result.isSuccess(result) ? result.success.attempts.length : result.failure._tag));
+        return [yield* show({ ...write, intentId: "i-1" }), yield* show({ attemptId: "h1" }), yield* list];
+      }),
+    );
+
+  test("stay readable for the owner and for a client with read and write on it, and closed for the others", async () => {
+    expect({ owner: await seen(owner, "none"), writer: await seen(actingAs("work"), "readWrite"), reader: await seen(actingAs("work"), "read"), other: await seen(actingAs("default"), "readWrite") }).toEqual({
+      owner: ["committed", "committed", 1],
+      writer: ["committed", "committed", 1],
+      reader: ["GrantDenied", "GrantDenied", "GrantDenied"],
+      other: ["GrantDenied", "GrantDenied", "GrantDenied"],
+    });
   });
 });
