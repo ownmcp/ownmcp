@@ -22,6 +22,7 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
     case "ReplyLost":
       return { _tag: "OutcomeUnknown" };
     case "SessionChanged":
+    case "ConnectionReplaced":
       return { _tag: "SessionChanged" };
     case "SessionUnavailable":
       return { _tag: "SessionUnavailable" };
