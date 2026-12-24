@@ -1,6 +1,6 @@
 import { InstalledChromes, locate } from "@ownmcp/browser/locator";
 import type { AccountConnectState, ConnectFinish, ConnectPhase, RunningConnect } from "@ownmcp/contracts/connect";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { CatalogError, InputInvalidReason } from "@ownmcp/contracts/errors";
 import { markOf } from "@ownmcp/core/account";
 import { type Attempt, type AttemptEvent, next } from "@ownmcp/core/connect";
 import type { CompiledRecipe } from "@ownmcp/format/document";
@@ -62,10 +62,10 @@ const sessionUnavailable: CatalogError = { _tag: "SessionUnavailable", signIn: t
 
 const networkUnavailable: CatalogError = { _tag: "NetworkUnavailable" };
 
-const refusedAt = (path: string, text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: [path] });
+const refusedAt = (path: string, text: string, reason?: InputInvalidReason): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: [path], ...(reason === undefined ? {} : { reason }) });
 
 const remaining = ({ account, held }: Registered) => {
-  if (held?._tag === "Deleting") return Effect.fail(refusedAt("/account", "This account is being deleted. A new sign-in adds a new account."));
+  if (held?._tag === "Deleting") return Effect.fail(refusedAt("/account", "This account is being deleted. A new sign-in adds a new account.", "accountDeleting"));
   return held?._tag === "Erased" ? Effect.fail(unknownAccount(account)) : Effect.void;
 };
 
@@ -248,7 +248,7 @@ const make = Effect.gen(function* () {
         yield* saved.inSettledTurn(account, Effect.void);
         const row = yield* rowOf;
         if (row !== undefined) yield* remaining(row);
-        if ((yield* fence.use((held) => held.pending)).some((held) => held.account === account)) return yield* Effect.fail(refusedAt("/account", "OwnMCP still deletes data of this account. Try again once that is done."));
+        if ((yield* fence.use((held) => held.pending)).some((held) => held.account === account)) return yield* Effect.fail(refusedAt("/account", "OwnMCP still deletes data of this account. Try again once that is done.", "dataDeleting"));
         if (row?.held?.connection !== connection) return yield* Effect.fail(sessionUnavailable);
         const identity = (yield* fence.use((held) => held.identities)).find((held) => held.account === account);
         if (identity === undefined) return yield* Effect.fail<CatalogError>({ _tag: "AccountIdentityUnverified" });

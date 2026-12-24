@@ -20,7 +20,7 @@ export const SettingsRead = Schema.Literals(["schedule show", "limit show", "cli
 
 export type SettingsRead = typeof SettingsRead.Type;
 
-export const InputInvalidReason = Schema.Literals(["intentConflict"]);
+export const InputInvalidReason = Schema.Literals(["intentConflict", "accountDeleting", "dataDeleting"]);
 
 export type InputInvalidReason = typeof InputInvalidReason.Type;
 
