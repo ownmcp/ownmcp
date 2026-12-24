@@ -20,14 +20,14 @@ export const accountCopy = {
   removeTitle: "Remove this account?",
   removeWhich: (label: string, site: string) => `${label} on ${site}`,
   ends: "Ends",
-  endsText: "Assistants and apps can no longer use it. What runs now has 5 seconds to finish, then its browser closes.",
+  endsText: "Assistants and apps can no longer use it. A change that runs now has 5 seconds to finish, then its browser closes.",
   stays: "Stays",
   staysText: "Its data, limits and active times, and which assistants may use it. The list shows it as disconnected until you connect it again.",
   cancel: "Cancel",
   close: "Close",
   removingState: "Removing",
   removing: "Removing this account",
-  removingSoon: "What runs now has 5 seconds to finish, then its browser closes.",
+  removingSoon: "A change that runs now has 5 seconds to finish, then its browser closes.",
   removingLate: "Its browser does not answer. This can take up to a minute.",
 };
 
