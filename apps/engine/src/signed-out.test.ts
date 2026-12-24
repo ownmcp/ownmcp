@@ -47,7 +47,7 @@ const worldOf = async (label: string, recipe: CompiledRecipe = guarded, disk?: D
   const at = (seconds: number) => time.at(new Date(start + seconds * 1_000).toISOString());
   at(0);
   const started = async () => {
-    const engine = await connectEngineAt(root, browser, { clock: time.clock, recipes: new Map([[integration, recipe]]), fixture: { carrier: disk?.carrier } });
+    const engine = await connectEngineAt(root, browser, { clock: time.clock, recipes: new Map([[integration, recipe]]), ...(disk === undefined ? {} : { fixture: { carrier: disk.carrier } }) });
     engines.push(engine);
     await grantOver(engine.target, everyAccount);
     return engine;
