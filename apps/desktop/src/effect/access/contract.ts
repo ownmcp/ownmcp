@@ -1,5 +1,5 @@
 import type { AccountList, GrantSave, Principal } from "@ownmcp/contracts/grant";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { confirmAccounts } from "$lib/drafts.ts";
 import { engine } from "$lib/shell.ts";
 import { AppRoute } from "../routes.ts";
@@ -26,3 +26,7 @@ export const listKnownAccounts = Effect.scoped(Effect.flatMap(engine, (client) =
 export const listAccounts = Effect.map(listKnownAccounts, connectedOf);
 
 export const readOffering = (integration: string) => Effect.scoped(Effect.flatMap(engine, (client) => client["integration actions"]({ integration })));
+
+export const Site = Schema.Struct({ label: Schema.String, logo: Schema.String });
+
+export const readSite = (integration: string) => Effect.match(readOffering(integration), { onFailure: () => null, onSuccess: ({ label, logo }): typeof Site.Type => ({ label, logo }) });
