@@ -30,7 +30,7 @@ export const DropdownMenu = <Msg, V extends string>(
     readonly key: string
     readonly props: {
       readonly open: boolean
-      readonly items: ReadonlyArray<{ readonly value: V; readonly label: string; readonly disabled?: boolean | undefined; readonly icon?: IconData | undefined }>
+      readonly items: ReadonlyArray<{ readonly value: V; readonly label: string; readonly disabled?: boolean | undefined; readonly icon?: IconData | undefined; readonly destructive?: boolean | undefined }>
       readonly disabled?: boolean | undefined
     }
     readonly trigger: (element: ButtonElement<Msg>) => ButtonElement<Msg>
@@ -61,10 +61,10 @@ export const DropdownMenu = <Msg, V extends string>(
             .popup(h.div.class(cn(dropdownMenuContentClass, options.class)))
             .attr("data-slot", "dropdown-menu-content")
             .children(
-              options.props.items.map(({ value, label, icon }) =>
+              options.props.items.map(({ value, label, icon, destructive }) =>
                 menu
                   .item({ element: h.div.class(dropdownMenuItemClass), value })
-                  .attrs({ "data-slot": "dropdown-menu-item", "data-variant": "default" })
+                  .attrs({ "data-slot": "dropdown-menu-item", "data-variant": destructive === true ? "destructive" : "default" })
                   .children(icon === undefined ? null : Icon(h, icon), label)
               )
             )
