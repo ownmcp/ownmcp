@@ -13,6 +13,7 @@ import { actionTools, layerActionsFor } from "./actions.ts";
 import { accountsOf, layerNoAccounts, layerNoPlatform } from "../test/admission-seams.ts";
 import { noEdit, regranted } from "../test/grants.ts";
 import { fixtureRecipe } from "../test/platform-engine.ts";
+import { AccountData } from "./account-data.ts";
 import { Installed, type Known } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner, Principal, Profiles, stdio } from "./profiles.ts";
@@ -56,6 +57,17 @@ const knownAs = (present: ReadonlyArray<Resource & { readonly kind: "account" }>
   const known = Effect.succeed([...present, ...gone].map(({ account, integration }, at): Known => ({ account, integration, number: at + 1, placement: "device", state: at < present.length ? "active" : "disconnected" })));
   return Layer.succeed(Installed)({ known, ever: known, integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }), usable: () => [] });
 };
+
+test("the deletion of saved data is denied to an assistant with read and write on the account, also when its call reaches the handler", async () => {
+  const held = { kind: "account", account: "a1", integration: "site" } as const;
+  const asked: Array<string> = [];
+  const erasing = Layer.succeed(AccountData)({ erase: (account) => Effect.sync(() => (asked.push(account), { _tag: "Done" as const, state: "erased" as const, classes: [] })) });
+  const deletedBy = (caller: ActionCaller) =>
+    served(store(), caller, Layer.mergeAll(layerNoPlatform, knownAs([], [held]), erasing), (client) =>
+      Effect.andThen(regranted(grantOf("default", "readWrite")), Effect.map(Effect.result(client["account delete-data"]({ account: held.account, classes: ["mirror"] })), outcome)),
+    );
+  expect({ assistant: await deletedBy(actingAs("default")), asked: [...asked], owner: await deletedBy(owner) }).toEqual({ assistant: "GrantDenied", asked: [], owner: { account: "a1", state: "erased", classes: [] } });
+});
 
 describe("client grant", () => {
   test("writes a grant that a restart keeps, refuses an unknown profile at its field, and is no MCP tool", async () => {
