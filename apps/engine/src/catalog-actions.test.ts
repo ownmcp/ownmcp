@@ -190,7 +190,11 @@ describe("tool call", () => {
   const called = (definition: ToolDefinition, attemptId?: string) =>
     Effect.runPromiseExit(
       runTool(owner, { tool: "tool", input: {}, intentId: "k1" }).pipe(
-        Effect.provideService(PlatformDispatcher, { definitionOf: () => Effect.succeedSome(definition), call: () => Effect.succeed({ value: { message: "m-1" }, ...(attemptId === undefined ? {} : { attemptId }) }) }),
+        Effect.provideService(PlatformDispatcher, {
+          definitionOf: () => Effect.succeedSome(definition),
+          refusalOf: () => Effect.succeed({ _tag: "GrantDenied" }),
+          call: () => Effect.succeed({ value: { message: "m-1" }, ...(attemptId === undefined ? {} : { attemptId }) }),
+        }),
       ),
     );
 
