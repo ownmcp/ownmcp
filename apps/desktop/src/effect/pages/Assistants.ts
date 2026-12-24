@@ -64,9 +64,14 @@ const none = <Msg>(h: Html.H<Msg>) =>
     ),
   );
 
-export const lastUse = (profile: ClientProfile, now: number) => usedAgo(profile.usedAt === undefined ? undefined : DateTime.toDateUtc(profile.usedAt), new Date(now));
+const lastUse = (profile: ClientProfile, now: number) => usedAgo(profile.usedAt === undefined ? undefined : DateTime.toDateUtc(profile.usedAt), new Date(now));
 
 const withKept = (rows: Rows, before: Rows | null): Rows => rows.map((row) => (row.unanswered ? { ...row, sites: before?.find(({ profile }) => profile.id === row.profile.id)?.sites ?? null } : row));
+
+export const useLine = (profile: ClientProfile, now: number, setup: string | null) => {
+  const how = profile.id === defaultProfile ? "Set up by hand" : setup;
+  return how === null ? lastUse(profile, now) : `${how}, ${lastUse(profile, now).toLowerCase()}`;
+};
 
 const tipOf = (profile: ClientProfile, { integration }: UsedSite) => `${profile.id}/${integration}`;
 
@@ -140,7 +145,7 @@ export const Assistants = Html.component({
                       ProgramLogo(h, profile),
                       h.span.class("flex min-w-0 grow flex-col").children(
                         h.span.class("truncate text-sm leading-5 font-medium").children(nameOf(profile)),
-                        h.span.class("text-muted-foreground truncate text-sm leading-5").children(lastUse(profile, model.now)),
+                        h.span.class("text-muted-foreground truncate text-sm leading-5").children(useLine(profile, model.now, null)),
                       ),
                       h.span.class("text-muted-foreground hidden w-28 shrink-0 text-sm leading-5 @2xl:block").children("This device"),
                     ),

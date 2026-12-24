@@ -17,7 +17,7 @@ import { DropdownMenu } from "../ui/dropdown-menu.ts";
 import { Icon } from "../ui/icon.ts";
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
-import { lastUse } from "./Assistants.ts";
+import { useLine } from "./Assistants.ts";
 import { waitingOrFailure } from "./lines.ts";
 import { inTurn, type Read, rereading } from "./reads.ts";
 
@@ -175,7 +175,7 @@ export const AssistantNoDeps = Html.component({
                   ProgramLogo(h, profile),
                   h.div.class("flex min-w-0 grow flex-col").children(
                     h.p.class("truncate text-sm leading-5 font-medium").children(nameOf(profile)),
-                    h.p.class("text-muted-foreground truncate text-sm leading-5").children(`On this device, ${lastUse(profile, model.now).toLowerCase()}`),
+                    h.p.class("text-muted-foreground truncate text-sm leading-5").children(useLine(profile, model.now, "On this device")),
                   ),
                   actions,
                 ),

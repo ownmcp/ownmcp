@@ -262,7 +262,9 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       window.ownmcpShell.saves.push(payload);
       revisions += 1;
       const saved = { grant: payload.grant, revision: `r${revisions}` };
-      window.ownmcpShell.access = payload.grant.principal.entry === "desktop" ? { ...access, desktop: saved } : { ...access, ...saved };
+      const { principal } = payload.grant;
+      if (principal.entry === "stdio" && window.ownmcpShell.grants[principal.profile] !== undefined) window.ownmcpShell.grants = { ...window.ownmcpShell.grants, [principal.profile]: payload.grant };
+      else window.ownmcpShell.access = principal.entry === "desktop" ? { ...access, desktop: saved } : { ...access, ...saved };
       return saved;
     }
     default:

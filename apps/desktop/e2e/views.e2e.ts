@@ -14,22 +14,6 @@ test("Assistants lists each client profile as a link to its page", async ({ page
   await expect(page.getByRole("link", { name: "Assistants" })).toHaveAttribute("aria-current", "page");
 });
 
-test("Assistants lists the default profile only after its first use", async ({ page }) => {
-  await page.goto("/assistants");
-  await page.evaluate(() => {
-    window.ownmcpShell.profiles = [{ id: "default", desktopControl: true }];
-  });
-  await running(page);
-  await expect(page.getByText("No assistants yet", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: /default/ })).toHaveCount(0);
-  await page.evaluate(() => {
-    window.ownmcpShell.profiles = [{ id: "default", usedAt: "2026-12-03T14:10:00.000Z", desktopControl: true }];
-    window.dispatchEvent(new Event("focus"));
-  });
-  await expect(page.getByRole("link", { name: /default/ })).toBeVisible();
-  await expect(page.getByText("No assistants yet", { exact: true })).toHaveCount(0);
-});
-
 test("an assistant's switch turns desktop control on through the engine", async ({ page }) => {
   await page.goto("/assistant/claude-desktop");
   await running(page);

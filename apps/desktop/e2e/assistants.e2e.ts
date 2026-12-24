@@ -32,7 +32,7 @@ const open = async (page: Page, { accounts, profiles = [code], grants = [grantOf
       accounts,
       profiles,
       unreadable,
-      integrations: Object.fromEntries(names.map((name, index) => [slug(name), { label: name, logo: drawing(index + 1), actions: [] }])),
+      integrations: Object.fromEntries(names.map((name, index) => [slug(name), { label: name, logo: drawing(index + 1), actions: [{ name: "read_inbox", effect: "read" as const, origins: ["https://www.example.com"], entities: [] }] }])),
       grants: Object.fromEntries(grants.map((grant) => [grant.principal.entry === "stdio" ? grant.principal.profile : "", grant])),
     },
   );
@@ -211,6 +211,56 @@ test.describe("the accounts of an assistant", () => {
     await expect(page.getByRole("alert")).toHaveCount(0);
     await settle(page);
     await expect(icons).toHaveCount(1);
+  });
+});
+
+test.describe("the profile that a program without its own setup uses", () => {
+  const usedAt = "2026-12-03T14:10:00.000Z";
+  const unused = { id: "default", desktopControl: true };
+
+  test("has no row before its first use and appears with it", async ({ page }) => {
+    await open(page, { accounts: [held("LinkedIn")], profiles: [unused, code], grants: [grantOf("default"), grantOf("claude-code")] });
+    const rows = page.locator("[data-location]").getByRole("listitem");
+    await expect(row(page, "Claude Code")).toBeVisible();
+    await expect(rows).toHaveCount(1);
+    await page.evaluate((profiles) => void (window.ownmcpShell.profiles = profiles), [{ ...unused, usedAt }, code]);
+    await reread(page);
+    await expect(rows).toHaveCount(2);
+  });
+
+  test("leaves the page empty while it is alone and unused", async ({ page }) => {
+    await open(page, { accounts: [held("LinkedIn")], profiles: [unused], grants: [grantOf("default")] });
+    await expect(page.getByText("No assistants yet", { exact: true })).toBeVisible();
+    await expect(page.locator("[data-location]").getByRole("listitem")).toHaveCount(0);
+  });
+
+  for (const { label, name } of [{ label: "Claude Code", name: "Claude Code" }, { name: "Assistant without a name" }]) {
+    test(`shows ${name}, that it is set up by hand and its last use beside the assistant Claude Code`, async ({ page }) => {
+      await open(page, { accounts: [held("LinkedIn")], profiles: [{ ...unused, usedAt, ...(label === undefined ? {} : { label }) }, { ...code, usedAt }], grants: [grantOf("default"), grantOf("claude-code")] });
+      const rows = page.locator("[data-location]").getByRole("listitem");
+      await expect(rows.first().getByText(name, { exact: true })).toBeVisible();
+      await expect(rows.first().getByText(/^Set up by hand, used .+/)).toBeVisible();
+      await expect(rows.first().getByRole("img", { name: "LinkedIn" })).toBeVisible();
+      await expect(rows.last().getByText("Claude Code", { exact: true })).toBeVisible();
+      await expect(rows.last().getByText(/^Used .+/)).toBeVisible();
+      await expect(rows.last()).not.toContainText("by hand");
+    });
+  }
+
+  test("opens a page where the person takes its account away", async ({ page }) => {
+    await open(page, { accounts: [held("LinkedIn")], profiles: [{ ...unused, usedAt }], grants: [grantOf("default")] });
+    await page.getByRole("link", { name: /^Assistant without a name/ }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Assistant without a name");
+    await expect(page.getByText(/^Set up by hand, used .+/)).toBeVisible();
+    await page.locator("[data-location]").getByRole("link", { name: /LinkedIn/ }).click();
+    await page.getByRole("combobox", { name: "Reads" }).click();
+    await page.getByRole("option", { name: "Not allowed", exact: true }).click();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
+    await page.goBack();
+    await expect(page.locator("[data-location]").getByRole("link", { name: /LinkedIn/ })).toContainText("No access");
+    await page.getByRole("link", { name: "Assistants", exact: true }).click();
+    await expect(row(page, "Assistant without a name").getByText("No accounts", { exact: true })).toBeVisible();
   });
 });
 
