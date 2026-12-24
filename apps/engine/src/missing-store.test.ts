@@ -188,6 +188,23 @@ test("a device without an account gets its stores from the first sign-in and non
   expect({ started, looked, signedIn: there() }).toEqual({ started: [], looked: [], signedIn: [...stores] });
 });
 
+test("a sign-in creates no journal beside a list of accounts from an old backup, because the register still knows the account", async () => {
+  const root = scratch("missing");
+  await (await signInEngine(root)).stop();
+  const backup = `${registryFile(root)}.backup`;
+  fs.copyFileSync(registryFile(root), backup);
+  const engine = await signInEngine(root);
+  await connectedAs(engine, engine.browser, "ann");
+  await engine.stop();
+  for (const side of ["-wal", "-shm"]) fs.rmSync(`${registryFile(root)}${side}`, { force: true });
+  fs.renameSync(backup, registryFile(root));
+  lose(root, "journal");
+  const restored = await signInEngine(root);
+  const signIn = await restored.signIn({ integration });
+  await restored.stop();
+  expect({ signIn, there: fs.existsSync(fileOf(root, "journal")) }).toEqual({ signIn: "StoreMissing", there: false });
+});
+
 describe("a store whose file comes back", () => {
   const back = { moved: (aside: string, file: string) => fs.renameSync(aside, file), copied: (aside: string, file: string) => fs.copyFileSync(aside, file) } as const;
 
