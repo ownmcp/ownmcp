@@ -19,8 +19,13 @@ url.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+aws-lc-rs.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
+tough = { workspace = true, features = ["http"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
 
 [lints]
 workspace = true
