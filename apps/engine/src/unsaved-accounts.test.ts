@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { symlinkSync } from "node:fs";
 import path from "node:path";
+import { firstConnection } from "@ownmcp/core/account";
 import { Effect, Result } from "effect";
 import { connectEngineAt, scriptedBrowser } from "../test/connect-engine.ts";
 import { type Disk, onDisk } from "../test/full-disk.ts";
@@ -104,7 +105,7 @@ describe("the list of accounts refuses the write", () => {
         const again = await repairing(root, engine, account);
         const after = await connectedIn(root, engine, account);
         await engine.close();
-        const held = { _tag: state, connection: 1, signedOut: false };
+        const held = { ...firstConnection, _tag: state };
         expect({ held: before.known.map((row) => row.held), signedIn: before.signedIn, store: before.store }).toEqual({ held: [held], signedIn: "ann", store: "ready" });
         expect({ refused, atOnce, again, after }).toEqual({ refused: refusal, atOnce: before, again: "Connected", after: { ...before, known: before.known.map((row) => ({ ...row, held: { ...held, connection: 2 } })) } });
       }),
