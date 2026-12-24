@@ -493,7 +493,7 @@ describe("an engine over the registry", () => {
     await seedAccounts(root, [account]);
     const site = fixtureSite();
     const { lease, acquired } = scriptedLease(() => Effect.succeed(site.executor));
-    const recipes = Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.some(fixtureLogo) });
+    const recipes = Layer.succeed(Recipes)({ ids: () => [...fixtureRecipes.keys()], of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.some(fixtureLogo) });
     const seen = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {

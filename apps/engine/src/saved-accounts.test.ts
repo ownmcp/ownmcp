@@ -211,7 +211,7 @@ describe("an account that is being saved", () => {
 
 const installedChrome: Candidate = { executable: process.execPath, channel: "stable", version: () => "999.0.0.0" };
 
-const recipes = Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.none() });
+const recipes = Layer.succeed(Recipes)({ ids: () => [...fixtureRecipes.keys()], of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.none() });
 
 const chromeLease = (root: string, table?: ProcessTable) => layerChromeLease(root, undefined, table).pipe(Layer.provide(Layer.mergeAll(recipes, layerCandidates, BunServices.layer)));
 
