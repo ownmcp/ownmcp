@@ -357,7 +357,7 @@ test.describe("a hidden sign-in", () => {
     await repairing(page);
     await page.keyboard.press("Escape");
     await visit(page, "Assistants");
-    await expect(page.locator("[data-location]").getByText("Claude Desktop")).toBeVisible();
+    await expect(page.locator("[data-location]").getByRole("link", { name: /Claude/ })).toBeVisible();
     await visit(page, "Settings");
     await page.getByRole("link", { name: /App access/ }).click();
     await expect(page.locator("[data-location]").getByText("New accounts", { exact: true })).toBeVisible();

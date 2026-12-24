@@ -76,7 +76,7 @@ test("Storage leads to Settings when the engine stops before the first read, whi
       { phase, first },
     );
   await page.goto("/settings/storage");
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.listeners())).toBeGreaterThan(2);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.listeners())).toBeGreaterThan(3);
   await expect(waiting).toBeVisible();
   for (let first = 0; first < (await page.evaluate(() => window.ownmcpShell.listeners())); first += 1) {
     await tell("stopped", first);
