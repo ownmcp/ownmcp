@@ -3,6 +3,7 @@ import { greenTrainRuns, trainRunOn } from "./tested-trees.ts";
 
 export const packageJobs = ["package macos-latest", "update drill macos-latest"] as const;
 export const untestedAfter = 3 * 60 * 60 * 1000;
+export const wholeAfter = 48 * 60 * 60 * 1000;
 
 type PackageJob = (typeof packageJobs)[number];
 export type Job = { readonly name: string; readonly attempt: number; readonly started: number; readonly ended: number | null; readonly conclusion: string | null };
@@ -12,7 +13,8 @@ export type OldestFirst<T> = readonly T[];
 
 type Failure = { readonly name: PackageJob; readonly run: Run; readonly ended: number };
 type Finding = { readonly commit: Commit; readonly tested: string | undefined; readonly since: OldestFirst<Commit> };
-export type State = { readonly name: "clear"; readonly tested: string | undefined } | ({ readonly name: "red"; readonly failures: readonly Failure[] } & Finding) | ({ readonly name: "untested" } & Finding);
+type Whole = { readonly url: string; readonly ended: number };
+export type State = { readonly name: "clear"; readonly tested: string | undefined } | { readonly name: "overdue"; readonly tested: string | undefined; readonly whole: Whole | undefined } | ({ readonly name: "red"; readonly failures: readonly Failure[] } & Finding) | ({ readonly name: "untested" } & Finding);
 
 const failed: ReadonlySet<string | null> = new Set(["failure", "timed_out"]);
 
@@ -108,9 +110,21 @@ const firstPushed = async (source: Source): Promise<string | undefined> => {
   return text(field(Array.isArray(oldest) ? oldest[0] : undefined, "head_sha"), "commit of the oldest run");
 };
 
+const wholeEvents = ["schedule", "workflow_dispatch"] as const;
+
+const newestRuns = async (source: Source, status: "completed" | "success", count: number): Promise<readonly unknown[]> => {
+  const listed = await Promise.all(wholeEvents.map(async (event) => field((await source.get(`${runsUrl(source)}?event=${event}&branch=${source.branch}&status=${status}&per_page=${count}`)).body, "workflow_runs")));
+  return listed.flatMap((runs): readonly unknown[] => (Array.isArray(runs) ? runs : []));
+};
+
+const lastWhole = async (source: Source): Promise<Whole | undefined> => {
+  const runs = await Promise.all((await newestRuns(source, "success", 1)).map((run) => readRun(source, run)));
+  const whole = runs.filter(passed).map((run) => ({ url: run.url, ended: Math.max(...packageJobs.map((name) => latest(run, name)?.ended ?? 0)) }));
+  return whole.toSorted((a, b) => b.ended - a.ended)[0];
+};
+
 const wholeRuns = async (source: Source, read: OldestFirst<Commit>): Promise<OldestFirst<Commit>> => {
-  const listed = await Promise.all(["schedule", "workflow_dispatch"].map(async (event) => field((await source.get(`${runsUrl(source)}?event=${event}&branch=${source.branch}&status=completed&per_page=3`)).body, "workflow_runs")));
-  const others = listed.flatMap((runs) => (Array.isArray(runs) ? runs : [])).filter((run) => !read.some(({ sha }) => sha === field(run, "head_sha")));
+  const others = (await newestRuns(source, "completed", 3)).filter((run) => !read.some(({ sha }) => sha === field(run, "head_sha")));
   const commits = await Promise.all(others.map(async (run): Promise<Commit> => ({ sha: text(field(run, "head_sha"), "commit of a run"), landed: time(field(field(run, "head_commit"), "timestamp")), runs: [await readRun(source, run)] })));
   return [...commits, ...read].toSorted((a, b) => a.landed - b.landed);
 };
@@ -135,8 +149,14 @@ export const readCommits = async (source: Source): Promise<OldestFirst<Commit>> 
 
 export const issueTitle = "macOS packages on main";
 
+const command = (repo: string): readonly string[] => ["Full run on the newest commit:", "", "```sh", `gh workflow run release.yml --repo ${repo} --ref main`, "```", ""];
+
 export const issueBody = (state: Exclude<State, { readonly name: "clear" }>, repo: string): string => {
   const link = (sha: string) => `[${sha.slice(0, 8)}](https://github.com/${repo}/commit/${sha})`;
+  if (state.name === "overdue") {
+    const last = state.whole === undefined ? "No full run has been green yet." : `The last one ended at ${new Date(state.whole.ended).toISOString()}: ${state.whole.url}`;
+    return [`**No green full run** for more than 48 hours. ${last}`, "", "The nightly run of `release` got no Mac, or GitHub did not start it. Merge PRs as before.", "", ...command(repo)].join("\n");
+  }
   const heading =
     state.name === "red"
       ? [`**Red** since ${link(state.commit.sha)}.`, "", ...state.failures.map(({ name, run }) => `- \`${name}\` failed: ${run.url}`)]
@@ -154,17 +174,14 @@ export const issueBody = (state: Exclude<State, { readonly name: "clear" }>, rep
       ? "Hold every PR that changes an input of the macOS packages (`scripts/package-inputs.ts`), except the fix."
       : "Merge a PR that changes an input of the macOS packages (`scripts/package-inputs.ts`) only when the two macOS package jobs of its train are green.",
     "",
-    "Full run on the newest commit:",
-    "",
-    "```sh",
-    `gh workflow run release.yml --repo ${repo} --ref main`,
-    "```",
-    "",
+    ...command(repo),
   ].join("\n");
 };
 
 export const report = async ({ patch, post, ...source }: Source & { readonly post: Post; readonly patch: Post }): Promise<State> => {
-  const state = decide(await readCommits(source), source.now);
+  const [commits, whole] = await Promise.all([readCommits(source), lastWhole(source)]);
+  const decided = decide(commits, source.now);
+  const state: State = decided.name === "clear" && commits.length > 0 && source.now - (whole?.ended ?? 0) > wholeAfter ? { name: "overdue", tested: decided.tested, whole } : decided;
   const { get, repo } = source;
   const open = (await pages(get, `repos/${repo}/issues?state=open&creator=${encodeURIComponent("github-actions[bot]")}&per_page=100`)).find((issue) => field(issue, "title") === issueTitle && field(issue, "pull_request") === undefined);
   const url = open === undefined ? undefined : `repos/${repo}/issues/${id(field(open, "number"), "issue number")}`;
@@ -183,7 +200,7 @@ if (import.meta.main) {
     const { GH_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: root } = process.env;
     if (!token || !repo) throw new GitHubError("Set GH_TOKEN and GITHUB_REPOSITORY, as a job does.");
     const state = await report({ ...client(token, root), repo, branch: "main", now: Date.now() });
-    console.log(workflowText(`macOS packages on main: ${state.name}${state.name === "clear" ? "" : ` since ${state.commit.sha}`}, last tested commit: ${state.tested ?? "none"}`));
+    console.log(workflowText(`macOS packages on main: ${state.name}${"commit" in state ? ` since ${state.commit.sha}` : ""}, last tested commit: ${state.tested ?? "none"}`));
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error;
     console.error(workflowText(error.message));

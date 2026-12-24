@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { retry, runOf, type Verdict } from "./acquisition.ts";
+import { retry, retryBoth, runOf, type Verdict } from "./acquisition.ts";
 import type { Get } from "./github.ts";
 
 const annotation = (sha: string, annotation_level: string, message: string) => ({ path: ".github", blob_href: `https://github.com/ownmcp/ownmcp/blob/${sha}/.github`, start_line: 1, start_column: null, end_line: 1, end_column: null, annotation_level, title: "", message, raw_details: "" });
@@ -23,12 +23,13 @@ const passing: readonly Job[] = [
   [147519095419, "desktop windows-latest", "success", 32],
 ];
 
-type Run = { readonly attempt?: number; readonly now?: number; readonly event?: string; readonly from?: string; readonly pulls?: readonly string[]; readonly main?: string };
+type Train = { readonly branch: string; readonly repository?: string; readonly runs: readonly (readonly [name: string, status: string])[] };
+type Run = { readonly attempt?: number; readonly now?: number; readonly event?: string; readonly from?: string; readonly pulls?: readonly string[]; readonly main?: string; readonly nightly?: number; readonly open?: readonly Train[] };
 
 const head = "8c8a292025d55f04ba2a92afab3d586248102a52";
 const other = "b4889bbdf166e70040ebb7c6f5a76d5de75076f6";
 
-const github = (id: number, jobs: readonly Job[], { attempt = 1, now = attempt, event = "pull_request", from = "ownmcp/ownmcp", pulls = [head], main = other }: Run = {}) => {
+const github = (id: number, jobs: readonly Job[], { attempt = 1, now = attempt, event = "pull_request", from = "ownmcp/ownmcp", pulls = [head], main = other, nightly = id, open = [] }: Run = {}) => {
   const posted: string[] = [];
   const get: Get = async (url) => {
     if (url === `repos/ownmcp/ownmcp/actions/runs/${id}`) return { body: { id, name: "ci", status: now === attempt ? "completed" : "in_progress", run_attempt: now, event, head_sha: head, head_repository: { full_name: from }, pull_requests: pulls.map((sha) => ({ number: 118, head: { sha } })) }, next: undefined };
@@ -36,6 +37,10 @@ const github = (id: number, jobs: readonly Job[], { attempt = 1, now = attempt, 
       return { body: { total_count: jobs.length, jobs: jobs.map(([job, name, conclusion, steps]) => ({ id: job, run_id: id, run_attempt: attempt, name, status: "completed", conclusion, steps: Array.from({ length: steps }, (_, number) => ({ name: `step ${number + 1}`, number: number + 1 })) })) }, next: undefined };
     }
     if (url === "repos/ownmcp/ownmcp/git/ref/heads/main") return { body: { ref: "refs/heads/main", object: { type: "commit", sha: main } }, next: undefined };
+    if (url === "repos/ownmcp/ownmcp/actions/workflows/release.yml/runs?event=schedule&branch=main&per_page=1") return { body: { total_count: 1, workflow_runs: [{ id: nightly, status: "completed", run_attempt: attempt }] }, next: undefined };
+    if (url === "repos/ownmcp/ownmcp/pulls?state=open&base=main&per_page=100") return { body: open.map(({ branch, repository = "ownmcp/ownmcp" }, index) => ({ number: index + 1, head: { ref: branch, sha: `head of ${branch}`, repo: { full_name: repository } } })), next: undefined };
+    const listed = open.find(({ branch }) => url === `repos/ownmcp/ownmcp/actions/runs?head_sha=head of ${branch}&event=pull_request&per_page=100`);
+    if (listed) return { body: { workflow_runs: listed.runs.map(([name, status]) => ({ name, status })) }, next: undefined };
     const check = Number(/^repos\/ownmcp\/ownmcp\/check-runs\/(\d+)\/annotations\?per_page=100$/u.exec(url)?.[1]);
     const list = annotations[check];
     if (list === undefined) throw new Error(`unexpected request ${url}`);
@@ -69,7 +74,13 @@ describe("the retry of a run that lost jobs before a runner took them", () => {
     ["the ninth attempt", { attempt: 9 }],
     ["a pull request from a fork", { from: "contributor/ownmcp", pulls: [] }],
     ["the newest commit of main", { event: "push", pulls: [], main: head }],
-    ["the nightly run on the newest commit of main", { event: "schedule", pulls: [], main: head }],
+    ["the newest nightly run", { event: "schedule", pulls: [], main: head }],
+    ["the newest nightly run on an older commit of main", { event: "schedule", pulls: [] }],
+    ["the third attempt of a nightly run", { event: "schedule", pulls: [], attempt: 3 }],
+    ["a nightly run beside a train that only waits for its landing", { event: "schedule", pulls: [], open: [{ branch: "train/1", runs: [["ci", "completed"], ["release", "completed"], ["coherence", "in_progress"]] }] }],
+    ["a nightly run beside a pull request that is no train", { event: "schedule", pulls: [], open: [{ branch: "feat/one", runs: [["ci", "queued"]] }] }],
+    ["a nightly run beside a train of a fork", { event: "schedule", pulls: [], open: [{ branch: "train/1", repository: "fork/ownmcp", runs: [["ci", "queued"]] }] }],
+    ["a pull request beside a train that runs", { open: [{ branch: "train/1", runs: [["ci", "queued"]] }] }],
     ["a run that a person started on an older commit", { event: "workflow_dispatch", pulls: [] }],
   ])("reruns %s", async (_, state) => {
     const { posted, run } = github(48078296798, lost, state);
@@ -82,7 +93,10 @@ describe("the retry of a run that lost jobs before a runner took them", () => {
     ["a merged pull request", { pulls: [] }, "replaced"],
     ["an older head of an open pull request", { pulls: [other] }, "replaced"],
     ["an older commit of main", { event: "push", pulls: [] }, "replaced"],
-    ["the nightly run on an older commit of main", { event: "schedule", pulls: [] }, "replaced"],
+    ["a nightly run after a newer one", { event: "schedule", pulls: [], main: head, nightly: 48078296799 }, "replaced"],
+    ["the fourth attempt of a nightly run", { event: "schedule", pulls: [], attempt: 4 }, "given up"],
+    ["a nightly run beside a train whose tests wait for a Mac", { event: "schedule", pulls: [], open: [{ branch: "feat/one", runs: [] }, { branch: "train/1", runs: [["ci", "queued"], ["release", "completed"]] }] }, "behind a train"],
+    ["a nightly run beside a train whose packages run", { event: "schedule", pulls: [], open: [{ branch: "train/1", runs: [["ci", "completed"], ["release", "in_progress"]] }] }, "behind a train"],
   ])("leaves %s alone", async (_, state, verdict) => {
     const { posted, run } = github(48078296798, lost, state);
     expect(await run()).toBe(verdict);
@@ -119,5 +133,45 @@ describe("the retry of a run that lost jobs before a runner took them", () => {
   test("reads the run and attempt of the workflow run event", () => {
     expect(runOf({ action: "completed", workflow_run: { id: 48078296798, run_attempt: 1, conclusion: "failure" } })).toEqual({ id: 48078296798, attempt: 1 });
     expect(() => runOf({ action: "completed" })).toThrow("holds no workflow run");
+  });
+});
+
+describe("the look at the nightly run after another run", () => {
+  type Listed = { readonly status?: string; readonly lost?: boolean };
+  const nightly = 51399896296;
+  const after = async (id: number, conclusion: string, { status = "completed", lost: noMac = true }: Listed = {}) => {
+    const posted: string[] = [];
+    const jobs = (own: boolean) => [own ? { id: 147519094673, name: "package macos-latest", conclusion: noMac ? "cancelled" : "failure", steps: noMac ? [] : [{}] } : { id: 147519094405, name: "platform macos-latest", conclusion, steps: conclusion === "cancelled" ? [] : [{}] }];
+    const get: Get = async (url) => {
+      const [, run, rest] = /^repos\/ownmcp\/ownmcp\/actions\/runs\/(\d+)(\/attempts\/1\/jobs\?per_page=100)?$/u.exec(url) ?? [];
+      if (rest !== undefined) return { body: { jobs: jobs(Number(run) === nightly) }, next: undefined };
+      if (run !== undefined) return { body: { id: Number(run), run_attempt: 1, event: Number(run) === nightly ? "schedule" : "pull_request", head_sha: head, head_repository: { full_name: "ownmcp/ownmcp" }, pull_requests: [{ head: { sha: head } }] }, next: undefined };
+      if (url.includes("event=schedule")) return { body: { workflow_runs: [{ id: nightly, status, run_attempt: 1 }] }, next: undefined };
+      if (url.includes("/pulls?")) return { body: [], next: undefined };
+      return { body: annotations[Number(/check-runs\/(\d+)\/annotations/u.exec(url)?.[1])] ?? [], next: undefined };
+    };
+    const results = await retryBoth({ get, repo: "ownmcp/ownmcp", post: async (url) => posted.push(url) }, { id, attempt: 1 });
+    return { posted, verdicts: results.map(({ run, verdict }) => [run.id, verdict]) };
+  };
+
+  test("reruns the nightly run when a train has ended", async () => {
+    expect(await after(7, "success")).toEqual({ posted: rerun(nightly), verdicts: [[7, "kept"], [nightly, "rerun"]] });
+  });
+
+  test("leaves the Mac to a train that runs again", async () => {
+    expect(await after(7, "cancelled")).toEqual({ posted: rerun(7), verdicts: [[7, "rerun"]] });
+  });
+
+  test("reads the nightly run once when it is the run of the event", async () => {
+    expect(await after(nightly, "cancelled")).toEqual({ posted: rerun(nightly), verdicts: [[nightly, "rerun"]] });
+    expect(await after(nightly, "failure", { lost: false })).toEqual({ posted: [], verdicts: [[nightly, "kept"]] });
+  });
+
+  test("leaves a nightly run alone that has not ended", async () => {
+    expect(await after(7, "success", { status: "in_progress" })).toEqual({ posted: [], verdicts: [[7, "kept"]] });
+  });
+
+  test("leaves a nightly run alone that is red", async () => {
+    expect(await after(7, "success", { lost: false })).toEqual({ posted: [], verdicts: [[7, "kept"], [nightly, "kept"]] });
   });
 });
