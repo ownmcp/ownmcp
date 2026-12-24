@@ -179,7 +179,7 @@ describe("the report", () => {
   const iso = (at: number) => new Date(at).toISOString();
   type Issue = { readonly number: number; readonly title: string; readonly body: string; readonly pull_request?: unknown };
 
-  const reported = async (commits: readonly Commit[], issues: readonly Issue[] = [], events: Readonly<Record<string, string>> = {}) => {
+  const reported = async (commits: readonly Commit[], issues: readonly Issue[] = [], events: Readonly<Record<string, string>> = {}, trains: Readonly<Record<string, Run>> = {}) => {
     const runs = commits.flatMap((commit) => commit.runs.map((run) => ({ sha: commit.sha, run, id: Number(run.url.split("/").at(-1)) })));
     const listed = (entries: typeof runs) => entries.map(({ sha, run, id }) => ({ id, html_url: run.url, head_sha: sha, event: events[id] ?? "push" }));
     const read: string[] = [];
@@ -189,17 +189,23 @@ describe("the report", () => {
       const query = at.searchParams;
       const jobs = /\/actions\/runs\/(\d+)\/jobs$/u.exec(at.pathname)?.[1];
       if (jobs !== undefined) {
-        const found = query.get("filter") === "all" ? runs.find(({ id }) => id === Number(jobs)) : undefined;
+        const ofTrains = Object.values(trains).map((run) => ({ run, id: Number(run.url.split("/").at(-1)) }));
+        const found = (query.get("filter") === "all" ? [...runs, ...ofTrains] : ofTrains).find(({ id }) => id === Number(jobs));
         return Promise.resolve({ next: undefined, body: { jobs: found?.run.jobsOfEveryAttempt.map(({ name, attempt, started, ended, conclusion }) => ({ name, run_attempt: attempt, started_at: iso(started), completed_at: ended === null ? null : iso(ended), conclusion })) } });
       }
       if (at.pathname.endsWith("/release.yml/runs")) {
         const sha = query.get("head_sha");
+        if (query.get("event") === "pull_request") {
+          const tested = Object.entries(trains).map(([tree, { url: page }]) => ({ id: Number(page.split("/").at(-1)), html_url: page, event: "pull_request", conclusion: "success", head_sha: tree, head_branch: "train/1", head_repository: { full_name: repo }, head_commit: { tree_id: tree } }));
+          return Promise.resolve({ next: undefined, body: { total_count: tested.length, workflow_runs: tested } });
+        }
         if (sha !== null) return Promise.resolve({ next: undefined, body: { workflow_runs: listed(runs.filter((entry) => entry.sha === sha)) } });
         const pushes = listed(runs).filter(({ event }) => event === "push").toReversed();
         const page = Number(query.get("page") ?? 1);
         return Promise.resolve({ next: undefined, body: { total_count: pushes.length, workflow_runs: pushes.slice(page - 1, page) } });
       }
-      if (at.pathname.endsWith("/commits")) return Promise.resolve({ next: undefined, body: commits.toReversed().map(({ sha, landed }) => ({ sha, commit: { committer: { date: iso(landed) } } })) });
+      if (at.pathname.endsWith("/pulls")) return Promise.resolve({ next: undefined, body: Object.keys(trains).map((tree) => ({ head: { ref: "train/1", sha: tree }, base: { ref: query.get("base") } })) });
+      if (at.pathname.endsWith("/commits")) return Promise.resolve({ next: undefined, body: commits.toReversed().map(({ sha, landed }) => ({ sha, commit: { committer: { date: iso(landed) }, tree: { sha: `tree of ${sha}` } } })) });
       if (at.pathname.endsWith("/issues")) return Promise.resolve({ next: undefined, body: issues });
       return Promise.reject(new GitHubError(`unexpected ${url}`));
     };
@@ -248,6 +254,21 @@ describe("the report", () => {
   test("closes the issue when main is clear, and writes nothing without one", async () => {
     expect((await reported([green], [other, { number: 7, title: issueTitle, body: "" }])).written).toEqual([["PATCH", "repos/ownmcp/ownmcp/issues/7", { state: "closed", state_reason: "completed" }]]);
     expect((await reported([green], [other])).written).toEqual([]);
+  });
+
+  test("counts the train that tested the tree of a commit", async () => {
+    const landed = commit("c".repeat(40), 5 * hour);
+    const old = commit("a".repeat(40), 9 * hour, run(1, { age: 9 * hour }));
+    expect((await reported([old, landed])).state).toBe("untested");
+    expect((await reported([old, landed], [], {}, { [`tree of ${landed.sha}`]: run(7, { age: 6 * hour }) })).state).toBe("clear");
+    expect((await reported([old, landed], [], {}, { [`tree of ${old.sha}`]: run(7, { age: 6 * hour }) })).state).toBe("untested");
+  });
+
+  test("stays red when the nightly run fails on a commit that a train had tested", async () => {
+    const push = run(6, { age: 5 * hour, jobs: all("skipped") });
+    const train = { [`tree of ${"c".repeat(40)}`]: run(7, { age: 6 * hour }) };
+    expect((await reported([commit("c".repeat(40), 5 * hour, push)], [], {}, train)).state).toBe("clear");
+    expect((await reported([commit("c".repeat(40), 5 * hour, push, run(8, { age: hour, jobs: red }))], [], { 8: "schedule" }, train)).state).toBe("red");
   });
 
   test("ignores a pull request run on the same commit", async () => {

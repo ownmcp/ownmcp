@@ -1,4 +1,5 @@
 import { client, field, type Get, GitHubError, pages, type Post, workflowText } from "./github.ts";
+import { trainRunOn } from "./tested-trees.ts";
 
 export const packageJobs = ["package macos-latest", "update drill macos-latest"] as const;
 export const untestedAfter = 3 * 60 * 60 * 1000;
@@ -60,7 +61,7 @@ const id = (value: unknown, what: string): number => {
   return value;
 };
 
-type Source = { readonly get: Get; readonly repo: string; readonly branch: string };
+type Source = { readonly get: Get; readonly repo: string; readonly branch: string; readonly now: number };
 
 const readRun = async ({ get, repo }: Source, run: unknown): Promise<Run> => {
   const jobs = await pages(get, `repos/${repo}/actions/runs/${id(field(run, "id"), "run id")}/jobs?filter=all&per_page=100`, (body) => field(body, "jobs"));
@@ -84,6 +85,9 @@ const runsUrl = ({ repo }: Source): string => `repos/${repo}/actions/workflows/r
 const readCommit = async (source: Source, listed: unknown): Promise<Commit> => {
   const sha = text(field(listed, "sha"), "commit");
   const runs = (await pages(source.get, `${runsUrl(source)}?head_sha=${sha}&per_page=100`, (body) => field(body, "workflow_runs"))).filter((run) => field(run, "event") !== "pull_request");
+  const tree = text(field(field(field(listed, "commit"), "tree"), "sha"), "tree");
+  const train = await trainRunOn({ ...source, workflow: "release.yml", jobs: packageJobs }, tree);
+  if (train !== undefined) runs.push(train);
   return { sha, landed: time(field(field(field(listed, "commit"), "committer"), "date")), runs: await Promise.all(runs.map((run) => readRun(source, run))) };
 };
 
@@ -144,8 +148,8 @@ export const issueBody = (state: Exclude<State, { readonly name: "clear" }>, rep
   ].join("\n");
 };
 
-export const report = async ({ patch, post, now, ...source }: Source & { readonly post: Post; readonly patch: Post; readonly now: number }): Promise<State> => {
-  const state = decide(await readCommits(source), now);
+export const report = async ({ patch, post, ...source }: Source & { readonly post: Post; readonly patch: Post }): Promise<State> => {
+  const state = decide(await readCommits(source), source.now);
   const { get, repo } = source;
   const open = (await pages(get, `repos/${repo}/issues?state=open&creator=${encodeURIComponent("github-actions[bot]")}&per_page=100`)).find((issue) => field(issue, "title") === issueTitle && field(issue, "pull_request") === undefined);
   const url = open === undefined ? undefined : `repos/${repo}/issues/${id(field(open, "number"), "issue number")}`;
