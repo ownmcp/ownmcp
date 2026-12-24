@@ -783,6 +783,17 @@ mod native {
                 .unwrap_or_default()
         }
 
+        fn parent(&self, node: &Node) -> Option<Node> {
+            self.call::<OwnedValue>(node, "org.freedesktop.DBus.Properties", "Get", &("org.a11y.atspi.Accessible", "Parent"))
+                .and_then(|value| Node::try_from(value).ok())
+        }
+
+        fn is_inside(&self, node: &Node, application: &Node) -> bool {
+            std::iter::successors(Some(node.clone()), |node| self.parent(node))
+                .take(40)
+                .any(|node| node.0 == application.0)
+        }
+
         fn states(&self, node: &Node) -> u64 {
             self.call::<Vec<u32>>(node, "org.a11y.atspi.Accessible", "GetState", &())
                 .unwrap_or_default()
@@ -844,6 +855,9 @@ mod native {
             .filter(|node| atspi.pid(node).is_some_and(|found| found == pid) || atspi.property(node, "Name").contains("ownmcp"))
         {
             if let Some(node) = atspi.focused(application, 0, &mut budget) {
+                if !atspi.is_inside(&node, application) {
+                    return serde_json::json!({ "error": "the focused node names no window of the app" });
+                }
                 return serde_json::json!({ "name": atspi.property(&node, "Name"), "role": atspi.role(&node) });
             }
         }

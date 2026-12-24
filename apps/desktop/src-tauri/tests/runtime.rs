@@ -269,3 +269,54 @@ fn a_link_to_a_listed_tool_shows_its_page_and_leaves_its_values_out_of_the_log()
         .collect();
     assert!(exposed.is_empty(), "the log holds a value of the link: {exposed:?} in {seen:?}");
 }
+
+#[cfg(target_os = "linux")]
+struct EndedBus(Option<String>);
+
+#[cfg(target_os = "linux")]
+impl EndedBus {
+    const ADDRESS: &str = "unix:path=/nonexistent";
+
+    fn xprop(args: &[&str]) -> String {
+        let output = Command::new("xprop").arg("-root").args(args).output();
+        output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default()
+    }
+
+    fn point_at(address: &str) {
+        Self::xprop(&["-f", "AT_SPI_BUS", "8s", "-set", "AT_SPI_BUS", address]);
+    }
+
+    fn new() -> EndedBus {
+        let before = Self::xprop(&["AT_SPI_BUS"]);
+        let before = before.split_once('"').and_then(|(_, rest)| rest.rsplit_once('"'));
+        let ended = EndedBus(before.map(|(address, _)| address.to_owned()));
+        Self::point_at(Self::ADDRESS);
+        assert!(Self::xprop(&["AT_SPI_BUS"]).contains(Self::ADDRESS), "the screen names no ended bus");
+        ended
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for EndedBus {
+    fn drop(&mut self) {
+        match &self.0 {
+            Some(address) => Self::point_at(address),
+            None => drop(Self::xprop(&["-remove", "AT_SPI_BUS"])),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_app_keeps_running_when_the_accessibility_bus_refuses_it() {
+    let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ended = EndedBus::new();
+    let home = home("refused");
+    let mut shell = start(command(Path::new(SHELL), &home, &["ownmcp://integration/github"]));
+    assert_eq!(shell.next_within(COLD_START), "started");
+    shell.until_shown(None);
+    std::thread::sleep(Duration::from_secs(5));
+    let ended = shell.child.try_wait().unwrap_or_else(|error| panic!("the shell cannot be awaited: {error}"));
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(ended, None, "the shell ended: {:?}", shell.seen.borrow());
+}
