@@ -227,7 +227,7 @@ const engineProcessAt = async (root: string, accounts: ReadonlyArray<string>) =>
 
 const recipeText = readFileSync(path.join(import.meta.dir, "..", "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8");
 
-const recipeWith = (part: "auth" | "tools", change: (held: Schema.JsonObject) => Schema.JsonObject): CompiledRecipe => {
+const recipeWith = (part: "auth" | "operations" | "tools", change: (held: Schema.JsonObject) => Schema.JsonObject): CompiledRecipe => {
   const document: unknown = JSON.parse(recipeText);
   const held = field(document, part);
   if (!isObject(document) || !isObject(held)) throw new Error(`The recipe holds no ${part}.`);
@@ -235,6 +235,14 @@ const recipeWith = (part: "auth" | "tools", change: (held: Schema.JsonObject) =>
 };
 
 export const changedRecipe = (change: (tools: Schema.JsonObject) => Schema.JsonObject) => recipeWith("tools", change);
+
+export const recipeWithQuery = (id: string, query: ReadonlyArray<Schema.Json>) =>
+  recipeWith("operations", (operations) => {
+    const operation = operations[id];
+    const request = field(operation, "request");
+    if (!isObject(operation) || !isObject(request)) throw new Error(`The recipe holds no operation ${id}.`);
+    return { ...operations, [id]: { ...operation, request: { ...request, query } } };
+  });
 
 export const recipeWithAuth = (added: Schema.JsonObject) => recipeWith("auth", (auth) => ({ ...auth, ...added }));
 

@@ -6,6 +6,32 @@
       "type": "string",
       "pattern": "^#[0-9A-Fa-f]{6}$"
     },
+    "ListProjection": {
+      "type": "object",
+      "properties": {
+        "each": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/ListProjection"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "each",
+        "fields"
+      ],
+      "additionalProperties": false
+    },
     "RecipeDocument": {
       "type": "object",
       "properties": {
@@ -67,21 +93,48 @@
                     "query": {
                       "type": "array",
                       "items": {
-                        "type": "object",
-                        "properties": {
-                          "name": {
-                            "type": "string",
-                            "minLength": 1
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "value"
+                            ],
+                            "additionalProperties": false
                           },
-                          "value": {
-                            "type": "string"
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "tuple": {
+                                "type": "object",
+                                "patternProperties": {
+                                  "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                                    "type": "string"
+                                  }
+                                },
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "tuple"
+                            ],
+                            "additionalProperties": false
                           }
-                        },
-                        "required": [
-                          "name",
-                          "value"
-                        ],
-                        "additionalProperties": false
+                        ]
                       }
                     },
                     "headers": {
@@ -370,9 +423,19 @@
                       "type": "string"
                     },
                     {
+                      "$ref": "#/$defs/ListProjection"
+                    },
+                    {
                       "type": "object",
                       "additionalProperties": {
-                        "type": "string"
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "$ref": "#/$defs/ListProjection"
+                          }
+                        ]
                       }
                     }
                   ]
