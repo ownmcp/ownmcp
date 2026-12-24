@@ -6,17 +6,15 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { DateTime, Effect } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
 import { notes } from "../test/notes.ts";
+import { childTarget } from "../test/platform-engine.ts";
 import { stdioIn } from "../test/stdio-arguments.ts";
-import { type Endpoint, socketIn } from "./endpoint.ts";
+import type { Endpoint } from "./endpoint.ts";
 import { callerOver } from "./rpc.ts";
 import { dial, Transport } from "./transport.ts";
-import { currentUserSid } from "./windows/pipe.ts";
 
 const fixture = path.join(import.meta.dir, "../test/synthetic-engine.ts");
 
 const within = <A>(promise: Promise<A>, ms = 30_000) => Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`No answer within ${ms} ms.`)))]);
-
-const endpointAt = (where: string): Endpoint => (process.platform === "win32" ? { kind: "pipe", path: where, owner: currentUserSid() } : socketIn(path.dirname(where)));
 
 const children: Bun.Subprocess[] = [];
 const closers: (() => Promise<void>)[] = [];
@@ -63,8 +61,7 @@ const engine = async () => {
     return fresh;
   };
   for (let line = await within(next()); line !== undefined; line = await within(next())) {
-    const where = /message="listening on (.+)"$/.exec(line)?.[1];
-    if (where !== undefined) return { env, target: endpointAt(where), handled };
+    if (line.includes('message="listening on ')) return { env, target: await Effect.runPromise(childTarget(env["HOME"] ?? "")), handled };
   }
   throw new Error("The synthetic engine ended before it listened.");
 };

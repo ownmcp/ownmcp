@@ -5,6 +5,7 @@ import { type Binding, type Dispatched, type DispatcherOf, layerDispatch, makeSe
 import { ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
+import { said } from "@ownmcp/core/log";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { compileRecipe, type CompiledTools } from "@ownmcp/core/recipe";
@@ -68,7 +69,7 @@ const storeLocked: ToolResultError = { _tag: "StoreLocked" };
 const compiled = (recipe: CompiledRecipe, account: string, device: string, subject: string | undefined) =>
   Result.match(compileRecipe(recipe, { account, device, generation: 0, subject }), {
     onSuccess: Effect.succeed,
-    onFailure: (failure) => Effect.die(new Error(`The recipe of ${recipe.document.id} does not compile: ${failure._tag}.`)),
+    onFailure: (failure) => Effect.die(said`The recipe does not compile`.because({ _tag: failure._tag })),
   });
 
 type ToolBindings = { readonly [tool: string]: Binding };

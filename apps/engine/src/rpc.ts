@@ -2,8 +2,9 @@ import { connect, connectCaller } from "@ownmcp/actions/client";
 import { type ActionServices, actions, type Declared, revisionReadOf, wholeWrite } from "@ownmcp/actions/registry";
 import { Face, faceHeader } from "@ownmcp/contracts/device-activity";
 import { CatalogError, invalidInputFor } from "@ownmcp/contracts/errors";
+import { said } from "@ownmcp/core/log";
 import { preface } from "@ownmcp/protocol/interface";
-import { Context, Deferred, Effect, Layer, Option, Schema, Stream } from "effect";
+import { Cause, Context, Deferred, Effect, ErrorReporter, Layer, Option, Schema, Stream } from "effect";
 import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import { NetAddress } from "effect/net";
 import { Socket, SocketServer } from "effect/socket";
@@ -80,6 +81,16 @@ const decodingHandlers = <Rpcs extends Declared>(group: RpcGroup.RpcGroup<Rpcs>)
     (handlers) => Object.fromEntries(handlers),
   );
 
+const defectsLogged = <A, E, R>(served: Effect.Effect<A, E, R>) =>
+  Effect.contextWith((context: Context.Context<never>) => {
+    const log = Effect.runForkWith(context);
+    const report: ErrorReporter.ErrorReporter["report"] = ({ cause }) => {
+      if (!Cause.hasDies(cause) || Cause.hasInterrupts(cause)) return;
+      log(Effect.logError(typeof Cause.squash(cause) === "string" ? said`An answer does not fit the schema of its action.` : cause));
+    };
+    return Effect.provideService(served, ErrorReporter.CurrentErrorReporters, new Set([{ [ErrorReporter.TypeId]: ErrorReporter.TypeId, report }]));
+  });
+
 export const serveGroup = <Rpcs extends Declared>(group: RpcGroup.RpcGroup<Rpcs>) => (duplex: Duplex) =>
   Effect.gen(function* () {
     const wire = RpcGroup.make(...[...group.requests.values()].map(onWire));
@@ -93,7 +104,7 @@ export const serveGroup = <Rpcs extends Declared>(group: RpcGroup.RpcGroup<Rpcs>
     const serving = Layer.effectDiscard(Effect.flatMap(wholeWrite(group), (onRequest) => Effect.forkScoped(Effect.provideContext(RpcServer.make(wire, { onRequest }), handlers))));
     yield* Layer.build(serving.pipe(Layer.provide(RpcServer.layerProtocolSocketServer), Layer.provide([server, RpcSerialization.layerNdjson])));
     yield* Deferred.await(ended);
-  }).pipe(Effect.scoped);
+  }).pipe(Effect.scoped, defectsLogged);
 
 export const RpcSurface = Context.Reference<(duplex: Duplex) => Effect.Effect<void, never, ActionServices>>("ownmcp/engine/RpcSurface", { defaultValue: () => serveGroup(actions) });
 

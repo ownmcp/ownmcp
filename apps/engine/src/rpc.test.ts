@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
-import { actions, layerRunningWrites } from "@ownmcp/actions/registry";
+import { action, actions, group, layerRunningWrites } from "@ownmcp/actions/registry";
+import { CatalogError } from "@ownmcp/contracts/errors";
 import { preface } from "@ownmcp/protocol/interface";
-import { Cause, Clock, DateTime, Deferred, Effect, Exit, Fiber, Layer, Logger, Ref, Scope } from "effect";
+import { Cause, Clock, DateTime, Deferred, Effect, Exit, Fiber, Layer, Logger, Ref, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { layerNoMirror, layerNoPlatform } from "../test/admission-seams.ts";
 import { installation, own } from "../test/own-installation.ts";
 import { daemon } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
-import { connectRpc } from "./rpc.ts";
+import { callerOver, connectRpc, RpcSurface, serveGroup } from "./rpc.ts";
 import { type Duplex, endMarker, SessionTransport } from "./session.ts";
 import { makeToolbox } from "./tools.ts";
 import { connect, Transport } from "./transport.ts";
@@ -166,6 +167,55 @@ const exitLines = async (duplex: Duplex, count: number) => {
   }
   throw new Error(`The connection ended before ${count} replies: ${seen}`);
 };
+
+const ends = ["defect", "misfit", "expected", "left"] as const;
+
+const probes = group(action("probe end", { description: "Ends in the way it is asked to.", effect: "read", audience: "owner", mcp: "none", payload: Schema.Struct({ end: Schema.Literals(ends) }), success: Schema.Struct({ count: Schema.Int }), error: CatalogError }));
+
+type End = Effect.Effect<{ readonly count: number }, CatalogError>;
+
+describe("the log of a call of the app", () => {
+  const probing = async () => {
+    const target = await testEndpoint();
+    const lines: string[] = [];
+    const [started, cleaned] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const failing = Effect.andThen(Effect.sync(cleaned.resolve), Effect.die(new Error("The clean-up failed.")));
+    const left: End = Effect.andThen(Effect.sync(started.resolve), Effect.onInterrupt(Effect.never, () => failing));
+    const handled: { readonly [end in (typeof ends)[number]]: End } = { defect: Effect.die(new Error("broken")), misfit: Effect.succeed({ count: 0.5 }), expected: Effect.fail({ _tag: "StoreLocked" }), left };
+    const surface = Layer.succeed(RpcSurface)((duplex) => serveGroup(probes)(duplex).pipe(Effect.provide(probes.toLayer({ "probe end": ({ end }) => handled[end] }))));
+    const held = await Effect.runPromise(engine);
+    const logger = Logger.layer([Logger.make(({ logLevel, message, cause }) => void (logLevel === "Error" && lines.push([message].flat().map(String).concat(cause.reasons.map(({ _tag }) => _tag)).join(" "))))]);
+    const fiber = Effect.runFork(daemon(makeToolbox({ tools: [statusTool] }), own, target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(60_000), held.handlers, noPlatform, surface, logger))));
+    cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
+    await listened(target);
+    const call = async (end: (typeof ends)[number]) => {
+      const duplex = await opened(target);
+      const answer = Effect.runPromise(Effect.scoped(Effect.flatMap(callerOver(duplex, probes), (caller) => Effect.exit(caller("probe end", { end })))));
+      return { answer: within(answer), leave: duplex.destroy };
+    };
+    return { lines, call, started: () => within(started.promise), cleaned: () => within(cleaned.promise) };
+  };
+
+  test.each<readonly [string, (typeof ends)[number], string[]]>([
+    ["a defect leaves one line", "defect", ["Die"]],
+    ["an answer outside its schema leaves one line in the words of the engine", "misfit", ["Error: An answer does not fit the schema of its action."]],
+    ["an expected answer leaves no line", "expected", []],
+  ])("%s", async (_, end, lines) => {
+    const probe = await probing();
+    await (await probe.call(end)).answer;
+    expect(probe.lines).toEqual(lines);
+  });
+
+  test("a call that ends because the app goes away leaves no line, even when its clean-up fails", async () => {
+    const probe = await probing();
+    const { leave } = await probe.call("left");
+    await probe.started();
+    leave();
+    await probe.cleaned();
+    await (await probe.call("defect")).answer;
+    expect(probe.lines).toEqual(["Die"]);
+  });
+});
 
 describe("the engine endpoint", () => {
   test("serves an MCP session and an RPC session on one endpoint at once", async () => {
