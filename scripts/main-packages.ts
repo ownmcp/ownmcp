@@ -14,7 +14,8 @@ export type OldestFirst<T> = readonly T[];
 type Failure = { readonly name: PackageJob; readonly run: Run; readonly ended: number };
 type Finding = { readonly commit: Commit; readonly tested: string | undefined; readonly since: OldestFirst<Commit> };
 type Whole = { readonly url: string; readonly ended: number };
-export type State = { readonly name: "clear"; readonly tested: string | undefined } | { readonly name: "overdue"; readonly tested: string | undefined; readonly whole: Whole | undefined } | ({ readonly name: "red"; readonly failures: readonly Failure[] } & Finding) | ({ readonly name: "untested" } & Finding);
+type Decision = { readonly name: "clear"; readonly tested: string | undefined } | ({ readonly name: "red"; readonly failures: readonly Failure[] } & Finding) | ({ readonly name: "untested" } & Finding);
+export type State = Decision | { readonly name: "overdue"; readonly tested: string | undefined; readonly whole: Whole | undefined };
 
 const failed: ReadonlySet<string | null> = new Set(["failure", "timed_out"]);
 
@@ -39,7 +40,7 @@ const staysOpen =
   ({ name, ended }: Failure): boolean =>
     !later.some(({ runs }) => runs.some((pass) => passed(pass) && (pass.event !== "pull_request" || (latest(pass, name)?.started ?? 0) > ended)));
 
-export const decide = (commits: OldestFirst<Commit>, now: number): State => {
+export const decide = (commits: OldestFirst<Commit>, now: number): Decision => {
   const last = commits.findLastIndex(({ runs }) => runs.some(passed));
   const tested = commits[last]?.sha;
   for (const [index, commit] of commits.entries()) {
