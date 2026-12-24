@@ -155,6 +155,132 @@
         }
       },
       "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/ownmcp/ownmcp/actions/runs/51281102240",
+      "observedOn": "2026-12-23",
+      "build": "2.1.333",
+      "system": "darwin",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "CLAUDE_CONFIG_DIR in a fresh folder",
+      "observations": {
+        "attach": {
+          "outcome": "passed",
+          "detail": "claude mcp list reported ownmcp as Connected after the command that client connect prints"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/ownmcp/ownmcp/actions/runs/51281102240",
+      "observedOn": "2026-12-23",
+      "build": "2.1.333",
+      "system": "linux",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "CLAUDE_CONFIG_DIR in a fresh folder",
+      "observations": {
+        "attach": {
+          "outcome": "passed",
+          "detail": "claude mcp list reported ownmcp as Connected after the command that client connect prints"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/ownmcp/ownmcp/actions/runs/51281102240",
+      "observedOn": "2026-12-23",
+      "build": "2.1.333",
+      "system": "win32",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "CLAUDE_CONFIG_DIR in a fresh folder",
+      "observations": {
+        "attach": {
+          "outcome": "passed",
+          "detail": "claude mcp list reported ownmcp as Connected after the command that client connect prints"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/ownmcp/ownmcp/actions/runs/51281102240",
+      "observedOn": "2026-12-23",
+      "build": "0.179.0",
+      "system": "darwin",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "CODEX_HOME in a fresh folder",
+      "observations": {
+        "firstMethod": {
+          "revision": "2026-07-28"
+        },
+        "list": {
+          "outcome": "passed",
+          "detail": "mcpServerStatus/list of the app server had ownmcp_status_show after the command that client connect prints"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/ownmcp/ownmcp/actions/runs/51281102240",
+      "observedOn": "2026-12-23",
+      "build": "0.179.0",
+      "system": "linux",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "CODEX_HOME in a fresh folder",
+      "observations": {
+        "firstMethod": {
+          "revision": "2026-07-28"
+        },
+        "list": {
+          "outcome": "passed",
+          "detail": "mcpServerStatus/list of the app server had ownmcp_status_show after the command that client connect prints"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/ownmcp/ownmcp/actions/runs/51281102240",
+      "observedOn": "2026-12-23",
+      "build": "0.179.0",
+      "system": "win32",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "CODEX_HOME in a fresh folder",
+      "observations": {
+        "firstMethod": {
+          "revision": "2026-07-28"
+        },
+        "list": {
+          "outcome": "passed",
+          "detail": "mcpServerStatus/list of the app server had ownmcp_status_show after the command that client connect prints"
+        }
+      },
+      "features": {}
     }
   ]
 }

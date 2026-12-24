@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import path from "node:path";
-import { Context, Effect, Layer, type Scope } from "effect";
+import { Console, Context, Effect, Layer, type Scope } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { DesktopAppNotRunning } from "./errors.ts";
 import { type System, system } from "./system.ts";
@@ -16,7 +16,7 @@ export class DesktopApp extends Context.Service<DesktopApp, { readonly start: Ef
       const shell = desktopApp(process.execPath);
       const command = ChildProcess.make(shell, ["--background"], { cwd: homedir(), detached: true, windowsHide: false, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
       return {
-        start: Effect.logInfo("starting the desktop app").pipe(
+        start: Console.error("Starting OwnMCP. Takes up to 10 seconds.").pipe(
           Effect.andThen(spawner.spawn(command)),
           Effect.flatMap((handle) => handle.unref),
           Effect.mapError(() => new DesktopAppNotRunning()),

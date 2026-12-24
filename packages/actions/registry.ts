@@ -283,7 +283,7 @@ export const clientDetect = action("client detect", {
 
 export const clientConnect = action("client connect", {
   description:
-    "Registers ownmcp in the personal configuration of one assistant program on this device under the name ownmcp, with the installed command and a client profile. It creates a missing file only where a dated result qualifies that operation, keeps every other entry, and otherwise returns the documented step. A retry addresses the original file and returns its receipt.",
+    "Adds an entry for OwnMCP to an assistant's settings file where OwnMCP can write it safely, leaving everything else as it is. Otherwise, OwnMCP leaves the settings file untouched and prints the command or entry to add by hand. Running this command again is safe.",
   effect: "write",
   audience: "owner",
   mcp: "none",
