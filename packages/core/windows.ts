@@ -1,3 +1,4 @@
+import type { Period } from "@ownmcp/contracts/settings";
 import { Effect, Result } from "effect";
 import type { Budget, Window } from "./journal.ts";
 import { type Segment, segmentsOf, type ZoneReader, Zones } from "./schedule.ts";
@@ -6,8 +7,6 @@ import type { TimeZone } from "./time.ts";
 const day = 86_400_000;
 const week = 7 * day;
 const firstMonday = 4 * day;
-
-export type Period = "utcDay" | "utcWeek";
 
 export type Limits = Pick<Budget, "classLimit" | "routeLimit" | "dayLimit"> & { readonly classPeriod: Period };
 
