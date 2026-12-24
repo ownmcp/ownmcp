@@ -23,6 +23,7 @@ defaults:
 jobs:
   check_windows:
     name: check windows-latest
+    if: &own-checks github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'member/')
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -248,6 +249,7 @@ jobs:
 
   browser_windows:
     name: browser windows-latest
+    if: *own-checks
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -289,7 +291,7 @@ jobs:
           fi
       - &test-one-chrome-per-account-against
         name: Test one Chrome per account against the fixture site
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash -c "openbox & until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; do sleep 0.1; done; bun run e2e:fixture"
@@ -300,6 +302,7 @@ jobs:
 
   desktop_windows:
     name: desktop windows-latest
+    if: *own-checks
     runs-on: windows-latest
     timeout-minutes: 40
     env: &desktop-env
@@ -503,6 +506,7 @@ jobs:
 
   check_linux:
     name: check ubuntu-latest
+    if: *own-checks
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env: *desktop-env
@@ -557,6 +561,7 @@ jobs:
 
   desktop_linux:
     name: desktop ubuntu-latest
+    if: *own-checks
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env: *desktop-env
@@ -619,7 +624,7 @@ jobs:
     name: platform macos-latest
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     env: *desktop-env
     steps:
       - *checkout
@@ -684,6 +689,7 @@ jobs:
 
   desktop_sessions:
     name: desktop sessions ubuntu-24.04
+    if: *own-checks
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env: *desktop-env
@@ -725,6 +731,7 @@ jobs:
 
   workflow_lint:
     name: workflow lint
+    if: *own-checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

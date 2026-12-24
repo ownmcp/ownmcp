@@ -32,8 +32,15 @@ export const membersOf = async (folder: string, base: string, train: string): Pr
 };
 
 export const trainPrefix = "train/";
+export const memberPrefix = "member/";
 
-export const isTrain = (repo: string, branch: unknown, repository: unknown): boolean => repository === repo && typeof branch === "string" && branch.startsWith(trainPrefix);
+const startsWith =
+  (prefix: string) =>
+  (repo: string, branch: unknown, repository: unknown): boolean =>
+    repository === repo && typeof branch === "string" && branch.toLowerCase().startsWith(prefix);
+
+export const isTrain = startsWith(trainPrefix);
+export const isMember = startsWith(memberPrefix);
 
 export type Members = (train: string) => Promise<readonly string[] | undefined>;
 
