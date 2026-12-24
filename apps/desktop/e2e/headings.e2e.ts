@@ -20,9 +20,9 @@ const visibleNames = (page: Page, name: string) =>
     name,
   );
 
-test("/ opens Inbox", async ({ page }) => {
-  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Inbox");
+test("/ opens Accounts", async ({ page }) => {
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accounts");
 });
 
 for (const { path, name } of pages) {

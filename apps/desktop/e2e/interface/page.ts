@@ -45,6 +45,7 @@ const answer = async (command: string, { id, incoming, listener }: Payload) => {
       return "MacBook Pro";
     case "shown":
     case "links_applied":
+    case "engine_front":
       return null;
     case "rpc_open": {
       const opened = await window.openEngine();

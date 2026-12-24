@@ -1,50 +1,51 @@
-import { AccountList, AccountState } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import { changeAccount, listKnownAccounts, readSite, Site } from "../access/contract.ts";
+import type * as View from "effect/ui/View";
+import { changeAccount } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
-import { removable, StateBadge, unmet } from "../account-state.ts";
+import { nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
+import { known as knowns, note, now, readAccounts, readAgain } from "../accounts.ts";
 import { failureText, places, resuming } from "../catalog.ts";
+import { connectCopy, rowText, stepWord } from "../connect-copy.ts";
+import { canTryAgain, connectable, isRunning, Known, type SignIn, signInFor, Target, targetOf } from "../connecting.ts";
 import { AtSignIcon } from "../icons.ts";
 import { Logo } from "../logo.ts";
 import { AccountMenu, menuStep, RemovalContent, RemovalStep } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
+import { AddAccount, AskSignIn, DismissSignIn, FocusAfterSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
 import { Button } from "../ui/button.ts";
 import { Dialog } from "../ui/dialog.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon } from "../ui/icon.ts";
-import { waitingOrFailure } from "./lines.ts";
-import { inTurn, inTurnResult, rereading } from "./reads.ts";
-
-const Sites = Schema.Record(Schema.String, Site);
-
-const Listed = Schema.Struct({ accounts: AccountList.fields.accounts, sites: Sites });
-
-type Listed = typeof Listed.Type;
+import { PlusIcon, XIcon } from "../ui/icons.ts";
+import { unreadText, waitingOrFailure } from "./lines.ts";
+import { inTurn } from "./reads.ts";
 
 const Focused = Schema.NullOr(Schema.Struct({ account: Schema.String, part: Schema.NullOr(Schema.String) }));
 
 type Focused = typeof Focused.Type;
 
 const AccountsMessage = UiSchema.TaggedEnum({
-  Read: { accounts: AccountList.fields.accounts, sites: Sites, focused: Focused },
-  Failed: { failure: Schema.NullOr(Schema.String) },
+  Changed: { known: Known, focused: Focused },
   ClickedResume: { account: Schema.String, label: Schema.String },
-  Resumed: { account: Schema.String, state: AccountState, focused: Focused },
+  Resumed: { account: Schema.String, known: Known, focused: Focused },
   FailedResume: { account: Schema.String, failure: Schema.String },
+  ClickedAdd: {},
+  ClickedSignIn: { target: Target, opener: Schema.String },
+  ClickedContinue: { target: Target, opener: Schema.String },
+  ClickedTryAgain: { target: Target, opener: Schema.String },
+  ClickedForget: { target: Target },
   ChangedMenu: { account: Schema.String, open: Schema.Boolean },
   PickedRemove: {},
   Dismissed: {},
   ClickedRemove: { account: Schema.String, label: Schema.String },
-  Removed: { account: Schema.String, state: Schema.NullOr(AccountState), failure: Schema.NullOr(Schema.String), read: Schema.NullOr(Listed), focused: Focused },
+  Removed: { account: Schema.String, failure: Schema.NullOr(Schema.String), known: Known, focused: Focused },
   FocusedRow: {},
 });
 
 const Model = Schema.Struct({
-  accounts: Schema.NullOr(AccountList.fields.accounts),
-  sites: Sites,
-  unread: Schema.NullOr(Schema.String),
+  known: Schema.NullOr(Known),
   refusal: Schema.NullOr(Schema.Struct({ account: Schema.String, change: Schema.Literals(["resume", "disconnect"]), text: Schema.String })),
   pending: Schema.Array(Schema.String),
   asked: Schema.NullOr(Schema.String),
@@ -53,12 +54,6 @@ const Model = Schema.Struct({
 });
 
 type Model = typeof Model.Type;
-
-const siteOf = (integration: string) => Effect.map(readSite(integration), (site) => (site === null ? [] : [[integration, site] as const]));
-
-export const list = Effect.flatMap(listKnownAccounts, (accounts) =>
-  Effect.map(Effect.forEach([...new Set(accounts.map(({ integration }) => integration))], siteOf), (sites): Listed => ({ accounts, sites: Object.fromEntries(sites.flat()) })),
-);
 
 const focusedPart = (): Focused => {
   const focused = document.activeElement;
@@ -71,9 +66,12 @@ class ResumeAccount extends Command.Service<ResumeAccount>()("ownmcp/ResumeAccou
   success: AccountsMessage,
 }) {
   static readonly layer = this.toLayer(({ account, label }) =>
-    Effect.map(inTurn(changeAccount("resume", account), resuming(label)), (done) =>
-      "failure" in done ? AccountsMessage.FailedResume({ account, failure: done.failure }) : AccountsMessage.Resumed({ account, state: done.answer.state, focused: focusedPart() }),
-    ),
+    Effect.gen(function* () {
+      const done = yield* inTurn(changeAccount("resume", account), resuming(label));
+      if ("failure" in done) return AccountsMessage.FailedResume({ account, failure: done.failure });
+      yield* note(account, done.answer.state);
+      return AccountsMessage.Resumed({ account, known: now(), focused: focusedPart() });
+    }),
   );
 }
 
@@ -84,14 +82,9 @@ class RemoveAccount extends Command.Service<RemoveAccount>()("ownmcp/RemoveAccou
   static readonly layer = this.toLayer(({ account, label }) =>
     Effect.gen(function* () {
       const done = yield* Effect.result(changeAccount("disconnect", account));
-      const read = yield* inTurnResult(list);
-      return AccountsMessage.Removed({
-        account,
-        state: Result.isSuccess(done) ? done.success.state : null,
-        failure: Result.isSuccess(done) ? null : failureText(done.failure, changing.disconnect(label)),
-        read: Result.isSuccess(read) ? read.success : null,
-        focused: focusedPart(),
-      });
+      if (Result.isSuccess(done)) yield* note(account, done.success.state);
+      yield* Effect.ignore(readAccounts);
+      return AccountsMessage.Removed({ account, failure: Result.isSuccess(done) ? null : failureText(done.failure, changing.disconnect(label)), known: now(), focused: focusedPart() });
     }),
   );
 }
@@ -107,18 +100,63 @@ const IgnoreSecondClick = Mount.make("ownmcp/IgnoreSecondClick", {}, (link: HTML
   }),
 );
 
-const none = <Msg>(h: Html.H<Msg>) =>
-  Empty(h, { class: "max-md:px-0" }).children(
+const empty = <Msg>(h: Html.H<Msg>, known: Known, waits: boolean, onAdd: NoInfer<Msg>) => {
+  const sites = connectable(known);
+  const [first] = sites;
+  const only = sites.length === 1 ? first : undefined;
+  const text = first === undefined ? connectCopy.noneText : only === undefined ? connectCopy.firstTextAnySite : connectCopy.firstText(only.label);
+  return Empty(h, { class: "max-md:px-0" }).children(
     EmptyHeader(h).children(
-      EmptyMedia(h, { variant: "icon" }).children(Icon(h, AtSignIcon)),
-      EmptyTitle(h).children("No accounts connected yet"),
-      EmptyDescription(h).children("OwnMCP lets your AI assistant read and reply on LinkedIn for you. Your connected accounts on this device show up here."),
+      EmptyMedia(h, { variant: "icon" }).children(only === undefined ? Icon(h, AtSignIcon) : Logo(h, only.logo, { class: "size-6" })),
+      EmptyTitle(h).children(first === undefined ? connectCopy.noneTitle : connectCopy.firstTitle),
+      EmptyDescription(h).children(text),
     ),
+    first === undefined ? null : Button(h, { size: "sm", props: { disabled: waits, focusableWhenDisabled: true }, onPress: onAdd }).children(Icon(h, PlusIcon), connectCopy.add),
   );
+};
 
-const isPaused = ({ state }: { readonly state: AccountState }) => state === "paused";
+type Account = NonNullable<Known["accounts"]>[number];
 
-const standing = (refusal: Model["refusal"], accounts: AccountList["accounts"]) => (accounts.some(({ selector, state }) => refusal !== null && selector === refusal.account && unmet(refusal.change, state)) ? refusal : null);
+type Line = { readonly target: Target; readonly account: Account | null; readonly signIn: SignIn | null };
+
+const lines = (known: Known): ReadonlyArray<Line> => {
+  const shown: Array<Line> = (known.accounts ?? []).map((account) => {
+    const target = { integration: account.integration, account: account.selector };
+    return { target, account, signIn: signInFor(known, target) };
+  });
+  for (const signIn of known.signIns) {
+    if (signIn.account !== null || signIn.dismissed) continue;
+    const before = shown.findLastIndex(({ target }) => target.integration <= signIn.integration) + 1;
+    shown.splice(before, 0, { target: targetOf(signIn), account: null, signIn });
+  }
+  return shown;
+};
+
+const rowName = ({ integration, account }: Target) => account ?? `new ${integration}`;
+
+const needsSignIn = ({ account }: Line) => account?.state === "signedOut" || account?.state === "checkpoint";
+
+const stateOf = ({ account, signIn }: Line, removing: ReadonlyArray<string>): ShownState => {
+  if (account !== null && removing.includes(account.selector)) return "removing";
+  if (signIn !== null && isRunning(signIn)) return "signingIn";
+  return account?.state ?? "notConnected";
+};
+
+const stepOf = ({ target, account, signIn }: Line, site: string) => {
+  const aim = { target, opener: openers.step(target.account, target.integration) };
+  if (signIn !== null && isRunning(signIn)) return { word: connectCopy.continue, onPress: AccountsMessage.ClickedContinue(aim) };
+  if (signIn !== null) return canTryAgain(signIn) ? { word: connectCopy.tryAgain, onPress: AccountsMessage.ClickedTryAgain(aim) } : null;
+  const next = account === null ? null : nextSteps[account.state];
+  if (account === null || next === null) return null;
+  return { word: stepWord(next, site), onPress: next === "resume" ? AccountsMessage.ClickedResume({ account: account.selector, label: account.label }) : AccountsMessage.ClickedSignIn(aim) };
+};
+
+const hasStep = (known: Known, account: Account) => {
+  const target = { integration: account.integration, account: account.selector };
+  return stepOf({ target, account, signIn: signInFor(known, target) }, "") !== null;
+};
+
+const standing = (refusal: Model["refusal"], known: Known) => (known.accounts?.some(({ selector, state }) => refusal !== null && selector === refusal.account && unmet(refusal.change, state)) === true ? refusal : null);
 
 export const AccountsNoDeps = Html.component({
   name: "Accounts",
@@ -126,35 +164,40 @@ export const AccountsNoDeps = Html.component({
   model: Model,
   message: AccountsMessage,
 }).make({
-  init: () => ({ accounts: null, sites: {}, unread: null, refusal: null, pending: [], asked: null, step: "closed" as const, removing: [] }),
+  init: () => ({ known: null, refusal: null, pending: [], asked: null, step: "closed" as const, removing: [] }),
   update: ($, message) => {
-    const { accounts: before, sites: known, refusal, pending, asked, step, removing } = $.model;
-    const listed = (accounts: AccountList["accounts"], focused: Focused, change: Partial<Model>) => {
+    const { refusal, pending, asked, step, removing } = $.model;
+    const listed = (known: Known, focused: Focused, change: Partial<Model>) => {
+      const accounts = known.accounts ?? [];
       const evolved = $.evolve({
         ...change,
-        accounts,
-        refusal: standing(change.refusal ?? refusal, accounts),
+        known,
+        refusal: known.accounts === null ? refusal : standing(change.refusal ?? refusal, known),
         step: accounts.some(({ selector, state }) => selector === asked && removable(state)) ? step : "closed",
       });
-      const row = accounts.find((held) => held.selector === focused?.account && ((focused.part === "resume" && !isPaused(held)) || (focused.part === "more" && !removable(held.state))));
-      return row === undefined ? evolved : evolved.run(HtmlCommand.focus(Row.at(row.selector), () => AccountsMessage.FocusedRow()));
+      const left = focused !== null && !lines(known).some(({ target }) => rowName(target) === focused.account);
+      const next = accounts.find((held) => left && removable(held.state) && rowName({ integration: held.integration, account: null }) === focused?.account);
+      const row = next ?? accounts.find((held) => held.selector === focused?.account && ((focused.part === "step" && !hasStep(known, held)) || (focused.part === "more" && !removable(held.state)) || (focused.part === "about" && signInFor(known, { integration: held.integration, account: held.selector }) === null)));
+      if (row !== undefined) return evolved.run(HtmlCommand.focus(Row.at(row.selector), () => AccountsMessage.FocusedRow()));
+      return left ? evolved.run(FocusAfterSignIn.make({ opener: openers.add, account: null }).pipe(Command.asNoop)) : evolved;
     };
     return AccountsMessage.match(message, {
-      Read: ({ accounts, sites, focused }) => listed(accounts, focused, { sites: { ...known, ...sites }, unread: null }),
-      Failed: ({ failure }) => $.evolve({ unread: failure }),
+      Changed: ({ known, focused }) => listed(known, focused, {}),
       ClickedResume: ({ account, label }) => (pending.includes(account) ? $ : $.evolve({ pending: [...pending, account], refusal: null }).run(ResumeAccount.make({ account, label }))),
-      Resumed: ({ account, state, focused }) =>
-        listed((before ?? []).map((held) => (held.selector === account ? { ...held, state } : held)), focused, { pending: pending.filter((selector) => selector !== account) }),
-      FailedResume: ({ account, failure }) => $.evolve({ unread: null, refusal: { account, change: "resume", text: failure }, pending: pending.filter((selector) => selector !== account) }),
+      Resumed: ({ account, known, focused }) => listed(known, focused, { pending: pending.filter((selector) => selector !== account) }),
+      FailedResume: ({ account, failure }) => $.evolve({ refusal: { account, change: "resume", text: failure }, pending: pending.filter((selector) => selector !== account) }),
+      ClickedAdd: () => $.evolve({}).run(AddAccount.make({ opener: openers.page }).pipe(Command.asNoop)),
+      ClickedSignIn: (aim) => $.evolve({ step: "closed" }).run(AskSignIn.make(aim).pipe(Command.asNoop)),
+      ClickedContinue: (aim) => $.evolve({}).run(ShowSignIn.make(aim).pipe(Command.asNoop)),
+      ClickedTryAgain: (aim) => $.evolve({}).run(StartSignIn.make(aim).pipe(Command.asNoop)),
+      ClickedForget: ({ target }) => $.evolve({}).run(DismissSignIn.make({ target }).pipe(Command.asNoop)),
       ChangedMenu: ({ account, open }) => (open || account === asked ? $.evolve({ asked: account, step: menuStep(step, open) }) : $),
       PickedRemove: () => $.evolve({ step: "dialog" }),
       Dismissed: () => $.evolve({ step: "closed" }),
       ClickedRemove: ({ account, label }) =>
         step !== "dialog" || removing.includes(account) ? $ : $.evolve({ step: "closed", removing: [...removing, account], refusal: null }).run(RemoveAccount.make({ account, label })),
-      Removed: ({ account, state, failure, read, focused }) =>
-        listed(read?.accounts ?? (before ?? []).map((held) => (held.selector === account ? { ...held, state: state ?? held.state } : held)), focused, {
-          sites: { ...known, ...read?.sites },
-          unread: null,
+      Removed: ({ account, failure, known, focused }) =>
+        listed(known, focused, {
           refusal: failure === null ? refusal : { account, change: "disconnect", text: failure },
           removing: removing.filter((selector) => selector !== account),
         }),
@@ -162,81 +205,112 @@ export const AccountsNoDeps = Html.component({
     });
   },
   subscriptions: () => [
-    Subscription.make(
-      "accounts",
-      rereading(list, places.accounts).pipe(Stream.map((read) => ("failure" in read ? AccountsMessage.Failed({ failure: read.failure }) : AccountsMessage.Read({ ...read.answer, focused: focusedPart() })))),
-    ),
+    Subscription.make("known", Stream.map(knowns, (known) => AccountsMessage.Changed({ known, focused: focusedPart() }))),
+    Subscription.make("again", Stream.drain(Stream.fromEffect(readAgain))),
   ],
-  view: (h, { accounts, sites, unread, refusal, pending, asked, step, removing }) => {
+  view: (h, { known, refusal, pending, asked, step, removing }) => {
     const { waiting } = h.props;
+    const accounts = known?.accounts ?? null;
     const chosen = accounts?.find(({ selector }) => selector === asked);
+    const shown = known === null ? [] : lines(known);
+    const urgent = shown.find(needsSignIn);
+    const siteOf = (integration: string) => known?.sites?.find((held) => held.integration === integration) ?? null;
+    const unread = known === null || known.unread === null ? null : unreadText(known.unread, places.accounts);
     return Dialog(h, {
       key: "remove",
       open: step === "dialog",
       onClose: AccountsMessage.Dismissed(),
-      view: (dialog) =>
-        h.div.class("contents").children(
-          accounts === null
-            ? null
-            : accounts.length === 0
-              ? none(h)
-              : h.ul.attr("role", "list").class("bg-background @container divide-y overflow-hidden rounded-[10px] border").children(
-                  accounts.map((held) => {
-                    const { selector, label, integration } = held;
-                    const site = sites[integration];
-                    const state = removing.includes(selector) ? "removing" : held.state;
-                    const link = h.a.ref(Row.at(selector));
-                    return h.li.key(selector).attr("data-account", selector).class("relative flex min-h-16 items-center gap-3 px-4 py-2.5").children(
-                      (selector === asked && !removable(state) ? dialog.finalFocus(link) : link)
-                        .onMount(IgnoreSecondClick())
-                        .attr("href", AppRoute.Account.href({ params: { selector } }))
-                        .class("flex min-w-0 grow items-center gap-3 outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset")
-                        .children(
-                          h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === undefined ? null : Logo(h, site.logo, { class: "size-5" })),
-                          h.div.class("flex min-w-0 grow flex-col gap-1 @2xl:flex-row @2xl:items-center @2xl:gap-3").children(
-                            h.div.class("flex min-w-0 grow flex-col").children(
-                              h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? label),
-                              site === undefined ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(label),
-                            ),
-                            h.span.class("text-muted-foreground hidden w-28 shrink-0 text-sm leading-5 @2xl:block").children("This device"),
-                            h.div.class("flex shrink-0 @2xl:w-32").children(StateBadge(h, state)),
-                          ),
-                        ),
-                      h.div.class("flex shrink-0 flex-col-reverse items-end gap-1 self-start @2xl:flex-row @2xl:items-center @2xl:gap-3 @2xl:self-auto").children(
-                        h.div.attr("data-part", "resume").class("flex justify-end @2xl:w-28").children(
-                          state === "paused"
-                            ? h.span.class("relative").children(
-                                Button(h, { variant: "outline", size: "sm", props: { disabled: pending.includes(selector) || waiting !== null, focusableWhenDisabled: true }, onPress: AccountsMessage.ClickedResume({ account: selector, label }) })
-                                  .attr("aria-label", `Resume ${label}`)
-                                  .children("Resume"),
-                              )
-                            : null,
-                        ),
-                        h.div.attr("data-part", "more").class("relative @2xl:w-8").children(
-                          removable(state)
-                            ? AccountMenu(h, {
-                                key: selector,
-                                label: accountCopy.moreFor(label),
-                                step: selector === asked ? step : "closed",
-                                onOpenChange: (open) => AccountsMessage.ChangedMenu({ account: selector, open }),
-                                onRemove: AccountsMessage.PickedRemove(),
-                              })
-                            : null,
-                        ),
+      view: (dialog) => {
+        const row = (known: Known, line: Line) => {
+          const { target, account, signIn } = line;
+          const site = siteOf(target.integration);
+          const named = namedIn(known, target);
+          const state = stateOf(line, removing);
+          const kept = account !== null && state !== "removing" && removable(account.state);
+          const next = state === "removing" ? null : stepOf(line, named.site);
+          const about = signIn === null || state === "removing" ? null : rowText(signIn, named);
+          const label = account?.label ?? connectCopy.newAccount;
+          const title = site?.label ?? account?.label ?? target.integration;
+          const name = [
+            h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
+            h.div.class("flex min-w-0 grow flex-col gap-1 @2xl:flex-row @2xl:items-center @2xl:gap-3").children(
+              h.div.class("flex min-w-0 grow flex-col").children(
+                h.p.class("truncate text-sm leading-5 font-medium").children(title),
+                title === label ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(label),
+              ),
+              h.span.class("text-muted-foreground hidden w-28 shrink-0 text-sm leading-5 @2xl:block").children("This device"),
+              h.div.class("flex shrink-0 @2xl:w-32").children(StateBadge(h, state)),
+            ),
+          ];
+          const nameClass = "flex min-w-0 grow items-center gap-3";
+          const linked = (selector: string) => {
+            const link = h.a.ref(Row.at(selector));
+            return (selector === asked && !kept ? dialog.finalFocus(link) : link)
+              .onMount(IgnoreSecondClick())
+              .attr("href", AppRoute.Account.href({ params: { selector } }))
+              .class(`${nameClass} outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset`)
+              .children(...name);
+          };
+          const more = (held: Account): View.Content<typeof AccountsMessage.Type> | null =>
+            kept
+              ? AccountMenu(h, {
+                  key: held.selector,
+                  label: accountCopy.moreFor(held.label),
+                  step: held.selector === asked ? step : "closed",
+                  onOpenChange: (open) => AccountsMessage.ChangedMenu({ account: held.selector, open }),
+                  onSignIn: held.state === "active" && signIn === null && waiting === null ? AccountsMessage.ClickedSignIn({ target, opener: openers.more(held.selector) }) : null,
+                  onRemove: AccountsMessage.PickedRemove(),
+                })
+              : null;
+          const over = signIn !== null && !isRunning(signIn);
+          const cross = (size: "icon-sm" | "icon-xs", label: string) =>
+            Button(h, { variant: "ghost", size, onPress: AccountsMessage.ClickedForget({ target }) }).attr("aria-label", label).children(Icon(h, XIcon));
+          return h.li.key(rowName(target)).attr("data-account", rowName(target)).class("relative flex flex-col gap-1 px-4 py-2.5").children(
+            h.div.class("flex min-h-11 items-center gap-3").children(
+              account === null ? h.div.class(nameClass).children(...name) : linked(account.selector),
+              h.div.class("flex shrink-0 flex-col-reverse items-end gap-1 self-start @2xl:flex-row @2xl:items-center @2xl:gap-3 @2xl:self-auto").children(
+                h.div.attrs({ "data-part": "step", "data-sign-in": rowName(target) }).class("flex justify-end @2xl:min-w-30").children(
+                  next === null
+                    ? null
+                    : h.span.class("relative").children(
+                        Button(h, {
+                          variant: line === urgent ? "default" : "outline",
+                          size: "sm",
+                          props: { disabled: (target.account !== null && pending.includes(target.account)) || waiting !== null, focusableWhenDisabled: true },
+                          onPress: next.onPress,
+                        })
+                          .attr("aria-label", `${next.word} ${account?.label ?? named.site}`)
+                          .children(next.word),
                       ),
-                    );
-                  }),
                 ),
+                h.div.attr("data-part", "more").class("relative @2xl:w-8").children(account !== null ? more(account) : over ? cross("icon-sm", connectCopy.forget) : null),
+              ),
+            ),
+            about === null
+              ? null
+              : h.div.attr("data-part", "about").class("flex items-start gap-3 pl-13").children(
+                  h.p.attr("data-slot", "sign-in-about").class("text-muted-foreground grow pb-0.5 text-xs leading-4 text-pretty").children(about),
+                  account === null || !over ? null : h.div.class("relative -my-1 flex w-8 shrink-0 justify-center").children(cross("icon-xs", `${connectCopy.dismiss} ${account.label}`)),
+                ),
+          );
+        };
+        return h.div.class("contents").children(
+          known === null || accounts === null
+            ? null
+            : shown.length === 0
+              ? empty(h, known, waiting !== null, AccountsMessage.ClickedAdd())
+              : h.ul.attr("role", "list").class("bg-background @container divide-y overflow-hidden rounded-[10px] border").children(shown.map((line) => row(known, line))),
           waitingOrFailure(h, accounts === null ? waiting : null, unread ?? refusal?.text ?? null),
           chosen === undefined
             ? null
             : RemovalContent(h, dialog, {
                 label: chosen.label,
-                site: sites[chosen.integration] ?? null,
+                site: siteOf(chosen.integration),
                 waits: waiting !== null,
                 onRemove: AccountsMessage.ClickedRemove({ account: chosen.selector, label: chosen.label }),
               }),
-        ),
+        );
+      },
     });
   },
 });

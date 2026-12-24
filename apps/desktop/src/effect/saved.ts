@@ -16,7 +16,7 @@ export type SavedView = typeof SavedView.Type;
 
 const key = "ownmcp.view";
 
-const initial: SavedView = { location: "/inbox", sidebar: true, apps: {}, intents: [] };
+const initial: SavedView = { location: "/accounts", sidebar: true, apps: {}, intents: [] };
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(SavedView));
 
