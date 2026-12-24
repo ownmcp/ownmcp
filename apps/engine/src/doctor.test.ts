@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { Clock, Duration, Effect, Exit, Fiber } from "effect";
+import { type AccountStore, localClients, type Registration, type Setup } from "@ownmcp/actions/clients";
+import { Clock, Duration, Effect, Exit, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
-import { decodeSupport, type Observation, observe, supportOf } from "./doctor.ts";
+import { decodeSupport, type Observation, observe, setupUntil, supportOf } from "./doctor.ts";
 import { socketIn } from "./endpoint.ts";
 import { EndpointAbsent, EndpointForeign, EndpointUnavailable, EndpointUnsafe } from "./errors.ts";
 
@@ -145,8 +146,74 @@ describe("the store state of the support document", () => {
         { observation: answered, platform: "linux" },
         { observation: answered, platform: "win32" },
         { observation: silent, platform: "darwin" },
-      ].map(({ observation, platform }) => Effect.runPromise(Effect.map(supportOf(observation, platform), ({ store }) => store))),
+      ].map(({ observation, platform }) => Effect.runPromise(Effect.map(supportOf(observation, Option.none(), platform), ({ store }) => store))),
     );
     expect(stores).toEqual(["locked", "unknown", "unknown", "unknown"]);
+  });
+});
+
+describe("the setup in the support document", () => {
+  const step = { kind: "add" as const, key: "mcp_servers.ownmcp.args", entry: "secret-entry", after: "Start again." };
+  const valid: Registration = { state: "valid", profile: "work" };
+  const outdated: Registration = { state: "other_installation", profile: "work", step };
+  const clientsWith = (...registrations: ReadonlyArray<Registration>): Setup["clients"] => registrations.map((registration, index) => ({ client: localClients[index]?.id ?? "codex-cli", registration }));
+  const account = (session: "signed_in" | "signed_out" | "unknown", store: typeof AccountStore.Type) => ({ account: "secret-account", session, store });
+  const wordsWith = async (setup: Setup) => {
+    const document = await Effect.runPromise(supportOf({ engine: "answering", release: "0.1.0" }, Option.some(setup), "linux"));
+    expect(JSON.stringify(document)).not.toContain("secret");
+    return [document.managed_registration, document.provider_session, document.store, document.relay_link];
+  };
+
+  test("names the state that all programs with an entry share and the one that all accounts share, and unknown where they differ or none is there", async () => {
+    const relay = "not_configured" as const;
+    const seen = await Promise.all(
+      [
+        { clients: clientsWith(valid, { state: "absent" }, valid), accounts: [account("signed_out", "ready"), account("signed_out", "ready")], relay },
+        { clients: clientsWith(outdated, { state: "changed" }), accounts: [account("signed_in", "locked")], relay },
+        { clients: clientsWith(valid, outdated), accounts: [account("signed_out", "ready"), account("unknown", "key_missing")], relay },
+        { clients: clientsWith(valid, { state: "unknown" }), accounts: [account("unknown", "key_missing")], relay },
+        { clients: clientsWith({ state: "absent" }), accounts: [account("signed_in", "unreadable")], relay },
+        { clients: clientsWith({ state: "absent" }), accounts: [], relay },
+        { clients: clientsWith({ state: "needs_version_after", build: "2.0.25", profile: "work" }), relay },
+      ].map(wordsWith),
+    );
+    expect(seen).toEqual([
+      ["valid", "signed_out", "ready", relay],
+      ["invalid", "signed_in", "locked", relay],
+      ["unknown", "unknown", "unknown", relay],
+      ["unknown", "unknown", "key_missing", relay],
+      ["unknown", "signed_in", "unreadable", relay],
+      ["unknown", "unknown", "unknown", relay],
+      ["unknown", "unknown", "unknown", relay],
+    ]);
+  });
+
+  test("is read for no longer than the time that is left, and a late, failed or never started read leaves it out", async () => {
+    const setup: Setup = { clients: [], relay: "not_configured" };
+    const seenFor = (left: number, read: Effect.Effect<Setup, string>) =>
+      Effect.gen(function* () {
+        let reads = 0;
+        const end = (yield* Clock.monotonicTimeNanos) + BigInt(left) * 1_000_000n;
+        const started = Effect.andThen(Effect.sync(() => void (reads += 1)), read);
+        const fiber = yield* Effect.forkChild(Effect.flatMap(setupUntil(end, started), (found) => Effect.map(Clock.currentTimeMillis, (at) => ({ found: Option.isSome(found), at }))));
+        for (let step = 0; step < 6_000 && fiber.pollUnsafe() === undefined; step += 1) {
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("1 millis");
+        }
+        return { ...(yield* Fiber.join(fiber)), reads };
+      }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
+    expect({
+      inTime: await seenFor(2_000, Effect.delay(Effect.succeed(setup), "1999 millis")),
+      silent: await seenFor(2_000, Effect.never),
+      failed: await seenFor(2_000, Effect.fail("refused")),
+      broken: await seenFor(2_000, Effect.die(new Error("The action is unknown."))),
+      over: await seenFor(0, Effect.succeed(setup)),
+    }).toEqual({
+      inTime: { found: true, at: 1_999, reads: 1 },
+      silent: { found: false, at: 2_000, reads: 1 },
+      failed: { found: false, at: 0, reads: 1 },
+      broken: { found: false, at: 0, reads: 1 },
+      over: { found: false, at: 0, reads: 0 },
+    });
   });
 });
