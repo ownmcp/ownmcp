@@ -340,7 +340,7 @@ export const accountResume = action("account resume", {
 
 export const accountDisconnect = action("account disconnect", {
   description:
-    "Disconnects one account and returns it with its state. Requests that are already at the site have 5 seconds to end, then the browser of the account and its sign-in window close. A read that still runs ends with AccountDisconnected. A write that ends in this time answers as usual, a later one with OutcomeUnknown, and attempt show says what became of it. From then on no tool runs on the account, and a call on it ends with the error AccountDisconnected. Its stored data, its grants, its limits and working times stay. A call on a disconnected account changes nothing.",
+    "Disconnects one account and returns it with its state. Requests that are already at the site have 5 seconds to end, then the browser of the account and its sign-in window close. A read that still runs ends with AccountDisconnected. A write that ends in this time answers as usual, a later one with OutcomeUnknown, and attempt show says what became of it. From then on no tool runs on the account, and a call on it ends with the error AccountDisconnected. Its stored data, its grants, its limits and working times stay. A call on a disconnected account changes nothing. The tools of a site with no connected account leave the tool list.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",

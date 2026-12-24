@@ -57,10 +57,11 @@ export type PlatformCall = { readonly tool: string; readonly account?: string; r
 type Platform = {
   readonly call: (call: PlatformCall, caller: Caller) => Effect.Effect<Dispatched, ToolResultError>;
   readonly definitionOf: (tool: string) => Effect.Effect<Option.Option<ToolDefinition>>;
+  readonly refusalOf: (call: Pick<PlatformCall, "tool" | "account">, caller: Caller) => Effect.Effect<ToolResultError>;
 };
 
 export const PlatformDispatcher = Context.Reference<Platform>("ownmcp/engine/PlatformDispatcher", {
-  defaultValue: () => ({ call: () => Effect.fail(grantDenied), definitionOf: () => Effect.succeedNone }),
+  defaultValue: () => ({ call: () => Effect.fail(grantDenied), definitionOf: () => Effect.succeedNone, refusalOf: () => Effect.succeed(grantDenied) }),
 });
 
 const storeLocked: ToolResultError = { _tag: "StoreLocked" };
@@ -196,19 +197,20 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         return yield* selected(choices, attempted);
       });
 
-    const disconnected = (tool: string, account: string | undefined, everKnown: Fenced) =>
+    const refusalOver = (tool: string, account: string | undefined, everKnown: Fenced) =>
       Effect.gen(function* () {
         const left = (yield* source.known).flatMap((known) => (known.state === "disconnected" || known.state === "deleting" ? [known.account] : []));
         const usable = yield* everKnown((current) => Effect.succeed(choicesOf(current, tool)));
-        return left.filter((each) => usable.includes(each) && (account === undefined || each === account));
-      }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+        const [first, ...others] = left.filter((each) => usable.includes(each) && (account === undefined || each === account));
+        return first === undefined ? grantDenied : ({ _tag: "AccountDisconnected", accounts: [first, ...others] } satisfies ToolResultError);
+      }).pipe(Effect.orElseSucceed((): ToolResultError => grantDenied));
 
     const explained =
       (tool: string, account: string | undefined, everKnown: Fenced) =>
       <A, R>(work: Effect.Effect<A, ToolResultError, R>) =>
-        Effect.catchTag(work, "GrantDenied", () =>
-          Effect.flatMap(disconnected(tool, account, everKnown), ([first, ...others]) => Effect.fail<ToolResultError>(first === undefined ? grantDenied : { _tag: "AccountDisconnected", accounts: [first, ...others] })),
-        );
+        Effect.catchTag(work, "GrantDenied", () => Effect.flatMap(refusalOver(tool, account, everKnown), (refusal) => Effect.fail(refusal)));
+
+    const refusalOf: Platform["refusalOf"] = ({ tool, account }, caller) => Effect.flatMap(Effect.provideContext(fencedOverKnown(caller), policy), (everKnown) => refusalOver(tool, account, everKnown));
 
     const call = ({ tool, account, input, controls }: PlatformCall, caller: Caller) =>
       Effect.gen(function* () {
@@ -234,7 +236,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
 
     const definitionOf = (tool: string) => Effect.map(offered.current, (offers) => Option.fromUndefinedOr(definitionsIn(offers).find(({ name }) => name === tool)));
 
-    const platform: Platform = { call, definitionOf };
+    const platform: Platform = { call, definitionOf, refusalOf };
     return platform;
   }),
 );
