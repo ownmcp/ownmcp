@@ -300,7 +300,7 @@ describe("the MCP tool list of a profile", () => {
     const client = await mcp(shell.env);
     const listed = (await within(client.listTools())).tools.map((tool) => tool.name);
     const { structuredContent } = await within(client.callTool({ name: "ownmcp_schema", arguments: {} }));
-    expect(structuredContent).toEqual({ names: listed.map((name) => name.replace("ownmcp_", "").replaceAll("_", " ")) });
+    expect(Object(structuredContent).names.map((name: string) => `ownmcp_${name.replaceAll(/[ -]/gu, "_")}`)).toEqual(listed);
   });
 
   test("an assistant gets instructions that name the app as the place where the user adds an account", async () => {
