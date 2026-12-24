@@ -5,7 +5,7 @@ import { catalog, type CatalogError, type StoreName } from "@ownmcp/contracts/er
 import type { Grant } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
-import { journalMigrations } from "@ownmcp/core/journal";
+import { journalMigrations, markRenewed } from "@ownmcp/core/journal";
 import type { PublishedTool } from "@ownmcp/core/catalog";
 import { limitMigrations } from "@ownmcp/core/limit-store";
 import { scheduleMigrations } from "@ownmcp/core/schedule-store";
@@ -18,10 +18,10 @@ import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetim
 import { type FenceCheck, mirrorMigrations } from "@ownmcp/mirror/mirror";
 import { makeRotator } from "@ownmcp/mirror/rotation";
 import { type Growth, type StorageFull, volumeGrowth } from "@ownmcp/mirror/storage-authority";
-import { create, type Migrations, open, StoreRefused } from "@ownmcp/mirror/store";
+import { create, type Creation, type Migrations, open, storeFiles, StoreRefused } from "@ownmcp/mirror/store";
 import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { readPreface } from "@ownmcp/protocol/interface";
-import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Cause, Clock, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { Reactivity } from "effect/reactivity";
 import { deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
@@ -68,10 +68,11 @@ export const storesFor = (platform: string) => {
       yield* unlocked;
       return yield* open({ path: file, key: yield* keyFor(ref, generation), identity, generation, migrations });
     });
-  const created = ({ ref, identity, migrations }: StoreKind) => (file: string) =>
+  const created = ({ ref, identity, migrations }: StoreKind, renewal?: Pick<Creation, "prepared">) => (file: string) =>
     Effect.gen(function* () {
       yield* unlocked;
-      yield* create({ path: file, key: yield* keyFor(ref, "fresh"), identity, migrations });
+      const renewing = renewal === undefined ? {} : { ...renewal, keptLog: storeFiles(`${file}.lost-${yield* Clock.currentTimeMillis}`).wal };
+      yield* create({ path: file, key: yield* keyFor(ref, "fresh"), identity, migrations, ...renewing });
     });
   return {
     mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck) => mirrorAcquire(pathOf, platform, mirrorMigrations, growth, fence),
@@ -83,6 +84,7 @@ export const storesFor = (platform: string) => {
       settings: created(settingsKind),
       mirror: (account: string, generation: string) => created(mirrorKind(account, generation)),
     },
+    renewed: { journal: created(journalKind, { prepared: markRenewed }), settings: created(settingsKind, {}) },
   };
 };
 

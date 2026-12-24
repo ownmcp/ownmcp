@@ -7421,6 +7421,13 @@
                   "minimum": 0,
                   "maximum": 9007199254740991
                 },
+                "spentReason": {
+                  "type": "string",
+                  "enum": [
+                    "journal_renewed",
+                    "deleted_account"
+                  ]
+                },
                 "remaining": {
                   "type": "integer",
                   "minimum": 0,

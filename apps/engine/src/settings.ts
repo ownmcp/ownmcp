@@ -129,9 +129,9 @@ export const makeSettings = (device: SettingsDevice, limitsOf: (account: string)
             const names: Names = { class: target.key === "class" && target.name !== null ? target.name : firstClass, route: target.key === "route" && target.name !== null ? target.name : firstRoute };
             const budget = budgetOf(names);
             const balances = yield* balancesOf(account, budget, names, now);
-            if (target.key === "class") return { balance: balances.class, resetAt: Option.some(budget.classWindow(now).end) };
+            if (target.key === "class") return { balance: balances.class, resetAt: Option.some(balances.class.renewedUntil ?? budget.classWindow(now).end) };
             if (target.key === "route") return { balance: balances.route, resetAt: Option.fromNullishOr(balances.route.resetAt) };
-            return { balance: balances.day, resetAt: Option.some(budget.dayWindow(now).end) };
+            return { balance: balances.day, resetAt: Option.some(balances.day.renewedUntil ?? budget.dayWindow(now).end) };
           });
         const rowOf = ({ target, configured, maximum }: (typeof shown)[number], balance: Balance, resetAt: Option.Option<number>): LimitRow => ({
           key: target.key,
@@ -141,6 +141,7 @@ export const makeSettings = (device: SettingsDevice, limitsOf: (account: string)
           effective: balance.effective,
           shared: balance.shared,
           spent: balance.spent,
+          ...(balance.renewedUntil === undefined ? {} : { spentReason: "journal_renewed" as const }),
           remaining: Math.max(0, balance.effective - balance.spent),
           scope: "install",
           resetAt: Option.getOrNull(Option.map(resetAt, DateTime.makeUnsafe)),

@@ -166,6 +166,7 @@ export const LimitRow = Schema.Struct({
   effective: Count,
   shared: Schema.Boolean,
   spent: Count,
+  spentReason: Schema.optionalKey(Schema.Literals(["journal_renewed", "deleted_account"])),
   remaining: Count,
   scope: Schema.Literal("install"),
   resetAt: Schema.NullOr(Instant),
