@@ -236,6 +236,12 @@ describe("the report", () => {
     for (const part of ["**Red**", "package macos-latest", "actions/runs/2", "Last tested commit: [a]", `commit/${"b".repeat(40)}`, `commit/${"c".repeat(40)}`, "gh workflow run release.yml --repo ownmcp/ownmcp --ref main"]) expect(body).toContain(part);
   });
 
+  test("names a commit once that also has a run by hand", async () => {
+    const twice = commit("b".repeat(40), 2 * hour, run(2, { age: 2 * hour, jobs: red }), run(3, { age: hour, jobs: all("cancelled") }));
+    const { written } = await reported([green, twice], [], { 3: "workflow_dispatch" });
+    expect(JSON.stringify(written).split("- [bbbbbbbb]")).toHaveLength(2);
+  });
+
   test("holds the PRs that change an input while main is red", async () => {
     expect(JSON.stringify((await reported([green, redCommit])).written)).toContain("Hold every PR that changes an input of the macOS packages (`scripts/package-inputs.ts`), except the fix.");
   });
@@ -304,6 +310,18 @@ describe("the report", () => {
       ["stays red after a newer one without a Mac", "red", [failed, run(10, { age: 3 * hour, jobs: all("cancelled") })], { 8: "schedule", 10: "schedule" }],
     ])("%s", async (_, expected, runs, events) => {
       expect(await older(runs, events)).toBe(expected);
+    });
+
+    test("stays red behind three newer runs by hand that wait for a Mac", async () => {
+      const waiting = [11, 12, 13].map((id) => run(id, { age: 5 * minute, jobs: all(null) }));
+      const newest = { ...landed, runs: [...landed.runs, ...waiting] };
+      const events = Object.fromEntries([8, 11, 12, 13].map((id) => [id, "workflow_dispatch"]));
+      expect((await reported([commit("b".repeat(40), 9 * hour, failed), newest], [], events, trains)).state).toBe("red");
+    });
+
+    test("is clear after a newer nightly run on the next commit", async () => {
+      const next = commit("d".repeat(40), 3 * hour, run(10, { age: 2 * hour }));
+      expect((await reported([commit("b".repeat(40), 9 * hour, failed), next, landed], [], { 8: "schedule", 10: "schedule" }, trains)).state).toBe("clear");
     });
 
     test("compares a red update drill with the start of the drill on the train", async () => {
