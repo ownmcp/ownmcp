@@ -262,7 +262,7 @@ describe("the origin rules of a signed-in account through its Chrome", () => {
       return { positive, read, write, a: await texts("a"), b: await texts("b"), stored: storeRows(root, "a", "SELECT id FROM entity WHERE kind = 'conversation' AND id = 'c-2'") };
     });
     const seeded = ["Message 1", "Message 2", "Message 3"];
-    expect(seen).toEqual({ positive: [{ id: "c-1-m4" }, "Pat and Ada"], read: "SessionChanged", write: "SessionChanged", a: [...seeded, "first"], b: seeded, stored: [] });
+    expect(seen).toEqual({ positive: [{ id: "c-1-m4" }, "Pat and Ada"], read: "SessionChanged", write: "OutcomeUnknown", a: [...seeded, "first"], b: seeded, stored: [] });
   }, 120_000);
 
   test("a read whose reply names no account returns and stores its result only while a stays signed in from the first proof to the second", async () => {

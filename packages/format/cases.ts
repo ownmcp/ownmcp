@@ -36,7 +36,7 @@ export type RecordedReply = typeof RecordedReply.Type;
 const Exchange = Schema.Struct({
   request: RecordedRequest,
   reply: Schema.optionalKey(RecordedReply),
-  repeat: Schema.optionalKey(RecordedReply.annotate({ description: "The reply of the site to the same write sent a second time after the site applied it. Chrome sends a write again when it loses the connection before the reply." })),
+  repeat: Schema.optionalKey(RecordedReply.annotate({ description: "The reply of the site to the same write sent a second time after the site applied it. Chrome sends a write again when it loses the connection before the reply. A repeat that counts as committed must give the same result as the reply. Include the id that the site assigns, such as the id of a message, in the output of the operation: without it, the test cannot see a second message." })),
 });
 export type Exchange = typeof Exchange.Type;
 

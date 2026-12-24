@@ -287,6 +287,24 @@ describe("an answer that proves no sign-out", () => {
   });
 });
 
+describe("a 401 as the reply to a write", () => {
+  test("leaves the write unknown although the recipe declares no effect, an equal call sends nothing, and the probes of the next calls sign the account out", async () => {
+    const declared = [{ status: 401, equal: { "#/conversationId": { from: "input", field: "conversation" } }, outcome: "zeroEffect" }];
+    const { account, assistant, browser, during, probed, stateOf } = await worldOf("write", siteRecipeWith({ ...guards, "operations.sendMessage.outcomes": declared }));
+    browser.script.reply = (operation) => {
+      if (operation !== "sendMessage") return undefined;
+      browser.script.probe = Effect.succeed(unauthorized);
+      return { status: 401, body: JSON.stringify({ conversationId: "c-1" }) };
+    };
+    const outcome = await assistant();
+    const write = () => outcome("send_message", { account, conversation: "c-1", text: "hello" });
+    const first = await write();
+    const equal = await during(write);
+    const next = [await probed(unauthorized, 1), await stateOf(), await probed(unauthorized, 62), await stateOf()];
+    expect({ first, equal, next }).toEqual({ first: "OutcomeUnknown", equal: { value: "OutcomeUnknown", requests: [], starts: 0 }, next: ["SignedOut", "active", "SignedOut", "signedOut"] });
+  });
+});
+
 describe("calls that run while an account gets its mark", () => {
   const spentOf = async (engine: ConnectEngine, account: string) => Object.fromEntries(decodeLimits(await callAction(engine.target, "limit show", { account })).limits.map(({ key, name, spent }) => [name === null ? key : `${key} ${name}`, spent]));
 
