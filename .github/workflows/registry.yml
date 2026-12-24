@@ -8,8 +8,6 @@ on:
       - apps/desktop/crates/trust/**
       - release/registry/**
       - release/tuf/metadata.ts
-      - scripts/github.ts
-      - scripts/registry-workflows.ts
       - scripts/release/registry-drill.ts
   workflow_dispatch:
     inputs:
@@ -66,34 +64,3 @@ jobs:
         run: apps/desktop/target/debug/examples/check "$RUNNER_TEMP/device" release/registry/root.json "$ADDRESS" recipes.json 4000000
       - name: Fail when timestamp.json is older than three days
         run: bun --no-install release/registry/site.ts age "$ADDRESS" 3
-
-  workflows:
-    name: registry workflows
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    concurrency:
-      group: registry-workflows
-      cancel-in-progress: false
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - name: Check out main with its history
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Check out the registry
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ownmcp-integrations/registry
-          ref: main
-          path: registry
-          persist-credentials: false
-      - *bun
-      - name: Open, update or close the issue on the workflows of the registry
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bun --no-install scripts/registry-workflows.ts registry
