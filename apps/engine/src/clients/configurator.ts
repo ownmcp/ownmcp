@@ -2,7 +2,7 @@ import { alias, type Connected, type FileOperation, type Launch, launchOf, type 
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp/contracts/profile";
 import { Context, Effect, Schema } from "effect";
-import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, entryText, fingerprintOf, isSwitchedOff } from "./document.ts";
+import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, entryText, fingerprintOf, isSwitchedOff } from "./document.ts";
 import { asideOf, generationAt, identityOf, inodeOf, isRefusal, moveAside, type Observed, observe, publishVacant, removeFile, stage, stageOf } from "./files.ts";
 import type { Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, type Surroundings } from "./places.ts";
@@ -61,10 +61,10 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const isOutdated = (entry: Schema.Json | undefined) => settings.command !== undefined && commandOf(entry) === settings.command && argumentAfter(entry, "--installation") !== installation;
 
-  const seenOf = (client: LocalClient, observed: Observed): Effect.Effect<Seen, CatalogError> => {
+  const seenOf = (client: LocalClient, observed: Observed, decode = decodeDocument): Effect.Effect<Seen, CatalogError> => {
     if (observed._tag === "Absent") return Effect.succeed(observed);
     if (observed._tag === "Unreadable") return Effect.fail({ _tag: "ConfigUnreadable" });
-    const decoded = decodeDocument(client.format, new TextDecoder().decode(observed.bytes));
+    const decoded = decode(client.format, new TextDecoder().decode(observed.bytes));
     if (decoded._tag === "Invalid") return Effect.fail({ _tag: "InvalidConfig", reason: decoded.reason });
     return Effect.succeed({ _tag: "File", fingerprint: decoded.entry === undefined ? undefined : fingerprintOf(decoded.entry), entry: decoded.entry, outdated: isOutdated(decoded.entry), generation: observed.generation });
   };
@@ -150,7 +150,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const profileIn: Configurator["profileIn"] = (client) => {
     const file = destinationOf(client, system, settings.surroundings);
     if (file === undefined) return Effect.succeed(undefined);
-    return Effect.map(look(client, file), (seen) => {
+    return Effect.map(Effect.flatMap(observe(file), (observed) => seenOf(client, observed, decodeLoosely)), (seen) => {
       if (seen._tag !== "File" || settings.command === undefined || commandOf(seen.entry) !== settings.command) return undefined;
       const named = argumentAfter(seen.entry, "--client-profile") ?? defaultProfile;
       return isProfile(named) ? named : undefined;

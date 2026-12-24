@@ -189,6 +189,31 @@ describe("grant storage", () => {
     expect(early).toEqual([]);
   });
 
+  test("the end of a program waits for a step on a profile that it left and that the end of another program closed", async () => {
+    const answers = await opened(
+      storeWith(withoutGrants),
+      Effect.gen(function* () {
+        const { connectionOf, disconnect, open } = yield* Profiles;
+        yield* open("work", "claude-code");
+        yield* open("work", "codex-cli");
+        const former = yield* connectionOf("work");
+        yield* open("codex-cli", "codex-cli");
+        const [begun, release] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        yield* Effect.forkChild(former.during("refused")(Effect.andThen(Deferred.succeed(begun, undefined), Deferred.await(release))));
+        yield* Deferred.await(begun);
+        const answered: Array<string> = [];
+        const ending = (program: string) => Effect.forkChild(Effect.tap(disconnect({ program, entries: {}, withOthers: false }), () => Effect.sync(() => answered.push(program))));
+        const fibers = [yield* ending("claude-code"), yield* ending("codex-cli")];
+        yield* Effect.sleep(20);
+        const whileItRuns = [...answered];
+        yield* Deferred.succeed(release, undefined);
+        yield* Effect.forEach(fibers, Fiber.join);
+        return { whileItRuns, after: answered.toSorted() };
+      }),
+    );
+    expect(answers).toEqual({ whileItRuns: [], after: ["claude-code", "codex-cli"] });
+  });
+
   test("a stored grant of a profile that does not exist is dropped, and an unreadable store grants no account", async () => {
     const orphaned = storeWith({ ...withoutGrants, grants: [granted("work"), granted("ghost")] });
     await opened(orphaned, Effect.flatMap(Profiles, (profiles) => profiles.setGroup("default", true)));

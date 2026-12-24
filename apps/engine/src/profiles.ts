@@ -113,6 +113,8 @@ const endingIn = (state: Held, { program, entries }: Ending): Ended => {
   return { profiles, others: unionOf(...profiles.map(othersOn)), stray: profiles.find((id) => !given.includes(id) && othersOn(id).length === 0) };
 };
 
+const holdersOf = (state: Held, ids: ReadonlyArray<string>) => Object.keys({ ...state.chosen, ...state.connected }).filter((program) => connectedTo(state, program).some((id) => ids.includes(id)));
+
 const endedIn = (state: Held, program: string, ended: ReadonlyArray<string>): Held =>
   ended.length === 0 && (state.connected?.[program] ?? []).length === 0
     ? state
@@ -355,11 +357,12 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
     disconnect: (ending) =>
       Effect.gen(function* () {
         const { program, withOthers } = ending;
-        const settling = commit<Ended, ProfileShared>(program, (state) => {
-          const found = endingIn(state, ending);
-          return found.others.length > 0 && !withOthers ? Effect.fail(new ProfileShared({ others: found.others })) : Effect.succeed([found, endedIn(state, program, found.profiles)] as const);
+        const settling = commit<{ readonly ended: Ended; readonly holders: ReadonlyArray<string> }, ProfileShared>(program, (state) => {
+          const ended = endingIn(state, ending);
+          if (ended.others.length > 0 && !withOthers) return Effect.fail(new ProfileShared({ others: ended.others }));
+          return Effect.succeed([{ ended, holders: unionOf([program], ended.others, holdersOf(state, ended.profiles)) }, endedIn(state, program, ended.profiles)] as const);
         });
-        const ended = yield* oneEnding.withPermit(Effect.uninterruptible(Effect.tap(settling, ({ profiles, others }) => dropped([program, ...others], profiles))));
+        const { ended } = yield* oneEnding.withPermit(Effect.uninterruptible(Effect.tap(settling, ({ ended: { profiles }, holders }) => dropped(holders, profiles))));
         if (Option.isNone(yield* Effect.timeoutOption(quietOf(program), quietWithin))) yield* Effect.logWarning(`a call of ${program} still runs after its access ended`);
         return ended;
       }),
