@@ -26,6 +26,12 @@ const unacquired = async (get: Get, repo: string, job: unknown): Promise<boolean
   return annotations.some((annotation) => field(annotation, "message") === acquisitionFailure);
 };
 
+const lostOnly = async (get: Get, repo: string, { id, attempt }: Run): Promise<boolean> => {
+  const jobs = await pages(get, `repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`, (body) => field(body, "jobs"));
+  const unfinished = jobs.filter((job) => !passed.has(String(field(job, "conclusion"))));
+  return unfinished.length > 0 && (await Promise.all(unfinished.map((job) => unacquired(get, repo, job)))).every(Boolean);
+};
+
 const newestNightly = async (get: Get, repo: string): Promise<unknown> => {
   const runs = field((await get(`repos/${repo}/actions/workflows/release.yml/runs?event=schedule&branch=main&per_page=1`)).body, "workflow_runs");
   return Array.isArray(runs) ? runs[0] : undefined;
@@ -37,7 +43,12 @@ const trainRuns = async (get: Get, repo: string): Promise<boolean> => {
   const pulls = (await pages(get, `repos/${repo}/pulls?state=open&base=main&per_page=100`)).map((pull) => field(pull, "head"));
   const heads = pulls.filter((head) => isTrain(repo, field(head, "ref"), field(field(head, "repo"), "full_name"))).map((head) => String(field(head, "sha")));
   const runs = await Promise.all(heads.map((head) => pages(get, `repos/${repo}/actions/runs?head_sha=${head}&event=pull_request&per_page=100`, (body) => field(body, "workflow_runs"))));
-  return runs.flat().some((run) => macWorkflows.has(field(run, "name")) && field(run, "status") !== "completed");
+  const waits = async (run: unknown): Promise<boolean> => {
+    const [id, attempt] = [field(run, "id"), field(run, "run_attempt")];
+    if (field(run, "status") !== "completed") return true;
+    return field(run, "conclusion") !== "success" && typeof id === "number" && typeof attempt === "number" && attempt < attempts && lostOnly(get, repo, { id, attempt });
+  };
+  return (await Promise.all(runs.flat().filter((run) => macWorkflows.has(field(run, "name"))).map(waits))).some(Boolean);
 };
 
 const wanted = async (get: Get, repo: string, run: unknown): Promise<boolean> => {
@@ -55,11 +66,7 @@ export type Verdict = "rerun" | "kept" | "rerun already" | "replaced" | "given u
 type Depot = { readonly get: Get; readonly post: Post; readonly repo: string };
 
 export const retry = async ({ get, post, repo, run }: Depot & { readonly run: Run }): Promise<Verdict> => {
-  const jobs = await pages(get, `repos/${repo}/actions/runs/${run.id}/attempts/${run.attempt}/jobs?per_page=100`, (body) => field(body, "jobs"));
-  const unfinished = jobs.filter((job) => !passed.has(String(field(job, "conclusion"))));
-  if (unfinished.length === 0) return "kept";
-  const verdicts = await Promise.all(unfinished.map((job) => unacquired(get, repo, job)));
-  if (!verdicts.every(Boolean)) return "kept";
+  if (!(await lostOnly(get, repo, run))) return "kept";
   const { body: current } = await get(`repos/${repo}/actions/runs/${run.id}`);
   if (field(current, "run_attempt") !== run.attempt) return "rerun already";
   if (!(await wanted(get, repo, current))) return "replaced";
