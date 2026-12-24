@@ -66,7 +66,7 @@ describe("reads of a signed-in account through its Chrome", () => {
     });
   }, 120_000);
 
-  test("after a restart with the site down, a stored conversation answers with its read time and starts no Chrome, and a fresh read or another conversation gives SessionUnavailable", async () => {
+  test("after a restart with the site down, a stored conversation answers with its read time and starts no Chrome, and a fresh read or another conversation gives NetworkUnavailable", async () => {
     const seen = await composed({}, async ({ call, restart, stopSite, chromeStarts }) => {
       const first = await call("get_conversation", { id: "c-1" });
       await restart();
@@ -79,8 +79,8 @@ describe("reads of a signed-in account through its Chrome", () => {
     expect({ stored: seenIn(seen.stored), starts: seen.starts, fresh: seen.fresh, other: seen.other }).toEqual({
       stored: { error: undefined, source: "mirror", readAt: seen.first.observation?.readAt },
       starts: 0,
-      fresh: "SessionUnavailable",
-      other: "SessionUnavailable",
+      fresh: "NetworkUnavailable",
+      other: "NetworkUnavailable",
     });
     expect(seen.stored.result).toEqual(seen.first.result);
   }, 120_000);

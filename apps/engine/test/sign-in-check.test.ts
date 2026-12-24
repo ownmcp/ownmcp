@@ -17,9 +17,9 @@ const recipe = siteRecipeWith({});
 
 const proof = Result.getOrThrow(compileRecipe(recipe, { account: "a", device: "device-1", generation: 0, subject: undefined })).probes[origin];
 
-type Behaviour = { readonly standsStill?: readonly [from: number, until: number]; readonly refusesTabs?: boolean; readonly loads?: boolean; readonly probe?: "ann" | "nobody" | "limited" | "timeout" | "lost" };
+type Behaviour = { readonly standsStill?: readonly [from: number, until: number]; readonly refusesTabs?: boolean; readonly loads?: boolean; readonly shows?: string; readonly probe?: "ann" | "nobody" | "limited" | "timeout" | "lost" };
 
-const chromeThat = ({ standsStill: [from, until] = [0, 0], refusesTabs = false, loads = true, probe = "ann" }: Behaviour) =>
+const chromeThat = ({ standsStill: [from, until] = [0, 0], refusesTabs = false, loads = true, shows, probe = "ann" }: Behaviour) =>
   Effect.gen(function* () {
     const events = yield* PubSub.unbounded<Event>();
     const tabs = new Set<string>();
@@ -46,12 +46,12 @@ const chromeThat = ({ standsStill: [from, until] = [0, 0], refusesTabs = false, 
         case "Target.getTargetInfo":
           return Effect.succeed({ targetInfo: { targetId: "t", type: "other" } });
         case "Page.getFrameTree":
-          return Effect.succeed({ frameTree: { frame: { id: "f", loaderId: "l", url: `${origin}/` } } });
+          return Effect.succeed({ frameTree: { frame: { id: "f", loaderId: "l", ...(shows !== undefined ? { url: "chrome-error://chromewebdata/", unreachableUrl: `${origin}/` } : { url: `${origin}/` }) } } });
         case "Page.createIsolatedWorld":
           return Effect.succeed({ executionContextId: 1 });
         case "Runtime.evaluate": {
           const expression = String(Reflect.get(params, "expression"));
-          if (expression.startsWith("document.readyState")) return Effect.succeed({ result: { value: loads } });
+          if (expression.startsWith("document.readyState")) return Effect.succeed({ result: { value: shows ?? loads } });
           if (!expression.includes(inPage.toString())) return Effect.succeed({ result: { value: true } });
           probes += 1;
           if (probe === "lost") return silent(method, within);
@@ -128,6 +128,18 @@ describe("a check beside the sign-in window", () => {
 
   test("leaves the window to the person when the page of the tab never loads, and sends no probe", async () => {
     expect(await watched({ loads: false })).toMatchObject({ verdict: "AsksNoMore", opens: 10, probes: 0, tabs: 0 });
+  });
+
+  test.each(["ERR_CONNECTION_REFUSED", "ERR_INTERNET_DISCONNECTED", "DNS_PROBE_FINISHED_NXDOMAIN"])("leaves the window to the person when Chrome shows %s for the site, after 10 tabs that wait for nothing and no probe", async (shows) => {
+    const { after = 0, ...seen } = await watched({ shows });
+    expect(seen).toMatchObject({ verdict: "AsksNoMore", opens: 10, probes: 0, tabs: 0 });
+    expect(after < 60).toBe(true);
+  });
+
+  test.each(["net::ERR_CERT_AUTHORITY_INVALID", "ERR_CERT_AUTHORITY_INVALID", "ERR_SSL_PROTOCOL_ERROR", "ERR_RESPONSE_HEADERS_TOO_BIG", "HTTP ERROR 403", "ERR_SOMETHING_NEW"])("waits for the site in each of 10 tabs when Chrome shows %s, because something answered in its place", async (shows) => {
+    const { after = 0, ...seen } = await watched({ shows });
+    expect(seen).toMatchObject({ verdict: "AsksNoMore", opens: 10, probes: 0, tabs: 0 });
+    expect(after >= 100).toBe(true);
   });
 
   test("leaves the window to the person after Chrome refused two tabs", async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
-import { type Answer, composed, composedBehindFront, failingMarker, field, heldOnce, listIn, midweek, withheldOnce } from "./harness.ts";
+import { type StandIn, standInAt } from "../stand-in-site.ts";
+import { type Answer, beforeLastCheck, composed, composedBehindFront, failingMarker, field, heldOnce, listIn, midweek, withheldOnce } from "./harness.ts";
 
 const sends = (method: string, url: URL) => method === "POST" && url.pathname === "/api/conversations/c-1/messages";
 
@@ -63,6 +64,38 @@ describe("writes of a signed-in account through its Chrome", () => {
       return { attempt: [field(attempt.result, "state"), field(attempt.result, "retry")], before: before.requests, again: said(again.value), sends: again.requests.send, third: said(third.value), more: third.requests, charged: (await spent())["class message"] };
     });
     expect(seen).toEqual({ attempt: ["not_sent", "as_is"], before: 0, again: { id: "c-1-m4" }, sends: 1, third: "committed", more: {}, charged: 2 });
+  }, 120_000);
+
+  const half = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 99\r\n\r\n{";
+
+  test.each<readonly [string, StandIn | undefined, number]>([
+    ["finds no site", undefined, 60_000],
+    ["loses its reply halfway", { text: half, ends: true }, 60_000],
+    ["gets no reply until the page gives up", {}, 1_000],
+    ["gets half a reply until the page gives up", { text: half }, 1_000],
+  ])("a write whose last account check %s sends nothing, and the same intent sends it once after the site is back", async (_, standIn, timeLimit) => {
+    let leave = async () => {};
+    const seen = await composed({ intercept: beforeLastCheck(() => leave(), timeLimit) }, async ({ call, sent, site, stopSite, startSite, outcomes, chromeStarts }) => {
+      let back = startSite;
+      leave = async () => {
+        await stopSite();
+        if (standIn === undefined) return;
+        const { stop } = await standInAt(site.origin, standIn);
+        back = async () => {
+          await stop();
+          await startSite();
+        };
+      };
+      const write = () => call("send_message", { ...hello, intentId: "i-1" });
+      const first = await sent(write);
+      const { result } = await call("ownmcp_attempt_show", { tool: "send_message", intentId: "i-1" });
+      await back();
+      const second = await sent(write);
+      const third = await sent(write);
+      const applied = await Effect.runPromise(site.messages("a", "c-1"));
+      return { first: first.value.error, requests: first.requests, stored: [field(result, "state"), field(result, "retry")], second: said(second.value), sends: second.requests.send, third: said(third.value), more: third.requests, applied: applied.filter(withText("hello")).length, outcomes: await outcomes(), starts: chromeStarts() };
+    });
+    expect(seen).toEqual({ first: "NetworkUnavailable", requests: { conversation: 1, compose: 1 }, stored: ["rejected", "as_is"], second: { id: "c-1-m4" }, sends: 1, third: "committed", more: {}, applied: 1, outcomes: ["rejected", "committed"], starts: 1 });
   }, 120_000);
 
   test("each reply that proves no success leaves the write unknown, a refusal with the token of the write rejects it, and none is sent again after a restart", async () => {
