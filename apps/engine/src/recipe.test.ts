@@ -49,6 +49,8 @@ const edited = (change: (cases: Cases, recipe: Recipe) => void) => (files: Map<s
 
 const withoutRepeat = edited(({ cases }) => cases.forEach(({ exchanges }) => exchanges.forEach((exchange) => delete exchange.repeat)));
 
+const withoutCondition = "a write declares the condition that tells its result apart from a refusal";
+
 describe("ownmcp-engine cli recipe", () => {
   test("validate accepts the fixture directory and prints one JSON line", async () => {
     const seen = await engine(["validate", await recipeDirectory(), "--json"]);
@@ -81,6 +83,29 @@ describe("ownmcp-engine cli recipe", () => {
       exitCode: 1,
       stdout: "",
       lines: ["cases.json: the file has 4000001 bytes, above the limit of 4000000 bytes", "icon.svg: a recipe directory holds this name as a regular file"],
+    });
+  });
+
+  test("validate refuses a write without a condition by its place, as text and as JSON, also beside a refused logo", async () => {
+    const unconditioned = (files: Map<string, string>) => {
+      const document = JSON.parse(files.get("recipe.json") ?? "{}") as { operations: { sendMessage: Node } };
+      delete document.operations.sendMessage.condition;
+      files.set("recipe.json", JSON.stringify(document));
+    };
+    const directory = await recipeDirectory(unconditioned);
+    const twice = await recipeDirectory((files) => {
+      unconditioned(files);
+      files.set("icon.svg", "<svg/>");
+    });
+    const [plain, machine, both] = await Promise.all([engine(["validate", directory]), engine(["validate", directory, "--json"]), engine(["validate", twice])]);
+    const { error } = JSON.parse(machine.stdout) as { error: { _tag: string; refusals: Array<{ file: string; pointer: string }> } };
+    const placesOf = (stderr: string) => [...new Set(stderr.split("\n").flatMap((line) => /^(?:icon\.svg|recipe\.json)[^:]*/u.exec(line) ?? []))];
+    expect({ codes: [plain.exitCode, machine.exitCode], line: plain.stderr.trim().split("\n")[0], tag: error._tag, places: error.refusals.map(({ file, pointer }) => [file, pointer]), both: placesOf(both.stderr) }).toEqual({
+      codes: [1, 1],
+      line: `recipe.json /operations/sendMessage/condition: ${withoutCondition}`,
+      tag: "RecipeRefused",
+      places: [["recipe.json", "/operations/sendMessage/condition"]],
+      both: ["icon.svg", "recipe.json /operations/sendMessage/condition"],
     });
   });
 

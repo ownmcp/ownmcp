@@ -36,6 +36,9 @@ const engineStreams = Effect.acquireRelease(
         start: (controller) => {
           incoming.onmessage = (bytes) => (bytes.byteLength === 0 ? controller.close() : controller.enqueue(new Uint8Array(bytes)));
         },
+        cancel: () => {
+          incoming.onmessage = () => undefined;
+        },
       });
       const id = await invoke<number>("rpc_open", { incoming });
       const writable = new WritableStream<Uint8Array>({ write: (chunk) => invoke("rpc_send", chunk, { headers: { "ownmcp-connection": String(id) } }) });

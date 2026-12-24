@@ -2,11 +2,13 @@ import { dlopen, FFIType } from "bun:ffi";
 
 const { i32, u32, u64, ptr } = FFIType;
 
+export const handleType = i32;
+
 const open = () => {
   const kernel32 = dlopen("kernel32.dll", {
-    CreateNamedPipeW: { args: [ptr, u32, u32, u32, u32, u32, u32, ptr], returns: u64 },
+    CreateNamedPipeW: { args: [ptr, u32, u32, u32, u32, u32, u32, ptr], returns: handleType },
     ConnectNamedPipe: { args: [u64, ptr], returns: i32 },
-    CreateFileW: { args: [ptr, u32, u32, ptr, u32, u32, u64], returns: u64 },
+    CreateFileW: { args: [ptr, u32, u32, ptr, u32, u32, u64], returns: handleType },
     ReadFile: { args: [u64, ptr, u32, ptr, ptr], returns: i32 },
     WriteFile: { args: [u64, ptr, u32, ptr, ptr], returns: i32 },
     GetOverlappedResult: { args: [u64, ptr, ptr, i32], returns: i32 },
@@ -41,7 +43,7 @@ let opened: ReturnType<typeof open> | undefined;
 
 export const win32 = () => (opened ??= open());
 
-export const invalidHandle = 0xffff_ffff_ffff_ffffn;
+export const invalidHandle = -1;
 
 export const flags = {
   pipeAccessDuplex: 0x0000_0003,
@@ -64,6 +66,7 @@ export const flags = {
 } as const;
 
 export const errors = {
+  lost: 0,
   fileNotFound: 2,
   accessDenied: 5,
   brokenPipe: 109,
@@ -73,3 +76,13 @@ export const errors = {
   ioIncomplete: 996,
   ioPending: 997,
 } as const;
+
+const attempts = 3;
+
+export const handleOf = (open: () => number) => {
+  for (let left = attempts; ; left -= 1) {
+    const handle = open();
+    const error = handle === invalidHandle ? win32().GetLastError() : undefined;
+    if (error !== errors.lost || left === 1) return { handle, error };
+  }
+};

@@ -1,8 +1,8 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Step } from "@ownmcp/core/account";
 import type { WhileOpen } from "@ownmcp/core/dispatcher";
-import { AccountPaused } from "@ownmcp/core/executor";
-import { Context, Duration, Effect, Exit, Fiber, Latch, Semaphore } from "effect";
+import { AccountPaused, type ConnectionReplaced } from "@ownmcp/core/executor";
+import { Context, Duration, Effect, Exit, Fiber, Latch, Result, Semaphore } from "effect";
 import { type Absent, AccountRegistry, unreadRegistry } from "./accounts.ts";
 
 type Turn = { closed: boolean; running: number; readonly quiet: Latch.Latch; readonly changing: Semaphore.Semaphore };
@@ -10,7 +10,7 @@ type Turn = { closed: boolean; running: number; readonly quiet: Latch.Latch; rea
 type Change = Effect.Effect<Step | Absent, CatalogError>;
 
 export type AccountTurns = {
-  readonly whileOpen: (account: string, open: Effect.Effect<boolean>) => WhileOpen;
+  readonly whileOpen: (account: string, open: Effect.Effect<void, AccountPaused | ConnectionReplaced>) => WhileOpen;
   readonly pause: (account: string) => Change;
   readonly resume: (account: string) => Change;
   readonly inTurn: <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
@@ -51,9 +51,10 @@ export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, ret
   return {
     whileOpen: (account, open) => <A, E, R>(work: Effect.Effect<A, E, R>) =>
       Effect.uninterruptibleMask((restore) =>
-        Effect.flatMap(open, (stored): Effect.Effect<A, E | AccountPaused, R> => {
+        Effect.flatMap(Effect.result(open), (stored): Effect.Effect<A, E | AccountPaused | ConnectionReplaced, R> => {
           const turn = turnOf(account);
-          if (!stored || turn.closed) return Effect.fail(new AccountPaused({ account }));
+          if (turn.closed) return Effect.fail(new AccountPaused({ account }));
+          if (Result.isFailure(stored)) return Effect.fail(stored.failure);
           turn.running += 1;
           turn.quiet.closeUnsafe();
           return Effect.ensuring(

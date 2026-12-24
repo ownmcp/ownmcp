@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { ChildProcess as NodeProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -27,6 +27,7 @@ import {
   type Root,
   rootIn,
   undoIn,
+  using,
 } from "./configurator-fixture.ts";
 import { scratch } from "./harness.ts";
 
@@ -809,6 +810,319 @@ describe("receipt-based undo", () => {
       kept: ["client_managed", "no_qualified_operation", unqualified.receipt],
       survivor: true,
     });
+  });
+});
+
+const stepText = (outcome: Outcome) => {
+  const step = field(outcome, "step");
+  return typeof step === "object" && step !== null && "entry" in step ? String(step.entry) : "";
+};
+
+const withFields = (client: LocalClient, text: string, fields: { readonly [name: string]: string | boolean | { readonly [name: string]: string } }) => {
+  if (client.format.format === "json") {
+    const { mcpServers } = JSON.parse(text);
+    return JSON.stringify({ mcpServers: { ownmcp: { ...mcpServers.ownmcp, ...fields } } }, null, 2);
+  }
+  const lines = Object.entries(fields).map(([name, value]) => `${name} = ${typeof value === "object" ? `{ ${Object.entries(value).map(([key, held]) => `${key} = "${held}"`).join(", ")} }` : JSON.stringify(value)}`);
+  return `${text}${lines.join("\n")}\n`;
+};
+
+const withOther = (client: LocalClient, text: string) =>
+  client.format.format === "json" ? JSON.stringify({ mcpServers: { ...JSON.parse(text).mcpServers, other: { command: "theirs" } } }, null, 2) : `${text}\n[mcp_servers.other]\ncommand = "theirs"\n`;
+
+const withEnv = (client: LocalClient, text: string) => withFields(client, text, { env: { DEBUG: "1" } });
+
+const reallyChanged: ReadonlyArray<readonly [string, (client: LocalClient, text: string) => string]> = [
+  ["switched off", (client, text) => withFields(client, text, { enabled: false })],
+  ["given another command", (_, text) => text.replace(/"command": "[^"]*"|command = "[^"]*"/u, (found) => found.replace(/"[^"]*"$/u, '"/usr/bin/other"'))],
+  ["given another argument", (_, text) => text.replace('"--client-profile"', '"--verbose", "--client-profile"')],
+];
+
+const linkedAway = (file: string) => {
+  const kept = path.join(path.dirname(file), "..", "kept-settings");
+  fs.renameSync(file, kept);
+  fs.symlinkSync(kept, file);
+};
+
+const byHand = ["client_managed", "shared_file", "remove"];
+
+const undoneBy = (outcome: Outcome) => {
+  const step = field(outcome, "step");
+  return [stateOf(outcome), field(outcome, "reason"), typeof step === "object" && step !== null && "kind" in step ? step.kind : undefined];
+};
+
+describe.each([["TOML", "codex-cli"], ["JSON", "claude-desktop"]] as const)("a %s entry that the person replaced as the step shows", (_, id) => {
+  const client = definition(id);
+
+  const connectAs = async (where: Root, profile: string) => outcomeOf(await using(where, (configurator) => configurator.connect({ client, profile })));
+
+  const receiptIn = (where: Root, receipt: unknown) => Effect.runPromise(Effect.scoped(Effect.flatMap(openJournal(journalIn(where.data), osUserOf(system)), (journal) => journal.receipt(String(receipt)))));
+
+  const followed = async (label: string, edit: (text: string) => string = (text) => text) => {
+    const where = rootIn(`${label}-${id}`, moved);
+    prepareDirectory(where, client);
+    const file = destinationIn(where, client);
+    const first = field(await connectIn(where, id), "receipt");
+    fs.rmSync(installationFile(where.data));
+    const shown = await connectIn(where, id);
+    expect([stateOf(shown), field(shown, "reason")]).toEqual(["client_managed", "replacement"]);
+    const text = edit(stepText(shown));
+    fs.writeFileSync(file, text);
+    return { where, file, first, text };
+  };
+
+  const renewed = async (label: string) => {
+    const seen = await followed(label);
+    expect(stateOf(await connectIn(seen.where, id))).toBe("already_configured");
+    return { ...seen, other: withOther(client, seen.text) };
+  };
+
+  test("is already configured, gets a new receipt in place of the old one, and an undo removes the file that holds only this entry", async () => {
+    const { where, file, first } = await followed("followed");
+    const connects = [await connectIn(where, id), await connectIn(where, id)];
+    const receipt = connects.flatMap((outcome) => field(outcome, "receipt") ?? []);
+    const old = await receiptIn(where, first);
+    const undone = await undoIn(where, id);
+    expect({ connects: connects.map(stateOf), fresh: receipt.length === 1 && receipt[0] !== first, old: old?.state, undone: [stateOf(undone), field(undone, "receipt")], file: bytesOf(file), leftovers: leftovers(file) }).toEqual({
+      connects: ["already_configured", "already_registered"],
+      fresh: true,
+      old: "absent",
+      undone: ["removed", receipt[0]],
+      file: undefined,
+      leftovers: [],
+    });
+  });
+
+  test.each<readonly [string, (text: string) => string, string]>([
+    ["with another server in the file", (text) => withOther(client, text), "already_registered"],
+    ["with a variable in its env", (text) => withFields(client, text, { env: { DEBUG: "1" } }), "already_configured"],
+    ["with a blank line of the person", (text) => `${text}\n`, "already_registered"],
+  ])("%s is already configured, and an undo changes no byte and shows the step", async (_, edit, again) => {
+    const { where, file, text } = await followed("followed-shared", edit);
+    const connects = [await connectIn(where, id), await connectIn(where, id)].map(stateOf);
+    const undone = await undoIn(where, id);
+    expect({ connects, undone: undoneBy(undone), bytes: bytesOf(file), leftovers: leftovers(file) }).toEqual({ connects: ["already_configured", again], undone: byHand, bytes: text, leftovers: [] });
+  });
+
+  const followedProfile = async (label: string) => {
+    const where = rootIn(`${label}-${id}`, moved);
+    prepareDirectory(where, client);
+    const file = destinationIn(where, client);
+    await connectAs(where, "default");
+    const shown = await connectAs(where, "work");
+    expect([stateOf(shown), field(shown, "reason")]).toEqual(["client_managed", "replacement"]);
+    const text = stepText(shown);
+    fs.writeFileSync(file, text);
+    return { where, file, text };
+  };
+
+  test("for another profile is already configured, and an undo removes the file", async () => {
+    const { where, file } = await followedProfile("followed-profile");
+    const connects = [await connectAs(where, "work"), await connectAs(where, "work")].map(stateOf);
+    expect({ connects, undone: stateOf(await undoIn(where, id)), file: bytesOf(file) }).toEqual({ connects: ["already_configured", "already_registered"], undone: "removed", file: undefined });
+  });
+
+  test.each<readonly [string, () => Promise<{ readonly where: Root; readonly file: string; readonly text: string }>]>([
+    ["exactly as shown", () => followed("undo-first")],
+    ["with a variable in its env", () => followed("undo-first-env", (text) => withFields(client, text, { env: { DEBUG: "1" } }))],
+    ["with another server in the file", () => followed("undo-first-other", (text) => withOther(client, text))],
+    ["for another profile", () => followedProfile("undo-first-profile")],
+  ])("%s keeps every byte on an undo without a connect before it, which shows the step, and once the entry is gone the undo is already absent and a connect works", async (_, prepared) => {
+    const { where, file, text } = await prepared();
+    const undone = [undoneBy(await undoIn(where, id)), undoneBy(await undoIn(where, id))];
+    const kept = bytesOf(file);
+    fs.writeFileSync(file, client.format.format === "json" ? "{}" : "");
+    const absent = stateOf(await undoIn(where, id));
+    const beside = await connectIn(where, id);
+    fs.rmSync(file);
+    const connected = stateOf(await connectIn(where, id));
+    expect({ undone, kept, absent, beside: [stateOf(beside), field(beside, "reason")], connected, again: stateOf(await undoIn(where, id)), leftovers: leftovers(file) }).toEqual({
+      undone: [byHand, byHand],
+      kept: text,
+      absent: "already_absent",
+      beside: ["client_managed", "existing_file"],
+      connected: "applied",
+      again: "removed",
+      leftovers: [],
+    });
+  });
+
+  test.each<readonly [string, (text: string) => string]>([
+    ["for another installation", (text) => text.replace(/[a-z2-7]{26}/u, otherId)],
+    ["without a profile", (text) => text.replace('"--client-profile", "default", ', "").replace(/"--client-profile",\s*"default",\s*/u, "")],
+  ])("%s keeps its bytes on an undo, which ends in ClientRegistrationChanged with the old receipt", async (_, edit) => {
+    const { where, file, first, text } = await followed("undo-foreign", edit);
+    const changed: Outcome = { error: { _tag: "ClientRegistrationChanged", receipt: String(first) } };
+    expect({ undone: await undoIn(where, id), bytes: bytesOf(file) }).toEqual({ undone: changed, bytes: text });
+  });
+
+  test.each(reallyChanged)("and that is then %s keeps its bytes and ends in ClientRegistrationChanged with the old receipt", async (_, edit) => {
+    const { where, file, first, text } = await followed("followed-changed", (shown) => edit(client, shown));
+    const answers = [await undoIn(where, id), await connectIn(where, id)];
+    const changed: Outcome = { error: { _tag: "ClientRegistrationChanged", receipt: String(first) } };
+    expect({ answers, bytes: bytesOf(file) }).toEqual({ answers: [changed, changed], bytes: text });
+  });
+
+  test("keeps another server that was added after the new receipt", async () => {
+    const { where, file, other } = await renewed("added-later");
+    fs.writeFileSync(file, other);
+    expect({ undone: undoneBy(await undoIn(where, id)), bytes: bytesOf(file), leftovers: leftovers(file) }).toEqual({ undone: byHand, bytes: other, leftovers: [] });
+  });
+
+  test("keeps another server that is added right after the connect read the file", async () => {
+    const { where, file, text } = await followed("added-after-read");
+    const other = withOther(client, text);
+    const { readFileSync } = fs;
+    let added = false;
+    const spy = spyOn(fs, "readFileSync").mockImplementation(((...args: Parameters<typeof readFileSync>) => {
+      const read = readFileSync(...args);
+      if (!added && typeof args[0] === "number") {
+        added = true;
+        fs.writeFileSync(file, other);
+      }
+      return read;
+    }) as typeof readFileSync);
+    const connected = await connectIn(where, id).finally(() => spy.mockRestore());
+    expect({ added, connected: stateOf(connected), undone: undoneBy(await undoIn(where, id)), bytes: bytesOf(file) }).toEqual({ added: true, connected: "already_configured", undone: byHand, bytes: other });
+  });
+
+  const replacedFile = (file: string, text: string) => {
+    fs.writeFileSync(`${file}.new`, text);
+    fs.renameSync(`${file}.new`, file);
+  };
+
+  test.each([["in place", fs.writeFileSync], ["with a new file", replacedFile]] as const)("keeps another server that a program adds %s between the look of the undo and the move", async (_, put) => {
+    const { where, file, other } = await renewed("added-before-move");
+    const undone = await undoIn(where, id, { qualifies: () => Effect.sync(() => (put(file, other), true)) });
+    const kept = bytesOf(file);
+    expect({ undone: stateOf(undone), kept, leftovers: leftovers(file), again: undoneBy(await undoIn(where, id)), bytes: bytesOf(file) }).toEqual({ undone: "ClientRegistrationChanged", kept: other, leftovers: [], again: byHand, bytes: other });
+  });
+
+  test("keeps another server that a program with the open file adds between the move and the removal", async () => {
+    const { where, file, other } = await renewed("added-after-move");
+    const open = fs.openSync(file, "r+");
+    const undone = await undoIn(where, id, { reached: (point) => (point === "undo:moved" ? Effect.sync(() => void fs.writeSync(open, other, 0)) : Effect.void) }).finally(() => fs.closeSync(open));
+    expect({ undone: stateOf(undone), bytes: bytesOf(file), leftovers: leftovers(file) }).toEqual({ undone: "ClientRegistrationChanged", bytes: other, leftovers: [] });
+  });
+
+  test("keeps a new file that a program writes between the move and the removal", async () => {
+    const { where, file, other } = await renewed("written-after-move");
+    const undone = await undoIn(where, id, { reached: (point) => (point === "undo:moved" ? Effect.sync(() => fs.writeFileSync(file, other)) : Effect.void) });
+    expect({ undone: stateOf(undone), bytes: bytesOf(file), leftovers: leftovers(file) }).toEqual({ undone: "removed", bytes: other, leftovers: [] });
+  });
+
+  test.skipIf(!posix)("keeps a link to a settings file in another folder, whether the link came before the new receipt or after it", async () => {
+    const before = await followed("linked-before");
+    linkedAway(before.file);
+    expect(stateOf(await connectIn(before.where, id))).toBe("already_configured");
+    const after = await renewed("linked-after");
+    linkedAway(after.file);
+    for (const { where, file, text } of [before, after]) expect({ undone: undoneBy(await undoIn(where, id)), link: fs.lstatSync(file).isSymbolicLink(), bytes: bytesOf(file) }).toEqual({ undone: byHand, link: true, bytes: text });
+  });
+
+  test.skipIf(!posix)("keeps a link that takes the place of the settings file between the look of the undo and the move, and the link is still a link", async () => {
+    const { where, file, text } = await renewed("linked-meanwhile");
+    const undone = await undoIn(where, id, { qualifies: () => Effect.sync(() => (linkedAway(file), true)) });
+    const link = fs.lstatSync(file).isSymbolicLink() && fs.readlinkSync(file);
+    expect({ undone: stateOf(undone), link, bytes: bytesOf(file), leftovers: leftovers(file), again: undoneBy(await undoIn(where, id)) }).toEqual({
+      undone: "ClientRegistrationChanged",
+      link: path.join(path.dirname(file), "..", "kept-settings"),
+      bytes: text,
+      leftovers: [],
+      again: byHand,
+    });
+  });
+
+  test.each(reallyChanged)("and that is %s after an undo without a connect before it ends in ClientRegistrationChanged with the old receipt", async (_, edit) => {
+    const { where, file, first, text } = await followed("undo-then-changed");
+    expect(undoneBy(await undoIn(where, id))).toEqual(byHand);
+    const edited = edit(client, text);
+    fs.writeFileSync(file, edited);
+    const changed: Outcome = { error: { _tag: "ClientRegistrationChanged", receipt: String(first) } };
+    expect({ answers: [await undoIn(where, id), await connectIn(where, id)], bytes: bytesOf(file) }).toEqual({ answers: [changed, changed], bytes: edited });
+  });
+
+  test.each<readonly [string, (text: string) => string]>([
+    ["exactly as shown", (text) => text],
+    ["with a variable in its env", (text) => withFields(client, text, { env: { DEBUG: "1" } })],
+  ])("%s keeps its bytes when the connect is cut, and the next connect after a start is already configured", async (_, edit) => {
+    const { where, file, text } = await followed("followed-cut", edit);
+    const { killed } = await cutAt(where, id, "connect", "connect:intent");
+    await reconcileIn(where);
+    expect({ killed, connected: stateOf(await connectIn(where, id)), bytes: bytesOf(file) }).toEqual({ killed: true, connected: "already_configured", bytes: text });
+  });
+});
+
+describe.each([["TOML", "codex-cli"], ["JSON", "claude-desktop"]] as const)("a registered %s entry", (_, id) => {
+  const client = definition(id);
+
+  const connectAs = async (where: Root, profile: string) => outcomeOf(await using(where, (configurator) => configurator.connect({ client, profile })));
+
+  const registered = async (label: string) => {
+    const where = rootIn(`${label}-${id}`, moved);
+    prepareDirectory(where, client);
+    const receipt = field(await connectIn(where, id), "receipt");
+    const file = destinationIn(where, client);
+    return { where, file, receipt, own: bytesOf(file) ?? "" };
+  };
+
+  const argumentsFor = (where: Root, profile: string) =>
+    `${client.format.format === "json" ? '"args": ' : "args = "}["--client-profile", "${profile}", "--installation", "${installationOf(where)}"]\n`;
+
+  const replacementOf = (outcome: Outcome) => [stateOf(outcome), field(outcome, "reason"), field(outcome, "step")];
+
+  const argumentsAlone = (where: Root, profile: string) => ["client_managed", "replacement", { kind: "add", key: [...client.format.key, "args"].join("."), entry: argumentsFor(where, profile), after: client.after }];
+
+  test.each(reallyChanged)("that got a variable in its env, was connected again and is then %s ends in ClientRegistrationChanged with its receipt", async (_, edit) => {
+    const { where, file, receipt, own } = await registered("extras-changed");
+    fs.writeFileSync(file, withEnv(client, own));
+    const connected = stateOf(await connectIn(where, id));
+    const edited = edit(client, withEnv(client, own));
+    fs.writeFileSync(file, edited);
+    const changed: Outcome = { error: { _tag: "ClientRegistrationChanged", receipt: String(receipt) } };
+    expect({ connected, answers: [await undoIn(where, id), await connectIn(where, id), await undoIn(where, id)], bytes: bytesOf(file) }).toEqual({ connected: "already_configured", answers: [changed, changed, changed], bytes: edited });
+  });
+
+  test("that got a variable in its env and lost it again is registered as before, and an undo removes the file", async () => {
+    const { where, file, receipt, own } = await registered("extras-removed");
+    fs.writeFileSync(file, withEnv(client, own));
+    const extended = stateOf(await connectIn(where, id));
+    fs.writeFileSync(file, own);
+    const restored = await connectIn(where, id);
+    const undone = await undoIn(where, id);
+    expect({ extended, restored: [stateOf(restored), field(restored, "receipt")], undone: [stateOf(undone), field(undone, "receipt")], file: bytesOf(file) }).toEqual({ extended: "already_configured", restored: ["already_registered", receipt], undone: ["removed", receipt], file: undefined });
+  });
+
+  test("with a variable in its env gets a step with the arguments alone once the installation id changed, and is configured again once they are in place", async () => {
+    const { where, file, own } = await registered("extras-outdated");
+    const extended = withEnv(client, own);
+    fs.writeFileSync(file, extended);
+    const old = installationOf(where);
+    const connected = stateOf(await connectIn(where, id));
+    fs.rmSync(installationFile(where.data));
+    const shown = replacementOf(await connectIn(where, id));
+    const followed = extended.replace(old, installationOf(where));
+    fs.writeFileSync(file, followed);
+    expect({ connected, shown, again: stateOf(await connectIn(where, id)), undone: undoneBy(await undoIn(where, id)), bytes: bytesOf(file) }).toEqual({
+      connected: "already_configured",
+      shown: argumentsAlone(where, "default"),
+      again: "already_configured",
+      undone: byHand,
+      bytes: followed,
+    });
+  });
+
+  test.each<readonly [string, (text: string) => string, string, string]>([
+    ["", (text) => text, "already_registered", "removed"],
+    [" and has a variable in its env", (text) => withEnv(client, text), "already_configured", "client_managed"],
+  ])("that the person moved to another profile%s gets a step with the arguments alone for the profile before", async (_, edit, again, undone) => {
+    const { where, file } = await registered("profile-before");
+    const text = edit(stepText(await connectAs(where, "work")));
+    fs.writeFileSync(file, text);
+    const back = replacementOf(await connectAs(where, "default"));
+    const kept = bytesOf(file);
+    fs.writeFileSync(file, text.replace('"work"', '"default"'));
+    expect({ back, kept, again: stateOf(await connectAs(where, "default")), undone: stateOf(await undoIn(where, id)) }).toEqual({ back: argumentsAlone(where, "default"), kept: text, again, undone });
   });
 });
 
