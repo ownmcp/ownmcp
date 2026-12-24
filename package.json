@@ -37,6 +37,7 @@
     "generate:style-keys": "bun packages/views/generate-style-keys.ts",
     "generate:view-tokens": "bun scripts/generate-view-tokens.ts",
     "lint": "bun --bun eslint .",
+    "live:reads": "bun apps/engine/test/live-reads.ts",
     "release:verify": "bun release/verify.ts",
     "test": "bun test --timeout 60000",
     "test:recipe": "bun apps/engine/test/recipe-cases.ts",
