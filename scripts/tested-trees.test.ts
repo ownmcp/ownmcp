@@ -81,12 +81,12 @@ type Gate = { readonly file: string; readonly job: string; readonly decides: str
 const packageGate: Gate = { file: "release.yml", job: "inputs", decides: "Decide whether the macOS packages need a run", compares: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')", macs: () => Promise.resolve(packageJobs) };
 const testGate: Gate = { file: "platform.yml", job: "tested", decides: "Decide whether this tree needs a Mac", compares: "github.event_name == 'pull_request'", macs: async () => [await called()] };
 const compare = "Compare the tree of the train with the tree under test";
-const stepOf = async ({ file, job }: Gate, name: string): Promise<{ readonly run: string; readonly condition: unknown }> => {
+const stepOf = async ({ file, job }: Gate, name: string): Promise<{ readonly run: string; readonly condition: unknown; readonly env: unknown; readonly id: unknown }> => {
   const steps = field(await jobOf(file, job), "steps");
   const step: unknown = Array.isArray(steps) ? steps.find((listed) => field(listed, "name") === name) : undefined;
   const run = field(step, "run");
   if (typeof run !== "string") throw new Error(`The job ${job} of ${file} has no step ${name}.`);
-  return { run, condition: field(step, "if") };
+  return { run, condition: field(step, "if"), env: field(step, "env"), id: field(step, "id") };
 };
 
 const decision = async (gate: Gate, event: string, answers: () => Response | undefined, last: string) => {
@@ -135,6 +135,16 @@ describe.each([
   test("may read runs and pull requests, and compares the tree of a train alone", async () => {
     expect(field(await jobOf(gate.file, gate.job), "permissions")).toEqual({ actions: "read", contents: "read", "pull-requests": "read" });
     expect((await stepOf(gate, compare)).condition).toBe(gate.compares);
+  });
+
+  test("compares the head of the train with its merge, and hands its decision to the Macs", async () => {
+    const job = await jobOf(gate.file, gate.job);
+    const [checkout] = field(job, "steps") as readonly unknown[];
+    expect(field(field(checkout, "with"), "fetch-depth")).toBe(2);
+    expect((await stepOf(gate, compare)).env).toEqual({ MERGE: "${{ github.sha }}", HEAD: "${{ github.event.pull_request.head.sha }}" });
+    const { id, env } = await stepOf(gate, gate.decides);
+    expect(field(job, "outputs")).toEqual({ macos: `\${{ steps.${String(id)}.outputs.macos }}` });
+    expect(env).toMatchObject({ EVENT: "${{ github.event_name }}", GH_TOKEN: "${{ github.token }}" });
   });
 });
 

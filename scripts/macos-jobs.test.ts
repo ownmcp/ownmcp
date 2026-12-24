@@ -40,8 +40,10 @@ test("the report on main counts exactly the macOS jobs of release.yml", async ()
 });
 
 const heardBy = async (file: string): Promise<readonly string[]> => {
-  const names = field(field(field(Bun.YAML.parse(await Bun.file(new URL(file, workflows)).text()), "on"), "workflow_run"), "workflows");
+  const started = field(field(Bun.YAML.parse(await Bun.file(new URL(file, workflows)).text()), "on"), "workflow_run");
+  const names = field(started, "workflows");
   if (!Array.isArray(names)) throw new Error(`${file} starts after no workflow.`);
+  expect(field(started, "types")).toEqual(["completed"]);
   return names.map(String).sort();
 };
 
@@ -52,7 +54,10 @@ test("a lost job gets its next try in each workflow with jobs that the verdict c
 test("the report on main starts after each workflow that it counts, and each has a nightly run", async () => {
   const counted = await Promise.all([macosPackages, macosTests].map(async ({ workflow }): Promise<unknown> => Bun.YAML.parse(await Bun.file(new URL(workflow, workflows)).text())));
   expect(await heardBy("main-packages.yml")).toEqual(counted.map((workflow) => String(field(workflow, "name"))).sort());
-  for (const workflow of counted) expect(field(field(workflow, "on"), "schedule")).toHaveLength(1);
+  for (const workflow of counted) {
+    expect(field(workflow, "on")).toMatchObject({ push: { branches: ["main"] }, schedule: [{ cron: expect.any(String) }] });
+    expect(field(workflow, "on")).toHaveProperty("workflow_dispatch");
+  }
 });
 
 test("only platform.yml calls ci.yml, and only after the job that knows a train and a tested tree", async () => {
