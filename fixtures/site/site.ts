@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createServer as createProbe } from "node:net";
 import { text } from "node:stream/consumers";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
-import { Clock, Context, Data, Duration, Effect, Exit, FiberSet, Layer, Option, Schema, Stream } from "effect";
+import { Clock, Context, Data, Duration, Effect, Exit, FiberSet, Layer, Option, Schema, Scope, Stream } from "effect";
 import { Cookies, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
 import {
@@ -79,6 +79,8 @@ export class FixtureSite extends Context.Service<
     readonly dropReplyAndSwitch: (account: AccountId | undefined) => Effect.Effect<void>;
     readonly limitRepeats: (retryAfter: string) => Effect.Effect<void>;
     readonly sendSignedOutAway: Effect.Effect<void>;
+    readonly stop: Effect.Effect<void>;
+    readonly start: Effect.Effect<void>;
     readonly messages: (account: AccountId, conversationId: string) => Effect.Effect<readonly Message[]>;
   }
 >()("@ownmcp/fixture-site/FixtureSite") {}
@@ -614,6 +616,8 @@ const serveTransport = (state: State, csrf: CsrfOptions, port: number) =>
     return yield* Effect.acquireRelease(listen(server, port), () => Effect.andThen(close(server), FiberSet.clear(fibers)));
   });
 
+const portOf = (origin: string) => Number(new URL(origin).port);
+
 const bunServer = (port: number) => BunHttpServer.layer({ hostname, port, disablePreemptiveShutdown: true });
 
 const serveOn = <E, R>(app: Layer.Layer<never, E, R>, server: ReturnType<typeof BunHttpServer.layer>) =>
@@ -633,8 +637,15 @@ export const make = (options: SiteOptions = {}) =>
     };
     let signedOutLeaves = false;
     const secondOrigin = yield* serveOn(secondOriginRoutes(state), bunServer(0));
-    const origin = yield* serveOn(routes(state, csrf, secondOrigin, () => signedOutLeaves), bunServer(ports.origin));
-    const transportOrigin = yield* serveTransport(state, csrf, ports.transport);
+    const scope = yield* Effect.scope;
+    const servedAt = (at: Ports) =>
+      Effect.gen(function* () {
+        const open = yield* Scope.fork(scope);
+        const origins = yield* Effect.all({ origin: serveOn(routes(state, csrf, secondOrigin, () => signedOutLeaves), bunServer(at.origin)), transportOrigin: serveTransport(state, csrf, at.transport) }).pipe(Scope.provide(open));
+        return { ...origins, stop: Scope.close(open, Exit.void) };
+      });
+    let served = yield* servedAt(ports);
+    const { origin, transportOrigin } = served;
     return FixtureSite.of({
       origin,
       secondOrigin,
@@ -654,6 +665,8 @@ export const make = (options: SiteOptions = {}) =>
       sendSignedOutAway: Effect.sync(() => {
         signedOutLeaves = true;
       }),
+      stop: Effect.suspend(() => served.stop),
+      start: Effect.orDie(Effect.map(servedAt({ origin: portOf(origin), transport: portOf(transportOrigin) }), (next) => void (served = next))),
       messages: state.messages,
     });
   });

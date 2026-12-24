@@ -21,7 +21,7 @@ test("each answer of a site gives its own report, and a request without an answe
     denied: failed(rejected("RequestDenied")),
     changed: [rejected("UpstreamChanged"), new ProofFailed({ failure: new UpstreamChanged({ operation }) }), new ProofFailed({ failure: new Redirected({ operation }) }), new CeilingReached({ operation, ceiling: "body" })].map(failed),
     throttled: (["provider", "core"] as const).map((untilOrigin) => failed(new ProofFailed({ failure: new Throttled({ operation, until: 7, untilOrigin, zeroEffect: true }) }))),
-    unanswered: [new SessionChanged({ account: "a" }), new SessionUnavailable({ account: "a" }), new OriginDenied({ operation }), new ReplyLost({ operation })].map(failed),
+    unanswered: [new SessionChanged({ account: "a" }), new SessionUnavailable({ account: "a" }), new OriginDenied({ operation }), new ReplyLost({ operation }), new ProofFailed({ failure: new ReplyLost({ operation }) })].map(failed),
   }).toEqual({
     subject: { _tag: "Subject", subject: "a" },
     noSubject: { _tag: "NoSubject" },
@@ -34,7 +34,7 @@ test("each answer of a site gives its own report, and a request without an answe
       { _tag: "Throttled", until: 7, untilOrigin: "provider" },
       { _tag: "Throttled", until: 7, untilOrigin: "core" },
     ],
-    unanswered: Array.from({ length: 4 }, () => "SessionUnavailable"),
+    unanswered: Array.from({ length: 5 }, () => "SessionUnavailable"),
   });
 });
 
