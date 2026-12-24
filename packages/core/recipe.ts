@@ -1,6 +1,6 @@
 import { pointerOf, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { Attribution, RowAttribution } from "@ownmcp/contracts/result";
-import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity, type Operand, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, statusErrorOf, type Tool, translateInput } from "@ownmcp/format/document";
+import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity, type Operand, type Refusals, redirectErrorOf, type RoleName, rolesOf, signedOutMarkersOf, signInMayHaveChanged, statusErrorOf, type Tool, translateInput } from "@ownmcp/format/document";
 import { pageOf } from "@ownmcp/format/evidence";
 import { canonicalJson } from "@ownmcp/format/json";
 import type { AuthorSchema } from "@ownmcp/format/profile";
@@ -235,7 +235,6 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
 
   const decodeWrite = (operation: CompiledOperation) => (reply: SessionReply, input: JsonObject, roles: ReadonlyMap<RoleName, Json>) =>
     Effect.gen(function* () {
-      if (reply.status === operation.declaration.condition?.mismatch) return yield* new SessionChanged({ account: context.account });
       const body = readBody(reply.body);
       const matched = (operation.declaration.outcomes ?? []).filter(({ status, equal = {} }) => {
         const statuses = typeof status === "number" ? [status] : status;
@@ -249,7 +248,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       });
       const outcomes = new Set(matched.map(({ outcome }) => outcome));
       const [only] = outcomes;
-      if (outcomes.size !== 1 || only === undefined || only === "unknown") {
+      if (signInMayHaveChanged(operation.declaration, reply.status) || outcomes.size !== 1 || only === undefined || only === "unknown") {
         return yield* reply.status === 999 || statusErrorOf(document, reply.status) === "Cooldown" ? throttled(operation, reply, false) : Effect.fail(unchanged(operation));
       }
       if (only === "zeroEffect") return yield* mappedError(operation, reply, true) ?? Effect.fail(new Rejected({ operation: operation.id, error: "UpstreamChanged" }));

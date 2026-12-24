@@ -260,7 +260,7 @@ describe("the dispatcher over the Chrome executor", () => {
     expect(await run(switchedAndBack("account_checked"))).toEqual(switchedAway);
   }, 60_000);
 
-  test("a write whose account switches behind its last proof is refused by the site and settles as rejected, an equal write that waited for it sends nothing, and a write for the first account then applies once", async () => {
+  test("a write whose account switches behind its last proof is refused by the site and stays unknown, an equal write that waited for it sends nothing, and a write for the first account then applies once", async () => {
     const observed = await run(
       dispatching({ "x-csrf-token": { cookie: "csrf", transform: "raw" } }, { proof: (origin) => probeOn(origin, "/api/held") }, ({ site, page, call, claims }) =>
         Effect.gen(function* () {
@@ -289,13 +289,13 @@ describe("the dispatcher over the Chrome executor", () => {
       ),
     );
     expect(observed).toEqual({
-      switched: { error: { _tag: "SessionChanged" } },
-      waited: { error: { _tag: "SessionChanged" } },
+      switched: { error: { _tag: "OutcomeUnknown" } },
+      waited: { error: { _tag: "OutcomeUnknown" } },
       afterSwitch: { requests: 1, effects: 0 },
-      again: { error: { _tag: "AttemptRejected" } },
+      again: { error: { _tag: "OutcomeUnknown" } },
       control: { reply: { status: 201 } },
       claims: [
-        { state: "settled", outcome: "rejected" },
+        { state: "dispatched", outcome: "maybe_committed" },
         { state: "settled", outcome: "committed" },
       ],
       requests: 2,
