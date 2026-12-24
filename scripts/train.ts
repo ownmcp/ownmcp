@@ -211,11 +211,12 @@ export const land = async (depot: Depot, number: number, texts: readonly Text[],
     tip = landed.commit;
   }
   const after = await fetched(depot, []);
-  if (after !== tip || (await treeOf(folder, after)) !== expected) throw new TrainError(`Stop: ${base} is ${after}, and the landing ended on ${tip}.`);
+  const landed = `Every member landed. Run "bun scripts/train.ts close ${number}", it closes the train and deletes its branch.`;
+  if (after !== tip || (await treeOf(folder, after)) !== expected) throw new TrainError(`Stop: ${base} is ${after}, and the landing ended on ${tip}.\n${landed}`);
   print(`${base} ${after} has the expected tree ${expected}.`);
   const unclosed = await closed(depot, train);
   const problems = unclosed.length > 0 ? unclosed : await branchLeft(depot, train);
-  if (problems.length > 0) throw new TrainError([...problems, `Every member landed. Run "bun scripts/train.ts close ${number}", it closes the train and deletes its branch.`].join("\n"));
+  if (problems.length > 0) throw new TrainError([...problems, landed].join("\n"));
 };
 
 const reviewedAgain = async (depot: Depot, train: number, { number, head }: Open): Promise<readonly string[]> => {
