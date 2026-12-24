@@ -111,6 +111,13 @@ describe("ChromeSupervisor with a stand-in browser", () => {
     });
   }, 40_000);
 
+  test("a browser that ignores Browser.close and exits once its pipe is closed ends at step 2 with no process of the profile left", async () => {
+    await withData(async (data, layout) => {
+      const stopped = await stopsOf(standInExecutable(data, "ends-with-pipe"), layout);
+      expect({ ...shape(stopped), left: await holders(layout) }).toEqual({ step: 2, helpersKilled: false, zero: true, left: [] });
+    });
+  }, 40_000);
+
   test("a browser that ignores Browser.close and the closed pipe gets no signal before step 3 ends it after 10 s together with its helper", async () => {
     await withData(async (data, layout) => {
       const stopped = await stopsOf(standInExecutable(data, "ignores-close"), layout);

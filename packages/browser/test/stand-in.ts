@@ -69,6 +69,7 @@ const mode = process.env["STAND_IN_MODE"] ?? path.basename(process.execPath, ".e
 const handles = process.argv.find((argument) => argument.startsWith("--remote-debugging-io-pipes="));
 const self = handles === undefined ? [process.execPath, import.meta.path] : [process.execPath];
 const obedient = mode === "obedient" || mode === "lingering" || mode === "leaves-zombie";
+const endsWithPipe = obedient || mode === "ends-with-pipe";
 const outsideGroupFor = (seconds: number) => `setpgrp 0, 0; select undef, undef, undef, 0.05 while getppid == $browser; sleep ${seconds}`;
 const zombieLeftInGroup = `my $browser = shift; fork or exit; ${outsideGroupFor(30)}`;
 const holdsProfile = `my $browser = shift; ${outsideGroupFor(15)}`;
@@ -78,7 +79,7 @@ const helped = process.argv.find((argument) => argument.startsWith(helperOf));
 if (helped !== undefined) {
   const parent = Number(helped.slice(helperOf.length));
   const watch = setInterval(() => {
-    if (!obedient) return;
+    if (!endsWithPipe) return;
     try {
       process.kill(parent, 0);
     } catch {
@@ -120,7 +121,7 @@ if (helped !== undefined) {
       }
     },
     () => {
-      if (obedient) process.exit(0);
+      if (endsWithPipe) process.exit(0);
     },
   );
   setInterval(() => {}, 1000);
