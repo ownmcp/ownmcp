@@ -1,0 +1,147 @@
+[
+  {
+    "client": "claude-code",
+    "system": "linux",
+    "signal": "~/.local/bin/claude"
+  },
+  {
+    "client": "claude-desktop",
+    "system": "linux",
+    "signal": "/usr/bin/claude-desktop"
+  },
+  {
+    "client": "grok-build",
+    "system": "linux",
+    "signal": "/usr/share/cursor/cursor"
+  },
+  {
+    "client": "claude-desktop",
+    "system": "darwin",
+    "signal": "/Applications/Claude.app"
+  },
+  {
+    "client": "claude-desktop",
+    "system": "win32",
+    "signal": "%LOCALAPPDATA%\\AnthropicClaude\\claude.exe"
+  },
+  {
+    "client": "claude-code",
+    "system": "darwin",
+    "signal": "/opt/homebrew/bin/claude"
+  },
+  {
+    "client": "claude-code",
+    "system": "darwin",
+    "signal": "claude"
+  },
+  {
+    "client": "claude-code",
+    "system": "darwin",
+    "signal": "~/.local/bin/claude"
+  },
+  {
+    "client": "claude-code",
+    "system": "linux",
+    "signal": "claude"
+  },
+  {
+    "client": "claude-code",
+    "system": "linux",
+    "signal": "/usr/bin/claude"
+  },
+  {
+    "client": "claude-code",
+    "system": "linux",
+    "signal": "/usr/local/bin/claude"
+  },
+  {
+    "client": "claude-code",
+    "system": "win32",
+    "signal": "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\claude.exe"
+  },
+  {
+    "client": "claude-code",
+    "system": "win32",
+    "signal": "%USERPROFILE%\\.local\\bin\\claude.exe"
+  },
+  {
+    "client": "claude-code",
+    "system": "win32",
+    "signal": "claude.cmd"
+  },
+  {
+    "client": "grok-build",
+    "system": "darwin",
+    "signal": "/Applications/Grok Build.app"
+  },
+  {
+    "client": "grok-build",
+    "system": "win32",
+    "signal": "%LOCALAPPDATA%\\Programs\\cursor\\Cursor.exe"
+  },
+  {
+    "client": "codex-cli",
+    "system": "darwin",
+    "signal": "/opt/homebrew/bin/codex"
+  },
+  {
+    "client": "codex-cli",
+    "system": "darwin",
+    "signal": "codex"
+  },
+  {
+    "client": "codex-cli",
+    "system": "darwin",
+    "signal": "~/.local/bin/codex"
+  },
+  {
+    "client": "codex-cli",
+    "system": "linux",
+    "signal": "~/.local/bin/codex"
+  },
+  {
+    "client": "codex-cli",
+    "system": "linux",
+    "signal": "/usr/local/bin/codex"
+  },
+  {
+    "client": "codex-cli",
+    "system": "win32",
+    "signal": "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\codex.exe"
+  },
+  {
+    "client": "codex-cli",
+    "system": "win32",
+    "signal": "%LOCALAPPDATA%\\Programs\\OpenAI\\Codex\\bin\\codex.exe"
+  },
+  {
+    "client": "codex-cli",
+    "system": "win32",
+    "signal": "codex.cmd"
+  },
+  {
+    "client": "codex-desktop",
+    "system": "darwin",
+    "signal": "/Applications/ChatGPT.app"
+  },
+  {
+    "client": "grok-terminal",
+    "system": "darwin",
+    "signal": "grok"
+  },
+  {
+    "client": "grok-terminal",
+    "system": "linux",
+    "signal": "~/.grok/bin/grok"
+  },
+  {
+    "client": "grok-terminal",
+    "system": "linux",
+    "signal": "~/.local/bin/grok"
+  },
+  {
+    "client": "grok-terminal",
+    "system": "win32",
+    "signal": "%USERPROFILE%\\.grok\\bin\\grok.exe"
+  }
+]

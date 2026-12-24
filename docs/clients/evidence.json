@@ -136,7 +136,14 @@
       "route": "localStdio",
       "scope": "personal",
       "settings": "personal ~/.claude.json in a fresh home",
+      "foundBy": [
+        "~/.local/bin/claude"
+      ],
       "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal, the same with 2.1.326"
+        },
         "configuration": {
           "outcome": "passed",
           "detail": "both homes reported Scope: User config (available in all your projects)"
@@ -278,6 +285,645 @@
         "list": {
           "outcome": "passed",
           "detail": "mcpServerStatus/list of the app server had ownmcp_status_show after the command that client connect prints"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-desktop",
+      "class": "observed",
+      "observedOn": "2026-12-09",
+      "build": "18.35363.2",
+      "system": "linux",
+      "scope": "personal",
+      "foundBy": [
+        "/usr/bin/claude-desktop"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-build",
+      "class": "observed",
+      "observedOn": "2026-12-09",
+      "build": "3.33.38-1796777339",
+      "system": "linux",
+      "scope": "personal",
+      "foundBy": [
+        "/usr/share/cursor/cursor"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-desktop",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568",
+      "observedOn": "2026-12-24",
+      "build": "19.9903.1",
+      "system": "darwin",
+      "channel": "Homebrew",
+      "scope": "personal",
+      "foundBy": [
+        "/Applications/Claude.app"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-desktop",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072",
+      "observedOn": "2026-12-24",
+      "build": "19.39161.7",
+      "system": "win32",
+      "channel": "WinGet",
+      "scope": "personal",
+      "foundBy": [
+        "%LOCALAPPDATA%\\AnthropicClaude\\claude.exe"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation, made by the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568",
+      "observedOn": "2026-12-24",
+      "build": "2.1.345",
+      "system": "darwin",
+      "channel": "Homebrew",
+      "scope": "personal",
+      "foundBy": [
+        "/opt/homebrew/bin/claude",
+        "claude"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation, made by the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568",
+      "observedOn": "2026-12-24",
+      "build": "2.1.358",
+      "system": "darwin",
+      "channel": "install script",
+      "scope": "personal",
+      "foundBy": [
+        "~/.local/bin/claude"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "made by the installation"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568",
+      "observedOn": "2026-12-24",
+      "build": "2.1.358",
+      "system": "darwin",
+      "channel": "npm",
+      "scope": "personal",
+      "foundBy": [
+        "/opt/homebrew/bin/claude",
+        "claude"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation, made by the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072",
+      "observedOn": "2026-12-24",
+      "build": "2.1.352",
+      "system": "linux",
+      "channel": "apt",
+      "scope": "personal",
+      "foundBy": [
+        "claude",
+        "/usr/bin/claude"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation, made by the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072",
+      "observedOn": "2026-12-24",
+      "build": "2.1.358",
+      "system": "linux",
+      "channel": "install script",
+      "scope": "personal",
+      "foundBy": [
+        "~/.local/bin/claude"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "made by the installation"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072",
+      "observedOn": "2026-12-24",
+      "build": "2.1.358",
+      "system": "linux",
+      "channel": "npm",
+      "scope": "personal",
+      "foundBy": [
+        "/usr/local/bin/claude"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation, made by the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045",
+      "observedOn": "2026-12-24",
+      "build": "2.1.356",
+      "system": "win32",
+      "channel": "WinGet",
+      "scope": "personal",
+      "foundBy": [
+        "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\claude.exe"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation, made by the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045",
+      "observedOn": "2026-12-24",
+      "build": "2.1.358",
+      "system": "win32",
+      "channel": "install script",
+      "scope": "personal",
+      "foundBy": [
+        "%USERPROFILE%\\.local\\bin\\claude.exe"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "made by the installation"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045",
+      "observedOn": "2026-12-24",
+      "build": "2.1.358",
+      "system": "win32",
+      "channel": "npm",
+      "scope": "personal",
+      "foundBy": [
+        "claude.cmd"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation, made by the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-build",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568",
+      "observedOn": "2026-12-24",
+      "build": "3.36.4",
+      "system": "darwin",
+      "channel": "the vendor's disk image",
+      "scope": "personal",
+      "foundBy": [
+        "/Applications/Grok Build.app"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-build",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072",
+      "observedOn": "2026-12-24",
+      "build": "3.36.4-1797985397",
+      "system": "linux",
+      "channel": "the vendor's DEB",
+      "scope": "personal",
+      "foundBy": [
+        "/usr/share/cursor/cursor"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-build",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072",
+      "observedOn": "2026-12-24",
+      "system": "win32",
+      "channel": "WinGet",
+      "scope": "personal",
+      "foundBy": [
+        "%LOCALAPPDATA%\\Programs\\cursor\\Cursor.exe"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568",
+      "observedOn": "2026-12-24",
+      "build": "0.177.4",
+      "system": "darwin",
+      "channel": "Homebrew",
+      "scope": "personal",
+      "foundBy": [
+        "/opt/homebrew/bin/codex",
+        "codex"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568",
+      "observedOn": "2026-12-24",
+      "build": "0.180.0",
+      "system": "darwin",
+      "channel": "install script",
+      "scope": "personal",
+      "foundBy": [
+        "~/.local/bin/codex"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568",
+      "observedOn": "2026-12-24",
+      "build": "0.180.0",
+      "system": "darwin",
+      "channel": "npm",
+      "scope": "personal",
+      "foundBy": [
+        "/opt/homebrew/bin/codex",
+        "codex"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072",
+      "observedOn": "2026-12-24",
+      "build": "0.180.0",
+      "system": "linux",
+      "channel": "install script",
+      "scope": "personal",
+      "foundBy": [
+        "~/.local/bin/codex"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072",
+      "observedOn": "2026-12-24",
+      "build": "0.180.0",
+      "system": "linux",
+      "channel": "npm",
+      "scope": "personal",
+      "foundBy": [
+        "/usr/local/bin/codex"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045",
+      "observedOn": "2026-12-24",
+      "build": "0.180.0",
+      "system": "win32",
+      "channel": "WinGet",
+      "scope": "personal",
+      "foundBy": [
+        "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\codex.exe"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045",
+      "observedOn": "2026-12-24",
+      "build": "0.180.0",
+      "system": "win32",
+      "channel": "install script",
+      "scope": "personal",
+      "foundBy": [
+        "%LOCALAPPDATA%\\Programs\\OpenAI\\Codex\\bin\\codex.exe"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072",
+      "observedOn": "2026-12-24",
+      "build": "0.180.0",
+      "system": "win32",
+      "channel": "npm",
+      "scope": "personal",
+      "foundBy": [
+        "codex.cmd"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-desktop",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568",
+      "observedOn": "2026-12-24",
+      "build": "26.1212.21740",
+      "system": "darwin",
+      "channel": "Homebrew",
+      "scope": "personal",
+      "foundBy": [
+        "/Applications/ChatGPT.app"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-terminal",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568",
+      "observedOn": "2026-12-24",
+      "build": "2.0.21",
+      "system": "darwin",
+      "channel": "Homebrew",
+      "scope": "personal",
+      "foundBy": [
+        "grok"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "missing after the installation and after the first start"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-terminal",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072",
+      "observedOn": "2026-12-24",
+      "build": "2.0.25",
+      "system": "linux",
+      "channel": "install script",
+      "scope": "personal",
+      "foundBy": [
+        "~/.grok/bin/grok",
+        "~/.local/bin/grok"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "made by the installation"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-terminal",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045",
+      "observedOn": "2026-12-24",
+      "build": "2.0.25",
+      "system": "win32",
+      "channel": "install script",
+      "scope": "personal",
+      "foundBy": [
+        "%USERPROFILE%\\.grok\\bin\\grok.exe"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        },
+        "settingsFile": {
+          "detail": "made by the installation"
         }
       },
       "features": {}
