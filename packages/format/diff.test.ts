@@ -675,6 +675,21 @@ describe("the encoded projection of a native codec", () => {
     });
   });
 
+  test("classifies a changed class label and an added route label alone as a patch", () => {
+    const labelled = (label: string) => (document: Node) => void (at(document, "limits", "classes", "message").label = label);
+    const diff = compare(labelled("Messages"), (document) => {
+      labelled("Direct messages")(document);
+      at(document, "limits", "routes", "api").label = "Requests";
+    });
+    expect({ level: diff.level, changes: diff.changes.map(shown) }).toEqual({
+      level: "patch",
+      changes: [
+        { level: "patch", direction: "document", path: "/limits/classes/message/label" },
+        { level: "patch", direction: "document", path: "/limits/routes/api/label" },
+      ],
+    });
+  });
+
   test("requires a major for a removed entity that an operation returns or that declares legacy, direction or author", () => {
     const without = (name: string) => (document: Node) => {
       delete at(document, "entities")[name];

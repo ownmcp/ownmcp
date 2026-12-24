@@ -51,8 +51,8 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     };
                 };
                 readonly repeat?: {
-                    readonly json: Json_2;
                     readonly status: number;
+                    readonly json: Json_2;
                     readonly headers?: {
                         readonly [x: string]: string;
                     };
@@ -72,8 +72,8 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     readonly redirect?: string;
                 };
                 readonly reply?: {
-                    readonly json: Json_2;
                     readonly status: number;
+                    readonly json: Json_2;
                     readonly headers?: {
                         readonly [x: string]: string;
                     };
@@ -94,8 +94,8 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                 };
             }[];
             readonly binding?: {
-                readonly subject?: string;
                 readonly account?: string;
+                readonly subject?: string;
                 readonly device?: string;
                 readonly generation?: number;
             };
@@ -109,8 +109,8 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                 };
                 readonly input?: Json_2;
                 readonly binding?: {
-                    readonly subject?: string;
                     readonly account?: string;
+                    readonly subject?: string;
                     readonly device?: string;
                     readonly generation?: number;
                 };

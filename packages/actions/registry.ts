@@ -479,7 +479,7 @@ export const scheduleOff = action("schedule off", {
 
 export const limitShow = action("limit show", {
   description:
-    "Returns per action class, route and the day total of one account the configured limit with its revision, the integration's maximum, the effective limit after any share, the spent and remaining count in the current window, its reset and the scope install.",
+    "Returns per action class, route and the day total of one account its label and window, the configured limit with its revision, the integration's maximum, the effective limit after any share, the spent and remaining count in the current window, its reset and the scope install.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",

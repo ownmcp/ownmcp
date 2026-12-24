@@ -1,6 +1,7 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import type { Attribution, Observation, RowAttribution } from "@ownmcp/contracts/result";
+import type { Period } from "@ownmcp/contracts/settings";
 import { Cause, Clock, DateTime, Deferred, Duration, Effect, Exit, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { SqlError } from "effect/sql";
@@ -42,7 +43,7 @@ import { retryAfter } from "./retry-after.ts";
 import { admit, layerZones, type OutsideSchedule, type Schedule, Zones } from "./schedule.ts";
 import type { TimeZone } from "./time.ts";
 import type { JsonObject, Receipt, ToolDefinition, WriteTool } from "./tool.ts";
-import { type Period, zonedBudget } from "./windows.ts";
+import { zonedBudget } from "./windows.ts";
 
 export type ToolCall = { readonly tool: string; readonly input: Schema.Json };
 

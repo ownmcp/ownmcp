@@ -507,11 +507,13 @@ export const RecipeDocument: Schema.Struct<{
     }>]>;
     readonly limits: Schema.Struct<{
         readonly classes: Schema.$Record<Schema.String, Schema.Struct<{
+            readonly label: Schema.optionalKey<Schema.NonEmptyString>;
             readonly window: Schema.Literals<readonly ["utcDay", "utcWeek"]>;
             readonly recommended: Schema.Int;
             readonly maximum: Schema.Int;
         }>>;
         readonly routes: Schema.$Record<Schema.String, Schema.Struct<{
+            readonly label: Schema.optionalKey<Schema.NonEmptyString>;
             readonly perMinute: Schema.Int;
         }>>;
         readonly accountPerDay: Schema.Int;
