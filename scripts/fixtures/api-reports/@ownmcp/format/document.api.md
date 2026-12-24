@@ -487,6 +487,9 @@ export const RecipeDocument: Schema.Struct<{
 export type RecipeDocument = typeof RecipeDocument.Type;
 
 // @public (undocumented)
+export const recipeSizeLimit = 1000000;
+
+// @public (undocumented)
 export const redirectErrorOf: (document: RecipeDocument, sent: string, input: {
     readonly headers?: Readonly<Record<string, string>>;
     readonly redirect?: string;

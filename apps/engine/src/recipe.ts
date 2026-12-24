@@ -1,6 +1,6 @@
 import { checkClaims, type ClaimVerdict, validateClaims } from "@ownmcp/format/claims";
 import { type Change, diffRecipes } from "@ownmcp/format/diff";
-import { casesFile, checkDirectory, type FileRefusal } from "@ownmcp/format/directory";
+import { casesFile, checkDirectory, type FileRefusal, sizeRefusal } from "@ownmcp/format/directory";
 import { type CaseFailure, type CaseVerdict, runCases, writesWithoutRepeat } from "@ownmcp/format/replay";
 import { Clock, Console, Effect, FileSystem, Result } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
@@ -73,6 +73,7 @@ const test = Command.make("test", { directory, json }, ({ directory, json }) =>
   }),
 ).pipe(Command.withDescription("Runs the replay cases of a recipe directory offline against their recorded exchanges."));
 
+const entriesSizeLimit = 4_000_000;
 const entriesFile = Flag.String("entries").pipe(Flag.withDescription("The file with the evidence entries of the replay cases."));
 const requireCurrent = Flag.Boolean("require-current").pipe(Flag.withDefault(false), Flag.withDescription("Fails for an expired entry and for a case without an entry."));
 
@@ -82,8 +83,13 @@ const evidence = Command.make("evidence", { directory, entries: entriesFile, req
   Effect.gen(function* () {
     const { recipe, cases } = yield* checked(directory, true, json);
     const fs = yield* FileSystem.FileSystem;
+    const unreadable = refuse([{ file, declaration: "", field: "", pointer: "", reason: "the file cannot be read" }], json);
+    const info = yield* Effect.result(fs.stat(file));
+    if (Result.isFailure(info)) return yield* unreadable;
+    const tooLarge = sizeRefusal(file, info.success.size, entriesSizeLimit);
+    if (tooLarge !== undefined) return yield* refuse([tooLarge], json);
     const bytes = yield* Effect.result(fs.readFile(file));
-    if (Result.isFailure(bytes)) return yield* refuse([{ file, declaration: "", field: "", pointer: "", reason: "the file cannot be read" }], json);
+    if (Result.isFailure(bytes)) return yield* unreadable;
     const claims = validateClaims(bytes.success);
     if (Result.isFailure(claims)) return yield* refuse(claims.failure.map((refusal) => ({ ...refusal, file })), json);
     const { entries, uncovered } = yield* checkClaims(recipe, cases, claims.success, yield* Clock.currentTimeMillis);
