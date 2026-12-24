@@ -314,6 +314,22 @@ describe("client connect", () => {
     expect(seen).toEqual({ again: expect.objectContaining(answer as object), after: onlyWork });
   });
 
+  test("keeps the profile that the owner chose once the owner put the shown entry into the file", async () => {
+    const where = rootIn("client-connect-followed");
+    prepareDirectory(where, definition("claude-desktop"));
+    const file = destinationIn(where, definition("claude-desktop"));
+    const seen = await onDevice(where, (client) =>
+      Effect.gen(function* () {
+        yield* client["client connect"]({ client: "claude-desktop" });
+        const shown = yield* client["client connect"]({ client: "claude-desktop", profile: "work" });
+        yield* Effect.sync(() => fs.writeFileSync(file, shown.state === "client_managed" && "entry" in shown.step ? shown.step.entry : ""));
+        const again = yield* client["client connect"]({ client: "claude-desktop" });
+        return { shown: shown.state, again, undone: (yield* client["client undo"]({ client: "claude-desktop" })).state };
+      }),
+    );
+    expect({ ...seen, left: fs.existsSync(file) }).toEqual({ shown: "client_managed", again: { state: "already_configured", destination: file, profile: "work" }, undone: "removed", left: false });
+  });
+
   test("keeps an assistant on a profile that was there before the owner chose it", async () => {
     const where = rootIn("client-connect-existing");
     fs.writeFileSync(path.join(where.data, "profiles.json"), JSON.stringify({ profiles: [{ id: "work", desktopControl: true }], grants: [readOnly("work")] }));
