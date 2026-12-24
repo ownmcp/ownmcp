@@ -73,10 +73,10 @@ const World = Schema.Struct({ executionContextId: Schema.Number });
 
 const isRequest = Schema.is(Schema.Struct({ expression: Schema.String, contextId: Schema.Number }));
 
-const movedToNewProcess = (browser: Generation, tab: { readonly targetId: string; readonly sessionId: string }, url: string, contextId: number) =>
+const movedToNewProcess = (browser: Generation, tab: { readonly targetId: string; readonly sessionId: string }, { origin, secondOrigin }: { readonly origin: string; readonly secondOrigin: string }, contextId: number) =>
   Effect.gen(function* () {
-    yield* browser.call("Page.navigate", { url: "chrome://version" }, tab.sessionId);
-    yield* browser.call("Page.navigate", { url }, tab.sessionId);
+    yield* browser.call("Page.navigate", { url: `${secondOrigin.replace("127.0.0.1", "localhost")}/landing` }, tab.sessionId);
+    yield* browser.call("Page.navigate", { url: `${origin}/` }, tab.sessionId);
     let made = 0;
     while (made < contextId) made = (yield* Schema.decodeUnknownEffect(World)(yield* browser.call("Page.createIsolatedWorld", { frameId: tab.targetId, worldName: `other-${made}` }, tab.sessionId))).executionContextId;
     yield* browser.call("Runtime.evaluate", { expression: posing, contextId: made }, tab.sessionId);
@@ -455,7 +455,7 @@ describe("the Chrome executor against the fixture site", () => {
           call: (method, params, sessionId, within) =>
             taken === undefined && isRequest(params) && params.expression.includes(`"url":${JSON.stringify(url)}`)
               ? Effect.andThen(
-                  Effect.map(Effect.orDie(movedToNewProcess(browser, page, `${site.origin}/`, params.contextId)), (same) => void (taken = same)),
+                  Effect.map(Effect.orDie(movedToNewProcess(browser, page, site, params.contextId)), (same) => void (taken = same)),
                   browser.call(method, params, sessionId, within),
                 )
               : browser.call(method, params, sessionId, within),
@@ -482,7 +482,7 @@ describe("the Chrome executor against the fixture site", () => {
             moved === undefined && method === moment
               ? Effect.andThen(
                   Effect.map(
-                    Effect.orDie(isRequest(params) ? movedToNewProcess(browser, page, `${site.origin}/`, params.contextId) : Effect.as(browser.call("Page.navigate", { url: `${site.origin}/next` }, page.sessionId), true)),
+                    Effect.orDie(isRequest(params) ? movedToNewProcess(browser, page, site, params.contextId) : Effect.as(browser.call("Page.navigate", { url: `${site.origin}/next` }, page.sessionId), true)),
                     (reached) => void (moved = reached),
                   ),
                   browser.call(method, params, sessionId, within),
