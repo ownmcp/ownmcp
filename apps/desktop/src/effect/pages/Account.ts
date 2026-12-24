@@ -1,5 +1,5 @@
 import { AccountList, AccountState } from "@ownmcp/contracts/grant";
-import { Bytes } from "@ownmcp/contracts/storage";
+import { Bytes, CheckedStore } from "@ownmcp/contracts/storage";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
@@ -21,6 +21,9 @@ import { panel, row, status, texts } from "../panel.ts";
 import { RemovalContent } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
 import { AskSignIn, DismissSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
+import { StoresNotice } from "../stores-notice.ts";
+import { sharedStores } from "../stores-run.ts";
+import { allOpen, areOpen, explainsList, hiddenOf, limitsOpen } from "../stores.ts";
 import { Times } from "../times.ts";
 import { Button, buttonVariants } from "../ui/button.ts";
 import { Dialog, type DialogParts } from "../ui/dialog.ts";
@@ -59,6 +62,7 @@ const AccountMessage = UiSchema.TaggedEnum({
   ClickedCopy: {},
   Copied: { done: Schema.Boolean },
   Focused: {},
+  SawStores: { stores: Schema.NullOr(Schema.Array(CheckedStore)), focused: Part },
 });
 
 const AccountEvents = UiSchema.TaggedEnum({
@@ -77,6 +81,7 @@ const Model = Schema.Struct({
   deletion: Schema.NullOr(Deletion),
   bytes: Schema.NullOr(Bytes),
   copied: Schema.NullOr(Schema.Boolean),
+  stores: Schema.NullOr(Schema.Array(CheckedStore)),
 });
 
 type Model = typeof Model.Type;
@@ -148,11 +153,13 @@ const standing = (refusal: Model["refusal"], { account }: Found) => (refusal !==
 
 const targetOf = ({ selector, integration }: NonNullable<Found["account"]>): Target => ({ integration, account: selector });
 
-const named = (model: Pick<Model, "found" | "known" | "pending" | "deletion">) => {
+const offersOf = (model: Pick<Model, "found" | "pending" | "deletion" | "stores">) => entriesFor(seenBy(model).state).filter((entry) => entry === "remove" || areOpen(model.stores, "accounts"));
+
+const named = (model: Pick<Model, "found" | "known" | "pending" | "deletion" | "stores">) => {
   const { account, state } = seenBy(model);
-  const target = account === null || state !== "active" ? null : targetOf(account);
+  const target = account === null || state !== "active" || !allOpen(model.stores) ? null : targetOf(account);
   const renews = target !== null && model.known !== null && signInFor(model.known, target) === null ? target : null;
-  return AccountEvents.Named({ label: account === null ? null : (model.found?.site?.label ?? account.label), offers: entriesFor(state), renews });
+  return AccountEvents.Named({ label: account === null ? null : (model.found?.site?.label ?? account.label), offers: offersOf(model), renews });
 };
 
 const signInRow = (h: Html.H<typeof AccountMessage.Type>, known: Known, account: NonNullable<Found["account"]>, state: ShownState, waits: boolean) => {
@@ -195,7 +202,7 @@ export const AccountNoDeps = Html.component({
   message: AccountMessage,
   events: AccountEvents,
 }).make({
-  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, deletion: null, bytes: null }),
+  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, deletion: null, bytes: null, stores: null }),
   update: ($, message) => {
     const { found: before, unread, refusal, pending } = $.model;
     const refocused = (focused: string | null, change: Partial<Model>) => {
@@ -205,7 +212,7 @@ export const AccountNoDeps = Html.component({
       const seen = seenBy(next);
       if (seen.state === null) return next.found === null || focused === null ? evolved : evolved.run(HtmlCommand.focus(Back, settled));
       const unused = !removable(seen.state);
-      const left = { use: unused && seenBy($.model).state !== seen.state, limits: unused, times: unused, hint: unused, more: entriesFor(seen.state).length === 0, again: !offersRetry(seen), details: seen.state === "deleting" };
+      const left = { use: unused && seenBy($.model).state !== seen.state, limits: unused || !limitsOpen(next.stores), times: unused || !areOpen(next.stores, "settings"), hint: unused || !allOpen(next.stores), more: offersOf(next).length === 0, again: !offersRetry(seen), details: seen.state === "deleting" };
       return Object.entries(left).some(([part, gone]) => part === focused && gone) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
     };
     const show = (read: Found, focused: string | null, change: Partial<Model>) => {
@@ -226,13 +233,13 @@ export const AccountNoDeps = Html.component({
         const account = before?.account ?? null;
         return !$.props.asking || account === null || pending === "disconnect" ? $ : begin(account, "disconnect").emit(named({ ...$.model, pending: "disconnect" }));
       },
-      ClickedDelete: ({ entry }) => ($.props.asking && entriesFor(seenBy($.model).state).includes(entry) ? $.evolve({ refusal: null }).run(deletes(entry === "removeAndDelete")) : $),
+      ClickedDelete: ({ entry }) => ($.props.asking && offersOf($.model).includes(entry) ? $.evolve({ refusal: null }).run(deletes(entry === "removeAndDelete")) : $),
       ClickedAgain: () => (engineDeletes(seenBy($.model)) ? $.evolve({ refusal: null }).run(deletes(false)) : $.evolve({}).run(ReadForAgain.make({ selector: $.props.selector }))),
       ReadForAgain: ({ found, known, focused }) => {
         const shown = found === null ? $.evolve({}) : show(found, focused, { known, unread: null });
-        const seen = seenBy({ ...$.model, found: found ?? before });
-        if (engineDeletes(seen)) return shown.run(deletes(false));
-        const entry = entriesFor(seen.state).find((offered) => offered !== "remove");
+        const next = { ...$.model, found: found ?? before };
+        if (engineDeletes(seenBy(next))) return shown.run(deletes(false));
+        const entry = offersOf(next).find((offered) => offered !== "remove");
         return entry === undefined ? shown : shown.emit(AccountEvents.Asked({ entry }));
       },
       ChangedDeletion: ({ deletion, focused }) => {
@@ -254,9 +261,11 @@ export const AccountNoDeps = Html.component({
       ClickedCopy: () => $.evolve({ copied: null }).run(CopyText.make({ text: $.props.selector }).pipe(Command.map((done) => AccountMessage.Copied({ done })))),
       Copied: ({ done }) => $.evolve({ copied: done }),
       Focused: () => $,
+      SawStores: ({ stores, focused }) => refocused(focused, { stores }),
     });
   },
   subscriptions: ({ props: { selector, asking, entry }, model: { pending, late } }) => [
+    Subscription.make("stores", Stream.map(sharedStores, ({ stores }) => AccountMessage.SawStores({ stores, focused: focusedPart() }))),
     Subscription.make(`deletion ${selector}`, Stream.map(deletionOf(selector), (deletion) => AccountMessage.ChangedDeletion({ deletion, focused: focusedPart() }))),
     ...(asking && entry !== "remove" ? [Subscription.make(`size ${selector}`, Stream.map(Stream.fromEffect(storedBytes(selector)), (bytes) => AccountMessage.Sized({ bytes })))] : []),
     Subscription.make(
@@ -267,17 +276,19 @@ export const AccountNoDeps = Html.component({
     ...(pending === "disconnect" && !late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
   ],
   view: (h, model) => {
-    const { found, known, unread, refusal, pending, late, copied, bytes } = model;
+    const { found, known, unread, refusal, pending, late, copied, bytes, stores } = model;
     const { waiting, asking, entry } = h.props;
     const seen = seenBy(model);
     const { account, state } = seen;
     const site = found?.site ?? null;
-    const told = DeletionRow(h, seen, { waits: waiting !== null, onAgain: AccountMessage.ClickedAgain() });
-    const offers = entriesFor(state);
+    const told = DeletionRow(h, seen, { waits: waiting !== null || !areOpen(stores, "accounts"), onAgain: AccountMessage.ClickedAgain() });
+    const offers = offersOf(model);
     const use = state === null ? null : inUse(state);
     const signIn = account === null || known === null ? null : signInFor(known, targetOf(account));
     const signsIn = signIn !== null && isRunning(signIn) && state !== "removing" && state !== "deleting";
     const connecting = account === null || known === null || state === null || (told !== null && !signsIn) ? null : signInRow(h, known, account, state, waiting !== null);
+    const connected = account !== null && state !== null && removable(state);
+    const hidden = connected ? hiddenOf(stores) : null;
     const page = (dialog: DialogParts) => {
       const usePanel = panel(h).key("use").ref(Use);
       return h.div.class("contents").children(
@@ -287,7 +298,7 @@ export const AccountNoDeps = Html.component({
           : h.div.key("head").class("flex items-center gap-3").children(
               h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
               texts(h).children(
-                h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? account.label), StateBadge(h, signsIn ? "signingIn" : state)),
+                h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? account.label), StateBadge(h, signsIn ? "signingIn" : state, { available: allOpen(stores) })),
                 site === null ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(account.label),
               ),
             ),
@@ -311,8 +322,9 @@ export const AccountNoDeps = Html.component({
                       }).attr("id", "account-use"),
                     ),
             ),
-        account === null || site === null || state === null || !removable(state) ? null : Limits(h, { key: `limits ${account.selector}`, props: { account: account.selector, state: account.state } }),
-        account === null || site === null || state === null || !removable(state) ? null : Times(h, { key: `times ${account.selector}`, props: { account: account.selector, state: account.state, waits: waiting !== null } }),
+        hidden === null ? null : panel(h).key("hidden").children(row(h).children(texts(h).children(h.p.class("text-sm leading-5 font-medium").children(hidden.title), h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children(hidden.text)))),
+        !connected || site === null || !limitsOpen(stores) ? null : Limits(h, { key: `limits ${account.selector}`, props: { account: account.selector, state: account.state } }),
+        !connected || site === null || !areOpen(stores, "settings") ? null : Times(h, { key: `times ${account.selector}`, props: { account: account.selector, state: account.state, waits: waiting !== null } }),
         account === null ? null : DataParts(h, seen),
         account === null || state === "deleting"
           ? null
@@ -330,8 +342,8 @@ export const AccountNoDeps = Html.component({
                 ),
               ),
             ),
-        waitingOrFailure(h, found === null ? waiting : null, unread ?? refusal?.text ?? stoppedLine(seen)),
-        use === null || site === null ? null : Hint(h, { key: "hint", props: { sentence: accountCopy.hint(site.label) } }),
+        waitingOrFailure(h, found === null ? waiting : null, (explainsList(stores) ? null : unread) ?? refusal?.text ?? stoppedLine(seen)),
+        use === null || site === null || !allOpen(stores) ? null : Hint(h, { key: "hint", props: { sentence: accountCopy.hint(site.label) } }),
         account === null || state === null
           ? null
           : entry === "remove"
@@ -339,7 +351,10 @@ export const AccountNoDeps = Html.component({
             : DeletionContent(h, dialog, { label: account.label, site, connected: entry === "removeAndDelete", bytes, waits: waiting !== null, onDelete: AccountMessage.ClickedDelete({ entry }) }),
       );
     };
-    return Dialog(h, { key: "remove", open: asking, onClose: AccountMessage.Dismissed(), view: page });
+    return h.div.class("contents").children(
+      found !== null && account === null ? null : StoresNotice(h, { key: "stores", props: { waits: waiting !== null, accounts: connected ? [account.selector] : [], sites: site === null ? [] : [site.label], onAccount: connected } }),
+      Dialog(h, { key: "remove", open: asking, onClose: AccountMessage.Dismissed(), view: page }),
+    );
   },
 });
 

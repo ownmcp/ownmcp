@@ -8,6 +8,7 @@ import { engine } from "$lib/shell.ts";
 import { failureText, missingAccount, type Place, places } from "./catalog.ts";
 import { failureLine, stoppedText } from "./pages/lines.ts";
 import { inTurnResult, rereading } from "./pages/reads.ts";
+import { spentUntil } from "./stores.ts";
 import { Slider } from "./ui/slider.ts";
 import { cn } from "./ui/utils.ts";
 
@@ -43,7 +44,7 @@ const Edit = Schema.Struct({ draft: Schema.NullOr(Draft), sent: Schema.NullOr(Se
 type Edit = typeof Edit.Type;
 
 const LimitsMessage = UiSchema.TaggedEnum({
-  Read: { limits: Schema.Array(LimitRow) },
+  Read: { limits: Schema.Array(LimitRow), at: Schema.Number },
   Failed: { failure: Schema.NullOr(Schema.String) },
   Moved: { id: Schema.String, value: Schema.Number },
   Committed: { id: Schema.String, value: Schema.Number },
@@ -52,7 +53,7 @@ const LimitsMessage = UiSchema.TaggedEnum({
   Saved: { id: Schema.String, seen: Schema.NullOr(Seen), note: Schema.NullOr(Note), limits: Schema.NullOr(Schema.Array(LimitRow)) },
 });
 
-const Model = Schema.Struct({ limits: Schema.NullOr(Schema.Array(LimitRow)), unread: Schema.NullOr(Schema.String), edits: Schema.Record(Schema.String, Edit) });
+const Model = Schema.Struct({ limits: Schema.NullOr(Schema.Array(LimitRow)), unread: Schema.NullOr(Schema.String), edits: Schema.Record(Schema.String, Edit), now: Schema.Number });
 
 type Model = typeof Model.Type;
 
@@ -116,7 +117,7 @@ export const LimitsNoDeps = Html.component({
   model: Model,
   message: LimitsMessage,
 }).make({
-  init: () => ({ limits: null, unread: null, edits: {} }),
+  init: () => ({ limits: null, unread: null, edits: {}, now: Date.now() }),
   update: ($, message) => {
     const { limits: rows, edits } = $.model;
     const editOf = (id: string) => edits[id] ?? untouched;
@@ -131,7 +132,7 @@ export const LimitsNoDeps = Html.component({
       return write(id, { draft: null, sent: { value: draft.value, seen: draft.seen }, note: null }, change).run(SaveLimit.make(saving));
     };
     return LimitsMessage.match(message, {
-      Read: ({ limits }) => $.evolve({ limits, unread: null, edits: standing(edits, limits) }),
+      Read: ({ limits, at }) => $.evolve({ limits, now: at, unread: null, edits: standing(edits, limits) }),
       Failed: ({ failure }) => $.evolve({ unread: failure === stoppedText ? null : failure }),
       Moved: ({ id, value }) => {
         const edit = editOf(id);
@@ -162,13 +163,13 @@ export const LimitsNoDeps = Html.component({
   subscriptions: ({ props: { account, state }, model: { edits } }) => [
     Subscription.make(
       `limits ${account} ${state}`,
-      rereading(readLimits(account), loading).pipe(Stream.map((read) => ("failure" in read ? LimitsMessage.Failed({ failure: read.failure }) : LimitsMessage.Read({ limits: read.answer })))),
+      rereading(readLimits(account), loading).pipe(Stream.map((read) => ("failure" in read ? LimitsMessage.Failed({ failure: read.failure }) : LimitsMessage.Read({ limits: read.answer, at: read.at })))),
     ),
     ...Object.entries(edits).flatMap(([id, { draft }]) =>
       draft?.step === "resting" ? [Subscription.make(`rest ${id} ${draft.presses}`, Stream.fromEffect(Effect.as(Effect.sleep("800 millis"), LimitsMessage.Rested({ id }))))] : [],
     ),
   ],
-  view: (h, { limits, unread, edits }) => {
+  view: (h, { limits, unread, edits, now }) => {
     const rows = limits ?? [];
     if (rows.length === 0 && unread === null) return h.div.class("contents");
     return h.section.attrs({ "aria-labelledby": "account-limits", "data-part": "limits" }).class("flex flex-col gap-2").children(
@@ -181,6 +182,7 @@ export const LimitsNoDeps = Html.component({
               const { draft, sent, note } = edits[id] ?? untouched;
               const value = draft?.value ?? sent?.value ?? limit.configured.limit;
               const amount = copy.amount(value, limit.window);
+              const spent = spentUntil(limit, now);
               return h.li.key(id).onMount(SaveOnLeave({ resting: draft?.step === "resting" ? changeOf(h.props.account, limit, draft) : null })).class("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 @lg:grid-cols-[minmax(0,1fr)_11rem_7rem] @lg:py-4 @2xl:grid-cols-[minmax(0,1fr)_15rem_7rem]").children(
                 h.p.attr("id", `limit-${index}`).class("text-sm leading-5 font-medium wrap-break-word").children(limit.label ?? copy.dayTotal),
                 h.p.class("text-muted-foreground self-start text-right text-sm leading-5 whitespace-nowrap tabular-nums @lg:col-start-3 @lg:self-center").children(amount),
@@ -195,6 +197,7 @@ export const LimitsNoDeps = Html.component({
                     onLetGo: LimitsMessage.LetGo({ id }),
                   }),
                 ),
+                spent === null ? null : h.p.class("text-muted-foreground col-span-full text-xs leading-4 text-pretty").children(spent),
                 note === null ? null : h.p.attr("role", note.failed ? "alert" : "status").class(cn("col-span-full text-xs leading-4 text-pretty", note.failed ? "text-destructive" : "text-muted-foreground")).children(note.text),
               );
             }),

@@ -48,5 +48,9 @@ const aims: Readonly<Record<AccountChange, boolean | null>> = { resume: true, pa
 
 export const unmet = (change: AccountChange, state: AccountState) => removable(state) && inUse(state) !== aims[change];
 
-export const StateBadge = <Msg>(h: Html.H<Msg>, state: ShownState) =>
-  Badge(h, { variant: "outline" }).children(h.span.class(cn("size-1.5 rounded-full", states[state].dot)).attr("aria-hidden", "true"), states[state].word);
+const unavailable = { word: "Not available", dot: "bg-muted-foreground" };
+
+export const StateBadge = <Msg>(h: Html.H<Msg>, state: ShownState, { available = true }: { readonly available?: boolean } = {}) => {
+  const { word, dot } = available || inUse(state) !== true ? states[state] : unavailable;
+  return Badge(h, { variant: "outline" }).children(h.span.class(cn("size-1.5 rounded-full", dot)).attr("aria-hidden", "true"), word);
+};

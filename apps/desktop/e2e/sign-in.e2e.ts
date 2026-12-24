@@ -531,7 +531,7 @@ test.describe("the end of a sign-in", () => {
     [{ _tag: "RecipeRemoved" }, "This version of OwnMCP can no longer sign in to LinkedIn.", false],
     [{ _tag: "StoreLocked" }, "OwnMCP cannot open your data. Quit OwnMCP and open it again.", false],
     [{ _tag: "StoreMissing", store: "accounts" }, "A file with your OwnMCP data is missing from your device. If you moved it, put it back, then quit OwnMCP and open it again.", false],
-    [{ _tag: "StoreRefused" }, "The data on your device does not match this version of OwnMCP. Update your copy of OwnMCP first.", false],
+    [{ _tag: "StoreRefused" }, "OwnMCP cannot open your data. Quit OwnMCP and open it again.", false],
     [{ _tag: "CarrierUnavailable" }, "A part of OwnMCP is missing. Install OwnMCP again on your device.", false],
     [{ _tag: "UnicodeUnavailable" }, "A part of OwnMCP is missing. Install OwnMCP again on your device.", false],
   ] as const) {

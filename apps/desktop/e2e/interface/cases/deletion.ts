@@ -131,6 +131,28 @@ test.describe("an account that signs in again elsewhere", () => {
     expect(await tries(engine)).toBe(0);
     expect(await stateOf(engine, ben)).toBe("active");
   });
+
+  test("has neither its old limit nor its old active times after its data was deleted", async ({ page, engine }) => {
+    const settingsOf = async (account: string) => {
+      const [{ limits }, { rules }] = [await engine.ask("limit show", { account }), await engine.ask("schedule show", { account })];
+      return { message: limits.find(({ name }) => name === "message")?.configured, times: rules.map(({ rule }) => `${rule.start} to ${rule.end}`) };
+    };
+    const ben = await engine.signIn("Ben");
+    const { message } = await settingsOf(ben);
+    if (message === undefined) throw new Error("The engine has no limit for messages.");
+    await engine.ask("limit set", { account: ben, key: "class", name: "message", limit: 7, expectedRevision: message.revision });
+    const { revision } = await engine.ask("schedule show", { account: ben });
+    await engine.ask("schedule set", { account: ben, rules: [{ rule: { weekdays: ["monday"], start: "08:00", end: "18:00", zone: "Europe/Berlin", interval: 1, anchor: "2026-01-05" } }], expectedRevision: revision });
+    expect(await settingsOf(ben)).toMatchObject({ message: { limit: 7 }, times: ["08:00 to 18:00"] });
+
+    await page.goto(`/accounts/${ben}`);
+    await (await ask(page)).getByRole("button", { name: "Remove and delete data" }).click();
+    await expect(page.getByText("This account is no longer on this device", { exact: true })).toBeVisible();
+
+    const again = await engine.signIn("Ben");
+    expect(again).not.toBe(ben);
+    expect(await settingsOf(again)).toMatchObject({ message: { limit: message.limit }, times: [] });
+  });
 });
 
 test("a double click on Try again tries once while a file cannot go", async ({ page, engine, assistant }) => {
