@@ -4,6 +4,7 @@ import type { Json } from "@ownmcp/format/source";
 import { checkStyleSheet, compileTemplate, ViewRejected } from "@ownmcp/format/view";
 import { Result } from "effect";
 import { cardMeta, sentenceMeta } from "./card.ts";
+import { defaults } from "./tokens.ts";
 
 export const readLimit = 1_044_480;
 export const viewMime = "text/html;profile=mcp-app";
@@ -35,7 +36,9 @@ export type ViewRead = {
 
 export type BuiltView = { readonly uri: string; readonly html: string; readonly read: ViewRead; readonly readBytes: number; readonly meta: (output: Json) => { readonly [cardMeta]: { readonly [field: string]: Json } }; readonly refusal: (sentence: string) => { readonly [sentenceMeta]: string } };
 
-const baseStyle = ":where(html){color-scheme:var(--ownmcp-theme,light dark);font-family:var(--font-sans,system-ui,sans-serif);color:var(--color-text-primary,CanvasText)}:where(body){background:var(--color-background-primary,Canvas)}";
+const defaultStyle = Object.entries(defaults).map(([name, value]) => `${name}:${value};`).join("");
+
+const baseStyle = `:where(html){${defaultStyle}color-scheme:var(--ownmcp-theme,light dark);font-family:var(--font-sans);color:var(--color-text-primary)}:where(body){background:var(--color-background-primary)}`;
 
 const recipeId = /^[a-z0-9-]+$/;
 const markupSinks = /\b(?:innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|srcdoc|write(?:ln)?\s*\()/;
