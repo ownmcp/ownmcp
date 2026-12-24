@@ -139,6 +139,7 @@ export const ActivityNoDeps = Html.component({
     const { waiting } = h.props;
     if (known === null) return h.div.class("contents").children(waitingOrFailure(h, waiting, failure));
     const clock = deviceClock();
+    const columns = clock.hourCycle === "h11" || clock.hourCycle === "h12" ? "grid-cols-[68px_16px_minmax(0,1fr)_24px]" : "grid-cols-[40px_16px_minmax(0,1fr)_24px]";
     const { entries, next } = orderOf(sourcesIn(known));
     const groups = groupsOf(entries, edges, (at) => dayText(at, now));
     const keys = new Map(entries.map(({ entry, place }) => [entry, keyOf(place, entry)]));
@@ -159,8 +160,8 @@ export const ActivityNoDeps = Html.component({
             rows.map((row) => {
               const key = keys.get(row) ?? row.id;
               const shown = open.includes(key);
-              return h.li.key(key).attr("data-entry", key).class("grid min-h-12 grid-cols-[minmax(40px,max-content)_16px_minmax(0,1fr)_24px] content-center gap-x-3 px-4 py-2 max-md:py-3").children(
-                h.span.class("text-muted-foreground flex min-h-5 items-center self-center text-sm leading-5 tabular-nums max-md:self-start").children(timeText(row.at, clock)),
+              return h.li.key(key).attr("data-entry", key).class(`grid min-h-12 ${columns} content-center gap-x-3 px-4 py-2 max-md:py-3`).children(
+                h.span.class("text-muted-foreground flex min-h-5 items-center self-center text-sm leading-5 whitespace-nowrap tabular-nums max-md:self-start").children(timeText(row.at, clock)),
                 h.span.class("flex min-h-5 items-center self-center max-md:self-start").children(iconOf(h, row, known.sites)),
                 h.div.class("flex min-h-8 min-w-0 items-center justify-between gap-3 max-md:min-h-5 max-md:flex-col max-md:items-start max-md:gap-1").children(
                   h.div.class("min-w-0").children(
@@ -175,7 +176,7 @@ export const ActivityNoDeps = Html.component({
                   .class("self-center max-md:self-start")
                   .children(Icon(h, shown ? ChevronUpIcon : ChevronDownIcon, { class: "size-4" })),
                 shown
-                  ? h.dl.class("col-span-2 col-start-3 mt-1 grid grid-cols-[56px_minmax(0,1fr)] gap-y-1 pb-1 text-xs leading-4").children(
+                  ? h.dl.class("col-span-2 col-start-3 mt-2 grid grid-cols-[56px_minmax(0,1fr)] gap-y-1 pb-1 text-xs leading-4").children(
                       factsOf(row, known, clock, now).flatMap(({ term, text }) => [
                         h.dt.class("text-muted-foreground").children(term),
                         h.dd.class(term === activityCopy.facts.action ? "font-mono wrap-break-word" : "text-pretty wrap-break-word").children(text),
