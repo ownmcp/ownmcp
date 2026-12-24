@@ -6,6 +6,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { DateTime, Effect } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
 import { notes } from "../test/notes.ts";
+import { stdioIn } from "../test/stdio-arguments.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { callerOver } from "./rpc.ts";
 import { dial, Transport } from "./transport.ts";
@@ -118,7 +119,7 @@ const help = async (env: Environment, verb: string) => {
 type McpTransport = Parameters<Client["connect"]>[0];
 
 const rewriting = (env: Environment, rewrite: (line: string) => string): McpTransport => {
-  const child = Bun.spawn([process.execPath, fixture, "stdio"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const child = Bun.spawn([process.execPath, fixture, ...stdioIn(env)], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   const transport: McpTransport = {
     start: async () => {
       void (async () => {
@@ -143,7 +144,7 @@ const rewriting = (env: Environment, rewrite: (line: string) => string): McpTran
   return transport;
 };
 
-const mcp = async (env: Environment, transport: McpTransport = new StdioClientTransport({ command: process.execPath, args: [fixture, "stdio"], env, stderr: "pipe" })) => {
+const mcp = async (env: Environment, transport: McpTransport = new StdioClientTransport({ command: process.execPath, args: [fixture, ...stdioIn(env)], env, stderr: "pipe" })) => {
   const client = new Client({ name: "ownmcp-three-faces", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await within(client.connect(transport));
   closers.push(() => client.close());

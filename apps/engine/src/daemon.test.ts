@@ -5,6 +5,7 @@ import path from "node:path";
 import { preface } from "@ownmcp/protocol/interface";
 import { Effect, Fiber, Layer, Option, Schema } from "effect";
 import { layerNoMirror, layerNoPlatform } from "../test/admission-seams.ts";
+import { installation, own } from "../test/own-installation.ts";
 import { layerActions } from "./actions.ts";
 import { daemon } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
@@ -63,7 +64,7 @@ const connected = async (target: Endpoint): Promise<Duplex> => {
   for (const deadline = Date.now() + 5_000; Date.now() < deadline; await Bun.sleep(20)) {
     const duplex = await Effect.runPromise(connect(target));
     if (duplex === "absent") continue;
-    await duplex.write(preface("mcp"));
+    await duplex.write(preface("mcp", undefined, installation));
     return duplex;
   }
   throw new Error(`No engine answered on ${target.path}.`);
@@ -72,7 +73,7 @@ const connected = async (target: Endpoint): Promise<Duplex> => {
 const running = async (sessionGrace = grace) => {
   const target = await testEndpoint();
   const called = Promise.withResolvers<void>();
-  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(sessionGrace), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))));
+  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool] }), own, target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(sessionGrace), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
   return { target, fiber, called: called.promise };
 };
@@ -85,7 +86,7 @@ const supervised = async () => {
   const engine = Effect.scoped(
     Effect.gen(function* () {
       const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => undefined });
-      yield* daemon(toolbox, target).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell));
+      yield* daemon(toolbox, own, target).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell));
     }),
   );
   const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(grace), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror))));
@@ -190,14 +191,14 @@ describe("a connection to the daemon", () => {
   test(`gives a whole response and the end marker to a client that takes ${quantum / 1024} KiB every ${pause} ms after the buffered bytes`, async () => {
     const { target } = await running(pacedGrace);
     await connected(target).then((probe) => probe.destroy());
-    const { ended, text } = await within(readPaced(target, Buffer.concat([preface("mcp"), ...opening, largeRequest(pacedText), endOfInput])), 20_000);
+    const { ended, text } = await within(readPaced(target, Buffer.concat([preface("mcp", undefined, installation), ...opening, largeRequest(pacedText), endOfInput])), 20_000);
     expect({ ended, length: largeAnswerLength(text) }).toEqual({ ended: true, length: pacedText });
    }, 20_000);
 
   test("cuts a client that stops taking the output in the middle of a response", async () => {
     const { target } = await running();
     await connected(target).then((probe) => probe.destroy());
-    const { ended, text } = await within(readPaced(target, Buffer.concat([preface("mcp"), ...opening, largeRequest(pacedText), endOfInput]), 2), 20_000);
+    const { ended, text } = await within(readPaced(target, Buffer.concat([preface("mcp", undefined, installation), ...opening, largeRequest(pacedText), endOfInput]), 2), 20_000);
     expect({ ended, whole: largeAnswerLength(text) === pacedText }).toEqual({ ended: false, whole: false });
    }, 20_000);
 

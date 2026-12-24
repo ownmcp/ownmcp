@@ -22,6 +22,7 @@ import {
   within,
 } from "./harness.ts";
 import { fixtureGrace } from "./grace.ts";
+import { stdioIn } from "./stdio-arguments.ts";
 
 await script(async () => {
   const viewUri = "ui://fixture/view";
@@ -65,7 +66,7 @@ await script(async () => {
   });
 
   await row(`${era.name}: a server/discover with no initialize before it negotiates 2026-07-28 and advertises the tool list change`, async () => {
-    const shim = await run([engine, "stdio"], { env, stdin: requestLines(["server/discover"]), timeoutMs: 10_000 });
+    const shim = await run([engine, ...stdioIn(env)], { env, stdin: requestLines(["server/discover"]), timeoutMs: 10_000 });
     const answer = shim.stdout
       .split("\n")
       .filter((line) => line !== "")
@@ -158,7 +159,7 @@ await script(async () => {
       .flatMap((line) => Option.toArray(Schema.decodeUnknownOption(Schema.fromJsonString(LargeAnswer))(line)))[0]?.result.structuredContent.text.length;
 
   const unreadShim = () => {
-    const shim = spawn(engine, ["stdio"], { env, stdio: ["pipe", "pipe", "ignore"] });
+    const shim = spawn(engine, stdioIn(env), { env, stdio: ["pipe", "pipe", "ignore"] });
     const closed = new Promise<void>((resolve) => shim.once("close", () => resolve()));
     onFinish(() => within(closed, 5_000, `The close of the shim ${shim.pid}`));
     if (shim.pid !== undefined) tracked(shim.pid);
@@ -192,7 +193,7 @@ await script(async () => {
   });
 
   await row("the stdio shim of a call whose daemon gets killed exits non-zero and names the lost engine on stderr", async () => {
-    const shim = Bun.spawn([engine, "stdio"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const shim = Bun.spawn([engine, ...stdioIn(env)], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     tracked(shim.pid);
     void shim.stdin.write(requestLines(["server/discover"], ["tools/call", { name: "slow", arguments: { ms: 30_000 } }]));
     void shim.stdin.flush();

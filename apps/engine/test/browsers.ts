@@ -36,6 +36,7 @@ import {
   runDaemon,
   seedAccounts,
   shifted,
+  servesFrom,
   sourceWith,
   testEndpoint,
   unexplainedPages,
@@ -139,6 +140,7 @@ const displayEntry = path.join(import.meta.dir, "..", "..", "..", "packages", "b
 
 const engineProcess = (root: string, accounts: ReadonlyArray<string>) => {
   const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
+  servesFrom(target, root);
   const child = Bun.spawn([process.execPath, testEntry, root, JSON.stringify(target), ...accounts], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
   children.push(child);
   const logs = (async () => {
