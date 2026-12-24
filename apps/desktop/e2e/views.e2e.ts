@@ -493,7 +493,7 @@ test("Settings opens the access page of the desktop, and its saves write the des
   await page.getByRole("link", { name: desktopCopy.title }).click();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings/access");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(desktopCopy.title);
-  await expect(page.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { level: 2, name: `Accounts ${desktopCopy.name} can use` })).toBeVisible();
   await expect(newAccounts(page)).toHaveText("No access");
   await expect(accountRow(page, "alex-morgan")).toHaveCount(0);
@@ -520,6 +520,7 @@ test("Settings opens the access page of the desktop, and its saves write the des
 
 const pages = [
   { name: "Accounts", path: "/accounts", tags: ["account list", "integration actions"], content: (page: Page) => page.locator("[data-location]").getByText("alex-morgan", { exact: true }) },
+  { name: "an account", path: "/accounts/alex-morgan", tags: ["account list", "integration actions"], content: (page: Page) => page.getByRole("switch", { name: "Assistants and apps can use this account" }) },
   { name: "Assistants", path: "/assistants", tags: ["client list"], content: (page: Page) => page.getByRole("link", { name: /Claude Desktop/ }) },
   { name: "an assistant", path: "/assistant/claude-desktop", tags: ["client list", "client access"], content: (page: Page) => accountRow(page, "alex-morgan") },
   { name: "an integration of an assistant", path: "/assistant/claude-desktop/linkedin", tags: ["client list", "client access"], content: (page: Page) => page.getByRole("heading", { level: 2, name: "LinkedIn" }) },

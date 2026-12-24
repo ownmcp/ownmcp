@@ -79,6 +79,7 @@ const reading = (failed: string): Place => ({ failed, again: "This page loads ag
 
 export const places = {
   accounts: reading("Your accounts could not be loaded."),
+  account: reading("This account did not load."),
   assistants: reading("Your list of assistants did not load."),
   assistant: reading("This assistant or what it can use did not load."),
   appAccess: reading("What OwnMCP itself can use did not load."),

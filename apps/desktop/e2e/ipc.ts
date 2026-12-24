@@ -35,6 +35,8 @@ type Kept = "remaining" | ReclaimReceipt["skipped"][number]["reason"];
 
 type Stored = { readonly shown: StorageShown | null; readonly unread: CatalogError | null; readonly keeps: Readonly<Record<string, Kept>>; readonly refusals: Readonly<Record<string, CatalogError>> };
 
+type Answered = { readonly state: AccountState } | { readonly refused: CatalogError };
+
 export type MockedShell = {
   answering: boolean;
   holding: readonly string[];
@@ -48,10 +50,12 @@ export type MockedShell = {
   settling: Settling | null;
   accountsFailing: CatalogError | null;
   unreadableSites: readonly string[];
-  resume: { readonly state: AccountState } | { readonly refused: CatalogError };
+  resume: Answered;
+  pause: Answered;
   refusing: unknown;
   readonly saves: unknown[];
   readonly resumes: string[];
+  readonly pauses: string[];
   readonly requests: string[];
   readonly calls: CatalogCall[];
   readonly writes: CatalogCall[];
@@ -194,13 +198,13 @@ const unknownIntegration = (integration: string): CatalogError => ({
   paths: ["/integration"],
 });
 
-const resumed = (account: unknown): unknown => {
+const switched = (account: unknown, answer: Answered, calls: string[]): unknown => {
   if (typeof account !== "string") return undefined;
-  const { access, resume, resumes } = window.ownmcpShell;
-  resumes.push(account);
-  if ("refused" in resume) return resume;
-  window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === account ? { ...held, state: resume.state } : held)) };
-  return { account, state: resume.state };
+  const { access } = window.ownmcpShell;
+  calls.push(account);
+  if ("refused" in answer) return answer;
+  window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === account ? { ...held, state: answer.state } : held)) };
+  return { account, state: answer.state };
 };
 
 let revisions = 1;
@@ -228,7 +232,9 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "account list":
       return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device" })) } : { refused: window.ownmcpShell.accountsFailing };
     case "account resume":
-      return resumed(channelOf(payload, "account"));
+      return switched(channelOf(payload, "account"), window.ownmcpShell.resume, window.ownmcpShell.resumes);
+    case "account pause":
+      return switched(channelOf(payload, "account"), window.ownmcpShell.pause, window.ownmcpShell.pauses);
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
       if (typeof integration === "string" && window.ownmcpShell.unreadableSites.includes(integration)) return { refused: unknownIntegration(integration) };
@@ -341,9 +347,11 @@ window.ownmcpShell = {
   accountsFailing: null,
   unreadableSites: [],
   resume: { state: "active" },
+  pause: { state: "paused" },
   refusing: null,
   saves: [],
   resumes: [],
+  pauses: [],
   requests: [],
   calls: [],
   writes: [],

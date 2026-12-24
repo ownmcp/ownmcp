@@ -10,10 +10,12 @@ import { offeredOn, Snapshot as AccessSnapshot } from "../access/reads.ts";
 import { failureText, places } from "../catalog.ts";
 import { DatabaseIcon } from "../icons.ts";
 import { Logo } from "../logo.ts";
+import { AppRoute } from "../routes.ts";
 import { isEmpty, noteOf, reclaimCalls, sameSelections, showsOther, sizeText, temporaryBytes, temporaryText, totalText } from "../storage.ts";
 import { Button } from "../ui/button.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon } from "../ui/icon.ts";
+import { ChevronRightIcon } from "../ui/icons.ts";
 import { waitingOrFailure } from "./lines.ts";
 import { rereadingResult, takingTurn } from "./reads.ts";
 
@@ -94,7 +96,9 @@ const accountRow =
 
 const rows = <Msg>(h: Html.H<Msg>) => h.ul.attr("role", "list").class("bg-background divide-y overflow-hidden rounded-[10px] border");
 
-const row = <Msg>(h: Html.H<Msg>) => h.li.class("flex min-h-14 items-center gap-3 px-4 py-2.5");
+const rowClass = "flex min-h-14 items-center gap-3 px-4 py-2.5";
+
+const row = <Msg>(h: Html.H<Msg>) => h.li.class(rowClass);
 
 const title = <Msg>(h: Html.H<Msg>) => h.p.class("truncate text-sm leading-5 font-medium");
 
@@ -173,10 +177,13 @@ export const StorageNoDeps = Html.component({
             heading(h).attr("id", "storage-accounts").children("Your accounts"),
             rows(h).children(
               shown.accounts.map(accountRow(snapshot)).map((account) =>
-                row(h).key(account.selector).children(
-                  h.span.class("bg-muted flex size-8 shrink-0 items-center justify-center rounded-md").children(account.logo === null ? null : Logo(h, account.logo, { class: "size-4" })),
-                  texts(h).children(title(h).children(account.title), account.label === null ? null : line(h).children(account.label)),
-                  size(h).children(account.size),
+                h.li.key(account.selector).children(
+                  h.a.class(rowClass).attr("href", AppRoute.Account.href({ params: { selector: account.selector } })).children(
+                    h.span.class("bg-muted flex size-8 shrink-0 items-center justify-center rounded-md").children(account.logo === null ? null : Logo(h, account.logo, { class: "size-4" })),
+                    texts(h).children(title(h).children(account.title), account.label === null ? null : line(h).children(account.label)),
+                    size(h).children(account.size),
+                    Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-4 shrink-0" }),
+                  ),
                 ),
               ),
             ),

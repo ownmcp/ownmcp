@@ -76,7 +76,10 @@ test.describe("what the page shows", () => {
     await expect(accounts).toHaveText(["LinkedInalex-morgan-consulting180 MB", "WhatsApp+1 415 555 0132130 MB"]);
     await expect(others).toHaveText([`Temporary files${nothing}`]);
     await expect(clear).toHaveCount(0);
-    await expect(accounts.getByRole("link")).toHaveCount(0);
+    await expect(accounts.getByRole("link")).toHaveCount(2);
+    await accounts.getByRole("link", { name: /^LinkedIn/ }).click();
+    await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts/linkedin-1");
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
   });
 
   test("a disconnected account keeps its row and its size", async ({ page }) => {
@@ -356,13 +359,15 @@ test.describe("the keyboard and a screen reader", () => {
         - heading "Your accounts" [level=2]
         - list:
           - listitem:
-            - paragraph: LinkedIn
-            - paragraph: alex-morgan-consulting
-            - text: 180 MB
+            - link "LinkedIn alex-morgan-consulting 180 MB":
+              - paragraph: LinkedIn
+              - paragraph: alex-morgan-consulting
+              - text: 180 MB
           - listitem:
-            - paragraph: WhatsApp
-            - paragraph: +1 415 555 0132
-            - text: 130 MB
+            - link "WhatsApp +1 415 555 0132 130 MB":
+              - paragraph: WhatsApp
+              - paragraph: +1 415 555 0132
+              - text: 130 MB
       - region "Other":
         - heading "Other" [level=2]
         - list:
