@@ -7,7 +7,7 @@ import { type Account, firstConnection, next } from "@ownmcp/core/account";
 import type { AccountIdentity } from "@ownmcp/mirror/fence";
 import { nodeHost } from "@ownmcp/mirror/storage";
 import { Effect, Layer, Result, Stream, SubscriptionRef } from "effect";
-import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Registered, stateOf, unreadRegistry } from "./accounts.ts";
+import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Known, type Publication, type Registered, stateOf, unreadRegistry } from "./accounts.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { FenceStore } from "./platform.ts";
 import { system } from "./system.ts";
@@ -178,6 +178,11 @@ const enrolledIn = (rows: ReadonlyArray<Registered>, identities: ReadonlyArray<A
     return [{ account, integration, connection: held.connection, paused: held._tag === "Paused", bindings: identity?.bindings ?? [], folder: identity?.folder }];
   });
 
+const knownIn = ({ account, integration, number, placement, held }: Registered, identities: ReadonlyArray<AccountIdentity>): Known => {
+  const label = identities.find((known) => known.account === account)?.label ?? "";
+  return { account, integration, number, placement, state: stateOf(held), ...(label === "" ? {} : { label }) };
+};
+
 export const layerRegistered = Layer.effect(AccountSource)(
   Effect.gen(function* () {
     const { known, changes } = yield* AccountRegistry;
@@ -186,7 +191,7 @@ export const layerRegistered = Layer.effect(AccountSource)(
     const enrolled = (rows: ReadonlyArray<Registered>) => Effect.map(identities, (held) => enrolledIn(rows, held));
     return AccountSource.of({
       device: "",
-      known: Effect.map(known, (rows) => rows.map(({ account, integration, number, placement, held }) => ({ account, integration, number, placement, state: stateOf(held) }))),
+      known: Effect.flatMap(known, (rows) => Effect.map(identities, (named) => rows.map((row) => knownIn(row, named)))),
       current: Effect.flatMap(Effect.orElseSucceed(known, () => []), enrolled),
       changes: Stream.changes(Stream.mapEffect(changes, enrolled)),
     });

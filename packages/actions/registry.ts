@@ -1,4 +1,5 @@
 import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contracts/attempt";
+import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp/contracts/connect";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
 import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
@@ -304,7 +305,7 @@ export const clientUndo = action("client undo", {
 });
 
 export const accountList = action("account list", {
-  description: "Lists the accounts on this device: every account for the owner, and for a client the accounts its grant opens at read or read and write. Each account has its selector, label, integration, execution placement and state: active, paused, signed out, disconnected or unsupported. A disconnected account keeps its stored data, and no tool runs on it. The execution placement device is the only one this version supports. An account with another one is unsupported, and no tool runs on it. The list is sorted by integration, then by the number in the label.",
+  description: "Lists the accounts on this device: every account for the owner, and for a client the accounts its grant opens at read or read and write. Each account has its selector, label, integration, execution placement and state: active, paused, signed out, disconnected or unsupported. A disconnected account keeps its stored data, and no tool runs on it. The execution placement device is the only one this version supports. An account with another one is unsupported, and no tool runs on it. The list is sorted by integration, then by the order in which the accounts were connected. The owner also gets the sign-ins that are running, each with its attempt id, integration and state, and the account it repairs.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -313,7 +314,7 @@ export const accountList = action("account list", {
   error: CatalogError,
 });
 
-const AccountRequest = Schema.Struct({ account: Schema.String.check(Schema.isMaxCodePoints(12)) });
+const AccountRequest = Schema.Struct({ account: AccountSelector });
 
 export const accountPause = action("account pause", {
   description:
@@ -344,6 +345,17 @@ export const accountDisconnect = action("account disconnect", {
   mcp: "desktopControl",
   payload: AccountRequest,
   success: AccountChange,
+  error: CatalogError,
+});
+
+export const accountConnect = action("account connect", {
+  description:
+    "Connects an account of one site, or repairs the sign-in of one account, through a sign-in window at the device. The form start, or no form, takes integration and an optional label of 1 to 60 characters for a new account, or account for a repair, and returns the attempt. While an attempt for the same site or account runs, start returns that attempt. The forms follow, present and cancel take attempt. follow returns the state: opening, waiting until the person closes the window, checking, connected or cancelled. With the state that the caller knows, opening, waiting or checking, it waits up to 25 seconds until the state is another one. connected names the account that signed in: after a start that returned a running attempt, this can be another account than the one asked for. A failed attempt answers with its error. present brings the window to the front. cancel ends the attempt. A result can be read for 10 minutes after the end.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  payload: AccountConnectRequest,
+  success: AccountConnectState,
   error: CatalogError,
 });
 
@@ -488,7 +500,7 @@ export const activityList = action("activity list", {
 
 export const activityDevice = action("activity device", {
   description:
-    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo, account pause, account resume, account disconnect and storage reclaim. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
+    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, and storage reclaim. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -517,7 +529,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, activityDevice, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, activityDevice, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

@@ -15,6 +15,7 @@ export type AccountTurns = {
   readonly resume: (account: string) => Change;
   readonly inTurn: <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly disconnect: (account: string) => Change;
+  readonly busy: (account: string) => boolean;
 };
 
 export type Ends = { readonly rest: (account: string) => Effect.Effect<void>; readonly retire: (account: string) => Effect.Effect<void>; readonly fork: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<Fiber.Fiber<A, E>> };
@@ -87,6 +88,7 @@ export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, ret
         const work = Effect.tap(Effect.uninterruptible(marked(account, turn, "Disconnect")), (step) => (step._tag === "Moved" || step._tag === "Unchanged" ? leaving : Effect.void));
         return Effect.flatMap(fork(turn.changing.withPermit(work)), Fiber.join);
       }),
+    busy: (account) => (turns.get(account)?.running ?? 0) > 0,
   };
 };
 

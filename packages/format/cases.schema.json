@@ -130,7 +130,12 @@
                           "NotSaved",
                           "InstalledCommandMissing",
                           "ClientRegistrationChanged",
-                          "ClientRegistrationBusy"
+                          "ClientRegistrationBusy",
+                          "AccountIdentityMismatch",
+                          "AccountIdentityUnverified",
+                          "AccountLimitReached",
+                          "BrowserMissing",
+                          "ReceiptUnavailable"
                         ]
                       },
                       "write": {
@@ -259,7 +264,12 @@
                                 "NotSaved",
                                 "InstalledCommandMissing",
                                 "ClientRegistrationChanged",
-                                "ClientRegistrationBusy"
+                                "ClientRegistrationBusy",
+                                "AccountIdentityMismatch",
+                                "AccountIdentityUnverified",
+                                "AccountLimitReached",
+                                "BrowserMissing",
+                                "ReceiptUnavailable"
                               ]
                             },
                             "write": {

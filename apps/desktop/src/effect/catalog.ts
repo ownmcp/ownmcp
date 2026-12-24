@@ -128,6 +128,12 @@ type Texts = { readonly [T in Tag]: (error: Member<T>, place: Place, shown: Read
 
 const missingPart = () => "A part of OwnMCP is missing. Install OwnMCP again on your device.";
 
+const browserTexts: { readonly [R in Member<"BrowserMissing">["reason"]]: string } = {
+  absent: 'OwnMCP needs Google Chrome for the sign-in window, but could not find one it can use on your device. Install Google Chrome, then select "Try again".',
+  version: 'Your version of Google Chrome is too old for OwnMCP. Update Google Chrome, then select "Try again".',
+  channel: 'OwnMCP found a Beta, Dev, or Canary version of Google Chrome, but no normal version it can use. Install the normal version, then select "Try again": you can keep both on your device.',
+};
+
 const texts: Texts = {
   OutcomeUnknown: (_, { again, look }) => (look === undefined ? `OwnMCP got no answer. ${again} Quit and reopen OwnMCP if this keeps happening.` : `OwnMCP did not get an answer. ${look}`),
   AttemptRejected: (_, { again }) => `Your earlier try was refused, so OwnMCP did not repeat it. ${again}`,
@@ -166,7 +172,10 @@ const texts: Texts = {
   OriginDenied: () => "OwnMCP stopped this tool from reaching a site it is not made for. An OwnMCP update can fix this.",
   StoreLocked: () => "OwnMCP cannot open your data. Quit OwnMCP and open it again.",
   StorageFull: (_, { again }) => `Your device has no room to save this, so make space first. ${again}`,
-  StoreRefused: () => "The data on your device does not match this version of OwnMCP. Update your copy of OwnMCP first.",
+  StoreRefused: ({ reason }) =>
+    reason === undefined
+      ? "The data on your device does not match this version of OwnMCP. Update your copy of OwnMCP first."
+      : "At least one password the operating system kept for your encrypted data is gone, so OwnMCP cannot open that data. The files are still on your device and OwnMCP deleted nothing, but trying again will not help.",
   UnicodeUnavailable: missingPart,
   CarrierUnavailable: missingPart,
   NetworkUnavailable: (_, { again }) => `OwnMCP could not connect, so check your internet connection first. ${again}`,
@@ -192,6 +201,11 @@ const texts: Texts = {
   InstalledCommandMissing: () => "This copy of OwnMCP is not installed. Install OwnMCP before you try this again.",
   ClientRegistrationChanged: () => "Someone edited the OwnMCP entry in your assistant's settings, so OwnMCP left it alone. Check that entry in your assistant's settings.",
   ClientRegistrationBusy: (_, { again }) => `OwnMCP is already changing this connection. ${again}`,
+  AccountIdentityMismatch: () => 'That sign-in was for a different account, so OwnMCP removed it from your device and left your saved account unchanged. Select "Try again" and sign in with the account you are repairing.',
+  AccountIdentityUnverified: () => 'OwnMCP could not match this sign-in to an account, so it did not connect your account. Select "Try again", and if this keeps happening, only an OwnMCP update can fix it.',
+  AccountLimitReached: () => "This version of OwnMCP connects one account per site, and one is already connected. Disconnect your current account first to connect another: your messages stay on your device.",
+  BrowserMissing: ({ reason }) => browserTexts[reason],
+  ReceiptUnavailable: () => "This sign-in is over, and OwnMCP no longer has the result. Check the list of accounts to see if yours is connected, and start again if not.",
 };
 
 const textOf = <T extends Tag>(error: Member<T>, place: Place, shown: ReadonlyArray<string>) => {
