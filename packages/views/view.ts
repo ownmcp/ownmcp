@@ -71,7 +71,7 @@ const checkOverlap = (selectors: ReadonlyMap<string, Selector>) => {
 };
 
 const cardOf = (selectors: ReadonlyMap<string, Selector>) => (output: Json) => {
-  const body = { value: output, duplicates: new Set<string>(), lossy: new Set<string>() };
+  const body = { value: output, duplicates: new Set<string>(), ambiguous: new Set<string>(), lossy: new Set<string>() };
   const card = [...selectors].flatMap(([field, selector]) => {
     const value = Result.getOrUndefined(select(body, selector));
     return value === undefined ? [] : [[field, value] as const];
