@@ -21,6 +21,7 @@
     "./mirror-answers": "./mirror-answers.ts",
     "./mirror-pages": "./mirror-pages.ts",
     "./recipe": "./recipe.ts",
+    "./recipe-check": "./recipe-check.ts",
     "./redact": "./redact.ts",
     "./retry-after": "./retry-after.ts",
     "./schedule": "./schedule.ts",

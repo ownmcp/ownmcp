@@ -1,15 +1,16 @@
+import { compileRefusals } from "@ownmcp/core/recipe-check";
 import { checkClaims, type ClaimVerdict, validateClaims } from "@ownmcp/format/claims";
 import { type Change, diffRecipes } from "@ownmcp/format/diff";
 import { casesFile, checkDirectory, type FileRefusal, sizeRefusal } from "@ownmcp/format/directory";
+import type { CompiledRecipe } from "@ownmcp/format/document";
 import { type CaseFailure, type CaseVerdict, runCases, writesWithoutRepeat } from "@ownmcp/format/replay";
 import { Clock, Console, Effect, FileSystem, Result } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { CasesFailed, ClaimsFailed, RecipeRefused } from "./errors.ts";
+import { refusalLine } from "./recipes.ts";
 
 const directory = Argument.String("directory").pipe(Argument.withDescription("The recipe directory."));
 const json = Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the result as one line of JSON."));
-
-const refusalLine = ({ file, pointer, reason }: FileRefusal) => `${file}${pointer === "" ? "" : ` ${pointer}`}: ${reason}`;
 
 const failureLine = (failure: CaseFailure) => {
   switch (failure.kind) {
@@ -34,21 +35,21 @@ const refuse = (refusals: ReadonlyArray<FileRefusal>, asJson: boolean) =>
     Effect.fail(new RecipeRefused({ refusals: refusals.length })),
   );
 
-const checked = (path: string, needsCases: boolean, asJson: boolean) =>
+const checked = (path: string, needsCases: boolean, asJson: boolean, refusalsIn: (recipe: CompiledRecipe) => ReadonlyArray<FileRefusal> = () => []) =>
   Effect.gen(function* () {
     const result = yield* checkDirectory(path);
     const missingCases: ReadonlyArray<FileRefusal> =
       needsCases && result.recipe !== undefined && result.cases === undefined && result.refusals.length === 0
         ? [{ file: casesFile, declaration: "", field: "", pointer: "", reason: "recipe test reads the replay cases from this file" }]
         : [];
-    const refusals = [...result.refusals, ...missingCases];
+    const refusals = [...result.refusals, ...missingCases, ...(result.recipe === undefined ? [] : refusalsIn(result.recipe))];
     if (result.recipe === undefined || refusals.length > 0) return yield* refuse(refusals, asJson);
     return { recipe: result.recipe, cases: result.cases?.cases ?? [] };
   });
 
 const validate = Command.make("validate", { directory, json }, ({ directory, json }) =>
   Effect.gen(function* () {
-    const { recipe, cases } = yield* checked(directory, false, json);
+    const { recipe, cases } = yield* checked(directory, false, json, compileRefusals);
     const tools = Object.keys(recipe.document.tools).length;
     yield* Console.log(json ? JSON.stringify({ recipe: recipe.document.id, tools, cases: cases.length }) : `${recipe.document.id}: ${tools} tools and ${cases.length} replay cases are valid.`);
   }),

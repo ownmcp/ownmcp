@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { errorMeta, type ToolResultError, toToolResult } from "@ownmcp/contracts/errors";
-import { CeilingReached, ProofFailed, Redirected, Rejected, ReplyLost, SessionChanged, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
+import { CeilingReached, ConnectionReplaced, ProofFailed, Redirected, Rejected, ReplyLost, SessionChanged, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { CoolingDown, IntentConflict, LimitReached, RepeatInvalid, ShareExpired } from "./journal.ts";
 import { catalogErrorOf, outcomeErrorOf } from "./refusals.ts";
 
@@ -78,8 +78,8 @@ describe("a journal or executor refusal as the caller sees it", () => {
     expect((["committed", "rejected", "not_sent"] as const).map((outcome) => outcomeErrorOf(outcome))).toEqual([undefined, undefined, undefined]);
   });
 
-  test("a changed browser session asks the user", () => {
-    expect(observed(catalogErrorOf(new SessionChanged({ account: "account-a" })))).toEqual({
+  test.each([new SessionChanged({ account: "account-a" }), new ConnectionReplaced({ account: "account-a" })])("a changed browser session and a replaced connection ask the user: $_tag", (failure) => {
+    expect(observed(catalogErrorOf(failure))).toEqual({
       meta: { class: "SessionChanged", code: "session_changed", nextAction: { kind: "ask_the_user" } },
       headline: "SessionChanged (session_changed): The browser session no longer matches this call.",
     });

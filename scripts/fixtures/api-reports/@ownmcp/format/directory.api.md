@@ -15,6 +15,12 @@ import { Schema } from 'effect';
 export const casesFile = "cases.json";
 
 // @public (undocumented)
+export const checkContents: (input: {
+    readonly recipe: Uint8Array | undefined;
+    readonly logo: Uint8Array | undefined;
+}) => Pick<CheckedDirectory, "refusals" | "recipe">;
+
+// @public (undocumented)
 export const checkDirectory: (directory: string) => Effect.Effect<{
     refusals: FileRefusal[];
     recipe: CompiledRecipe | undefined;
@@ -29,7 +35,7 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                 readonly result: Json_2;
                 readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
             } | {
-                readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AttemptRejected" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "CaptureUnavailable" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "NotSaved" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable";
+                readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AttemptRejected" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "CaptureUnavailable" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved";
                 readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
             };
             readonly exchanges: readonly {
@@ -104,7 +110,7 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     readonly result: Json_2;
                     readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
                 } | {
-                    readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AttemptRejected" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "CaptureUnavailable" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "NotSaved" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable";
+                    readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AttemptRejected" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "CaptureUnavailable" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved";
                     readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
                 };
                 readonly input?: Json_2;

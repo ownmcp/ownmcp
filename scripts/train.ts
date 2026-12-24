@@ -20,16 +20,17 @@ export type Depot = {
   readonly own: (head: string) => Promise<Verdict>;
   readonly tested: (train: string) => Promise<Verdict>;
   readonly print: (line: string) => void;
+  readonly pause: (milliseconds: number) => Promise<void>;
 };
 
-type Pull = { readonly number: number; readonly head: string; readonly branch: string; readonly repository: unknown; readonly base: unknown; readonly state: unknown; readonly draft: boolean; readonly merged: boolean };
+type Pull = { readonly number: number; readonly head: string; readonly branch: string; readonly repository: unknown; readonly base: unknown; readonly state: unknown; readonly draft: boolean; readonly merged: boolean; readonly landed: string };
 
 const readPull = async ({ get, repo }: Depot, number: number): Promise<Pull> => {
   const { body } = await get(`repos/${repo}/pulls/${number}`);
   const from = field(body, "head");
   const [head, branch] = [field(from, "sha"), field(from, "ref")];
   if (typeof head !== "string" || typeof branch !== "string") throw new GitHubError(`GitHub returned no head for #${number}.`);
-  return { number, head, branch, repository: field(field(from, "repo"), "full_name"), base: field(field(body, "base"), "ref"), state: field(body, "state"), draft: field(body, "draft") === true, merged: field(body, "merged") === true };
+  return { number, head, branch, repository: field(field(from, "repo"), "full_name"), base: field(field(body, "base"), "ref"), state: field(body, "state"), draft: field(body, "draft") === true, merged: field(body, "merged") === true, landed: String(field(body, "merge_commit_sha")) };
 };
 
 const posted = async ({ get, repo }: Depot, head: string): Promise<Verdict> => {
@@ -39,11 +40,17 @@ const posted = async ({ get, repo }: Depot, head: string): Promise<Verdict> => {
   return { state: field(required, "state") === "success" ? "success" : "pending", summary: `required is ${String(field(required, "state"))}: ${String(field(required, "description"))}` };
 };
 
-const problemsOf = async ({ get, repo, base }: Depot, pull: Pull, head: string, judge: (head: string) => Promise<Verdict>): Promise<readonly string[]> => {
-  if (pull.state !== "open") return [`#${pull.number} is not open.`];
-  if (pull.draft) return [`#${pull.number} is a draft.`];
-  if (pull.base !== base) return [`#${pull.number} goes into ${String(pull.base)}.`];
-  if (pull.head !== head) return [`#${pull.number} has the head ${pull.head}, and not ${head}.`];
+const changeOf = ({ base }: Depot, pull: Pull, head: string): string | undefined => {
+  if (pull.state !== "open") return `#${pull.number} is not open.`;
+  if (pull.draft) return `#${pull.number} is a draft.`;
+  if (pull.base !== base) return `#${pull.number} goes into ${String(pull.base)}.`;
+  return pull.head === head ? undefined : `#${pull.number} has the head ${pull.head}, and not ${head}.`;
+};
+
+const problemsOf = async (depot: Depot, pull: Pull, head: string, judge: (head: string) => Promise<Verdict>): Promise<readonly string[]> => {
+  const { get, repo } = depot;
+  const change = changeOf(depot, pull, head);
+  if (change !== undefined) return [change];
   const verdict = await judge(head);
   const checks = await Promise.all(
     ownChecks.map(async (name) => {
@@ -64,6 +71,30 @@ const fetched = async ({ remote, folder, base }: Depot, heads: readonly string[]
   return (await $`git rev-parse ${`refs/heads/${base}`}`.cwd(folder).text()).trim();
 };
 
+type Open = { readonly number: number; readonly head: string; readonly train: boolean };
+
+const openPulls = async ({ get, repo, base }: Depot): Promise<readonly Open[]> =>
+  (await pages(get, `repos/${repo}/pulls?state=open&base=${base}&per_page=100`)).flatMap((pull) => {
+    const [number, from] = [field(pull, "number"), field(pull, "head")];
+    const head = field(from, "sha");
+    return typeof number === "number" && typeof head === "string" ? [{ number, head, train: isTrain(repo, field(from, "ref"), field(field(from, "repo"), "full_name")) }] : [];
+  });
+
+const halfLanded = async (depot: Depot): Promise<readonly string[]> => {
+  const { get, repo, folder } = depot;
+  const trains = (await openPulls(depot)).filter(({ train }) => train);
+  const main = await fetched(depot, trains.map(({ head }) => head));
+  const found = await Promise.all(
+    trains.map(async ({ number, head }) => {
+      const members = await membersOf(folder, main, head);
+      if (members === undefined) return [`The open train #${number} is not made of clean merges alone. Close it.`];
+      const pulls = await Promise.all(members.map(async (member) => (await pages(get, `repos/${repo}/commits/${member}/pulls?per_page=100`)).filter((pull) => field(field(pull, "head"), "sha") === member && typeof field(pull, "merged_at") === "string")));
+      return pulls.flat().map((pull) => `#${String(field(pull, "number"))} of the open train #${number} has landed. Land the rest of #${number} or close it.`);
+    }),
+  );
+  return found.flat();
+};
+
 export type Go = { readonly number: number; readonly head: string };
 
 export const build = async (depot: Depot, goes: readonly Go[], day: string): Promise<number> => {
@@ -75,7 +106,7 @@ export const build = async (depot: Depot, goes: readonly Go[], day: string): Pro
       return { number, head, fork: pull.repository !== repo, problems: await problemsOf(depot, pull, head, own) };
     }),
   );
-  stopOn(checked.flatMap(({ problems }) => problems));
+  stopOn([...checked.flatMap(({ problems }) => problems), ...(await halfLanded(depot))]);
   const main = await fetched(depot, goes.map(({ head }) => head));
   const foreign = await Promise.all(
     checked.filter(({ fork }) => fork).map(async ({ number, head }) => ((await $`git diff --name-only --no-renames ${`${main}...${head}`} -- .github/workflows`.cwd(folder).text()).trim() === "" ? [] : [`#${number} is from a fork and changes a workflow.`])),
@@ -99,10 +130,31 @@ export const build = async (depot: Depot, goes: readonly Go[], day: string): Pro
   return number;
 };
 
+const tries = 5;
+const betweenTries = 30_000;
+
+const squashed = async (depot: Depot, pull: Pull, subject: string, body: string): Promise<{ readonly commit: string; readonly tree: string }> => {
+  const { get, put, repo, pause, print } = depot;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const now = attempt === 1 ? pull : await readPull(depot, pull.number);
+      const { merged, landed } = now;
+      const change = merged ? undefined : changeOf(depot, now, pull.head);
+      if (change !== undefined) throw new TrainError(change);
+      const commit = merged ? landed : String(field(await put(`repos/${repo}/pulls/${pull.number}/merge`, { merge_method: "squash", sha: pull.head, commit_title: subject, commit_message: body }), "sha"));
+      return { commit, tree: String(field(field((await get(`repos/${repo}/git/commits/${commit}`)).body, "tree"), "sha")) };
+    } catch (error) {
+      if (!(error instanceof GitHubError) || attempt === tries) throw error;
+      print(`#${pull.number}, try ${attempt} of ${tries}: ${error.message}`);
+      await pause(betweenTries);
+    }
+  }
+};
+
 export type Text = { readonly number: number; readonly subject: string; readonly body: string };
 
 export const land = async (depot: Depot, number: number, texts: readonly Text[], now: () => Date = () => new Date()): Promise<void> => {
-  const { get, patch, put, repo, base, remote, folder, print } = depot;
+  const { patch, repo, base, remote, folder, print } = depot;
   const train = await readPull(depot, number);
   if (train.state !== "open" || train.base !== base || !isTrain(repo, train.branch, train.repository)) throw new TrainError(`#${number} is no open train into ${base}.`);
   const main = await fetched(depot, [train.head]);
@@ -127,13 +179,17 @@ export const land = async (depot: Depot, number: number, texts: readonly Text[],
   const trainTree = await treeOf(folder, train.head);
   if (trainTree !== expected) print(`${base} moved: the landing gives the tree ${expected}, and the train was tested with ${trainTree}.`);
   let tip = main;
-  for (const { head, tree } of steps) {
+  for (const [index, { head, tree }] of steps.entries()) {
     const { pull, subject, body } = open.find((member) => member.head === head) ?? { pull: train, subject: "", body: "" };
-    const commit = field(await put(`repos/${repo}/pulls/${pull.number}/merge`, { merge_method: "squash", sha: head, commit_title: subject, commit_message: body }), "sha");
-    const landedTree = field(field((await get(`repos/${repo}/git/commits/${String(commit)}`)).body, "tree"), "sha");
-    print(`#${pull.number} ${String(commit)} tree ${String(landedTree)} ${now().toISOString()}`);
-    if (landedTree !== tree) throw new TrainError(`Stop: #${pull.number} landed on ${tip} with the tree ${String(landedTree)}, and ${tree} was expected.`);
-    tip = String(commit);
+    const landed = await squashed(depot, pull, subject, body).catch((error: unknown) => {
+      const [current, ...later] = steps.slice(index).map((step) => `#${open.find((member) => member.head === step.head)?.number}`);
+      if (error instanceof TrainError) throw new TrainError(`Stop: ${error.message} ${[current, ...later].join(", ")} of #${number} did not land. Close #${number} and build a new train.`);
+      if (!(error instanceof GitHubError)) throw error;
+      throw new TrainError(`${error.message}\nStop: GitHub did not confirm ${current} of #${number}.${later.length > 0 ? ` ${later.join(", ")} did not land.` : ""} Run the same command again, it goes on from here.`);
+    });
+    print(`#${pull.number} ${landed.commit} tree ${landed.tree} ${now().toISOString()}`);
+    if (landed.tree !== tree) throw new TrainError(`Stop: #${pull.number} landed on ${tip} with the tree ${landed.tree}, and ${tree} was expected.`);
+    tip = landed.commit;
   }
   const after = await fetched(depot, []);
   if (after !== tip || (await treeOf(folder, after)) !== expected) throw new TrainError(`Stop: ${base} is ${after}, and the landing ended on ${tip}.`);
@@ -142,16 +198,63 @@ export const land = async (depot: Depot, number: number, texts: readonly Text[],
   print(`${base} ${after} has the expected tree ${expected}. #${number} is closed.`);
 };
 
+const reviewedAgain = async (depot: Depot, train: number, { number, head }: Open, all: boolean): Promise<readonly string[]> => {
+  const { get, post, repo, print } = depot;
+  try {
+    const { state, summary } = await posted(depot, head);
+    const green = state === "success";
+    if (green ? !summary.startsWith(`required is success: Train #${train}:`) : !all) return [];
+    const runs = field((await get(`repos/${repo}/actions/workflows/dependency-review.yml/runs?head_sha=${head}&per_page=1`)).body, "workflow_runs");
+    const run: unknown = Array.isArray(runs) ? runs[0] : undefined;
+    const id = field(run, "id");
+    if (typeof id !== "number") throw new GitHubError("GitHub holds no dependency review of it to start again.");
+    if (field(run, "status") === "completed") await post(`repos/${repo}/actions/runs/${id}/rerun`, {});
+    print(`#${number} gets a new verdict without #${train}. It can stay green until required has run again. Do not merge it before.`);
+    return [];
+  } catch (error) {
+    if (!(error instanceof GitHubError)) throw error;
+    return [`#${number} can still be green by #${train}: ${error.message}`];
+  }
+};
+
+const branchLeft = async ({ remote, folder }: Depot, { branch, head }: Pull): Promise<readonly string[]> => {
+  const ref = `refs/heads/${branch}`;
+  const listed = await $`git ls-remote ${remote} ${ref}`.cwd(folder).nothrow().quiet();
+  if (listed.exitCode === 0 && !listed.stdout.toString().startsWith(`${head}\t`)) return [];
+  const last = listed.exitCode === 0 ? await $`git push -q ${remote} --delete ${ref}`.cwd(folder).nothrow().quiet() : listed;
+  return last.exitCode === 0 ? [] : [`The branch ${branch} is still there: ${last.stderr.toString().trim()}`];
+};
+
+export const close = async (depot: Depot, number: number): Promise<void> => {
+  const { patch, tested, repo, base, folder, print } = depot;
+  const train = await readPull(depot, number);
+  if (train.base !== base || !isTrain(repo, train.branch, train.repository)) throw new TrainError(`#${number} is no train into ${base}.`);
+  const main = await fetched(depot, [train.head]);
+  const merges = (await $`git log --first-parent --merges --format=%P ${`${main}..${train.head}`}`.cwd(folder).text()).split("\n").filter(Boolean);
+  const held = new Set(merges.flatMap((parents) => parents.split(" ").slice(1)));
+  const open = train.state === "open";
+  if (open) await patch(`repos/${repo}/pulls/${number}`, { state: "closed" });
+  print(`#${number} is closed.`);
+  const all = open && (await tested(train.head).then(({ state }) => state === "success", (error: unknown) => {
+    if (!(error instanceof GitHubError)) throw error;
+    return true;
+  }));
+  const members = (await openPulls(depot)).filter(({ head }) => held.has(head)).toSorted((a, b) => a.number - b.number);
+  const problems = [...(await Promise.all(members.map((member) => reviewedAgain(depot, number, member, all)))).flat(), ...(await branchLeft(depot, train))];
+  if (problems.length > 0) throw new TrainError([...problems, "Run the same command again, it goes on from here."].join("\n"));
+};
+
 const usage = `Usage:
   bun scripts/train.ts build <PR>@<head> ...
-  bun scripts/train.ts land <train PR> <PR>=<subject file>:<body file> ...`;
+  bun scripts/train.ts land <train PR> <PR>=<subject file>:<body file> ...
+  bun scripts/train.ts close <train PR>`;
 
 const run = async (folder: string, [command, ...rest]: readonly string[]): Promise<void> => {
   const [repo, base] = ["ownmcp/ownmcp", "main"];
   const remote = `https://github.com/${repo}`;
   const github = client((await $`gh auth token`.text()).trim());
   const source = { ...github, repo, defaultBranch: base, members: readMembers(folder, remote, base) };
-  const depot: Depot = { ...github, repo, base, remote, folder, own: async (head) => (await evaluateOwn(source, head)).verdict, tested: (train) => evaluateHead(source, train), print: console.log };
+  const depot: Depot = { ...github, repo, base, remote, folder, own: async (head) => (await evaluateOwn(source, head)).verdict, tested: (train) => evaluateHead(source, train), print: console.log, pause: Bun.sleep };
   if (command === "build" && rest.length > 0) {
     const goes = rest.map((go) => /^(\d+)@([0-9a-f]{40})$/u.exec(go));
     if (!goes.every((go) => go !== null)) throw new TrainError(usage);
@@ -162,6 +265,8 @@ const run = async (folder: string, [command, ...rest]: readonly string[]): Promi
     if (!/^\d+$/u.test(number ?? "") || !files.every((file) => file !== null)) throw new TrainError(usage);
     const texts = await Promise.all(files.map(async ([, pull, subject = "", body = ""]) => ({ number: Number(pull), subject: (await Bun.file(subject).text()).trim(), body: (await Bun.file(body).text()).trimEnd() })));
     await land(depot, Number(number), texts);
+  } else if (command === "close" && rest.length === 1 && /^\d+$/u.test(rest[0] ?? "")) {
+    await close(depot, Number(rest[0]));
   } else throw new TrainError(usage);
 };
 

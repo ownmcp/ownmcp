@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
-import { type Executor, SessionUnavailable } from "@ownmcp/core/executor";
+import { type Executor, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Scheduler, Schema, type Scope, SubscriptionRef } from "effect";
@@ -74,7 +74,17 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
         return tool === undefined ? Effect.die(new Error(`No platform tool is named ${name}.`)) : Effect.map(Effect.result(Effect.provideService(Effect.map(tool.run(input), ({ value }) => value), Principal, caller)), seenOf);
       });
     const grant = regranted;
-    return { call, grant, acquired, source };
+    const writtenAs = Effect.provideContext(
+      Effect.flatMap(DispatchJournal, (journals) =>
+        journals.use((held) =>
+          Effect.flatMap(Effect.orDie(held.claims), (claims) =>
+            Effect.forEach(claims.filter(({ operation }) => operation === "sendMessage"), ({ id }) => Effect.map(Effect.orDie(held.attemptOf(id)), Option.getOrUndefined)),
+          ),
+        ),
+      ),
+      services,
+    );
+    return { call, grant, acquired, source, writtenAs };
   });
 
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>, profiles: ReadonlyArray<string> = ["default"]) => {
@@ -438,7 +448,7 @@ describe("a kept session of an account", () => {
     expect(observed).toEqual({ next: expect.objectContaining({ id: "c-2" }), late: expect.objectContaining({ id: "c-1" }) });
   });
 
-  test("answers a call that a new sign-in overtakes at any step before it begins in its session, also when the account was signed out until then, and sends its message once", async () => {
+  test("answers a call that a new sign-in overtakes at any step before it begins in its session, also when the account was signed out until then, and sends its message once, and ends it with SessionChanged and no message when no other call has begun the new session", async () => {
     const site = fixtureSite();
     const whole = haltedAt(0);
     let leasedAt = 0;
@@ -478,22 +488,88 @@ describe("a kept session of an account", () => {
             seen.push({ answer, sent: site.mutations() - sent });
           } else begun = step;
         }
-        signedOut = true;
-        const without = yield* call(profile, "whoami", { account: "a" });
-        const halted = haltedAt(overtaken);
-        const late = yield* Effect.forkChild(sending("a", "signed out until then", halted));
-        yield* Effect.raceFirst(Effect.promise(() => halted.reached), Fiber.await(late));
-        signedOut = false;
-        connections.a += 1;
-        yield* SubscriptionRef.set(source, signedIn());
-        yield* call(profile, "whoami", { account: "a" });
-        halted.resume();
-        return { answers: seen, marked: { without, late: yield* Fiber.join(late) } };
+        const signedOutUntil = (begun: "by another call" | "by nobody") =>
+          Effect.gen(function* () {
+            const sent = site.mutations();
+            signedOut = true;
+            const without = yield* call(profile, "whoami", { account: "a" });
+            const halted = haltedAt(overtaken);
+            const late = yield* Effect.forkChild(sending("a", `new session begun ${begun}`, halted));
+            yield* Effect.raceFirst(Effect.promise(() => halted.reached), Fiber.await(late));
+            signedOut = false;
+            connections.a += 1;
+            yield* SubscriptionRef.set(source, signedIn());
+            if (begun === "by another call") yield* call(profile, "whoami", { account: "a" });
+            halted.resume();
+            return { without, late: yield* Fiber.join(late), sent: site.mutations() - sent };
+          });
+        return { answers: seen, marked: [yield* signedOutUntil("by another call"), yield* signedOutUntil("by nobody")] };
       }),
     );
     expect(answers.length).toBeGreaterThan(0);
     for (const answer of answers) expect(answer).toEqual({ answer: { id: expect.any(String) }, sent: 1 });
-    expect(marked).toEqual({ without: expect.objectContaining({ _tag: "SignedOut" }), late: { id: expect.any(String) } });
+    const without = expect.objectContaining({ _tag: "SignedOut" });
+    expect(marked).toEqual([{ without, late: { id: expect.any(String) }, sent: 1 }, { without, late: { _tag: "SessionChanged" }, sent: 0 }]);
+  });
+
+  const places = [
+    ["a read that waits for its Chrome", "get_conversation", "lease"],
+    ["a read right before its request", "get_conversation", "getConversation"],
+    ["a read between its two requests", "read_conversation", "after findConversation"],
+    ["a write that waits for its Chrome", "send_message", "lease"],
+    ["a write between its token and its hand-off", "send_message", "after composeToken"],
+    ["a write between its hand-off and its request", "send_message", "sendMessage"],
+  ] as const;
+
+  const renewed = signedInAs("a", 2);
+
+  const changes = [
+    ["a new sign-in", [renewed], "SessionChanged"],
+    ["a pause", [{ ...signedInAs("a", 1), paused: true }], "AccountPaused"],
+    ["a pause after a new sign-in", [{ ...renewed, paused: true }], "AccountPaused"],
+  ] as const;
+
+  test.each(places.flatMap(([call, tool, place]) => changes.map(([change, accounts, error]) => [call, change, error, tool, place, accounts] as const)))("%s that meets %s ends with %s and sends nothing more, and a repeat on the new sign-in is sent once", async (_call, _change, error, tool, place, accounts) => {
+    const found = json(200, { account: "a", match: { id: "c-1" }, conversation: { id: "c-1", title: "Pat and Ada", messages: [] } });
+    const site = fixtureSite(({ operation }) => (operation === "findConversation" || operation === "readConversation" ? found : undefined));
+    const writes = tool === "send_message";
+    const observed = await run(
+      Effect.gen(function* () {
+        const reached = yield* Deferred.make<void>();
+        const released = yield* Deferred.make<void>();
+        let armed = true;
+        const holding = (at: string) =>
+          Effect.suspend(() => {
+            if (!armed || at !== place) return Effect.void;
+            armed = false;
+            return Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(released));
+          });
+        const checked = <A, E, R>(request: SessionRequest, send: (request: SessionRequest) => Effect.Effect<A, E, R>) =>
+          Effect.andThen(holding(request.operation), Effect.andThen(request.unpaused ?? Effect.void, Effect.tap(send(request), () => holding(`after ${request.operation}`))));
+        const executor: Executor = { ...site.executor, read: (request) => checked(request, site.executor.read), write: (request) => checked(request, site.executor.write) };
+        const { call, grant, source, writtenAs } = yield* composed([signedInAs("a", 1)], () => Effect.as(holding("lease"), executor));
+        yield* grant(everyAccount);
+        const repeat = call(profile, tool, { account: "a", ...(writes ? message("hi", { intentId: "i-1" }) : tool === "read_conversation" ? { with: "pat" } : { id: "c-1" }) });
+        const waiting = yield* Effect.forkChild(repeat);
+        yield* Deferred.await(reached);
+        const requests = site.requests().length;
+        yield* SubscriptionRef.set(source, accounts);
+        yield* Deferred.succeed(released, undefined);
+        const answer = yield* Fiber.join(waiting);
+        const more = site.requests().length - requests;
+        const attempts = yield* writtenAs;
+        yield* SubscriptionRef.set(source, [renewed]);
+        return { answer, more, attempts, again: [yield* repeat, yield* repeat], sent: site.mutations() };
+      }),
+    );
+    const read = expect.objectContaining({ id: "c-1" });
+    expect(observed).toEqual({
+      answer: { _tag: error },
+      more: 0,
+      attempts: writes ? [{ state: place === "sendMessage" ? "rejected" : "not_sent", retry: "as_is" }] : [],
+      again: writes ? [{ id: "c-1-m2" }, { duplicateOf: expect.any(String), outcome: "committed" }] : [read, read],
+      sent: writes ? 1 : 0,
+    });
   });
 
   test("follows who is signed in: a call is signed out while nobody is, and answered once the person is back", async () => {

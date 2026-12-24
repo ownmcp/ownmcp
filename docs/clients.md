@@ -1,8 +1,8 @@
 # Assistant programs
 
-`bun packages/actions/clients-document.ts` writes this file and `packages/actions/qualified.json` from the definitions in `packages/actions/clients.ts` and the dated evidence in `docs/clients/evidence.json`. Edit either, then run it.
+`bun packages/actions/clients-document.ts` writes this file, `packages/actions/qualified.json` and `packages/actions/signals.json` from the definitions in `packages/actions/clients.ts` and the dated evidence in `docs/clients/evidence.json`. Edit either, then run it.
 
-`client detect` looks only at checked signals. A signal is checked on a system once the released program was installed there, was found by that signal, and was no longer found after its removal. A program is `found` when one checked signal is present, and `not found` when every signal of the program on that system is checked and absent. In every other case the answer is `unknown`. The command checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.
+`client detect` looks only at checked signals. A signal is checked on a system once the released program was installed there, was found by that signal, and was no longer found after its removal. The observation `detection` in the evidence records that. A program is `found` when one checked signal is present, and `not found` when every signal of the program on that system is checked and absent. In every other case the answer is `unknown`. An absent executable on the login path proves nothing, because the engine can have a shorter path than a terminal, so such a program is never `not found`. The command checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.
 
 `<ownmcp-stdio>` stands for the absolute path of the installed `ownmcp-stdio` program, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.
 
@@ -16,13 +16,22 @@ The dialog offers setup for a surface, operation and route only after a dated pa
 
 Read on Desktop app: unverified.
 
+Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
+
+| Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | observed | 18.35363.2 | Linux | not recorded | Desktop app | not recorded | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568) | 19.9903.1 | macOS | not recorded | Desktop app | Homebrew | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51596862476) | 19.9903.1 | macOS | not recorded | Desktop app | Homebrew, `--appdir=~/Applications` | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 19.39161.7 | Windows | not recorded | Desktop app | WinGet | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
+
 The entry is `mcpServers.ownmcp` in JSON.
 
 | System | Personal destination | Installation signals |
 | --- | --- | --- |
-| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` | App bundle `/Applications/Claude.app`, not checked<br>App bundle `~/Applications/Claude.app`, not checked |
-| Linux | `~/.config/Claude/claude_desktop_config.json` | Executable `/usr/bin/claude-desktop`, checked 2026-12-09 on Linux with claude-desktop 18.35363.2<br>Executable on the login path `claude-desktop`, not checked |
-| Windows | `%APPDATA%\Claude\claude_desktop_config.json` | Package registration `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc`, not checked<br>Executable `%LOCALAPPDATA%\AnthropicClaude\claude.exe`, not checked |
+| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` | App bundle `/Applications/Claude.app`, checked 2026-12-24 with 19.9903.1<br>App bundle `~/Applications/Claude.app`, checked 2026-12-24 with 19.9903.1 |
+| Linux | `~/.config/Claude/claude_desktop_config.json` | Executable `/usr/bin/claude-desktop`, checked 2026-12-09 with 18.35363.2<br>Executable on the login path `claude-desktop`, not checked |
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` | Package registration `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc`, not checked<br>Executable `%LOCALAPPDATA%\AnthropicClaude\claude.exe`, checked 2026-12-24 with 19.39161.7 |
 
 Local stdio entry:
 
@@ -59,18 +68,29 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-27 | observed | 2.1.331 | not recorded | not recorded | For coding | not recorded | not recorded | not recorded | Agent SDK | not recorded | firstMethod, 2026-07-28 | none |
-| 2026-12-09 | observed | 2.1.332 | Linux | ext4 | For coding | not recorded | localStdio | not recorded | not recorded | personal ~/.claude.json in a fresh home | configuration, passed, both homes reported Scope: User config (available in all your projects)<br>attach, passed, 2025-11-25, both homes sent initialize on this revision and reported Connected<br>firstMethod, server/discover<br>list, passed, tools/list reached the fixture of each home | none |
+| 2026-12-09 | observed | 2.1.332 | Linux | ext4 | For coding | not recorded | localStdio | not recorded | not recorded | personal ~/.claude.json in a fresh home | detection, passed, missing before the installation and after the removal, the same with 2.1.326<br>configuration, passed, both homes reported Scope: User config (available in all your projects)<br>attach, passed, 2025-11-25, both homes sent initialize on this revision and reported Connected<br>firstMethod, server/discover<br>list, passed, tools/list reached the fixture of each home | none |
 | 2026-12-23 | [observed](https://github.com/ownmcp/ownmcp/actions/runs/51281102240) | 2.1.333 | macOS | not recorded | For coding | not recorded | localStdio | not recorded | not recorded | CLAUDE_CONFIG_DIR in a fresh folder | attach, passed, claude mcp list reported ownmcp as Connected after the command that client connect prints<br>firstMethod, 2026-07-28 | none |
 | 2026-12-23 | [observed](https://github.com/ownmcp/ownmcp/actions/runs/51281102240) | 2.1.333 | Linux | not recorded | For coding | not recorded | localStdio | not recorded | not recorded | CLAUDE_CONFIG_DIR in a fresh folder | attach, passed, claude mcp list reported ownmcp as Connected after the command that client connect prints<br>firstMethod, 2026-07-28 | none |
 | 2026-12-23 | [observed](https://github.com/ownmcp/ownmcp/actions/runs/51281102240) | 2.1.333 | Windows | not recorded | For coding | not recorded | localStdio | not recorded | not recorded | CLAUDE_CONFIG_DIR in a fresh folder | attach, passed, claude mcp list reported ownmcp as Connected after the command that client connect prints<br>firstMethod, 2026-07-28 | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568) | 2.1.345 | macOS | not recorded | For coding | Homebrew | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597852060) | 2.1.345 | macOS | not recorded | For coding | Homebrew on an Intel Mac | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568) | 2.1.358 | macOS | not recorded | For coding | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, made by the installation | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568) | 2.1.358 | macOS | not recorded | For coding | npm | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597852060) | 2.1.358 | macOS | not recorded | For coding | npm on an Intel Mac | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 2.1.352 | Linux | not recorded | For coding | apt | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 2.1.358 | Linux | not recorded | For coding | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, made by the installation | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 2.1.358 | Linux | not recorded | For coding | npm | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 2.1.356 | Windows | not recorded | For coding | WinGet | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 2.1.358 | Windows | not recorded | For coding | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, made by the installation | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 2.1.358 | Windows | not recorded | For coding | npm | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 
 | System | Personal destination | Installation signals |
 | --- | --- | --- |
-| macOS | `$CLAUDE_CONFIG_DIR/.claude.json`, otherwise `~/.claude.json` | Executable `~/.local/bin/claude` ([install page](https://code.claude.com/docs/en/setup)), not checked<br>Executable `/opt/homebrew/bin/claude` ([install page](https://code.claude.com/docs/en/setup)), not checked<br>Executable `/usr/local/bin/claude` ([install page](https://code.claude.com/docs/en/setup)), not checked<br>Executable on the login path `claude`, not checked |
-| Linux | `$CLAUDE_CONFIG_DIR/.claude.json`, otherwise `~/.claude.json` | Executable `~/.local/bin/claude`, checked 2026-12-09 on Linux with Claude Code 2.1.332 and 2.1.326<br>Executable on the login path `claude`, not checked |
-| Windows | `%CLAUDE_CONFIG_DIR%\.claude.json`, otherwise `%USERPROFILE%\.claude.json` | Executable `%USERPROFILE%\.local\bin\claude.exe`, not checked<br>Executable on the login path `claude.exe`, not checked |
+| macOS | `$CLAUDE_CONFIG_DIR/.claude.json`, otherwise `~/.claude.json` | Executable `~/.local/bin/claude` ([install page](https://code.claude.com/docs/en/setup)), checked 2026-12-24 with 2.1.358<br>Executable `/opt/homebrew/bin/claude` ([install page](https://code.claude.com/docs/en/setup)), checked 2026-12-24 with 2.1.345 and 2.1.358<br>Executable `/usr/local/bin/claude` ([install page](https://code.claude.com/docs/en/setup)), checked 2026-12-24 with 2.1.345 and 2.1.358<br>Executable on the login path `claude`, checked 2026-12-24 with 2.1.345 and 2.1.358 |
+| Linux | `$CLAUDE_CONFIG_DIR/.claude.json`, otherwise `~/.claude.json` | Executable `~/.local/bin/claude` ([install page](https://code.claude.com/docs/en/setup)), checked 2026-12-24 with 2.1.358<br>Executable `/usr/local/bin/claude` ([install page](https://code.claude.com/docs/en/setup)), checked 2026-12-24 with 2.1.358<br>Executable `/usr/bin/claude` ([install page](https://code.claude.com/docs/en/setup)), checked 2026-12-24 with 2.1.352<br>Executable on the login path `claude`, checked 2026-12-24 with 2.1.352 |
+| Windows | `%CLAUDE_CONFIG_DIR%\.claude.json`, otherwise `%USERPROFILE%\.claude.json` | Executable `%USERPROFILE%\.local\bin\claude.exe`, checked 2026-12-24 with 2.1.358<br>Executable `%LOCALAPPDATA%\Microsoft\WinGet\Links\claude.exe`, checked 2026-12-24 with 2.1.356<br>Executable on the login path `claude.exe`, not checked<br>Executable on the login path `claude.cmd`, checked 2026-12-24 with 2.1.358 |
 
 Local stdio entry:
 
@@ -125,14 +145,18 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-27 | observed | 2026.11.19-f005e9d | not recorded | not recorded | Cursor CLI | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2025-11-25<br>list, failed, zero tools on a server that speaks only 2026-07-28 | none |
 | 2026-12-22 | [vendor-declared](https://github.com/stickerdaniel/probes-tmp/actions/runs/51072414685) | not recorded | not recorded | not recorded | Cursor CLI | not recorded | not recorded | not recorded | not recorded | `https://x.ai/cli/unified/install.sh`, line 614, links Grok's program under this name where the name is free: `ln -s agent-host "$LINK_DIR/cursor-agent"`. `~/.local/bin/cursor-agent` is therefore no signal | none | none |
+| 2026-12-09 | observed | 3.33.38-1796777339 | Linux | not recorded | Code editor | not recorded | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568) | 3.36.4 | macOS | not recorded | Code editor | the vendor's disk image | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 3.36.4-1797985397 | Linux | not recorded | Code editor | the vendor's DEB | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | not recorded | Windows | not recorded | Code editor | WinGet | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 
 | System | Personal destination | Installation signals |
 | --- | --- | --- |
-| macOS | `~/.cursor/mcp.json` | App bundle `/Applications/Grok Build.app`, not checked<br>App bundle `~/Applications/Grok Build.app`, not checked<br>App bundle `/Applications/Cursor.app`, not checked<br>App bundle `~/Applications/Cursor.app`, not checked<br>Executable on the login path `cursor-agent`, not checked |
-| Linux | `~/.cursor/mcp.json` | Executable `/usr/share/cursor/cursor`, checked 2026-12-09 on Linux with cursor 3.33.38-1796777339<br>Executable on the login path `cursor-agent`, not checked |
-| Windows | `%USERPROFILE%\.cursor\mcp.json` | Executable `%LOCALAPPDATA%\Programs\cursor\Cursor.exe`, not checked<br>Executable `%ProgramFiles%\cursor\Cursor.exe`, not checked |
+| macOS | `~/.cursor/mcp.json` | App bundle `/Applications/Grok Build.app`, checked 2026-12-24 with 3.36.4<br>App bundle `~/Applications/Grok Build.app`, not checked<br>App bundle `/Applications/Cursor.app`, not checked<br>App bundle `~/Applications/Cursor.app`, not checked |
+| Linux | `~/.cursor/mcp.json` | Executable `/usr/share/cursor/cursor`, checked 2026-12-24 with 3.36.4-1797985397 |
+| Windows | `%USERPROFILE%\.cursor\mcp.json` | Executable `%LOCALAPPDATA%\Programs\cursor\Cursor.exe`, checked 2026-12-24<br>Executable `%ProgramFiles%\cursor\Cursor.exe`, not checked |
 
 Local stdio entry:
 
@@ -187,14 +211,24 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | 2026-12-23 | [observed](https://github.com/ownmcp/ownmcp/actions/runs/51281102240) | 0.179.0 | macOS | not recorded | Terminal | not recorded | localStdio | not recorded | not recorded | CODEX_HOME in a fresh folder | firstMethod, 2026-07-28<br>list, passed, mcpServerStatus/list of the app server had ownmcp_status_show after the command that client connect prints | none |
 | 2026-12-23 | [observed](https://github.com/ownmcp/ownmcp/actions/runs/51281102240) | 0.179.0 | Linux | not recorded | Terminal | not recorded | localStdio | not recorded | not recorded | CODEX_HOME in a fresh folder | firstMethod, 2026-07-28<br>list, passed, mcpServerStatus/list of the app server had ownmcp_status_show after the command that client connect prints | none |
 | 2026-12-23 | [observed](https://github.com/ownmcp/ownmcp/actions/runs/51281102240) | 0.179.0 | Windows | not recorded | Terminal | not recorded | localStdio | not recorded | not recorded | CODEX_HOME in a fresh folder | firstMethod, 2026-07-28<br>list, passed, mcpServerStatus/list of the app server had ownmcp_status_show after the command that client connect prints | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568) | 0.177.4 | macOS | not recorded | Terminal | Homebrew | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597852060) | 0.177.4 | macOS | not recorded | Terminal | Homebrew on an Intel Mac | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568) | 0.180.0 | macOS | not recorded | Terminal | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568) | 0.180.0 | macOS | not recorded | Terminal | npm | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597852060) | 0.180.0 | macOS | not recorded | Terminal | npm on an Intel Mac | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 0.180.0 | Linux | not recorded | Terminal | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 0.180.0 | Linux | not recorded | Terminal | npm | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 0.180.0 | Windows | not recorded | Terminal | WinGet | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 0.180.0 | Windows | not recorded | Terminal | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 0.180.0 | Windows | not recorded | Terminal | npm | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
 
 The entry is `mcp_servers.ownmcp` in TOML.
 
 | System | Personal destination | Installation signals |
 | --- | --- | --- |
-| macOS | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | Executable `~/.local/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), not checked<br>Executable `/opt/homebrew/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), not checked<br>Executable `/usr/local/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), not checked<br>Executable on the login path `codex`, not checked |
-| Linux | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | Executable `~/.local/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), not checked<br>Executable on the login path `codex`, not checked |
-| Windows | `%CODEX_HOME%\config.toml`, otherwise `%USERPROFILE%\.codex\config.toml` | Executable `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`, not checked<br>Executable on the login path `codex.exe`, not checked |
+| macOS | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | Executable `~/.local/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), checked 2026-12-24 with 0.180.0<br>Executable `/opt/homebrew/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), checked 2026-12-24 with 0.177.4 and 0.180.0<br>Executable `/usr/local/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), checked 2026-12-24 with 0.177.4 and 0.180.0<br>Executable on the login path `codex`, checked 2026-12-24 with 0.177.4 and 0.180.0 |
+| Linux | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | Executable `~/.local/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), checked 2026-12-24 with 0.180.0<br>Executable `/usr/local/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), checked 2026-12-24 with 0.180.0<br>Executable on the login path `codex`, not checked |
+| Windows | `%CODEX_HOME%\config.toml`, otherwise `%USERPROFILE%\.codex\config.toml` | Executable `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`, checked 2026-12-24 with 0.180.0<br>Executable `%LOCALAPPDATA%\Microsoft\WinGet\Links\codex.exe`, checked 2026-12-24 with 0.180.0<br>Executable on the login path `codex.exe`, not checked<br>Executable on the login path `codex.cmd`, checked 2026-12-24 with 0.180.0 |
 
 Local stdio entry:
 
@@ -225,11 +259,18 @@ The dialog offers no setup. The format is a configurator fixture.
 
 Read on ChatGPT desktop app: unverified.
 
+Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
+
+| Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568) | 26.1212.21740 | macOS | not recorded | ChatGPT desktop app | Homebrew | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51596862476) | 26.1212.21740 | macOS | not recorded | ChatGPT desktop app | Homebrew, `--appdir=~/Applications` | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation | none |
+
 The entry is `mcp_servers.ownmcp` in TOML.
 
 | System | Personal destination | Installation signals |
 | --- | --- | --- |
-| macOS | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | App bundle `/Applications/ChatGPT.app`, not checked<br>App bundle `~/Applications/ChatGPT.app`, not checked<br>App bundle `/Applications/Codex.app`, not checked<br>App bundle `~/Applications/Codex.app`, not checked |
+| macOS | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | App bundle `/Applications/ChatGPT.app`, checked 2026-12-24 with 26.1212.21740<br>App bundle `~/Applications/ChatGPT.app`, checked 2026-12-24 with 26.1212.21740<br>App bundle `/Applications/Codex.app`, not checked<br>App bundle `~/Applications/Codex.app`, not checked |
 | Linux | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | Executable on the login path `chatgpt`, not checked |
 | Windows | `%CODEX_HOME%\config.toml`, otherwise `%USERPROFILE%\.codex\config.toml` | none known |
 
@@ -260,13 +301,23 @@ The dialog offers no setup. The format is a configurator fixture.
 
 Read on Terminal: unverified.
 
+Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
+
+| Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51596862476) | 2.0.21 | macOS | not recorded | Terminal | Homebrew | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597852060) | 2.0.21 | macOS | not recorded | Terminal | Homebrew on an Intel Mac | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51596862476) | 2.0.25 | macOS | not recorded | Terminal | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, made by the installation | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 2.0.25 | Linux | not recorded | Terminal | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, made by the installation | none |
+| 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 2.0.25 | Windows | not recorded | Terminal | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, made by the installation | none |
+
 The entry is `mcp_servers.ownmcp` in TOML.
 
 | System | Personal destination | Installation signals |
 | --- | --- | --- |
-| macOS | `$GROK_HOME/config.toml`, otherwise `~/.grok/config.toml` | Executable `~/.grok/bin/grok` ([install page](https://docs.grok.com/build/overview)), not checked<br>Executable `~/.local/bin/grok` ([install page](https://docs.grok.com/build/overview)), not checked<br>Executable on the login path `grok`, not checked |
-| Linux | `$GROK_HOME/config.toml`, otherwise `~/.grok/config.toml` | Executable `~/.grok/bin/grok` ([install page](https://docs.grok.com/build/overview)), not checked<br>Executable `~/.local/bin/grok` ([install page](https://docs.grok.com/build/overview)), not checked<br>Executable on the login path `grok`, not checked |
-| Windows | `%GROK_HOME%\config.toml`, otherwise `%USERPROFILE%\.grok\config.toml` | Executable on the login path `grok.exe`, not checked |
+| macOS | `$GROK_HOME/config.toml`, otherwise `~/.grok/config.toml` | Executable `~/.grok/bin/grok` ([install page](https://docs.grok.com/build/overview)), checked 2026-12-24 with 2.0.25<br>Executable `~/.local/bin/grok` ([install page](https://docs.grok.com/build/overview)), checked 2026-12-24 with 2.0.25<br>Executable `/opt/homebrew/bin/grok` ([install page](https://docs.grok.com/build/overview)), checked 2026-12-24 with 2.0.21<br>Executable `/usr/local/bin/grok` ([install page](https://docs.grok.com/build/overview)), checked 2026-12-24 with 2.0.21<br>Executable on the login path `grok`, checked 2026-12-24 with 2.0.21 |
+| Linux | `$GROK_HOME/config.toml`, otherwise `~/.grok/config.toml` | Executable `~/.grok/bin/grok` ([install page](https://docs.grok.com/build/overview)), checked 2026-12-24 with 2.0.25<br>Executable `~/.local/bin/grok` ([install page](https://docs.grok.com/build/overview)), checked 2026-12-24 with 2.0.25<br>Executable on the login path `grok`, not checked |
+| Windows | `%GROK_HOME%\config.toml`, otherwise `%USERPROFILE%\.grok\config.toml` | Executable `%USERPROFILE%\.grok\bin\grok.exe`, checked 2026-12-24 with 2.0.25<br>Executable on the login path `grok.exe`, not checked |
 
 Local stdio entry:
 

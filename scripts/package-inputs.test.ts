@@ -111,6 +111,7 @@ describe("a merge that changes an input of the macOS packages", () => {
     ["the lock", { "bun.lock": "{ }\n" }],
     ["a build input", { "packages/sqlcipher/build.ts": "export const build = 1;\n" }],
     ["an indirect dependency", { "packages/format/package.json": '{"version":"1.0.0"}\n', "bun.lock": '{"version":1}\n' }],
+    ["the rule for a tested tree", { "scripts/tested-trees.ts": "export {};\n" }],
     ["a script next to a CI change", { "scripts/required.ts": "export const a = 1;\n", "scripts/release/sign.ts": "export {};\n" }],
     ["the release workflow", { ".github/workflows/release.yml": "name: release\n" }],
     ["the Cargo configuration of the repository", { ".cargo/config.toml": "[build]\n" }],
