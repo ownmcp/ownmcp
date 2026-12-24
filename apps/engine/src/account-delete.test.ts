@@ -64,15 +64,18 @@ describe("account delete-data", () => {
     const held = await erase();
     const listed = await stateOf(account);
     const changes = [await answerOf(actionOver(target, "account pause", { account })), await answerOf(actionOver(target, "account resume", { account })), await answerOf(actionOver(target, "account disconnect", { account }))];
-    const call = await outcome("send_message", { account, conversation: "c-1", text: "hi", intentId: "i-1" });
+    const send = () => outcome("send_message", { account, conversation: "c-1", text: "hi", intentId: "i-1" });
+    const call = await send();
     rmSync(stuck, { recursive: true });
     const deleted = await erase();
-    expect({ held, listed, changes, call, deleted, left: selectorsIn(await callAction(target, "account list", {})) }).toEqual({
+    const gone = await send();
+    expect({ held, listed, changes, call, deleted, gone, left: selectorsIn(await callAction(target, "account list", {})) }).toEqual({
       held: { account, state: "deleting", classes: [{ name: "mirror", result: "held", cause: "fileError" }] },
       listed: "deleting",
       changes: [1, 2, 3].map(() => ["InputInvalid", ["/account"]]),
-      call: "GrantDenied",
+      call: "AccountDisconnected",
       deleted: { account, state: "erased", classes: [{ name: "mirror", result: "erased" }] },
+      gone: "GrantDenied",
       left: [other],
     });
   });
