@@ -7,6 +7,7 @@ const cases: readonly Case[] = [
   { path: "/inbox" },
   { path: "/activity" },
   { path: "/accounts", phase: "running", shown: (page) => [page.getByText("alex-morgan-consulting", { exact: true })] },
+  { path: "/accounts/alex-morgan", phase: "running", shown: (page) => [page.getByRole("switch"), page.getByRole("button", { name: "Copy identifier" })] },
   { path: "/assistants", phase: "running", shown: (page) => [page.getByRole("link", { name: /Claude Desktop/ })] },
   { path: "/assistant/claude-desktop", phase: "running", shown: (page) => [page.getByRole("switch", { name: "Change OwnMCP settings" })] },
   { path: "/settings", phase: "stopped", shown: (page) => [page.getByText("OwnMCP 0.1.0", { exact: true }), page.getByRole("button", { name: "Restart engine" })] },

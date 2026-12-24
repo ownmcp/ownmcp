@@ -13,6 +13,7 @@ describe("the route map", () => {
   test("derives each destination and its parameters from the location", () => {
     expect(parsed("/activity")?._tag).toBe("Activity");
     expect(parsed("/accounts")?._tag).toBe("Accounts");
+    expect(parsed("/accounts/a%2Fb")).toEqual(AppRoute.Account({ params: { selector: "a/b" } }));
     expect(parsed("/assistants")?._tag).toBe("Assistants");
     expect(parsed("/assistant/default")).toEqual(AppRoute.Assistant({ params: { id: "default" } }));
     expect(parsed("/assistant/default/linkedin?account=alex-morgan")).toEqual(AppRoute.AssistantIntegration({ params: { id: "default", integration: "linkedin" } }));
