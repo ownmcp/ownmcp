@@ -5,6 +5,8 @@ compile_error!("The WebView probe exists only in debug test builds.");
 
 #[macro_use]
 mod commands;
+#[cfg(target_os = "linux")]
+mod accessibility;
 mod activity;
 mod bridge;
 #[cfg(feature = "update-drill")]
@@ -969,6 +971,8 @@ fn main() {
             }
         })
         .setup(or_refuse(|app| {
+            #[cfg(target_os = "linux")]
+            accessibility::guard_the_bridge();
             for window in &app.config().app.windows {
                 WebviewWindowBuilder::from_config(app.handle(), window)?.build()?;
             }
