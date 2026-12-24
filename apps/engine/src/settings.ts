@@ -91,6 +91,13 @@ const targetsIn = (account: string, limits: RecipeLimits): ReadonlyArray<LimitTa
   { account, key: "day", name: null },
 ];
 
+const wordsIn = (limits: RecipeLimits, { key, name }: LimitTarget): Pick<LimitRow, "label" | "window"> => {
+  if (key === "day" || name === null) return { label: null, window: "day" };
+  if (key === "route") return { label: limits.routes[name]?.label ?? name, window: "minute" };
+  const named = limits.classes[name];
+  return { label: named?.label ?? name, window: named?.window ?? "utcDay" };
+};
+
 export const makeSettings = (device: SettingsDevice, limitsOf: (account: string) => Effect.Effect<Option.Option<RecipeLimits>>, zone: TimeZone, balancesOf: BalancesOf = unbalanced): Effect.Effect<Settings> =>
   Effect.gen(function* () {
     const permits = new Map<string, Semaphore.Semaphore>();
@@ -130,6 +137,7 @@ export const makeSettings = (device: SettingsDevice, limitsOf: (account: string)
         const rowOf = ({ target, configured, maximum }: (typeof shown)[number], balance: Balance, resetAt: Option.Option<number>): LimitRow => ({
           key: target.key,
           name: target.name,
+          ...wordsIn(recipe, target),
           configured,
           maximum,
           effective: balance.effective,

@@ -1,3 +1,4 @@
+import type { Period } from "@ownmcp/contracts/settings";
 import { Effect, Result, Schema } from "effect";
 import { cooldownUntil, type Limits, region, type Session, type WriteBinding } from "../dispatcher.ts";
 import { type Authorities, type Effect as Access, type Fenced, profileOf, scopeOf } from "../grant.ts";
@@ -5,7 +6,6 @@ import type { Role, SessionReply, SessionRequest } from "../executor.ts";
 import { Throttled, UpstreamChanged } from "../executor.ts";
 import type { Schedule } from "../schedule.ts";
 import type { WriteTool } from "../tool.ts";
-import type { Period } from "../windows.ts";
 import { type Answer, ok, type Sent } from "./origin.ts";
 
 type Json = Schema.Json;

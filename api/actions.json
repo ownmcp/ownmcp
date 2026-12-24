@@ -7385,6 +7385,25 @@
                     }
                   ]
                 },
+                "label": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "window": {
+                  "type": "string",
+                  "enum": [
+                    "minute",
+                    "day",
+                    "utcDay",
+                    "utcWeek"
+                  ]
+                },
                 "configured": {
                   "type": "object",
                   "properties": {
@@ -7446,6 +7465,8 @@
               "required": [
                 "key",
                 "name",
+                "label",
+                "window",
                 "configured",
                 "maximum",
                 "effective",
