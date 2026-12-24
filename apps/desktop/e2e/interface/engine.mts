@@ -1,13 +1,15 @@
-import { rmSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import path from "node:path";
 import { ReplyLost } from "@ownmcp/core/executor";
 import { Effect, Layer } from "effect";
 import { AccountLease } from "../../../engine/src/dispatch.ts";
 import { connectEngineAt, scriptedBrowser } from "../../../engine/test/connect-engine.ts";
+import { mirrorLayout } from "../../../engine/src/mirror-layout.ts";
 import { gate } from "../../../engine/test/registered-accounts.ts";
 import { type Engine, engineAt, personOf, prepareFor } from "../../../engine/test/saved-accounts.ts";
-import { fixtureRecipe } from "../../../engine/test/platform-engine.ts";
+import { fixtureRecipe, integration } from "../../../engine/test/platform-engine.ts";
 import { scratchDirectories } from "../../../engine/test/scratch-directories.ts";
-import type { Held, Listening, SeededState, Start } from "./start.ts";
+import type { Held, Listening, Order, SeededState, Start } from "./start.ts";
 import { installationAt } from "../../../engine/test/stdio-arguments.ts";
 
 const { root, accounts }: Start = JSON.parse(process.argv[2] ?? "");
@@ -79,11 +81,45 @@ if (seeds.length > 0) {
 }
 
 const requests = gates();
-const engine = await connectEngineAt(root, { lease: requests.through(scriptedBrowser(root).lease) });
+const browser = scriptedBrowser(root);
+const engine = await connectEngineAt(root, { lease: requests.through(browser.lease) });
+
+const signIn = async (subject: string, account: string | undefined) => {
+  const attempt = await engine.start(account === undefined ? { integration, label: subject } : { account });
+  await engine.waits(attempt);
+  browser.signsIn(subject);
+  browser.closes();
+  const reply = await engine.ends(attempt);
+  if (!("state" in reply) || reply.state !== "connected") throw new Error(`The sign-in ended with ${JSON.stringify(reply)}.`);
+  return reply.account;
+};
+
+const blockersOf = (account: string) => {
+  const directory = mirrorLayout(root).directoryOf(account);
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [path.join(directory, entry.name, "mirror.db-journal")] : []));
+};
+
 console.log(JSON.stringify({ endpoint: engine.target.path, installation: installationAt(root) } satisfies Listening));
 for await (const line of console) {
-  if (line === "release") requests.release();
-  else if (line === "read" || line === "write") requests.hold(line);
+  const order: Order = JSON.parse(line);
+  switch (order.do) {
+    case "hold":
+      requests.hold(order.kind);
+      break;
+    case "release":
+      requests.release();
+      break;
+    case "signIn":
+      console.log(await signIn(order.subject, order.account));
+      break;
+    case "block":
+      for (const blocker of blockersOf(order.account)) mkdirSync(path.join(blocker, "inner"), { recursive: true });
+      console.log("blocked");
+      break;
+    case "unblock":
+      for (const blocker of blockersOf(order.account)) rmSync(blocker, { recursive: true, force: true });
+      console.log("unblocked");
+  }
 }
 requests.release();
 await engine.stop();
