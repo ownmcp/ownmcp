@@ -33,7 +33,7 @@ export const authorizedAmong = <E>(resources: Effect.Effect<ReadonlyArray<Resour
 
 const authorized = (account: string) => Effect.flatMap(Accounts, ({ current }) => authorizedAmong(current, account));
 
-const settled = <A>(change: Effect.Effect<A, CatalogError | SqlError.SqlError>) => Effect.catchTag(change, "SqlError", (error) => Effect.die(error));
+export const settled = <A>(change: Effect.Effect<A, CatalogError | SqlError.SqlError>) => Effect.catchTag(change, "SqlError", (error) => Effect.die(error));
 
 const managed = <A>(account: string, change: (stores: Stores, actor: Actor) => Effect.Effect<A, CatalogError | SqlError.SqlError>) =>
   Effect.gen(function* () {
