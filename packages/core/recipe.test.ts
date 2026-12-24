@@ -4,16 +4,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
-import { type Coverage, type RecordedBody, type ReplayCase, validateCases } from "@ownmcp/format/cases";
+import { type Coverage, type ReplayCase, validateCases } from "@ownmcp/format/cases";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { advance, type Sequence } from "@ownmcp/format/evidence";
 import { type CallVerdict, pageCodec, runCase } from "@ownmcp/format/replay";
-import { matches } from "@ownmcp/format/request";
 import { summarizeTool } from "@ownmcp/format/summary";
 import { Deferred, Effect, Fiber, Layer, Logger, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher, settingsOf } from "./dispatcher.ts";
-import { type Executor, ExecutorLease, fixedLease, type Proof, ReplyLost, type SessionReply, type SessionRequest, SessionUnavailable, UpstreamChanged } from "./executor.ts";
+import { type Executor, ExecutorLease, fixedLease, type Proof, type SessionReply, type SessionRequest, SessionUnavailable } from "./executor.ts";
 import { type Journal } from "./journal.ts";
 import { answerOf, fenceOf, type Held, MirrorAnswers } from "./mirror-answers.ts";
 import { MirrorPages } from "./mirror-pages.ts";
@@ -21,6 +20,7 @@ import { type CompileFailure, type CompiledTools, compileRecipe, compileTools, t
 import { layerZones } from "./schedule.ts";
 import { always, fencedBy, grantedFor, principal, session } from "./test/dispatch.ts";
 import { advance as elapse, budgetOf, runAt, start, withJournal } from "./test/journal-store.ts";
+import { recorded } from "./test/recorded.ts";
 import { outputOf, type ToolDefinition } from "./tool.ts";
 import { periodWindow } from "./windows.ts";
 
@@ -89,53 +89,6 @@ const scratch = async <A>(use: (file: string) => Promise<A>) => {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
-};
-
-const bodyOf = (sent: string | undefined): RecordedBody | undefined => {
-  if (sent === undefined) return undefined;
-  try {
-    return { kind: "json", value: JSON.parse(sent) };
-  } catch {
-    return { kind: "form", fields: [...new URLSearchParams(sent)].map(([name, value]) => ({ name, value })) };
-  }
-};
-
-const unquote = (value: string) => (value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value);
-
-const methods = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
-
-const recorded = (replayCase: ReplayCase) => {
-  let next = 0;
-  const sent: SessionRequest[] = [];
-  const strays: string[] = [];
-  const answer = (request: SessionRequest) =>
-    Effect.suspend((): Effect.Effect<SessionReply, ReplyLost | UpstreamChanged> => {
-      sent.push(request);
-      const cookies = Object.fromEntries(
-        Object.entries(request.cookieHeaders ?? {}).map(([header, { cookie, transform }]) => {
-          const value = replayCase.cookies?.[cookie] ?? "";
-          return [header, transform === "unquote" ? unquote(value) : value];
-        }),
-      );
-      const method = methods.find((known) => known === request.method);
-      const exchange = replayCase.exchanges[next];
-      next += 1;
-      const concrete = method === undefined ? undefined : { method, url: request.url, headers: { ...request.headers, ...cookies }, body: bodyOf(request.body) };
-      if (exchange === undefined || concrete === undefined || !matches(exchange.request, concrete)) {
-        strays.push(JSON.stringify(concrete));
-        return Effect.fail(new UpstreamChanged({ operation: request.operation }));
-      }
-      const { reply } = exchange;
-      if (reply === undefined) return Effect.fail(new ReplyLost({ operation: request.operation }));
-      const body = "text" in reply ? reply.text : "json" in reply ? JSON.stringify(reply.json) : "";
-      return Effect.succeed<SessionReply>({ status: reply.status, headers: reply.headers ?? {}, body, ...(reply.redirect === undefined ? {} : { redirect: reply.redirect }) });
-    });
-  const prepare = (request: SessionRequest) => {
-    const missing = Object.entries(request.cookieHeaders ?? {}).find(([, { cookie }]) => replayCase.cookies?.[cookie] === undefined);
-    return missing === undefined ? Effect.void : Effect.fail(new UpstreamChanged({ operation: request.operation, derived: missing[0] }));
-  };
-  const executor: Executor = { prepare, read: answer, write: answer };
-  return { executor, sent: () => [...sent], strays: () => [...strays] };
 };
 
 const grantedTools = (tools: CompiledTools) =>
