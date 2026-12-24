@@ -58,7 +58,7 @@ if (import.meta.main) {
   const recipes = new Map([[integration, Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(recipe))))]]);
   const toolbox = Effect.flatMap(end === "defect" ? Effect.sync(fail) : actionTools, (tools) => makeToolbox({ tools: [...tools, labelled, searched] }));
   const daemon = fencedDaemon(toolbox, platformAt(root).place, { target, enrolment: enrolmentOf(sourceWith([enrolled("a")]), scriptedLease(() => Effect.succeed(site.executor)).lease, recipes) });
-  if (end === "exception") setTimeout(fail, 0);
+  if (end === "exception") queueMicrotask(fail);
   if (end === "rejection") void Promise.resolve().then(fail);
   await runCommand(
     Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon.pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell)))),
