@@ -67,6 +67,19 @@ pub struct StagedTarget {
     pub sha256: String,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct Wanted<'a> {
+    pub name: &'a str,
+    pub most: u64,
+    pub known: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Document {
+    Unchanged,
+    New { bytes: Vec<u8>, sha256: String },
+}
+
 #[derive(Debug)]
 pub enum Error {
     Busy,
@@ -75,6 +88,9 @@ pub enum Error {
     Tough(Box<tough::error::Error>),
     DuplicateKey {
         role: String,
+    },
+    KeyForm {
+        keyid: String,
     },
     NoUpdaterKey,
     KeyBinding {
@@ -100,6 +116,11 @@ pub enum Error {
         expected: u64,
         actual: u64,
     },
+    TooLarge {
+        name: String,
+        most: u64,
+        length: u64,
+    },
 }
 
 impl fmt::Display for Error {
@@ -110,6 +131,7 @@ impl fmt::Display for Error {
             Self::Corrupt(error) => write!(f, "the desktop trust state is not valid JSON: {error}"),
             Self::Tough(error) => write!(f, "the release metadata does not verify: {error}"),
             Self::DuplicateKey { role } => write!(f, "the {role} role lists one public key under two key IDs"),
+            Self::KeyForm { keyid } => write!(f, "the public key {keyid} is no plain Ed25519 or P-256 key"),
             Self::NoUpdaterKey => write!(f, "the top-level targets role authorizes no {UPDATER_KEY}"),
             Self::KeyBinding { expected, actual } => write!(f, "the target {UPDATER_KEY} binds keyId to {actual:?}, and its key has {expected}"),
             Self::KeyChanged { expected, actual } => write!(
@@ -121,6 +143,7 @@ impl fmt::Display for Error {
             Self::Binding { field, expected, actual } => write!(f, "the target binds {field} to {actual:?}, and the request needs {expected}"),
             Self::NotNewer { version, installed } => write!(f, "the target version {version} is not newer than the installed {installed}"),
             Self::Length { expected, actual } => write!(f, "the staged target has {actual} bytes, and its descriptor names {expected}"),
+            Self::TooLarge { name, most, length } => write!(f, "the target {name} has {length} bytes, and at most {most} are allowed"),
         }
     }
 }
@@ -171,6 +194,47 @@ pub async fn select(
     staged
 }
 
+pub async fn document(
+    store: &Store,
+    shipped_root: &[u8],
+    transport: impl Transport + 'static,
+    repository: &Repository,
+    wanted: Wanted<'_>,
+) -> Result<Document, Error> {
+    let _lock = store.lock()?;
+    let (loaded, scratch) = cycle(store, shipped_root, transport, repository).await?;
+    commit(store, &loaded, &scratch)?;
+    contents(&loaded, wanted).await
+}
+
+async fn contents(loaded: &tough::Repository, Wanted { name, most, known }: Wanted<'_>) -> Result<Document, Error> {
+    let target = TargetName::new(name)?;
+    let absent = || Error::NoTarget(name.to_owned());
+    let descriptor = loaded.targets().signed.targets.get(&target).ok_or_else(absent)?;
+    let sha256 = hex(&descriptor.hashes.sha256);
+    if known == Some(sha256.as_str()) {
+        return Ok(Document::Unchanged);
+    }
+    let length = descriptor.length;
+    if length > most {
+        return Err(Error::TooLarge {
+            name: name.to_owned(),
+            most,
+            length,
+        });
+    }
+    let bytes = loaded.read_target(&target).await?.ok_or_else(absent)?.into_vec().await?;
+    let actual = bytes.len() as u64;
+    if actual != length {
+        return Err(Error::Length { expected: length, actual });
+    }
+    Ok(Document::New { bytes, sha256 })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 struct Verified {
     loaded: tough::Repository,
     scratch: PathBuf,
@@ -182,6 +246,18 @@ fn commit(store: &Store, loaded: &tough::Repository, scratch: &Path) -> Result<(
 }
 
 async fn verified(store: &Store, shipped_root: &[u8], transport: impl Transport + 'static, repository: &Repository) -> Result<Verified, Error> {
+    let (loaded, scratch) = cycle(store, shipped_root, transport, repository).await?;
+    let key = updater_key(&loaded).await;
+    commit(store, &loaded, &scratch)?;
+    Ok(Verified { loaded, scratch, key })
+}
+
+async fn cycle(
+    store: &Store,
+    shipped_root: &[u8],
+    transport: impl Transport + 'static,
+    repository: &Repository,
+) -> Result<(tough::Repository, PathBuf), Error> {
     let committed = store.committed()?;
     let trusted = match &committed {
         Some(state) => serde_json::to_vec(&state.root).map_err(Error::Corrupt)?,
@@ -207,9 +283,7 @@ async fn verified(store: &Store, shipped_root: &[u8], transport: impl Transport 
         keys::distinct_root(&root)?;
     }
     keys::distinct_delegations(&loaded.targets().signed)?;
-    let key = updater_key(&loaded).await;
-    commit(store, &loaded, &scratch)?;
-    Ok(Verified { loaded, scratch, key })
+    Ok((loaded, scratch))
 }
 
 fn parse_root(bytes: &[u8]) -> Result<Signed<Root>, Error> {
@@ -293,6 +367,6 @@ async fn release(store: &Store, loaded: &tough::Repository, request: &Request, k
             actual: length,
         });
     }
-    let sha256 = descriptor.hashes.sha256.iter().map(|byte| format!("{byte:02x}")).collect();
+    let sha256 = hex(&descriptor.hashes.sha256);
     Ok(StagedTarget { name, path, length, sha256 })
 }
