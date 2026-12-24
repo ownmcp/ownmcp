@@ -33,11 +33,14 @@ const signedInAs = (personOf: (account: string) => string) => {
   ).pipe(Layer.provide(layerRegistered));
 };
 
-const recipes = Layer.succeed(Recipes)({ ids: () => [...fixtureRecipes.keys()], of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.some(fixtureLogo) });
+const recipesBut = (missing?: string) => {
+  const held = new Map([...fixtureRecipes].filter(([named]) => named !== missing));
+  return Layer.succeed(Recipes)({ ids: () => [...held.keys()], of: (named) => Option.fromUndefinedOr(held.get(named)), logoOf: () => Option.some(fixtureLogo) });
+};
 
-export const enrolmentWith = (lease: AccountLease["Service"]): Enrolment => Layer.mergeAll(
+export const enrolmentWith = (lease: AccountLease["Service"], missing?: string): Enrolment => Layer.mergeAll(
   signedInAs((account) => account),
-  recipes,
+  recipesBut(missing),
   Layer.succeed(AccountLease)(lease),
 );
 
@@ -46,7 +49,7 @@ export const chromeAs = (root: string, person: string, signIn: SignIn, instrumen
     Layer.provideMerge(
       Layer.merge(
         signedInAs(() => person),
-        recipes,
+        recipesBut(),
       ),
     ),
     Layer.provide(BunServices.layer),
@@ -77,7 +80,8 @@ export const startedOn = async (root: string, enrolment: Enrolment) => {
   return { target, stop, stateOf };
 };
 
-export const startedAt = (root: string, acquire: Parameters<typeof scriptedLease>[0], retire: AccountLease["Service"]["retire"] = () => Effect.void) => startedOn(root, enrolmentWith({ ...scriptedLease(acquire).lease, retire }));
+export const startedAt = (root: string, acquire: Parameters<typeof scriptedLease>[0], retire: AccountLease["Service"]["retire"] = () => Effect.void, missing?: string) =>
+  startedOn(root, enrolmentWith({ ...scriptedLease(acquire).lease, retire }, missing));
 
 export const grantedIn = (root: string, levels: { readonly [account: string]: Level }, exceptions: ReadonlyArray<string> = []) => {
   const grant: Grant = {
