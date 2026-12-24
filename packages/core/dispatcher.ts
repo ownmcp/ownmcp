@@ -128,7 +128,7 @@ export type Limits = {
 
 export type Snapshot = { readonly limits: Limits; readonly schedule: Schedule; readonly zone: TimeZone };
 
-export class SettingsUnavailable extends Schema.TaggedError<SettingsUnavailable>()("SettingsUnavailable", {}) {}
+export class SettingsUnavailable extends Schema.TaggedError<SettingsUnavailable>()("SettingsUnavailable", { missing: Schema.optionalKey(Schema.Literal(true)) }) {}
 
 export type Settings = <A, E, R>(use: (snapshot: Snapshot) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | SettingsUnavailable, R>;
 
@@ -211,6 +211,7 @@ const attemptRejected: ToolResultError = { _tag: "AttemptRejected" };
 const toolErrorOf = (failure: Failure, lost: ToolResultError = outcomeUnknown): ToolResultError => {
   if (failure._tag === "ReplyLost") return lost;
   if (failure._tag === "Withdrawn") return grantDenied;
+  if (failure._tag === "SettingsUnavailable" && failure.missing === true) return { _tag: "StoreMissing", store: "settings" };
   if (failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return storeLocked;
   if (failure._tag === "NotDispatchable" || failure._tag === "CommittedUnreadable") return outcomeUnknown;
   if (failure._tag === "OutsideSchedule") return failure;

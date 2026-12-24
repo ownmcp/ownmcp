@@ -1,5 +1,7 @@
 import type { ClassResult, DataDeletion, HeldCause } from "@ownmcp/contracts/account-data";
 import type { IntegrationList } from "@ownmcp/contracts/grant";
+import type { MissingStore, StorageRenewal, StoreContent, UsedLimit } from "@ownmcp/contracts/storage";
+import { DateTime } from "effect";
 import { type Connected, type ConnectRequest, type Disconnected, type LeftReason, localClients, type Step, type UndoRequest } from "./clients.ts";
 
 const plain = /^[\w@%+=:,./\\-]+$/u;
@@ -122,3 +124,57 @@ export const deletionReport = ({ state, classes }: DataDeletion) => {
 
 export const integrationReport = ({ integrations }: IntegrationList) =>
   integrations.length === 0 ? "This version of OwnMCP has no sites." : paragraphs("This version of OwnMCP has these sites:", integrations.map(({ integration, label, auth }) => `  ${label} (${integration})${auth === "anonymous" ? ", needs no sign-in" : ""}`).join("\n"));
+
+const storeFile: { readonly [S in MissingStore["store"]]: string } = { journal: "storage/dispatch.sqlite", settings: "storage/settings.sqlite", accounts: "fence/fence.db" };
+
+const contents: { readonly [C in StoreContent]: string } = {
+  sent_record: "The record of what was sent. A message that was already sent can be sent a second time once the limits are free again.",
+  used_limits: "The count of used limits. Every limit then counts as used up until it resets, and nothing is sent in the first hour.",
+  site_waits: "The waits that a site asked for.",
+  repeat_guard: "The guard against sending the same content again within 10 minutes.",
+  stored_answers: "All stored answers. OwnMCP reads them from the site again.",
+  own_limits: "The limits you set. The limits of each integration apply again.",
+  working_times: "The working times and closed days. Without them, assistants can act at any time.",
+  earlier_settings: "The earlier values of these settings, so none can be restored.",
+  sign_ins: "Which sign-in and which stored data belong to each account.",
+};
+
+const minute = 60_000;
+
+const timeText = (until: DateTime.Utc) => `${new Date(Math.ceil(DateTime.toEpochMillis(until) / minute) * minute).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+const usedText = (limits: ReadonlyArray<UsedLimit>) =>
+  [...new Set(limits.map(({ account, integration }) => `${integration} (${account})`))].map((holder) => {
+    const held = limits.filter(({ account, integration }) => holder === `${integration} (${account})`);
+    return `${holder}: ${held.map(({ name, until }) => `${name ?? "all actions of a day"} until ${timeText(until)}`).join(", ")}`;
+  });
+
+const wayOn = ({ store, restartFirst }: MissingStore) => {
+  if (store === "accounts") return "This version of OwnMCP cannot start a new one.";
+  const command = run(["ownmcp", "storage", "renew", "--store", store]);
+  return restartFirst ? paragraphs("OwnMCP had this file open when it went missing. To start a new one without these, quit OwnMCP and open it again first.", command) : paragraphs("To start a new one without these:", command);
+};
+
+const reopened = "quit OwnMCP and open it again";
+
+const changesLost = `If you moved it or have a backup, put it back, then ${reopened}. A backup lacks every change made after it.`;
+
+const wayBack: { readonly [store in MissingStore["store"]]: string } = {
+  journal: `If you moved it, put it back, then ${reopened}. Everything below is then kept. Do not use an older backup: it does not know what OwnMCP sent after it, so a message could be sent a second time.`,
+  settings: changesLost,
+  accounts: changesLost,
+};
+
+const missingText = (missing: MissingStore, usedLimits: ReadonlyArray<UsedLimit>) =>
+  paragraphs(
+    `The file ${missing.file} is missing. ${wayBack[missing.store]}`,
+    indented(missing.lost.map((content) => `${contents[content]}${content === "used_limits" ? usedText(usedLimits).map((line) => `\n  ${line}`).join("") : ""}`).join("\n")),
+    wayOn(missing),
+  );
+
+export const renewalReport = ({ renewed, missing, usedLimits }: StorageRenewal) => {
+  const rest = missing.map((held) => missingText(held, usedLimits));
+  if (renewed === null) return rest.length === 0 ? `No file of OwnMCP is missing. Nothing was changed. If you just put a file back, ${reopened}.` : paragraphs(...rest, "Nothing was changed.");
+  const used = renewed === "journal" && usedLimits.length > 0 ? [paragraphs("These limits count as used up:", indented(usedText(usedLimits).join("\n")))] : [];
+  return paragraphs(`OwnMCP started a new file ${storeFile[renewed]}.`, ...used, ...rest);
+};

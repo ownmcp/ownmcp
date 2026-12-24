@@ -450,6 +450,7 @@ const dayOf = async ({ ask }: Engine) => {
 };
 
 const stopped = async (disk: Disk) => {
+  await inRegistry(disk.root, (registry) => registry.enrol(freshSelector(), "site", "one"));
   const first = await running(disk);
   await first.ask("tool call", calls.write);
   const { revision } = await dayOf(first);
@@ -492,7 +493,7 @@ describe("a store whose file the start did not open", () => {
       const back = await next.ask("tool call", calls.write);
       const kept = await dayOf(next);
       await next.stop();
-      expect({ gone: gone.map((answers) => [answers.call, answers[store]]), whileGone, back, kept, messages: messages + next.site.mutations() }).toEqual({ gone: [["StoreLocked", "StoreLocked"], ["StoreLocked", "StoreLocked"]], whileGone: { ...before, [store]: undefined }, back: receipt, kept: day, messages: 1 });
+      expect({ gone: gone.map((answers) => [answers.call, answers[store]]), whileGone, back, kept, messages: messages + next.site.mutations() }).toEqual({ gone: [["StoreMissing", "StoreMissing"], ["StoreMissing", "StoreMissing"]], whileGone: { ...before, [store]: undefined }, back: receipt, kept: day, messages: 1 });
     });
 
   const rowsOf = (causes: ReadonlyArray<StartCause>) => lostStores.flatMap((store) => causes.map(([cause, hinder]) => [store, cause, hinder] as const));

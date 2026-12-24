@@ -1,13 +1,15 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
+import type { MissingStore, ReclaimReceipt, StorageReclaim, StorageRenew, StorageRenewal, StorageShown } from "@ownmcp/contracts/storage";
 import { grantDenied, managesAccount } from "@ownmcp/core/grant";
 import { type Admit, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
-import { Effect, Option } from "effect";
+import { Clock, Effect, Option } from "effect";
+import { Installed } from "./accounts.ts";
 import { Accounts } from "./admission.ts";
 import { listAccounts } from "./catalog-actions.ts";
 import { Mirror, type MirrorState, storeLockedBy } from "./daemon.ts";
-import { resumed } from "./platform.ts";
+import { DeviceStores, resumed } from "./platform.ts";
 import { Principal, Profiles, stdio } from "./profiles.ts";
+import { usedUpByRenewal } from "./settings.ts";
 
 const notReported = { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } as const;
 
@@ -53,4 +55,32 @@ export const reclaimStorage = ({ selections }: StorageReclaim) =>
     }
     if (mirror._tag === "Unavailable") return yield* Effect.fail(storeLockedBy(mirror.cause));
     return yield* mirror.storage.reclaim(selections, admit);
+  });
+
+const lostWith: { readonly [S in MissingStore["store"]]: MissingStore["lost"] } = {
+  journal: ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers"],
+  settings: ["own_limits", "working_times", "earlier_settings"],
+  accounts: ["sign_ins"],
+};
+
+const usedLimits = Effect.gen(function* () {
+  const { known, integrationOf } = yield* Installed;
+  const accounts = yield* Effect.orElseSucceed(known, () => []);
+  const now = yield* Clock.currentTimeMillis;
+  return accounts.flatMap(({ account, integration }) =>
+    Option.match(integrationOf(integration), { onNone: () => [], onSome: ({ recipe }) => usedUpByRenewal(recipe.document.limits, now).map((limit) => ({ account, integration, ...limit })) }),
+  );
+});
+
+export const renewStorage = ({ store }: StorageRenew) =>
+  Effect.gen(function* () {
+    if ((yield* Principal)._tag !== "Owner") return yield* Effect.fail(grantDenied);
+    const stores = yield* Effect.serviceOption(DeviceStores);
+    if (Option.isNone(stores)) return yield* Effect.fail(storeLockedBy(undefined));
+    const { resume, missing, renew } = stores.value;
+    yield* resume;
+    if (store !== undefined) yield* renew(store);
+    const left = yield* missing;
+    const ofJournal = store === "journal" || left.some((held) => held.store === "journal");
+    return { renewed: store ?? null, missing: left.map((held) => ({ ...held, lost: lostWith[held.store] })), usedLimits: ofJournal ? yield* usedLimits : [] } satisfies StorageRenewal;
   });
