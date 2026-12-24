@@ -1,5 +1,6 @@
 import { appendFile } from "node:fs/promises";
 import { client, field, type Get, GitHubError, isObject, pages, type Post, readEvent, workflowText } from "./github.ts";
+import { testedOnce } from "./mac-requests.ts";
 import { inRepository, isMember, isTrain, type Members, readMembers } from "./train-merges.ts";
 
 type Shape = readonly string[];
@@ -70,8 +71,8 @@ const runsOf = async (get: Get, repo: string, head: string, workflow: string): P
   return runs.toSorted((a, b) => b.id - a.id);
 };
 
-const jobsOf = async (get: Get, repo: string, run: number): Promise<readonly Listed[]> =>
-  (await pages(get, `repos/${repo}/actions/runs/${run}/jobs?filter=latest&per_page=100`, (body) => field(body, "jobs"))).map((job): Listed => {
+const jobsOf = async (get: Get, repo: string, run: number, judged = (jobs: readonly unknown[]): readonly unknown[] => jobs): Promise<readonly Listed[]> =>
+  judged(await pages(get, `repos/${repo}/actions/runs/${run}/jobs?filter=latest&per_page=100`, (body) => field(body, "jobs"))).map((job): Listed => {
     const id = field(job, "id");
     const name = field(job, "name");
     const conclusion = field(job, "conclusion");
@@ -103,7 +104,7 @@ const latestRun = async (get: Get, repo: string, head: string, { workflow }: Che
   return runs[0];
 };
 
-const completedJobs = async (get: Get, repo: string, run: Run | undefined): Promise<readonly Job[]> => (run?.status === "completed" ? jobsOf(get, repo, run.id) : []);
+const completedJobs = async (get: Get, repo: string, run: Run | undefined): Promise<readonly Job[]> => (run?.status === "completed" ? jobsOf(get, repo, run.id, testedOnce) : []);
 
 const evaluateRun = (workflow: string, run: Run | undefined, completed: (run: Run) => Verdict): Verdict => {
   if (run === undefined) return { state: "pending", summary: `${workflow} has no run on this commit yet.` };
@@ -117,7 +118,7 @@ const evaluateCheck = async (get: Get, repo: string, head: string, check: Check)
   return evaluateRun(check.workflow, run, () => verdict(check, jobs));
 };
 
-const besidesPlatform = (job: Job): boolean => job.name.startsWith("platform / ") && job.name !== inPlatform && skipped(job);
+const besidesPlatform = (job: Job): boolean => /^platform( [23])? \/ /u.test(job.name) && job.name !== inPlatform && skipped(job);
 
 const passedOn = (job: Job): Job => ({ ...job, conclusion: "success" });
 

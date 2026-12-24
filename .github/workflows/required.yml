@@ -31,6 +31,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/github.ts
+            scripts/mac-requests.ts
             scripts/required.ts
             scripts/train-merges.ts
           sparse-checkout-cone-mode: false
