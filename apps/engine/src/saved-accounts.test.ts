@@ -10,11 +10,12 @@ import type { CatalogError } from "@ownmcp/contracts/errors";
 import { removedWith } from "@ownmcp/mirror/credential";
 import { makeEraser, mirrorClass } from "@ownmcp/mirror/erase";
 import { Deferred, Effect, Exit, Fiber, Layer, Option, Result } from "effect";
+import { budgetOf, writeOf } from "../../../packages/core/test/journal-store.ts";
 import { scratch } from "../test/harness.ts";
 import { fileCredentials, markerBody } from "../test/mirror-start.ts";
 import { fixtureRecipe, fixtureRecipes, integration, platformAt, runDaemon, testEndpoint } from "../test/platform-engine.ts";
 import { connect, type Cut, cutting, type Engine, engineAt, foldersIn, inFenceFile, keysIn, personOf, prepareFor, type Seams, signedInAs, signIn, siteScope, storesIn } from "../test/saved-accounts.ts";
-import { registryFile } from "./account-registry.ts";
+import { freshSelector, registryFile } from "./account-registry.ts";
 import { Recipes } from "./accounts.ts";
 import { layerCandidates } from "./candidates.ts";
 import { layerChromeLease } from "./lease.ts";
@@ -684,6 +685,93 @@ const handedOver = async (root: string) => {
   await engine.close();
   return folder;
 };
+
+describe("a new account of a site with deleted ones", () => {
+  const { origin } = writeOf();
+  const until = Date.now() + 3_600_000;
+  const rowIn = async (engine: Engine, site: string, ...events: ReadonlyArray<"Disconnect" | "Forget" | "Erase">) => {
+    const account = freshSelector();
+    await engine.run(engine.registry.enrol(account, site, "several"));
+    for (const _tag of events) await engine.run(engine.registry.apply(account, { _tag }));
+    return account;
+  };
+  const spend = (engine: Engine, account: string, requests: number) => engine.journal((journal) => journal.admit(budgetOf(), writeOf({ account, requests, identity: account })));
+  const seenBy = (engine: Engine, account: string) =>
+    engine.journal((journal) =>
+      Effect.map(Effect.all([journal.balances(account, budgetOf(), { class: "message", route: "send" }), Effect.result(journal.cooled(account, origin))]), ([{ day }, cooled]) => ({ spent: day.spent, held: Result.isFailure(cooled) })),
+    );
+
+  test("counts what the deleted ones have spent and waits as long as they had to, also after one whose last files are still there or that the registry still calls disconnected, and leaves out every other account", async () => {
+    const root = scratch("saved-limits");
+    const engine = await started(root);
+    await engine.run(engine.saved.prepare(integration));
+    const deleted = await rowIn(engine, integration, "Disconnect", "Erase");
+    const deleting = await rowIn(engine, integration, "Disconnect", "Forget");
+    const forgotten = await rowIn(engine, integration, "Disconnect");
+    const disconnected = await connect(root, engine, "cat");
+    await engine.run(engine.registry.apply(disconnected, { _tag: "Disconnect" }));
+    const others = [await rowIn(engine, integration), disconnected, await rowIn(engine, "other-site", "Disconnect", "Erase")];
+    await spend(engine, deleted, 3);
+    await spend(engine, deleting, 2);
+    await spend(engine, forgotten, 1);
+    for (const account of others) await spend(engine, account, 7);
+    await engine.journal((journal) => journal.coolDown(deleted, origin, { until, untilOrigin: "provider" }));
+    const first = await connect(root, engine, "ann");
+    const second = await connect(root, engine, "bob");
+    expect({ first: await seenBy(engine, first), second: (await seenBy(engine, second)).spent }).toEqual({ first: { spent: 6, held: true }, second: 0 });
+  });
+
+  test("passes them by when a disconnected account comes back, which keeps exactly its own count", async () => {
+    const root = scratch("saved-limits-back");
+    const engine = await started(root);
+    const ann = await connect(root, engine, "ann");
+    await spend(engine, ann, 2);
+    await engine.run(engine.registry.apply(ann, { _tag: "Disconnect" }));
+    await spend(engine, await rowIn(engine, integration, "Disconnect", "Erase"), 3);
+    const back = await connect(root, engine, "ann");
+    expect({ back, spent: (await seenBy(engine, back)).spent, bob: (await seenBy(engine, await connect(root, engine, "bob"))).spent }).toEqual({ back: ann, spent: 2, bob: 3 });
+  });
+
+  test("leaves the count of an account that was deleted during its sign-in to the next new one", async () => {
+    const root = scratch("saved-limits-between");
+    let late: string | undefined;
+    const engine = await started(root, {
+      registry: (held) => ({ ...held, enrol: (...given) => Effect.tap(held.enrol(...given), () => (late === undefined || given[0] === late ? Effect.void : Effect.orDie(Effect.andThen(held.apply(late, { _tag: "Disconnect" }), held.apply(late, { _tag: "Erase" }))))) }),
+    });
+    await engine.run(engine.saved.prepare(integration));
+    await spend(engine, await rowIn(engine, integration, "Disconnect", "Erase"), 3);
+    const leaving = await rowIn(engine, integration);
+    await spend(engine, leaving, 4);
+    late = leaving;
+    const first = await seenBy(engine, await connect(root, engine, "ann"));
+    late = undefined;
+    expect({ first: first.spent, next: (await seenBy(engine, await connect(root, engine, "bob"))).spent }).toEqual({ first: 3, next: 4 });
+  });
+
+  test("counts them too when a sign-in before it was refused", async () => {
+    const root = scratch("saved-limits-refused");
+    const engine = await started(root);
+    await connect(root, engine, "ann");
+    await spend(engine, await rowIn(engine, integration, "Disconnect", "Erase"), 3);
+    const refused = await engine.publish(await prepareFor(root, engine, "bob"), "bob", "one");
+    expect({ refused, bob: (await seenBy(engine, await connect(root, engine, "bob"))).spent }).toEqual({ refused: { _tag: "Refused", reason: "limit" }, bob: 3 });
+  });
+
+  test("never counts less when the engine ends right after the registry holds it", async () => {
+    const root = scratch("saved-limits-cut");
+    let dying = false;
+    const cut = await started(root, { registry: (held) => ({ ...held, enrol: (...given) => Effect.tap(held.enrol(...given), () => (dying ? Effect.die(new Error("The process is gone.")) : Effect.void)) }) });
+    await cut.run(cut.saved.prepare(integration));
+    await spend(cut, await rowIn(cut, integration, "Disconnect", "Erase"), 3);
+    const prepared = await prepareFor(root, cut, "ann");
+    dying = true;
+    await cut.run(Effect.exit(cut.saved.publish(prepared, personOf("ann"), "several")));
+    await cut.close();
+    const again = await started(root);
+    await again.settle(prepared.folder);
+    expect(await seenBy(again, prepared.folder)).toEqual({ spent: 3, held: false });
+  });
+});
 
 describe("a folder that is to be removed", () => {
   test("stays when it belongs to a connected account", async () => {
