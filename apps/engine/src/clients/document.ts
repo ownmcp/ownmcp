@@ -135,6 +135,17 @@ export const decodeDocument = (format: Format, text: string): Decoded => {
   return { _tag: "Decoded", entry: withoutDefaults(servers[alias]) };
 };
 
+export const commandOf = (entry: Json | undefined) => (isObject(entry) ? entry["command"] : undefined);
+
+export const argumentAfter = (entry: Json | undefined, flag: string) => {
+  const args: ReadonlyArray<Json> = isObject(entry) && Array.isArray(entry["args"]) ? entry["args"] : [];
+  const joined = `${flag}=`;
+  const at = args.findIndex((argument) => argument === flag || (typeof argument === "string" && argument.startsWith(joined)));
+  const found = args[at];
+  if (found === flag) return args[at + 1];
+  return typeof found === "string" ? found.slice(joined.length) : undefined;
+};
+
 const canonical = (value: Json): Json => {
   if (Array.isArray(value)) return value.map(canonical);
   if (isObject(value)) return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key] ?? null)]));
@@ -148,6 +159,8 @@ export const digestOf = (bytes: Uint8Array) => createHash("sha256").update(bytes
 const tomlString = (text: string) => JSON.stringify(text).replace(/\u007f/gu, "\\u007F");
 
 const tomlValue = (value: Json): string => (Array.isArray(value) ? `[${value.map(tomlValue).join(", ")}]` : typeof value === "string" ? tomlString(value) : JSON.stringify(value));
+
+export const argumentsText = (format: Format, args: ReadonlyArray<string>) => (format.format === "json" ? `"args": [${args.map((argument) => JSON.stringify(argument)).join(", ")}]\n` : `args = ${tomlValue([...args])}\n`);
 
 export const entryText = (format: Format, entry: { readonly [name: string]: Json }) => {
   const [table, alias] = format.key;

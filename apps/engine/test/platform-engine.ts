@@ -40,6 +40,7 @@ import { connect, Transport } from "../src/transport.ts";
 import { type AccountId, makeState, pageSizes } from "../../../fixtures/site/state.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
 import { fileCredentials, keyFile, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
+import { installationAt, stdioAt } from "./stdio-arguments.ts";
 
 export const fixtureStores = storesFor("linux");
 
@@ -220,6 +221,7 @@ export const withSettings = <A, E>(root: string, use: (stores: SettingStores) =>
 export const testEndpoint = (directory: string): Endpoint => (process.platform === "win32" ? pipeOf(`ownmcp-test-${crypto.randomUUID()}`, currentUserSid()) : socketIn(directory));
 
 export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment, clock?: Clock.Clock) => {
+  servesFrom(target, place.installation);
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const logs: Array<string> = [];
   const announced = Promise.withResolvers<void>();
@@ -542,10 +544,20 @@ const mcpMeta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.m
 
 export type McpReply = { readonly id: number; readonly result?: { readonly [key: string]: Schema.Json }; readonly error?: { readonly code: number; readonly message: string } };
 
+const dataServedAt = new Map<string, string>();
+
+export const servesFrom = (target: Endpoint, data: string) => void dataServedAt.set(target.path, data);
+
+const installationServedAt = (target: Endpoint) => {
+  const data = dataServedAt.get(target.path);
+  if (data === undefined) throw new Error(`No data directory is known for the engine on ${target.path}.`);
+  return installationAt(data);
+};
+
 export const mcpAt = async (target: Endpoint, profile: string, capabilities: Schema.JsonObject = {}) => {
   const duplex = await Effect.runPromise(connect(target));
   if (duplex === "absent") throw new Error("The daemon does not listen.");
-  await duplex.write(preface("mcp", profile));
+  await duplex.write(preface("mcp", profile, installationServedAt(target)));
   const waiting = new Map<number, (reply: McpReply) => void>();
   const notices: Array<string> = [];
   const reader = duplex.readable.getReader();
@@ -605,8 +617,8 @@ export const cliChild = async (env: ChildEnvironment, args: ReadonlyArray<string
   return { exitCode, output: stdout.trim() === "" ? undefined : JSON.parse(stdout) };
 };
 
-export const stdioChild = async (env: ChildEnvironment, profile: string) => {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [engineEntry, "stdio", "--client-profile", profile], env: { ...env }, stderr: "pipe" });
+export const stdioChild = async (env: ChildEnvironment, data: string, profile: string) => {
+  const transport = new StdioClientTransport({ command: process.execPath, args: [engineEntry, ...stdioAt(data, profile)], env: { ...env }, stderr: "pipe" });
   const client = new Client({ name: `ownmcp-${profile}`, version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await client.connect(transport);
   return client;
@@ -709,7 +721,7 @@ export const entryEngine = async (made: () => string, accounts: ReadonlyArray<En
   await daemon.announced;
   const clients: Array<Client> = [];
   const stdio = async (profile: string) => {
-    const client = await stdioChild(env, profile);
+    const client = await stdioChild(env, root, profile);
     clients.push(client);
     return client;
   };
