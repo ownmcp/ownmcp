@@ -19,11 +19,12 @@ const shellSide = Effect.gen(function* () {
   const feed = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
   const input = new ReadableStream<Uint8Array>({ start: (controller) => feed.resolve(controller) });
   const written: string[] = [];
-  const { shell } = yield* supervisorChannelOver({ input: () => input, output: async (bytes) => void written.push(typeof bytes === "string" ? bytes : decoder.decode(bytes)) });
+  const { channel, shell } = yield* supervisorChannelOver({ input: () => input, output: async (bytes) => void written.push(typeof bytes === "string" ? bytes : decoder.decode(bytes)) });
   const controller = yield* Effect.promise(() => feed.promise);
   const lines = () => written.join("").split("\n").filter((line) => line !== "");
   const request = () => lines().map((line) => (line.startsWith("{") ? (JSON.parse(line) as { readonly id?: unknown }) : {})).find((frame) => frame.id !== undefined);
   return {
+    channel,
     shell,
     lines,
     request,
@@ -47,9 +48,9 @@ describe("the control frames of the supervisor channel", () => {
   });
 
   test.each([
-    ["keeps a later call when the shell answers each Effect ping with Effect's pong", true, true],
-    ["loses a later call with OutcomeUnknown when the shell leaves Effect's pings unanswered", false, { _tag: "OutcomeUnknown" }],
-  ])("%s", async (_, answering, expected) => {
+    ["keeps a later call when the shell answers each Effect ping with Effect's pong", true],
+    ["keeps a later call when the shell leaves Effect's pings unanswered", false],
+  ])("%s", async (_, answering) => {
     const result = await Effect.gen(function* () {
       const side = yield* shellSide;
       for (const _ of [1, 2, 3]) {
@@ -63,7 +64,29 @@ describe("the control frames of the supervisor channel", () => {
       if (request !== undefined) yield* side.send(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { enabled: true } })}\n`);
       return { answer: yield* Fiber.join(call), pings: side.lines().filter((line) => line === effectPing).length, plainPongs: side.lines().filter((line) => line === "pong").length };
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
-    expect(result).toEqual({ answer: expected, pings: answering ? 3 : 1, plainPongs: 0 });
+    expect(result).toEqual({ answer: true, pings: 3, plainPongs: 0 });
+  });
+
+  test.each([
+    ["6 s", 6],
+    ["2 minutes", 120],
+  ])("a pong %s late leaves the running write its result and the engine running", async (_, late) => {
+    const seen = await Effect.gen(function* () {
+      const side = yield* shellSide;
+      let ended = false;
+      yield* Effect.forkChild(Effect.andThen(side.channel.ended, Effect.sync(() => void (ended = true))));
+      yield* TestClock.adjust("5 seconds");
+      yield* settle;
+      const write = yield* Effect.forkChild(outcome(side.shell.setAutostart(true)));
+      yield* settle;
+      for (let second = 0; second < late; second += 1) {
+        yield* TestClock.adjust("1 second");
+        yield* settle;
+      }
+      yield* side.send(`${effectPong}\n${JSON.stringify({ jsonrpc: "2.0", id: side.request()?.id, result: { enabled: true } })}\n`);
+      return { written: yield* Fiber.join(write), ended };
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
+    expect(seen).toEqual({ written: true, ended: false });
   });
 });
 
