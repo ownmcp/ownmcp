@@ -1,0 +1,209 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { sha256 } from "../tuf/metadata.ts";
+import { onlineKey, type Ring, ringOf, rootOf, writeRoots, writeSource } from "./keys.fixture.ts";
+import { release, renew } from "./sign.ts";
+import { baseOf, sizeLimit } from "./site.ts";
+
+const cleanups: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
+});
+
+const registry = async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-site-"));
+  cleanups.push(() => rm(folder, { recursive: true, force: true }));
+  const now = Date.now();
+  const ring = ringOf();
+  const [tree, roots] = [path.join(folder, "served"), path.join(folder, "roots")];
+  const first = rootOf(1, ring, [ring.root[0], ring.root[1]], now);
+  await writeRoots(roots, [first]);
+  const next = rootOf(2, ring, [ring.root[0], ring.root[1]], now, first);
+  const recipes = await writeSource(folder, "Synthetic.");
+  const publish = async (at = now) => release({ tree, registry: folder, sha256: sha256(recipes), base: await baseOf(tree), keys: { recipes: ring.recipes.signer, freshness: ring.freshness.signer }, now: at });
+  const replace = async () => {
+    const other: Ring = { ...ring, recipes: onlineKey(), freshness: onlineKey() };
+    await writeRoots(roots, [first, rootOf(2, other, [ring.root[0], ring.root[1]], now, first)]);
+    await release({ tree, registry: folder, sha256: sha256(recipes), base: await baseOf(tree), keys: { recipes: other.recipes.signer, freshness: other.freshness.signer }, now });
+  };
+  return { folder, tree, roots, recipes, replace, publish, freshness: ring.freshness.signer, rotate: () => writeRoots(roots, [first, next]) };
+};
+
+const serve = (answer: (name: string) => Response | Promise<Response>) => {
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => answer(new URL(request.url).pathname.replace(/^\/1\//u, "")) });
+  cleanups.push(() => server.stop(true));
+  return `http://127.0.0.1:${server.port}/1/`;
+};
+
+const run = async (...args: readonly string[]) => {
+  const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "site.ts"), ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [stdout, exitCode] = await Promise.all([child.stdout.text(), child.exited]);
+  return { stdout, exitCode };
+};
+
+describe("the served file", () => {
+  test("is loaded through the metadata, is empty when nothing is served, never holds what no reviewed root signed, and fails without an answer", async () => {
+    const [{ folder, tree, roots, publish, recipes }, foreign] = await Promise.all([registry(), registry()]);
+    await Promise.all([publish(), foreign.publish()]);
+    const other = serve(async (name) => new Response(Bun.file(path.join(foreign.tree, "1", name))));
+    const mixed = serve(async (name) => new Response(Bun.file(path.join(name.endsWith("root.json") ? tree : foreign.tree, "1", name))));
+    const swapped = serve(async (name) => (name.startsWith("targets/") ? new Response("{}") : new Response(Bun.file(path.join(tree, "1", name)))));
+    const whole = serve(async (name) => new Response(Bun.file(path.join(tree, "1", name))));
+    const none = serve(() => new Response("Not found", { status: 404 }));
+    const broken = serve((name) => (name === "metadata/timestamp.json" ? new Response("{}") : new Response("", { status: 404 })));
+    const down = serve(() => new Response("", { status: 503 }));
+    const seen = await Promise.all(
+      Object.entries({ whole, none, broken, other, mixed, swapped, down }).map(async ([name, address]) => {
+        const file = path.join(folder, `${name}.json`);
+        const { exitCode } = await run("download", address, roots, file);
+        return [name, exitCode, await readFile(file, "utf8").catch(() => "absent")];
+      }),
+    );
+    expect(seen).toEqual([
+      ["whole", 0, Buffer.from(recipes).toString()],
+      ["none", 0, ""],
+      ["broken", 0, "unreadable"],
+      ["other", 0, "unreadable"],
+      ["mixed", 0, "unreadable"],
+      ["swapped", 0, "unreadable"],
+      ["down", 1, "absent"],
+    ]);
+  });
+
+  test("is not loaded above the size limit", async () => {
+    const { folder, tree, roots, publish } = await registry();
+    await publish();
+    const address = serve(async (name) => (name.startsWith("targets/") ? new Response(new Uint8Array(sizeLimit + 1)) : new Response(Bun.file(path.join(tree, "1", name)))));
+    const file = path.join(folder, "large.json");
+    const { exitCode } = await run("download", address, roots, file);
+    expect({ exitCode, text: await readFile(file, "utf8") }).toEqual({ exitCode: 0, text: "unreadable" });
+  });
+});
+
+test("a timestamp is too old three days after its signature", async () => {
+  const { tree, publish } = await registry();
+  const age = async (days: number) => {
+    await rm(tree, { recursive: true, force: true });
+    await publish(Date.now() - days * 86_400_000);
+    return (await run("age", serve(async (name) => new Response(Bun.file(path.join(tree, "1", name)))), "3")).exitCode;
+  };
+  expect([await age(0), await age(2.9), await age(3.1)]).toEqual([0, 0, 1]);
+});
+
+test("a candidate is news before the first release, with another file and with a new root, and is none when both are served", async () => {
+  const { folder, tree, roots, recipes, publish, rotate } = await registry();
+  const [same, other] = [path.join(folder, "same.json"), path.join(folder, "other.json")];
+  await Promise.all([Bun.write(same, recipes), Bun.write(other, `${Buffer.from(recipes).toString()}\n`)]);
+  const news = async (file: string) => (await run("news", tree, roots, file)).stdout;
+  const before = [(await run("base", tree)).stdout, await news(same)];
+  await publish();
+  const after = [await news(same), await news(other)];
+  await rotate();
+  expect({ before, after, rotated: await news(same) }).toEqual({ before: ["base=none\n", "news=true\n"], after: ["news=false\n", "news=true\n"], rotated: "news=true\n" });
+});
+
+test("a tree with a change that no key signed is news, and has a base of its own while it is unreadable", async () => {
+  const { folder, tree, roots, recipes, publish } = await registry();
+  await publish();
+  const same = path.join(folder, "same.json");
+  await Bun.write(same, recipes);
+  const metadata = path.join(tree, "1", "metadata");
+  const snapshot = path.join(metadata, (await readdir(metadata)).find((name) => name.endsWith(".snapshot.json")) ?? "");
+  const text = await readFile(snapshot, "utf8");
+  const news = async () => (await run("news", tree, roots, same)).stdout;
+  const whole = await news();
+  await writeFile(snapshot, text.replace('"expires"', '"expired"'));
+  const changed = await news();
+  await writeFile(snapshot, "{");
+  expect({ whole, changed, unreadable: [await news(), (await run("base", tree)).stdout] }).toEqual({ whole: "news=false\n", changed: "news=true\n", unreadable: ["news=true\n", "base=unreadable\n"] });
+});
+
+test("a tree that is older than the public state or not whole is neither renewed nor deployed, and only a release repairs a public state that nobody signed", async () => {
+  const [{ folder, tree, roots, publish, rotate, freshness }, foreign] = await Promise.all([registry(), registry()]);
+  const [earlier, extra, rotated, grafted] = ["earlier", "extra", "rotated", "grafted"].map((name) => path.join(folder, name));
+  await publish(Date.now() - 60_000);
+  await cp(tree, earlier ?? "", { recursive: true });
+  await publish(Date.now() - 30_000);
+  await cp(tree, extra ?? "", { recursive: true });
+  await writeFile(path.join(extra ?? "", "index.html"), "foreign");
+  await foreign.publish();
+  await rotate();
+  await cp(tree, rotated ?? "", { recursive: true });
+  await cp(earlier ?? "", grafted ?? "", { recursive: true });
+  for (const held of [rotated, grafted]) await cp(path.join(roots, "2.root.json"), path.join(held ?? "", "1", "metadata", "2.root.json"));
+  const renewed = path.join(folder, "renewed");
+  await cp(tree, renewed, { recursive: true });
+  await renew(renewed, folder, freshness, Date.now());
+  const from = (held = "") =>
+    serve(async (name) => {
+      const file = Bun.file(path.join(held, "1", name));
+      return (await file.exists()) ? new Response(file) : new Response("Not found", { status: 404 });
+    });
+  const uses = (held = "", address: string) => Promise.all(["renew", "deploy"].map(async (use) => (await run("check", use, held, address, roots)).exitCode));
+  expect({
+    rolledBack: await uses(earlier, from(tree)),
+    rolledBackRoot: await uses(tree, from(rotated)),
+    grafted: await uses(grafted, from(tree)),
+    dayBefore: await uses(tree, from(renewed)),
+    extra: await uses(extra, from(tree)),
+    same: await uses(tree, from(tree)),
+    ahead: await uses(tree, from(earlier)),
+    aheadRoot: await uses(rotated, from(tree)),
+    none: await uses(tree, from(path.join(folder, "none"))),
+    foreign: await uses(tree, from(foreign.tree)),
+    down: await uses(
+      tree,
+      serve(() => new Response("", { status: 503 })),
+    ),
+  }).toEqual({ rolledBack: [1, 1], rolledBackRoot: [1, 1], grafted: [1, 1], dayBefore: [1, 1], extra: [1, 1], same: [0, 0], ahead: [0, 0], aheadRoot: [0, 0], none: [1, 0], foreign: [1, 0], down: [1, 1] });
+});
+
+test("a state that a replaced key signed for the far future does not hold the next release up", async () => {
+  const { folder, tree, roots, publish, replace } = await registry();
+  await publish(Date.now() + 300 * 86_400_000);
+  const stolen = path.join(folder, "stolen");
+  await cp(tree, stolen, { recursive: true });
+  await rm(tree, { recursive: true, force: true });
+  await replace();
+  const address = serve(async (name) => {
+    const file = Bun.file(path.join(stolen, "1", name));
+    return (await file.exists()) ? new Response(file) : new Response("Not found", { status: 404 });
+  });
+  expect((await run("check", "deploy", tree, address, roots)).exitCode).toBe(0);
+});
+
+test("the days until the devices refuse the registry come from the public state, and from the served tree while nothing signed is public", async () => {
+  const [{ folder, tree, roots, publish }, foreign] = await Promise.all([registry(), registry()]);
+  const from = (held: string) =>
+    serve(async (name) => {
+      const file = Bun.file(path.join(held, "1", name));
+      return (await file.exists()) ? new Response(file) : new Response("Not found", { status: 404 });
+    });
+  const [earlier, expired, none] = ["earlier", "expired", "none"].map((name) => path.join(folder, name));
+  await publish(Date.now() - 15 * 86_400_000);
+  await cp(tree, expired ?? "", { recursive: true });
+  await publish(Date.now() - 4 * 86_400_000);
+  await cp(tree, earlier ?? "", { recursive: true });
+  await publish(Date.now() - 86_400_000 / 2);
+  await foreign.publish();
+  const left = async (held = "", address: string) => (await run("left", held, address, roots)).stdout.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/u, "<date>");
+  const absent = "The public address serves nothing that a reviewed root signed, so a new device gets no recipe now.";
+  expect({
+    open: await left(tree, from(earlier ?? "")),
+    expired: await left(tree, from(expired ?? "")),
+    foreign: await left(tree, from(foreign.tree)),
+    down: await left(
+      earlier,
+      serve(() => new Response("", { status: 503 })),
+    ),
+    nothing: await left(none, from(none ?? "")),
+  }).toEqual({
+    open: "Devices accept the last signed state for 10.0 more days, until <date>.\n",
+    expired: "Devices refuse the registry since <date>.\n",
+    foreign: `${absent} Devices accept the last signed state for 13.5 more days, until <date>.\n`,
+    down: `${absent} Devices accept the last signed state for 10.0 more days, until <date>.\n`,
+    nothing: `${absent} The branch served holds no signed state either. Start publish.yml by hand.\n`,
+  });
+});

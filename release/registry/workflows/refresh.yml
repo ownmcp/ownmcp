@@ -1,0 +1,156 @@
+name: refresh
+
+on:
+  schedule:
+    - cron: "43 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OWNMCP_SHA: "0000000000000000000000000000000000000000"
+  ADDRESS: https://registry.ownmcp.dev/1/
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  renew:
+    name: renew
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: registry-refresh
+    permissions:
+      contents: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: registry
+          persist-credentials: false
+      - name: Check out the served tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: served
+          path: served
+          persist-credentials: false
+      - name: Check out the pinned tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ownmcp/ownmcp
+          ref: ${{ env.OWNMCP_SHA }}
+          path: ownmcp
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - name: Require one pin of the tools in every workflow, on main of ownmcp/ownmcp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pins=$(grep --recursive --no-filename 'OWNMCP_SHA:' registry/.github/workflows | sort --unique)
+          if [ "$pins" != "  OWNMCP_SHA: \"$OWNMCP_SHA\"" ]; then
+            echo "::error::The workflows do not all name $OWNMCP_SHA."
+            exit 1
+          fi
+          status=$(gh api "repos/ownmcp/ownmcp/compare/main...$OWNMCP_SHA" --jq .status)
+          case "$status" in
+            behind | identical) ;;
+            *) echo "::error::$OWNMCP_SHA is not on main of ownmcp/ownmcp."; exit 1 ;;
+          esac
+      - name: Refuse a served tree that no release signed or that is older than the public one
+        run: bun --no-install ownmcp/release/registry/site.ts check renew served "$ADDRESS" registry/roots
+      - name: Sign a new timestamp.json
+        env:
+          REGISTRY_FRESHNESS_KEY: ${{ secrets.REGISTRY_FRESHNESS_KEY }}
+        run: bun --no-install ownmcp/release/registry/sign.ts renew served registry
+      - name: Push the signed tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git -C served add 1/metadata/timestamp.json
+          git -C served -c user.name=registry -c user.email=registry@users.noreply.github.com commit --quiet --message "chore: Renew timestamp.json"
+          git -C served -c credential.helper= -c credential.helper='!gh auth git-credential' push origin HEAD:refs/heads/served
+
+  deploy:
+    name: deploy
+    needs: renew
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment: github-pages
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: registry
+          persist-credentials: false
+      - name: Check out the served tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: served
+          path: served
+          persist-credentials: false
+      - name: Check out the pinned tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ownmcp/ownmcp
+          ref: ${{ env.OWNMCP_SHA }}
+          path: ownmcp
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - name: Refuse a served tree that no release signed or that is older than the public one
+        run: bun --no-install ownmcp/release/registry/site.ts check deploy served "$ADDRESS" registry/roots
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: served
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  expiry:
+    name: expiry
+    needs: deploy
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: registry
+          persist-credentials: false
+      - name: Check out the served tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: served
+          path: served
+          persist-credentials: false
+      - name: Check out the pinned tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ownmcp/ownmcp
+          ref: ${{ env.OWNMCP_SHA }}
+          path: ownmcp
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+      - name: Show for how many days the devices accept the registry
+        run: bun --no-install ownmcp/release/registry/site.ts left served "$ADDRESS" registry/roots | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Fail while recipes have fewer than 60 days left or the root fewer than 120
+        run: bun --no-install ownmcp/release/registry/sign.ts expiry served
