@@ -4,7 +4,7 @@ import type { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/accoun
 import type { AccountChange, AccountState } from "@ownmcp/contracts/grant";
 import type { Step } from "@ownmcp/core/account";
 import { grantDenied } from "@ownmcp/core/grant";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { AccountData } from "./account-data.ts";
 import { AccountTurns } from "./account-turns.ts";
 import { type Absent, Installed, stateOf, type Unsaved } from "./accounts.ts";
@@ -79,7 +79,8 @@ export const connectAccount = (request: AccountConnectRequest) =>
 export const deleteAccountData = ({ account, classes }: DataDeletionRequest) =>
   Effect.gen(function* () {
     yield* managed(account);
-    const answer = yield* (yield* AccountData).erase(account, classes);
+    const permitted = Effect.provideContext(Effect.asVoid(managed(account)), yield* Effect.context<Effect.Services<ReturnType<typeof managed>>>());
+    const answer = yield* (yield* AccountData).erase(account, classes, permitted);
     switch (answer._tag) {
       case "Refused":
         return yield* Effect.fail(answer.reason === "connected" ? refusedAt("This account is connected. Disconnect it before you delete its data.") : unknownAccount(account));
@@ -94,8 +95,9 @@ const blockedBy = { paused: "account_paused", checkpoint: "account_checkpoint", 
 
 export const accountEffective = (account: string) =>
   Effect.gen(function* () {
-    const { known } = yield* Installed;
+    const { known, integrationOf } = yield* Installed;
     const held = (yield* visibleTo(yield* known)).find((row) => row.account === account);
     if (held === undefined) return yield* Effect.fail((yield* Principal)._tag === "Owner" ? unknownAccount(account, "/effectiveFor/account") : grantDenied);
-    return held.state === "active" ? { state: "available" as const } : { state: "blocked" as const, source: blockedBy[held.state] };
+    if (held.state !== "active") return { state: "blocked" as const, source: blockedBy[held.state] };
+    return Option.isSome(integrationOf(held.integration)) ? { state: "available" as const } : { state: "blocked" as const, source: "integration_not_installed" as const };
   });

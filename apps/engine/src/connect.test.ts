@@ -4,6 +4,7 @@ import path from "node:path";
 import { accountLayout } from "@ownmcp/browser/profile";
 import { accountConnect, accountList, actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { AccountConnectRequest, ConnectPhase } from "@ownmcp/contracts/connect";
+import { LimitShown } from "@ownmcp/contracts/settings";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { ready, unavailable } from "@ownmcp/mirror/credential";
 import { Context, Effect, Exit, Layer, Logger, Result, Schema, Scope } from "effect";
@@ -28,6 +29,8 @@ import { platformOf } from "./engine.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { actingAs, layerProfiles } from "./profiles.ts";
 import { SavedAccounts } from "./saved-accounts.ts";
+
+const decodeLimits = Schema.decodeUnknownSync(Schema.toType(LimitShown));
 
 const engines: Array<ConnectEngine> = [];
 
@@ -137,7 +140,7 @@ describe("a person who adds an account", () => {
       answers: [expect.objectContaining({ result: { id: "ann" } }), expect.objectContaining({ result: { id: "c-1-m2" } })],
       reads: 1,
     });
-    expect(await engine.list()).toEqual({ accounts: [{ selector: account, label: "Ann at work", integration, executionPlacement: "device", state: "active" }] });
+    expect(await engine.list()).toEqual({ accounts: [{ selector: account, label: "Ann at work", integration, executionPlacement: "device", state: "active", integrationInstalled: true }] });
   });
 
   test("without a usable Chrome, for a site without a sign-in and for an unknown site learns the reason, and no file of a store appears", async () => {
@@ -218,6 +221,33 @@ describe("a person who adds an account", () => {
       labels: ["Work"],
       left: { folders: [folder], stores: [account], keys: [account], rows: [0, 0] },
     });
+  });
+
+  test("again after a deletion gets a new account with the used limits and the wait of the deleted one, and the site gets no request before the wait has ended", async () => {
+    const { clock, pass } = heldClock();
+    const { engine, browser, account } = await withAnn("limits", { clock });
+    const dayOf = async (selector: string) => {
+      const day = decodeLimits(await callAction(engine.target, "limit show", { account: selector })).limits.find(({ key }) => key === "day");
+      return { spent: day?.spent, reason: day?.spentReason };
+    };
+    await called(engine, "get_conversation", account, { id: "c-1" });
+    browser.script.refusing = true;
+    await called(engine, "get_conversation", account, { id: "c-2" });
+    browser.script.refusing = false;
+    const before = await dayOf(account);
+    await callAction(engine.target, "account disconnect", { account });
+    await callAction(engine.target, "account delete-data", { account, classes: ["mirror", "browser"] });
+    const again = await connectedAs(engine, browser, "ann");
+    const sent = browser.site.requests().length;
+    const waiting = { answer: await called(engine, "whoami", again), requests: browser.site.requests().length - sent, day: await dayOf(again) };
+    await pass(3_601);
+    expect({ fresh: again !== account, before, waiting, later: await called(engine, "whoami", again) }).toEqual({
+      fresh: true,
+      before: { spent: expect.any(Number), reason: undefined },
+      waiting: { answer: "Cooldown", requests: 0, day: { spent: before.spent, reason: "deleted_account" } },
+      later: expect.objectContaining({ result: { id: "ann" } }),
+    });
+    expect(before.spent).toBeGreaterThan(0);
   });
 
   test("cancels while the window still opens and gets the answer before the window has closed, and no window appears later", async () => {
@@ -583,7 +613,7 @@ describe("a person who repairs an account", () => {
     const alone = [browser.asked.length, browser.site.requests().length];
     const rests = browser.rested.length;
     const ended = stateOf(await again.ends(await again.start({ account })));
-    const accounts = [{ selector: account, label: "Work", integration, executionPlacement: "device", state: "paused" as const }];
+    const accounts = [{ selector: account, label: "Work", integration, executionPlacement: "device", state: "paused" as const, integrationInstalled: true }];
     const rested = await until(async () => browser.rested.length > rests);
     expect({ rested, answers, list, alone, ended, probes: browser.asked.length - (before[0] ?? 0), after: await again.list() }).toEqual({ rested: true, answers: ["AccountPaused", { accounts }], list: { accounts }, alone: before, ended: "connected", probes: 1, after: { accounts } });
   });
@@ -822,7 +852,7 @@ describe("an add and a repair of one site", () => {
       windows: 1,
       left: { folders: [folder], stores: [account], keys: [account], rows: [0, 0] },
       signedIn: "ann",
-      list: { accounts: [{ selector: account, label: "Work", integration, executionPlacement: "device", state: "active" }] },
+      list: { accounts: [{ selector: account, label: "Work", integration, executionPlacement: "device", state: "active", integrationInstalled: true }] },
     });
   });
 

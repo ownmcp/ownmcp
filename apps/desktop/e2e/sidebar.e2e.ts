@@ -242,8 +242,8 @@ test.describe("the panel", () => {
       const { edge, panel } = shell(page);
       await edge.focus();
       if (width !== 288) await page.keyboard.press(width === 208 ? "Home" : "End");
-      await settle(page);
       await expect(edge).toHaveAttribute("aria-valuenow", String(width));
+      await settle(page);
       expect(await separate(page)).toBe(true);
       expect((await box(panel)).x).toBe(width);
     });
@@ -382,14 +382,12 @@ test.describe("the edge", () => {
   test("arrow keys move the edge by 16 px, and Home and End stop at 208 and 384 px", async ({ page }) => {
     const { sidebar, edge } = shell(page);
     await edge.focus();
-    const widths: number[] = [];
-    for (const key of ["ArrowLeft", "Home", "ArrowLeft", "End", "ArrowRight"]) {
+    for (const [key, width] of [["ArrowLeft", 272], ["Home", 208], ["ArrowLeft", 208], ["End", 384], ["ArrowRight", 384]] as const) {
       await page.keyboard.press(key);
+      await expect(edge).toHaveAttribute("aria-valuenow", String(width));
       await settle(page);
-      widths.push((await box(sidebar)).width);
+      expect((await box(sidebar)).width).toBe(width);
     }
-    expect(widths).toEqual([272, 208, 208, 384, 384]);
-    await expect(edge).toHaveAttribute("aria-valuenow", "384");
   });
 
   test("a close during a drag keeps the width and the next open and close move at full length", async ({ page }) => {
@@ -454,6 +452,35 @@ test.describe("the edge", () => {
     await expect(opener).toHaveAttribute("aria-expanded", "false");
     await expect(opener).toBeFocused();
   });
+
+  for (const { does, key, control, name, value } of [
+    { does: "End widens the sidebar", key: "End", control: "edge", name: "aria-valuenow", value: "384" },
+    { does: "the shortcut closes the sidebar", key: "b", control: "opener", name: "aria-expanded", value: "false" },
+  ] as const) {
+    test(`${does} for a person who presses it as soon as the page shows`, async ({ page }) => {
+      await page.addInitScript((pressed) => {
+        const insertBefore = Node.prototype.insertBefore;
+        const now = performance.now.bind(performance);
+        let ahead = 0;
+        performance.now = () => now() + (ahead += 10);
+        Node.prototype.insertBefore = function <T extends Node>(this: Node, node: T, before: Node | null) {
+          const inserted = insertBefore.call(this, node, before);
+          const edge = document.querySelector<HTMLElement>('[data-slot="sidebar-edge"]');
+          if (edge !== null) {
+            Node.prototype.insertBefore = insertBefore;
+            edge.focus();
+            queueMicrotask(() => {
+              performance.now = now;
+              edge.dispatchEvent(new KeyboardEvent("keydown", { key: pressed, ctrlKey: pressed === "b", bubbles: true }));
+            });
+          }
+          return inserted as T;
+        };
+      }, key);
+      await page.goto("/");
+      await expect(shell(page)[control]).toHaveAttribute(name, value);
+    });
+  }
 
   for (const { way, close } of [
     { way: "the shortcut", close: (page: Page) => page.keyboard.press("ControlOrMeta+b") },

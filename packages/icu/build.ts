@@ -3,6 +3,7 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node
 import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync, inflateRawSync } from "node:zlib";
+import { download } from "./download.ts";
 import { libraryName, pinned } from "./index.ts";
 import type manifestShape from "./source-manifest.json";
 
@@ -114,8 +115,8 @@ interface Pinned {
 const checkedAsset = async (manifest: Manifest, name: string, asset: Pinned, directory: string) => {
   const file = path.join(directory, name);
   const present = await readFile(file).catch(() => undefined);
-  const bytes = present !== undefined && sha256(present) === asset.sha256 ? present : new Uint8Array(await (await fetch(`${manifest.icu.release}/${name}`)).arrayBuffer());
-  if (bytes.length !== asset.bytes || sha256(bytes) !== asset.sha256) throw new Error(`${name} has ${bytes.length} bytes and sha256 ${sha256(bytes)}, and the manifest pins ${asset.bytes} bytes and ${asset.sha256}`);
+  const bytes = present !== undefined && sha256(present) === asset.sha256 ? present : await download(`${manifest.icu.release}/${name}`, asset.sha256);
+  if (bytes.length !== asset.bytes) throw new Error(`${name} has ${bytes.length} bytes, and the manifest pins ${asset.bytes}`);
   if (present === undefined || present !== bytes) await writeFile(file, bytes);
   return bytes;
 };

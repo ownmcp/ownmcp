@@ -55,7 +55,7 @@ export const ConnectAttempt = Schema.Struct({
   outcome: ended(stateOf(["applied", "already_registered", "already_configured", "unresolved"])),
 });
 
-export const UndoAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("client undo"), target: Schema.String, outcome: ended(stateOf(["removed", "already_absent", "unresolved"])) });
+export const UndoAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("client undo"), target: Schema.String, outcome: ended(stateOf(["removed", "already_absent", "unresolved", "entry_left"])) });
 
 const accountAttempt = <const Action extends string>(action: Action) =>
   Schema.Struct({ ...attemptFields, action: Schema.Literal(action), target: Schema.String, outcome: ended(Schema.Struct({ ...returned, state: AccountState })) });
