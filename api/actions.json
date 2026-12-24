@@ -78,6 +78,15 @@
           },
           "command": {
             "type": "string"
+          },
+          "guides": {
+            "type": "object",
+            "properties": {
+              "local": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [

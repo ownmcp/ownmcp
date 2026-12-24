@@ -6,6 +6,7 @@ import { build, buildDevelopment, buildLaunchers, executable } from "../build.ts
 import { accountZone } from "../src/settings.ts";
 import { version } from "../src/version.ts";
 import { givenBy } from "./client-entry.ts";
+import { commandsIn, connectsAccount, guides, preparationIn } from "./guides.ts";
 import { buildEngine, type Environment, isolatedEnvironment, onFinish, open, requestLines, row, run, scratch, script, startDaemon, stopPid, tracked, until, verdict } from "./harness.ts";
 import { endAll, long, processCount, type Target, targets } from "./installed-targets.ts";
 import { dataIn, entryArguments, stdioIn } from "./stdio-arguments.ts";
@@ -15,6 +16,7 @@ type Layout = {
   readonly command: string;
   readonly stdio: string;
   readonly engine: string;
+  readonly guides: string;
   readonly shell: string;
   readonly shells: () => Promise<number>;
   readonly stop: () => Promise<void>;
@@ -85,9 +87,19 @@ const besideStandInEngine = async (layout: Layout) => {
   return { command: beside(layout.command), stdio: beside(layout.stdio) };
 };
 
-const reportedBy = (layout: Layout) => JSON.stringify({ version, command: fs.realpathSync.native(layout.command) });
+const reportedBy = (layout: Layout) => {
+  const folder = fs.realpathSync.native(layout.guides);
+  return JSON.stringify({ version, command: fs.realpathSync.native(layout.command), guides: { local: path.join(folder, "local.txt") } });
+};
 
 type Fixture = Layout & { readonly development: string };
+
+const fixtureGuides = (bundle: string) => {
+  const folder = process.platform === "darwin" ? path.join(bundle, "..", "Resources", "guides") : process.platform === "win32" ? path.join(bundle, "guides") : path.join(bundle, "..", "lib", "ownmcp", "guides");
+  fs.mkdirSync(folder, { recursive: true });
+  for (const { name, bytes } of guides) fs.writeFileSync(path.join(folder, name), bytes);
+  return folder;
+};
 
 const relocatedFixture = async (): Promise<Fixture> => {
   const root = path.join(scratch("installed-command"), "Own MCP relocated");
@@ -108,6 +120,7 @@ const relocatedFixture = async (): Promise<Fixture> => {
     command,
     stdio,
     engine,
+    guides: fixtureGuides(bundle),
     shell,
     shells: async () => records("shells").length,
     stop: async () => {
@@ -129,6 +142,7 @@ const installedLayout = (target: Target, label: string, root?: string): Layout =
     command: moved(target.command),
     stdio: moved(target.stdio),
     engine,
+    guides: moved(target.guides),
     shell: moved(target.shell),
     shells: () => processCount(target.shell),
     stop: async () => {
@@ -148,7 +162,7 @@ const commandRows = async (layout: Layout, env: Environment) => {
   await layout.stop();
   const status = await run([layout.command, "status", "show", "--json"], { env, cwd: unrelated("status"), timeoutMs: 30_000 });
   const shells = await layout.shells();
-  await row(name("status show through the command from an unrelated directory starts the desktop app once and reports the version and the command's resolved path"), async () =>
+  await row(name("status show through the command from an unrelated directory starts the desktop app once and reports the version and the resolved paths of the command and the guide"), async () =>
     verdict(status.exitCode === 0 && status.ms < window && shells === 1 && status.stdout.trim() === reportedBy(layout), `${shown(status)}, ${shells} desktop apps, expected ${reportedBy(layout)}`),
   );
 
@@ -186,7 +200,7 @@ const commandRows = async (layout: Layout, env: Environment) => {
     );
   });
 
-  await row(name("the stdio entry answers ownmcp_status_show with the version and the command's resolved path"), async () => {
+  await row(name("the stdio entry answers ownmcp_status_show with the version and the resolved paths of the command and the guide"), async () => {
     const ran = await run([layout.stdio, ...entryArguments(dataIn(env))], { env, cwd: unrelated("stdio"), stdin: statusCall, timeoutMs: 30_000 });
     const answer = JSON.stringify(answerTo(ran.stdout, 2));
     return verdict(ran.exitCode === 0 && answer.includes(`"structuredContent":${reportedBy(layout)}`), `${shown(ran)}, answer ${answer}`);
@@ -204,6 +218,26 @@ const entryRows = async (layout: Layout, env: Environment) => {
       const printed = add.length === 0 || add.slice(add.indexOf("--") + 1).join("\0") === launch.join("\0");
       return verdict(ran.exitCode === 0 && listed && printed, `entry ${JSON.stringify(launch)}, command ${JSON.stringify(add)}, ${shown(ran)}`);
     });
+  }
+};
+
+const asTyped = (lines: ReadonlyArray<string>, layout: Layout, env: Environment, cwd: string) => {
+  const options = { env: { ...env, PATH: [path.dirname(layout.command), env["PATH"] ?? ""].join(path.delimiter) }, cwd, timeoutMs: 30_000 };
+  const typed = `${lines.join("\n")}\n`;
+  if (process.platform === "win32") return run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `${typed.replace("$env:LOCALAPPDATA\\OwnMCP\\ownmcp.exe", () => layout.command)}exit $LASTEXITCODE`], options);
+  if (process.platform === "darwin") return run(["/bin/zsh", "-f"], { ...options, stdin: typed.replace("/Applications/OwnMCP.app/Contents/MacOS/ownmcp", () => layout.command.replaceAll(" ", "\\ ")) });
+  return run(["/bin/sh"], { ...options, stdin: typed });
+};
+
+const guideRows = async (layout: Layout, env: Environment) => {
+  for (const { name, bytes } of guides) {
+    const text = bytes.toString("utf8");
+    for (const command of commandsIn(text).filter((line) => !connectsAccount(line))) {
+      await row(`${layout.label}: ${name}: ${JSON.stringify(command)} runs in a terminal as the guide writes it`, async () => {
+        const ran = await asTyped([...preparationIn(text), command], layout, env, unrelated("guide"));
+        return verdict(ran.exitCode === 0 && ran.stdout.trim() !== "", shown(ran));
+      });
+    }
   }
 };
 
@@ -355,6 +389,7 @@ const allRows = async (layout: Layout, env: Environment, sessions: boolean) => {
   onFinish(layout.stop);
   await commandRows(layout, env);
   await entryRows(layout, env);
+  await guideRows(layout, env);
   await environmentRows(layout, env);
   if (sessions) await sessionRows(layout, env);
   await unavailableRows(layout, env);
