@@ -52,10 +52,12 @@ export type MockedShell = {
   unreadableSites: readonly string[];
   resume: Answered;
   pause: Answered;
+  disconnect: Answered;
   refusing: unknown;
   readonly saves: unknown[];
   readonly resumes: string[];
   readonly pauses: string[];
+  readonly disconnects: string[];
   readonly requests: string[];
   readonly calls: CatalogCall[];
   readonly writes: CatalogCall[];
@@ -67,7 +69,7 @@ export type MockedShell = {
   readonly held: () => number;
   readonly refused: () => number;
   readonly attempts: () => number;
-  readonly release: () => void;
+  readonly release: (tag?: string) => void;
 };
 
 declare global {
@@ -235,6 +237,8 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return switched(channelOf(payload, "account"), window.ownmcpShell.resume, window.ownmcpShell.resumes);
     case "account pause":
       return switched(channelOf(payload, "account"), window.ownmcpShell.pause, window.ownmcpShell.pauses);
+    case "account disconnect":
+      return switched(channelOf(payload, "account"), window.ownmcpShell.disconnect, window.ownmcpShell.disconnects);
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
       if (typeof integration === "string" && window.ownmcpShell.unreadableSites.includes(integration)) return { refused: unknownIntegration(integration) };
@@ -262,7 +266,7 @@ const answerOf = (tag: string, payload: unknown): unknown => {
 const phases = new Map<number, Listener>();
 let subscribed = 0;
 let snapshot: EngineState = { phase: "starting", since: Date.now(), episode: 0, version: "0.1.0" };
-const held: Array<() => void> = [];
+let held: ReadonlyArray<{ readonly tag: string; readonly send: () => void }> = [];
 const restarts: Restart[] = [];
 const connections = new Map<number, Listener>();
 let opened = 0;
@@ -274,14 +278,17 @@ const reply = (body: unknown, connection: number) => {
   for (const line of new TextDecoder().decode(body).split("\n")) {
     if (line === "") continue;
     const request: unknown = JSON.parse(line);
-    if (typeof request !== "object" || request === null || !("_tag" in request) || request._tag !== "Request" || !("id" in request) || !("tag" in request)) continue;
+    if (typeof request !== "object" || request === null || !("_tag" in request)) continue;
+    const answer = (message: unknown) => setTimeout(() => connections.get(connection)?.onmessage(new TextEncoder().encode(`${JSON.stringify(message)}\n`).buffer));
+    if (request._tag === "Ping") answer({ _tag: "Pong" });
+    if (request._tag !== "Request" || !("id" in request) || !("tag" in request)) continue;
     const tag = String(request.tag);
     window.ownmcpShell.requests.push(tag);
     const value = answerOf(tag, "payload" in request ? request.payload : undefined);
     if (value === undefined) continue;
     const exit = typeof value === "object" && value !== null && "refused" in value ? { _tag: "Failure", cause: [{ _tag: "Fail", error: value.refused }] } : { _tag: "Success", value };
-    const send = () => setTimeout(() => connections.get(connection)?.onmessage(new TextEncoder().encode(`${JSON.stringify({ _tag: "Exit", requestId: request.id, exit })}\n`).buffer));
-    if (window.ownmcpShell.holding.includes(tag)) held.push(send);
+    const send = () => answer({ _tag: "Exit", requestId: request.id, exit });
+    if (window.ownmcpShell.holding.includes(tag)) held = [...held, { tag, send }];
     else send();
   }
 };
@@ -348,10 +355,12 @@ window.ownmcpShell = {
   unreadableSites: [],
   resume: { state: "active" },
   pause: { state: "paused" },
+  disconnect: { state: "disconnected" },
   refusing: null,
   saves: [],
   resumes: [],
   pauses: [],
+  disconnects: [],
   requests: [],
   calls: [],
   writes: [],
@@ -366,9 +375,12 @@ window.ownmcpShell = {
   held: () => held.length,
   refused: () => refused,
   attempts: () => attempts,
-  release: () => {
-    window.ownmcpShell.holding = [];
-    for (const send of held.splice(0)) send();
+  release: (tag) => {
+    const released = (other: string) => tag === undefined || other === tag;
+    const ready = held.filter((reply) => released(reply.tag));
+    window.ownmcpShell.holding = window.ownmcpShell.holding.filter((other) => !released(other));
+    held = held.filter((reply) => !released(reply.tag));
+    for (const { send } of ready) send();
   },
 };
 

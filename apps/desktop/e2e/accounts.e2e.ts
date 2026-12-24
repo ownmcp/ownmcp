@@ -22,8 +22,10 @@ const view = (page: Page) => {
   return {
     rows,
     row,
+    links: rows.getByRole("link"),
     link: (label: string) => row(label).getByRole("link"),
     resume: (label: string) => row(label).getByRole("button", { name: `Resume ${label}`, exact: true }),
+    more: (label: string) => row(label).getByRole("button", { name: `More for ${label}`, exact: true }),
     failure: page.getByRole("alert"),
     empty: page.getByText("No accounts connected yet", { exact: true }),
   };
@@ -48,15 +50,16 @@ const dotColour = (row: Locator) =>
 
 test.describe("the list", () => {
   test("shows every account in the order of the engine with the word and the dot of its state, and Resume only on the paused one", async ({ page }) => {
-    const { rows } = await open(page, everyState);
-    await expect(rows).toHaveText([
+    const { rows, links } = await open(page, everyState);
+    await expect(links).toHaveText([
       "WhatsApp+1 415 555 0177This deviceNot supported",
       "LinkedInalex-morganThis deviceConnected",
-      "LinkedInalex-morgan-consultingThis devicePausedResume",
+      "LinkedInalex-morgan-consultingThis devicePaused",
       "WhatsApp+1 415 555 0132This deviceSigned out",
       "LinkedInsam-leeThis deviceDisconnected",
       "LinkedInsam-lee-studioThis deviceDeleting",
     ]);
+    await expect(rows.getByRole("button", { name: /^Resume/ })).toHaveAccessibleName("Resume alex-morgan-consulting");
     expect(await Promise.all((await rows.all()).map(dotColour))).toEqual(["grey", "green", "grey", "red", "grey", "grey"]);
   });
 
@@ -65,11 +68,11 @@ test.describe("the list", () => {
     await enroll(page, everyState);
     await set(page, { unreadableSites: ["whatsapp"] });
     await running(page);
-    const { rows, failure } = view(page);
-    await expect(rows).toHaveText([
+    const { rows, links, failure } = view(page);
+    await expect(links).toHaveText([
       "+1 415 555 0177This deviceNot supported",
       "LinkedInalex-morganThis deviceConnected",
-      "LinkedInalex-morgan-consultingThis devicePausedResume",
+      "LinkedInalex-morgan-consultingThis devicePaused",
       "+1 415 555 0132This deviceSigned out",
       "LinkedInsam-leeThis deviceDisconnected",
       "LinkedInsam-lee-studioThis deviceDeleting",
@@ -79,8 +82,8 @@ test.describe("the list", () => {
   });
 
   test("an engine that pauses between the accounts and their sites leaves each name and logo in place", async ({ page }) => {
-    const { rows } = await open(page, twoPaused.slice(0, 1));
-    await expect(rows).toHaveText(["LinkedInalex-morganThis devicePausedResume"]);
+    const { rows, links } = await open(page, twoPaused.slice(0, 1));
+    await expect(links).toHaveText(["LinkedInalex-morganThis devicePaused"]);
     await set(page, { holding: ["account list"] });
     await reread(page);
     await expect.poll(() => heldReplies(page)).toBe(1);
@@ -89,7 +92,7 @@ test.describe("the list", () => {
     await release(page);
     await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThan(refused);
     await settle(page);
-    await expect(rows).toHaveText(["LinkedInalex-morganThis devicePausedResume"]);
+    await expect(links).toHaveText(["LinkedInalex-morganThis devicePaused"]);
     await expect(rows.locator("[data-slot=integration-logo]")).toHaveCount(1);
   });
 
@@ -115,15 +118,15 @@ test.describe("Resume", () => {
     ["two presses before the page draws again", (button: Locator) => button.evaluate((element: HTMLButtonElement) => [element.click(), element.click()])],
   ] as const) {
     test(`sends the account of its row once after ${name}, and the row changes with the answer`, async ({ page }) => {
-      const { row, resume } = await open(page, twoPaused);
+      const { link, resume } = await open(page, twoPaused);
       await set(page, { holding: ["account resume"] });
       await press(resume("alex-morgan-consulting"));
       await expect.poll(() => heldReplies(page)).toBe(1);
       await settle(page);
-      await expect(row("alex-morgan-consulting")).toHaveText("LinkedInalex-morgan-consultingThis devicePausedResume");
+      await expect(link("alex-morgan-consulting")).toHaveText("LinkedInalex-morgan-consultingThis devicePaused");
       await release(page);
-      await expect(row("alex-morgan-consulting")).toHaveText("LinkedInalex-morgan-consultingThis deviceConnected");
-      await expect(row("alex-morgan")).toHaveText("LinkedInalex-morganThis devicePausedResume");
+      await expect(link("alex-morgan-consulting")).toHaveText("LinkedInalex-morgan-consultingThis deviceConnected");
+      await expect(link("alex-morgan")).toHaveText("LinkedInalex-morganThis devicePaused");
       const before = await lists(page);
       await reread(page);
       await expect.poll(() => lists(page)).toBeGreaterThan(before);
@@ -132,10 +135,10 @@ test.describe("Resume", () => {
   }
 
   test("shows an account without a usable sign-in as signed out", async ({ page }) => {
-    const { row, resume } = await open(page, twoPaused);
+    const { link, resume } = await open(page, twoPaused);
     await set(page, { resume: { state: "signedOut" } });
     await resume("alex-morgan").click();
-    await expect(row("alex-morgan")).toHaveText("LinkedInalex-morganThis deviceSigned out");
+    await expect(link("alex-morgan")).toHaveText("LinkedInalex-morganThis deviceSigned out");
   });
 
   test("that fails keeps the row paused, names the account and says why until the next good try", async ({ page }) => {
@@ -207,7 +210,7 @@ test.describe("the way to the page", () => {
 
 test.describe("the keyboard", () => {
   test("Tab reaches Resume, Enter sends it, and focus stays in the row when the button leaves", async ({ page }) => {
-    const { row, link, resume } = await open(page, twoPaused);
+    const { row, link, resume, more } = await open(page, twoPaused);
     await expect(resume("alex-morgan")).toBeEnabled();
     await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
     await page.keyboard.press("Tab");
@@ -223,6 +226,8 @@ test.describe("the keyboard", () => {
     await expect(row("alex-morgan")).toContainText("Connected");
     await expect(link("alex-morgan")).toBeFocused();
     await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts");
+    await page.keyboard.press("Tab");
+    await expect(more("alex-morgan")).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(link("alex-morgan-consulting")).toBeFocused();
   });
@@ -241,7 +246,7 @@ test.describe("the keyboard", () => {
   });
 
   test("focus stays where a person moved it before the answer", async ({ page }) => {
-    const { row, link, resume } = await open(page, twoPaused);
+    const { row, resume, more } = await open(page, twoPaused);
     await resume("alex-morgan").focus();
     await set(page, { holding: ["account resume"] });
     await page.keyboard.press("Enter");
@@ -249,6 +254,6 @@ test.describe("the keyboard", () => {
     await page.keyboard.press("Tab");
     await release(page);
     await expect(row("alex-morgan")).toContainText("Connected");
-    await expect(link("alex-morgan-consulting")).toBeFocused();
+    await expect(more("alex-morgan")).toBeFocused();
   });
 });

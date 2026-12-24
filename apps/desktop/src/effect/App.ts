@@ -24,6 +24,7 @@ import { Inbox } from "./pages/Inbox.ts";
 import { Settings } from "./pages/Settings.ts";
 import { Storage } from "./pages/Storage.ts";
 import { Tool } from "./pages/Tool.ts";
+import { AccountMenu, menuStep, RemovalStep } from "./removal.ts";
 import { AppRoute, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
 import { save, SavedView } from "./saved.ts";
 import { storageCopy } from "./storage.ts";
@@ -54,6 +55,9 @@ const AppMessage = UiSchema.TaggedEnum({
   ChangedSidebar: { open: Schema.Boolean },
   FollowedLink: { location: Schema.String, replace: Schema.Boolean },
   NamedAssistant: { label: Schema.NullOr(Schema.String) },
+  NamedAccount: { label: Schema.NullOr(Schema.String), removable: Schema.Boolean },
+  ChangedMenu: { open: Schema.Boolean },
+  ChangedRemoval: { step: RemovalStep },
   ChoseOpenLink: {},
   Focused: {},
   MovedEdge: { width: Schema.Number, done: Schema.Boolean },
@@ -222,6 +226,8 @@ export const App = Html.component({
     location: Schema.String,
     assistant: Schema.NullOr(Schema.String),
     naming: Schema.Boolean,
+    removable: Schema.Boolean,
+    removal: RemovalStep,
     arrivals: Schema.Number,
     sidebar: Schema.Boolean,
     apps: SavedView.fields.apps,
@@ -239,6 +245,8 @@ export const App = Html.component({
       location: $.props.location,
       assistant: null,
       naming: named($.props.route),
+      removable: false,
+      removal: "closed" as const,
       arrivals: 0,
       sidebar: $.props.sidebar,
       apps: $.props.apps,
@@ -256,7 +264,7 @@ export const App = Html.component({
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, naming: named(route), arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next));
+        return $.evolve({ route, location, assistant: null, naming: named(route), removable: false, removal: "closed", arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next));
       },
       ChangedSidebar: ({ open }) => {
         const next =
@@ -272,6 +280,9 @@ export const App = Html.component({
         return samePage ? visited.run(navigate, focus) : visited.run(navigate);
       },
       NamedAssistant: ({ label }) => $.evolve({ assistant: label, naming: false }),
+      NamedAccount: ({ label, removable }) => $.evolve({ assistant: label, naming: false, removable, removal: removable ? $.model.removal : "closed" }),
+      ChangedMenu: ({ open }) => $.evolve({ removal: menuStep($.model.removal, open) }),
+      ChangedRemoval: ({ step }) => $.evolve({ removal: step }),
       ChoseOpenLink: () => $.evolve({}).run(HtmlCommand.focus(Heading, () => AppMessage.Focused())),
       Focused: () => $.model,
       MovedEdge: ({ width, done }) => {
@@ -379,6 +390,17 @@ export const App = Html.component({
                     )
                   : null,
                 h.h1.ref(Heading).onMount(FocusUnlessHeld()).class(cn("min-w-0 truncate text-sm outline-none", parent !== null ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
+                model.removable
+                  ? h.div.attr("data-part", "more").class("ml-auto shrink-0").children(
+                      AccountMenu(h, {
+                        key: "account-menu",
+                        label: accountCopy.more,
+                        step: model.removal,
+                        onOpenChange: (open) => AppMessage.ChangedMenu({ open }),
+                        onRemove: AppMessage.ChangedRemoval({ step: "dialog" }),
+                      }),
+                    )
+                  : null,
               ),
               Separator(h),
               h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location, "data-visit": String(model.visit), "data-arrivals": String(model.arrivals) }).children(
@@ -401,7 +423,11 @@ export const App = Html.component({
                   },
                   Activity: () => Activity(h),
                   Accounts: () => Accounts(h, { key: "/accounts", props: { waiting } }),
-                  Account: ({ params }) => Account(h, { key: location, props: { selector: params.selector, waiting }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
+                  Account: ({ params }) => Account(h, {
+                      key: location,
+                      props: { selector: params.selector, waiting, asking: model.removal === "dialog" },
+                      onEmit: { Named: ({ label, removable }) => AppMessage.NamedAccount({ label, removable }), Dismissed: () => AppMessage.ChangedRemoval({ step: "closed" }) },
+                    }),
                   Assistants: () => Assistants(h, { key: "/assistants", props: { waiting } }),
                   Assistant: ({ params }) => Assistant(h, { key: location, props: { principal: stdio(params.id), waiting }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
                   AssistantIntegration: ({ params }) =>
