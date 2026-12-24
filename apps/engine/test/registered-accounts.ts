@@ -16,6 +16,8 @@ const decodeList = Schema.decodeUnknownSync(AccountList);
 
 export const decodeAttempts = Schema.decodeUnknownSync(Schema.toType(DeviceAttempts));
 
+export const lostIntegration = "lost-site";
+
 const closers: Array<() => Promise<unknown>> = [];
 
 export const closeAll = async () => {
@@ -25,7 +27,7 @@ export const closeAll = async () => {
 export const inRegistry = <A, E>(root: string, use: (registry: AccountRegistry) => Effect.Effect<A, E>) => Effect.runPromise(Effect.scoped(Effect.provide(Effect.flatMap(AccountRegistry, use), layerAccountRegistry(root))));
 
 const signedInAs = (personOf: (account: string) => string) => {
-  const bound = (rows: ReadonlyArray<Enrolled>) => rows.map(({ account, paused, connection }) => ({ ...enrolled(account, paused), bindings: enrolled(personOf(account)).bindings, connection }));
+  const bound = (rows: ReadonlyArray<Enrolled>) => rows.map(({ account, integration, paused, connection }) => ({ ...enrolled(account, paused), integration, bindings: enrolled(personOf(account)).bindings, connection }));
   return Layer.effect(AccountSource)(
     Effect.map(AccountSource, (source) => AccountSource.of({ ...source, device: "device-1", current: Effect.map(source.current, bound), changes: Stream.map(source.changes, bound) })),
   ).pipe(Layer.provide(layerRegistered));
@@ -55,6 +57,13 @@ export const joinedIn = async (root: string, count: number) => {
   await inRegistry(root, (registry) => Effect.forEach(accounts, (account) => registry.enrol(account, integration, "several")));
   await seedAccounts(root, accounts);
   return accounts;
+};
+
+export const withLostIn = async (root: string) => {
+  const [kept, lost] = [freshSelector(), freshSelector()];
+  await inRegistry(root, (registry) => Effect.andThen(registry.enrol(kept, integration, "several"), registry.enrol(lost, lostIntegration, "several")));
+  await seedAccounts(root, [kept, lost]);
+  return { kept, lost };
 };
 
 export const startedOn = async (root: string, enrolment: Enrolment) => {

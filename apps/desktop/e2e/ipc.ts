@@ -278,7 +278,7 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "client list":
       return { profiles: window.ownmcpShell.profiles };
     case "account list":
-      return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device" })) } : { refused: window.ownmcpShell.accountsFailing };
+      return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device", integrationInstalled: Object.hasOwn(access.integrations, held.integration) })) } : { refused: window.ownmcpShell.accountsFailing };
     case "account resume":
       return switched(channelOf(payload, "account"), window.ownmcpShell.resume, window.ownmcpShell.resumes);
     case "account pause":
@@ -291,9 +291,9 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return setLimit(payload);
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
-      if (typeof integration === "string" && window.ownmcpShell.unreadableSites.includes(integration)) return { refused: unknownIntegration(integration) };
-      const offering = typeof integration === "string" ? access.integrations[integration] : undefined;
-      return typeof integration === "string" && offering !== undefined ? { integration, ...offering } : undefined;
+      if (typeof integration !== "string") return undefined;
+      const offering = window.ownmcpShell.unreadableSites.includes(integration) ? undefined : access.integrations[integration];
+      return offering === undefined ? { refused: unknownIntegration(integration) } : { integration, ...offering };
     }
     case "client grant": {
       if (!isSave(payload)) return undefined;

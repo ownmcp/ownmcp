@@ -487,6 +487,61 @@ test("an account row shows its integration by name and draws the logo as a mask"
   expect(await row.innerHTML()).not.toContain("M16 8a6 6 0 0 1 6 6v7");
 });
 
+const lostEntry = { kind: "account", account: "old-1", integration: "old-site", level: "read", exceptions: ["old_tool"] } as const;
+
+const openWithLost = async (page: Page, state: "active" | "disconnected") => {
+  await page.goto("/assistant/claude-desktop");
+  await page.evaluate(
+    ({ entry, state }) => {
+      const access = window.ownmcpShell.access;
+      window.ownmcpShell.access = {
+        ...access,
+        accounts: [{ selector: entry.account, label: "Old account", integration: entry.integration, state }, ...access.accounts],
+        grant: { ...access.grant, entries: [...access.grant.entries, { ...entry, exceptions: [...entry.exceptions] }] },
+      };
+    },
+    { entry: lostEntry, state },
+  );
+  await running(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("LinkedIn");
+};
+
+const lostRow = (page: Page) => page.locator('[data-account="old-site/old-1"]');
+
+test("an account whose integration is not installed keeps its row with the id of the integration and no logo, and its own page says that the integration was removed", async ({ page }) => {
+  await openWithLost(page, "active");
+  await expect(lostRow(page).getByRole("paragraph")).toHaveText(["old-site", "Old account", "Read only"]);
+  await expect(lostRow(page).locator("[data-slot=integration-logo]")).toHaveCount(0);
+  await expect(accountRow(page, "alex-morgan").locator("[data-slot=integration-logo]")).toHaveCount(1);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await lostRow(page).getByRole("link").click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop / old-site");
+  await expect(page.getByRole("alert")).toContainText("The integration for this tool was removed.");
+});
+
+for (const state of ["active", "disconnected"] as const)
+  test(`a Save keeps the entry of an account whose integration is not installed as it was, while the account is ${state}`, async ({ page }) => {
+    await openWithLost(page, state);
+    await expect(lostRow(page)).toHaveCount(state === "active" ? 1 : 0);
+    await pickNewAccounts(page, "No access");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
+    const [saved, ...more] = await page.evaluate(() => window.ownmcpShell.saves.map((save): unknown => JSON.parse(JSON.stringify(save))));
+    expect(more).toEqual([]);
+    expect(saved).toEqual({
+      grant: expect.objectContaining({
+        selection: { kind: "namedAccounts" },
+        entries: [
+          { kind: "account", account: "alex-morgan-consulting", integration: "linkedin", level: "read", exceptions: ["send_message"] },
+          lostEntry,
+          { kind: "account", account: "alex-morgan", integration: "linkedin", level: "readWrite", exceptions: [] },
+        ],
+      }),
+      expectedRevision: "r1",
+      edit: { accepted: [], removed: [] },
+    });
+  });
+
 test("picking the saved New accounts level again leaves nothing to save", async ({ page }) => {
   await openAssistant(page);
   await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");

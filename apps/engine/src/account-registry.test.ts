@@ -514,8 +514,8 @@ describe("an engine over the registry", () => {
     };
     const expected = {
       accounts: [
-        { selector: first, label: `${integration} 1`, integration, executionPlacement: "device", state: "disconnected" },
-        { selector: second, label: `${integration} 2`, integration, executionPlacement: "device", state: "signedOut" },
+        { selector: first, label: `${integration} 1`, integration, executionPlacement: "device", state: "disconnected", integrationInstalled: false },
+        { selector: second, label: `${integration} 2`, integration, executionPlacement: "device", state: "signedOut", integrationInstalled: false },
       ],
     };
     expect([await listed(), await listed()]).toEqual([expected, expected]);

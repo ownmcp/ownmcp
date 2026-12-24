@@ -137,13 +137,13 @@ const listed = (caller: ActionCaller, grants: ReadonlyArray<Grant>) =>
   served(caller, grants, installed(accounts, { site: plain }), (client) => Effect.map(client["account list"]({}), (answer) => wire(accountList.successSchema, answer)));
 
 describe("account list", () => {
-  test("lists the accounts of every integration by integration, then number, each with its placement and state", async () => {
+  test("lists the accounts of every integration by integration, then number, each with its placement, its state and whether its integration is installed", async () => {
     expect(await listed(owner, [])).toStrictEqual({
       accounts: [
-        { selector: "o-1", label: "other 1", integration: "other", executionPlacement: "device", state: "active" },
-        { selector: "s-b", label: "Fixture site 2", integration: "site", executionPlacement: "device", state: "paused" },
-        { selector: "s-a", label: "Fixture site 3", integration: "site", executionPlacement: "device", state: "disconnected" },
-        { selector: "s-c", label: "Fixture site 10", integration: "site", executionPlacement: "cloud", state: "unsupported" },
+        { selector: "o-1", label: "other 1", integration: "other", executionPlacement: "device", state: "active", integrationInstalled: false },
+        { selector: "s-b", label: "Fixture site 2", integration: "site", executionPlacement: "device", state: "paused", integrationInstalled: true },
+        { selector: "s-a", label: "Fixture site 3", integration: "site", executionPlacement: "device", state: "disconnected", integrationInstalled: true },
+        { selector: "s-c", label: "Fixture site 10", integration: "site", executionPlacement: "cloud", state: "unsupported", integrationInstalled: true },
       ],
     });
   });
@@ -151,7 +151,7 @@ describe("account list", () => {
   test("lists to a client only the accounts that its grant opens at read or read and write", async () => {
     const entry = (account: string, level: "none" | "read") => ({ kind: "account" as const, account, integration: "site", level, exceptions: [] });
     const named: Grant = { principal: { entry: "stdio", profile: "work" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [entry("s-b", "none"), entry("s-a", "read")] };
-    expect(await listed(actingAs("work"), [named])).toStrictEqual({ accounts: [{ selector: "s-a", label: "Fixture site 3", integration: "site", executionPlacement: "device", state: "disconnected" }] });
+    expect(await listed(actingAs("work"), [named])).toStrictEqual({ accounts: [{ selector: "s-a", label: "Fixture site 3", integration: "site", executionPlacement: "device", state: "disconnected", integrationInstalled: true }] });
   });
 });
 
