@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
-import { type Answer, composed, composedBehindFront, failingMarker, field, heldOnce, listIn, withheldOnce } from "./harness.ts";
+import { type Answer, composed, composedBehindFront, failingMarker, field, heldOnce, listIn, midweek, withheldOnce } from "./harness.ts";
 
 const sends = (method: string, url: URL) => method === "POST" && url.pathname === "/api/conversations/c-1/messages";
 
@@ -18,7 +18,7 @@ describe("writes of a signed-in account through its Chrome", () => {
     ["after its send is applied and before the reply", heldOnce, 1, { intentId: "i-1" }],
     ["after its send without an intent is applied and before the reply", heldOnce, 1, {}],
   ])("a write whose engine is killed %s stays unknown and charged, is listed once, and is not sent again by the same call or by equal content", async (_, holding, effects, intent) => {
-    const seen = await composedBehindFront({ killable: true }, async ({ call, sent, site, restart, limited, spent, outcomes }, front) => {
+    const seen = await composedBehindFront({ clock: midweek(), killable: true }, async ({ call, sent, site, restart, limited, spent, outcomes }, front) => {
       await limited("class", "message", 2);
       const held = holding(sends);
       await front.during(held.rule, async () => {
@@ -49,7 +49,7 @@ describe("writes of a signed-in account through its Chrome", () => {
     ["live read", "/api/conversations/c-1"],
     ["token read", "/api/compose"],
   ])("a write whose engine is killed during its %s has sent nothing, and the same intent sends it once", async (_, pathname) => {
-    const seen = await composedBehindFront({ killable: true }, async ({ call, sent, site, restart, spent }, front) => {
+    const seen = await composedBehindFront({ clock: midweek(), killable: true }, async ({ call, sent, site, restart, spent }, front) => {
       const held = withheldOnce((method, url) => method === "GET" && url.pathname === pathname);
       await front.during(held.rule, async () => {
         await held.reachedBy(call("send_message", { ...hello, intentId: "i-1" }));
@@ -170,7 +170,7 @@ describe("writes of a signed-in account through its Chrome", () => {
   }, 120_000);
 
   test("two equal writes at once for the last free unit are one write, and another message has no unit left", async () => {
-    const seen = await composed({}, async ({ call, sent, limited, spent }) => {
+    const seen = await composed({ clock: midweek() }, async ({ call, sent, limited, spent }) => {
       await limited("class", "message", 2);
       const both = await sent(() => Promise.all([call("send_message", hello), call("send_message", hello)]));
       const other = await sent(() => call("send_message", { ...hello, text: "other" }));

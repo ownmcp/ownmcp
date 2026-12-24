@@ -6,7 +6,7 @@ import { arrival, composed, field } from "./harness.ts";
 describe("writes that Chrome repeats on its own and the site then throttles", () => {
   test("a write that arrived, whose reply is lost and whose repeat by Chrome is throttled as if it had no effect, is not sent again after the cooldown", async () => {
     const time = shifted();
-    const start = Date.parse("2027-03-10T10:00:00.000Z");
+    const start = Date.parse("2100-03-10T10:00:00.000Z");
     time.at(new Date(start).toISOString());
     const seen = await composed({ clock: time.clock }, async ({ call, sent, site }) => {
       await call("whoami", {});
@@ -23,7 +23,7 @@ describe("writes that Chrome repeats on its own and the site then throttles", ()
 
   test("two equal calls at once without an intent id put one message on the site and read the same advice, when it arrived and the repeat by Chrome is throttled for 120 s, for 0 s or until a time in the past", async () => {
     const time = shifted();
-    const start = Date.parse("2027-03-10T10:00:00.000Z");
+    const start = Date.parse("2100-03-10T10:00:00.000Z");
     const seen = await composed({ clock: time.clock }, async ({ call, sent, site }) => {
       const measured = async (text: string, minute: number, retryAfter: string) => {
         time.at(new Date(start + minute * 60_000).toISOString());
@@ -39,7 +39,7 @@ describe("writes that Chrome repeats on its own and the site then throttles", ()
           arrived: messages.filter((message) => message.text === text).length,
         };
       };
-      return { running: await measured("running", 0, "120"), zero: await measured("zero", 10, "0"), past: await measured("past", 20, "Wed, 10 Mar 2027 09:00:00 GMT") };
+      return { running: await measured("running", 0, "120"), zero: await measured("zero", 10, "0"), past: await measured("past", 20, "Wed, 10 Mar 2100 09:00:00 GMT") };
     });
     const asks = ["Cooldown", "ask_before_new_attempt"];
     const once = { answers: [asks, asks], same: true, requests: 2, arrived: 1 };

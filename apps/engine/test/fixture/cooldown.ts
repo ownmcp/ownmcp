@@ -11,7 +11,7 @@ const refusalOf = ({ error, meta }: Answer) => {
 describe("cooldowns of a signed-in account through its Chrome", () => {
   test("a read answered 429 holds a write with the same deadline and no request, also after a restart, and after the deadline a read reaches the site", async () => {
     const time = shifted();
-    const start = Date.parse("2027-03-10T10:00:00.000Z");
+    const start = Date.parse("2100-03-10T10:00:00.000Z");
     time.at(new Date(start).toISOString());
     const seen = await composedBehindFront({ clock: time.clock }, async ({ call, sent, restart }, front) => {
       const throttled = await front.during({ matches: (method, url) => method === "GET" && url.pathname === "/api/conversations/c-1", answer: () => new Response(null, { status: 429, headers: { "retry-after": "600" } }) }, () =>
@@ -38,7 +38,7 @@ describe("cooldowns of a signed-in account through its Chrome", () => {
 
   test("a write answered 429 asks for the user only with the token of its own attempt, stays unknown otherwise, and is never sent again after the deadline or a restart", async () => {
     const time = shifted();
-    const start = Date.parse("2027-03-10T10:00:00.000Z");
+    const start = Date.parse("2100-03-10T10:00:00.000Z");
     const minute = (count: number) => time.at(new Date(start + count * 60_000).toISOString());
     minute(0);
     const replies = ["rate-limited", "rate-limited-foreign-token", "rate-limited-tokenless", "rate-limited-bare"] as const;
