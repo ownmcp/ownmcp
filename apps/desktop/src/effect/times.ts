@@ -20,6 +20,8 @@ const copy = {
   rule: (days: string, start: string, end: string, zone: string) => `${days}, ${start} to ${end}, ${zone.replaceAll("_", " ")}`,
   kinds: (kinds: string, rule: string) => `${kinds}: ${rule}`,
   never: (kinds: string) => `${kinds}: never`,
+  closedOn: (days: string) => `Closed on ${days}`,
+  more: (days: number) => (days === 1 ? "1 more day" : `${days} more days`),
   everyDay: "Every day",
   range: (first: string, last: string) => `${first} to ${last}`,
   weeks: (days: string, interval: number) => `${days} every ${interval} weeks`,
@@ -45,6 +47,7 @@ const Known = Schema.Struct({
   revision: Schema.String,
   rules: Schema.Array(Schema.Struct({ ...RuleKept.fields, sentence: Schema.String, moment: Schema.NullOr(Schema.String) })),
   never: Schema.NullOr(Schema.String),
+  closed: Schema.NullOr(Schema.String),
 });
 
 type Known = typeof Known.Type;
@@ -65,6 +68,12 @@ const dated = calendar({ day: "numeric", month: "long" });
 
 const datedWithYear = calendar({ day: "numeric", month: "long", year: "numeric" });
 
+const month = calendar({ month: "long" });
+
+const monthWithYear = calendar({ month: "long", year: "numeric" });
+
+const yearOf = (day: number) => new Date(day * dayLength).getUTCFullYear();
+
 const weekdays = weekdayNames.map((name) => ({ name, word: `${name.charAt(0).toUpperCase()}${name.slice(1)}` }));
 
 const daysOf = ({ weekdays: chosen, interval }: Rule) => {
@@ -82,14 +91,14 @@ const sentenceOf = (rule: Rule, wordOf: (kind: string) => string) => {
   return rule.classes === undefined ? sentence : copy.kinds(listed.format(rule.classes.map(wordOf)), sentence);
 };
 
-const dayIn = (zone: TimeZone, instant: DateTime.Utc, near: Local) => {
+const dayIn = (zone: TimeZone, instant: DateTime.Utc, near: Local | null) => {
   const at = DateTime.toEpochMillis(instant);
   return Result.getOrElse(
     Result.try(() => {
       const parts = new Map(new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "numeric", day: "numeric" }).formatToParts(at).map(({ type, value }) => [type, Number(value)]));
       return Date.UTC(parts.get("year") ?? 0, (parts.get("month") ?? 1) - 1, parts.get("day")) / dayLength;
     }),
-    () => Math.floor((at + Date.parse(`${near.local}Z`) - DateTime.toEpochMillis(near.at)) / dayLength),
+    () => Math.floor((at + (near === null ? 0 : Date.parse(`${near.local}Z`) - DateTime.toEpochMillis(near.at))) / dayLength),
   );
 };
 
@@ -98,7 +107,7 @@ const dayText = (day: number, today: number) => {
   if (ahead < 2) return ahead === 1 ? copy.tomorrow : copy.today;
   const at = day * dayLength;
   if (ahead < 7) return weekday.format(at);
-  return new Date(at).getUTCFullYear() === new Date(today * dayLength).getUTCFullYear() ? dated.format(at) : datedWithYear.format(at);
+  return yearOf(day) === yearOf(today) ? dated.format(at) : datedWithYear.format(at);
 };
 
 const momentOf = (zone: TimeZone, from: DateTime.Utc, { opensAt, closesAt }: Next) => {
@@ -112,7 +121,19 @@ const momentOf = (zone: TimeZone, from: DateTime.Utc, { opensAt, closesAt }: Nex
   return time === "00:00" ? copy.closes(dayText(day - 1, today), "24:00") : copy.closes(dayText(day, today), time);
 };
 
-const timesOf = ({ on, revision, rules, from }: ScheduleShown, limits: ReadonlyArray<LimitRow>): Known => {
+const closedOf = (dates: ReadonlyArray<string>, today: number) => {
+  const ahead = [...new Set(dates)].sort().map((date) => Date.parse(date) / dayLength).filter((day) => day >= today);
+  const named = ahead.slice(0, 3);
+  const more = ahead.length - named.length;
+  const monthOf = (day: number) => (yearOf(day) === yearOf(today) ? month : monthWithYear).format(day * dayLength);
+  const groups = [...new Set(named.map(monthOf))].map((name) => {
+    const days = named.filter((day) => monthOf(day) === name).map((day) => String(new Date(day * dayLength).getUTCDate()));
+    return `${more === 0 ? listed.format(days) : days.join(", ")} ${name}`;
+  });
+  return groups.length === 0 ? null : copy.closedOn(listed.format(more === 0 ? groups : [...groups, copy.more(more)]));
+};
+
+const timesOf = ({ on, revision, rules, closedDates, from }: ScheduleShown, limits: ReadonlyArray<LimitRow>): Known => {
   const kinds = limits.flatMap(({ key, name, label }) => (key === "class" && name !== null ? [{ name, word: label ?? name }] : []));
   const wordOf = (kind: string) => kinds.find(({ name }) => name === kind)?.word ?? kind;
   const without = kinds.filter(({ name }) => rules.every(({ rule }) => rule.classes?.includes(name) === false));
@@ -121,6 +142,7 @@ const timesOf = ({ on, revision, rules, from }: ScheduleShown, limits: ReadonlyA
     revision,
     rules: rules.map(({ id, rule, next }) => ({ id, rule, sentence: sentenceOf(rule, wordOf), moment: next === null ? null : momentOf(rule.zone, from, next) })),
     never: rules.length === 0 || without.length === 0 ? null : copy.never(listed.format(without.map(({ word }) => word))),
+    closed: closedOf(closedDates, Math.min(...rules.map(({ rule, next }) => dayIn(rule.zone, from, next?.opensAt ?? next?.closesAt ?? null)))),
   };
 };
 
@@ -157,6 +179,8 @@ class ChangeTimes extends Command.Service<ChangeTimes>()("ownmcp/ChangeTimes", {
     }),
   );
 }
+
+const line = "flex min-h-14 items-center px-4 py-2 text-sm leading-5";
 
 const Model = Schema.Struct({ times: Schema.NullOr(Known), unread: Schema.NullOr(Schema.String), pending: Schema.NullOr(Schema.Boolean), note: Schema.NullOr(Note) });
 
@@ -217,7 +241,8 @@ export const TimesNoDeps = Html.component({
                   moment === null || !times.on || state !== "active" ? null : h.p.class("text-muted-foreground shrink-0").children(moment),
                 ),
               ),
-              times.never === null || !times.on ? null : h.li.key("never").class("flex min-h-14 items-center px-4 py-2 text-sm leading-5").children(h.p.class("min-w-0 wrap-break-word").children(times.never)),
+              times.never === null || !times.on ? null : h.li.key("never").class(line).children(h.p.class("min-w-0 wrap-break-word").children(times.never)),
+              times.closed === null || !times.on ? null : h.li.key("closed").class(line).children(h.p.class("min-w-0 wrap-break-word").children(times.closed)),
             ),
           ),
       unread === null ? null : failureLine(h, unread),

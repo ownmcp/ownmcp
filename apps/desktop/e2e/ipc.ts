@@ -44,7 +44,7 @@ type Limited = { readonly rows: readonly Limit[]; readonly unread: CatalogError 
 
 type RuleRow = typeof RuleShown.Encoded;
 
-type Scheduled = { readonly on: boolean; readonly rules: readonly RuleRow[]; readonly revision: string; readonly from: string; readonly unread: CatalogError | null; readonly refused: CatalogError | null };
+type Scheduled = { readonly on: boolean; readonly rules: readonly RuleRow[]; readonly closedDates: readonly string[]; readonly revision: string; readonly from: string; readonly unread: CatalogError | null; readonly refused: CatalogError | null };
 
 type ScheduleSetting = { readonly action: "schedule set" | "schedule off"; readonly account: string; readonly expectedRevision: string } & Partial<Pick<typeof ScheduleReplacement.Encoded, "rules" | "on" | "closedDates">>;
 
@@ -263,9 +263,9 @@ const setLimit = (payload: unknown): (typeof LimitChange.Encoded) | { readonly r
 
 const shownSchedule = (account: unknown): (typeof ScheduleShown.Encoded) | { readonly refused: CatalogError } => {
   if (!enrolled(account)) return { refused: unknownAccount(String(account)) };
-  const { on, rules, revision, from, unread } = window.ownmcpShell.schedule;
+  const { on, rules, closedDates, revision, from, unread } = window.ownmcpShell.schedule;
   if (unread !== null) return { refused: unread };
-  return { account: String(account), on, closedDates: [], rules, revision, from, until: new Date(Date.parse(from) + 604_800_000).toISOString() };
+  return { account: String(account), on, closedDates, rules, revision, from, until: new Date(Date.parse(from) + 604_800_000).toISOString() };
 };
 
 const changeSchedule = (setting: ScheduleSetting): (typeof ScheduleChange.Encoded) | { readonly refused: CatalogError } => {
@@ -276,10 +276,11 @@ const changeSchedule = (setting: ScheduleSetting): (typeof ScheduleChange.Encode
   if (setting.expectedRevision !== schedule.revision) return { refused: { _tag: "SettingsConflict", read: "schedule show" } };
   const on = setting.action === "schedule set" && (setting.on ?? schedule.on);
   const rules = (setting.rules ?? schedule.rules).map(({ id = `r${schedule.rules.length + 1}`, rule }) => ({ id, rule, revision: `${id}.1`, next: schedule.rules.find((held) => held.id === id)?.next ?? null }));
+  const closedDates = setting.closedDates ?? schedule.closedDates;
   const revision = `${schedule.revision}+`;
-  window.ownmcpShell.schedule = { ...schedule, on, rules, revision };
+  window.ownmcpShell.schedule = { ...schedule, on, rules, closedDates, revision };
   const receipt = { change: crypto.randomUUID(), account: setting.account, action: setting.action === "schedule set" ? "replace" : "off", ruleId: null, before: schedule.revision, after: revision, principal: "local-user", entry: "local", at: new Date().toISOString(), history: "unsupported", reverses: null } as const;
-  return { status: "applied", revision, schedule: { account: setting.account, on, closedDates: [], rules: rules.map(({ next: _next, ...entry }) => entry), revision }, receipt };
+  return { status: "applied", revision, schedule: { account: setting.account, on, closedDates, rules: rules.map(({ next: _next, ...entry }) => entry), revision }, receipt };
 };
 
 const isScheduleChange = (payload: unknown): payload is Omit<ScheduleSetting, "action"> => typeof payload === "object" && payload !== null && "account" in payload && "expectedRevision" in payload;
@@ -450,7 +451,7 @@ window.ownmcpShell = {
     unread: null,
     refused: null,
   },
-  schedule: { on: true, rules: [], revision: "schedule.0", from: "2026-12-24T09:30:00.000Z", unread: null, refused: null },
+  schedule: { on: true, rules: [], closedDates: [], revision: "schedule.0", from: "2026-12-24T09:30:00.000Z", unread: null, refused: null },
   refusing: null,
   saves: [],
   resumes: [],
