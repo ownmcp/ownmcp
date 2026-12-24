@@ -1,10 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { Effect, Exit } from "effect";
 import { grantOver, integration, mcpAt, seedAccounts, servesFrom, testEndpoint } from "../test/platform-engine.ts";
+import { invalidParameter } from "../test/pipe-failure.ts";
 import type { Break, Setup } from "../test/uncaught-engine.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { stopWithin } from "./engine.ts";
@@ -62,7 +63,7 @@ const serving = async (setup: Setup) => {
     await client.called("break", { how, after });
     return performance.now();
   };
-  const sent = () => client.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-1" });
+  const sent = (from = client) => from.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-1" });
   return { place, engine, broken, sent };
 };
 
@@ -157,6 +158,37 @@ test.skipIf(process.platform === "win32")("an error of the listening socket afte
   await engine.child.stdin.end();
   const { code, lines } = await engine.ended();
   expect({ next, code, logged: linesWith(lines, "RangeError"), uncaught: linesWith(lines, "An error that nothing caught") }).toEqual({ next: {}, code: 0, logged: 1, uncaught: 0 });
+});
+
+describe.skipIf(process.platform !== "win32")("a failure to make the pipe for the next connection", () => {
+  const writingOnTheLast = async () => {
+    const served = await serving({ writeMs: 2_000 });
+    await served.broken("pipe", [0]);
+    await Bun.sleep(100);
+    const last = await mcpAt(served.place.target, "default");
+    await Bun.sleep(100);
+    return { ...served, write: served.sent(last) };
+  };
+
+  test("ends the engine with exit code 1 after a write that starts 100 ms after the last connection, logs the code of the failure, and the next engine starts", async () => {
+    const { place, engine, write } = await writingOnTheLast();
+    const answer = await Promise.race([write.then(({ result }) => result?.["structuredContent"]), engine.ended().then(() => "ended")]);
+    const { code, lines } = await engine.ended();
+    expect({ answer, code, logged: linesWith(lines, `An error that nothing caught: CreateNamedPipeW failed with error ${invalidParameter}`), stopped: linesWith(lines, "stopping on an error that nothing caught") }).toEqual({
+      answer: { id: "c-1-m2" },
+      code: 1,
+      logged: 1,
+      stopped: 1,
+    });
+    expect(await attemptAfter(place)).toEqual({ again: true, attempt: expect.objectContaining({ state: "committed" }), code: 0 });
+  });
+
+  test("leaves a normal stop that comes right after it at exit code 0, without an error that nothing caught", async () => {
+    const { engine } = await writingOnTheLast();
+    await engine.child.stdin.end();
+    const { code, lines } = await engine.ended();
+    expect({ code, uncaught: linesWith(lines, "An error that nothing caught"), stopped: linesWith(lines, "stopping on the end of stdin") }).toEqual({ code: 0, uncaught: 0, stopped: 1 });
+  });
 });
 
 test("the engine ends by itself as late as the app waits for a normal stop", () => {

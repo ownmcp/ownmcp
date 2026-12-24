@@ -5,12 +5,12 @@ import { processTable } from "@ownmcp/browser/processes";
 import { accountLayout, type ProcessTable } from "@ownmcp/browser/profile";
 import type { ClassResult } from "@ownmcp/contracts/account-data";
 import { type CredentialRef, type Credentials, removedWith } from "@ownmcp/mirror/credential";
-import { type ClassEraser, ClassErasers, ClassHeld, type ClassOutcome, heldBy, makeEraser, mirrorClass } from "@ownmcp/mirror/erase";
+import { type ClassEraser, ClassErasers, ClassHeld, type ClassOutcome, heldBy, makeEraser } from "@ownmcp/mirror/erase";
 import type { Fence } from "@ownmcp/mirror/fence";
 import { StoreLocked } from "@ownmcp/mirror/gate";
 import type { Handles } from "@ownmcp/mirror/lifetime";
 import { nodeHost } from "@ownmcp/mirror/storage";
-import { Context, Effect, Result } from "effect";
+import { Context, Effect, Option, Result } from "effect";
 import type { AccountRegistry } from "./accounts.ts";
 import { removed } from "./browser-folder.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
@@ -58,33 +58,41 @@ export const deletionsAt = (installation: string) =>
       const eraserOver = (pending: Fence["pending"]) =>
         makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, classes: [browserEraser(installation, fence, table), ...added] });
       const pendingOf = (account: string) => Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
-      const { erase, left } = eraserOver(fence.pending);
+      const { erase, left, names } = eraserOver(fence.pending);
+      const erasedFor = (account: string, classes: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const asked = [...classes, ...(yield* pendingOf(account)).flatMap(({ selection }) => selection)];
+          const takesAll = (yield* left(account)).every((name) => asked.includes(name));
+          const outcomes = yield* erase(account, takesAll ? [...new Set([...classes, ...names])] : classes);
+          return outcomes.map(resultOf).filter(({ name, result }) => classes.includes(name) || result === "held");
+        });
+      const isEnding = (account: string) => Effect.map(fence.selectionsOf(account), (selections) => selections.some((selection) => names.every((name) => selection.includes(name))));
 
       const closed = (account: string) =>
         Effect.gen(function* () {
           const open = (yield* pendingOf(account)).flatMap(({ selection }) => selection);
           const retained = (yield* left(account)).filter((name) => !open.includes(name));
-          if (retained.length > 0) return { state: "disconnected" as const, classes: retained.map((name): ClassResult => ({ name, result: "retained" })) };
-          const lastKey = open.length > 0 ? [] : (yield* erase(account, [mirrorClass])).map(resultOf);
-          const classes = lastKey.filter(({ result }) => result === "held");
+          if (retained.length > 0) return { state: "disconnected" as const, classes: retained.map((name): ClassResult => ({ name, result: "retained" })), stored: true };
+          const lastKey = open.length > 0 ? Option.some<ReadonlyArray<ClassOutcome>>([]) : yield* Effect.option(erase(account, names));
+          const classes = Option.getOrElse(lastKey, () => []).map(resultOf).filter(({ result }) => result === "held");
           const state = open.length > 0 || classes.length > 0 ? ("deleting" as const) : ("erased" as const);
-          yield* fence.forgotten(account);
-          yield* registry.apply(account, { _tag: state === "deleting" ? "Forget" : "Erase" });
-          return { state, classes };
+          const stored = Option.isSome(lastKey) && (yield* Effect.isSuccess(Effect.andThen(fence.forgotten(account), registry.apply(account, { _tag: state === "deleting" ? "Forget" : "Erase" }))));
+          return { state: stored ? state : ("deleting" as const), classes, stored };
         });
 
       return {
         erase: (account: string, classes: ReadonlyArray<string>) =>
-          Effect.matchEffect(erase(account, classes), {
-            onSuccess: (outcomes) =>
-              Effect.map(closed(account), (end) => ({ state: end.state, classes: [...outcomes.map(resultOf).filter(({ name }) => !end.classes.some((later) => later.name === name)), ...end.classes] })),
+          Effect.matchEffect(erasedFor(account, classes), {
+            onSuccess: (results) => Effect.map(closed(account), (end) => ({ state: end.state, classes: [...results.filter(({ name }) => !end.classes.some((later) => later.name === name)), ...end.classes] })),
             onFailure: (error) =>
               error.reason === "Disconnected" ? Effect.succeed({ state: "disconnected" as const, classes: classes.map((name): ClassResult => ({ name, result: "held", cause: "rotationOpen" })) }) : Effect.fail(error),
           }),
         finish: (account: string) =>
           Effect.gen(function* () {
             yield* eraserOver(pendingOf(account)).recovered;
-            if ((yield* registry.known).some((row) => row.account === account && isDisconnected(row))) yield* closed(account);
+            const row = (yield* registry.known).find((held) => held.account === account && isDisconnected(held));
+            if (row === undefined || (row.held?._tag === "Disconnected" && !(yield* isEnding(account)))) return true;
+            return (yield* closed(account)).stored;
           }),
       };
     };

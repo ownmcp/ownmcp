@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { SetupFailed } from "@ownmcp/browser/errors";
-import type { ProcessTable } from "@ownmcp/browser/profile";
+import { accountLayout, type ProcessTable } from "@ownmcp/browser/profile";
 import { ready, unavailable } from "@ownmcp/mirror/credential";
 import { mirrorClass } from "@ownmcp/mirror/erase";
 import { Duration, Effect, Layer } from "effect";
@@ -10,7 +10,7 @@ import { scratch } from "../test/harness.ts";
 import { fileCredentials } from "../test/mirror-start.ts";
 import { scriptedLease } from "../test/platform-engine.ts";
 import { gate, until } from "../test/registered-accounts.ts";
-import { connect, type Engine, engineAt, filledStoresIn, foldersIn, keysIn, markerBody, prepareFor, type Seams, signedInAs, storesIn } from "../test/saved-accounts.ts";
+import { connect, type Engine, engineAt, filledStoresIn, foldersIn, inFenceFile, keysIn, markerBody, prepareFor, type Seams, signedInAs, storesIn } from "../test/saved-accounts.ts";
 import { browserClass } from "./account-erasers.ts";
 import { AccountLease } from "./dispatch.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
@@ -273,9 +273,76 @@ describe("the deletion of the data of an account", () => {
     await engine.disconnect(a);
     await firstTryOver();
     armed = true;
-    const answer = await engine.erase(a, both).catch(() => "refused");
+    const answer = await engine.erase(a, both);
     const gone = await until(async () => (await stateIn(engine, a))?._tag === "Erased");
-    expect({ answer, gone, keys: keysIn(root), folders: foldersIn(root), pending: await engine.inFence((fence) => fence.pending) }).toEqual({ answer: "refused", gone: true, keys: [], folders: [], pending: [] });
+    expect({ answer, gone, keys: keysIn(root), folders: foldersIn(root), pending: await engine.inFence((fence) => fence.pending) }).toEqual({ answer: { _tag: "Done", state: "deleting", classes: both.map((name) => ({ name, result: "erased" })) }, gone: true, keys: [], folders: [], pending: [] });
+  });
+
+  test("an account of which the messages alone were deleted stays when its browser folder goes another way, in the same run and after a start, and its person signs it in again", async () => {
+    const root = scratch("data-messages-alone");
+    const engine = await started(root, { retry });
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    const deleted = await engine.erase(a, [mirrorClass]);
+    rmSync(accountLayout(root, a).root, { recursive: true });
+    await firstTryOver();
+    const same = (await stateIn(engine, a))?._tag;
+    await engine.close();
+    const next = await started(root, { retry });
+    await firstTryOver();
+    expect({ state: Reflect.get(Object(deleted), "state"), same, later: (await stateIn(next, a))?._tag, again: await connect(root, next, "alice") }).toEqual({ state: "disconnected", same: "Disconnected", later: "Disconnected", again: a });
+  });
+
+  test("two deletions that an earlier version recorded, one for each class, do not end the account by themselves, and the same call does", async () => {
+    const root = scratch("data-earlier-version");
+    const first = await started(root);
+    const a = await connect(root, first, "alice");
+    await first.disconnect(a);
+    await first.erase(a, [mirrorClass]);
+    await first.close();
+    inFenceFile(root, `INSERT INTO erasure (account, generation, selection, removed) VALUES ('${a}', 'earlier', '["${browserClass}"]', 1)`);
+    rmSync(accountLayout(root, a).root, { recursive: true });
+    const next = await started(root, { retry });
+    await firstTryOver();
+    const kept = (await stateIn(next, a))?._tag;
+    const answer = await next.erase(a, both);
+    expect({ kept, answer, state: (await stateIn(next, a))?._tag }).toEqual({ kept: "Disconnected", answer: { _tag: "Done", state: "erased", classes: both.map((name) => ({ name, result: "erased" })) }, state: "Erased" });
+  });
+
+  test("the deletion of the last class ends the account by itself, also when that end could not be stored at first", async () => {
+    const root = scratch("data-last-class");
+    let failing = false;
+    let commits = 0;
+    const engine = await started(root, { retry, fixture: { commit: (file) => (failing && file === mirrorLayout(root).fence && ++commits > 2 ? "before" : undefined) } });
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    await engine.erase(a, [mirrorClass]);
+    failing = true;
+    const answer = await engine.erase(a, [browserClass]);
+    await firstTryOver();
+    const waiting = (await stateIn(engine, a))?._tag;
+    failing = false;
+    expect({ answer, waiting, gone: await until(async () => (await stateIn(engine, a))?._tag === "Erased") }).toEqual({ answer: { _tag: "Done", state: "deleting", classes: [{ name: browserClass, result: "erased" }] }, waiting: "Disconnected", gone: true });
+  });
+
+  test("a deletion whose end could not be stored no longer counts once its person has signed in again, not even when the files of the account are lost later", async () => {
+    const root = scratch("data-signed-in-again");
+    let failing = false;
+    let commits = 0;
+    const engine = await started(root, { fixture: { commit: (file) => (failing && file === mirrorLayout(root).fence && ++commits > 2 ? "before" : undefined) } });
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    failing = true;
+    const answer = await engine.erase(a, both);
+    failing = false;
+    const again = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    const { identities } = await engine.rows();
+    await engine.close();
+    rmSync(mirrorLayout(root).directoryOf(a), { recursive: true });
+    rmSync(accountLayout(root, identities.find((row) => row.account === a)?.folder ?? "").root, { recursive: true });
+    const next = await started(root);
+    expect({ answer, again, state: (await stateIn(next, a))?._tag }).toEqual({ answer: { _tag: "Done", state: "deleting", classes: both.map((name) => ({ name, result: "erased" })) }, again: a, state: "Disconnected" });
   });
 
   test("the key of a repeated sign-in that could not go keeps the account deleting, and goes with it", async () => {
@@ -378,7 +445,7 @@ describe("the deletion of the data of an account", () => {
     expect({ first, keys: keysIn(root), second: await engine.erase(a, [mirrorClass]), state: await stateIn(engine, a) }).toEqual({
       first: { _tag: "Done", state: "deleting", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "held", cause: "fileError" }] },
       keys: [],
-      second: { _tag: "Done", state: "erased", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }] },
+      second: { _tag: "Done", state: "erased", classes: [{ name: "mirror", result: "erased" }] },
       state: { _tag: "Erased", connection: 3 },
     });
   });

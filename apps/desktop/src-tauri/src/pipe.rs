@@ -1,4 +1,5 @@
-use std::os::windows::io::AsRawHandle;
+use crate::bridge::Engine;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use tokio::net::windows::named_pipe::NamedPipeClient;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT};
@@ -44,7 +45,7 @@ pub fn current_user() -> Option<String> {
     user_of(unsafe { GetCurrentProcess() })
 }
 
-fn server_of(pipe: HANDLE) -> Option<String> {
+fn server_of(pipe: HANDLE) -> Option<Engine> {
     let mut pid = 0;
     if unsafe { GetNamedPipeServerProcessId(pipe, &mut pid) } == 0 {
         return None;
@@ -53,8 +54,10 @@ fn server_of(pipe: HANDLE) -> Option<String> {
     if process.is_null() {
         return None;
     }
-    let process = Handle(process);
-    user_of(process.0)
+    Some(Engine {
+        pid,
+        process: unsafe { OwnedHandle::from_raw_handle(process) },
+    })
 }
 
 fn owner_of(pipe: HANDLE) -> Option<String> {
@@ -81,7 +84,10 @@ fn owner_of(pipe: HANDLE) -> Option<String> {
     sid
 }
 
-pub fn ours(endpoint: &str, pipe: &NamedPipeClient) -> bool {
+pub fn engine_of(endpoint: &str, pipe: &NamedPipeClient) -> Option<Engine> {
     let handle = pipe.as_raw_handle();
-    current_user().is_some_and(|user| ownmcp_supervisor::pipe_belongs_to(&user, endpoint, server_of(handle).as_deref(), owner_of(handle).as_deref()))
+    let user = current_user()?;
+    let engine = server_of(handle)?;
+    let server = user_of(engine.process.as_raw_handle());
+    ownmcp_supervisor::pipe_belongs_to(&user, endpoint, server.as_deref(), owner_of(handle).as_deref()).then_some(engine)
 }

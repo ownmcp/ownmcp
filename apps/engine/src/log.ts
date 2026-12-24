@@ -1,4 +1,14 @@
 import { Context, Effect, Logger } from "effect";
+import { withoutHome } from "./home-folder.ts";
+import type { System } from "./system.ts";
+import { oneLine } from "./terminal.ts";
+
+export const lineLength = 5_000;
+
+export const lineOf = (on: System, folders: ReadonlyArray<string>) => {
+  const hidden = withoutHome(on, folders);
+  return (line: string) => oneLine(hidden(line), lineLength);
+};
 
 export const connectionErrorBurst = 10;
 
