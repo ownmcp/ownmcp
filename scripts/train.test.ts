@@ -130,6 +130,13 @@ const fork = async (files: Files) => {
 };
 
 const both = () => [{ number: 1, head: first }, { number: 2, head: second }];
+const unanswered = (applied: boolean): Depot => ({
+  ...state.depot,
+  patch: async (url, body) => {
+    if (applied) await state.depot.patch(url, body);
+    throw new GitHubError("GitHub answered 502.");
+  },
+});
 const denyDeletes = (deny: boolean) => state.git(state.remote, "config", "receive.denyDeletes", String(deny));
 
 describe("building a train", () => {
@@ -227,10 +234,18 @@ describe("landing a train", () => {
   test("says that every member landed when GitHub keeps the branch, and a close then deletes it", async () => {
     await build(state.depot, both(), day);
     await denyDeletes(true);
-    await expect(landBoth()).rejects.toThrow('Every member landed. Run "bun scripts/train.ts close 440" to delete the branch.');
+    await expect(landBoth()).rejects.toThrow('Every member landed. Run "bun scripts/train.ts close 440", it closes the train and deletes its branch.');
     expect(state.pulls.get(440)?.state).toBe("closed");
     await denyDeletes(false);
     await close(state.depot, 440);
+    expect(await state.branches()).toEqual([]);
+  });
+
+  test.each([true, false])("says that every member landed when GitHub gives an error for the close, applied: %p", async (applied) => {
+    await build(state.depot, both(), day);
+    await expect(land(unanswered(applied), 440, [text(1), text(2)])).rejects.toThrow("GitHub answered 502.\nEvery member landed.");
+    await close(state.depot, 440);
+    expect(state.pulls.get(440)?.state).toBe("closed");
     expect(await state.branches()).toEqual([]);
   });
 
@@ -419,6 +434,23 @@ describe("closing a train", () => {
   ])("starts nothing again for a member that %s", async (_, change) => {
     change();
     await close(state.depot, 440);
+    expect(state.restarted).toEqual(afterClose(2));
+  });
+
+  test.each([true, false])("names each member that can be green when GitHub gives an error for the close, and goes on in a second run, applied: %p", async (applied) => {
+    await expect(close(unanswered(applied), 440)).rejects.toThrow("GitHub answered 502.\n#1 can still be green by #440.\n#2 can still be green by #440.\nRun the same command again, it goes on from here.");
+    expect(state.restarted).toEqual([]);
+    await close(state.depot, 440);
+    expect(state.restarted).toEqual(afterClose(1, 2));
+    expect(await state.branches()).toEqual([]);
+  });
+
+  test.each([
+    ["the status", "/status?per_page=100"],
+    ["the dependency review", "/dependency-review.yml/runs"],
+  ])("names the member when GitHub does not show %s of it after the close", async (_, part) => {
+    const get: Get = (url) => (url.includes(first) && url.includes(part) ? Promise.reject(new GitHubError("GitHub answered 502.")) : state.depot.get(url));
+    await expect(close({ ...state.depot, get }, 440)).rejects.toThrow("#1 can still be green by #440: GitHub answered 502.\nRun the same command again, it goes on from here.");
     expect(state.restarted).toEqual(afterClose(2));
   });
 
