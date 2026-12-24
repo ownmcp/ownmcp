@@ -183,7 +183,8 @@ export const AccountNoDeps = Html.component({
       const evolved = $.evolve({ ...change, found, refusal: standing(change.refusal ?? refusal, found) }).emit(named(found, change.pending === undefined ? pending : change.pending, change.known ?? known));
       const settled = () => AccountMessage.Focused();
       if (found.account === null) return focused === null ? evolved : evolved.run(HtmlCommand.focus(Back, settled));
-      return (focused === "use" || focused === "more") && !removable(found.account.state) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
+      const wasRemovable = before !== null && before.account !== null && removable(before.account.state);
+      return (focused === "use" || focused === "more") && wasRemovable && !removable(found.account.state) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
     };
     const begin = (account: AccountList["accounts"][number], change: typeof Change.Type) =>
       $.evolve({ pending: change, late: false, refusal: null }).run(ChangeAccount.make({ account: account.selector, label: account.label, change }));

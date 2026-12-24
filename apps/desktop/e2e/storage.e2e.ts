@@ -294,6 +294,7 @@ test.describe("the engine", () => {
     test(`an engine that goes ${next} keeps the sizes, disables Clear and reads again once it runs`, async ({ page }) => {
       const { clear, total, unread } = await open(page, { shown: stored({ ...both, selections: temporary }) });
       await expect(clear).toBeEnabled();
+      await expect.poll(() => page.evaluate(() => window.ownmcpShell.requests)).toContain("integration list");
       await phase(page, next);
       await expect(clear).toBeDisabled();
       const before = await page.evaluate(() => {
