@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { Context, Deferred, Effect, Fiber, Layer, Ref, Schema } from "effect";
-import { type Rpc, RpcClient, type RpcGroup, RpcServer } from "effect/rpc";
+import { Context, Deferred, Effect, Fiber, Layer, Option, Ref, Schema } from "effect";
+import { OpenRpc, type Rpc, RpcClient, type RpcGroup, RpcServer } from "effect/rpc";
 import { actionCommands } from "./cli.ts";
-import { action, actions, attemptShow, audienceOf, clientGrant, CommandPath, collisionsOf, effectOf, entriesOf, group, layerRunningWrites, mcpNameOf, wholeWrite } from "./registry.ts";
+import { action, actions, attemptShow, audienceOf, clientGrant, CommandPath, collisionsOf, effectOf, entriesOf, group, layerRunningWrites, mcpNameOf, mcpOf, wholeWrite } from "./registry.ts";
 
 const Pair = Schema.Struct({ first: Schema.Number, second: Schema.Number });
 
@@ -116,6 +116,11 @@ describe("the audience of each action", () => {
       "storage reclaim": desktop,
       "storage renew": owner,
     });
+  });
+
+  test("no description that an assistant reads names the command that starts a new file", () => {
+    const read = [...actions.requests.values()].filter((action) => mcpOf(action) !== "none").map((action) => [mcpNameOf(action), Context.getOption(action.annotations, OpenRpc.Description)] as const);
+    expect(read.filter(([, description]) => Option.isNone(description) || /storage[ _]renew/u.test(description.value)).map(([name]) => name)).toEqual([]);
   });
 
   test("F9: the command line holds a command for every action outside catalog list and catalog call", () => {

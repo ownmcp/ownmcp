@@ -112,7 +112,7 @@ describe("what the command line says about a missing store", () => {
   test("names what a new journal loses, that a message can be sent a second time, and until when each limit is used up, before anything is created", () => {
     expect(renewalReport({ renewed: null, missing: [{ store: "journal", file: "/home/ada/OwnMCP files/dispatch.sqlite", restartFirst: false, lost }], usedLimits })).toBe(
       [
-        "The file /home/ada/OwnMCP files/dispatch.sqlite is missing. If you moved it or have a backup, put it back and everything below is kept.",
+        "The file /home/ada/OwnMCP files/dispatch.sqlite is missing. If you moved it, put it back, then quit OwnMCP and open it again. Everything below is then kept. Do not use an older backup: it does not know what OwnMCP sent after it, so a message could be sent a second time.",
         "",
         "  The record of what was sent. A message that was already sent can be sent a second time once the limits are free again.",
         "  The count of used limits. Every limit then counts as used up until it resets, and nothing is sent in the first hour.",
@@ -139,7 +139,7 @@ describe("what the command line says about a missing store", () => {
 
   test("says that nothing is missing, and until when the limits of a new journal are used up", () => {
     expect([renewalReport({ renewed: null, missing: [], usedLimits: [] }), renewalReport({ renewed: "journal", missing: [], usedLimits: usedLimits.slice(0, 1) })]).toEqual([
-      "No file of OwnMCP is missing. Nothing was changed.",
+      "No file of OwnMCP is missing. Nothing was changed. If you just put a file back, quit OwnMCP and open it again.",
       "OwnMCP started a new file storage/dispatch.sqlite.\n\nThese limits count as used up:\n\n  site (a1): message until 2026-12-14 00:00 UTC",
     ]);
   });

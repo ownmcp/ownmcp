@@ -131,16 +131,26 @@ const wayOn = ({ store, restartFirst }: MissingStore) => {
   return restartFirst ? paragraphs("OwnMCP had this file open when it went missing. To start a new one without these, quit OwnMCP and open it again first.", command) : paragraphs("To start a new one without these:", command);
 };
 
+const reopened = "quit OwnMCP and open it again";
+
+const changesLost = `If you moved it or have a backup, put it back, then ${reopened}. A backup lacks every change made after it.`;
+
+const wayBack: { readonly [store in MissingStore["store"]]: string } = {
+  journal: `If you moved it, put it back, then ${reopened}. Everything below is then kept. Do not use an older backup: it does not know what OwnMCP sent after it, so a message could be sent a second time.`,
+  settings: changesLost,
+  accounts: changesLost,
+};
+
 const missingText = (missing: MissingStore, usedLimits: ReadonlyArray<UsedLimit>) =>
   paragraphs(
-    `The file ${missing.file} is missing. If you moved it or have a backup, put it back and everything below is kept.`,
+    `The file ${missing.file} is missing. ${wayBack[missing.store]}`,
     indented(missing.lost.map((content) => `${contents[content]}${content === "used_limits" ? usedText(usedLimits).map((line) => `\n  ${line}`).join("") : ""}`).join("\n")),
     wayOn(missing),
   );
 
 export const renewalReport = ({ renewed, missing, usedLimits }: StorageRenewal) => {
   const rest = missing.map((held) => missingText(held, usedLimits));
-  if (renewed === null) return rest.length === 0 ? "No file of OwnMCP is missing. Nothing was changed." : paragraphs(...rest, "Nothing was changed.");
+  if (renewed === null) return rest.length === 0 ? `No file of OwnMCP is missing. Nothing was changed. If you just put a file back, ${reopened}.` : paragraphs(...rest, "Nothing was changed.");
   const used = renewed === "journal" && usedLimits.length > 0 ? [paragraphs("These limits count as used up:", indented(usedText(usedLimits).join("\n")))] : [];
   return paragraphs(`OwnMCP started a new file ${storeFile[renewed]}.`, ...used, ...rest);
 };

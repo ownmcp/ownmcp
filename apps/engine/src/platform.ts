@@ -229,7 +229,7 @@ const deviceAt = <S>(opener: Opener<S>, file: string, services: Services, inUse:
     const lost = Effect.map(status, ({ readiness }) => (readiness === "missing" ? [{ store: opener.store, file, restartFirst: Exit.isSuccess(current.exit) }] : []));
     const renew = Effect.gen(function* () {
       const [found] = yield* lost;
-      if (found === undefined) return yield* Effect.fail(notRenewed("This file is not missing, so nothing was changed."));
+      if (found === undefined) return yield* Effect.fail(notRenewed("This file is not missing, so nothing was changed. If you just put it back, quit OwnMCP and open it again."));
       if (found.restartFirst) return yield* Effect.fail(notRenewed("OwnMCP had this file open when it went missing. Nothing was changed. Quit OwnMCP and open it again, then try again."));
       yield* start(createdBy("renew"));
       if (Exit.isFailure(current.exit)) return yield* refusal(Cause.squash(current.exit.cause));
