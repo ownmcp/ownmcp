@@ -218,7 +218,7 @@ describe("client connect", () => {
   const grokOn = (where: Root, profile: string) => `"mcpServers": { "ownmcp": ${JSON.stringify({ command: where.command, args: ["--client-profile", profile, "--installation", installationOf(where)] })} }`;
 
   test.each([
-    ["names an assistant whose settings cannot be read", () => "{ not json", "OwnMCP cannot read the settings of Grok Build (grok-build), which may get its access back too."],
+    ["names an assistant whose settings cannot be read", () => "{ not json", "OwnMCP cannot read the settings of Grok Build (grok-build). If Grok Build still uses this profile, it gets its access back too."],
     ["names an assistant whose settings have comments and name the profile", (where: Root) => `{ // mine\n ${grokOn(where, "work")}, }`, "it also belongs to Grok Build (grok-build), which would get its access back too."],
     ["asks nothing when settings with comments name another profile", (where: Root) => `{ // mine\n ${grokOn(where, "grok-build")}, }`, undefined],
     ["asks nothing when settings with comments have no entry", () => "{ // mine\n }", undefined],

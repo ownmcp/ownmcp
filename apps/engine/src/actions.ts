@@ -74,14 +74,12 @@ const askedFirst = (text: string): CatalogError => ({ _tag: "InputInvalid", deta
 
 const sharedWith = (others: ReadonlyArray<string>) => askedFirst(`The same profile also belongs to ${namesOf(others)}, which would be disconnected too. Nothing was changed. Set others to true to disconnect all of them.`);
 
-const returningTo = ({ returning, unread }: Returning) =>
-  askedFirst(
-    [
-      returning.length === 0 ? "This profile is disconnected." : `This profile is disconnected, and it also belongs to ${namesOf(returning)}, which would get its access back too.`,
-      ...(unread.length === 0 ? [] : [`OwnMCP cannot read the settings of ${namesOf(unread)}, which may get its access back too.`]),
-      `Nothing was changed. Set others to true to connect ${returning.length === 0 ? "anyway" : "all of them"}, or choose another profile.`,
-    ].join(" "),
-  );
+const returningTo = ({ returning, unread }: Returning) => {
+  const unsure = unread.length === 0 ? [] : [`OwnMCP cannot read the settings of ${namesOf(unread)}. If ${unread.map(nameOf).join(" or ")} still uses this profile, it gets its access back too.`];
+  return returning.length === 0
+    ? askedFirst(`This profile is disconnected, and ${unsure.join("")} Nothing was changed. Set others to true to connect anyway, or choose another profile.`)
+    : askedFirst([`This profile is disconnected, and it also belongs to ${namesOf(returning)}, which would get its access back too.`, ...unsure, "Nothing was changed. Set others to true to connect all of them, or choose another profile."].join(" "));
+};
 
 const leftBecause = (error: CatalogError): LeftReason => {
   if (error._tag === "ClientRegistrationChanged") return "changed";
