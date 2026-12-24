@@ -58,3 +58,12 @@ test("the macOS job asks main to fill each cache that it restores", async () => 
   expect(restored.length).toBeGreaterThan(0);
   expect(String(field(request, "if")).split(" || ").sort()).toEqual(restored.sort());
 });
+
+test("a new push replaces the run of a pull request, and no other run replaces the push of a commit", async () => {
+  const group = String(field(field(Bun.YAML.parse(await Bun.file(new URL("ci.yml", workflows)).text()), "concurrency"), "group"));
+  const parts = [...group.matchAll(/\$\{\{(.*?)\}\}/gu)].map(([, part]) => part);
+  const of = (event_name: string, run_id: number, number?: number, run_attempt = 1) => new Function("github", `return [${parts.join(",")}].join("-");`)({ workflow: "platform", event_name, run_id, run_attempt, sha: "a", event: { pull_request: { number } } });
+  expect(of("pull_request", 1, 440)).toBe(of("pull_request", 2, 440));
+  expect(of("pull_request", 1, 440)).not.toBe(of("pull_request", 2, 441));
+  expect(new Set([of("push", 1), of("schedule", 2), of("workflow_dispatch", 3), of("pull_request", 4, 440), of("pull_request", 4, 440, 2)]).size).toBe(5);
+});

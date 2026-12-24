@@ -589,9 +589,18 @@ describe("the status required on a head that leaves macOS to a train", () => {
 describe("the moments of the verdict", () => {
   const verdictWorkflow = async (): Promise<unknown> => Bun.YAML.parse(await Bun.file(new URL("../.github/workflows/required.yml", import.meta.url)).text());
 
-  test("hears each workflow that the verdict reads", async () => {
-    const heard = field(field(field(await verdictWorkflow(), "on"), "workflow_run"), "workflows");
-    expect(heard).toEqual(expect.arrayContaining([ci, dependencyReview, packages, platform].map(({ workflow }) => workflow.replace(/^.*\/|\.yml$/gu, "").replace("-", " "))));
+  test("hears the start, each new try and the end of each workflow that the verdict reads", async () => {
+    const names = await Promise.all([ci, dependencyReview, packages, platform].map(async ({ workflow }) => field(Bun.YAML.parse(await Bun.file(new URL(`../${workflow}`, import.meta.url)).text()), "name")));
+    const heard = field(field(await verdictWorkflow(), "on"), "workflow_run");
+    expect(field(heard, "workflows")).toEqual(expect.arrayContaining(names));
+    expect(field(heard, "types")).toEqual(["requested", "in_progress", "completed"]);
+  });
+
+  test("gives each member of a train its own verdict", async () => {
+    const members = field(field(await verdictWorkflow(), "jobs"), "members");
+    const wanted = new Function("needs", `return (${String(field(members, "if"))});`);
+    expect(["[\"a\"]", "[]", ""].map((listed) => wanted({ required: { outputs: { members: listed } } }))).toEqual([true, false, false]);
+    expect(field(field(members, "env"), "MEMBER")).toBe("${{ matrix.member }}");
   });
 
   type Moment = { readonly name: string; readonly action?: string; readonly event?: string; readonly branch?: string; readonly attempt?: number };

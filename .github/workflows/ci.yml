@@ -12,7 +12,7 @@ on:
         required: true
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && (github.event.pull_request.number || github.sha) || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && (github.event.pull_request.number || github.event_name == 'push' && github.sha) || github.run_id }}
   cancel-in-progress: true
 
 permissions:
