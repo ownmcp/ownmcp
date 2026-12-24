@@ -12,7 +12,7 @@ const settings = async (page: Page, answering = false) => {
   await page.evaluate((on) => (window.ownmcpShell.answering = on), answering);
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.listeners())).toBe(3);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.listeners())).toBe(4);
   return {
     phase: (next: EngineState) => page.evaluate((delivered) => window.ownmcpShell.phase(delivered), next),
     restarts: () => page.evaluate(() => window.ownmcpShell.restarts()),

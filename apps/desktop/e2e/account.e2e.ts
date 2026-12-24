@@ -175,7 +175,7 @@ test.describe("the switch", () => {
 
   test("a read that started before the pause does not turn the switch back on", async ({ page }) => {
     const { use, badge } = await open(page, "active");
-    await set(page, { holding: ["integration actions"] });
+    await set(page, { holding: ["integration list"] });
     await reread(page);
     await expect.poll(() => heldReplies(page)).toBe(1);
     await use.click();
@@ -229,7 +229,7 @@ test.describe("an account that is not in the list", () => {
     await reread(page);
     await expect(badge).toHaveText("Disconnected");
     await expect(use).toHaveCount(0);
-    await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this account");
+    await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this accountConnect again");
   });
 });
 
