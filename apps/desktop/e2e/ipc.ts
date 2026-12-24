@@ -408,6 +408,7 @@ mockIPC((command, payload) => {
       return "MacBook Pro";
     case "shown":
     case "links_applied":
+    case "engine_front":
       return null;
     case "rpc_close":
       connections.delete(Number(channelOf(payload, "id")));

@@ -516,6 +516,21 @@ fn rpc_close(id: u32, bridge: State<'_, Bridge>) {
     bridge.close(id);
 }
 
+struct Front(Box<dyn Fn(u32) + Send + Sync>);
+
+#[cfg(windows)]
+fn may_come_to_front(process: u32) {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(process) };
+}
+
+#[cfg(not(windows))]
+fn may_come_to_front(_: u32) {}
+
+#[tauri::command]
+fn engine_front(bridge: State<'_, Bridge>, front: State<'_, Front>) {
+    bridge.allow_front(&front.0);
+}
+
 #[cfg(target_os = "linux")]
 struct Tray(MenuItem<Wry>);
 
@@ -961,6 +976,7 @@ fn main() {
         .manage(Links::default())
         .manage(Shown::default())
         .manage(Bridge::default())
+        .manage(Front(Box::new(may_come_to_front)))
         .manage(Background(AtomicBool::new(background())))
         .invoke_handler(probed(admitting(with_commands!(handler))))
         .on_page_load(|webview, payload| {
@@ -1063,6 +1079,52 @@ mod tests {
             invoke_key: INVOKE_KEY.into(),
         };
         get_ipc_response(webview, request).is_ok()
+    }
+
+    #[cfg(unix)]
+    fn engine() -> (String, std::os::unix::net::UnixListener) {
+        let path = std::env::temp_dir().join(format!("ownmcp-front-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = std::os::unix::net::UnixListener::bind(&path).expect("a listener");
+        (path.to_string_lossy().into_owned(), listener)
+    }
+
+    #[cfg(windows)]
+    fn engine() -> (String, tokio::net::windows::named_pipe::NamedPipeServer) {
+        use crate::bridge::tests::{server, user};
+        let name = format!(r"\\.\pipe\ownmcp-front-{}-{}", std::process::id(), user());
+        let server = tauri::async_runtime::block_on(async { server(&name) });
+        (name, server)
+    }
+
+    #[test]
+    fn the_main_webview_allows_the_front_to_the_process_behind_its_open_pipe_and_to_no_other() {
+        let allowed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = allowed.clone();
+        let app = mock_builder()
+            .manage(crate::Bridge::default())
+            .manage(crate::Front(Box::new(move |pid| record.lock().expect("the record").push(pid))))
+            .invoke_handler(tauri::generate_handler![crate::engine_front])
+            .build(tauri::generate_context!(test = true))
+            .expect("the app builds");
+        let (main, sibling) = (webview(&app, crate::WINDOW), webview(&app, "sibling"));
+        let called = |from: &WebviewWindow<MockRuntime>| {
+            let answered = reached(from, LOCAL, "engine_front");
+            (answered, std::mem::take(&mut *allowed.lock().expect("the record")))
+        };
+        let without_a_pipe = called(&main);
+        let (endpoint, _server) = engine();
+        let bridge = app.state::<crate::Bridge>();
+        let incoming = tauri::ipc::Channel::new(|_| Ok(()));
+        assert!(bridge.admit(incoming.id()));
+        tauri::async_runtime::block_on(bridge.open(incoming, Some(endpoint))).expect("a connection");
+        let calls = [without_a_pipe, called(&sibling), called(&main)];
+        bridge.retire();
+        let engine = std::process::id();
+        assert_eq!(
+            (calls, called(&main)),
+            ([(true, vec![]), (false, vec![]), (true, vec![engine])], (true, vec![]))
+        );
     }
 
     #[cfg(unix)]
