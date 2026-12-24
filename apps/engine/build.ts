@@ -45,6 +45,8 @@ export const developmentAllowlist = path.join(import.meta.dir, "src", "developme
 
 const developmentSources = new Set([developmentEntry, developmentAllowlist]);
 
+export const previewEntry = path.join(import.meta.dir, "src", "preview.ts");
+
 export const developmentOutfile = path.join(import.meta.dir, "dist", executable("ownmcp-engine-development"));
 
 type Metafile = { readonly inputs: { readonly [file: string]: { readonly imports: readonly { readonly path: string; readonly external?: boolean }[] } } };
@@ -74,7 +76,7 @@ type Refusal = (metafile: Metafile, written: string) => Promise<string | undefin
 
 const listed = (reason: string, found: readonly string[]) => (found.length === 0 ? undefined : `${reason}:\n${found.join("\n")}`);
 
-const unresolved: Refusal = async (metafile) => listed("leaves these imports unresolved", unresolvedImports(metafile));
+export const unresolved: Refusal = async (metafile) => listed("leaves these imports unresolved", unresolvedImports(metafile));
 
 const development: Refusal = async (metafile, written) =>
   listed("holds development code", [
@@ -82,13 +84,21 @@ const development: Refusal = async (metafile, written) =>
     ...(await markedOutput(written)).map((marker) => `${marker} (a string of the output)`),
   ]);
 
+const previewMarker = "This is a preview of OwnMCP with a built-in recipe.";
+
+const preview: Refusal = async (metafile, written) =>
+  listed("holds the preview", [
+    ...Object.keys(metafile.inputs).filter((file) => path.resolve(file) === previewEntry).map((file) => `${file} (an input of the bundle)`),
+    ...(Buffer.from(await Bun.file(written).arrayBuffer()).includes(previewMarker) ? [`${previewMarker} (a string of the output)`] : []),
+  ]);
+
 const writtenFile = (outfile: string) => (process.platform === "win32" && !outfile.endsWith(".exe") ? `${outfile}.exe` : outfile);
 
-const compile = async (entry: string, outfile: string, flags: readonly string[], refusals: readonly Refusal[]) => {
+export const compile = async (entry: string, outfile: string, flags: readonly string[], refusals: readonly Refusal[], id?: string) => {
   const work = await mkdtemp(path.join(tmpdir(), "ownmcp-build-"));
   try {
     const metafile = path.join(work, "meta.json");
-    const define = `OWNMCP_BUILD=${JSON.stringify(buildMarker(hostBuild()))}`;
+    const define = `OWNMCP_BUILD=${JSON.stringify(buildMarker(hostBuild(id)))}`;
     const mirror = path.join(import.meta.dir, "..", "..", "packages", "mirror");
     const child = Bun.spawn([process.execPath, "build", "--compile", ...flags, "--define", define, `--metafile=${metafile}`, "--root", mirror, entry, path.join(mirror, "credential-linux-worker.ts"), "--outfile", outfile], { stdout: "pipe", stderr: "pipe" });
     const [output, errors, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
@@ -104,7 +114,7 @@ const compile = async (entry: string, outfile: string, flags: readonly string[],
   }
 };
 
-export const build = (entry: string, outfile: string, flags: readonly string[] = productionFlags) => compile(entry, outfile, flags, [unresolved, development]);
+export const build = (entry: string, outfile: string, flags: readonly string[] = productionFlags) => compile(entry, outfile, flags, [unresolved, development, preview]);
 
 export const buildDevelopment = (outfile = developmentOutfile) => compile(developmentEntry, outfile, productionFlags, [unresolved]);
 

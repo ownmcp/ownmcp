@@ -382,6 +382,10 @@ jobs:
       - name: Run the installed command and stdio entry from unrelated directories
         timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:command apps/desktop/target/release/bundle
+      - name: Swap the engine for a preview with the fixture recipe and call one tool
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: dbus-run-session -- bun run e2e:preview apps/desktop/target/release/bundle
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24

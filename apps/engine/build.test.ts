@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { build, developmentInputs, engineEntry, executable, hostBuild } from "./build.ts";
+import { build, developmentInputs, engineEntry, executable, hostBuild, previewEntry } from "./build.ts";
 import metafiles from "./test/metafiles.json";
 
 const root = path.join(import.meta.dir, "..", "..");
@@ -38,6 +38,24 @@ describe("the compiled engine", () => {
     } finally {
       if (before === undefined) delete process.env.OWNMCP_BUILD_ID;
       else process.env.OWNMCP_BUILD_ID = before;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test("is refused and removed when it holds the preview, by its file and by its words", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "ownmcp-preview-refused-"));
+    try {
+      const [entry, outfile] = [path.join(directory, "entry.ts"), path.join(directory, executable("ownmcp-engine"))];
+      writeFileSync(entry, `import { runPreview } from ${JSON.stringify(previewEntry)};\nawait runPreview({ recipe: "", logo: "" });\n`);
+      const refusal = await build(entry, outfile).then(
+        () => "built",
+        (error: unknown) => (error instanceof Error ? error.message.split("\n") : []),
+      );
+      expect({ refusal, left: existsSync(outfile) }).toEqual({
+        refusal: [`The bundle of ${entry} holds the preview:`, expect.stringContaining("preview.ts (an input of the bundle)"), "This is a preview of OwnMCP with a built-in recipe. (a string of the output)"],
+        left: false,
+      });
+    } finally {
       rmSync(directory, { recursive: true, force: true });
     }
   });
