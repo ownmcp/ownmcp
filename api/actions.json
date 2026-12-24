@@ -2526,7 +2526,7 @@
     },
     "integration list": {
       "effect": "read",
-      "mcp": "none",
+      "mcp": "desktopControl",
       "audience": "owner",
       "input": {
         "not": {

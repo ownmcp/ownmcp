@@ -376,10 +376,10 @@ export const accountDeleteData = action("account delete-data", {
 
 export const integrationList = action("integration list", {
   description:
-    "Lists the sites of this version of ownmcp, sorted by name, each with its integration id, its name, its one-colour SVG logo and how a person signs in. With auth browserSession, account connect opens a window for the sign-in. With auth anonymous, the site needs no sign-in, and account connect refuses it. A site is in the list with and without an account. A site whose recipe ownmcp refuses is left out, and a version without sites returns an empty list.",
+    "Lists the sites of this version of ownmcp, sorted by name, each with its integration id, its name, its one-colour SVG logo and how a person signs in. With auth browserSession, account connect opens a window for the sign-in. With auth anonymous, the site needs no sign-in, and account connect refuses it. A site is in the list with and without an account. A site whose recipe ownmcp refuses is left out, and a version without sites returns an empty list. An assistant gets the same list whatever accounts the device has.",
   effect: "read",
   audience: "owner",
-  mcp: "none",
+  mcp: "desktopControl",
   payload: Schema.Struct({}),
   success: IntegrationList,
   error: CatalogError,
