@@ -281,7 +281,7 @@ export const catalog: {
         readonly summary: "A file of OwnMCP that this call needs is missing on this device.";
         readonly details: (input: {
             readonly _tag: "StoreMissing";
-            readonly store: "accounts" | "journal" | "settings";
+            readonly store: "accounts" | "journal" | "settings" | "account_list";
         }) => readonly {
             readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
@@ -335,7 +335,7 @@ export const catalog: {
         readonly summary: "OwnMCP cannot open a local store.";
         readonly details: (error: {
             readonly _tag: "StoreRefused";
-            readonly reason?: "key_missing" | "installation_unreadable";
+            readonly reason?: "key_missing" | "key_malformed" | "unreadable" | "newer_version" | "installation_unreadable";
             readonly accountRuns?: true;
         }) => {
             readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
@@ -521,7 +521,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
         readonly keyringLocked: Schema.optionalKey<Schema.Literal<true>>;
     }>;
     readonly StoreMissing: Schema.TaggedStruct<"StoreMissing", {
-        readonly store: Schema.Literals<readonly ["journal", "settings", "accounts"]>;
+        readonly store: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list"]>;
     }>;
     readonly NetworkUnavailable: Schema.TaggedStruct<"NetworkUnavailable", {}>;
     readonly SessionChanged: Schema.TaggedStruct<"SessionChanged", {}>;
@@ -532,7 +532,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly CarrierUnavailable: Schema.TaggedStruct<"CarrierUnavailable", {}>;
     readonly StoreRefused: Schema.TaggedStruct<"StoreRefused", {
         readonly accountRuns: Schema.optionalKey<Schema.Literal<true>>;
-        readonly reason: Schema.optionalKey<Schema.Literals<readonly ["key_missing", "installation_unreadable"]>>;
+        readonly reason: Schema.optionalKey<Schema.Literals<readonly ["key_missing", "key_malformed", "unreadable", "newer_version", "installation_unreadable"]>>;
     }>;
     readonly AccountCheckpoint: Schema.TaggedStruct<"AccountCheckpoint", {}>;
     readonly RequestDenied: Schema.TaggedStruct<"RequestDenied", {}>;
@@ -715,7 +715,7 @@ export const SettingsRead: Schema.Literals<readonly ["schedule show", "limit sho
 export type SettingsRead = typeof SettingsRead.Type;
 
 // @public (undocumented)
-export const StoreName: Schema.Literals<readonly ["journal", "settings", "accounts"]>;
+export const StoreName: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list"]>;
 
 // @public (undocumented)
 export type StoreName = typeof StoreName.Type;

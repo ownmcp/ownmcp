@@ -2,11 +2,12 @@ import { describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
-import { SqlClient } from "effect/sql";
+import { SqlClient, SqlError } from "effect/sql";
+import { TestClock } from "effect/testing";
 import { Carrier } from "./carrier.ts";
-import { create } from "./store.ts";
+import { create, isDamage, open, type StoreOptions, StoreRefused } from "./store.ts";
 import { bodies, carrier, hashes, hits, keyOf, migrations, optionsOf, refusalOf, scratch, tempStore, withStore, write } from "./test/support.ts";
 
 const writer = path.join(import.meta.dir, "test", "writer.ts");
@@ -16,6 +17,12 @@ const markedFiles = async (directory: string) => {
   const names = (await readdir(directory)).toSorted();
   const marked = await Promise.all(names.map(async (name) => ((await readFile(path.join(directory, name))).includes(marker) ? [name] : [])));
   return { names, marked: marked.flat() };
+};
+
+const damaged = async (file: string, from: number, to?: number) => {
+  const bytes = await readFile(file);
+  bytes.fill(0x55, from, to);
+  await writeFile(file, bytes);
 };
 
 const firstLine = async (stream: ReadableStream<Uint8Array>) => {
@@ -118,29 +125,372 @@ describe("existing-only acquisition", () => {
     });
   });
 
-  test("a store never has its name while the log of a lost one lies beside it, so an end in the middle leaves the store missing", async () => {
+  test.each([
+    ["is empty", async (file: string) => writeFile(file, "")],
+    ["has a damaged first page", async (file: string) => damaged(file, 512, 4096)],
+    ["has damage behind the first page", async (file: string) => damaged(file, 4096)],
+  ] as const)("a store that %s counts as damaged, not as one of another version, and stays as it is", async (_, damage) => {
     await scratch(async (directory) => {
       const file = path.join(directory, "store.db");
-      const keptLog = path.join(directory, "store.db.lost-1-wal");
+      await withStore(optionsOf(file, { generation: "fresh" }), Effect.forEach(Array.from({ length: 40 }, (_, index) => `${index} ${"x".repeat(400)}`), write, { discard: true }));
+      await damage(file);
+      const before = await readFile(file);
+      const refusal = await Effect.runPromise(Effect.gen(function* () {
+        const client = yield* open(optionsOf(file));
+        return yield* client`SELECT count(body) FROM messages`;
+      }).pipe(Effect.flip, Effect.scoped, Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)));
+      const told = refusal instanceof StoreRefused ? refusal.reason : isDamage(refusal) ? "damage" : "other";
+      expect({ told: ["Damaged", "KeyRejected", "damage"].includes(told) ? "damaged" : told, same: before.equals(await readFile(file)) }).toEqual({ told: "damaged", same: true });
+    });
+  });
+
+  const pageBytes = 4096;
+
+  const told = (options: StoreOptions, using: Carrier["Service"] = carrier) =>
+    Effect.runPromise(
+      Effect.flatMap(open(options), (client) => Effect.provideService(bodies, SqlClient.SqlClient, client)).pipe(
+        Effect.match({ onFailure: (error) => (error instanceof StoreRefused ? error.reason : error instanceof SqlError.SqlError ? "SqlError" : "other"), onSuccess: (rows) => `${rows.length} rows` }),
+        Effect.scoped,
+        Effect.provideService(Carrier, using),
+        Effect.provide(Reactivity.layer),
+      ),
+    );
+
+  const watched = (file: string) => optionsOf(file, { onDamage: () => undefined });
+
+  const markOf = (file: string) => `${file}.suspect`;
+
+  const filled = Effect.forEach(Array.from({ length: 60 }, (_, index) => `${index} ${"x".repeat(400)}`), write, { discard: true });
+
+  const thinned = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM messages WHERE id BETWEEN 20 AND 50`;
+  });
+
+  const eachPageDamaged = async (directory: string, seen: (file: string) => Promise<string>) => {
+    const file = path.join(directory, "store.db");
+    await withStore(optionsOf(file, { generation: "fresh" }), Effect.andThen(filled, Effect.andThen(write("y".repeat(20_000)), thinned)));
+    const whole = await readFile(file);
+    const answers = [];
+    for (let page = 0; page < whole.length / pageBytes; page += 1) {
+      for (const side of ["-wal", "-shm", ".suspect"]) await rm(`${file}${side}`, { force: true });
+      await writeFile(file, whole);
+      await damaged(file, page * pageBytes, (page + 1) * pageBytes);
+      answers.push(await seen(file));
+    }
+    return answers;
+  };
+
+  test("a suspect store opens with all of its rows, or says that it is damaged, whichever page was hit", async () => {
+    await scratch(async (directory) => {
+      const answers = await eachPageDamaged(directory, async (file) => {
+        await writeFile(markOf(file), "");
+        return told(watched(file));
+      });
+      expect(new Set(answers)).toEqual(new Set(["KeyRejected", "Damaged", "30 rows"]));
+      expect(answers.filter((answer) => answer === "Damaged").length).toBeGreaterThan(answers.length / 3);
+    });
+  });
+
+  test("a call that meets a damaged page makes the store suspect, and one that meets none leaves the other pages alone", async () => {
+    await scratch(async (directory) => {
+      const answers = await eachPageDamaged(directory, async (file) => [await told(watched(file)), fs.existsSync(markOf(file)) ? "suspect" : "trusted", await told(watched(file))].join(", "));
+      expect(new Set(answers)).toEqual(new Set(["KeyRejected, trusted, KeyRejected", "Damaged, trusted, Damaged", "SqlError, suspect, Damaged", "30 rows, trusted, 30 rows"]));
+    });
+  });
+
+  test("a store that holds an older state of one page is damaged once a call met it, although each page verifies", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      await withStore(optionsOf(file, { generation: "fresh" }), filled);
+      const older = await readFile(file);
+      await withStore(optionsOf(file), Effect.andThen(thinned, write("y".repeat(20_000))));
+      const newer = await readFile(file);
+      const answers = [];
+      for (let at = 0; at < older.length; at += pageBytes) {
+        const page = older.subarray(at, at + pageBytes);
+        if (page.equals(newer.subarray(at, at + pageBytes))) continue;
+        for (const side of ["-wal", "-shm", ".suspect"]) await rm(`${file}${side}`, { force: true });
+        await writeFile(file, Buffer.concat([newer.subarray(0, at), page, newer.subarray(at + pageBytes)]));
+        answers.push([await told(watched(file)), await told(watched(file))].join(", "));
+      }
+      expect(answers.filter((answer) => answer.endsWith("SqlError"))).toEqual([]);
+      expect(answers).toContain("SqlError, Damaged");
+    });
+  });
+
+  const besideLog = async (file: string, rows: ReadonlyArray<string>) => {
+    await withStore(optionsOf(file, { generation: "fresh" }), Effect.forEach(rows, write, { discard: true }));
+    const copies = Effect.promise(async () => ({ store: await readFile(file), log: await readFile(`${file}-wal`) }));
+    return withStore(optionsOf(file), Effect.andThen(write("three"), copies));
+  };
+
+  const cutWrite = async (file: string) => {
+    const { store, log } = await besideLog(file, ["one", "two"]);
+    const logged = Array.from({ length: (log.length - 32) / (pageBytes + 24) }, (_, frame) => log.readUInt32BE(32 + frame * (pageBytes + 24)));
+    const page = logged.find((number) => number > 1 && number * pageBytes <= store.length) ?? 0;
+    return { page, store: store.fill(0x55, (page - 1) * pageBytes, page * pageBytes), log };
+  };
+
+  test("a page that a cut write broke opens with all of its rows while the log still has it whole", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      const { page, store, log } = await cutWrite(file);
+      await writeFile(file, store);
+      await writeFile(markOf(file), "");
+      const withoutLog = await told(watched(file));
+      await rm(`${file}-shm`, { force: true });
+      await writeFile(file, store);
+      await writeFile(`${file}-wal`, log);
+      const kept = fs.existsSync(markOf(file));
+      const withLog = await told(watched(file));
+      expect({ page: page > 1, withoutLog, kept, withLog, cleared: !fs.existsSync(markOf(file)) }).toEqual({ page: true, withoutLog: "Damaged", kept: true, withLog: "3 rows", cleared: true });
+    });
+  });
+
+  test("a page that a cut write broke is no damage while the log has it whole, also when the look ends early and a reader or the memory keeps the log apart", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      const { page, store, log } = await cutWrite(file);
+      const cut = async () => {
+        for (const side of ["-wal", "-shm"]) await rm(`${file}${side}`, { force: true });
+        await writeFile(file, store);
+        await writeFile(`${file}-wal`, log);
+        await writeFile(markOf(file), "");
+      };
+      const early = [/^PRAGMA integrity_check/u, "out of memory"] as const;
+      await cut();
+      const seen = { early: await told(watched(file), answering([early])), memory: "", reader: "", kept: false, next: "" };
+      await cut();
+      seen.memory = await told(watched(file), answering([early, [/wal_checkpoint/u, "out of memory"]]));
+      await cut();
+      const reader = carrier.openExisting(file, keyOf(1));
+      const reading = carrier.prepare(reader, "BEGIN");
+      carrier.values(reading, []);
+      carrier.finalize(reading);
+      const rows = carrier.prepare(reader, "SELECT count(*) FROM messages");
+      carrier.values(rows, []);
+      carrier.finalize(rows);
+      await withStore(optionsOf(file), write("four"));
+      seen.reader = await told(watched(file), answering([early]));
+      seen.kept = fs.existsSync(markOf(file));
+      carrier.close(reader);
+      seen.next = await told(watched(file));
+      expect({ page: page > 1, seen, cleared: !fs.existsSync(markOf(file)) }).toEqual({ page: true, seen: { early: "SqlError", memory: "SqlError", reader: "SqlError", kept: true, next: "4 rows" }, cleared: true });
+    });
+  });
+
+  test.each([["between two pages", 0], ["inside a page", 1000]] as const)("a store that was cut short %s is damaged also beside its log, which no longer fits into it", async (_, more) => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      const { store, log } = await besideLog(file, Array.from({ length: 40 }, () => "y".repeat(8_000)));
+      const left = Math.floor(store.length / pageBytes / 2) * pageBytes + more;
+      await rm(`${file}-shm`, { force: true });
+      await writeFile(file, store.subarray(0, left));
+      await writeFile(`${file}-wal`, log);
+      await writeFile(markOf(file), "");
+      expect({ fits: store.length - left < log.length + 65_536, told: await told(watched(file)) }).toEqual({ fits: false, told: "Damaged" });
+    });
+  });
+
+  test.each([[26, "KeyRejected"], [11, "Damaged"]] as const)("an open that ends with code %s is a loss only if the file can be read, and gets a second try", async (code, loss) => {
+    await scratch(async (directory) => {
+      const rejecting = (times: number): Carrier["Service"] => {
+        let left = times;
+        return {
+          ...carrier,
+          openExisting: (file, key) => {
+            left -= 1;
+            if (left >= 0) throw Object.assign(new Error("the open failed"), { code, operation: "verify" });
+            return carrier.openExisting(file, key);
+          },
+        };
+      };
+      const file = path.join(directory, "store.db");
+      await withStore(optionsOf(file, { generation: "fresh" }), write("kept"));
+      expect([await told(optionsOf(file), rejecting(2)), await told(optionsOf(directory), rejecting(2)), await told(optionsOf(file), rejecting(1))]).toEqual([loss, "SqlError", "1 rows"]);
+    });
+  });
+
+  const failures = { malformed: [11, "database disk image is malformed"], "out of memory": [7, "out of memory"] } as const;
+
+  const answering = (scripts: ReadonlyArray<readonly [RegExp, keyof typeof failures | ReadonlyArray<ReadonlyArray<string>>]>, times = Number.POSITIVE_INFINITY): Carrier["Service"] => {
+    const asked = new Map<unknown, string>();
+    let left = times;
+    return {
+      ...carrier,
+      prepare: (handle, sql) => {
+        const statement = carrier.prepare(handle, sql);
+        asked.set(statement, sql);
+        return statement;
+      },
+      values: (statement, params) => {
+        const script = left > 0 ? scripts.find(([match]) => match.test(asked.get(statement) ?? ""))?.[1] : undefined;
+        if (script !== undefined) left -= 1;
+        if (script === undefined) return carrier.values(statement, params);
+        if (typeof script !== "string") return script.map((row) => [...row]);
+        const [code, message] = failures[script];
+        throw Object.assign(new Error(message), { code, operation: "step" });
+      },
+    };
+  };
+
+  test("a page that the disk did not give is not a damaged one, although SQLite calls both the same", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      await withStore(optionsOf(file, { generation: "fresh" }), write("kept"));
+      const unreadable = ["HMAC verification failed for page 3", "error reading 4096 bytes from file page 4 at offset 12288"].map((failure) => [failure]);
+      const seen = [await told(watched(file), answering([[/FROM ownmcp_store/u, "malformed"]]))];
+      await writeFile(markOf(file), "");
+      seen.push(await told(watched(file), answering([[/^PRAGMA integrity_check/u, "malformed"]], 1)));
+      await writeFile(markOf(file), "");
+      seen.push(await told(watched(file), answering([[/^PRAGMA integrity_check/u, "malformed"], [/cipher_integrity_check/u, unreadable]])));
+      const kept = fs.existsSync(markOf(file));
+      seen.push(await told(watched(file)));
+      expect({ seen, kept, cleared: !fs.existsSync(markOf(file)) }).toEqual({ seen: ["SqlError", "1 rows", "SqlError", "1 rows"], kept: true, cleared: true });
+    });
+  });
+
+  test("a second look on a new connection decides about a store whose pages all verify, unless its log cannot be moved into it", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      await withStore(optionsOf(file, { generation: "fresh" }), write("kept"));
+      const looks = async (answer: "malformed" | string, times?: number, moved: ReadonlyArray<readonly [RegExp, "out of memory"]> = []) => {
+        await writeFile(markOf(file), "");
+        return told(watched(file), answering([[/^PRAGMA integrity_check/u, answer === "malformed" ? answer : [[answer]]], ...moved], times));
+      };
+      const broken = "*** in database main ***\nPage 5: never used";
+      const seen = { malformed: await looks("malformed"), broken: await looks(broken), once: await looks(broken, 1), index: await looks("row 3 missing from index claim_identity"), content: await looks("NULL value in messages.body") };
+      const unread = await looks(broken, undefined, [[/wal_checkpoint/u, "out of memory"]]);
+      expect({ ...seen, unread }).toEqual({ malformed: "Damaged", broken: "Damaged", once: "1 rows", index: "Damaged", content: "1 rows", unread: "SqlError" });
+    });
+  });
+
+  test.each([
+    ["the statement fails", "out of memory"],
+    ["a page of a table is not read", [["*** in database main ***\nTree 5 page 5: unable to get the page. error code=7\nPage 6: never used"]]],
+    ["a page of a long value is not read", [["*** in database main ***\nTree 5 page 5 cell 0: failed to get page 6"], ["wrong # of entries in index claim_identity"]]],
+  ] as const)("a look without enough memory, where %s, says nothing about the store, and the next one with memory opens it", async (_, answer) => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      await withStore(optionsOf(file, { generation: "fresh" }), write("kept"));
+      await writeFile(markOf(file), "");
+      const short = await told(watched(file), answering([[/^PRAGMA integrity_check/u, answer]]));
+      const kept = fs.existsSync(markOf(file));
+      expect({ short, kept, next: await told(watched(file)), cleared: !fs.existsSync(markOf(file)) }).toEqual({ short: "SqlError", kept: true, next: "1 rows", cleared: true });
+    });
+  });
+
+  test("a healthy store opens beside a mark that cannot be removed, and beside one from the file that a backup replaced", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      await withStore(optionsOf(file, { generation: "fresh" }), write("kept"));
+      const backup = await readFile(file);
+      await mkdir(markOf(file));
+      const stuck = await told(watched(file));
+      await rm(markOf(file), { recursive: true });
+      await damaged(file, pageBytes);
+      await writeFile(markOf(file), "");
+      const broken = await told(watched(file));
+      await writeFile(file, backup);
+      expect({ stuck, broken, replaced: await told(watched(file)), cleared: !fs.existsSync(markOf(file)) }).toEqual({ stuck: "1 rows", broken: "Damaged", replaced: "1 rows", cleared: true });
+    });
+  });
+
+  test("a mark that cannot be written changes no answer of the call that met the page, and the running engine still learns of it", async () => {
+    await scratch(async (directory) => {
+      const answers = await eachPageDamaged(directory, async (file) => {
+        let full = 0;
+        let learned = 0;
+        const writing = spyOn(fs, "writeFileSync").mockImplementation(() => {
+          full += 1;
+          throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+        });
+        try {
+          return `${await told(optionsOf(file, { onDamage: () => void (learned += 1) }))}, ${full}, ${learned}`;
+        } finally {
+          writing.mockRestore();
+        }
+      });
+      expect(new Set(answers)).toEqual(new Set(["KeyRejected, 0, 0", "Damaged, 0, 0", "SqlError, 1, 1", "30 rows, 0, 0"]));
+    });
+  });
+
+  test("an empty store is damaged also beside its log, and the log stays", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      const log = await withStore(optionsOf(file, { generation: "fresh" }), Effect.andThen(write("kept"), Effect.promise(() => readFile(`${file}-wal`))));
+      await writeFile(file, "");
+      await writeFile(`${file}-wal`, log);
+      expect({ told: await told(optionsOf(file)), size: (await stat(file)).size, same: log.equals(await readFile(`${file}-wal`)) }).toEqual({ told: "Damaged", size: 0, same: true });
+    });
+  });
+
+  const renewal = (file: string, using: Carrier["Service"] = carrier) =>
+    Effect.runPromise(Effect.exit(create({ ...optionsOf(file), renewing: true })).pipe(Effect.provideService(Carrier, using), Effect.provide(Layer.merge(Reactivity.layer, TestClock.layer()))));
+
+  const oldFiles = async (directory: string) =>
+    Promise.all((await readdir(directory)).filter((name) => name !== "store.db").toSorted().map(async (name) => [name, await readFile(path.join(directory, name), "utf8")]));
+
+  test("a renewal that cannot write the new store leaves the old one with its log in their place", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      await writeFile(file, "first");
+      await writeFile(`${file}-wal`, "the log of first");
+      const full = Object.assign(new Error("database or disk is full"), { code: 13, operation: "step" });
+      const exit = await renewal(file, {
+        ...carrier,
+        create: () => {
+          throw full;
+        },
+      });
+      expect({ failed: Exit.isFailure(exit), store: await readFile(file, "utf8"), besides: await oldFiles(directory) }).toEqual({ failed: true, store: "first", besides: [["store.db-wal", "the log of first"]] });
+    });
+  });
+
+  test("a renewal puts the old store aside with its log, under a name that no earlier one has, also within the same second", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      const aside = "store.db.1970-01-01T00-00-00Z";
+      const put = async (name: string, logged: boolean) => {
+        await writeFile(file, name);
+        await writeFile(`${file}-shm`, `the index of ${name}`);
+        if (logged) await writeFile(`${file}-wal`, `the log of ${name}`);
+        await renewal(file);
+        return { rows: await withStore(optionsOf(file), bodies), besides: await oldFiles(directory) };
+      };
+      const first = [
+        [`${aside}.lost`, "first"],
+        [`${aside}.lost-wal`, "the log of first"],
+      ];
+      expect([await put("first", true), await put("second", false)]).toEqual([
+        { rows: [], besides: first },
+        { rows: [], besides: [[`${aside}-2.lost`, "second"], ...first] },
+      ]);
+    });
+  });
+
+  test.each([
+    ["store", [{ store: false, oldLog: true, together: true }, { store: true, oldLog: false, together: true }]],
+    ["log alone", [{ store: true, oldLog: false, together: true }]],
+  ] as const)("a new store never has its name while the log of a lost %s lies beside it, and an old store never has its new name without its log, wherever a renewal ends", async (left, moves) => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      if (left === "store") await writeFile(file, "the lost store");
       await writeFile(`${file}-wal`, "the log of the lost store");
       const renamed = fs.renameSync;
-      const seen: Array<{ readonly store: boolean; readonly oldLog: boolean }> = [];
+      const seen: Array<{ readonly store: boolean; readonly oldLog: boolean; readonly together: boolean }> = [];
       const spy = spyOn(fs, "renameSync").mockImplementation((from, to) => {
         renamed(from, to);
-        seen.push({ store: fs.existsSync(file), oldLog: fs.existsSync(`${file}-wal`) });
+        const together = fs.readdirSync(directory).every((name) => !name.endsWith(".lost") || fs.existsSync(path.join(directory, `${name}-wal`)));
+        seen.push({ store: fs.existsSync(file), oldLog: fs.existsSync(`${file}-wal`), together });
       });
       try {
-        await Effect.runPromise(create({ ...optionsOf(file), keptLog }).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)));
+        await renewal(file);
       } finally {
         spy.mockRestore();
       }
-      expect({ seen, kept: await readFile(keptLog, "utf8") }).toEqual({
-        seen: [
-          { store: false, oldLog: false },
-          { store: true, oldLog: false },
-        ],
-        kept: "the log of the lost store",
-      });
+      expect({ seen, kept: (await oldFiles(directory)).map(([, text]) => text) }).toEqual({ seen: [...moves], kept: left === "store" ? ["the lost store", "the log of the lost store"] : ["the log of the lost store"] });
     });
   });
 
