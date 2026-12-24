@@ -643,7 +643,7 @@ test("an assistant link and its repeat retire only once the heading names the as
   expect(await page.evaluate(() => [(window as Shell).applied, (window as Shell).shown?.length])).toEqual([[], before]);
   await page.evaluate(() => window.ownmcpShell.release());
   await expect.poll(() => page.evaluate(() => (window as Shell).applied?.at(-1))).toBe(2);
-  await expect(page.locator("h1")).toHaveText("Claude Desktop");
+  await expect(page.locator("h1")).toHaveText("Claude");
   await enter(page, "starting");
   await page.evaluate(() => (window as Shell).deliver?.("ownmcp://assistant/nobody"));
   await expect(page.getByText("Starting OwnMCP", { exact: true })).toBeVisible();
