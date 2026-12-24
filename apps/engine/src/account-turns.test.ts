@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { firstConnection, type Step } from "@ownmcp/core/account";
+import { AccountPaused, ConnectionReplaced } from "@ownmcp/core/executor";
 import { Context, Deferred, Duration, Effect, Fiber, Layer, Result, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { scriptedLease } from "../test/platform-engine.ts";
@@ -34,9 +35,11 @@ const turnsOver = (apply: Apply, { rest = nothing, chrome = nothing, store = not
   return Effect.map(Layer.build(layerAccountTurns.pipe(Layer.provide(services))), (context) => Context.get(context, AccountTurns));
 };
 
-const active = Effect.succeed(true);
+const active = Effect.void;
 
-const asked = (turns: AccountTurns, account: string) => Effect.map(Effect.result(turns.whileOpen(account, active)(Effect.succeed("sent"))), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
+const replaced = Effect.fail(new ConnectionReplaced({ account: "a" }));
+
+const asked = (turns: AccountTurns, account: string, open: Parameters<AccountTurns["whileOpen"]>[1] = active) => Effect.map(Effect.result(turns.whileOpen(account, open)(Effect.succeed("sent"))), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
 
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(program));
 
@@ -47,20 +50,20 @@ const held = Effect.gen(function* () {
 });
 
 describe("the turn of an account", () => {
-  test("refuses a request from the moment of the pause, before the pause is stored, and holds no other account", async () => {
+  test("refuses a request from the moment of the pause, before the pause is stored, also when its connection is replaced, and holds no other account", async () => {
     const seen = await run(
       Effect.gen(function* () {
         const storing = yield* held;
         const turns = yield* turnsOver(() => Effect.as(storing.work, moved));
-        const before = yield* asked(turns, "a");
+        const before = [yield* asked(turns, "a"), yield* asked(turns, "a", replaced)];
         const pausing = yield* Effect.forkChild(turns.pause("a"));
         yield* storing.reached;
-        const during = { a: yield* asked(turns, "a"), b: yield* asked(turns, "b") };
+        const during = { a: yield* asked(turns, "a"), replaced: yield* asked(turns, "a", replaced), b: yield* asked(turns, "b") };
         yield* storing.open;
         return { before, during, answer: yield* Fiber.join(pausing), after: yield* asked(turns, "a") };
       }),
     );
-    expect(seen).toEqual({ before: "sent", during: { a: "AccountPaused", b: "sent" }, answer: moved, after: "AccountPaused" });
+    expect(seen).toEqual({ before: ["sent", "ConnectionReplaced"], during: { a: "AccountPaused", replaced: "AccountPaused", b: "sent" }, answer: moved, after: "AccountPaused" });
   });
 
   test.each([
@@ -220,7 +223,7 @@ describe("the turn of an account", () => {
       Effect.gen(function* () {
         const turns = yield* turnsOver((_, { _tag }) => Effect.succeed(_tag === "Disconnect" ? left : moved));
         let connected = true;
-        const call = () => Effect.map(Effect.result(turns.whileOpen("a", Effect.sync(() => connected))(Effect.succeed("sent"))), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
+        const call = () => Effect.map(Effect.result(turns.whileOpen("a", Effect.suspend(() => (connected ? Effect.void : Effect.fail(new AccountPaused({ account: "a" })))))(Effect.succeed("sent"))), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
         yield* turns.pause("a");
         const paused = yield* call();
         connected = false;
