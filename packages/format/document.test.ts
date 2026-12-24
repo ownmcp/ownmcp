@@ -140,7 +140,7 @@ describe("validateRecipe", () => {
           [["operations", "readConversation", "output", "entity"], "thread"],
           [["operations", "sendMessage", "request", "slots", "text"], { from: "input", field: "body" }],
           [["operations", "sendMessage", "request", "slots", "csrf"], { from: "auth", value: "xsrf" }],
-          [["views", "post"], { html: "" }],
+          [["views", "post"], { html: "<p>{{ title }}</p>", bindings: { title: "#/title" } }],
         ),
       ),
     ).toEqual([
@@ -163,7 +163,7 @@ describe("validateRecipe", () => {
       handler: viewed({ html: '<p onclick="alert(1)">{{ title }}</p>', bindings }),
       remote: viewed({ html: "<p>{{ title }}</p>", css: "p { background: url(https://example.com/a.png) }", bindings }),
       unbound: viewed({ html: "<p>{{ title }} {{ peer }}</p>", bindings }),
-      unread: viewed({ html: "<p>{{ title }}</p>", bindings: { ...bindings, peer: "#/peer" } }),
+      unread: viewed({ html: "<p>{{ title }}</p>", bindings: { ...bindings, peer: "#/id" } }),
     }).toEqual({
       bound: [],
       script: ["/views/conversation/html"],
@@ -171,6 +171,88 @@ describe("validateRecipe", () => {
       remote: ["/views/conversation/css"],
       unbound: ["/views/conversation/html"],
       unread: ["/views/conversation/bindings/peer"],
+    });
+  });
+
+  test("refuses a view that shows a field the entity does not declare, and accepts an optional one", () => {
+    const shown = (fragment: string) => refusalsOf(edited([["views", "conversation"], { html: "<p>{{ title }}</p>", bindings: { title: fragment } }]));
+    const refused = [{ declaration: "views.conversation.bindings", field: "title", pointer: "/views/conversation/bindings/title" }];
+    expect({ required: shown("#/id"), optional: shown("#/title"), undeclared: shown("#/subject"), below: shown("#/title/text") }).toEqual({ required: [], optional: [], undeclared: refused, below: refused });
+  });
+
+  test("refuses a field that an entity or its view reads and an operation returns with another type, at its place in that operation", () => {
+    const returned = (id: string, place: ReadonlyArray<string>, schema: unknown) => pointersOf(edited([["operations", id, "output", "schema", ...place], schema]));
+    const nullable = { type: ["string", "null"] };
+    expect({
+      described: returned("listMessages", ["items", "properties", "text"], { type: "string", description: "The text of the message." }),
+      text: returned("listMessages", ["items", "properties", "text"], nullable),
+      author: returned("listMessages", ["items", "properties", "author", "properties", "id"], { type: "integer" }),
+      referenced: returned("getConversation", ["$defs", "Message", "properties", "direction"], { type: "integer" }),
+      textAndView: returned("listConversations", ["items", "properties", "title"], nullable),
+      legacy: returned("getConversation", ["properties", "legacyId"], { type: "integer" }),
+      textForObject: returned("listMessages", ["items", "properties", "author"], { type: "string" }),
+      listForObject: returned("listMessages", ["items", "properties", "author"], { type: "array", items: { type: "string" } }),
+    }).toEqual({
+      described: [],
+      text: ["/operations/listMessages/output/schema/items/properties/text"],
+      author: ["/operations/listMessages/output/schema/items/properties/author/properties/id"],
+      referenced: ["/operations/getConversation/output/schema/$defs/Message/properties/direction"],
+      textAndView: ["/operations/listConversations/output/schema/items/properties/title"],
+      legacy: ["/operations/getConversation/output/schema/properties/legacyId"],
+      textForObject: ["/operations/listMessages/output/schema/items/properties/author"],
+      listForObject: ["/operations/listMessages/output/schema/items/properties/author"],
+    });
+  });
+
+  test("accepts an operation whose every value of a field fits the entity, and refuses a wider or an undecided one", () => {
+    const compared = (read: unknown, returned: unknown) =>
+      pointersOf(
+        edited(
+          [["entities", "message", "schema", "properties", "note"], read],
+          [["entities", "message", "authorName"], "#/note"],
+          [["operations", "listMessages", "output", "schema", "items", "properties", "note"], returned],
+        ),
+      );
+    const text = { type: "string" };
+    const nullable = { type: ["string", "null"] };
+    const listed = { type: "string", enum: ["in", "out"] };
+    const filled = { type: "string", minLength: 1 };
+    const refused = ["/operations/listMessages/output/schema/items/properties/note"];
+    expect({
+      neverNull: compared(nullable, text),
+      listed: compared(text, listed),
+      filled: compared(text, filled),
+      sometimesNull: compared(text, nullable),
+      unlisted: compared(listed, text),
+      sometimesEmpty: compared(filled, text),
+      undecided: compared({ type: "string", enum: ["", "a", "b", "z", "0"] }, { type: "string", maxLength: 1 }),
+    }).toEqual({ neverNull: [], listed: [], filled: [], sometimesNull: refused, unlisted: refused, sometimesEmpty: refused, undecided: refused });
+  });
+
+  test("refuses a field that an entity or its view reads and no operation returns, and accepts one that a single operation leaves out", () => {
+    const text = { type: "string" };
+    const unsent = (entity: string, ...reading: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) => pointersOf(edited([["entities", entity, "schema", "properties", "note"], text], ...reading));
+    const unused = { schema: { type: "object", properties: { id: text, note: text }, required: ["id"] }, key: "id", class: "cache", maxAge: 0, text: ["#/note"] };
+    expect({
+      leftOut: pointersOf(edited([["operations", "listMessages", "output", "schema", "items", "properties", "author"], undefined])),
+      unread: unsent("message"),
+      author: unsent("message", [["entities", "message", "author"], "#/note"]),
+      authorName: unsent("message", [["entities", "message", "authorName"], "#/note"]),
+      direction: unsent("message", [["entities", "message", "direction", "at"], "#/note"]),
+      text: unsent("message", [["entities", "message", "text"], ["#/text", "#/note"]]),
+      legacy: unsent("message", [["entities", "message", "legacy"], "note"]),
+      view: unsent("conversation", [["views", "conversation", "bindings", "title"], "#/note"]),
+      unused: pointersOf(edited([["entities", "unused"], unused])),
+    }).toEqual({
+      leftOut: [],
+      unread: [],
+      author: ["/entities/message/author"],
+      authorName: ["/entities/message/authorName"],
+      direction: ["/entities/message/direction/at"],
+      text: ["/entities/message/text/1"],
+      legacy: ["/entities/message/legacy"],
+      view: ["/views/conversation/bindings/title"],
+      unused: [],
     });
   });
 
@@ -357,6 +439,7 @@ describe("validateRecipe", () => {
     const list = (id: unknown) => edited([["operations", "listConversations", "output"], { schema: { type: "array", items: { type: "object", properties: { id, title: { type: "string" } }, required: ["id"] } }, entity: "conversation" }]);
     expect(pointersOf(list({ type: "string" }))).toEqual([]);
     expect(pointersOf(list({ type: "integer" }))).toEqual(["/operations/listConversations/output/schema"]);
+    expect(pointersOf(list({ type: "string", minLength: 1 }))).toEqual(["/operations/listConversations/output/schema"]);
   });
 
   test("compares shared input fields after inlining local definitions and in canonical key order", () => {
@@ -417,6 +500,48 @@ describe("validateRecipe", () => {
     expect(pointersOf(edited([["operations", "listConversations", "paging", "next"], "#/%"]))).toEqual(["/operations/listConversations/paging/next"]);
   });
 
+  test("accepts a list as the whole projection and below a field, and refuses each part the output schema does not declare", () => {
+    const listed = (projection: unknown) => pointersOf(edited([["operations", "listConversations", "projection"], projection]));
+    const message = { type: "object", properties: { id: { type: "string" }, authors: { $ref: "#/$defs/Authors" } }, required: ["id", "authors"] };
+    const schema = { $defs: { Author: { type: "object", properties: { name: { type: "string" } }, required: ["name"] }, Authors: { type: "array", items: { $ref: "#/$defs/Author" } } }, type: "object", properties: { id: { type: "string" }, messages: { type: "array", items: message } }, required: ["id"] };
+    const nested = (id: unknown, authors: unknown) => pointersOf(edited([["operations", "findConversation", "output", "schema"], schema], [["operations", "findConversation", "projection"], { id, messages: { each: "#/messages", fields: { id: "#/id", authors } } }]));
+    const [whole, field] = ["/operations/listConversations/projection", "/operations/findConversation/projection"];
+    expect({
+      whole: listed({ each: "#/items", fields: { id: "#/id", title: "#/title" } }),
+      undeclared: listed({ each: "#/items", fields: { id: "#/id", title: "#/title", secret: "#/secret" } }),
+      unselected: listed({ each: "#/items", fields: { id: "#/id" } }),
+      selectors: listed({ each: "/items", fields: { id: "#/id", title: "title" } }),
+      nested: nested("#/id", { each: "#/authors", fields: { name: "#/name" } }),
+      nestedField: nested("#/id", { each: "#/authors", fields: { name: "#/name", mail: "#/mail" } }),
+      noArray: nested({ each: "#/id", fields: {} }, "#/authors"),
+    }).toEqual({
+      whole: [],
+      undeclared: [`${whole}/fields/secret`],
+      unselected: [`${whole}/fields`],
+      selectors: [`${whole}/each`, `${whole}/fields/title`],
+      nested: [],
+      nestedField: [`${field}/messages/fields/authors/fields/mail`],
+      noArray: [`${field}/id`],
+    });
+  });
+
+  test("reads an object that names the output fields each and fields as a map of fields", () => {
+    const text = { type: "string" };
+    const mapped = (projection: unknown, fields: unknown, further: Node = {}) =>
+      Result.map(
+        validateRecipe(edited([["operations", "findConversation", "output", "schema"], { type: "object", properties: { each: text, fields, ...further }, required: ["each", "fields"] }], [["operations", "findConversation", "projection"], projection], [["operations", "readConversation", "request", "slots", "id", "field"], "each"])),
+        ({ operations }) => {
+          const compiled = operations.get("findConversation")?.projection;
+          return compiled?._tag === "fields" ? compiled.fields.map(({ name }) => name) : compiled?._tag;
+        },
+      );
+    const list = { type: "array", items: { type: "object", properties: { id: text }, required: ["id"] } };
+    expect(mapped({ each: "#/a", fields: "#/b" }, text)).toEqual(Result.succeed(["each", "fields"]));
+    expect(mapped({ each: "#/a", fields: { each: "#/b", fields: { id: "#/id" } } }, list)).toEqual(Result.succeed(["each", "fields"]));
+    expect(mapped({ each: "#/a", fields: { each: "#/b", fields: { id: "#/id" } }, id: "#/id" }, list, { id: text })).toEqual(Result.succeed(["each", "fields", "id"]));
+    expect(pointersOf(edited([["operations", "listConversations", "projection"], { each: "#/items", fields: { id: "#/id", title: "#/title" }, limit: "#/limit" }]))).not.toEqual([]);
+  });
+
   test("projects to a JSON Schema document through the encoded side", () => {
     const projected = Schema.toJsonSchemaDocument(Schema.toEncoded(RecipeDocument));
     expect(JSON.stringify(projected)).toContain(JSON.stringify("^#[0-9A-Fa-f]{6}$"));
@@ -437,7 +562,7 @@ const listMessages = {
   request: { query: [{ name: "unread", value: "{unread}" }], slots: { conversation: { from: "input", field: "conversation" }, unread: { from: "input", field: "unread" } } },
   paging: { kind: "nextLink", next: "#/next", values: ["after"] },
   projection: "#/messages",
-  output: { schema: { type: "array", items: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } }, required: ["id"] } }, entity: "message" },
+  output: { schema: { type: "array", items: { type: "object", properties: { id: { type: "string" }, text: { type: "string" }, legacyId: { type: "string" } }, required: ["id"] } }, entity: "message" },
   effect: "read",
   class: "read",
   weight: 1,
@@ -457,7 +582,6 @@ const mechanisms: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]> = [
   [["operations", "listMessages"], listMessages],
   [["tools", "list_messages"], { description: "Lists the messages of a conversation.", task: { kind: "listPaged", list: "listMessages" }, aliases: { conversationId: "conversation" } }],
   [["entities", "message", "schema", "properties", "legacyId"], { type: "string" }],
-  [["entities", "message", "schema", "properties", "direction"], { type: "string" }],
   [["entities", "message", "schema", "properties", "author"], { type: "object", properties: { id: { type: "string" }, name: { type: ["string", "null"] } } }],
   [["entities", "message", "legacy"], "legacyId"],
   [["entities", "message", "direction"], { at: "#/direction", outgoing: "out", incoming: "in" }],
@@ -483,6 +607,19 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["auth", "origins", transport, "probe"], "session"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe"]);
     expect(withMechanisms([["auth", "origins", transport, "probe"], "composeToken"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe"]);
     expect(withMechanisms([["auth", "origins", transport, "probe"], "sendMessage"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe", "/operations/sendMessage/request/slots/subject", "/operations/sendMessage/subject", "/operations/sendMessage/condition"]);
+  });
+
+  test("accept a tuple of slots and literals in a query, and refuse one with an undeclared slot, a cookie, a bracket in a name or a value beside it", () => {
+    const queried = (entry: Node) => withMechanisms([["operations", "sendMessage", "request", "query"], [entry]]);
+    const place = "/operations/sendMessage/request/query/0";
+    const refused = (entry: Node) => queried(entry).some((pointer) => pointer.startsWith(place));
+    expect({
+      declared: queried({ name: "variables", tuple: { mailbox: "urn:{conversation}", count: "20" } }),
+      undeclared: queried({ name: "variables", tuple: { mailbox: "{mailbox}" } }),
+      cookie: queried({ name: "variables", tuple: { token: "{csrf}" } }),
+      bracket: refused({ name: "variables", tuple: { "a)": "1" } }),
+      both: refused({ name: "variables", value: "1", tuple: {} }),
+    }).toEqual({ declared: [], undeclared: [`${place}/tuple/mailbox`], cookie: [`${place}/tuple/token`], bracket: true, both: true });
   });
 
   test("qualify the subject by a request condition or a reply pointer, and require it at each probe", () => {

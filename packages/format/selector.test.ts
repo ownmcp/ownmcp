@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "effect";
 import { importAuthorSchema } from "./profile.ts";
-import { compileSelector, evaluate, readBody, select, type Projection } from "./selector.ts";
+import { compileSelector, evaluate, type Field, readBody, select, type Projection } from "./selector.ts";
 import type { Json } from "./source.ts";
 
 const compiled = (fragment: string) => Result.getOrThrow(compileSelector(fragment));
@@ -91,11 +91,19 @@ describe("evaluate", () => {
     expect(evaluate(fields, '{"id": "a", "meta": {"note": null}}', output)).toEqual(Result.succeed({ id: "a", note: null }));
   });
 
+  test("counts a null on the way to a value as missing, and a text or a number there as ill-typed", () => {
+    const nested: Projection = { _tag: "fields", fields: [{ name: "id", selector: compiled("#/account/id"), required: true }, { name: "note", selector: compiled("#/meta/note/text"), required: false }] };
+    expect(evaluate(nested, '{"account": {"id": "a"}, "meta": null}', output)).toEqual(Result.succeed({ id: "a" }));
+    expect(evaluate(nested, '{"account": {"id": "a"}, "meta": {"note": null}}', output)).toEqual(Result.succeed({ id: "a" }));
+    expect(evaluate(nested, '{"account": null}', output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#/account/id", cause: "missing" }));
+    for (const way of ['"flat"', "7", "false"]) expect(evaluate(nested, `{"account": {"id": "a"}, "meta": ${way}}`, output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#/meta/note/text", cause: "illTyped" }));
+  });
+
   test("returns UpstreamChanged for a missing required, an ambiguous, an ill-typed and an out-of-contract value", () => {
     expect(evaluate(fields, '{"meta": {}}', output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#/id", cause: "missing" }));
     expect(evaluate(fields, '{"id": "a", "id": "b"}', output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#/id", cause: "ambiguous" }));
     expect(evaluate(fields, '{"id": "a", "meta": "flat"}', output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#/meta/note", cause: "illTyped" }));
-    expect(evaluate(fields, '{"id": 7}', output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#", cause: "contract" }));
+    expect(evaluate(fields, '{"id": 7}', output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#/id", cause: "contract" }));
     expect(evaluate(fields, '{"id": "a"', output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#", cause: "malformed" }));
   });
 
@@ -115,5 +123,67 @@ describe("evaluate", () => {
     const text = '{"conversation": {"id": "c", "extra": [1, {"n": null}]}}';
     expect(evaluate(named, text, open)).toEqual(Result.succeed({ id: "c" }));
     expect(evaluate(whole, text, open)).toEqual(Result.succeed({ id: "c", extra: [1, { n: null }] }));
+  });
+});
+
+describe("evaluate with a list", () => {
+  const people: Field = { name: "people", selector: compiled("#/members"), required: false, each: [{ name: "name", selector: compiled("#/profile/name"), required: true }] };
+  const rows: Projection = { _tag: "each", selector: compiled("#/data/rows"), each: [{ name: "id", selector: compiled("#/urn"), required: true }, { name: "unread", selector: compiled("#/count"), required: false }, people] };
+  const output = codec({
+    type: "array",
+    items: {
+      type: "object",
+      properties: { id: { type: "string" }, unread: { type: "integer" }, people: { type: "array", items: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } } },
+      required: ["id"],
+    },
+  });
+  const read = (list: string) => evaluate(rows, `{"data": {"rows": ${list}}}`, output);
+  const failure = (list: string) => Result.match(read(list), { onSuccess: () => "read", onFailure: ({ selector, cause }) => `${selector} ${cause}` });
+
+  test("returns the declared fields of each item and of each item in a list below it", () => {
+    const list = '[{"urn": "a", "count": 2, "secret": "x", "members": [{"profile": {"name": "Ada", "phone": "1"}}, {"profile": {"name": "Bo"}}]}, {"urn": "b"}]';
+    expect(read(list)).toEqual(Result.succeed([{ id: "a", unread: 2, people: [{ name: "Ada" }, { name: "Bo" }] }, { id: "b" }]));
+  });
+
+  test("returns an empty list as a result", () => {
+    expect(read("[]")).toEqual(Result.succeed([]));
+    expect(read('[{"urn": "a", "members": []}]')).toEqual(Result.succeed([{ id: "a", people: [] }]));
+  });
+
+  test("names the place in the reply for each failure, with the index of the item", () => {
+    expect(failure('[{"urn": "a"}, {"count": 1}]')).toBe("#/data/rows/1/urn missing");
+    expect(failure('[{"urn": "a"}, {"urn": "b", "urn": "c"}]')).toBe("#/data/rows/1/urn ambiguous");
+    expect(failure('[{"urn": "a"}, {"urn": "b", "count": 9007199254740993}]')).toBe("#/data/rows/1/count illTyped");
+    expect(failure('[{"urn": "a"}, {"urn": 7}]')).toBe("#/data/rows/1/urn contract");
+    expect(failure('[{"urn": "a"}, "b"]')).toBe("#/data/rows/1/urn illTyped");
+    expect(failure('[{"urn": "a", "members": [{"profile": {"name": "Ada"}}, {"profile": {}}]}]')).toBe("#/data/rows/0/members/1/profile/name missing");
+    expect(failure('[{"urn": "a", "members": [{"profile": null}]}]')).toBe("#/data/rows/0/members/0/profile/name missing");
+    expect(failure('[{"urn": "a", "members": [{"profile": {"name": "Ada"}}, {"profile": {"name": 5}}]}]')).toBe("#/data/rows/0/members/1/profile/name contract");
+  });
+
+  test("refuses a list that is absent, repeated or no array", () => {
+    for (const list of ["7", '"a"', '{"0": {"urn": "a"}}']) expect({ list, failure: failure(list) }).toEqual({ list, failure: "#/data/rows illTyped" });
+    expect(failure('[], "rows": []')).toBe("#/data/rows ambiguous");
+    expect(failure('[{"urn": "a", "members": "Ada"}]')).toBe("#/data/rows/0/members illTyped");
+    expect(evaluate(rows, '{"data": {}}', output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#/data/rows", cause: "missing" }));
+  });
+
+  test("counts a null in place of a list as missing: an optional list is left out, and a required one is named", () => {
+    const required: Projection = { ...rows, each: [{ name: "id", selector: compiled("#/urn"), required: true }, { ...people, required: true }] };
+    const list = '[{"urn": "a", "members": [{"profile": {"name": "Ada"}}]}, {"urn": "b", "members": null}]';
+    expect(read(list)).toEqual(Result.succeed([{ id: "a", people: [{ name: "Ada" }] }, { id: "b" }]));
+    expect(evaluate(required, `{"data": {"rows": ${list}}}`, output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#/data/rows/1/members", cause: "missing" }));
+    expect(failure("null")).toBe("#/data/rows missing");
+  });
+
+  test("reads past a repeated member and an inexact number in a field the recipe leaves out", () => {
+    expect(read('[{"urn": "a", "other": 1, "other": 2, "ratio": 1e-324}]')).toEqual(Result.succeed([{ id: "a" }]));
+  });
+
+  test("names each item of a list of plain values", () => {
+    const tags: Projection = { _tag: "fields", fields: [{ name: "tags", selector: compiled("#/tags"), required: true, each: [{ name: "label", selector: compiled("#"), required: true }] }] };
+    const labels = codec({ type: "object", properties: { tags: { type: "array", items: { type: "object", properties: { label: { type: "string" } }, required: ["label"] } } }, required: ["tags"] });
+    expect(evaluate(tags, '{"tags": ["x", "y"]}', labels)).toEqual(Result.succeed({ tags: [{ label: "x" }, { label: "y" }] }));
+    expect(evaluate(tags, '{"tags": ["x", 2]}', labels)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#/tags/1", cause: "contract" }));
   });
 });
