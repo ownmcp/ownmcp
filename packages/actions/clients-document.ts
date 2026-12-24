@@ -1,11 +1,13 @@
 import { Schema } from "effect";
-import { type Base, type Checked, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, httpRouteOf, launchOf, type LocalClient, type Place, protocolRevision, qualifiedIn, type Signal, type SignalKind, type System, systems, type Verdict, verdictOf } from "./clients.ts";
+import { checkedSignalsIn, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, httpRouteOf, launchOf, type LocalClient, placeText, protocolRevision, qualifiedIn, separators, type Signal, type SignalKind, signalText, type System, systems, type Verdict, verdictOf } from "./clients.ts";
 
 export const clientsDocumentFile = new URL("../../docs/clients.md", import.meta.url);
 
 export const evidenceFile = new URL("../../docs/clients/evidence.json", import.meta.url);
 
 export const qualifiedFile = new URL("./qualified.json", import.meta.url);
+
+export const signalsFile = new URL("./signals.json", import.meta.url);
 
 export const readEvidence = async () => Schema.decodeUnknownSync(Evidence)(await Bun.file(evidenceFile).json());
 
@@ -15,27 +17,23 @@ const groupNames: { readonly [G in Group]: string } = { device: "On this device"
 
 const signalNames: { readonly [K in SignalKind]: string } = { bundle: "App bundle", package: "Package registration", executable: "Executable", loginPath: "Executable on the login path" };
 
-const baseNames: { readonly [S in System]: { readonly [B in Base]?: string } } = {
-  darwin: { home: "~", root: "" },
-  linux: { home: "~", root: "" },
-  win32: { home: "%USERPROFILE%", localAppData: "%LOCALAPPDATA%", appData: "%APPDATA%", programFiles: "%ProgramFiles%" },
-};
-
-const separators: { readonly [S in System]: string } = { darwin: "/", linux: "/", win32: "\\" };
-
-const shown = (system: System, [base, ...segments]: Place) => [baseNames[system][base] ?? base, ...segments].join(separators[system]);
-
 const variableIn = (system: System, variable: string) => (system === "win32" ? `%${variable}%` : `$${variable}`);
 
 const destinationText = (system: System, { at, override }: Destination) =>
-  override === undefined ? `\`${shown(system, at)}\`` : `\`${variableIn(system, override.variable)}${separators[system]}${override.file}\`, otherwise \`${shown(system, at)}\``;
+  override === undefined ? `\`${placeText(system, at)}\`` : `\`${variableIn(system, override.variable)}${separators[system]}${override.file}\`, otherwise \`${placeText(system, at)}\``;
 
-const checkedText = ({ date, system, program, versions }: Checked) => `checked ${date} on ${systemNames[system]} with ${program} ${versions.join(" and ")}`;
+const checkedText = (client: string, system: System, signal: string, { rows }: Evidence) => {
+  const seen = rows.filter((row) => row.client === client && row.system === system && checkedSignalsIn({ rows: [row] }).some((checked) => checked.signal === signal));
+  const latest = seen.map(({ observedOn }) => observedOn).toSorted().at(-1);
+  if (latest === undefined) return "not checked";
+  const builds = new Set(seen.filter(({ observedOn }) => observedOn === latest).flatMap(({ build }) => (build === undefined ? [] : [build])));
+  return `checked ${latest}${builds.size === 0 ? "" : ` with ${[...builds].join(" and ")}`}`;
+};
 
-const signalText = (system: System, signal: Signal) => {
-  const where = signal.kind === "loginPath" ? `\`${signal.name}\`` : `\`${shown(system, signal.at)}\``;
+const signalLine = (client: string, system: System, signal: Signal, evidence: Evidence) => {
+  const text = signalText(system, signal);
   const page = signal.installPage === undefined ? "" : ` ([install page](${signal.installPage}))`;
-  return `${signalNames[signal.kind]} ${where}${page}, ${signal.checked === undefined ? "not checked" : checkedText(signal.checked)}`;
+  return `${signalNames[signal.kind]} \`${text}\`${page}, ${checkedText(client, system, text, evidence)}`;
 };
 
 const example = launchOf("<ownmcp-stdio>", "<profile>", "<installation>");
@@ -121,7 +119,7 @@ const localSection = (client: LocalClient, evidence: Evidence) => [
   "| --- | --- | --- |",
   ...systems.map((system) => {
     const { signals, destination } = client.systems[system];
-    return `| ${systemNames[system]} | ${destinationText(system, destination)} | ${signals.length === 0 ? "none known" : signals.map((signal) => signalText(system, signal)).join("<br>")} |`;
+    return `| ${systemNames[system]} | ${destinationText(system, destination)} | ${signals.length === 0 ? "none known" : signals.map((signal) => signalLine(client.id, system, signal, evidence)).join("<br>")} |`;
   }),
   "",
   ...entryLines(client, client.entries),
@@ -136,9 +134,9 @@ export const renderClientsDocument = (evidence: Evidence) =>
   [
     "# Assistant programs",
     "",
-    "`bun packages/actions/clients-document.ts` writes this file and `packages/actions/qualified.json` from the definitions in `packages/actions/clients.ts` and the dated evidence in `docs/clients/evidence.json`. Edit either, then run it.",
+    "`bun packages/actions/clients-document.ts` writes this file, `packages/actions/qualified.json` and `packages/actions/signals.json` from the definitions in `packages/actions/clients.ts` and the dated evidence in `docs/clients/evidence.json`. Edit either, then run it.",
     "",
-    "`client detect` looks only at checked signals. A signal is checked on a system once the released program was installed there, was found by that signal, and was no longer found after its removal. A program is `found` when one checked signal is present, and `not found` when every signal of the program on that system is checked and absent. In every other case the answer is `unknown`. The command checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.",
+    "`client detect` looks only at checked signals. A signal is checked on a system once the released program was installed there, was found by that signal, and was no longer found after its removal. The observation `detection` in the evidence records that. A program is `found` when one checked signal is present, and `not found` when every signal of the program on that system is checked and absent. In every other case the answer is `unknown`. An absent executable on the login path proves nothing, because the engine can have a shorter path than a terminal, so such a program is never `not found`. The command checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.",
     "",
     "`<ownmcp-stdio>` stands for the absolute path of the installed `ownmcp-stdio` program, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.",
     "",
@@ -155,9 +153,12 @@ export const renderClientsDocument = (evidence: Evidence) =>
 
 export const renderQualified = (evidence: Evidence) => `${JSON.stringify(qualifiedIn(evidence), null, 2)}\n`;
 
+export const renderSignals = (evidence: Evidence) => `${JSON.stringify(checkedSignalsIn(evidence), null, 2)}\n`;
+
 export const writeClientsDocuments = async (evidence: Evidence) => {
   await Bun.write(clientsDocumentFile, renderClientsDocument(evidence));
   await Bun.write(qualifiedFile, renderQualified(evidence));
+  await Bun.write(signalsFile, renderSignals(evidence));
 };
 
 if (import.meta.main) await writeClientsDocuments(await readEvidence());

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
 import { checkLogo } from "../format/brand.ts";
-import { clients, Evidence, type EvidenceRow, httpRouteOf, launchOf, type LocalClient, localClients, qualifiedBuilds, qualifiedIn } from "./clients.ts";
-import { clientsDocumentFile, qualifiedFile, readEvidence, renderClientsDocument, renderQualified } from "./clients-document.ts";
+import { checkedSignalsIn, clients, Evidence, type EvidenceRow, httpRouteOf, launchOf, type LocalClient, localClients, qualifiedBuilds, qualifiedIn, signalText, systems } from "./clients.ts";
+import { clientsDocumentFile, qualifiedFile, readEvidence, renderClientsDocument, renderQualified, renderSignals, signalsFile } from "./clients-document.ts";
 
 const row = (client: EvidenceRow["client"], kind: EvidenceRow["class"], revision: string): EvidenceRow => ({
   client,
@@ -74,6 +74,23 @@ describe("the assistant program definitions", () => {
 
   test("packages/actions/qualified.json equals the output of bun packages/actions/clients-document.ts over docs/clients/evidence.json", async () => {
     expect((await Bun.file(qualifiedFile).text()).replaceAll("\r\n", "\n")).toBe(renderQualified(await readEvidence()));
+  });
+
+  test("packages/actions/signals.json equals the output of bun packages/actions/clients-document.ts over docs/clients/evidence.json", async () => {
+    expect((await Bun.file(signalsFile).text()).replaceAll("\r\n", "\n")).toBe(renderSignals(await readEvidence()));
+  });
+
+  test("every signal in the evidence is a signal of its program on its system", async () => {
+    const known = localClients.flatMap(({ id, systems: setups }: LocalClient) => systems.flatMap((system) => setups[system].signals.map((signal) => `${id} ${system} ${signalText(system, signal)}`)));
+    const found = (await readEvidence()).rows.flatMap(({ client, system, foundBy = [] }) => foundBy.map((signal) => `${client} ${system} ${signal}`));
+    expect(found.filter((signal) => !known.includes(signal))).toEqual([]);
+  });
+
+  test("only an observed row with a passing detection on a named system checks its signals, each one once", () => {
+    const found: EvidenceRow = { client: "claude-code", class: "observed", observedOn: "2026-12-24", system: "darwin", foundBy: ["~/.local/bin/claude"], observations: { detection: { outcome: "passed" } }, features: {} };
+    const { system: _, ...elsewhere } = found;
+    const without: ReadonlyArray<EvidenceRow> = [{ ...found, class: "synthetic" }, { ...found, class: "vendor-declared" }, { ...found, observations: { detection: { outcome: "failed" } } }, { ...found, observations: {} }, elsewhere];
+    expect([checkedSignalsIn({ rows: [found, found] }), checkedSignalsIn({ rows: without })]).toEqual([[{ client: "claude-code", system: "darwin", signal: "~/.local/bin/claude" }], []]);
   });
 
   test("an observed passing creation or removal qualifies with its program, build, system, filesystem, route, scope, operation and date, and no free text", () => {
