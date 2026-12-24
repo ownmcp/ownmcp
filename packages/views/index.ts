@@ -1,9 +1,9 @@
-import { at, render, schemer, sizer, textWithoutCard, themer } from "./render.ts";
+import { at, isFields, luminanceIn, render, schemeOf, sizer, textWithoutCard, themer } from "./render.ts";
+import { foreground } from "./tokens.ts";
 
 const protocolVersion = "2026-01-26";
 const initializeId = 1;
 const setVariables = themer(document.documentElement.style);
-const setTheme = schemer(document.documentElement.style);
 const fields = document.querySelectorAll<HTMLElement>("bdi[data-field]");
 const card = [...document.body.childNodes];
 const notice = document.createElement("p");
@@ -11,10 +11,11 @@ notice.dir = "auto";
 Object.assign(notice.style, {
   whiteSpace: "pre-wrap",
   overflowWrap: "anywhere",
-  fontFamily: "var(--font-sans, system-ui, sans-serif)",
-  color: "var(--color-text-primary, CanvasText)",
-  background: "var(--color-background-primary, Canvas)",
+  fontFamily: "var(--font-sans)",
+  color: "var(--color-text-primary)",
+  background: "var(--color-background-primary)",
 });
+let context: { readonly theme?: unknown; readonly styles?: unknown } = {};
 let initialized = false;
 let changed = false;
 let afterResize = false;
@@ -23,13 +24,32 @@ const contentChanged = () => {
   changed = true;
 };
 
-const applyContext = (context: unknown) => {
-  setTheme(at(context, "theme"));
-  const variables = at(context, "styles", "variables");
-  if (variables === undefined) return;
-  setVariables(variables);
-  contentChanged();
+const luminanceOf = (color: unknown) => {
+  const probe = document.createElement("i");
+  for (const [name, value] of [["display", "none"], ["color-scheme", "light dark"], ["background-color", `color-mix(in xyz-d65, ${color}, ${color})`]] as const) probe.style.setProperty(name, value, "important");
+  document.documentElement.append(probe);
+  const luminance = luminanceIn(getComputedStyle(probe).backgroundColor);
+  probe.remove();
+  return luminance;
 };
+
+const setScheme = () => {
+  const [background, light, dark] = [at(context, "styles", "variables", "--color-background-primary"), foreground.light, foreground.dark].map(luminanceOf);
+  const scheme = schemeOf(context.theme, background, { light: light ?? 0, dark: dark ?? 1 });
+  document.documentElement.style.setProperty("--ownmcp-theme", scheme ?? "");
+};
+
+const applyContext = (change: unknown) => {
+  const { styles } = context;
+  if (isFields(change)) context = { ...context, ...change };
+  if (context.styles !== styles) {
+    setVariables(at(context, "styles", "variables"));
+    contentChanged();
+  }
+  setScheme();
+};
+
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", setScheme);
 
 const post = (message: object) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
 

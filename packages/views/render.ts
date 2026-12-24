@@ -10,7 +10,7 @@ export type Size = { readonly width: number; readonly height: number };
 
 export type StyleTarget = { setProperty(name: string, value: string): void; removeProperty(name: string): unknown };
 
-const isFields = (value: unknown): value is Fields => typeof value === "object" && value !== null;
+export const isFields = (value: unknown): value is Fields => typeof value === "object" && value !== null;
 
 export const at = (value: unknown, ...path: readonly string[]): unknown => path.reduce<unknown>((current, key) => (isFields(current) ? current[key] : undefined), value);
 
@@ -60,6 +60,19 @@ export const themer = (style: StyleTarget) => {
   };
 };
 
-export const schemer = (style: Pick<StyleTarget, "setProperty">) => (theme: unknown) => {
-  if (theme === "light" || theme === "dark") style.setProperty("--ownmcp-theme", theme);
+type Scheme = "light" | "dark";
+
+export type Luminances = { readonly [S in Scheme]: number };
+
+const contrast = (one: number, other: number) => (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05);
+
+export const luminanceIn = (computed: string) => {
+  const [, luminance, alpha] = /^color\(xyz(?:-d65)? \S+ (\S+) [^\s)]+(?: \/ (\S+))?\)$/.exec(computed) ?? [];
+  return luminance === undefined || Number(alpha ?? 1) === 0 ? undefined : Number(luminance);
+};
+
+export const schemeOf = (theme: unknown, background: number | undefined, foreground: Luminances): Scheme | undefined => {
+  if (theme === "light" || theme === "dark") return theme;
+  if (background === undefined) return undefined;
+  return contrast(background, foreground.light) >= contrast(background, foreground.dark) ? "light" : "dark";
 };
