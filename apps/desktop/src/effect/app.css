@@ -3,6 +3,11 @@
 @import "tw-animate-css";
 @import "./tokens.css";
 
+:root {
+  --dialog-inset: 1.5rem;
+  --dialog-gap: 1.5rem;
+}
+
 @font-face {
   font-family: "Geist";
   src: url("./fonts/geist-latin-wght.woff2") format("woff2");
