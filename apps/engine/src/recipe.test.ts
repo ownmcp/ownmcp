@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -65,6 +65,23 @@ describe("ownmcp-engine cli recipe", () => {
     expect({ exitCode: machine.exitCode, tag: refusals._tag, files: refusals.refusals.map(({ file }) => file) }).toEqual({ exitCode: 1, tag: "RecipeRefused", files: ["notes.txt", "icon.svg"] });
     const plain = await engine(["validate", directory]);
     expect({ exitCode: plain.exitCode, stdout: plain.stdout, lines: plain.stderr.trim().split("\n").map((line) => line.split(":")[0]) }).toEqual({ exitCode: 1, stdout: "", lines: ["notes.txt", "icon.svg"] });
+  });
+
+  test("validate refuses a file above its limit and a symbolic link to a regular file, each once, and accepts a link to the directory itself", async () => {
+    const directory = await recipeDirectory();
+    const elsewhere = await recipeDirectory();
+    const link = path.join(elsewhere, "recipe");
+    await symlink(directory, link, process.platform === "win32" ? "junction" : "dir");
+    expect((await engine(["validate", link])).exitCode).toBe(0);
+    await truncate(path.join(directory, "cases.json"), 4_000_001);
+    await rm(path.join(directory, "icon.svg"));
+    await symlink(path.join(elsewhere, "icon.svg"), path.join(directory, "icon.svg"), "file");
+    const seen = await engine(["validate", directory]);
+    expect({ exitCode: seen.exitCode, stdout: seen.stdout, lines: seen.stderr.trim().split("\n") }).toEqual({
+      exitCode: 1,
+      stdout: "",
+      lines: ["cases.json: the file has 4000001 bytes, above the limit of 4000000 bytes", "icon.svg: a recipe directory holds this name as a regular file"],
+    });
   });
 
   test("validate names the field of an unsupported format version", async () => {
@@ -300,6 +317,22 @@ describe("ownmcp-engine cli recipe", () => {
       failed: [["whoami/signed-in", [`the case has the SHA-256 ${sha256(cases.find(({ id }) => id === "signed-in"))}`]]],
       missing: [1, "RecipeRefused"],
     });
+  });
+
+  test("evidence accepts a linked file of 4,000,000 bytes and refuses a larger one by its size", async () => {
+    const directory = await recipeDirectory();
+    const file = await evidenceBeside(directory, "2999-01-01T00:00:00Z");
+    const link = path.join(path.dirname(file), "link.json");
+    await symlink(file, link, "file");
+    const text = await readFile(file, "utf8");
+    await writeFile(file, text.padEnd(4_000_000));
+    const atLimit = await engine(["evidence", directory, "--entries", link]);
+    await writeFile(file, text.padEnd(4_000_001));
+    const above = await engine(["evidence", directory, "--entries", link]);
+    expect([atLimit, above].map(({ exitCode, stderr }) => ({ exitCode, stderr: stderr.trim() }))).toEqual([
+      { exitCode: 0, stderr: "" },
+      { exitCode: 1, stderr: `${link}: the file has 4000001 bytes, above the limit of 4000000 bytes` },
+    ]);
   });
 
   test("leaves exit code 2 for a command without its directory", async () => {
