@@ -18,7 +18,8 @@ export const differences = async (held: Files, templatesAt: (pin: string) => Pro
   return [...new Set([...wanted.keys(), ...held.keys()])].toSorted().flatMap((name) => {
     const [template, text] = [wanted.get(name)?.replaceAll(unset, pin), held.get(name)];
     if (template === text) return [];
-    return [template === undefined ? `\`${name}\` has no template at ${pin}.` : text === undefined ? `\`${name}\` is absent.` : `\`${name}\` differs from its template at ${pin}.`];
+    const shown = `\`${name.replaceAll(/[^\w.-]/gu, "?")}\``;
+    return [template === undefined ? `${shown} has no template at ${pin}.` : text === undefined ? `${shown} is absent.` : `${shown} differs from its template at ${pin}.`];
   });
 };
 
@@ -45,8 +46,8 @@ export const templatesIn =
 
 export const workflowsIn = async (checkout: string): Promise<Files> => {
   const directory = path.join(checkout, ".github", "workflows");
-  const names = await readdir(directory).catch(() => []);
-  return new Map(await Promise.all(names.map(async (name) => [name, await readFile(path.join(directory, name), "utf8")] as const)));
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+  return new Map(await Promise.all(entries.map(async (entry) => [entry.name, entry.isFile() ? await readFile(path.join(directory, entry.name), "utf8") : "no regular file"] as const)));
 };
 
 if (import.meta.main) {

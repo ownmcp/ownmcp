@@ -20,6 +20,7 @@ test("the workflows of the registry are the templates at the commit that they na
     otherPin: await at(new Map([...held, ["check.yml", template("check.yml", "b".repeat(40))]])),
     more: await at(new Map([...held, ["more.yml", template("more.yml", pin)]])),
     absent: await at(without),
+    named: await at(new Map([...held, ["a`\n@someone.yml", ""]])),
     foreign: await at(new Map([...held, ["publish.yml", template("publish.yml", "b".repeat(40))]])),
     none: await at(new Map()),
   }).toEqual({
@@ -28,6 +29,7 @@ test("the workflows of the registry are the templates at the commit that they na
     otherPin: [`\`check.yml\` differs from its template at ${pin}.`],
     more: [`\`more.yml\` has no template at ${pin}.`],
     absent: ["`check.yml` is absent."],
+    named: [`\`a???someone.yml\` has no template at ${pin}.`],
     foreign: [`The commit ${"b".repeat(40)} is not on \`main\` of \`ownmcp/ownmcp\`.`],
     none: ["`publish.yml` names no commit of `ownmcp/ownmcp`."],
   });
@@ -60,7 +62,9 @@ test("the templates come from the named commit, and from none beside main", asyn
     await writeFile(path.join(registry, ".github", "workflows", "publish.yml"), `${template("publish.yml", sha)}# ${text}\n`);
     return differences(await workflowsIn(registry), templatesIn(repository));
   };
-  expect([await found(first, "first"), await found(first, "second"), await found(side, "side")]).toEqual([[], [`\`publish.yml\` differs from its template at ${first}.`], [`The commit ${side} is not on \`main\` of \`ownmcp/ownmcp\`.`]]);
+  const seen = [await found(first, "first"), await found(first, "second"), await found(side, "side")];
+  await mkdir(path.join(registry, ".github", "workflows", "folder.yml"));
+  expect([...seen, await found(first, "first")]).toEqual([[], [`\`publish.yml\` differs from its template at ${first}.`], [`The commit ${side} is not on \`main\` of \`ownmcp/ownmcp\`.`], [`\`folder.yml\` has no template at ${first}.`]]);
 });
 
 test("one issue is opened, kept up to date and closed", async () => {
