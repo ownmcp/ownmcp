@@ -359,6 +359,7 @@ export const LimitRow: Schema.Struct<{
     readonly effective: Schema.Int;
     readonly shared: Schema.Boolean;
     readonly spent: Schema.Int;
+    readonly spentReason: Schema.optionalKey<Schema.Literals<readonly ["deleted_account"]>>;
     readonly remaining: Schema.Int;
     readonly scope: Schema.Literal<"install">;
     readonly resetAt: Schema.NullOr<Schema.DateTimeUtcFromString>;
@@ -407,6 +408,7 @@ export const LimitShown: Schema.Struct<{
         readonly effective: Schema.Int;
         readonly shared: Schema.Boolean;
         readonly spent: Schema.Int;
+        readonly spentReason: Schema.optionalKey<Schema.Literals<readonly ["deleted_account"]>>;
         readonly remaining: Schema.Int;
         readonly scope: Schema.Literal<"install">;
         readonly resetAt: Schema.NullOr<Schema.DateTimeUtcFromString>;
