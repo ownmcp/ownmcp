@@ -151,6 +151,17 @@ const squashed = async (depot: Depot, pull: Pull, subject: string, body: string)
   }
 };
 
+const closed = async ({ patch, repo, print }: Depot, { number, state }: Pull): Promise<readonly string[]> => {
+  try {
+    if (state === "open") await patch(`repos/${repo}/pulls/${number}`, { state: "closed" });
+    print(`#${number} is closed.`);
+    return [];
+  } catch (error) {
+    if (!(error instanceof GitHubError)) throw error;
+    return [error.message];
+  }
+};
+
 const branchLeft = async ({ remote, folder }: Depot, { branch, head }: Pull): Promise<readonly string[]> => {
   const ref = `refs/heads/${branch}`;
   const listed = await $`git ls-remote ${remote} ${ref}`.cwd(folder).nothrow().quiet();
@@ -162,7 +173,7 @@ const branchLeft = async ({ remote, folder }: Depot, { branch, head }: Pull): Pr
 export type Text = { readonly number: number; readonly subject: string; readonly body: string };
 
 export const land = async (depot: Depot, number: number, texts: readonly Text[], now: () => Date = () => new Date()): Promise<void> => {
-  const { patch, repo, base, folder, print } = depot;
+  const { repo, base, folder, print } = depot;
   const train = await readPull(depot, number);
   if (train.state !== "open" || train.base !== base || !isTrain(repo, train.branch, train.repository)) throw new TrainError(`#${number} is no open train into ${base}.`);
   const main = await fetched(depot, [train.head]);
@@ -201,10 +212,10 @@ export const land = async (depot: Depot, number: number, texts: readonly Text[],
   }
   const after = await fetched(depot, []);
   if (after !== tip || (await treeOf(folder, after)) !== expected) throw new TrainError(`Stop: ${base} is ${after}, and the landing ended on ${tip}.`);
-  await patch(`repos/${repo}/pulls/${number}`, { state: "closed" });
-  print(`${base} ${after} has the expected tree ${expected}. #${number} is closed.`);
-  const kept = await branchLeft(depot, train);
-  if (kept.length > 0) throw new TrainError([...kept, `Every member landed. Run "bun scripts/train.ts close ${number}" to delete the branch.`].join("\n"));
+  print(`${base} ${after} has the expected tree ${expected}.`);
+  const unclosed = await closed(depot, train);
+  const problems = unclosed.length > 0 ? unclosed : await branchLeft(depot, train);
+  if (problems.length > 0) throw new TrainError([...problems, `Every member landed. Run "bun scripts/train.ts close ${number}", it closes the train and deletes its branch.`].join("\n"));
 };
 
 const reviewedAgain = async (depot: Depot, train: number, { number, head }: Open): Promise<readonly string[]> => {
@@ -226,16 +237,16 @@ const reviewedAgain = async (depot: Depot, train: number, { number, head }: Open
 };
 
 export const close = async (depot: Depot, number: number): Promise<void> => {
-  const { patch, repo, base, folder, print } = depot;
+  const { repo, base, folder } = depot;
   const train = await readPull(depot, number);
   if (train.base !== base || !isTrain(repo, train.branch, train.repository)) throw new TrainError(`#${number} is no train into ${base}.`);
   const main = await fetched(depot, [train.head]);
   const merges = (await $`git log --first-parent --merges --format=%P ${`${main}..${train.head}`}`.cwd(folder).text()).split("\n").filter(Boolean);
   const held = new Set(merges.flatMap((parents) => parents.split(" ").slice(1)));
   const members = (await openPulls(depot)).filter(({ head }) => held.has(head)).toSorted((a, b) => a.number - b.number);
-  if (train.state === "open") await patch(`repos/${repo}/pulls/${number}`, { state: "closed" });
-  print(`#${number} is closed.`);
-  const problems = [...(await Promise.all(members.map((member) => reviewedAgain(depot, number, member)))).flat(), ...(await branchLeft(depot, train))];
+  const unclosed = await closed(depot, train);
+  const problems =
+    unclosed.length > 0 ? [...unclosed, ...members.map((member) => `#${member.number} can still be green by #${number}.`)] : [...(await Promise.all(members.map((member) => reviewedAgain(depot, number, member)))).flat(), ...(await branchLeft(depot, train))];
   if (problems.length > 0) throw new TrainError([...problems, "Run the same command again, it goes on from here."].join("\n"));
 };
 
