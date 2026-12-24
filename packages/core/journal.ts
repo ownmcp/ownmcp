@@ -3,6 +3,7 @@ import { SqlClient } from "effect/sql";
 import { AttemptRecord } from "@ownmcp/contracts/attempt";
 import type { Origin } from "@ownmcp/contracts/errors";
 import { LimitKey } from "@ownmcp/contracts/settings";
+import type { CursorExpired } from "./activity.ts";
 import { Cooldown } from "./executor.ts";
 import { scopedFences } from "./mirror-answers.ts";
 
@@ -16,6 +17,12 @@ const longestWindow = 7 * 86_400_000;
 export type StoredAttempt = AttemptRecord | { readonly state: "incomplete" };
 
 export type ListedAttempt = { readonly attemptId: string; readonly state: AttemptRecord["state"] };
+
+export type RecordedWrite = ListedAttempt & { readonly tool: string | null; readonly account: string; readonly scope: string; readonly at: number; readonly settledAt: number | null };
+
+export type WritesRequest = { readonly account?: string; readonly limit: number; readonly cursor?: string };
+
+export type RecordedWrites = { readonly writes: ReadonlyArray<RecordedWrite>; readonly cursor: string | null };
 
 const Stored = Schema.fromJsonString(
   Schema.Struct({
@@ -37,6 +44,17 @@ const decodeAttempt = (text: string): StoredAttempt => {
   const { attempt } = Schema.decodeUnknownSync(Stored)(text);
   return attempt.state === "absent" || attempt.state === "incomplete" ? incomplete : attempt;
 };
+
+const listedState = (text: string): AttemptRecord["state"] => {
+  const { state } = decodeAttempt(text);
+  return state === "incomplete" ? "maybe_committed" : state;
+};
+
+const cursorExpired: CursorExpired = { _tag: "CursorExpired" };
+
+const newest = { moment: Number.MAX_SAFE_INTEGER, place: 0 };
+
+type WriteRow = { readonly id: string; readonly tool: string | null; readonly account: string; readonly scope: string; readonly attempt: string; readonly moment: number; readonly settled_at: number | null };
 
 type Retry = "as_is" | "never";
 
@@ -553,15 +571,35 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const attemptsOf = (account: string, scope: string, tool: string, limit: number) =>
     Effect.map(
       sql<{ readonly id: string; readonly attempt: string }>`SELECT id, attempt FROM claim WHERE account = ${account} AND scope = ${scope} AND tool = ${tool} AND effect = 'write' ORDER BY created_at DESC, rowid DESC LIMIT ${limit}`,
-      (rows) =>
-        rows.map(({ id, attempt }): ListedAttempt => {
-          const stored = decodeAttempt(attempt);
-          return { attemptId: id, state: stored.state === "incomplete" ? "maybe_committed" : stored.state };
-        }),
+      (rows) => rows.map(({ id, attempt }): ListedAttempt => ({ attemptId: id, state: listedState(attempt) })),
     );
 
   const writtenTools = (account: string, scope: string) =>
     Effect.map(sql<{ readonly tool: string }>`SELECT DISTINCT tool FROM claim WHERE account = ${account} AND scope = ${scope} AND effect = 'write' AND tool IS NOT NULL ORDER BY tool`, (rows) => rows.map(({ tool }) => tool));
+
+  const positionOf = (cursor: string) =>
+    Effect.gen(function* () {
+      const [, moment = "", id = ""] = /^(\d+)_(.+)$/u.exec(cursor) ?? [];
+      const [row] = yield* sql<{ readonly place: number }>`SELECT rowid AS place FROM claim WHERE id = ${id} AND effect = 'write'`;
+      return row === undefined ? yield* Effect.fail(cursorExpired) : { moment: Number(moment), place: row.place };
+    });
+
+  const writesOf = ({ limit, cursor, ...request }: WritesRequest) =>
+    Effect.gen(function* () {
+      const account = request.account ?? null;
+      const from = cursor === undefined ? newest : yield* positionOf(cursor);
+      const rows = yield* sql<WriteRow>`SELECT claim.id, claim.tool, claim.account, claim.scope, claim.attempt, claim.settled_at, picked.moment FROM claim JOIN (
+          SELECT rowid AS place, COALESCE(dispatched_at, created_at) AS moment FROM claim WHERE effect = 'write' AND (${account} IS NULL OR account = ${account}) AND (COALESCE(dispatched_at, created_at), rowid) < (${from.moment}, ${from.place})
+          ORDER BY moment DESC, rowid DESC LIMIT ${limit + 1}
+        ) AS picked ON claim.rowid = picked.place ORDER BY picked.moment DESC, picked.place DESC`;
+      const shown = rows.slice(0, limit);
+      const last = rows.length > limit ? shown.at(-1) : undefined;
+      const page: RecordedWrites = {
+        writes: shown.map(({ id, attempt, moment, settled_at, ...row }): RecordedWrite => ({ attemptId: id, ...row, state: listedState(attempt), at: moment, settledAt: settled_at })),
+        cursor: last === undefined ? null : `${last.moment}_${last.id}`,
+      };
+      return page;
+    });
 
   const marked = (claim: string, occurrence: Occurrence | undefined, tool: string | undefined) =>
     sql.withTransaction(
@@ -771,7 +809,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       (rows) => rows.map(({ account, entity, epoch, open }) => ({ account, entity, epoch, open: open === 1 })),
     );
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, renewedAt, coolDown, cooled, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

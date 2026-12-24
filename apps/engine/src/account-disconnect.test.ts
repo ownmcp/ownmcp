@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { type Grant, GrantAccess } from "@ownmcp/contracts/grant";
+import { ActivityPage, LimitShown } from "@ownmcp/contracts/settings";
 import { type Executor, ReplyLost, SessionUnavailable } from "@ownmcp/core/executor";
 import { Effect, Result, Schema } from "effect";
 import { scratch } from "../test/harness.ts";
@@ -11,6 +12,10 @@ import { answerOf, assistantAt, closeAll, decodeAttempts, gate, grantedIn, inReg
 import { freshSelector, registryFile } from "./account-registry.ts";
 
 afterEach(closeAll);
+
+const decodeLimits = Schema.decodeUnknownSync(Schema.toType(LimitShown));
+
+const decodeChanges = Schema.decodeUnknownSync(Schema.toType(ActivityPage));
 
 const decodeAccess = Schema.decodeUnknownSync(GrantAccess);
 
@@ -245,6 +250,29 @@ describe("the disconnect of an account", () => {
       ["owner", reads, { kind: "returned", state: "disconnected" }],
       ["owner", absent, { kind: "failed", error: "InputInvalid" }],
     ]);
+  });
+
+  test("keeps its limits and their changes readable for the owner and closed for an assistant, and takes no new limit, while an account without its integration says so", async () => {
+    const root = scratch("disconnect-changes");
+    const [account = ""] = await joinedIn(root, 1);
+    const unloaded = freshSelector();
+    await inRegistry(root, (registry) => registry.enrol(unloaded, "not-installed", "several"));
+    grantedIn(root, { [account]: "readWrite" });
+    const { target } = await startedAt(root, () => Effect.die(new Error("No browser starts here.")));
+    const { outcome } = await assistantAt(target);
+    const day = decodeLimits(await callAction(target, "limit show", { account })).limits.find(({ key }) => key === "day");
+    const lower = { account, key: "day" as const, limit: 50, expectedRevision: day?.configured.revision ?? "" };
+    await callAction(target, "limit set", lower);
+    await callAction(target, "account disconnect", { account });
+    const kept = decodeLimits(await callAction(target, "limit show", { account })).limits.find(({ key }) => key === "day")?.configured.limit;
+    const changes: ReadonlyArray<unknown> = decodeChanges(await callAction(target, "activity list", { account })).changes.map((change) => ("values" in change ? change.values : change.history));
+    expect({ kept, changes, assistant: [await outcome("ownmcp_activity_list", { account }), await outcome("ownmcp_limit_show", { account })], again: await answerOf(actionOver(target, "limit set", { ...lower, limit: 40 })), unloaded: await answerOf(actionOver(target, "limit show", { account: unloaded })) }).toEqual({
+      kept: 50,
+      changes: [{ before: day?.configured.limit, after: 50 }],
+      assistant: ["GrantDenied", "GrantDenied"],
+      again: ["InputInvalid", ["/account"]],
+      unloaded: "RecipeRemoved",
+    });
   });
 
   test("answers StoreRefused while the accounts cannot be read", async () => {

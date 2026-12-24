@@ -2,16 +2,19 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { accountLayout } from "@ownmcp/browser/profile";
+import { WritePage } from "@ownmcp/contracts/attempt";
 import { AccountList } from "@ownmcp/contracts/grant";
 import { Effect, Schema } from "effect";
 import { scratch } from "../test/harness.ts";
-import { actionOver, callAction, fixtureSite } from "../test/platform-engine.ts";
+import { actionOver, callAction, fixtureSite, integration } from "../test/platform-engine.ts";
 import { answerOf, assistantAt, closeAll, decodeAttempts, grantedIn, joinedIn, startedAt, withLostIn } from "../test/registered-accounts.ts";
 import { filledStoresIn, foldersIn, inFenceFile, keysIn } from "../test/saved-accounts.ts";
 import { mirrorLayout, settingsFile } from "./mirror-layout.ts";
 import { freshGrant, stdio } from "./profiles.ts";
 
 afterEach(closeAll);
+
+const decodeWrites = Schema.decodeUnknownSync(Schema.toType(WritePage));
 
 const selectorsIn = (answer: unknown) => Schema.decodeUnknownSync(AccountList)(answer).accounts.map(({ selector }) => selector);
 
@@ -38,7 +41,7 @@ describe("account delete-data", () => {
     });
   });
 
-  test("needs a disconnected account, takes an erased account out of the list, keeps its attempts, and leaves an entry with the classes in activity device, but none for a class that is named twice", async () => {
+  test("needs a disconnected account, takes an erased account out of the list, keeps its attempts and its writes with their site, and leaves an entry with the classes in activity device, but none for a class that is named twice", async () => {
     const root = scratch("delete-owner");
     const [gone = "", left = ""] = await joinedIn(root, 2);
     const site = fixtureSite();
@@ -54,16 +57,18 @@ describe("account delete-data", () => {
     const deleted = await erase(gone);
     const listed = selectorsIn(await callAction(target, "account list", {}));
     const attempt = await outcome("ownmcp_attempt_show", { tool: "send_message", account: gone, intentId: "i-1" });
+    const kept = decodeWrites(await callAction(target, "activity writes", { account: gone })).writes.map(({ tool, account, integration: site, state }) => ({ tool, account, site, state }));
     const again = await erase(gone, ["browser"]);
     const { attempts } = decodeAttempts(await callAction(target, "activity device", {}));
     const refused = ["InputInvalid", ["/account"]];
-    expect({ repeated, connected, unknown, deleted, listed, attempt, again }).toEqual({
+    expect({ repeated, connected, unknown, deleted, listed, attempt, kept, again }).toEqual({
       repeated: ["InputInvalid", ["/classes"]],
       connected: refused,
       unknown: refused,
       deleted: { account: gone, state: "erased", classes: [{ name: "mirror", result: "erased" }] },
       listed: [left],
       attempt: expect.objectContaining({ state: "committed" }),
+      kept: [{ tool: "send_message", account: gone, site: integration, state: "committed" }],
       again: refused,
     });
     expect(attempts.flatMap((entry) => (entry.action === "account delete-data" ? [[entry.by.kind, entry.target, entry.asked, entry.outcome]] : [])).toReversed()).toEqual([
