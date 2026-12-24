@@ -255,6 +255,9 @@ export const committed = (saved: Grant, save: GrantSave, { resources, tools, abs
   return { ...grant, entries: [...entries.map((entry) => ({ ...entry, exceptions: unionOf(entry.exceptions, exceptionsOf(entry)) })), ...joined] };
 };
 
+const unnamedIn = (saved: Grant, next: Grant, uninstalled: ReadonlyArray<Resource>) =>
+  saved.newTools === "off" && next.newTools === "level" ? unionOf(uninstalled.flatMap((account) => (resourceLevel(next, account) === "none" ? [] : [account.integration]))) : [];
+
 const encodeGrant = Schema.encodeSync(Schema.toCodecJson(Grant));
 
 export const revisionOf = (grant: Grant) => createHash("sha256").update(JSON.stringify(encodeGrant(grant))).digest("base64url");
@@ -266,6 +269,15 @@ const conflict: CatalogError = { _tag: "SettingsConflict", read: "client access"
 const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }] });
 
 const twoEntries: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "A grant holds one entry for each account or connection." }], paths: ["/grant/entries"] };
+
+const newToolsUnnamed = (integrations: ReadonlyArray<string>): CatalogError => ({
+  _tag: "InputInvalid",
+  details: [
+    { origin: "core", text: `New tools stay off, because OwnMCP cannot tell the new tools of an integration that is not installed. Not installed: ${integrations.join(", ")}.` },
+    { origin: "core", text: "Install each of them again, take their accounts out of this grant, or delete those accounts. Then turn new tools on." },
+  ],
+  paths: ["/grant/newTools"],
+});
 
 const unsaved: CatalogError = { _tag: "NotSaved" };
 
@@ -390,9 +402,11 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
           if (!admits(state, principal)) return Effect.succeed(undefined);
           const saved = grantOf(state, principal) ?? closedGrant(principal);
           if (revisionOf(saved) !== request.expectedRevision) return Effect.fail(conflict);
-          return Effect.map(inventory, (current) => {
+          return Effect.flatMap(inventory, (current) => {
             const next = committed(saved, request, current);
-            return [accessOf(next), { ...state, grants: [...state.grants.filter((other) => !holds(other, principal)), next] }] as const;
+            const unnamed = unnamedIn(saved, next, current.uninstalled);
+            if (unnamed.length > 0) return Effect.fail(newToolsUnnamed(unnamed));
+            return Effect.succeed([accessOf(next), { ...state, grants: [...state.grants.filter((other) => !holds(other, principal)), next] }] as const);
           });
         }),
       ),
