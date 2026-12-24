@@ -8,7 +8,7 @@ use std::time::Duration;
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
-const COMMANDS: [&str; 12] = [
+const COMMANDS: [&str; 13] = [
     "links",
     "links_applied",
     "shown",
@@ -19,6 +19,7 @@ const COMMANDS: [&str; 12] = [
     "rpc_open",
     "rpc_send",
     "rpc_close",
+    "engine_front",
     "update_check",
     "update_apply",
 ];
