@@ -5,7 +5,7 @@ import { inRepository, isTrain, membersOf, mergedTree, planOf, readMembers, trai
 
 export class TrainError extends Error {}
 
-export const largest = 7;
+export const largest = 10;
 const ownChecks = ["attribution", "changelog"];
 
 export type Depot = {
@@ -151,10 +151,18 @@ const squashed = async (depot: Depot, pull: Pull, subject: string, body: string)
   }
 };
 
+const branchLeft = async ({ remote, folder }: Depot, { branch, head }: Pull): Promise<readonly string[]> => {
+  const ref = `refs/heads/${branch}`;
+  const listed = await $`git ls-remote ${remote} ${ref}`.cwd(folder).nothrow().quiet();
+  if (listed.exitCode === 0 && !listed.stdout.toString().startsWith(`${head}\t`)) return [];
+  const last = listed.exitCode === 0 ? await $`git push -q ${remote} --delete ${ref}`.cwd(folder).nothrow().quiet() : listed;
+  return last.exitCode === 0 ? [] : [`The branch ${branch} is still there: ${last.stderr.toString().trim()}`];
+};
+
 export type Text = { readonly number: number; readonly subject: string; readonly body: string };
 
 export const land = async (depot: Depot, number: number, texts: readonly Text[], now: () => Date = () => new Date()): Promise<void> => {
-  const { patch, repo, base, remote, folder, print } = depot;
+  const { patch, repo, base, folder, print } = depot;
   const train = await readPull(depot, number);
   if (train.state !== "open" || train.base !== base || !isTrain(repo, train.branch, train.repository)) throw new TrainError(`#${number} is no open train into ${base}.`);
   const main = await fetched(depot, [train.head]);
@@ -193,9 +201,10 @@ export const land = async (depot: Depot, number: number, texts: readonly Text[],
   }
   const after = await fetched(depot, []);
   if (after !== tip || (await treeOf(folder, after)) !== expected) throw new TrainError(`Stop: ${base} is ${after}, and the landing ended on ${tip}.`);
-  await $`git push -q ${remote} --delete ${train.branch}`.cwd(folder);
   await patch(`repos/${repo}/pulls/${number}`, { state: "closed" });
   print(`${base} ${after} has the expected tree ${expected}. #${number} is closed.`);
+  const kept = await branchLeft(depot, train);
+  if (kept.length > 0) throw new TrainError([...kept, `Every member landed. Run "bun scripts/train.ts close ${number}" to delete the branch.`].join("\n"));
 };
 
 const reviewedAgain = async (depot: Depot, train: number, { number, head }: Open): Promise<readonly string[]> => {
@@ -214,14 +223,6 @@ const reviewedAgain = async (depot: Depot, train: number, { number, head }: Open
     if (!(error instanceof GitHubError)) throw error;
     return [`#${number} can still be green by #${train}: ${error.message}`];
   }
-};
-
-const branchLeft = async ({ remote, folder }: Depot, { branch, head }: Pull): Promise<readonly string[]> => {
-  const ref = `refs/heads/${branch}`;
-  const listed = await $`git ls-remote ${remote} ${ref}`.cwd(folder).nothrow().quiet();
-  if (listed.exitCode === 0 && !listed.stdout.toString().startsWith(`${head}\t`)) return [];
-  const last = listed.exitCode === 0 ? await $`git push -q ${remote} --delete ${ref}`.cwd(folder).nothrow().quiet() : listed;
-  return last.exitCode === 0 ? [] : [`The branch ${branch} is still there: ${last.stderr.toString().trim()}`];
 };
 
 export const close = async (depot: Depot, number: number): Promise<void> => {

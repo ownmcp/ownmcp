@@ -83,7 +83,12 @@ const world = async (root: string) => {
     pulls.set(number, { number, head: await git(remote, "rev-parse", branch), branch, repository: repo, base: String(field(body, "base")), state: "open", draft: field(body, "draft") === true, merged: false });
     return { number };
   };
-  const patch = async (url: string, body: unknown) => Object.assign(pulls.get(Number(url.split("/").at(-1))) ?? {}, body);
+  const patch = async (url: string, body: unknown) => {
+    const pull = pulls.get(Number(url.split("/").at(-1)));
+    const branch = await git(remote, "for-each-ref", "--format=%(refname)", `refs/heads/${pull?.branch}`);
+    if (branch === "") throw new GitHubError(`GitHub answered 422 for PATCH ${url}.`);
+    return Object.assign(pull ?? {}, body);
+  };
   const put = async (url: string, body: unknown) => {
     const pull = pulls.get(Number(/^repos\/ownmcp\/ownmcp\/pulls\/(\d+)\/merge$/u.exec(url)?.[1]));
     if (pull === undefined || pull.head !== field(body, "sha") || field(body, "merge_method") !== "squash") throw new GitHubError("GitHub answered 409.");
@@ -125,6 +130,7 @@ const fork = async (files: Files) => {
 };
 
 const both = () => [{ number: 1, head: first }, { number: 2, head: second }];
+const denyDeletes = (deny: boolean) => state.git(state.remote, "config", "receive.denyDeletes", String(deny));
 
 describe("building a train", () => {
   test("opens a draft that holds a merge of each head in order", async () => {
@@ -198,9 +204,9 @@ describe("building a train", () => {
     expect(await state.branches()).toEqual([]);
   });
 
-  test("refuses more than seven pull requests, none and the same one twice", async () => {
-    const eight = Array.from({ length: 8 }, (_, index) => ({ number: index + 1, head: first }));
-    for (const goes of [eight, [], [...both(), { number: 1, head: first }]]) await expect(build(state.depot, goes, day)).rejects.toThrow("Name 1 to 7 different pull requests.");
+  test("refuses more than ten pull requests, none and the same one twice", async () => {
+    const eleven = Array.from({ length: 11 }, (_, index) => ({ number: index + 1, head: first }));
+    for (const goes of [eleven, [], [...both(), { number: 1, head: first }]]) await expect(build(state.depot, goes, day)).rejects.toThrow("Name 1 to 10 different pull requests.");
   });
 });
 
@@ -216,6 +222,16 @@ describe("landing a train", () => {
     expect(state.pulls.get(440)?.state).toBe("closed");
     expect(await state.branches()).toEqual([]);
     expect(state.printed.filter((line) => /^#[12] [0-9a-f]{40} tree [0-9a-f]{40} \d{4}-/u.test(line))).toHaveLength(2);
+  });
+
+  test("says that every member landed when GitHub keeps the branch, and a close then deletes it", async () => {
+    await build(state.depot, both(), day);
+    await denyDeletes(true);
+    await expect(landBoth()).rejects.toThrow('Every member landed. Run "bun scripts/train.ts close 440" to delete the branch.');
+    expect(state.pulls.get(440)?.state).toBe("closed");
+    await denyDeletes(false);
+    await close(state.depot, 440);
+    expect(await state.branches()).toEqual([]);
   });
 
   test.each<[string, () => unknown, string]>([
@@ -365,7 +381,6 @@ describe("landing a train", () => {
 describe("closing a train", () => {
   const byTrain = (verdict: Verdict["state"], ...heads: readonly string[]) => heads.forEach((head) => state.verdicts.set(head, { state: verdict, summary: "Train #440: ci, dependency review and release succeeded on 2 pull requests." }));
   const afterClose = (...numbers: readonly number[]) => numbers.map((number) => ({ number, train: "closed" }));
-  const denyDeletes = (deny: boolean) => state.git(state.remote, "config", "receive.denyDeletes", String(deny));
 
   beforeEach(async () => {
     await build(state.depot, both(), day);
