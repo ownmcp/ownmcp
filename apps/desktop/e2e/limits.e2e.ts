@@ -127,7 +127,7 @@ test.describe("what a person sees", () => {
     await enroll(page, [alex("disconnected")]);
     await reread(page);
     await expect(page.getByText("Limits", { exact: true })).toHaveCount(0);
-    await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this account");
+    await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this accountConnect again");
   });
 
   test("limits that do not load say so in one line, the page stays, and a later read shows them", async ({ page }) => {

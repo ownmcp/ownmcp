@@ -89,7 +89,7 @@ const stateOf = ({ accounts }: Known, account: string | null) => (account === nu
 
 const usable = (state: AccountState | null) => state === "active" || state === "paused";
 
-const helpless: ReadonlySet<CatalogError["_tag"]> = new Set(["AccountLimitReached", "StoreRefused", "CarrierUnavailable", "UnicodeUnavailable", "RecipeRemoved", "Cooldown"]);
+const helpless: ReadonlySet<CatalogError["_tag"]> = new Set(["AccountLimitReached", "StoreMissing", "StoreRefused", "CarrierUnavailable", "UnicodeUnavailable", "RecipeRemoved", "Cooldown"]);
 
 const helps = (error: CatalogError) => {
   if (error._tag === "StoreLocked") return error.keyringLocked === true;
