@@ -10,7 +10,7 @@ import { ci, dependencyReview, packages, platform, report } from "./required.ts"
 import { cacheRequest, trainRunOn } from "./tested-trees.ts";
 
 type Step = readonly [name: string, conclusion: string];
-type Listed = { readonly name: string; readonly conclusion: string; readonly started?: string; readonly steps?: readonly Step[] };
+type Listed = { readonly name: string; readonly conclusion: string; readonly started?: string; readonly attempt?: number; readonly steps?: readonly Step[] };
 
 const before = "2026-12-24T19:24:13Z";
 const attemptStart = "2026-12-24T20:11:01Z";
@@ -30,7 +30,7 @@ const besides: readonly Listed[] = ["platform", "platform 2", "platform 3"].map(
 
 const jobsPage = (jobs: readonly Listed[]) => ({
   total_count: jobs.length,
-  jobs: jobs.map(({ name, conclusion, started = after, steps = [setUp, done] }, index) => ({ id: index + 1, run_attempt: 2, name, status: "completed", conclusion, started_at: started, completed_at: "2026-12-24T21:03:03Z", steps: steps.map(([step, result], number) => ({ name: step, status: "completed", conclusion: result, number: number + 1 })) })),
+  jobs: jobs.map(({ name, conclusion, started = after, attempt = 2, steps = [setUp, done] }, index) => ({ id: index + 1, run_attempt: attempt, name, status: "completed", conclusion, started_at: started, completed_at: "2026-12-24T21:03:03Z", steps: steps.map(([step, result], number) => ({ name: step, status: "completed", conclusion: result, number: number + 1 })) })),
 });
 
 const skipped = (names: readonly string[]): readonly Listed[] => names.map((name) => ({ name, conclusion: "skipped" }));
@@ -99,6 +99,8 @@ describe("the verdict on a train that asked for several Macs", () => {
     ["a Mac fails at a step with a similar name", [tester(first), left(second, "skipped", ["Leave the test to the first Macs", "failure"]), left(third)], `${first} ended with failure.`],
     ["a Mac fails before the step", [tester(first), { name: second, conclusion: "failure", steps: [["Set up job", "failure"], leaves("failure"), done] }, left(third)], `${first} ended with failure.`],
     ["a Mac runs a step before it leaves", [tester(first), { name: second, conclusion: "failure", steps: [setUp, ["Test the shell", "success"], leaves("failure"), done] }, left(third)], `${first} ended with failure.`],
+    ["a Mac fails without a step", [tester(first), { name: second, conclusion: "failure", steps: [] }, left(third)], `${first} ended with failure.`],
+    ["a Mac fails right after a green first step", [tester(first), left(second, "skipped", leaves("success")), left(third)], `${first} ended with failure.`],
     ["a Mac is skipped", [tester(first), { name: second, conclusion: "skipped", steps: [] }, left(third)], `${first} ended with skipped.`],
     ["the newest test of a Mac is red and another is green", [tester(first, "failure", before), tester(second), left(third)], `${first} ended with failure.`],
     ["a fourth Mac tests", [left(first), left(second), left(third), tester("platform 4 / platform macos-latest")], "holds the job platform 4 / platform macos-latest"],
@@ -160,7 +162,7 @@ describe("a tree on main that a train had tested on one of its Macs", () => {
       if (pathname.endsWith("/pulls")) return { body: [{ head: { sha: "a" }, base: { ref: "main" } }], next: undefined };
       if (pathname.endsWith("/commits")) return { body: [{ sha, commit: { tree: { sha: tree }, committer: { date: "2026-12-25T08:00:00Z" } } }], next: undefined };
       if (pathname.endsWith("/runs/6/jobs")) return { body: jobsPage([...succeeded(["tested tree"]), ...skipped(["platform", "platform 2", "platform 3"])]), next: undefined };
-      if (pathname.endsWith("/runs/7/jobs")) return { body: jobsPage([...others, ...requests, ...besides]), next: undefined };
+      if (pathname.endsWith("/runs/7/jobs")) return { body: jobsPage([...others, ...requests, ...besides].filter(({ attempt = 2 }) => attempt === 2 || searchParams.get("filter") === "all")), next: undefined };
       throw new Error(`unexpected request ${url}`);
     }) satisfies Get,
   });
@@ -169,6 +171,7 @@ describe("a tree on main that a train had tested on one of its Macs", () => {
   test.each<[string, readonly Listed[], boolean, string]>([
     ["the second Mac tested it", [left(first), tester(second), left(third)], true, "clear"],
     ["the first Mac tested it and GitHub had no other", [tester(first), lost(second), lost(third)], true, "clear"],
+    ["the second attempt got its Macs", [...[first, second, third].map((name) => ({ ...lost(name), attempt: 1 })), left(first), tester(second), left(third)], true, "clear"],
     ["the test is red", [left(first), tester(second, "failure"), left(third)], false, "untested"],
     ["every Mac left", [left(first), left(second), left(third)], false, "untested"],
     ["GitHub had no Mac", [lost(first), lost(second), lost(third)], false, "untested"],
@@ -230,6 +233,7 @@ describe("the first step of each Mac", () => {
     ["keeps the test when the others wait", [own, asked(first, 30, "2026-12-24T20:11:18Z", "queued"), asked(third, 10, "2026-12-24T20:11:18Z", "queued")], false],
     ["keeps the test beside an older job of another name", [own, asked("tested tree", 1, "2026-12-24T20:11:03Z", "completed", "success"), asked("platform 4 / platform macos-latest", 2, "2026-12-24T20:13:03Z"), asked("platform / platform macos-latest-xlarge", 3, "2026-12-24T20:13:03Z")], false],
     ["keeps the test when the list lacks it", [earlier, later], false],
+    ["keeps the test when the list lacks it beside a green Mac", [asked(first, 30, "2026-12-24T20:13:03Z", "completed", "success")], false],
     ["keeps the test when the list holds its runner twice", [own, { ...own, name: first, id: 21 }, { ...earlier, name: third }], false],
     ["keeps the test when the list is empty", [], false],
   ])("%s", async (_, jobs, expected) => {
