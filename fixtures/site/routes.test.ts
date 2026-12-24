@@ -54,11 +54,14 @@ const sectionIn = async (page: Response, id: string) => {
 };
 
 describe("fixture site routes", () => {
-  test("serves /en/docs with the title and every command of docs/guides/local.md in the section local", async () => {
-    const guide = readFileSync(new URL("../../docs/guides/local.md", import.meta.url), "utf8");
-    const page = await fetch(`${fixture.site.origin}/en/docs`);
+  test.each([
+    ["/en/docs", "local", "local.md"],
+    ["/en/docs/leave", "client", "leave-client.md"],
+  ])("serves %s with the section %s that holds the title and every command of docs/guides/%s", async (path, section, file) => {
+    const guide = readFileSync(new URL(`../../docs/guides/${file}`, import.meta.url), "utf8");
+    const page = await fetch(`${fixture.site.origin}${path}`);
     expect([page.status, page.headers.get("content-type")]).toEqual([200, "text/html"]);
-    const seen = await sectionIn(page, "local");
+    const seen = await sectionIn(page, section);
     expect(seen).toEqual({ title: guide.split("\n")[0]?.replace("# ", "") ?? "", blocks: blocksOf(guide) });
     expect(seen.blocks.length).toBeGreaterThan(0);
   });

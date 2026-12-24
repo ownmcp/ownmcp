@@ -338,6 +338,7 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string, signedOut
       signedOutLeaves() ? Effect.map(state.session(request.cookies[sessionCookie]), (session) => (Option.isSome(session) ? startPage : HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 302 }))) : Effect.succeed(startPage),
     )),
     HttpRouter.route("GET", "/en/docs", guidePage("OwnMCP docs", "local", "local.md")),
+    HttpRouter.route("GET", "/en/docs/leave", guidePage("Leave OwnMCP", "client", "leave-client.md")),
     HttpRouter.route(
       "POST",
       "/session",

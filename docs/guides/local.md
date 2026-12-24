@@ -63,6 +63,6 @@ A newly connected assistant can read and write in all your accounts. You can cha
 
 Ask the assistant to show your LinkedIn profile through OwnMCP. Setup is finished when the answer has the data of your own account. Only that data proves that the assistant reaches your account.
 
-## Help
+## Help and removal
 
-If something does not work, read repair.txt. It has the first repair for OwnMCP on this system. In the installed copy it is one folder above this guide.
+If something does not work, read repair.txt. It has the first repair for OwnMCP on this system. In the installed copy it is one folder above this guide. To disconnect an assistant, read leave-client.txt next to this guide.
