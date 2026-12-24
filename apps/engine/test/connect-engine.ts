@@ -179,7 +179,7 @@ const phaseIn = (reply: Reply) => ("state" in reply && (reply.state === "opening
 const isRunning = (reply: Reply) => phaseIn(reply) !== undefined;
 
 export const enrolmentWith = ({ lease }: Lease, chromes: NonNullable<ConnectOptions["chromes"]>, recipes = fixtureRecipes): Enrolment => {
-  const registered = Layer.merge(layerRegistered, Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: () => Option.some(fixtureLogo) }));
+  const registered = Layer.merge(layerRegistered, Layer.succeed(Recipes)({ ids: () => [...recipes.keys()], of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: () => Option.some(fixtureLogo) }));
   return lease.pipe(Layer.provideMerge(chromes === "installed" ? registered : Layer.merge(registered, Layer.succeed(InstalledChromes)(Effect.succeed(chromes)))));
 };
 
@@ -234,6 +234,15 @@ export const connectedAs = async (engine: ConnectEngine, browser: ScriptedBrowse
   const reply = await engine.ends(attempt);
   if (!("state" in reply) || reply.state !== "connected") throw new Error(`The account did not connect: ${JSON.stringify(reply)}.`);
   return reply.account;
+};
+
+export const savedWithoutChrome = async (root: string, person: string, recipes = fixtureRecipes, site = integration) => {
+  const browser = scriptedBrowser(root);
+  const engine = await connectEngineAt(root, browser, { recipes });
+  const account = await connectedAs(engine, browser, person, undefined, site);
+  await engine.stop();
+  rmSync(accountLayout(root, account).root, { recursive: true, force: true });
+  return account;
 };
 
 if (import.meta.main) {

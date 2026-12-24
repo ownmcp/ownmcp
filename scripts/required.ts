@@ -1,6 +1,6 @@
 import { appendFile } from "node:fs/promises";
 import { client, field, type Get, GitHubError, isObject, pages, type Post, readEvent, workflowText } from "./github.ts";
-import { inRepository, isTrain, type Members, readMembers } from "./train-merges.ts";
+import { inRepository, isMember, isTrain, type Members, readMembers } from "./train-merges.ts";
 
 type Shape = readonly string[];
 export type Check = { readonly workflow: string; readonly shapes: readonly [Shape, ...Shape[]] };
@@ -80,7 +80,8 @@ const annotationsOf = (get: Get, repo: string, job: number): Promise<readonly un
     throw error;
   });
 
-const skippedMacos = ({ name, conclusion }: Job): boolean => name === macos && conclusion === "skipped";
+const skipped = ({ conclusion }: Job): boolean => conclusion === "skipped";
+const skippedMacos = (job: Job): boolean => job.name === macos && skipped(job);
 
 const superseded = async (get: Get, repo: string, run: Run): Promise<boolean> => {
   if (run.conclusion !== "cancelled") return false;
@@ -172,8 +173,9 @@ export const evaluateOwn = async (source: Source, head: string): Promise<{ reado
   const pushed = ciRun?.event === "push" && ciRun.branch === defaultBranch && ciRun.repository === repo && (await landed(get, repo, head, defaultBranch));
   const check = pushed ? await committed(get, repo, ci, head) : ci;
   const jobs = await completedJobs(get, repo, ciRun);
-  const waits = pull && jobs.some(skippedMacos);
-  const ciVerdict = evaluateRun(ci.workflow, ciRun, () => verdict(check, waits ? jobs.map((job) => (skippedMacos(job) ? { ...job, conclusion: "success" } : job)) : jobs));
+  const left = pull && isMember(repo, ciRun.branch, ciRun.repository) && jobs.every(skipped) ? skipped : skippedMacos;
+  const waits = pull && jobs.some(left);
+  const ciVerdict = evaluateRun(ci.workflow, ciRun, () => verdict(check, waits ? jobs.map((job) => (left(job) ? { ...job, conclusion: "success" } : job)) : jobs));
   if (ciVerdict.state !== "success" || !pull) return { verdict: ciVerdict, waits: false };
   const review = await evaluateCheck(get, repo, head, dependencyReview);
   if (review.state !== "success") return { verdict: review, waits: false };
@@ -184,7 +186,7 @@ export const evaluateHead = async (source: Source, head: string): Promise<Verdic
   const { verdict: own, waits } = await evaluateOwn(source, head);
   if (own.state !== "success" || !waits) return own;
   const train = await newestTrain(source, head);
-  if (train === undefined) return { state: "pending", summary: "This head waits for a macOS train." };
+  if (train === undefined) return { state: "pending", summary: "This head waits for a train." };
   const result = await evaluateTrain(source, train.head);
   return { ...result, summary: `Train #${train.number}: ${result.summary}` };
 };

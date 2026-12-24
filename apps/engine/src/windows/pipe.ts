@@ -6,10 +6,10 @@ import { EndpointForeign, EndpointUnavailable, EngineAlreadyRunning, PipeBusy } 
 import type { Duplex } from "../session.ts";
 import type { Listener } from "../socket.ts";
 import { errors, flags, invalidHandle, win32 } from "./ffi.ts";
+import { poll, pollInterval } from "./poll.ts";
 
 type Completion = { readonly ok: true; readonly bytes: number } | { readonly ok: false; readonly error: number };
 
-const pollInterval = 5;
 const bufferSize = 64 * 1024;
 
 export const wide = (text: string) => Buffer.from(`${text}\0`, "utf16le");
@@ -76,22 +76,6 @@ const ownerOfProcess = (pid: number) => {
   }
 };
 
-const checks = new Set<() => boolean>();
-let poller: ReturnType<typeof setInterval> | undefined;
-
-const tick = () => {
-  for (const check of checks) if (check()) checks.delete(check);
-  if (checks.size === 0 && poller !== undefined) {
-    clearInterval(poller);
-    poller = undefined;
-  }
-};
-
-const poll = (check: () => boolean) => {
-  checks.add(check);
-  poller ??= setInterval(tick, pollInterval);
-};
-
 const overlapped = (handle: bigint, start: (block: Uint8Array) => number): Promise<Completion> => {
   const api = win32();
   const block = new Uint8Array(32);
@@ -114,11 +98,14 @@ const overlapped = (handle: bigint, start: (block: Uint8Array) => number): Promi
   const now = settled();
   if (now !== undefined) return Promise.resolve(done(now));
   return new Promise((resolve) =>
-    poll(() => {
-      const completion = settled();
-      if (completion !== undefined) resolve(done(completion));
-      return completion !== undefined;
-    }),
+    poll(
+      () => {
+        const completion = settled();
+        if (completion !== undefined) resolve(done(completion));
+        return completion !== undefined;
+      },
+      () => resolve({ ok: false, error: errors.operationAborted }),
+    ),
   );
 };
 
@@ -254,6 +241,15 @@ export const listenPipe = Effect.fnUntraced(function* (endpoint: PipeEndpoint, a
   }
   let stopped = false;
   let waiting: bigint | undefined = first;
+  const admit = (handle: bigint) => {
+    const duplex = pipeDuplex(handle);
+    try {
+      accept(duplex);
+    } catch (error) {
+      duplex.destroy();
+      report(error instanceof Error ? error : new Error(String(error)));
+    }
+  };
   const serve = async () => {
     for (let handle = first; !stopped; ) {
       waiting = handle;
@@ -261,7 +257,7 @@ export const listenPipe = Effect.fnUntraced(function* (endpoint: PipeEndpoint, a
       if (stopped) return;
       waiting = undefined;
       const next = create(false);
-      if (connected.ok || connected.error === errors.pipeConnected) accept(pipeDuplex(handle));
+      if (connected.ok || connected.error === errors.pipeConnected) admit(handle);
       else api.CloseHandle(handle);
       if (next === invalidHandle) {
         report(said`CreateNamedPipeW failed with error ${api.GetLastError()}`);

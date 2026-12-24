@@ -3,7 +3,7 @@ import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contr
 import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp/contracts/connect";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
-import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, IntegrationList, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import { PortableSettings, SettingsImported } from "@ownmcp/contracts/portable-settings";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
@@ -12,7 +12,7 @@ import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 import { ConnectRequest, Connected, Detected, Undone, UndoRequest } from "./clients.ts";
-import { connectReport, deletionReport, undoReport } from "./reports.ts";
+import { connectReport, deletionReport, integrationReport, undoReport } from "./reports.ts";
 
 export type EffectClass = "read" | "write";
 
@@ -203,7 +203,7 @@ const EffectiveFor = Schema.Union([
 
 const Effective = Schema.Union([
   Schema.Struct({ state: Schema.Literal("available") }),
-  Schema.Struct({ state: Schema.Literal("blocked"), source: Schema.Literals(["group_off", "account_paused", "signed_out", "account_disconnected", "account_deleting", "account_unsupported"]) }),
+  Schema.Struct({ state: Schema.Literal("blocked"), source: Schema.Literals(["group_off", "account_paused", "account_checkpoint", "signed_out", "account_disconnected", "account_deleting", "account_unsupported"]) }),
 ]);
 
 export const settingsShow = action("settings show", {
@@ -307,7 +307,7 @@ export const clientUndo = action("client undo", {
 });
 
 export const accountList = action("account list", {
-  description: "Lists the accounts on this device: every account for the owner, and for a client the accounts its grant opens at read or read and write. Each account has its selector, label, integration, execution placement and state: active, paused, signed out, disconnected, deleting or unsupported. A disconnected account keeps its stored data, and no tool runs on it. A deleting account has nothing left but data that ownmcp could not delete yet, and it leaves the list once that is gone. The execution placement device is the only one this version supports. An account with another one is unsupported, and no tool runs on it. The list is sorted by integration, then by the order in which the accounts were connected. The owner also gets the sign-ins that are running, each with its attempt id, integration and state, and the account it repairs.",
+  description: "Lists the accounts on this device: every account for the owner, and for a client the accounts its grant opens at read or read and write. Each account has its selector, label, integration, execution placement and state: active, paused, checkpoint, signed out, disconnected, deleting or unsupported. A disconnected account keeps its stored data, and no tool runs on it. A deleting account has nothing left but data that ownmcp could not delete yet, and it leaves the list once that is gone. The execution placement device is the only one this version supports. An account with another one is unsupported, and no tool runs on it. The list is sorted by integration, then by the order in which the accounts were connected. The owner also gets the sign-ins that are running, each with its attempt id, integration and state, and the account it repairs.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -330,7 +330,7 @@ export const accountPause = action("account pause", {
 });
 
 export const accountResume = action("account resume", {
-  description: "Ends the pause of one account and returns it with its state: active, or signedOut when the account has no usable sign-in.",
+  description: "Ends the pause of one account and returns it with its state: active, or signedOut or checkpoint when it needs a new sign-in.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",
@@ -371,6 +371,18 @@ export const accountDeleteData = action("account delete-data", {
   success: DataDeletion,
   error: CatalogError,
   report: deletionReport,
+});
+
+export const integrationList = action("integration list", {
+  description:
+    "Lists the sites of this version of ownmcp, sorted by name, each with its integration id, its name, its one-colour SVG logo and how a person signs in. With auth browserSession, account connect opens a window for the sign-in. With auth anonymous, the site needs no sign-in, and account connect refuses it. A site is in the list with and without an account. A site whose recipe ownmcp refuses is left out, and a version without sites returns an empty list.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({}),
+  success: IntegrationList,
+  error: CatalogError,
+  report: integrationReport,
 });
 
 export const integrationActions = action("integration actions", {
@@ -565,7 +577,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 
@@ -578,7 +590,7 @@ export const nouns = {
   settings: "Shows and changes the settings of the app.",
   client: "Connects assistants and sets what each one can use.",
   account: "Lists the accounts on this device.",
-  integration: "Lists what an integration can do.",
+  integration: "Lists the sites of this version and what each one can do.",
   attempt: "Shows what happened to an earlier write.",
   tool: "Runs a tool on one of the accounts.",
   catalog: "Lists and runs the tools the app can use.",

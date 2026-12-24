@@ -22,7 +22,7 @@ import { heldInstallation } from "./clients/installation.ts";
 import { layerClientConfigurator } from "./clients/layer.ts";
 import { callEngine } from "./cli.ts";
 import { layerConnects } from "./connect.ts";
-import { daemonWith, type MirrorPlace, type OwnInstallation, storesFor } from "./daemon.ts";
+import { Broken, daemonWith, type MirrorPlace, type OwnInstallation, storesFor } from "./daemon.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
 import { AccountLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { dataDirectory, type Endpoint } from "./endpoint.ts";
@@ -213,22 +213,38 @@ const program = (toolbox: ProductToolbox, args: readonly string[], grace: number
     return yield* Command.runWith(modes(toolbox, grace, daemonLayer, commands), { version })(args);
   });
 
-export const runCommand = async <E>(command: Effect.Effect<void, E, Layer.Success<ReturnType<typeof engineLayer>>>, args: readonly string[], grace = writeGrace) => {
+export const stopWithin = 20_000;
+
+const endsOnUncaught = (hidden: (line: string) => string, within: number) => {
+  const broken = Promise.withResolvers<void>();
+  let ending: ReturnType<typeof setTimeout> | undefined;
+  const expired = () => {
+    console.error(`The engine did not stop within ${within} ms after an error that nothing caught, so its process ends.`);
+    process.exit(1);
+  };
+  const uncaught = (error: unknown) => {
+    ending ??= setTimeout(expired, within);
+    broken.resolve();
+    console.error(hidden(`An error that nothing caught: ${traceOf(error)}`));
+  };
+  process.on("uncaughtException", uncaught);
+  process.on("unhandledRejection", uncaught);
+  return { broken: Effect.promise(() => broken.promise), codeOf: (code: number) => (ending === undefined ? code : 1) };
+};
+
+export const runCommand = async <E>(command: Effect.Effect<void, E, Layer.Success<ReturnType<typeof engineLayer>>>, args: readonly string[], grace = writeGrace, within = stopWithin) => {
   const daemon = args[0] === "daemon";
   const hidden = withoutHome(system, daemon ? homeFolders() : []);
-  if (daemon) {
-    const uncaught = (error: unknown) => console.error(hidden(`An error that nothing caught: ${traceOf(error)}`));
-    process.on("uncaughtException", uncaught);
-    process.on("unhandledRejection", uncaught);
-  }
+  const { broken, codeOf } = daemon ? endsOnUncaught(hidden, within) : { broken: Effect.never, codeOf: (code: number) => code };
   const exit = await Effect.runPromiseExit(
     command.pipe(
       Effect.catchIf(CliError.isCliError, () => Effect.fail(new UsageError())),
       Effect.tapCause(reported(daemon)),
+      Effect.provideService(Broken, broken),
       Effect.provide(engineLayer(grace, daemon ? Logger.map(engineLog, hidden) : Logger.formatSimple)),
     ),
   );
-  Runtime.defaultTeardown(exit, (code) => process.exit(code));
+  Runtime.defaultTeardown(exit, (code) => process.exit(codeOf(code)));
 };
 
 export const runEngine = (toolbox: ProductToolbox, grace = writeGrace, daemonLayer: Layer.Layer<never> = Layer.empty, commands: Commands = productCommands) => {

@@ -415,7 +415,7 @@ describe("the status required on a head that leaves macOS to a train", () => {
     ["the train is on a branch without the prefix", [{ ...openTrain, branch: "feat/train/1" }], holdsBoth],
     ["the train is in a fork", [{ ...openTrain, repository: "fork/ownmcp" }], holdsBoth],
   ] as const)("keeps the head pending while %s", async (_, pulls, held) => {
-    expect(await evaluate(green, pulls, held)).toEqual({ state: "pending", summary: "This head waits for a macOS train." });
+    expect(await evaluate(green, pulls, held)).toEqual({ state: "pending", summary: "This head waits for a train." });
   });
 
   test.each<[string, Commit, string, string]>([
@@ -463,6 +463,39 @@ describe("the status required on a head that leaves macOS to a train", () => {
     ["its dependency review is red", { ...waiting, review: { jobs: [{ name: "dependency review", conclusion: "failure" }] } }, "dependency review ended with failure."],
   ])("fails the head on a green train when %s", async (_, commit, summary) => {
     expect(await evaluate({ ...green, [member]: commit }, [openTrain], holdsBoth)).toEqual({ state: "failure", summary });
+  });
+
+  const skippedAll = passing.map((job) => ({ ...job, conclusion: "skipped" }));
+  const untested = (changes: Result = {}): Commit => ({ ...waiting, ci: { branch: "member/log", jobs: skippedAll, ...changes } });
+
+  test.each<[string, readonly Pull[], string, string]>([
+    ["passes", [openTrain], "success", "Train #440: ci, dependency review and release succeeded on 2 pull requests."],
+    ["holds back", [], "pending", "This head waits for a train."],
+  ])("%s a member without own tests on the trains %j", async (_, pulls, state, summary) => {
+    expect(await evaluate({ ...green, [member]: untested() }, pulls, holdsBoth)).toEqual({ state: state as "failure", summary });
+  });
+
+  test.each<[string, Commit]>([
+    ["is on another branch", untested({ branch: "fix/log" })],
+    ["is in a fork", untested({ repository: "fork/ownmcp" })],
+    ["ran one job", untested({ jobs: conclude(skippedAll, "workflow lint", "success") })],
+    ["has a red job", untested({ jobs: conclude(skippedAll, "check ubuntu-latest", "failure") })],
+    ["lacks a job", untested({ jobs: skippedAll.slice(1) })],
+    ["has one more job", untested({ jobs: [...skippedAll, { name: "check", conclusion: "skipped" }] })],
+    ["has no jobs", untested({ jobs: [] })],
+    ["has a red dependency review", { ...untested(), review: { jobs: [{ name: "dependency review", conclusion: "failure" }] } }],
+    ["has a skipped dependency review", { ...untested(), review: { jobs: [{ name: "dependency review", conclusion: "skipped" }] } }],
+  ])("fails a head with skipped tests on a green train when it %s", async (_, commit) => {
+    expect((await evaluate({ ...green, [member]: commit }, [openTrain], holdsBoth)).state).toBe("failure");
+  });
+
+  test("fails a train that skipped its own tests", async () => {
+    expect((await evaluate({ ...green, [member]: untested(), [train]: tested({ ci: { branch: "train/1", jobs: skippedAll } }) }, [openTrain], holdsBoth)).state).toBe("failure");
+  });
+
+  test("judges the newest run of a head that left the members", async () => {
+    const moved = { ...untested(), twin: { branch: "fix/log", jobs: conclude(leftToTrain, "check ubuntu-latest", "failure") } };
+    expect((await evaluate({ ...green, [member]: moved }, [openTrain], holdsBoth)).state).toBe("failure");
   });
 
   test("passes a head whose own run tested macOS without a train", async () => {

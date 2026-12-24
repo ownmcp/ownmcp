@@ -9,7 +9,7 @@ import { Schema } from 'effect';
 // @public (undocumented)
 export const AccountChange: Schema.Struct<{
     readonly account: Schema.String;
-    readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+    readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
 }>;
 
 // @public (undocumented)
@@ -22,7 +22,7 @@ export const AccountList: Schema.Struct<{
         readonly label: Schema.String;
         readonly integration: Schema.String;
         readonly executionPlacement: Schema.String;
-        readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
     }>>;
     readonly attempts: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
         readonly integration: Schema.String;
@@ -36,7 +36,7 @@ export const AccountList: Schema.Struct<{
 export type AccountList = typeof AccountList.Type;
 
 // @public (undocumented)
-export const AccountState: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+export const AccountState: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
 
 // @public (undocumented)
 export type AccountState = typeof AccountState.Type;
@@ -233,9 +233,6 @@ export type IntegrationAction = typeof IntegrationAction.Type;
 
 // @public (undocumented)
 export const IntegrationActions: Schema.Struct<{
-    readonly integration: Schema.String;
-    readonly label: Schema.String;
-    readonly logo: Schema.String;
     readonly actions: Schema.$Array<Schema.Struct<{
         readonly name: Schema.String;
         readonly effect: Schema.Literals<readonly ["read", "write"]>;
@@ -246,6 +243,9 @@ export const IntegrationActions: Schema.Struct<{
             readonly label: Schema.optionalKey<Schema.String>;
         }>>;
     }>>;
+    readonly integration: Schema.String;
+    readonly label: Schema.String;
+    readonly logo: Schema.String;
 }>;
 
 // @public (undocumented)
@@ -258,6 +258,19 @@ export const IntegrationActionsRequest: Schema.Struct<{
 
 // @public (undocumented)
 export type IntegrationActionsRequest = typeof IntegrationActionsRequest.Type;
+
+// @public (undocumented)
+export const IntegrationList: Schema.Struct<{
+    readonly integrations: Schema.$Array<Schema.Struct<{
+        readonly auth: Schema.Literals<readonly ["browserSession", "anonymous"]>;
+        readonly integration: Schema.String;
+        readonly label: Schema.String;
+        readonly logo: Schema.String;
+    }>>;
+}>;
+
+// @public (undocumented)
+export type IntegrationList = typeof IntegrationList.Type;
 
 // @public (undocumented)
 export const Level: Schema.Literals<readonly ["none", "read", "readWrite"]>;

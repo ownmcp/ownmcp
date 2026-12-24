@@ -16,8 +16,8 @@ import { Button } from "../ui/button.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon } from "../ui/icon.ts";
 import { ChevronRightIcon } from "../ui/icons.ts";
-import { waitingOrFailure } from "./lines.ts";
-import { rereadingResult, takingTurn } from "./reads.ts";
+import { failureLine, failureParts, stoppedText, waitingOrFailure } from "./lines.ts";
+import { rereading, takingTurn } from "./reads.ts";
 
 const Snapshot = Schema.Struct({ shown: StorageShown, accounts: AccountList.fields.accounts, offered: AccessSnapshot.fields.offered });
 
@@ -114,7 +114,7 @@ const panel = <Msg>(h: Html.H<Msg>, { head, text, failed }: { readonly head: str
   Empty(h, { class: "outline-none max-md:px-0" })
     .ref(Panel)
     .attrs({ tabindex: "-1", role: failed ? "alert" : undefined })
-    .children(EmptyHeader(h).children(EmptyMedia(h, { variant: "icon" }).children(Icon(h, DatabaseIcon)), EmptyTitle(h).children(head), EmptyDescription(h).children(text)));
+    .children(EmptyHeader(h).children(EmptyMedia(h, { variant: "icon" }).children(Icon(h, DatabaseIcon)), EmptyTitle(h).children(head), EmptyDescription(h).children(...failureParts(h, text))));
 
 export const StorageNoDeps = Html.component({
   name: "Storage",
@@ -154,10 +154,8 @@ export const StorageNoDeps = Html.component({
     ),
     Subscription.make(
       "storage",
-      rereadingResult(readSnapshot).pipe(
-        Stream.map((read) =>
-          Result.isSuccess(read) ? StorageMessage.Read({ snapshot: read.success, focused: focusInRow() }) : StorageMessage.Failed({ unread: read.failure === null ? null : failureText(read.failure, places.storage), focused: focusInRow() }),
-        ),
+      rereading(readSnapshot, places.storage).pipe(
+        Stream.map((read) => ("failure" in read ? StorageMessage.Failed({ unread: read.failure, focused: focusInRow() }) : StorageMessage.Read({ snapshot: read.answer, focused: focusInRow() }))),
       ),
     ),
   ],
@@ -166,7 +164,8 @@ export const StorageNoDeps = Html.component({
     if (unread !== null) return h.div.class("contents").children(panel(h, { head: "Storage cannot be read right now", text: unread, failed: true }));
     if (snapshot === null) return h.div.class("contents").children(waitingOrFailure(h, phase === null ? null : waitingText(phase), null));
     const { shown } = snapshot;
-    if (isEmpty(shown)) return h.div.class("contents").children(panel(h, { head: "Nothing stored yet", text: "Your accounts show up here with their size.", failed: false }));
+    const stopped = phase === "stopped" ? failureLine(h, stoppedText) : null;
+    if (isEmpty(shown)) return h.div.class("contents").children(panel(h, { head: "No account data yet", text: "Your connected accounts show up here with their size.", failed: false }), stopped);
     const total = totalText(shown);
     const offered = offers(model);
     return h.div.class("contents").children(
@@ -208,6 +207,7 @@ export const StorageNoDeps = Html.component({
           ),
         ),
       ),
+      stopped,
     );
   },
 });

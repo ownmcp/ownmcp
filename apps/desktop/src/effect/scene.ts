@@ -1,13 +1,12 @@
 import { Effect, Layer, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
-import { Dialog } from "effect/ui/kit"
 import "./scene.css"
 import { installHook, report, until } from "./gate-hook.ts"
 import { Button } from "./ui/button.ts"
 import { Checkbox } from "./ui/checkbox.ts"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog.ts"
 import { DropdownMenu } from "./ui/dropdown-menu.ts"
-import { inputClass } from "./ui/input.ts"
 import { ScrollArea } from "./ui/scroll-area.ts"
 import { Select } from "./ui/select.ts"
 import { Sidebar, SidebarProvider, SidebarWrapper } from "./ui/sidebar.ts"
@@ -41,6 +40,7 @@ const SceneMessage = UiSchema.TaggedEnum({
   ChangedMenu: { open: Schema.Boolean },
   PickedLevel: { value: Level },
   ChangedDialog: { open: Schema.Boolean },
+  Discarded: {},
 })
 
 const Scene = Html.component({
@@ -54,10 +54,11 @@ const Scene = Html.component({
     menuOpen: Schema.Boolean,
     level: Level,
     dialogOpen: Schema.Boolean,
+    discarded: Schema.Number,
   }),
   message: SceneMessage,
 }).make({
-  init: () => ({ checked: false, selectOpen: false, writes: "allowed" as const, mixedOpen: false, mixed: null, menuOpen: false, level: "read" as const, dialogOpen: false }),
+  init: () => ({ checked: false, selectOpen: false, writes: "allowed" as const, mixedOpen: false, mixed: null, menuOpen: false, level: "read" as const, dialogOpen: false, discarded: 0 }),
   update: {
     Toggled: ($, { checked }) => $.evolve({ checked }),
     ChangedSelect: ($, { open }) => $.evolve({ selectOpen: open }),
@@ -67,6 +68,7 @@ const Scene = Html.component({
     ChangedMenu: ($, { open }) => $.evolve({ menuOpen: open }),
     PickedLevel: ($, { value }) => $.evolve({ level: value, menuOpen: false }),
     ChangedDialog: ($, { open }) => $.evolve({ dialogOpen: open }),
+    Discarded: ($) => $.evolve({ dialogOpen: false, discarded: $.model.discarded + 1 }),
   },
   view: (h, model) =>
     h.main.class("flex flex-col items-start gap-6 p-6 text-sm").children(
@@ -122,25 +124,28 @@ const Scene = Html.component({
           view: (sidebar) => SidebarWrapper(h, sidebar, { style: { "--sidebar-width": "317px" } }).children(Sidebar(h, sidebar, { class: "duration-500 ease-linear" }).children("Sidebar")),
         }),
       ),
-      h.section.attr("data-test", "dialog").children(
+      h.section.attr("data-test", "dialog").class("flex items-center gap-4").children(
         Dialog(h, {
-          props: { open: model.dialogOpen },
-          onEmit: {
-            RequestedOpen: () => SceneMessage.ChangedDialog({ open: true }),
-            RequestedClose: () => SceneMessage.ChangedDialog({ open: false }),
-            Settled: () => undefined,
-          },
+          key: "discard",
+          open: model.dialogOpen,
+          onOpen: SceneMessage.ChangedDialog({ open: true }),
+          onClose: SceneMessage.ChangedDialog({ open: false }),
           view: (dialog) =>
-            h.div.children(
-              Button(h, { variant: "outline", element: dialog.trigger(h.button) }).attr("id", "rename").children("Rename"),
-              dialog.portal(h.div)?.children(
-                dialog.popup(h.div.class("fixed top-1/2 left-1/2 grid w-80 -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-background p-4 ring-1 ring-foreground/10")).children(
-                  dialog.title(h.h2.class("font-medium")).children("Rename account"),
-                  h.input.class(inputClass).attrs({ id: "account-name", "aria-label": "Account name" }),
+            h.div.class("contents").children(
+              Button(h, { variant: "outline", element: dialog.trigger(h.button) }).attr("id", "discard").children("Discard draft"),
+              DialogContent(
+                h,
+                dialog,
+                { closeLabel: "Close" },
+                DialogHeader(h).children(DialogTitle(h, dialog).children("Discard this draft?"), DialogDescription(h, dialog).children("Your text is lost.")),
+                DialogFooter(h).children(
+                  Button(h, { variant: "outline", element: dialog.close(h.button) }).children("Keep editing"),
+                  Button(h, { onPress: SceneMessage.Discarded() }).children("Discard"),
                 ),
               ),
             ),
         }),
+        h.output.attr("id", "discarded").children(`${model.discarded} discarded`),
       ),
       h.section.attr("data-test", "fonts").class("flex flex-col gap-1").children(h.p.attr("data-test", "german").children(german), h.p.children(foreign.join(" "))),
     ),

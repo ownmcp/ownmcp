@@ -53,7 +53,7 @@ export const GrantAccess = Schema.Struct({ grant: Grant, revision: GrantRevision
 
 export type GrantAccess = typeof GrantAccess.Type;
 
-export const AccountState = Schema.Literals(["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]);
+export const AccountState = Schema.Literals(["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]);
 
 export type AccountState = typeof AccountState.Type;
 
@@ -84,6 +84,12 @@ export const IntegrationAction = Schema.Struct({
 
 export type IntegrationAction = typeof IntegrationAction.Type;
 
-export const IntegrationActions = Schema.Struct({ integration: Schema.String, label: Schema.String, logo: Schema.String, actions: Schema.Array(IntegrationAction) });
+const site = { integration: Schema.String, label: Schema.String, logo: Schema.String };
+
+export const IntegrationList = Schema.Struct({ integrations: Schema.Array(Schema.Struct({ ...site, auth: Schema.Literals(["browserSession", "anonymous"]) })) });
+
+export type IntegrationList = typeof IntegrationList.Type;
+
+export const IntegrationActions = Schema.Struct({ ...site, actions: Schema.Array(IntegrationAction) });
 
 export type IntegrationActions = typeof IntegrationActions.Type;

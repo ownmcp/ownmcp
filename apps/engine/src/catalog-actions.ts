@@ -1,5 +1,5 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { AccountList, IntegrationAction, IntegrationActions, IntegrationActionsRequest } from "@ownmcp/contracts/grant";
+import type { AccountList, IntegrationAction, IntegrationActions, IntegrationActionsRequest, IntegrationList } from "@ownmcp/contracts/grant";
 import { resourceLevel } from "@ownmcp/core/grant";
 import { said } from "@ownmcp/core/log";
 import { summarize, type ToolSummary } from "@ownmcp/format/summary";
@@ -45,6 +45,15 @@ const actionOf = ({ tool, effect, origins, group, entities }: ToolSummary): Inte
   ...(group === undefined ? {} : { group }),
   entities,
 });
+
+type Site = IntegrationList["integrations"][number];
+
+const byLabel = Order.combine(
+  Order.mapInput(byText, ({ label }: Site) => label),
+  Order.mapInput(byText, ({ integration }: Site) => integration),
+);
+
+export const listIntegrations = Effect.map(Installed, ({ usable }) => ({ integrations: usable().map(({ integration, recipe, logo }) => ({ integration, label: recipe.document.name, logo, auth: recipe.document.auth.kind })).toSorted(byLabel) }) satisfies IntegrationList);
 
 export const showIntegrationActions = ({ integration }: IntegrationActionsRequest) =>
   Effect.gen(function* () {
