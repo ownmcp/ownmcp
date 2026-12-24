@@ -1,4 +1,4 @@
-import { client, field, type Get, GitHubError, pages, type Post, workflowText } from "./github.ts";
+import { client, field, type Get, GitHubError, keepIssue, pages, type Post, workflowText } from "./github.ts";
 
 export const packageJobs = ["package macos-latest", "update drill macos-latest"] as const;
 export const untestedAfter = 3 * 60 * 60 * 1000;
@@ -146,16 +146,7 @@ export const issueBody = (state: Exclude<State, { readonly name: "clear" }>, rep
 
 export const report = async ({ patch, post, now, ...source }: Source & { readonly post: Post; readonly patch: Post; readonly now: number }): Promise<State> => {
   const state = decide(await readCommits(source), now);
-  const { get, repo } = source;
-  const open = (await pages(get, `repos/${repo}/issues?state=open&creator=${encodeURIComponent("github-actions[bot]")}&per_page=100`)).find((issue) => field(issue, "title") === issueTitle && field(issue, "pull_request") === undefined);
-  const url = open === undefined ? undefined : `repos/${repo}/issues/${id(field(open, "number"), "issue number")}`;
-  if (state.name === "clear") {
-    if (url !== undefined) await patch(url, { state: "closed", state_reason: "completed" });
-    return state;
-  }
-  const body = issueBody(state, repo);
-  if (url === undefined) await post(`repos/${repo}/issues`, { title: issueTitle, body });
-  else if (field(open, "body") !== body) await patch(url, { body });
+  await keepIssue({ get: source.get, post, patch, repo: source.repo, title: issueTitle, body: state.name === "clear" ? undefined : issueBody(state, source.repo) });
   return state;
 };
 

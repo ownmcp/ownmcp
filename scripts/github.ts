@@ -38,6 +38,18 @@ export const pages = async (get: Get, url: string, items: (body: unknown) => unk
   return all;
 };
 
+export const keepIssue = async ({ get, post, patch, repo, title, body }: { readonly get: Get; readonly post: Post; readonly patch: Post; readonly repo: string; readonly title: string; readonly body: string | undefined }): Promise<void> => {
+  const listed = await pages(get, `repos/${repo}/issues?state=open&creator=${encodeURIComponent("github-actions[bot]")}&per_page=100`);
+  const open = listed.find((issue) => field(issue, "title") === title && field(issue, "pull_request") === undefined);
+  const number = field(open, "number");
+  if (open !== undefined && typeof number !== "number") throw new GitHubError("GitHub returned no issue number.");
+  const url = `repos/${repo}/issues/${String(number)}`;
+  if (body === undefined) {
+    if (open !== undefined) await patch(url, { state: "closed", state_reason: "completed" });
+  } else if (open === undefined) await post(`repos/${repo}/issues`, { title, body });
+  else if (field(open, "body") !== body) await patch(url, { body });
+};
+
 export const readEvent = (): unknown => {
   const file = process.env.GITHUB_EVENT_PATH;
   if (!file) throw new GitHubError("GITHUB_EVENT_PATH names no event.");
