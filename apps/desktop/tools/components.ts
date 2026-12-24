@@ -2,6 +2,7 @@ import ts from "typescript";
 import { twMerge } from "tailwind-merge";
 import { buttonVariants } from "../src/effect/ui/button.ts";
 import { checkboxClass, checkboxIndicatorClass } from "../src/effect/ui/checkbox.ts";
+import { dialogContentClass, dialogDescriptionClass, dialogFooterClass, dialogHeaderClass, dialogOverlayClass, dialogTitleClass } from "../src/effect/ui/dialog.ts";
 import { dropdownMenuContentClass, dropdownMenuItemClass } from "../src/effect/ui/dropdown-menu.ts";
 import { scrollAreaClass, scrollAreaScrollbarClass, scrollAreaThumbClass, scrollAreaViewportClass } from "../src/effect/ui/scroll-area.ts";
 import { selectContentClass, selectIconClass, selectItemClass, selectItemIndicatorClass, selectTriggerClass, selectViewportClass } from "../src/effect/ui/select.ts";
@@ -62,7 +63,17 @@ const kitNames: ReadonlyArray<readonly [string, string]> = [
   ["--bits-dropdown-menu-anchor-width", "--anchor-width"],
 ];
 
-const bitsOnly = new Set(["h-(--bits-select-anchor-height)"]);
+type Difference = { readonly starter: ReadonlySet<string>; readonly desktop: ReadonlySet<string> };
+
+const bitsOnly: Difference = { starter: new Set(["h-(--bits-select-anchor-height)"]), desktop: new Set() };
+
+const oneDialogWidth: Difference = { starter: new Set(["max-w-[calc(100%-2rem)]", "sm:max-w-sm"]), desktop: new Set(["max-w-[min(24rem,calc(100%-2rem))]"]) };
+
+const footerBar = ["-mx-(--dialog-inset)", "-mb-(--dialog-inset)", "rounded-b-xl", "border-t", "bg-muted/50", "px-(--dialog-inset)", "py-4"];
+
+const footerPhoneStack = ["flex-col-reverse", "sm:flex-row", "sm:justify-end"];
+
+const plainFooterRow: Difference = { starter: new Set([...footerBar, ...footerPhoneStack]), desktop: new Set(["justify-end"]) };
 
 const literals = (expression: string) => {
   const file = ts.createSourceFile("class.ts", `(${expression})`, ts.ScriptTarget.Latest, true);
@@ -94,7 +105,7 @@ const slotClass = (svelte: string, file: string, marker: string) => {
   return kitNames.reduce((value, [bits, kit]) => value.replaceAll(bits, kit), found);
 };
 
-const slots: ReadonlyArray<readonly [name: string, file: string, marker: string, ours: string]> = [
+const slots: ReadonlyArray<readonly [name: string, file: string, marker: string, ours: string, difference?: Difference]> = [
   ["checkbox", "checkbox/checkbox.svelte", 'data-slot="checkbox"', checkboxClass],
   ["checkbox-indicator", "checkbox/checkbox.svelte", 'data-slot="checkbox-indicator"', checkboxIndicatorClass],
   ["scroll-area", "scroll-area/scroll-area.svelte", 'data-slot="scroll-area"', scrollAreaClass],
@@ -107,6 +118,12 @@ const slots: ReadonlyArray<readonly [name: string, file: string, marker: string,
   ["select-content viewport", "select/select-content.svelte", "<SelectPrimitive.Viewport", selectViewportClass],
   ["select-item", "select/select-item.svelte", 'data-slot="select-item"', selectItemClass],
   ["select-item indicator", "select/select-item.svelte", "<span", selectItemIndicatorClass],
+  ["dialog-overlay", "dialog/dialog-overlay.svelte", 'data-slot="dialog-overlay"', dialogOverlayClass],
+  ["dialog-content", "dialog/dialog-content.svelte", 'data-slot="dialog-content"', dialogContentClass, oneDialogWidth],
+  ["dialog-header", "dialog/dialog-header.svelte", 'data-slot="dialog-header"', dialogHeaderClass],
+  ["dialog-footer", "dialog/dialog-footer.svelte", 'data-slot="dialog-footer"', dialogFooterClass, plainFooterRow],
+  ["dialog-title", "dialog/dialog-title.svelte", 'data-slot="dialog-title"', dialogTitleClass],
+  ["dialog-description", "dialog/dialog-description.svelte", 'data-slot="dialog-description"', dialogDescriptionClass],
   ["dropdown-menu-content", "dropdown-menu/dropdown-menu-content.svelte", 'data-slot="dropdown-menu-content"', dropdownMenuContentClass],
   ["dropdown-menu-item", "dropdown-menu/dropdown-menu-item.svelte", 'data-slot="dropdown-menu-item"', dropdownMenuItemClass],
   ["sidebar-wrapper", "sidebar/sidebar-provider.svelte", 'data-slot="sidebar-wrapper"', sidebarWrapperClass],
@@ -121,7 +138,7 @@ export const starterComponents = async (read: (file: string) => Promise<string>)
   const sources = new Map(await Promise.all(files.map(async (file) => [file, await read(`${directory}/${file}`)] as const)));
   return {
     ...starterButton(sources.get("button/button.svelte") ?? ""),
-    ...Object.fromEntries(slots.map(([name, file, marker]) => [name, classes(slotClass(sources.get(file) ?? "", file, marker), bitsOnly)])),
+    ...Object.fromEntries(slots.map(([name, file, marker, , { starter } = bitsOnly]) => [name, classes(slotClass(sources.get(file) ?? "", file, marker), starter)])),
   };
 };
 
@@ -131,6 +148,6 @@ const localButton = (name: string) => {
 };
 
 export const localComponents = (names: ReadonlyArray<string>): Components => {
-  const drawn = new Map(slots.map(([name, , , ours]) => [name, classes(ours)]));
+  const drawn = new Map(slots.map(([name, , , ours, { desktop } = bitsOnly]) => [name, classes(ours, desktop)]));
   return Object.fromEntries(names.map((name) => [name, name.startsWith("button ") ? localButton(name) : (drawn.get(name) ?? "")]));
 };
