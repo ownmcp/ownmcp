@@ -38,6 +38,11 @@ jobs:
       - name: Turn off the Google updater and record the Chrome build
         if: runner.os == 'macOS'
         run: bash .github/chrome-stable.sh hold
+      - name: Keep the Dock at one size, because the first window of Chrome has the height that the Dock leaves
+        if: runner.os == 'macOS'
+        run: |
+          defaults write com.apple.dock tilesize -int 24
+          killall Dock
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_PIN }}
