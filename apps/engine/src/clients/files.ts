@@ -43,8 +43,8 @@ export const mayWrite = (file: string) =>
   Effect.sync(() => {
     if (!fs.existsSync(file)) return true;
     try {
-      const real = fs.realpathSync(file);
-      for (const place of [real, path.dirname(real)]) fs.accessSync(place, fs.constants.W_OK);
+      fs.accessSync(path.dirname(fs.realpathSync(file)), fs.constants.W_OK);
+      fs.closeSync(fs.openSync(file, "r+"));
       return true;
     } catch {
       return false;

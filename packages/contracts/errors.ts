@@ -266,7 +266,7 @@ export const catalog = {
     details: (error) => engineText(`The operation is ${error.operation}.`),
     next: checkOutcome,
   },
-  ConnectionEnded: { code: "connection_ended", summary: "This assistant was disconnected while OwnMCP connected it, so it stays disconnected. Nothing was changed. Connect it again if you want it back.", next: askTheUser },
+  ConnectionEnded: { code: "connection_ended", summary: "This assistant was disconnected while OwnMCP connected it, so it stays disconnected. Connect it again if you want it back.", next: askTheUser },
   AccountIdentityMismatch: { code: "account_mismatch", summary: "Another person signed in during the repair of this account, and that sign-in is removed.", next: askTheUser },
   AccountIdentityUnverified: { code: "identity_unverified", summary: "OwnMCP could not match this sign-in to an account, so it connected none.", next: askTheUser },
   AccountLimitReached: { code: "account_limit_reached", summary: "This version connects one account per site, and one is connected.", next: askTheUser },

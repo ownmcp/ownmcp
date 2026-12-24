@@ -212,8 +212,8 @@ describe("an outdated entry with limits of its owner", () => {
     prepareDirectory(where, client);
     const file = destinationIn(where, client);
     const command = JSON.stringify(where.command);
-    const argumentsWith = (installation: string) => shown(`["--client-profile", "work", "--installation", "${installation}"]`);
-    const outdated = fileWith(command, argumentsWith(other));
+    const argumentsWith = (installation: string) => `["--client-profile", "work", "--installation", "${installation}"]`;
+    const outdated = fileWith(command, shown(argumentsWith(other)));
     fs.writeFileSync(file, outdated);
     const outcome = await using(where, (configurator) => configurator.connect({ client, profile: "work" }));
     const entry = argumentsWith(installationAt(data));

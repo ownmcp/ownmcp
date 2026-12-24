@@ -57,7 +57,7 @@ const entryLines = (client: LocalClient, entries: Entries) => [
 
 const commandLines = (client: LocalClient) => {
   const { commands, writer } = client;
-  if (writer === "appServer") return ["OwnMCP writes and removes this entry through the program's app server. `codex mcp add` overwrites an entry of the same name, so OwnMCP shows the entry for the file instead."];
+  if (writer === "appServer") return ["OwnMCP writes and removes this entry through the program's app server. `codex mcp add` overwrites an entry of the same name, so OwnMCP shows the entry for the file instead. It shows `codex mcp add` and `codex mcp remove` where the file has its servers in an inline table or in dotted keys, because an entry for the file could stop Codex from starting there."];
   if (commands === undefined) return ["The vendor documents no command that adds or removes the entry."];
   return [
     `- Add for local stdio: \`${commands.add.stdio(example).join(" ")}\``,

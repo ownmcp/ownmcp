@@ -5,7 +5,7 @@ import path from "node:path";
 import { type EvidenceRow, type LocalClient, localClients, type QualifiedOperation } from "@ownmcp/actions/clients";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { evidenceFile, readEvidence, writeClientsDocuments } from "../../../packages/actions/clients-document.ts";
-import { Deferred, Effect, Fiber, Option } from "effect";
+import { Deferred, Effect, Fiber, Option, Result } from "effect";
 import type { Configurator, Point } from "../src/clients/configurator.ts";
 import { installationFile } from "../src/clients/installation.ts";
 import { journalFiles, openJournal } from "../src/clients/journal.ts";
@@ -522,7 +522,7 @@ describe("receipts and retries", () => {
     const again = await connectIn(where, "claude-desktop");
     expect({ replaced: [stateOf(replaced), field(replaced, "reason")], step: field(replaced, "step"), kept, again: [stateOf(again), field(again, "receipt")] }).toEqual({
       replaced: ["client_managed", "replacement"],
-      step: { kind: "add", key: "mcpServers.ownmcp.args", entry: `"args": ["--client-profile", "default", "--installation", "${installationOf(where)}"]\n`, after: client.after },
+      step: { kind: "add", key: "mcpServers.ownmcp.args", entry: `["--client-profile", "default", "--installation", "${installationOf(where)}"]\n`, after: client.after },
       kept: true,
       again: ["already_registered", field(applied, "receipt")],
     });
@@ -678,6 +678,17 @@ describe("process cuts on each side of each phase", () => {
       leftovers: [],
       receipt: true,
     });
+  });
+
+  test("a connect that only reports a stopped one opens no profile", async () => {
+    const where = rootIn("cut-reported", moved);
+    prepareDirectory(where, definition("codex-cli"));
+    await cutAt(where, "codex-cli", "connect", "connect:recorded");
+    await reconcileIn(where);
+    let opened = 0;
+    const ready = Effect.sync(() => void (opened += 1));
+    const outcome = await using(where, (configurator) => configurator.connect({ client: definition("codex-cli"), profile: "default", ready }));
+    expect({ state: Result.isSuccess(outcome) && outcome.success.state, opened }).toEqual({ state: "unresolved", opened: 0 });
   });
 
   test("a connect stopped after connect:linked and stopped again at start once its stage is gone keeps its receipt at the next start", async () => {
@@ -1087,7 +1098,7 @@ describe.each([["TOML", "codex-cli"], ["JSON", "claude-desktop"]] as const)("a r
   };
 
   const argumentsFor = (where: Root, profile: string) =>
-    `${client.format.format === "json" ? '"args": ' : "args = "}["--client-profile", "${profile}", "--installation", "${installationOf(where)}"]\n`;
+    `["--client-profile", "${profile}", "--installation", "${installationOf(where)}"]\n`;
 
   const replacementOf = (outcome: Outcome) => [stateOf(outcome), field(outcome, "reason"), field(outcome, "step")];
 
@@ -1143,6 +1154,33 @@ describe.each([["TOML", "codex-cli"], ["JSON", "claude-desktop"]] as const)("a r
     const kept = bytesOf(file);
     fs.writeFileSync(file, text.replace('"work"', '"default"'));
     expect({ back, kept, again: stateOf(await connectAs(where, "default")), undone: stateOf(await undoIn(where, id)) }).toEqual({ back: argumentsAlone(where, "default"), kept: text, again, undone });
+  });
+});
+
+describe("a file that OwnMCP created and that this user may not write any more", () => {
+  const icacls = (...args: ReadonlyArray<string>) => Bun.spawnSync(["icacls", ...args]).stdout.toString();
+  const user = process.env["USERNAME"] ?? "";
+  const rightsOf = (file: string) => (posix ? fs.statSync(file).mode : icacls(file));
+
+  test.each<readonly [string, (file: string) => void]>(
+    posix
+      ? [["has the mode 400", (file) => fs.chmodSync(file, 0o400)]]
+      : [
+          ["denies its user to write", (file) => void icacls(file, "/deny", `${user}:(WD,AD)`)],
+          ["lets its user read only", (file) => void icacls(file, "/inheritance:r", "/grant:r", `${user}:(R)`)],
+          ["is read-only", (file) => fs.chmodSync(file, 0o444)],
+        ],
+  )("and that %s keeps its bytes and its rights at an undo, and the answer has the step by hand", async (_, close) => {
+    const where = rootIn("created-closed");
+    const client = definition("codex-cli");
+    prepareDirectory(where, client);
+    const created = stateOf(await connectIn(where, "codex-cli"));
+    const file = destinationIn(where, client);
+    const written = bytesOf(file);
+    close(file);
+    const rights = rightsOf(file);
+    const undone = await undoIn(where, "codex-cli");
+    expect({ created, undone: [stateOf(undone), field(undone, "reason")], bytes: bytesOf(file), rights: rightsOf(file) }).toEqual({ created: "applied", undone: ["client_managed", "no_qualified_operation"], bytes: written, rights });
   });
 });
 
@@ -1321,6 +1359,8 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
 
   const others = '[mcp_servers.other]\ncommand = "x"\n';
 
+  const commandIn = (outcome: Outcome) => Reflect.get(Object(field(outcome, "step")), "command");
+
   const table: Written = ({ command, args }) => `[mcp_servers.ownmcp]\n${command}\n${args}\n`;
 
   const inline: Written = ({ command, args }) => `[mcp_servers]\nownmcp = { ${command}, ${args} }\n`;
@@ -1338,9 +1378,19 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       ["an empty inline table for the servers", 'mcp_servers = {}\n'],
       ["a server in dotted keys at the top and one below a header", 'mcp_servers.other.command = "x"\n\n[mcp_servers.third]\ncommand = "y"\n'],
       ["a table name with quotes", '["mcp_servers".other]\ncommand = "x"\n'],
-    ])("with %s gets no write, and the connect answers with the step by hand", async (_, text) => {
+    ])("with %s gets no write, and the step is the command of Codex, because an entry for the file would break it", async (_, text) => {
       const { where, file } = placed("vendor-inline", "codex-cli", { text: () => text });
-      expect({ outcome: described(await connectIn(where, "codex-cli")), bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcome: ["client_managed", "existing_file", undefined], bytes: text, calls: [] });
+      const outcomes = [await connectIn(where, "codex-cli"), await connectIn(where, "codex-desktop")];
+      const command = ["codex", "mcp", "add", "ownmcp", "--", where.command, ...profiled("default", installationOf(where))];
+      expect({ outcomes: outcomes.map((outcome) => [...described(outcome), commandIn(outcome)]), bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcomes: outcomes.map(() => ["client_managed", "existing_file", undefined, command]), bytes: text, calls: [] });
+    });
+
+    test("an ordinary file that gets no write has a step without a command, and its entry fits below what is there", async () => {
+      const { where, file } = placed("vendor-ordinary", "codex-cli");
+      const outcome = await connectIn(where, "codex-cli", { qualifies: () => Effect.succeed(false) });
+      fs.appendFileSync(file, `\n${String(Reflect.get(Object(field(outcome, "step")), "entry"))}`);
+      const { other, ownmcp } = entriesIn("codex-cli", file);
+      expect({ outcome: described(outcome), command: commandIn(outcome), other, ownmcp }).toEqual({ outcome: ["client_managed", "existing_file", undefined], command: undefined, other: { command: "x", env: { KEY: token } }, ownmcp: expectedEntry(where, definition("codex-cli")) });
     });
 
     test("that takes such a form while OwnMCP tests itself gets no write either", async () => {
@@ -1350,8 +1400,9 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       expect({ outcome: described(outcome), bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcome: ["client_managed", "existing_file", undefined], bytes: late, calls: [] });
     });
 
-    const risky: ReadonlyArray<readonly [string, Written]> = [
-      ["in an inline table", inline],
+    const risky: ReadonlyArray<readonly [string, Written, boolean?]> = [
+      ["in an inline table", inline, true],
+      ["in dotted keys at the top", ({ command, args }) => `mcp_servers.ownmcp.${command}\nmcp_servers.ownmcp.${args}\n`, true],
       ["with a comment between its lines", noted],
       ["with a comment in its arguments", notedArgs],
       ["with an inline table of its own", (own) => `\n${table(own)}env = { A = "1" }\n`],
@@ -1360,12 +1411,33 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
 
     test.each(risky)("an own entry %s gets no write at a change of its profile", async (_, text) => {
       const { where, file, before } = placed("vendor-risky", "codex-cli", { text: (root) => text(ownIs(root, "work")) });
-      expect({ outcome: described(await connectIn(where, "codex-cli")), bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcome: ["client_managed", "replacement", undefined], bytes: before, calls: [] });
+      const outcome = await connectIn(where, "codex-cli");
+      const { key, entry, command } = Object(field(outcome, "step"));
+      expect({ outcome: described(outcome), step: [key, entry, command], bytes: bytesOf(file), calls: callsOf(where) }).toEqual({
+        outcome: ["client_managed", "replacement", undefined],
+        step: ["mcp_servers.ownmcp.args", `["--client-profile", "default", "--installation", "${installationOf(where)}"]\n`, undefined],
+        bytes: before,
+        calls: [],
+      });
     });
 
-    test.each(risky)("an own entry %s stays at an undo, and the answer has the step by hand", async (_, text) => {
+    test.each(risky)("an own entry %s stays at an undo, and the answer has the step by hand", async (_, text, inKeys = false) => {
       const { where, file, before } = placed("vendor-risky-undo", "codex-cli", { text: (root) => text(ownIs(root)) });
-      expect({ outcome: described(await undoIn(where, "codex-cli")), bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcome: ["client_managed", "shared_file", undefined], bytes: before, calls: [] });
+      const outcome = await undoIn(where, "codex-cli");
+      expect({ outcome: described(outcome), command: commandIn(outcome), bytes: bytesOf(file), calls: callsOf(where) }).toEqual({ outcome: ["client_managed", "shared_file", undefined], command: inKeys ? ["codex", "mcp", "remove", "ownmcp"] : undefined, bytes: before, calls: [] });
+    });
+
+    test.each<readonly [string, string, (text: string) => string]>([
+      ["was moved into an inline table", "", (text) => text.replace(/^\[mcp_servers\.ownmcp\]\n(command = .*)\n(args = .*)\n/mu, "[mcp_servers]\nownmcp = { $1, $2 }\n")],
+      ["has limits that a person wrote", 'enabled_tools = ["ownmcp_status_show"]\n', (text) => text],
+    ])("an own entry that %s after it was registered gets its arguments alone as the step of another profile", async (_, extra, edit) => {
+      const { where, file } = placed("vendor-registered", "codex-cli", { text: (root) => entryText("codex-cli", root.command, profiled("default", otherId), extra).replace(others, "") });
+      const first = stateOf(await connectIn(where, "codex-cli"));
+      const text = edit(bytesOf(file) ?? "");
+      fs.writeFileSync(file, text);
+      const outcome = await using(where, (configurator) => configurator.connect({ client: definition("codex-cli"), profile: "work" }), { qualifies: () => Effect.succeed(false) });
+      const step = { kind: "add" as const, key: "mcp_servers.ownmcp.args", entry: `["--client-profile", "work", "--installation", "${installationOf(where)}"]\n`, after: definition("codex-cli").after };
+      expect({ first, moved: text.includes("ownmcp = {"), outcome: Result.isSuccess(outcome) && outcome.success }).toEqual({ first: "applied", moved: extra === "", outcome: { state: "client_managed", destination: file, reason: "replacement", step } });
     });
 
     test.each<readonly [string, string]>([
@@ -1414,17 +1486,6 @@ describe.skipIf(!posix)("the program of the vendor changes its own settings", ()
       const left = bytesOf(again.file) === written;
       undoing();
       expect({ connected, kept, calls, undone, left }).toEqual({ connected: ["client_managed", "existing_file", undefined], kept: true, calls: [], undone: ["client_managed", "shared_file", undefined], left: true });
-    });
-
-    test("a whole file that OwnMCP created is not removed either", async () => {
-      const where = rootIn("vendor-closed-whole");
-      prepareDirectory(where, definition("codex-cli"));
-      const created = stateOf(await connectIn(where, "codex-cli"));
-      const file = destinationIn(where, definition("codex-cli"));
-      const written = bytesOf(file);
-      fs.chmodSync(file, 0o400);
-      const undone = described(await undoIn(where, "codex-cli"));
-      expect({ created, undone, bytes: bytesOf(file) }).toEqual({ created: "applied", undone: ["client_managed", "no_qualified_operation", undefined], bytes: written });
     });
   });
 

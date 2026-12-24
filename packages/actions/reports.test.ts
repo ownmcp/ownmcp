@@ -41,6 +41,13 @@ describe("what the command line says about a connect", () => {
     ]);
   });
 
+  test("gives the value alone for the arguments of an older entry", () => {
+    const value = '["--client-profile", "work"]\n';
+    expect(connectReport({ state: "client_managed", destination, reason: "replacement", step: { ...step, key: "mcpServers.ownmcp.args", entry: value } }, { client: "claude-code" })).toBe(
+      `Claude Code still has an older entry for OwnMCP.\n\nSet the value of mcpServers.ownmcp.args in ${destination} to this:\n\n  ["--client-profile", "work"]\n\nStart again.`,
+    );
+  });
+
   test("names what else changed in the file, at a connect and at an undo", () => {
     const changed = ["mcpServers.github", "mcpServers.notes"];
     const warning = `Something else in ${destination} changed or disappeared at the same moment: mcpServers.github and mcpServers.notes. Check it in the file. OwnMCP keeps no copy.`;

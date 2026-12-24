@@ -222,6 +222,10 @@ export const clients = [
     offer: "none",
     format: toml,
     entries: { stdio: commandAndArgs, http: urlOnly },
+    commands: {
+      add: { stdio: ({ command, args }) => ["codex", "mcp", "add", alias, "--", command, ...args], http: (url) => ["codex", "mcp", "add", alias, "--url", url] },
+      remove: ["codex", "mcp", "remove", alias],
+    },
     writer: "appServer",
     version: { args: ["--version"], build: /^codex-cli (\S+)$/mu },
     after: "Start a new Codex session.",

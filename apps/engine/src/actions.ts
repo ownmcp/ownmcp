@@ -233,8 +233,8 @@ const handlers = {
         const program = programOf(client);
         const { entries } = yield* Effect.catch(configured(entriesIn), (error) => (error._tag === "GrantDenied" ? Effect.fail(error) : Effect.succeed({ entries: {}, unread: [] })));
         const profiles = yield* Profiles;
-        const ended = yield* Effect.catchTag(profiles.disconnect({ program, entries, withOthers: others }), "ProfileShared", (shared) => Effect.fail(sharedWith(shared.others)));
-        const undone = yield* Effect.catch(configured(({ undo }) => undo({ client: definition })), (error) => Effect.succeed({ state: "entry_left" as const, reason: leftBecause(error) }));
+        const removing = Effect.catch(configured(({ undo }) => undo({ client: definition })), (error) => Effect.succeed({ state: "entry_left" as const, reason: leftBecause(error) }));
+        const { ended, left: undone } = yield* Effect.catchTag(profiles.disconnect({ program, entries, withOthers: others }, removing), "ProfileShared", (shared) => Effect.fail(sharedWith(shared.others)));
         return {
           ...undone,
           ...(ended.others.length === 0 ? {} : { alsoDisconnected: ended.others }),

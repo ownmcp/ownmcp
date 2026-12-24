@@ -51,7 +51,7 @@ const claude = () => {
     written();
   }
   if ((verb === "add") === (servers[alias] !== undefined)) return 1;
-  if (fault === "lies") return 0;
+  if (fault === "lies" || (fault === "adds nothing" && verb === "add")) return 0;
   if (fault === "breaks") {
     save("{ [");
     return 0;

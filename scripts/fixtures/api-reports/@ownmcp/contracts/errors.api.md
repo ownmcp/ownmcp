@@ -419,7 +419,7 @@ export const catalog: {
     };
     readonly ConnectionEnded: {
         readonly code: "connection_ended";
-        readonly summary: "This assistant was disconnected while OwnMCP connected it, so it stays disconnected. Nothing was changed. Connect it again if you want it back.";
+        readonly summary: "This assistant was disconnected while OwnMCP connected it, so it stays disconnected. Connect it again if you want it back.";
         readonly next: () => NextAction;
     };
     readonly AccountIdentityMismatch: {

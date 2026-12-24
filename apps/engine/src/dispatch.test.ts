@@ -243,7 +243,7 @@ describe("a profile that is disconnected and connected again", () => {
         const { disconnect, open } = yield* Profiles;
         const asked = Effect.map(call(profile, "whoami", { account: "a" }), (answer) => ({ answer, requests: site.requests().length }));
         const first = yield* asked;
-        yield* disconnect({ program: "claude-code", entries: { "claude-code": "default" }, withOthers: false });
+        yield* disconnect({ program: "claude-code", entries: { "claude-code": "default" }, withOthers: false }, Effect.succeed({ state: "already_absent", destination: "" }));
         const between = yield* asked;
         yield* open("default", "claude-code");
         return { first, between, after: yield* asked };
@@ -264,7 +264,7 @@ describe("a profile that is disconnected and connected again", () => {
         const old = yield* Effect.forkChild(call(profile, "send_message", message("hi", { account: "a", intentId: "i-1" })));
         yield* Deferred.await(waits);
         const before = yield* connectionOf("default");
-        const ending = yield* Effect.forkChild(disconnect({ program: "claude-code", entries: { "claude-code": "default" }, withOthers: false }));
+        const ending = yield* Effect.forkChild(disconnect({ program: "claude-code", entries: { "claude-code": "default" }, withOthers: false }, Effect.succeed({ state: "already_absent", destination: "" })));
         while (before.open()) yield* Effect.sleep(5);
         yield* open("default", "claude-code");
         yield* Deferred.succeed(browser, undefined);

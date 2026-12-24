@@ -8,7 +8,9 @@ export type Invalid = "malformed" | "duplicate_key" | "unsupported_syntax";
 
 export type Fingerprints = { readonly [name: string]: string };
 
-export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly plain: boolean } | { readonly _tag: "Invalid"; readonly reason: Invalid };
+export type Form = "plain" | "inline" | "extended";
+
+export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form } | { readonly _tag: "Invalid"; readonly reason: Invalid };
 
 const isObject = (value: unknown): value is { readonly [key: string]: Json } => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -136,17 +138,17 @@ const serversKey = /^\s*["']?mcp_servers["']?\s*[.=]/u;
 
 const ownHeader = new RegExp(`^\\[mcp_servers\\.${alias} ?\\]\\s*$`, "u");
 
-const isPlainToml = (text: string, servers: { readonly [name: string]: Json }) => {
+const formOf = (text: string, servers: { readonly [name: string]: Json }): Form => {
   const lines = text.split(/\r?\n/u);
-  if (lines.some((line) => serversKey.test(line)) || (Object.keys(servers).length > 0 && !lines.some((line) => serversHeader.test(line)))) return false;
+  if (lines.some((line) => serversKey.test(line)) || (Object.keys(servers).length > 0 && !lines.some((line) => serversHeader.test(line)))) return "inline";
   const entry = servers[alias];
-  if (entry === undefined) return true;
+  if (entry === undefined) return "plain";
   const start = lines.findIndex((line) => ownHeader.test(line));
-  if (start === -1) return false;
+  if (start === -1) return "inline";
   const next = lines.findIndex((line, at) => at > start && /^\s*\[/u.test(line));
   const below = lines.slice(start + 1, next === -1 ? undefined : next);
   const own = below.slice(0, below.findLastIndex((line) => !/^\s*(?:#|$)/u.test(line)) + 1);
-  return isObject(entry) && !Object.values(entry).some(isObject) && !own.some((line) => line.includes("#"));
+  return (isObject(entry) && Object.values(entry).some(isObject)) || own.some((line) => line.includes("#")) ? "extended" : "plain";
 };
 
 const fingerprintsOf = (settings: { readonly [key: string]: Json }, prefix = ""): Fingerprints => Object.fromEntries(Object.entries(settings).map(([name, value]) => [`${prefix}${name}`, fingerprintOf(value)]));
@@ -169,7 +171,7 @@ export const decodeDocument = (format: Format, text: string): Decoded => {
     entry: entryIn(format, decoded.value),
     others: { ...fingerprintsOf(entries, `${table}.`), ...(format.format === "toml" ? fingerprintsOf(settings) : {}) },
     noted: format.format === "toml" && noteAbove.test(text),
-    plain: format.format === "json" || isPlainToml(text, servers),
+    form: format.format === "json" ? "plain" : formOf(text, servers),
   };
 };
 
@@ -211,7 +213,7 @@ const tomlString = (text: string) => JSON.stringify(text).replace(/\u007f/gu, "\
 
 const tomlValue = (value: Json): string => (Array.isArray(value) ? `[${value.map(tomlValue).join(", ")}]` : typeof value === "string" ? tomlString(value) : JSON.stringify(value));
 
-export const argumentsText = (format: Format, args: ReadonlyArray<string>) => (format.format === "json" ? `"args": [${args.map((argument) => JSON.stringify(argument)).join(", ")}]\n` : `args = ${tomlValue([...args])}\n`);
+export const argumentsText = (args: ReadonlyArray<string>) => `[${args.map((argument) => JSON.stringify(argument)).join(", ")}]\n`;
 
 export const entryText = (format: Format, entry: { readonly [name: string]: Json }) => {
   const [table, alias] = format.key;

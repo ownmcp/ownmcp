@@ -23,7 +23,7 @@ const addition = ({ command, entry = "" }: Step, destination: string) => (comman
 
 const replacement = ({ commandBefore, command, key, entry = "" }: Step, destination: string) =>
   commandBefore === undefined || command === undefined
-    ? paragraphs(`Replace ${key} in ${destination} with this:`, indented(entry))
+    ? paragraphs(key.endsWith(".args") ? `Set the value of ${key} in ${destination} to this:` : `Replace ${key} in ${destination} with this:`, indented(entry))
     : paragraphs("Run these two commands, one after the other:", indented([commandBefore, command].map((each) => each.map(quoted).join(" ")).join("\n")));
 
 const removal = ({ command, key }: Step, destination: string) => (command === undefined ? `Remove ${key} from ${destination}.` : run(command));

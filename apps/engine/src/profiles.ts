@@ -37,7 +37,7 @@ export type Profiles = {
   readonly connectionOf: (id: string) => Effect.Effect<Connection>;
   readonly programsOf: Effect.Effect<(id: string) => ReadonlyArray<string>>;
   readonly returningWith: (id: string, program: string, entries: Entries, unread: ReadonlyArray<string>) => Effect.Effect<Returning>;
-  readonly disconnect: (ending: Ending) => Effect.Effect<Ended, CatalogError | ProfileShared>;
+  readonly disconnect: <A, E, R>(ending: Ending, leaving: Effect.Effect<A, E, R>) => Effect.Effect<{ readonly ended: Ended; readonly left: A }, CatalogError | ProfileShared | E, R>;
   readonly trying: (id: string, program: string) => Effect.Effect<Trial>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
@@ -321,6 +321,14 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
   const oneEnding = Semaphore.makeUnsafe(1);
   const oneConnect = Semaphore.makeUnsafe(1);
   const onTrial = new Set<string>();
+  const removals = new Map<string, Semaphore.Semaphore>();
+  const removalOf = (program: string) => {
+    const known = removals.get(program);
+    if (known !== undefined) return known;
+    const made = Semaphore.makeUnsafe(1);
+    removals.set(program, made);
+    return made;
+  };
   const ends = new Map<string, number>();
   const endsOf = (id: string, program: string) => (ends.get(`profile ${id}`) ?? 0) + (ends.get(`program ${program}`) ?? 0);
   const counted = (programs: ReadonlyArray<string>, ids: ReadonlyArray<string>) =>
@@ -388,50 +396,62 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
         const returning = usersIn(state, id, entries).filter((other) => other !== program);
         return { returning, unread: unread.filter((other) => other !== program && !returning.includes(other)) };
       }),
-    disconnect: (ending) =>
+    disconnect: (ending, leaving) =>
       Effect.gen(function* () {
-        const { program, entries, withOthers } = ending;
+        const { program, withOthers } = ending;
         const settling = commit<{ readonly ended: Ended; readonly given: ReadonlyArray<string>; readonly holders: ReadonlyArray<string> }, ProfileShared>(program, (state) => {
           const ended = endingIn(state, ending);
           if (ended.others.length > 0 && !withOthers) return Effect.fail(new ProfileShared({ others: ended.others }));
-          const named = entries[program];
+          const named = ending.entries[program];
           const given = unionOf(ended.profiles, connectedTo(state, program), named === undefined ? [] : [named]);
           return Effect.succeed([{ ended, given, holders: unionOf([program], ended.others, holdersOf(state, ended.profiles)) }, endedIn(state, program, ended.profiles)] as const);
         });
-        const { ended } = yield* oneEnding.withPermit(Effect.uninterruptible(Effect.tap(settling, ({ ended: { profiles, others }, given, holders }) => Effect.andThen(dropped(holders, profiles), counted([program, ...others], given)))));
+        const end = oneEnding.withPermit(Effect.uninterruptible(Effect.tap(settling, ({ ended: { profiles, others }, given, holders }) => Effect.andThen(dropped(holders, profiles), counted([program, ...others], given)))));
+        const result = yield* removalOf(program).withPermit(
+          Effect.gen(function* () {
+            const { ended } = yield* end;
+            return { ended, left: yield* leaving };
+          }),
+        );
         if (Option.isNone(yield* Effect.timeoutOption(quietOf(program), quietWithin))) yield* Effect.logWarning(`a call of ${program} still runs after its access ended`);
-        return ended;
+        return result;
       }),
     trying: (id, program) =>
-      Effect.sync(() => {
-        const asked = endsOf(id, program);
-        const still = Effect.suspend(() => (endsOf(id, program) === asked ? Effect.void : Effect.fail(endedMeanwhile)));
-        return (work, connected) =>
-          oneConnect.withPermit(
-            Effect.gen(function* () {
-              yield* still;
-              const before = yield* SubscriptionRef.get(held);
-              const closed = !isOpen(before, id);
-              let done = false;
-              const opening = Effect.suspend(() => {
-                if (done) return Effect.void;
-                if (closed) onTrial.add(id);
-                return Effect.tap(open(id, program), () => Effect.sync(() => void (done = true)));
-              });
-              const ready = oneEnding.withPermit(Effect.andThen(still, opening));
-              const kept = Effect.suspend(() => (onTrial.delete(id) ? commit(id, (state) => Effect.succeed([undefined, { ...state }] as const)) : Effect.void));
-              const returned = (state: Held) => returnedTo(before, state, id, program);
-              const wayBack = Effect.flatMap(SubscriptionRef.get(held), (opened) =>
-                commit(id, (state) => Effect.succeed([undefined, returned(state)] as const)).pipe(
-                  Effect.catch(() => SubscriptionRef.update(held, returned)),
-                  Effect.andThen(closed ? dropped(unionOf([program], holdersOf(opened, [id])), [id]) : Effect.void),
-                ),
-              );
-              const undone = Effect.suspend(() => (done ? oneEnding.withPermit(Effect.uninterruptible(wayBack)) : Effect.void)).pipe(Effect.andThen(Effect.sync(() => void onTrial.delete(id))));
-              return yield* Effect.onError(Effect.tap(work(ready), (result) => (connected(result) ? kept : undone)), () => undone);
-            }),
-          );
-      }),
+      removalOf(program).withPermit(
+        Effect.sync((): Trial => {
+          const asked = endsOf(id, program);
+          const still = Effect.suspend(() => (endsOf(id, program) === asked ? Effect.void : Effect.fail(endedMeanwhile)));
+          const removed = removalOf(program).withPermit(Effect.void);
+          return (work, connected) =>
+            Effect.tapError(
+              oneConnect.withPermit(
+                Effect.gen(function* () {
+                  yield* still;
+                  const before = yield* SubscriptionRef.get(held);
+                  const closed = !isOpen(before, id);
+                  let done = false;
+                  const opening = Effect.suspend(() => {
+                    if (done) return Effect.void;
+                    if (closed) onTrial.add(id);
+                    return Effect.tap(open(id, program), () => Effect.sync(() => void (done = true)));
+                  });
+                  const ready = oneEnding.withPermit(Effect.andThen(still, opening));
+                  const kept = Effect.suspend(() => (onTrial.delete(id) ? commit(id, (state) => Effect.succeed([undefined, { ...state }] as const)) : Effect.void));
+                  const returned = (state: Held) => returnedTo(before, state, id, program);
+                  const wayBack = Effect.flatMap(SubscriptionRef.get(held), (opened) =>
+                    commit(id, (state) => Effect.succeed([undefined, returned(state)] as const)).pipe(
+                      Effect.catch(() => SubscriptionRef.update(held, returned)),
+                      Effect.andThen(closed ? dropped(unionOf([program], holdersOf(opened, [id])), [id]) : Effect.void),
+                    ),
+                  );
+                  const undone = Effect.suspend(() => (done ? oneEnding.withPermit(Effect.uninterruptible(wayBack)) : Effect.void)).pipe(Effect.andThen(Effect.sync(() => void onTrial.delete(id))));
+                  return yield* Effect.onError(Effect.tap(work(ready), (result) => (connected(result) ? kept : undone)), () => undone);
+                }),
+              ),
+              () => removed,
+            );
+        }),
+      ),
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
     used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, ...Option.match(label, { onNone: () => ({}), onSome: (named) => ({ label: named }) }), usedAt })))),
     grant: (principal) => {

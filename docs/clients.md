@@ -257,7 +257,7 @@ HTTP entry:
 url = "<address>/installations/<installation>/mcp"
 ```
 
-OwnMCP writes and removes this entry through the program's app server. `codex mcp add` overwrites an entry of the same name, so OwnMCP shows the entry for the file instead.
+OwnMCP writes and removes this entry through the program's app server. `codex mcp add` overwrites an entry of the same name, so OwnMCP shows the entry for the file instead. It shows `codex mcp add` and `codex mcp remove` where the file has its servers in an inline table or in dotted keys, because an entry for the file could stop Codex from starting there.
 
 After a write: Start a new Codex session.
 
