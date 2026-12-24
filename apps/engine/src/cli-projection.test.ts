@@ -146,7 +146,7 @@ describe("the command line projected from declarations", () => {
 
   test("names the values of a field in the help and in the refusal of another value, before the call", async () => {
     const [help, refused, structured] = await Promise.all([spawned(["clock", "face", "--help"]), spawned(["clock", "face", "--face", "oval"]), run(["clock", "face", "--face", "oval", "--json"])]);
-    expect({ help: help.stdout.includes("Takes round, square, or none."), refused, structured }).toEqual({
+    expect({ help: help.stdout.includes("The shape of the clock. Takes round, square, or none."), refused, structured }).toEqual({
       help: true,
       refused: { exitCode: 1, stdout: "", stderr: "InputInvalid (input_invalid): The input is invalid.\n--face takes round, square, or none.\n" },
       structured: { exitCode: 1, output: { error: expect.objectContaining({ details: [{ origin: "core", text: "--face takes round, square, or none." }], paths: ["/face"] }) } },

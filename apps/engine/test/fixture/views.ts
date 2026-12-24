@@ -353,7 +353,7 @@ describe("the view of a recipe in a host in Chrome", () => {
       }),
     );
     expect(shown).toEqual({
-      refused: { text: "GrantDenied (grant_denied): The grant of this client does not cover the call.\nEngine advice: Ask the user to act at the device, then call again.", bindings: [] },
+      refused: { text: "GrantDenied (grant_denied): OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Accounts page adds an account, and the page of this assistant under Assistants allows it.\nEngine advice: Ask the user to act at the device, then call again.", bindings: [] },
       again: { text: "Lee and Ada", bindings: heading("Lee and Ada") },
     });
   }, 120_000);

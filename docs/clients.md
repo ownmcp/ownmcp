@@ -60,6 +60,9 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-27 | observed | 2.1.331 | not recorded | not recorded | For coding | not recorded | not recorded | not recorded | Agent SDK | not recorded | firstMethod, 2026-07-28 | none |
 | 2026-12-09 | observed | 2.1.332 | Linux | ext4 | For coding | not recorded | localStdio | not recorded | not recorded | personal ~/.claude.json in a fresh home | configuration, passed, both homes reported Scope: User config (available in all your projects)<br>attach, passed, 2025-11-25, both homes sent initialize on this revision and reported Connected<br>firstMethod, server/discover<br>list, passed, tools/list reached the fixture of each home | none |
+| 2026-12-23 | [observed](https://github.com/ownmcp/ownmcp/actions/runs/51281102240) | 2.1.333 | macOS | not recorded | For coding | not recorded | localStdio | not recorded | not recorded | CLAUDE_CONFIG_DIR in a fresh folder | attach, passed, claude mcp list reported ownmcp as Connected after the command that client connect prints<br>firstMethod, 2026-07-28 | none |
+| 2026-12-23 | [observed](https://github.com/ownmcp/ownmcp/actions/runs/51281102240) | 2.1.333 | Linux | not recorded | For coding | not recorded | localStdio | not recorded | not recorded | CLAUDE_CONFIG_DIR in a fresh folder | attach, passed, claude mcp list reported ownmcp as Connected after the command that client connect prints<br>firstMethod, 2026-07-28 | none |
+| 2026-12-23 | [observed](https://github.com/ownmcp/ownmcp/actions/runs/51281102240) | 2.1.333 | Windows | not recorded | For coding | not recorded | localStdio | not recorded | not recorded | CLAUDE_CONFIG_DIR in a fresh folder | attach, passed, claude mcp list reported ownmcp as Connected after the command that client connect prints<br>firstMethod, 2026-07-28 | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -171,7 +174,7 @@ Program `codex-cli`, group "On this device", logo `packages/actions/logos/openai
 
 The dialog offers no setup. The format is a configurator fixture.
 
-Read on Terminal: not supported until it updates. An observed row opened on an earlier revision than 2026-07-28.
+Read on Terminal: unverified.
 
 Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
 
@@ -181,6 +184,9 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | 2026-11-28 | observed | 0.172.0 | not recorded | not recorded | Terminal | stable | deviceHttp | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize<br>list, failed, zero tools | none |
 | 2026-11-28 | observed | 0.172.0 | not recorded | not recorded | Terminal | stable | relayHttp | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize | none |
 | 2026-12-09 | observed | 0.172.0 | Linux | ext4 | Terminal | not recorded | localStdio | not recorded | not recorded | CODEX_HOME in a fresh home | configuration, passed, the vacant config.toml published by link loaded<br>creation, passed, 20 races produced one complete 0600 file each. At two SIGKILL cuts the target was absent until retry. After the link the complete target survived and retry returned EEXIST.<br>firstMethod, 2025-06-18, initialize<br>fixtureRead, passed, mcpServer/tool/call returned the marker of each home | none |
+| 2026-12-23 | [observed](https://github.com/ownmcp/ownmcp/actions/runs/51281102240) | 0.179.0 | macOS | not recorded | Terminal | not recorded | localStdio | not recorded | not recorded | CODEX_HOME in a fresh folder | firstMethod, 2026-07-28<br>list, passed, mcpServerStatus/list of the app server had ownmcp_status_show after the command that client connect prints | none |
+| 2026-12-23 | [observed](https://github.com/ownmcp/ownmcp/actions/runs/51281102240) | 0.179.0 | Linux | not recorded | Terminal | not recorded | localStdio | not recorded | not recorded | CODEX_HOME in a fresh folder | firstMethod, 2026-07-28<br>list, passed, mcpServerStatus/list of the app server had ownmcp_status_show after the command that client connect prints | none |
+| 2026-12-23 | [observed](https://github.com/ownmcp/ownmcp/actions/runs/51281102240) | 0.179.0 | Windows | not recorded | Terminal | not recorded | localStdio | not recorded | not recorded | CODEX_HOME in a fresh folder | firstMethod, 2026-07-28<br>list, passed, mcpServerStatus/list of the app server had ownmcp_status_show after the command that client connect prints | none |
 
 The entry is `mcp_servers.ownmcp` in TOML.
 
