@@ -6,6 +6,7 @@ import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Effect, Schema } from "effect";
 import { type ConnectEngine, connectedAs, connectEngineAt } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
+import { type Disk, onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, grantOver, integration, shifted } from "../test/platform-engine.ts";
 import { type PageAnswer, probedBrowser, type ProbedBrowser } from "../test/probed-browser.ts";
@@ -39,14 +40,14 @@ const decodeLimits = Schema.decodeUnknownSync(Schema.toType(LimitShown));
 
 const isSession = (request: string) => request === "GET /session";
 
-const worldOf = async (label: string, recipe: CompiledRecipe = guarded) => {
-  const root = scratch(`signed-out-${label}`);
+const worldOf = async (label: string, recipe: CompiledRecipe = guarded, disk?: Disk) => {
+  const root = disk?.root ?? scratch(`signed-out-${label}`);
   const browser = probedBrowser(root, recipe);
   const time = shifted();
   const at = (seconds: number) => time.at(new Date(start + seconds * 1_000).toISOString());
   at(0);
   const started = async () => {
-    const engine = await connectEngineAt(root, browser, { clock: time.clock, recipes: new Map([[integration, recipe]]) });
+    const engine = await connectEngineAt(root, browser, { clock: time.clock, recipes: new Map([[integration, recipe]]), ...(disk === undefined ? {} : { fixture: { carrier: disk.carrier } }) });
     engines.push(engine);
     await grantOver(engine.target, everyAccount);
     return engine;
@@ -165,6 +166,31 @@ describe("an account whose site shows a security check or a login page", () => {
     const warnings = engine().logs.filter((line) => line.startsWith("What the site showed")).length;
     expect({ seen, warnings, rests: browser.rests(), state: await stateOf() }).toEqual({ seen: { value: ["AccountCheckpoint", "AccountCheckpoint", "SignedOut"], requests: ["GET /session", "GET /session", "GET /session"], starts: 0 }, warnings: 3, rests: 0, state: "active" });
   });
+
+  test.each(["AccountCheckpoint", "SignedOut"] as const)("%s on a disk that gets full under the probe is not stored: the call names the full disk, nothing leaves while it is full, and the next probe marks the account once there is space", (mark) =>
+    onDisk(`signed-out-${mark}`, async (disk) => {
+      const { browser, call, during, engine, probed, stateOf } = await worldOf("full", guarded, disk);
+      browser.script.probe = Effect.sync(() => {
+        disk.fill();
+        return signs[mark];
+      });
+      const seen = await during(() => call("whoami"));
+      const full = await during(async () => [await call("whoami"), await call("send_message", { conversation: "c-1", text: "hello" }, "i-1")]);
+      const unmarked = await stateOf();
+      disk.free();
+      const next = await during(() => probed(signs[mark]));
+      const marked = await during(() => call("whoami"));
+      const state = await stateOf();
+      await engine().stop();
+      expect({ seen, full, unmarked, next, marked, state }).toEqual({
+        seen: { value: "StorageFull", requests: ["GET /session"], starts: 0 },
+        full: { value: ["StorageFull", "StorageFull"], requests: [], starts: 0 },
+        unmarked: "active",
+        next: { value: mark, requests: ["GET /session"], starts: 0 },
+        marked: { value: mark, requests: [], starts: 0 },
+        state: mark === "SignedOut" ? "signedOut" : "checkpoint",
+      });
+    }));
 
   test("answers a stored conversation and the receipt of a repeated write, and neither while it is paused", async () => {
     const { account, engine, probed, during, call } = await worldOf("stored");

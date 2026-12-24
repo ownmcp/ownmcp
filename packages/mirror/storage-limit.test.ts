@@ -7,7 +7,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlClient, SqlError } from "effect/sql";
 import { Carrier } from "./carrier.ts";
 import { availableAt, isKnown } from "./storage.ts";
-import { codedLimitOf, diagnosed, exportLimitOf, limitOf } from "./storage-limit.ts";
+import { codedLimitOf, creationLimitOf, diagnosed, exportLimitOf, limitOf } from "./storage-limit.ts";
 import { open } from "./store.ts";
 import { mirrorAcquire } from "./lifetime.ts";
 import { makeLog, observation, outcome, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
@@ -100,6 +100,36 @@ describe("storage limit diagnosis", () => {
         atQuota.mockRestore();
       }
       expect(await readdir(directory)).toEqual([]);
+    }));
+
+  test("a store that does not open names the volume when its folder takes no file, and no limit when it takes one or is missing", () =>
+    scratch(async (directory) => {
+      const closed = (folder: string) => Effect.runPromise(creationLimitOf(path.join(folder, "store.db"), asSqlError(Object.assign(new Error("unable to open database file"), { code: 14, extendedCode: 14, errno: 14, osErrno: 2, operation: "verify" }))));
+      const withRoom = [await closed(directory), await closed(path.join(directory, "missing"))];
+      const noEntry = spyOn(fs, "writeFileSync").mockImplementation(() => {
+        throw Object.assign(new Error("ENOSPC: no space left on device, open"), { code: "ENOSPC", errno: -28, syscall: "open" });
+      });
+      try {
+        expect([...withRoom, await closed(directory)]).toEqual([undefined, undefined, "volume"]);
+      } finally {
+        noEntry.mockRestore();
+      }
+      expect(await readdir(directory)).toEqual([]);
+    }));
+
+  test("a store that does not open in a folder that takes no change names no limit and fails nothing", () =>
+    scratch(async (directory) => {
+      const readOnly = (syscall: string) => () => {
+        throw Object.assign(new Error(`EROFS: read-only file system, ${syscall}`), { code: "EROFS", errno: -30, syscall });
+      };
+      const spies = [spyOn(fs, "writeFileSync").mockImplementation(readOnly("open")), spyOn(fs, "rmSync").mockImplementation(readOnly("unlink"))];
+      try {
+        const native = asSqlError(Object.assign(new Error("unable to open database file"), { code: 14, extendedCode: 14, errno: 14, osErrno: 30, operation: "verify" }));
+        const coded = Object.assign(new Error("unable to open database file"), { code: "SQLITE_CANTOPEN" });
+        expect([await Effect.runPromise(creationLimitOf(path.join(directory, "store.db"), native)), codedLimitOf(coded, directory)]).toEqual([undefined, undefined]);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
     }));
 
   test("I/O and integrity errors keep their own path and name no storage limit", () => {

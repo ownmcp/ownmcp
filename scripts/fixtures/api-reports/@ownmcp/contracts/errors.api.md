@@ -284,9 +284,10 @@ export const catalog: {
         readonly summary: "A store could not grow to hold this change.";
         readonly details: (error: {
             readonly _tag: "StorageFull";
-            readonly store: string;
             readonly limit: "volume" | "quota" | "pageCeiling" | "cannotGrow";
-        }) => readonly {
+            readonly store: string;
+            readonly accountRuns?: true;
+        }) => {
             readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
         }[];
@@ -345,7 +346,8 @@ export const catalog: {
         readonly details: (error: {
             readonly _tag: "StoreRefused";
             readonly reason?: "key_missing" | "installation_unreadable";
-        }) => readonly {
+            readonly accountRuns?: true;
+        }) => {
             readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
         }[];
@@ -395,6 +397,12 @@ export const catalog: {
     readonly NotSaved: {
         readonly code: "not_saved";
         readonly summary: "Your device did not let OwnMCP save this, so nothing changed. Check if another program, such as a virus scanner, has OwnMCP's files open.";
+        readonly details: (input: {
+            readonly accountRuns?: true;
+        }) => readonly {
+            readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
+            readonly text: string;
+        }[];
         readonly next: () => NextAction;
     };
     readonly InstalledCommandMissing: {
@@ -520,6 +528,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
         readonly setting: Schema.String;
     }>;
     readonly StorageFull: Schema.TaggedStruct<"StorageFull", {
+        readonly accountRuns: Schema.optionalKey<Schema.Literal<true>>;
         readonly store: Schema.String;
         readonly limit: Schema.Literals<readonly ["volume", "quota", "pageCeiling", "cannotGrow"]>;
     }>;
@@ -532,6 +541,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly UnicodeUnavailable: Schema.TaggedStruct<"UnicodeUnavailable", {}>;
     readonly CarrierUnavailable: Schema.TaggedStruct<"CarrierUnavailable", {}>;
     readonly StoreRefused: Schema.TaggedStruct<"StoreRefused", {
+        readonly accountRuns: Schema.optionalKey<Schema.Literal<true>>;
         readonly reason: Schema.optionalKey<Schema.Literals<readonly ["key_missing", "installation_unreadable"]>>;
     }>;
     readonly AccountCheckpoint: Schema.TaggedStruct<"AccountCheckpoint", {}>;
@@ -542,7 +552,6 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     }>;
     readonly ConfigUnreadable: Schema.TaggedStruct<"ConfigUnreadable", {}>;
     readonly ReadOnly: Schema.TaggedStruct<"ReadOnly", {}>;
-    readonly NotSaved: Schema.TaggedStruct<"NotSaved", {}>;
     readonly InstalledCommandMissing: Schema.TaggedStruct<"InstalledCommandMissing", {}>;
     readonly ClientRegistrationChanged: Schema.TaggedStruct<"ClientRegistrationChanged", {
         readonly receipt: Schema.String;
@@ -562,6 +571,9 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     }>;
     readonly SettingHistoryUnavailable: Schema.TaggedStruct<"SettingHistoryUnavailable", {
         read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
+    }>;
+    readonly NotSaved: Schema.TaggedStruct<"NotSaved", {
+        accountRuns: Schema.optionalKey<Schema.Literal<true>>;
     }>;
 }>]>;
 
@@ -612,7 +624,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"read_current_settings">;
     }>]>;
 }>, ...Schema.Struct<{
-    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AttemptRejected" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "CaptureUnavailable" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "NotSaved" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable">;
+    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AttemptRejected" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "CaptureUnavailable" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved">;
     code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "attempt_rejected" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_disconnected" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "not_saved" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable">;
     nextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"sign_in_again">;

@@ -11,7 +11,7 @@ import { type Connected, type LocalDefinition, localClients, type Undone } from 
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
 import { accountEffective, connectAccount, deleteAccountData, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
-import { inventory } from "./accounts.ts";
+import { accountsRead, inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { listAccounts, listIntegrations, showIntegrationActions } from "./catalog-actions.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
@@ -186,11 +186,13 @@ const handlers = {
   "integration actions": showIntegrationActions,
   "attempt show": (request) =>
     Effect.gen(function* () {
+      yield* accountsRead;
       const fenced = yield* fencedOverKnown(yield* Principal);
       return yield* readAttempt(fenced, request, yield* WriteJournal);
     }),
   "attempt list": ({ tool, account, limit }) =>
     Effect.gen(function* () {
+      yield* accountsRead;
       const fenced = yield* fencedOverKnown(yield* Principal);
       return { attempts: yield* listAttempts(fenced, { tool, account, limit: limit ?? 20 }, yield* WriteJournal) };
     }),
