@@ -120,7 +120,8 @@ const journal = new Map<string, Attempt>();
 const written = (call: CatalogCall): unknown => {
   const { access, settling, results, writes } = window.ownmcpShell;
   const known = call.intentId === undefined ? undefined : journal.get(call.intentId);
-  if (known !== undefined) return known.outcome === "maybe_committed" ? { refused: { _tag: "OutcomeUnknown" } } : { result: { duplicateOf: known.attemptId, outcome: known.outcome } };
+  if (known?.outcome === "committed") return { result: { duplicateOf: known.attemptId, outcome: known.outcome } };
+  if (known !== undefined && known.outcome !== "not_sent") return { refused: { _tag: known.outcome === "rejected" ? "AttemptRejected" : "OutcomeUnknown" } };
   const paused = access.accounts.some(({ selector, state }) => selector === call.account && state === "paused");
   const attempt: Attempt = { attemptId: crypto.randomUUID(), outcome: paused ? "not_sent" : (settling?.outcome ?? "committed") };
   if (call.intentId !== undefined) journal.set(call.intentId, attempt);

@@ -12,7 +12,13 @@ export type StoredAttempt = AttemptRecord | { readonly state: "incomplete" };
 
 export type ListedAttempt = { readonly attemptId: string; readonly state: AttemptRecord["state"] };
 
-const Stored = Schema.fromJsonString(Schema.Struct({ v: Schema.Literal(1), attempt: Schema.Union([AttemptRecord, Schema.Struct({ state: Schema.Literal("absent") }), Schema.Struct({ state: Schema.Literal("incomplete") })]) }));
+const Stored = Schema.fromJsonString(
+  Schema.Struct({
+    v: Schema.Literal(1),
+    attempt: Schema.Union([AttemptRecord, Schema.Struct({ state: Schema.Literal("absent") }), Schema.Struct({ state: Schema.Literal("incomplete") })]),
+    cooldownUntil: Schema.optionalKey(Schema.Number),
+  }),
+);
 
 const incomplete: StoredAttempt = { state: "incomplete" };
 
@@ -20,7 +26,7 @@ const pending: StoredAttempt = { state: "pending" };
 
 const checkFirst: StoredAttempt = { state: "maybe_committed", retry: "check_first" };
 
-const encodeAttempt = (attempt: StoredAttempt) => Schema.encodeSync(Stored)({ v: 1, attempt });
+const encodeAttempt = (attempt: StoredAttempt, cooldownUntil?: number) => Schema.encodeSync(Stored)({ v: 1, attempt, ...(cooldownUntil === undefined ? {} : { cooldownUntil }) });
 
 const decodeAttempt = (text: string): StoredAttempt => {
   const { attempt } = Schema.decodeUnknownSync(Stored)(text);
@@ -112,7 +118,7 @@ export { LimitKey };
 
 export class LimitReached extends Schema.TaggedError<LimitReached>()("LimitReached", { key: LimitKey, resetAt: Schema.Number, share: Schema.Boolean }) {}
 export class ShareExpired extends Schema.TaggedError<ShareExpired>()("ShareExpired", { key: LimitKey }) {}
-export class CoolingDown extends Schema.TaggedError<CoolingDown>()("CoolingDown", { until: Schema.Number }) {}
+export class CoolingDown extends Schema.TaggedError<CoolingDown>()("CoolingDown", { until: Schema.Number, attempted: Schema.optionalKey(Schema.Literal(true)) }) {}
 export class IntentConflict extends Schema.TaggedError<IntentConflict>()("IntentConflict", { claim: Schema.String }) {}
 export class RepeatInvalid extends Schema.TaggedError<RepeatInvalid>()("RepeatInvalid", { repeatOf: Schema.String }) {}
 export class NotDispatchable extends Schema.TaggedError<NotDispatchable>()("NotDispatchable", { claim: Schema.String, state: Schema.String }) {}
@@ -209,7 +215,7 @@ export type SpentClasses = Readonly<Record<string, number>>;
 
 export type Settlement =
   | { readonly outcome: "committed"; readonly value?: Schema.Json; readonly continuation?: Schema.Json; readonly classes?: SpentClasses }
-  | { readonly outcome: "rejected"; readonly retry?: Retry; readonly classes?: SpentClasses }
+  | { readonly outcome: "rejected"; readonly retry?: Retry; readonly classes?: SpentClasses; readonly cooldownUntil?: number }
   | { readonly outcome: "maybe_committed"; readonly cooldownUntil?: number };
 
 const attemptOfSettlement = (claim: string, settlement: Settlement): StoredAttempt => {
@@ -251,6 +257,8 @@ type ClaimRow = {
   readonly outcome: Outcome | null;
   readonly repeat_of: string | null;
 };
+
+type CoolingCall = { readonly account: string; readonly origin: string } & ({ readonly effect: "read" } | ({ readonly effect: "write" } & Pick<ClaimRow, "scope" | "operation" | "identity">));
 
 const claimOf = (row: ClaimRow): Claim => ({ id: row.id, account: row.account, scope: row.scope, operation: row.operation, state: row.state, outcome: row.outcome, repeatOf: row.repeat_of });
 
@@ -402,15 +410,19 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       return row;
     });
 
-  const unsentAsIs = encodeAttempt({ state: "not_sent", retry: "as_is" });
+  const [unsent, stopped] = [encodeAttempt({ state: "not_sent", retry: "as_is" }), encodeAttempt({ state: "rejected", retry: "as_is" })];
 
   const detached = (claim: string) =>
-    Effect.map(sql`UPDATE claim SET intent = NULL, repeat_of = NULL WHERE id = ${claim} AND state = 'released' AND attempt = ${unsentAsIs} RETURNING id`, (rows) => rows.length > 0);
+    Effect.map(sql`UPDATE claim SET intent = NULL, repeat_of = NULL WHERE id = ${claim} AND ((state = 'released' AND attempt = ${unsent}) OR (state = 'settled' AND attempt = ${stopped})) RETURNING id`, (rows) => rows.length > 0);
 
-  const cooling = (account: string, origin: string, now: number) =>
+  const cooling = (call: CoolingCall, now: number) =>
     Effect.gen(function* () {
-      const [row] = yield* sql<{ readonly until: number }>`SELECT until FROM cooldown WHERE account = ${account} AND origin = ${origin} AND until > ${now}`;
-      if (row !== undefined) return yield* new CoolingDown({ until: row.until });
+      const [row] = yield* sql<{ readonly until: number }>`SELECT until FROM cooldown WHERE account = ${call.account} AND origin = ${call.origin} AND until > ${now}`;
+      if (row === undefined) return;
+      if (call.effect === "read") return yield* new CoolingDown({ until: row.until });
+      const attempted = yield* sql`SELECT id FROM claim WHERE account = ${call.account} AND scope = ${call.scope} AND operation = ${call.operation} AND identity = ${call.identity}
+        AND json_extract(attempt, '$.cooldownUntil') > ${now} LIMIT 1`;
+      return yield* new CoolingDown({ until: row.until, ...(attempted.length === 0 ? {} : { attempted: true }) });
     });
 
   const admit = <G = never>(budgets: Budgets, admission: Admission, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
@@ -423,7 +435,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
           if (found !== undefined && !(yield* detached(found.id))) return resolved(found);
         }
         yield* opened(now);
-        yield* cooling(account, origin, now);
+        yield* cooling({ ...admission, identity: admission.identity ?? null }, now);
         const roles = reservationsOf(admission);
         const [primary] = roles;
         const budget = budgetFor(budgets, primary);
@@ -490,6 +502,9 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       ([row]) => Option.map(Option.fromNullishOr(row), ({ tool, attempt, settled_at }) => ({ tool, attempt: decodeAttempt(attempt), settledAt: settled_at })),
     );
 
+  const accountsOf = (scope: string, intent: string) =>
+    Effect.map(sql<{ readonly account: string }>`SELECT account FROM claim WHERE scope = ${scope} AND intent = ${intent} ORDER BY account`, (rows) => rows.map(({ account }) => account));
+
   const attemptsOf = (account: string, scope: string, tool: string, limit: number) =>
     Effect.map(
       sql<{ readonly id: string; readonly attempt: string }>`SELECT id, attempt FROM claim WHERE account = ${account} AND scope = ${scope} AND tool = ${tool} AND effect = 'write' ORDER BY created_at DESC, rowid DESC LIMIT ${limit}`,
@@ -530,15 +545,16 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const unknown = settlement.outcome === "maybe_committed";
+        const cooldownUntil = settlement.outcome === "committed" ? undefined : settlement.cooldownUntil;
         const [row] = yield* sql<{ readonly account: string; readonly origin: string; readonly outcome: Outcome | null }>`SELECT account, origin, outcome FROM claim
           WHERE id = ${claim} AND state = 'dispatched' AND (outcome IS NULL OR outcome = 'maybe_committed')`;
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
         yield* accounted(claim, result, now);
         if (settlement.outcome !== "maybe_committed" && settlement.classes !== undefined) yield* unspent(claim, row.account, settlement.classes);
-        yield* sql`UPDATE claim SET state = ${unknown ? "dispatched" : "settled"}, outcome = ${settlement.outcome}, settled_at = ${now}, attempt = ${encodeAttempt(attemptOfSettlement(claim, settlement))} WHERE id = ${claim}`;
+        yield* sql`UPDATE claim SET state = ${unknown ? "dispatched" : "settled"}, outcome = ${settlement.outcome}, settled_at = ${now}, attempt = ${encodeAttempt(attemptOfSettlement(claim, settlement), cooldownUntil)} WHERE id = ${claim}`;
         if (row.outcome === null) yield* freed(claim);
         yield* bumpFences(claim, row.account);
-        if (settlement.outcome === "maybe_committed" && settlement.cooldownUntil !== undefined) yield* coolDownIn(row.account, row.origin, settlement.cooldownUntil);
+        if (cooldownUntil !== undefined) yield* coolDownIn(row.account, row.origin, cooldownUntil);
         yield* sql`UPDATE occurrence SET consumed = ${now} WHERE claim = ${claim} AND consumed IS NULL`;
       }),
     );
@@ -569,8 +585,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const waited = (claim: string, now: number) =>
     Effect.gen(function* () {
-      const [row] = yield* sql<{ readonly account: string; readonly origin: string }>`SELECT account, origin FROM claim WHERE id = ${claim}`;
-      if (row !== undefined) yield* cooling(row.account, row.origin, now);
+      const [row] = yield* sql<CoolingCall>`SELECT account, origin, effect, scope, operation, identity FROM claim WHERE id = ${claim}`;
+      if (row !== undefined) yield* cooling(row, now);
     });
 
   const resume = <G = never>(claim: string, budget: Budgets, requests: number, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
@@ -688,7 +704,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       (rows) => rows.map(({ account, entity, epoch, open }) => ({ account, entity, epoch, open: open === 1 })),
     );
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, attemptsOf, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

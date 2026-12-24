@@ -81,7 +81,7 @@ describe("writes of a signed-in account through its Chrome", () => {
       return { first: first.value, sends: first.requests.send, again: again.value, more: again.requests };
     });
     const unknown = Object.fromEntries(replies.map((reply) => [reply, "OutcomeUnknown"]));
-    expect(seen).toEqual({ first: { ...unknown, refusal: "UpstreamChanged" }, sends: 6, again: { ...unknown, refusal: "rejected" }, more: {} });
+    expect(seen).toEqual({ first: { ...unknown, refusal: "UpstreamChanged" }, sends: 6, again: { ...unknown, refusal: "AttemptRejected" }, more: {} });
   }, 120_000);
 
   test("the same message through the other name of the tool is the earlier write, also after a restart", async () => {

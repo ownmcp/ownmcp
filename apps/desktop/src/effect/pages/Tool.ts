@@ -111,12 +111,19 @@ class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
           return client["catalog call"]({ tool, account, input: submission.input, ...(intentId === undefined ? {} : { intentId }) });
         }),
       );
-      return Effect.map(inTurnResult(call), (answer) =>
-        Result.map(answer, ({ result, attemptId }): Outcome | null => {
-          const receipt = intentId !== undefined && attemptId === undefined && isReceipt(result) ? result.outcome : null;
-          if (receipt === "committed") return repeatable("arrived");
-          answered(submission);
-          return receipt === null ? Outcome.Result({ text: JSON.stringify(result, null, 2) }) : null;
+      return Effect.map(
+        inTurnResult(call),
+        Result.match({
+          onFailure: (error): Result.Result<Outcome | null, CatalogError> => {
+            if (error._tag !== "AttemptRejected") return Result.fail(error);
+            answered(submission);
+            return Result.succeed(null);
+          },
+          onSuccess: ({ result, attemptId }) => {
+            if (intentId !== undefined && attemptId === undefined && isReceipt(result)) return Result.succeed(repeatable("arrived"));
+            answered(submission);
+            return Result.succeed(Outcome.Result({ text: JSON.stringify(result, null, 2) }));
+          },
         }),
       );
     };
@@ -146,7 +153,7 @@ class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
       const retried = refused ? yield* retry : null;
       if (retried !== null) return ran(retried);
       const sent = yield* send(newSubmission(key, account, fields, input, write || held !== null ? crypto.randomUUID() : undefined));
-      return ran(sent ?? failureOf({ _tag: "OutcomeUnknown" }, run));
+      return ran(sent ?? failureOf({ _tag: "AttemptRejected" }, run));
     });
   });
 }

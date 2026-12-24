@@ -518,7 +518,7 @@ export const signedOutMarkersOf: (input: RecipeDocument) => never[] | readonly [
 }[]];
 
 // @public (undocumented)
-export const statusErrorOf: (input: RecipeDocument, status: number) => "SignedOut" | "UpstreamChanged" | "RequestDenied" | "Cooldown" | undefined;
+export const statusErrorOf: (input: RecipeDocument, status: number) => "SignedOut" | "Cooldown" | "UpstreamChanged" | "RequestDenied" | undefined;
 
 // @public (undocumented)
 export const Task: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{

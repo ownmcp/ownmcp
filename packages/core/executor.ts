@@ -67,10 +67,14 @@ export class CommittedUnreadable extends Schema.TaggedError<CommittedUnreadable>
 
 export type DecodeFailure = UpstreamChanged | OriginDenied | Redirected | SessionChanged | SessionUnavailable | Throttled | Rejected | CommittedUnreadable;
 
-export interface Role<I, O> {
+export type WriteDecodeFailure = Exclude<DecodeFailure, OriginDenied | SessionUnavailable>;
+
+export interface Role<I, O, E = DecodeFailure> {
   request(input: I): SessionRequest;
-  decode(reply: SessionReply, input: I): Effect.Effect<O, DecodeFailure>;
+  decode(reply: SessionReply, input: I): Effect.Effect<O, E>;
 }
+
+export type WriteRole<I, O> = Role<I, O, WriteDecodeFailure>;
 
 export type Identity = { readonly _tag: "Subject"; readonly subject: string } | { readonly _tag: "Anonymous" };
 
@@ -107,7 +111,7 @@ export const listThenDetail = <I, K, O>(list: Role<I, ReadonlyArray<K>>, detail:
 export interface TokenThenWrite<I, T, O> {
   readonly live: Role<I, string>;
   readonly token: Role<I, T>;
-  readonly write: Role<{ readonly input: I; readonly token: T }, O>;
+  readonly write: WriteRole<{ readonly input: I; readonly token: T }, O>;
   readonly target: string;
 }
 

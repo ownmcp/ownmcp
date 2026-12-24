@@ -130,6 +130,7 @@ const missingPart = () => "A part of OwnMCP is missing. Install OwnMCP again on 
 
 const texts: Texts = {
   OutcomeUnknown: (_, { again, look }) => (look === undefined ? `OwnMCP got no answer. ${again} Quit and reopen OwnMCP if this keeps happening.` : `OwnMCP did not get an answer. ${look}`),
+  AttemptRejected: (_, { again }) => `Your earlier try was refused, so OwnMCP did not repeat it. ${again}`,
   UpstreamChanged: (_, { again, look }) => (look === undefined ? `OwnMCP could not read the answer, and updating OwnMCP can help if this stays. ${again}` : `OwnMCP could not read the answer from the site. ${look}`),
   Redirected: (_, { again, look }) => `The site sent OwnMCP to another page without giving an answer. ${look ?? again}`,
   SignedOut: () => "Your account is signed out right now. Sign in to your account so this tool works again.",
@@ -138,7 +139,10 @@ const texts: Texts = {
   SessionChanged: (_, { again }) => `The browser signed in to your account changed while this tool ran. ${again}`,
   SessionUnavailable: (_, { again }) => `OwnMCP could not reach the browser signed in to your account. ${again}`,
   RequestDenied: () => "The site refused what this tool asked for. Check on the site whether your account is allowed to do this.",
-  Cooldown: ({ until }) => `The site asked OwnMCP to slow down. ${at(until)}`,
+  Cooldown: ({ attempted, until }) =>
+    attempted === true
+      ? `The site asked OwnMCP to slow down, so check there whether your change arrived. If it is missing, you can try again at ${timeOf(until)}.`
+      : `The site asked OwnMCP to slow down. ${at(until)}`,
   RateLimited: (error) => {
     if ("until" in error) return `The limit for this kind of action has been reached. ${at(error.until)}`;
     return error.reason === "requestAllowance"

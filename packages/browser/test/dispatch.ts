@@ -6,7 +6,7 @@ import { type CookieHeader, ExecutorLease, fixedLease, type SessionRequest, Upst
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { ReadTool, WriteTool } from "@ownmcp/core/tool";
 import { FixtureSite } from "@ownmcp/fixture-site";
-import { Duration, Effect, Fiber, Layer, Option, Result, Schema, Semaphore } from "effect";
+import { Duration, Effect, Fiber, Layer, Option, Result, Schema, type Scope, Semaphore } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, decoded, fencedBy, grantedFor, limitsOf, session } from "../../core/test/dispatch.ts";
@@ -93,13 +93,30 @@ type Parts = {
   readonly spent: (kind: { readonly class: string; readonly route: string }) => Effect.Effect<number>;
   readonly claims: Effect.Effect<ReadonlyArray<{ readonly state: string; readonly outcome: string | null }>>;
   readonly closeTab: Effect.Effect<void>;
+  readonly afterPrepare: (work: Effect.Effect<void>) => Effect.Effect<void>;
+  readonly rebind: Effect.Effect<void>;
 };
 
 const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, CookieHeader>>, extra: Overrides, use: (parts: Parts) => Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const directory = yield* data;
+    const services = yield* Effect.context<FixtureSite | Scope.Scope>();
     const { site, browser, page, executor } = yield* signedInAt("/", undefined, extra);
     const fills: Array<string> = [];
+    let current = executor;
+    let prepared: Effect.Effect<void> = Effect.void;
+    const lease = {
+      acquire: () =>
+        Effect.sync(() => ({
+          ...current,
+          prepare: (request: SessionRequest) =>
+            Effect.tap(current.prepare(request), () => {
+              const work = prepared;
+              prepared = Effect.void;
+              return work;
+            }),
+        })),
+    };
     return yield* withJournal(
       path.join(directory, "dispatch.sqlite"),
       (journal) =>
@@ -114,7 +131,7 @@ const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, CookieHeader>>
               stream_show: mirroredRead(streamShow, site.origin, "stream.show", "/api/stream"),
             },
             { ...session, authorities: fencedBy(Effect.succeed(granted)) },
-          ).pipe(Effect.provideService(ExecutorLease, fixedLease(executor)), Effect.provideService(MirrorAnswers, fillsInto(fills)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+          ).pipe(Effect.provideService(ExecutorLease, lease), Effect.provideService(MirrorAnswers, fillsInto(fills)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
           return yield* use({
             site,
             page,
@@ -124,6 +141,17 @@ const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, CookieHeader>>
             spent: (kind) => Effect.map(Effect.orDie(journal.balances(account, budgetOf(), kind)), (balances) => balances.route.spent),
             claims: Effect.map(Effect.orDie(journal.claims), (all) => all.map(({ state, outcome }) => ({ state, outcome }))),
             closeTab: Effect.asVoid(Effect.orDie(browser.call("Target.closeTarget", { targetId: page.targetId }))),
+            afterPrepare: (work) =>
+              Effect.sync(() => {
+                prepared = work;
+              }),
+            rebind: Effect.orDie(
+              Effect.gen(function* () {
+                const next = yield* opened(browser, site.origin);
+                yield* signIn(next, "a");
+                current = yield* bound(browser, next.targetId, site.origin, undefined, extra);
+              }).pipe(Effect.provideContext(services)),
+            ),
           });
         }),
       { generation: "fresh" },
@@ -232,12 +260,12 @@ describe("the dispatcher over the Chrome executor", () => {
     expect(await run(switchedAndBack("account_checked"))).toEqual(switchedAway);
   }, 60_000);
 
-  test("a write whose account switches behind its last proof is refused by the site and settles as rejected, and a write for the first account then applies once", async () => {
+  test("a write whose account switches behind its last proof is refused by the site and settles as rejected, an equal write that waited for it sends nothing, and a write for the first account then applies once", async () => {
     const observed = await run(
       dispatching({ "x-csrf-token": { cookie: "csrf", transform: "raw" } }, { proof: (origin) => probeOn(origin, "/api/held") }, ({ site, page, call, claims }) =>
         Effect.gen(function* () {
           let proof = yield* site.hold("held", "before");
-          const writing = yield* Effect.forkChild(call("message_send", { text: "switched" }));
+          const writing = yield* Effect.forkChild(call("message_send", { text: "switched", intentId: "i-1" }));
           for (let passed = 0; passed < 3; passed++) {
             yield* proof.reached;
             const next = yield* site.hold("held", "before");
@@ -245,26 +273,90 @@ describe("the dispatcher over the Chrome executor", () => {
             proof = next;
           }
           yield* proof.reached;
+          const waiting = yield* Effect.forkChild(call("message_send", { text: "switched" }));
+          for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
           yield* signIn(page, "b");
           yield* proof.release;
           const switched = yield* Fiber.join(writing);
+          const waited = yield* Fiber.join(waiting);
           const afterSwitch = yield* site.count("send");
           yield* signIn(page, "a");
+          const again = yield* call("message_send", { text: "switched", intentId: "i-1" });
           const control = yield* call("message_send", { text: "control" });
-          return { switched, afterSwitch: { requests: afterSwitch.requests, effects: afterSwitch.effects }, control, claims: yield* claims, effects: (yield* site.count("send")).effects };
+          const sends = yield* site.count("send");
+          return { switched, waited, afterSwitch: { requests: afterSwitch.requests, effects: afterSwitch.effects }, again, control, claims: yield* claims, requests: sends.requests, effects: sends.effects };
         }),
       ),
     );
     expect(observed).toEqual({
       switched: { error: { _tag: "SessionChanged" } },
+      waited: { error: { _tag: "SessionChanged" } },
       afterSwitch: { requests: 1, effects: 0 },
+      again: { error: { _tag: "AttemptRejected" } },
       control: { reply: { status: 201 } },
       claims: [
         { state: "settled", outcome: "rejected" },
         { state: "settled", outcome: "committed" },
       ],
+      requests: 2,
       effects: 1,
     });
+  }, 60_000);
+
+  const stoppedAfterPrepare = (stop: (parts: Parts) => Effect.Effect<void>, mend: (parts: Parts) => Effect.Effect<void>) =>
+    dispatching({ "x-csrf-token": { cookie: "csrf", transform: "raw" } }, {}, (parts) =>
+      Effect.gen(function* () {
+        const { site, call, claims, afterPrepare } = parts;
+        const write = call("message_send", { text: "hello", intentId: "i-1" });
+        yield* afterPrepare(stop(parts));
+        const first = yield* write;
+        const before = (yield* site.count("send")).requests;
+        yield* mend(parts);
+        const again = yield* write;
+        const last = yield* write;
+        const sends = yield* site.count("send");
+        return { first, before, again, last, claims: yield* claims, requests: sends.requests, effects: sends.effects };
+      }),
+    );
+
+  const sentByTheRepeat = (error: ToolResultError) => ({
+    first: { error },
+    before: 0,
+    again: { reply: { status: 201 } },
+    last: { reply: { duplicateOf: expect.any(String), outcome: "committed" } },
+    claims: [
+      { state: "settled", outcome: "rejected" },
+      { state: "settled", outcome: "committed" },
+    ],
+    requests: 1,
+    effects: 1,
+  });
+
+  test("a write whose account signs out after the page prepared it sends nothing, and the same intent id sends once after the sign-in", async () => {
+    const signOut = ({ page }: Parts) => Effect.asVoid(Effect.orDie(page.evaluate(`fetch("/session", { method: "DELETE" }).then((response) => response.status)`)));
+    expect(await run(stoppedAfterPrepare(signOut, ({ page }) => Effect.asVoid(Effect.orDie(signIn(page, "a")))))).toEqual(sentByTheRepeat({ _tag: "SignedOut" }));
+  }, 60_000);
+
+  test("a write whose page moves to another origin after it prepared the write sends nothing to either, and the same intent id sends once from a page of the account", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { secondOrigin, secondOriginPaths } = yield* FixtureSite;
+        const move = ({ page }: Parts) =>
+          Effect.orDie(
+            Effect.andThen(
+              page.evaluate(`location.href = ${JSON.stringify(`${secondOrigin}/landing`)}`),
+              page.until(`location.origin === ${JSON.stringify(secondOrigin)} && document.readyState === "complete"`),
+            ),
+          ).pipe(Effect.asVoid);
+        const seen = yield* stoppedAfterPrepare(move, ({ rebind }) => rebind);
+        return { ...seen, second: (yield* secondOriginPaths).filter((path) => path !== "/landing" && path !== "/favicon.ico") };
+      }),
+    );
+    expect(observed).toEqual({ ...sentByTheRepeat({ _tag: "OriginDenied" }), second: [] });
+  }, 60_000);
+
+  test("a write whose tab closes after the page prepared it sends nothing, and the same intent id sends once from a new tab", async () => {
+    expect(await run(stoppedAfterPrepare(({ closeTab }) => Effect.andThen(closeTab, Effect.sleep(Duration.seconds(1))), ({ rebind }) => rebind))).toEqual(sentByTheRepeat({ _tag: "SessionUnavailable" }));
   }, 60_000);
 
   test.each(["bare-error", "refusal"] as const)("a write whose reply is a %s is neither settled as committed nor read as a session change", async (reply) => {
