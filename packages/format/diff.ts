@@ -1,6 +1,6 @@
 import { Effect, JsonPatch, JsonPointer, JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
 import type { ReplayCase } from "./cases.ts";
-import { type CompiledOperation, type CompiledRecipe, rolesOf, signedOutMarkersOf, type Task } from "./document.ts";
+import { type CompiledOperation, type CompiledRecipe, normalizeOrigin, probePartsOf, rolesOf, signedOutMarkersOf, type Task } from "./document.ts";
 import { eachValue, type Gap, type GapBudget, gapBudget, type Located, mapSchema, within } from "./inclusion.ts";
 import { continuationOf, runCase } from "./replay.ts";
 import { sameJson } from "./request.ts";
@@ -225,9 +225,16 @@ const delta = (direction: Direction, at: string, before: ReadonlySet<string>, af
   ...[...before].filter((entry) => !after.has(entry)).map((entry): Change => ({ level: "minor", direction, path: at, reason: `${lost} ${entry}` })),
 ];
 
+const publishedOf = (aliases: ReadonlyMap<string, string>) => new Map([...aliases].map(([alias, field]) => [field, alias]));
+
 const aliasChanges = (at: string, before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): ReadonlyArray<Change> => [
   ...[...before].filter(([alias, field]) => after.get(alias) !== field).map(([alias, field]): Change => ({ level: "major", direction: "input", path: `${at}/aliases/${JsonPointer.escapeToken(alias)}`, reason: `the candidate no longer reads the argument ${alias} as ${field}` })),
   ...[...after].filter(([alias, field]) => before.get(alias) !== field).map(([alias, field]): Change => ({ level: "minor", direction: "input", path: `${at}/aliases/${JsonPointer.escapeToken(alias)}`, reason: `the candidate reads the argument ${alias} as ${field}` })),
+  ...[...publishedOf(after)].flatMap(([field, alias]): ReadonlyArray<Change> => {
+    const earlier = publishedOf(before).get(field);
+    if (earlier === undefined || earlier === alias || before.get(alias) !== field || after.get(earlier) !== field) return [];
+    return [{ level: "major", direction: "input", path: `${at}/aliases/${JsonPointer.escapeToken(alias)}`, reason: `the candidate publishes the argument ${field} as ${alias} instead of ${earlier}` }];
+  }),
 ];
 
 const checked = ["subject", "outcomes", "condition", "evidence", "rows", "paging"] as const;
@@ -348,6 +355,31 @@ const operationChanges = (budget: GapBudget, released: CompiledRecipe, candidate
     ];
   });
 
+const requestParts = new Set(["query", "headers", "body", "slots"]);
+const signInOriginOf = ({ document, operations }: CompiledRecipe) => operations.get(document.auth.probe)?.origin ?? "";
+
+const identityPath = ({ document }: CompiledRecipe, origin: string, probe: string, part: string) => {
+  if (part !== "derived") return pointer(["operations", probe, ...(requestParts.has(part) ? ["request"] : []), part]);
+  const further = Object.keys(document.auth.origins ?? {}).find((declared) => normalizeOrigin(declared) === origin);
+  return pointer(["auth", ...(further === undefined ? [] : ["origins", further]), part]);
+};
+
+const identityChanges = (released: CompiledRecipe, candidate: CompiledRecipe): ReadonlyArray<Change> => {
+  if ([released, candidate].some(({ document }) => document.auth.kind === "anonymous")) return [];
+  const [left, right] = [signInOriginOf(released), signInOriginOf(candidate)];
+  const further = [...released.origins.keys()].filter((origin) => origin !== left && origin !== right && candidate.origins.has(origin));
+  return [[left, right] as const, ...further.map((origin) => [origin, origin] as const)].flatMap(([was, is]): ReadonlyArray<Change> => {
+    const [before, after]: ReadonlyArray<JsonObject | undefined> = [probePartsOf(released, was), probePartsOf(candidate, is)];
+    const probe = candidate.origins.get(is)?.probe;
+    if (before === undefined || after === undefined || probe === undefined) return [];
+    const [earlier, now] = [released.operations.get(probe), candidate.operations.get(probe)];
+    const reported = new Set(earlier === undefined ? [] : [...(earlier.origin === now?.origin ? [] : ["origin"]), ...(earlier.declaration.subject === now?.declaration.subject ? [] : ["subject"])]);
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+      .filter((part) => !reported.has(part) && !sameJson(own(before, part) ?? null, own(after, part) ?? null))
+      .map((part): Change => ({ level: "major", direction: "operation", path: identityPath(candidate, is, probe, part), reason: `the candidate changes ${part} in the request that asks ${is} who is signed in` }));
+  });
+};
+
 const checkpointChanges = (released: CompiledRecipe, candidate: CompiledRecipe): ReadonlyArray<Change> =>
   sameJson(released.document.auth.checkpoint ?? null, candidate.document.auth.checkpoint ?? null)
     ? []
@@ -386,7 +418,7 @@ export const diffRecipes = (released: CompiledRecipe, candidate: CompiledRecipe,
     return [...changed(contractChanges(budget, tool, left, right)), ...callerObservations(tool, released, candidate, cases), ...changed(tasks)];
   });
   const toolChanges = observed.flatMap((observation) => (observation._tag === "Change" ? [observation.change] : []));
-  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases), ...entityChanges(released, candidate), ...kindChanges(released, candidate), ...checkpointChanges(released, candidate), ...signedOutChanges(released, candidate)];
+  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases), ...identityChanges(released, candidate), ...entityChanges(released, candidate), ...kindChanges(released, candidate), ...checkpointChanges(released, candidate), ...signedOutChanges(released, candidate)];
   const omitted: ReadonlyArray<Note> = budget.omitted > 0 ? [{ path: "", reason: `the comparison omits ${budget.omitted} further gap paths after its budget of reported gaps` }] : [];
   const notes = [...observed.flatMap((observation) => (observation._tag === "Note" ? [observation.note] : [])), ...omitted];
   const outside = changes.length === 0 ? JsonPatch.get(normalDocument(released.document), normalDocument(candidate.document)) : [];
