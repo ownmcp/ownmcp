@@ -71,10 +71,10 @@ const history = async () => {
     await writeFile(path.join(registry, "README.md"), "Another text.\n");
     await commit("docs: Change the text");
   };
-  const intrude = async (keys: Ring, root: string) => {
+  const intrude = async (keys: Ring, roots: readonly string[]) => {
     const place = path.join(folder, "foreign");
     await cp(path.join(registry, "recipes"), path.join(place, "recipes"), { recursive: true });
-    await writeRoots(path.join(place, "roots"), [root]);
+    await writeRoots(path.join(place, "roots"), roots);
     const document = JSON.parse((await readFile(file, "utf8")).replaceAll("http://127.0.0.1:8788", "http://127.0.0.1:8789")) as { tools: Record<string, unknown> };
     document.tools["extra"] = document.tools["whoami"];
     await writeFile(path.join(place, "recipes", id, "recipe.json"), JSON.stringify(document));
@@ -83,10 +83,12 @@ const history = async () => {
     if (held === undefined) throw new Error("The foreign registry was not written.");
     await release({ tree, registry: place, sha256: sha256(bytesOf(held)), keys: { recipes: keys.recipes.signer, freshness: keys.freshness.signer }, now: now + 300 * 86_400_000 });
   };
-  const steal = () => intrude(ring, first);
+  const steal = () => intrude(ring, [first]);
   const squat = async () => {
     const other = ringOf();
-    await intrude(other, rootOf(1, other, [other.root[0], other.root[1]], now));
+    const by = [other.root[0], other.root[1]];
+    const start = rootOf(1, other, by, now);
+    await intrude(other, [start, rootOf(2, other, by, now, start)]);
   };
   const repair = async () => {
     const next: Ring = { ...ring, recipes: onlineKey(), freshness: onlineKey() };
