@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
 import { storeRows } from "../platform-engine.ts";
-import { type Answer, composed, composedBehindFront, continuationOf, field, heldOnce, idsOf, listIn } from "./harness.ts";
+import { type Answer, composed, composedBehindFront, continuationOf, field, heldOnce, idsOf, listIn, midweek } from "./harness.ts";
 
 const textsOf = ({ result }: Answer) => listIn(result, "messages").map((message) => field(message, "text"));
 
@@ -86,7 +86,7 @@ describe("reads of a signed-in account through its Chrome", () => {
   }, 120_000);
 
   test("at the limit of the read class a stored conversation still answers, and a fresh read and an unread page give RateLimited with no request", async () => {
-    const seen = await composed({}, async ({ call, limitReads, sent }) => {
+    const seen = await composed({ clock: midweek() }, async ({ call, limitReads, sent }) => {
       await call("get_conversation", { id: "c-1" });
       await limitReads(1);
       return sent(async () => ({

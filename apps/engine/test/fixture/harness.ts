@@ -7,7 +7,7 @@ import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Cause, type Clock, Effect, Exit, Layer, Logger, ManagedRuntime, Result, Schema, SubscriptionRef } from "effect";
 import { type CsrfOptions, FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { Operation } from "../../../../fixtures/site/state.ts";
-import { callAction, childEnvironment, childTarget, chromeEnrolment, cliChild, type CommitFailure, enrolled, entryProfiles, errorClassOf, evaluatedIn, type FixtureOptions, fixtureRecipes, grantOver, integration, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, sourceWith, stdioChild, testEndpoint, watching, withJournal } from "../platform-engine.ts";
+import { callAction, childEnvironment, childTarget, chromeEnrolment, cliChild, type CommitFailure, enrolled, entryProfiles, errorClassOf, evaluatedIn, type FixtureOptions, fixtureRecipes, grantOver, integration, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, shifted, sourceWith, stdioChild, testEndpoint, watching, withJournal } from "../platform-engine.ts";
 
 type Site = FixtureSite["Service"];
 
@@ -193,12 +193,19 @@ export const pausedCalls = () => {
   return { intercept, before: (matches: Stop["matches"]) => pause("before", matches), after: (matches: Stop["matches"]) => pause("after", matches) };
 };
 
-const platformEntry = path.join(import.meta.dir, "..", "platform-engine.ts");
+export const midweek = () => {
+  const time = shifted();
+  time.at("2100-03-10T10:00:00.000Z");
+  return time.clock;
+};
 
-const engineProcessAt = async (root: string, accounts: ReadonlyArray<string>) => {
+const engineEntry = path.join(import.meta.dir, "child", "engine.ts");
+
+const engineProcessAt = async (root: string, accounts: ReadonlyArray<string>, clock: Clock.Clock | undefined) => {
   const directory = temporary("ownmcp-fixture-endpoint-");
   const target = testEndpoint(directory);
-  const child = Bun.spawn([process.execPath, platformEntry, root, JSON.stringify(target), ...accounts], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  const ahead = clock === undefined ? 0 : clock.currentTimeMillisUnsafe() - Date.now();
+  const child = Bun.spawn([process.execPath, engineEntry, root, JSON.stringify(target), String(ahead), ...accounts], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
   const stop = async () => {
     child.kill("SIGKILL");
     await child.exited;
@@ -300,7 +307,7 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
     if (home === undefined) throw new Error("The engine has no entries for a child process.");
     return childEnvironment(home);
   };
-  let running = killable ? await engineProcessAt(root, accounts) : await engineAt(root, { accounts, clock, intercept, stores, home, recipe });
+  let running = killable ? await engineProcessAt(root, accounts, clock) : await engineAt(root, { accounts, clock, intercept, stores, home, recipe });
   const limited = async (key: "class" | "route" | "day", name: string | null, limit: number) => {
     const account = "a";
     const { limits } = Schema.decodeUnknownSync(LimitRows)(await callAction(running.target, "limit show", { account }));

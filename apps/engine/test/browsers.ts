@@ -499,7 +499,7 @@ const openEngine = async (root: string, clock: Clock.Clock, instrument?: Instrum
 
 const harnessClock = () => {
   const time = shifted();
-  time.at("2027-03-10T10:00:00.000Z");
+  time.at("2100-03-10T10:00:00.000Z");
   return time.clock;
 };
 

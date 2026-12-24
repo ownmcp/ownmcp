@@ -4,7 +4,7 @@ import path from "node:path";
 import { validateRecipe } from "@ownmcp/format/document";
 import { Effect, Result } from "effect";
 import { storeRows } from "../platform-engine.ts";
-import { composed, composedBehindFront, field, type Front, heldOnce, pausedCalls, recipeWithAuth, rewritten } from "./harness.ts";
+import { composed, composedBehindFront, field, type Front, heldOnce, midweek, pausedCalls, recipeWithAuth, rewritten } from "./harness.ts";
 
 const composes = (expression: string) => expression.includes("/api/compose") && expression.includes('"send":true');
 
@@ -57,7 +57,7 @@ describe("the origin rules of a signed-in account through its Chrome", () => {
   }, 120_000);
 
   test("a write that Chrome repeats on its own, after a 421, after a lost reply or after both, sends no more requests than it reserved, applies once, and is never reported as rejected", async () => {
-    const seen = await composed({}, async ({ call, sent, spent, site, outcomes }) => {
+    const seen = await composed({ clock: midweek() }, async ({ call, sent, spent, site, outcomes }) => {
       const measured = async (name: string, arm: Effect.Effect<void>) => {
         await call("whoami", {});
         const before = await spent();

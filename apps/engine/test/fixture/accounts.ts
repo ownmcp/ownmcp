@@ -64,7 +64,7 @@ describe("two accounts of one site, each in its own Chrome", () => {
 
   test("with a signed out at the site, its stored conversation answers with its own content and no request, a fresh, an unread and an expired one give SignedOut, and a call without an account asks for one", async () => {
     const time = shifted();
-    const start = Date.parse("2027-03-10T10:00:00.000Z");
+    const start = Date.parse("2100-03-10T10:00:00.000Z");
     time.at(new Date(start).toISOString());
     const seen = await composed({ accounts, clock: time.clock }, async ({ call, inTabs, sent }) => {
       await each((account) => call("get_conversation", { id: "c-1" }, account));
