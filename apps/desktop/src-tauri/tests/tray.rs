@@ -271,8 +271,12 @@ impl Tray {
             .unwrap_or_else(|error| panic!("the menu refused a click: {error}"));
     }
 
+    fn icon(&self) -> PathBuf {
+        PathBuf::from(self.text("IconThemePath")).join(format!("{}.png", self.text("IconName")))
+    }
+
     fn marked(&self) -> bool {
-        let path = PathBuf::from(self.text("IconThemePath")).join(format!("{}.png", self.text("IconName")));
+        let path = self.icon();
         let file = std::fs::File::open(&path).unwrap_or_else(|error| panic!("the menu bar icon {} cannot be read: {error}", path.display()));
         let mut reader = png::Decoder::new(BufReader::new(file))
             .read_info()
@@ -558,6 +562,7 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
         (tray.state() == "Engine running").then_some(())
     });
     assert!(!tray.marked(), "the menu bar icon keeps the stop mark after the restart");
+    let icon = tray.icon();
 
     let before = desk.seen().len();
     desk.drive("pause");
@@ -610,6 +615,7 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
     until(Duration::from_secs(15), "running engine after the pause", || {
         (tray.state() == "Engine running").then_some(())
     });
+    assert_eq!(tray.icon(), icon, "the shell replaced the menu bar icon while its mark stayed the same");
 
     desk.drive("hide");
     until(FOCUS, "hidden window", || (!desk.viewable()).then_some(()));

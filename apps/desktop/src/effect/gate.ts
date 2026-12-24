@@ -188,19 +188,30 @@ const checks: Checks = {
     };
     const sidebar = document.querySelector('[data-slot="sidebar-container"]')?.getBoundingClientRect().width ?? null;
     const open = extent();
+    const collapsed = new Promise<void>((resolve) => {
+      const watcher = new MutationObserver(() => {
+        if (sidebarState() !== "collapsed") return;
+        watcher.disconnect();
+        resolve();
+      });
+      watcher.observe(document.body, { subtree: true, attributeFilter: ["data-state"] });
+      setTimeout(resolve, 2_000);
+    });
     document.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.click();
-    const frames: Array<ReturnType<typeof extent>> = [];
-    const started = performance.now();
-    do {
-      await frame();
-      frames.push(extent());
-    } while (performance.now() - started < 2_000 && (frames.length < 2 || document.getAnimations().length > 0));
+    await collapsed;
+    const motions = document.getAnimations();
+    for (const motion of motions) {
+      motion.pause();
+      motion.currentTime = Number(motion.effect?.getComputedTiming().endTime ?? 0) / 2;
+    }
+    const halfway = extent();
+    for (const motion of motions) motion.finish();
     const closed = extent();
     const strictly = (value: number, a: number, b: number) => value > Math.min(a, b) && value < Math.max(a, b);
-    const between = frames.filter((at) => strictly(at.x, open.x, closed.x) && strictly(at.width, open.width, closed.width)).length;
+    const between = strictly(halfway.x, open.x, closed.x) && strictly(halfway.width, open.width, closed.width) ? 1 : 0;
     await setSidebar("expanded");
     await until(() => document.getAnimations().length === 0, 2_000);
-    return { reduced: matchMedia("(prefers-reduced-motion: reduce)").matches, sidebar, open, closed, frames: frames.length, between };
+    return { reduced: matchMedia("(prefers-reduced-motion: reduce)").matches, sidebar, open, halfway, closed, motions: motions.length, between };
   },
 
   "prepare-reopen": async () => {

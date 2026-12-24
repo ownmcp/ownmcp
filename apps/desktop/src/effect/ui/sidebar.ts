@@ -47,8 +47,8 @@ const MOBILE_QUERY = "(max-width: 767px)"
 
 const SidebarMessage = UiSchema.TaggedEnum({
   ClickedToggle: {},
-  PressedShortcut: {},
-  ChangedViewport: { mobile: Schema.Boolean },
+  PressedShortcut: { inside: Schema.Boolean },
+  ChangedViewport: { mobile: Schema.Boolean, inside: Schema.Boolean },
   DismissedMobile: {},
   ChoseLink: {},
   ChoseOpenLink: { plain: Schema.Boolean },
@@ -65,22 +65,9 @@ const SidebarEvents = UiSchema.TaggedEnum({
   ChoseOpenLink: {}
 })
 
-type WatchedEvent =
-  | { readonly _tag: "Shortcut" }
-  | { readonly _tag: "Viewport"; readonly mobile: boolean }
+type WatchedEvent = ({ readonly _tag: "Shortcut" } | { readonly _tag: "Viewport"; readonly mobile: boolean }) & { readonly inside: boolean }
 
 const SIDEBAR_PARTS = "[data-slot=sidebar], [data-slot=sidebar-edge]"
-
-const restoreFocus = (node: HTMLElement, frames: number): void => {
-  if (frames === 0) return
-  requestAnimationFrame(() => {
-    if (document.activeElement === null || document.activeElement === document.body) {
-      node.querySelector<HTMLElement>("[data-sidebar=trigger]")?.focus()
-    } else if (!node.querySelector("[data-sidebar=trigger]")?.contains(document.activeElement)) {
-      restoreFocus(node, frames - 1)
-    }
-  })
-}
 
 /** Watches the window for the shortcut and the viewport for the mobile breakpoint. */
 const WatchSidebar = Mount.makeStream("WatchSidebar", {}, (node: HTMLElement) =>
@@ -88,26 +75,24 @@ const WatchSidebar = Mount.makeStream("WatchSidebar", {}, (node: HTMLElement) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         const media = window.matchMedia(MOBILE_QUERY)
-        let held: Element | null = null
+        let held: Element | null = document.activeElement?.closest(SIDEBAR_PARTS) ? document.activeElement : null
         const onFocusIn = (event: FocusEvent) => {
           held = event.target instanceof Element && event.target.closest(SIDEBAR_PARTS) !== null ? event.target : null
         }
         const onPointerDown = (event: PointerEvent) => {
           if (!(event.target instanceof Element && event.target.closest(SIDEBAR_PARTS) !== null)) held = null
         }
-        const offer = (event: WatchedEvent) => {
+        const inside = () => {
           const focused = document.activeElement
-          const inside = held !== null && (focused === null || focused === document.body || held === focused)
-          Queue.offerUnsafe(queue, event)
-          if (inside) restoreFocus(node, 10)
+          return held !== null && (focused === null || focused === document.body || held === focused)
         }
         const onMedia = () => {
-          if (window.innerWidth > 0) offer({ _tag: "Viewport", mobile: media.matches })
+          if (window.innerWidth > 0) Queue.offerUnsafe(queue, { _tag: "Viewport", mobile: media.matches, inside: inside() })
         }
         const onKeyDown = (event: KeyboardEvent) => {
           if (event.key === SIDEBAR_KEYBOARD_SHORTCUT && (event.metaKey || event.ctrlKey)) {
             event.preventDefault()
-            offer({ _tag: "Shortcut" })
+            Queue.offerUnsafe(queue, { _tag: "Shortcut", inside: inside() })
           }
         }
         media.addEventListener("change", onMedia)
@@ -153,21 +138,26 @@ export const SidebarProvider = Html.component({
 }).make({
   init: ({ props }) => ({ open: props.open ?? props.defaultOpen ?? true, openMobile: false, openedWith: null, mobile: window.innerWidth > 0 && window.matchMedia(MOBILE_QUERY).matches }),
   update: ($, message) => {
-    const toggle = () => {
+    const focusTrigger = HtmlCommand.focus(Trigger, () => SidebarMessage.Focused())
+    const toggle = (inside: boolean) => {
       if ($.model.mobile) {
         const openMobile = !sheetOpen($.model, $.props)
-        return $.evolve({ openMobile, openedWith: $.props.closeOn ?? null }).run(openMobile ? HtmlCommand.focus(Sheet, () => SidebarMessage.Focused()) : HtmlCommand.focus(Trigger, () => SidebarMessage.Focused()))
+        return $.evolve({ openMobile, openedWith: $.props.closeOn ?? null }).run(openMobile ? HtmlCommand.focus(Sheet, () => SidebarMessage.Focused()) : focusTrigger)
       }
       const open = !($.props.open ?? $.model.open)
       saveState(open)
-      return $.evolve({ open }).emit(SidebarEvents.Changed({ open }))
+      const next = $.evolve({ open })
+      return (inside && !open ? next.run(focusTrigger) : next).emit(SidebarEvents.Changed({ open }))
     }
-    const closeSheet = () => $.evolve({ openMobile: false }).run(HtmlCommand.focus(Trigger, () => SidebarMessage.Focused()))
+    const closeSheet = () => $.evolve({ openMobile: false }).run(focusTrigger)
     return SidebarMessage.match(message, {
-      ClickedToggle: toggle,
-      PressedShortcut: toggle,
-      ChangedViewport: ({ mobile }) => $.evolve({ mobile, openMobile: mobile ? $.model.openMobile : false }),
-      DismissedMobile: () => $.evolve({ openMobile: false }).run(HtmlCommand.focus(Trigger, () => SidebarMessage.Focused())),
+      ClickedToggle: () => toggle(false),
+      PressedShortcut: ({ inside }) => toggle(inside),
+      ChangedViewport: ({ mobile, inside }) => {
+        const next = $.evolve({ mobile, openMobile: mobile ? $.model.openMobile : false })
+        return inside && mobile !== $.model.mobile ? next.run(focusTrigger) : next
+      },
+      DismissedMobile: closeSheet,
       ChoseLink: () => ($.model.mobile ? closeSheet() : $.model),
       ChoseOpenLink: ({ plain }) => ($.model.mobile ? closeSheet() : plain ? $.evolve({}).emit(SidebarEvents.ChoseOpenLink()) : $.model),
       Focused: () => $.model
@@ -185,7 +175,7 @@ export const SidebarProvider = Html.component({
         b.onMount(
           WatchSidebar().pipe(
             Mount.map((event) =>
-              event._tag === "Shortcut" ? SidebarMessage.PressedShortcut() : SidebarMessage.ChangedViewport({ mobile: event.mobile })
+              event._tag === "Shortcut" ? SidebarMessage.PressedShortcut({ inside: event.inside }) : SidebarMessage.ChangedViewport({ mobile: event.mobile, inside: event.inside })
             )
           )
         )),
