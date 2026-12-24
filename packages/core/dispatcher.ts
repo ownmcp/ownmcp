@@ -456,6 +456,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
 
     const kept = (claim: string) => Effect.orDie(journal.account(claim, "outcomeUnknown"));
 
+    const cutOff = (claim: string) => Effect.ignore(Effect.catchTag(journal.settle(claim, { outcome: "maybe_committed" }, "outcomeUnknown"), "NotSettleable", () => journal.release(claim, "outcomeUnknown")));
+
     const handedOff = <A, E, R>(claim: string, send: Effect.Effect<A, E, R>, occurrence?: Occurrence, tool?: string) =>
       Effect.suspend(() => {
         let started = false;
@@ -543,7 +545,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const claim = admitted.success.claim.id;
         return yield* leased(binding, claim, (gate, spent) =>
           Effect.gen(function* () {
-            const ran = yield* sorted(handedOff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate))).pipe(Effect.onError(() => kept(claim)));
+            const ran = yield* sorted(handedOff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate)));
             const end = yield* Clock.currentTimeMillis;
             if (Result.isSuccess(ran)) {
               yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
@@ -572,7 +574,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
             yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), historyOf(ran.failure));
             return yield* Effect.fail(toolErrorOf(ran.failure, networkUnavailable));
           }),
-        );
+        ).pipe(Effect.onError(() => cutOff(claim)));
       });
 
     const dispatched = (tool: string, binding: WriteBinding, claim: string, content: Schema.JsonObject, gate: Executor, spent: () => SpentClasses | undefined) =>

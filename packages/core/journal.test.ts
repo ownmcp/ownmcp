@@ -432,6 +432,47 @@ describe("dispatch marker and fences", () => {
     );
   });
 
+  test("a read and a write claimed and never sent give back their places and day units at the next start, and only the write resumes, in the room that is left", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const budget = budgetOf({ routeLimit: 3 });
+          const read = readOf({ route: "send", requests: 1 });
+          const write = writeOf({ intent: "i-1", requests: 2 });
+          const spent = (journal: Journal) => Effect.map(journal.balances("account-a", budget, names), ({ route, day }) => ({ route: route.spent, day: day.spent }));
+          const [before, claim] = yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                yield* journal.admit(budget, read);
+                const { claim } = yield* journal.admit(budget, write);
+                return [yield* spent(journal), claim.id] as const;
+              }),
+            fresh,
+          );
+          const after = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* journal.recover;
+              const recovered = yield* spent(journal);
+              yield* Effect.forEach([1, 2], () => Effect.flatMap(journal.admit(budget, read), ({ claim }) => Effect.andThen(journal.handoff(claim.id, journal.spend(claim.id)), journal.settle(claim.id, { outcome: "committed" }, "succeeded"))));
+              const entry = yield* journal.admit(budget, write);
+              const refused = yield* Effect.flip(journal.resume(claim, budget, 2));
+              yield* advance(60_000);
+              yield* journal.resume(claim, budget, 2);
+              const resumed = yield* spent(journal);
+              yield* sent(journal, claim);
+              return { recovered, entry: [entry._tag, entry.claim.id === claim], refused, resumed, again: (yield* Effect.flip(sent(journal, claim)))._tag };
+            }),
+          );
+          expect({ before, after }).toMatchObject({
+            before: { route: 3, day: 3 },
+            after: { recovered: { route: 0, day: 0 }, entry: ["Resumed", true], refused: { _tag: "LimitReached", key: "route", resetAt: start + 60_000 }, resumed: { route: 2, day: 4 }, again: "NotDispatchable" },
+          });
+        }),
+      ),
+    );
+  });
+
   test("recovery frees an unsettled slot 60 s after its stamp and moves the fence past every epoch read before it", async () => {
     await scratch((file) =>
       runAt(
