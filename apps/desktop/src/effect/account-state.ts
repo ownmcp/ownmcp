@@ -6,7 +6,7 @@ import { cn } from "./ui/utils.ts";
 
 export type AccountChange = "resume" | "pause" | "disconnect";
 
-export type ShownState = AccountState | "removing";
+export type ShownState = AccountState | "removing" | "signingIn" | "notConnected";
 
 const states: Readonly<Record<ShownState, { readonly word: string; readonly dot: string; readonly inUse: boolean | null; readonly turn: number }>> = {
   active: { word: "Connected", dot: "bg-success", inUse: true, turn: 0 },
@@ -14,14 +14,31 @@ const states: Readonly<Record<ShownState, { readonly word: string; readonly dot:
   checkpoint: { word: "Check needed", dot: "bg-destructive", inUse: true, turn: 1 },
   signedOut: { word: "Signed out", dot: "bg-destructive", inUse: true, turn: 2 },
   disconnected: { word: "Disconnected", dot: "bg-muted-foreground", inUse: null, turn: 4 },
-  removing: { word: accountCopy.removingState, dot: "bg-muted-foreground", inUse: null, turn: 5 },
-  deleting: { word: "Deleting", dot: "bg-muted-foreground", inUse: null, turn: 6 },
-  unsupported: { word: "Not supported", dot: "bg-muted-foreground", inUse: null, turn: 7 },
+  signingIn: { word: "Signing in", dot: "bg-muted-foreground", inUse: null, turn: 5 },
+  notConnected: { word: "Not connected", dot: "bg-muted-foreground", inUse: null, turn: 6 },
+  removing: { word: accountCopy.removingState, dot: "bg-muted-foreground", inUse: null, turn: 7 },
+  deleting: { word: "Deleting", dot: "bg-muted-foreground", inUse: null, turn: 8 },
+  unsupported: { word: "Not supported", dot: "bg-muted-foreground", inUse: null, turn: 9 },
 };
 
 export const wordOf = (state: ShownState) => states[state].word;
 
 export const firstOf = <S extends ShownState>(held: ReadonlyArray<S>) => held.toSorted((left, right) => states[left].turn - states[right].turn)[0];
+
+export type NextStep = "resume" | "signIn" | "open" | "connect";
+
+export const nextSteps: Readonly<Record<ShownState, NextStep | null>> = {
+  active: null,
+  paused: "resume",
+  checkpoint: "open",
+  signedOut: "signIn",
+  disconnected: "connect",
+  signingIn: null,
+  notConnected: null,
+  removing: null,
+  deleting: null,
+  unsupported: null,
+};
 
 export const inUse = (state: ShownState) => states[state].inUse;
 
