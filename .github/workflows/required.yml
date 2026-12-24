@@ -2,7 +2,7 @@ name: required
 
 on:
   workflow_run:
-    workflows: [ci, dependency review, release]
+    workflows: [ci, dependency review, platform, release]
     types: [requested, in_progress, completed]
 
 permissions: {}
@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   required:
     name: required verdict
-    if: (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.head_branch == github.event.repository.default_branch) && (github.event.action != 'in_progress' || github.event.workflow_run.run_attempt > 1) && (github.event.action != 'requested' || github.event.workflow_run.name == 'ci') && (github.event.workflow_run.name != 'release' || startsWith(github.event.workflow_run.head_branch, 'train/'))
+    if: (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.head_branch == github.event.repository.default_branch) && (github.event.action != 'in_progress' || github.event.workflow_run.run_attempt > 1) && (github.event.action != 'requested' || github.event.workflow_run.name == 'ci') && (github.event.workflow_run.name != 'release' || startsWith(github.event.workflow_run.head_branch, 'train/')) && (github.event.workflow_run.name != 'platform' || github.event.workflow_run.event == 'push' || startsWith(github.event.workflow_run.head_branch, 'train/'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
