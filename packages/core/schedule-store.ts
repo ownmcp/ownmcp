@@ -215,6 +215,9 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
 
   const show = (account: string) => Effect.flatMap(generation, (stamp) => Effect.flatMap(load(account), (state) => viewOf(stamp, account, state)));
 
+  const saved = (account: string) =>
+    Effect.flatMap(generation, (stamp) => Effect.flatMap(load(account), (state) => (state.revision === 0 ? Effect.succeedNone : Effect.asSome(viewOf(stamp, account, state)))));
+
   const ruleChange = (stamp: string, actor: Actor, account: string, state: State, current: StoredRule, value: string, action: "setRule" | "restore", reverses: string | null) =>
     Effect.gen(function* () {
       const history = yield* historyOf(account, current.id, current.value, value);
@@ -327,7 +330,7 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
   const pairOf = (change: string) =>
     Effect.map(sql<{ readonly prior: string; readonly next: string }>`SELECT prior, next FROM schedule_pair WHERE change = ${change}`, ([row]) => row);
 
-  return { show, setRule, replace, off, restore, receipts, pairOf };
+  return { show, saved, setRule, replace, off, restore, receipts, pairOf };
 };
 
 export type ScheduleStore<R, I> = ReturnType<typeof makeScheduleStore<R, I>>;

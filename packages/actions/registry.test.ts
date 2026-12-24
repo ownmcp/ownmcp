@@ -108,6 +108,8 @@ describe("the audience of each action", () => {
       "schedule off": desktop,
       "limit show": desktop,
       "limit set": desktop,
+      "settings export": owner,
+      "settings import": owner,
       "activity list": desktop,
       "activity device": owner,
       "storage show": desktop,
