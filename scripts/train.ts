@@ -88,8 +88,8 @@ export const build = async (depot: Depot, goes: readonly Go[], day: string): Pro
   const taken = (await $`git ls-remote ${remote} ${`refs/heads/${trainPrefix}${day}-*`}`.cwd(folder).text()).split("\n").map((line) => Number(/-(\d+)$/u.exec(line)?.[1] ?? 0));
   const branch = `${trainPrefix}${day}-${Math.max(0, ...taken) + 1}`;
   await $`git push -q ${remote} ${`${train}:refs/heads/${branch}`}`.cwd(folder);
-  const body = ["I test these pull requests together on macOS. I do not merge this one.", "", ...steps.map(({ head }) => `- ${numbered(head)} at ${head}`), ""].join("\n");
-  const opened = await post(`repos/${repo}/pulls`, { title: `test(macos): Run ${branch}`, head: branch, base, draft: true, body }).catch(async (error: unknown) => {
+  const body = ["I test these pull requests together. I do not merge this one.", "", ...steps.map(({ head }) => `- ${numbered(head)} at ${head}`), ""].join("\n");
+  const opened = await post(`repos/${repo}/pulls`, { title: `test(checks): Run ${branch}`, head: branch, base, draft: true, body }).catch(async (error: unknown) => {
     await $`git push -q ${remote} --delete ${branch}`.cwd(folder);
     throw error;
   });

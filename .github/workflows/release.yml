@@ -27,6 +27,7 @@ defaults:
 jobs:
   inputs:
     name: macOS package inputs
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'member/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -426,7 +427,7 @@ jobs:
 
   package_windows:
     name: package windows-latest
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'member/'))
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -438,7 +439,7 @@ jobs:
 
   package_linux:
     name: package ubuntu-latest
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'member/'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
