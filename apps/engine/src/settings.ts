@@ -34,6 +34,7 @@ export type BalancesOf = (account: string, budget: Budget, names: Names, at: num
 
 export interface Settings {
   readonly use: <A, E, R>(account: string, work: (stores: Stores) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R>;
+  readonly targets: (account: string) => Effect.Effect<Option.Option<ReadonlyArray<LimitTarget>>>;
   readonly permitted: <A, E, R>(account: string, work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly snapshot: (account: string) => Effect.Effect<Snapshot, StoreLocked | SqlError.SqlError>;
   readonly limits: (account: string) => Effect.Effect<ReadonlyArray<LimitRow>, StoreLocked | SqlError.SqlError | ShareExpired>;
@@ -41,7 +42,7 @@ export interface Settings {
 }
 
 export class SettingsStores extends Context.Reference<Settings>("ownmcp/engine/SettingsStores", {
-  defaultValue: () => ({ use: () => Effect.fail(storeLocked), permitted: (_, work) => work, snapshot: () => Effect.fail(storeLocked), limits: () => Effect.fail(storeLocked), activity: () => Effect.fail(storeLocked) }),
+  defaultValue: () => ({ use: () => Effect.fail(storeLocked), targets: () => Effect.succeedNone, permitted: (_, work) => work, snapshot: () => Effect.fail(storeLocked), limits: () => Effect.fail(storeLocked), activity: () => Effect.fail(storeLocked) }),
 }) {}
 
 const reader = { dataVersion, offsetAt, offsetChanges };
@@ -143,6 +144,7 @@ export const makeSettings = (device: SettingsDevice, limitsOf: (account: string)
       });
     const settings: Settings = {
       use,
+      targets: (account) => Effect.map(limitsOf(account), Option.map((limits) => targetsIn(account, limits))),
       limits: rowsOf,
       activity: (request, reader) => device.use((sql) => makeActivity(sql, Rule).page(request, reader)),
       permitted: (account, work) => permitOf(account).withPermits(1)(work),

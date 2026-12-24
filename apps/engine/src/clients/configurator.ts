@@ -1,7 +1,7 @@
 import { alias, type Connected, type FileOperation, type Launch, launchOf, type LocalClient, localClients, type ManagedReason, type ObservedKind, type Step, type System, type Undone } from "@ownmcp/actions/clients";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Context, Effect, Schema } from "effect";
-import { argumentAfter, argumentsText, commandOf, decodeDocument, entryText, fingerprintOf } from "./document.ts";
+import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, entryText, fingerprintOf, isSwitchedOff } from "./document.ts";
 import { asideOf, generationAt, identityOf, inodeOf, isRefusal, moveAside, type Observed, observe, publishVacant, removeFile, stage, stageOf } from "./files.ts";
 import type { Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, type Surroundings } from "./places.ts";
@@ -31,7 +31,7 @@ type Entry = { readonly [name: string]: Schema.Json };
 
 type Intended = { readonly launch: Launch; readonly entry: Entry; readonly fingerprint: string };
 
-type Seen = { readonly _tag: "Absent"; readonly directory: boolean } | { readonly _tag: "File"; readonly fingerprint: string | undefined; readonly outdated: boolean; readonly generation: string };
+type Seen = { readonly _tag: "Absent"; readonly directory: boolean } | { readonly _tag: "File"; readonly fingerprint: string | undefined; readonly entry: Schema.Json | undefined; readonly outdated: boolean; readonly generation: string };
 
 const sameDestination = (system: System, client: LocalClient) => (other: LocalClient) =>
   other.format.format === client.format.format && JSON.stringify(other.systems[system].destination) === JSON.stringify(client.systems[system].destination);
@@ -41,6 +41,11 @@ export const readersOf = (system: System, client: LocalClient) => localClients.f
 const observedOf = (outcome: string | undefined): ObservedKind => (outcome === "own_fingerprint" || outcome === "foreign_entry" ? outcome : "absent");
 
 const kindOf = (seen: Seen, fingerprint: string): ObservedKind => (seen._tag === "Absent" || seen.fingerprint === undefined ? "absent" : seen.fingerprint === fingerprint ? "own_fingerprint" : "foreign_entry");
+
+const launchFlags = ["--client-profile", "--installation"];
+
+const isServed = (entry: Schema.Json | undefined, { command, args }: Launch) =>
+  !isSwitchedOff(entry) && commandOf(entry) === command && argumentsOf(entry, launchFlags).length === args.length && launchFlags.every((flag) => argumentAfter(entry, flag) === argumentAfter({ args }, flag));
 
 const managed = (destination: string, reason: ManagedReason, step: Step) => ({ state: "client_managed" as const, destination, reason, step });
 
@@ -57,7 +62,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     if (observed._tag === "Unreadable") return Effect.fail({ _tag: "ConfigUnreadable" });
     const decoded = decodeDocument(client.format, new TextDecoder().decode(observed.bytes));
     if (decoded._tag === "Invalid") return Effect.fail({ _tag: "InvalidConfig", reason: decoded.reason });
-    return Effect.succeed({ _tag: "File", fingerprint: decoded.entry === undefined ? undefined : fingerprintOf(decoded.entry), outdated: isOutdated(decoded.entry), generation: observed.generation });
+    return Effect.succeed({ _tag: "File", fingerprint: decoded.entry === undefined ? undefined : fingerprintOf(decoded.entry), entry: decoded.entry, outdated: isOutdated(decoded.entry), generation: observed.generation });
   };
 
   const look = (client: LocalClient, file: string) => Effect.flatMap(observe(file), (observed) => seenOf(client, observed));
@@ -95,10 +100,11 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const unresolvedOf = (operation: Operation, step: Step) => ({ state: "unresolved" as const, operation: operation.id, destination: operation.path, observed: observedOf(operation.outcome), step });
 
-  const occupied = (client: LocalClient, destination: string, id: string, seen: Seen, wanted: Intended): Effect.Effect<Connected, CatalogError> =>
-    seen._tag === "File" && seen.outdated
-      ? settle(id, "replacement", Effect.succeed(managed(destination, "replacement", argumentsStep(client, wanted))))
-      : settle(id, "name_in_use", Effect.fail<CatalogError>({ _tag: "NameInUse" }));
+  const occupied = (client: LocalClient, destination: string, id: string, seen: Seen, wanted: Intended): Effect.Effect<Connected, CatalogError> => {
+    if (seen._tag === "File" && seen.outdated) return settle(id, "replacement", Effect.succeed(managed(destination, "replacement", argumentsStep(client, wanted))));
+    if (seen._tag === "File" && isServed(seen.entry, wanted.launch)) return settle(id, "already_configured", Effect.succeed({ state: "already_configured" as const, destination }));
+    return settle(id, "name_in_use", Effect.fail<CatalogError>({ _tag: "NameInUse" }));
+  };
 
   const publish = (client: LocalClient, planned: Planned, id: string, wanted: Intended, ready: Effect.Effect<void, CatalogError>): Effect.Effect<Connected, CatalogError> =>
     Effect.gen(function* () {

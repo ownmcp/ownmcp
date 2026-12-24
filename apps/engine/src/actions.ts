@@ -3,7 +3,7 @@ import type { AccountConnectRequest, AccountConnectState } from "@ownmcp/contrac
 import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountConnect, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountConnect, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
@@ -20,6 +20,7 @@ import { installedClients } from "./clients/detect.ts";
 import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedOverKnown } from "./policy.ts";
+import { exportSettings, importSettings } from "./portable-settings.ts";
 import { type ActionCaller, actionCaller, desktop, opensNothing, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
@@ -191,6 +192,8 @@ const handlers = {
   "schedule off": turnScheduleOff,
   "limit show": showLimit,
   "limit set": setLimit,
+  "settings export": () => exportSettings,
+  "settings import": importSettings,
   "activity list": listActivity,
   "activity device": () =>
     Effect.gen(function* () {
@@ -278,6 +281,8 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "schedule off": toolOf(scheduleOff, (request) => Effect.provideContext(handlers["schedule off"](request), services)),
   "limit show": toolOf(limitShow, (request) => Effect.provideContext(handlers["limit show"](request), services)),
   "limit set": toolOf(limitSet, (request) => Effect.provideContext(handlers["limit set"](request), services)),
+  "settings export": toolOf(settingsExport, () => Effect.provideContext(handlers["settings export"](), services)),
+  "settings import": toolOf(settingsImport, (request) => Effect.provideContext(handlers["settings import"](request), services)),
   "activity list": toolOf(activityList, (request) => Effect.provideContext(handlers["activity list"](request), services)),
   "activity device": toolOf(activityDevice, handlers["activity device"]),
   "storage show": toolOf(storageShow, () => Effect.provideContext(handlers["storage show"](), services)),

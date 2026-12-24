@@ -13,6 +13,7 @@
     "./errors": "./errors.ts",
     "./grant": "./grant.ts",
     "./labeled-line": "./labeled-line.ts",
+    "./portable-settings": "./portable-settings.ts",
     "./profile": "./profile.ts",
     "./result": "./result.ts",
     "./schedule": "./schedule.ts",

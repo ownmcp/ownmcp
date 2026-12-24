@@ -135,15 +135,21 @@ export const decodeDocument = (format: Format, text: string): Decoded => {
   return { _tag: "Decoded", entry: withoutDefaults(servers[alias]) };
 };
 
+export const isSwitchedOff = (entry: Json | undefined) => isObject(entry) && entry["enabled"] === false;
+
 export const commandOf = (entry: Json | undefined) => (isObject(entry) ? entry["command"] : undefined);
 
-export const argumentAfter = (entry: Json | undefined, flag: string) => {
+export const argumentsOf = (entry: Json | undefined, flags: ReadonlyArray<string>): ReadonlyArray<Json> => {
   const args: ReadonlyArray<Json> = isObject(entry) && Array.isArray(entry["args"]) ? entry["args"] : [];
-  const joined = `${flag}=`;
-  const at = args.findIndex((argument) => argument === flag || (typeof argument === "string" && argument.startsWith(joined)));
-  const found = args[at];
-  if (found === flag) return args[at + 1];
-  return typeof found === "string" ? found.slice(joined.length) : undefined;
+  return args.flatMap((argument) => {
+    const flag = typeof argument === "string" ? flags.find((name) => argument.startsWith(`${name}=`)) : undefined;
+    return flag === undefined || typeof argument !== "string" ? [argument] : [flag, argument.slice(flag.length + 1)];
+  });
+};
+
+export const argumentAfter = (entry: Json | undefined, flag: string) => {
+  const args = argumentsOf(entry, [flag]);
+  return args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
 };
 
 const canonical = (value: Json): Json => {
