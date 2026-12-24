@@ -531,7 +531,7 @@ test("Settings opens the access page of the desktop, and its saves write the des
 
 const pages = [
   { name: "Accounts", path: "/accounts", tags: ["account list", "integration actions"], content: (page: Page) => page.locator("[data-location]").getByText("alex-morgan", { exact: true }) },
-  { name: "an account", path: "/accounts/alex-morgan", tags: ["account list", "integration actions", "limit show"], content: (page: Page) => page.getByRole("region", { name: "Limits" }) },
+  { name: "an account", path: "/accounts/alex-morgan", tags: ["account list", "integration actions", "limit show", "schedule show"], content: (page: Page) => page.getByRole("region", { name: "Limits" }) },
   { name: "Assistants", path: "/assistants", tags: ["client list"], content: (page: Page) => page.getByRole("link", { name: /Claude Desktop/ }) },
   { name: "an assistant", path: "/assistant/claude-desktop", tags: ["client list", "client access"], content: (page: Page) => accountRow(page, "alex-morgan") },
   { name: "an integration of an assistant", path: "/assistant/claude-desktop/linkedin", tags: ["client list", "client access"], content: (page: Page) => page.getByRole("heading", { level: 2, name: "LinkedIn" }) },
@@ -582,6 +582,7 @@ for (const { name, path, tags, content } of pages) {
       await running(page);
       await expect(content(page)).toBeVisible();
       await expect(line(page)).toHaveCount(0);
+      await expect.poll(() => reads(page, tags)).toEqual(once);
       await settle(page);
       expect(await reads(page, tags)).toEqual(once);
     });
@@ -642,6 +643,7 @@ for (const { name, path, tags, content } of pages) {
       await page.goto(path);
       await running(page);
       await expect(content(page)).toBeVisible();
+      await expect.poll(() => reads(page, tags)).toEqual(once);
       await enter(page, "stopped");
       await expect(page.getByRole("alert")).toHaveText(stopped);
       await expect(content(page)).toBeVisible();

@@ -7,16 +7,19 @@ import { listKnownAccounts, readSite, Site } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
 import { inUse, removable, StateBadge, unmet } from "../account-state.ts";
 import { failureText, places } from "../catalog.ts";
+import { CopyButton, CopyText } from "../copy.ts";
+import { Hint } from "../hint.ts";
 import { AtSignIcon } from "../icons.ts";
 import { Limits } from "../limits.ts";
 import { Logo } from "../logo.ts";
+import { panel, row, status, texts } from "../panel.ts";
 import { RemovalContent } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
-import { Button, buttonVariants } from "../ui/button.ts";
+import { Times } from "../times.ts";
+import { buttonVariants } from "../ui/button.ts";
 import { Dialog, type DialogParts } from "../ui/dialog.ts";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon } from "../ui/icon.ts";
-import { CheckIcon, CopyIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
 import { cn } from "../ui/utils.ts";
 import { waitingOrFailure } from "./lines.ts";
@@ -65,6 +68,8 @@ const readAccount = (selector: string) =>
     return account === null ? Effect.succeed({ account, site: null }) : Effect.map(readSite(account.integration), (site) => ({ account, site }));
   });
 
+const leaving: ReadonlySet<string | null> = new Set(["use", "more", "limits", "times", "hint"]);
+
 const focusedPart = () => document.activeElement?.closest("[data-part]")?.getAttribute("data-part") ?? null;
 
 class ChangeAccount extends Command.Service<ChangeAccount>()("ownmcp/ChangeAccount", {
@@ -86,18 +91,6 @@ class ChangeAccount extends Command.Service<ChangeAccount>()("ownmcp/ChangeAccou
   );
 }
 
-class CopySelector extends Command.Service<CopySelector>()("ownmcp/CopySelector", {
-  args: { selector: Schema.String },
-  success: AccountMessage,
-}) {
-  static readonly layer = this.toLayer(({ selector }) =>
-    Effect.match(
-      Effect.tryPromise(() => navigator.clipboard.writeText(selector)),
-      { onFailure: () => AccountMessage.Copied({ done: false }), onSuccess: () => AccountMessage.Copied({ done: true }) },
-    ),
-  );
-}
-
 const Use = Html.ref("Account.use", "div");
 
 const Back = Html.ref("Account.back", "a");
@@ -108,14 +101,6 @@ const standing = (refusal: Model["refusal"], { account }: Found) => (refusal !==
 
 const named = (found: Found | null, pending: Model["pending"]) =>
   AccountEvents.Named({ label: found === null ? null : nameOf(found), removable: pending !== "disconnect" && found?.account != null && removable(found.account.state) });
-
-const panel = <Msg>(h: Html.H<Msg>) => h.div.class("bg-background divide-y overflow-hidden rounded-[10px] border");
-
-const row = <Msg>(h: Html.H<Msg>) => h.div.class("flex min-h-14 items-center gap-3 px-4 py-2");
-
-const texts = <Msg>(h: Html.H<Msg>) => h.div.class("flex min-w-0 grow flex-col");
-
-const status = <Msg>(h: Html.H<Msg>) => h.p.attr("role", "status").class("text-muted-foreground text-xs leading-4 text-pretty");
 
 const gone = <Msg>(h: Html.H<Msg>, dialog: DialogParts) =>
   Empty(h, { class: "max-md:px-0" }).children(
@@ -138,7 +123,7 @@ export const AccountNoDeps = Html.component({
       const evolved = $.evolve({ ...change, found, refusal: standing(change.refusal ?? refusal, found) }).emit(named(found, change.pending === undefined ? pending : change.pending));
       const settled = () => AccountMessage.Focused();
       if (found.account === null) return focused === null ? evolved : evolved.run(HtmlCommand.focus(Back, settled));
-      return (focused === "use" || focused === "more" || focused === "limits") && !removable(found.account.state) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
+      return leaving.has(focused) && !removable(found.account.state) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
     };
     const begin = (account: AccountList["accounts"][number], change: typeof Change.Type) =>
       $.evolve({ pending: change, late: false, refusal: null }).run(ChangeAccount.make({ account: account.selector, label: account.label, change }));
@@ -160,7 +145,7 @@ export const AccountNoDeps = Html.component({
         const answered: Found = { account: account === null ? null : { ...account, state: state ?? account.state }, site: null };
         return show(found ?? answered, focused, { unread: null, refusal: failure === null ? null : { change, text: failure }, pending: pending === change ? null : pending });
       },
-      ClickedCopy: () => $.evolve({ copied: null }).run(CopySelector.make({ selector: $.props.selector })),
+      ClickedCopy: () => $.evolve({ copied: null }).run(CopyText.make({ text: $.props.selector }).pipe(Command.map((done) => AccountMessage.Copied({ done })))),
       Copied: ({ done }) => $.evolve({ copied: done }),
       Focused: () => $,
     });
@@ -208,6 +193,7 @@ export const AccountNoDeps = Html.component({
                     ),
             ),
         account === null || site === null ? null : Limits(h, { key: `limits ${account.selector}`, props: { account: account.selector, state: account.state } }),
+        account === null || site === null ? null : Times(h, { key: `times ${account.selector}`, props: { account: account.selector, state: account.state, waits: waiting !== null } }),
         account === null
           ? null
           : h.section.key("details").attrs({ "aria-labelledby": "account-details", "data-part": "details" }).class("flex flex-col gap-2").children(
@@ -220,11 +206,12 @@ export const AccountNoDeps = Html.component({
                     status(h).children(copied === null ? null : copied ? accountCopy.copied : accountCopy.uncopied),
                   ),
                   h.p.class("selectable text-muted-foreground shrink-0 text-sm leading-5").attr("data-slot", "account-selector").children(account.selector),
-                  Button(h, { variant: "ghost", size: "icon-sm", onPress: AccountMessage.ClickedCopy() }).attr("aria-label", accountCopy.copy).children(Icon(h, copied === true ? CheckIcon : CopyIcon)),
+                  CopyButton(h, { label: accountCopy.copy, copied, onCopy: AccountMessage.ClickedCopy() }),
                 ),
               ),
             ),
         waitingOrFailure(h, found === null ? waiting : null, unread ?? refusal?.text ?? null),
+        use === null || site === null ? null : Hint(h, { key: "hint", props: { sentence: accountCopy.hint(site.label) } }),
         account === null ? null : RemovalContent(h, dialog, { label: account.label, site, waits: waiting !== null, onRemove: AccountMessage.ClickedRemove() }),
       );
     };
@@ -232,4 +219,4 @@ export const AccountNoDeps = Html.component({
   },
 });
 
-export const Account = AccountNoDeps.pipe(Component.provide([ChangeAccount.layer, CopySelector.layer]));
+export const Account = AccountNoDeps.pipe(Component.provide([ChangeAccount.layer, CopyText.layer]));
