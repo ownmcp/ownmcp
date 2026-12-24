@@ -25,6 +25,7 @@ import {
   verdict,
   within,
 } from "./harness.ts";
+import { listsNoSite } from "./no-sites.ts";
 import { stdioIn } from "./stdio-arguments.ts";
 
 await script(async () => {
@@ -128,6 +129,8 @@ await script(async () => {
       `exit ${shim.exitCode} after ${shim.ms} ms, answer ${JSON.stringify(answer)}`,
     );
   });
+
+  await row("the engine lists no site, also with recipes beside it and in its data directory", () => listsNoSite(engine));
 
   const daemonProcess = (env: Environment) => {
     const child = Bun.spawn([engine, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });

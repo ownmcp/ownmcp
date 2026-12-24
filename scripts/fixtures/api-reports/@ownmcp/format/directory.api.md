@@ -15,6 +15,12 @@ import { Schema } from 'effect';
 export const casesFile = "cases.json";
 
 // @public (undocumented)
+export const checkContents: (input: {
+    readonly recipe: Uint8Array | undefined;
+    readonly logo: Uint8Array | undefined;
+}) => Pick<CheckedDirectory, "refusals" | "recipe">;
+
+// @public (undocumented)
 export const checkDirectory: (directory: string) => Effect.Effect<{
     refusals: FileRefusal[];
     recipe: CompiledRecipe | undefined;

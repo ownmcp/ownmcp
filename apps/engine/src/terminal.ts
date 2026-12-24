@@ -2,7 +2,14 @@ import { Console, Effect } from "effect";
 
 const steering = /(?![\t\n])\p{Cc}|\p{Bidi_Control}/gu;
 
-const escaped = (part: unknown) => (typeof part === "string" ? part.replace(steering, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`) : part);
+const written = (character: string) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`;
+
+const escaped = (part: unknown) => (typeof part === "string" ? part.replace(steering, written) : part);
+
+export const oneLine = (text: string, length: number) => {
+  const line = text.replace(/[\p{Cc}\p{Zl}\p{Zp}]|\p{Bidi_Control}/gu, written);
+  return line.length > length ? `${line.slice(0, length)}...` : line;
+};
 
 export const escapingConsole = Effect.map(
   Console.Console,

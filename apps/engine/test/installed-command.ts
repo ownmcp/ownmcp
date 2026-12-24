@@ -8,6 +8,7 @@ import { version } from "../src/version.ts";
 import { givenBy } from "./client-entry.ts";
 import { buildEngine, type Environment, isolatedEnvironment, onFinish, open, requestLines, row, run, scratch, script, startDaemon, stopPid, tracked, until, verdict } from "./harness.ts";
 import { endAll, long, processCount, type Target, targets } from "./installed-targets.ts";
+import { listsNoSite } from "./no-sites.ts";
 import { dataIn, entryArguments, stdioIn } from "./stdio-arguments.ts";
 
 type Layout = {
@@ -360,6 +361,7 @@ const allRows = async (layout: Layout, env: Environment, sessions: boolean) => {
   await unavailableRows(layout, env);
   await incompleteRow(layout);
   await layout.stop();
+  await row(`${layout.label}: the engine lists no site, also with recipes beside it and in its data directory`, () => listsNoSite(layout.engine));
 };
 
 const relocated = async (target: Target): Promise<Layout | string> => {
