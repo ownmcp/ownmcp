@@ -31,7 +31,7 @@ export const catalog: {
                 readonly text: string;
             }[]];
             readonly read?: "schedule show" | "limit show" | "client access";
-            readonly reason?: "intentConflict";
+            readonly reason?: "intentConflict" | "accountDeleting" | "dataDeleting";
             readonly paths?: readonly string[];
         }) => {
             readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
@@ -480,7 +480,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
         }>>;
         readonly paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
         readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show", "client access"]>>;
-        readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict"]>>;
+        readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict", "accountDeleting", "dataDeleting"]>>;
     }>;
     readonly Cooldown: Schema.TaggedStruct<"Cooldown", {
         readonly attempted: Schema.optionalKey<Schema.Literal<true>>;
@@ -584,7 +584,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
     readonly details: Schema.Struct<{
         readonly paths: Schema.$Array<Schema.String>;
         readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show", "client access"]>>;
-        readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict"]>>;
+        readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict", "accountDeleting", "dataDeleting"]>>;
     }>;
     readonly class: Schema.Literal<"InputInvalid">;
     readonly code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "answer_unreadable" | "attempt_rejected" | "redirected" | "grant_denied" | "recipe_removed" | "result_too_large" | "account_paused" | "account_disconnected" | "account_required" | "cursor_expired" | "setting_refused" | "storage_full" | "store_locked" | "store_missing" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "not_saved" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable">;
@@ -647,7 +647,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
 export const errorMeta = "ownmcp/error";
 
 // @public (undocumented)
-export const InputInvalidReason: Schema.Literals<readonly ["intentConflict"]>;
+export const InputInvalidReason: Schema.Literals<readonly ["intentConflict", "accountDeleting", "dataDeleting"]>;
 
 // @public (undocumented)
 export type InputInvalidReason = typeof InputInvalidReason.Type;
