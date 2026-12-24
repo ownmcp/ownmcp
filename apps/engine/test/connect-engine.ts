@@ -33,13 +33,13 @@ type Shown = { readonly key: string; readonly folder: string; raised: number; re
 const origins = [...fixtureRecipe.origins.keys()];
 
 export const scriptedBrowser = (root: string) => {
-  const site = fixtureSite((request) => (request.operation === "stations" ? json(200, { viewer: "nobody", stations: [] }) : undefined));
+  const site = fixtureSite((request) => (script.refusing === true ? json(999, {}) : request.operation === "stations" ? json(200, { viewer: "nobody", stations: [] }) : undefined));
   const windows: Array<Shown> = [];
   const asked: Array<string> = [];
   const retired: Array<string> = [];
   const rested: Array<string> = [];
   const open = new Map<string, Shown | undefined>();
-  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; report?: SignInReport | "no answer" | undefined } = {};
+  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; report?: SignInReport | "no answer" | undefined; refusing?: boolean } = {};
   const leaving = new Map<string, Deferred.Deferred<void, SessionUnavailable>>();
   const through = (held: Gate | undefined) => held?.wait ?? Effect.void;
   const lease = Layer.effect(AccountLease)(
