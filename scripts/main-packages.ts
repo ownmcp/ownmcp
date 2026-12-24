@@ -148,7 +148,7 @@ const lastWhole = async (source: Source): Promise<Whole | undefined> => {
 };
 
 const wholeRuns = async (source: Source, read: OldestFirst<Commit>): Promise<OldestFirst<Commit>> => {
-  const others = Map.groupBy(await newestRuns(source, "per_page=3"), (run) => text(field(run, "head_sha"), "commit of a run"));
+  const others = Map.groupBy(await newestRuns(source, "per_page=10"), (run) => text(field(run, "head_sha"), "commit of a run"));
   for (const { sha } of read) others.delete(sha);
   const commits = await Promise.all([...others].map(async ([sha, runs]): Promise<Commit> => ({ sha, landed: time(field(field(runs[0], "head_commit"), "timestamp")), runs: await Promise.all(runs.map((run) => readRun(source, run))) })));
   return [...commits, ...read].toSorted((a, b) => a.landed - b.landed);

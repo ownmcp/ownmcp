@@ -41,7 +41,8 @@ const github = (id: number, jobs: readonly Job[], { attempt = 1, now = attempt, 
     if (url === "repos/ownmcp/ownmcp/pulls?state=open&base=main&per_page=100") return { body: open.map(({ branch, repository = "ownmcp/ownmcp" }, index) => ({ number: index + 1, head: { ref: branch, sha: `head of ${branch}`, repo: { full_name: repository } } })), next: undefined };
     const listed = open.find(({ branch }) => url === `repos/ownmcp/ownmcp/actions/runs?head_sha=head of ${branch}&event=pull_request&per_page=100`);
     if (listed) return { body: { workflow_runs: listed.runs.map(([name, status, conclusion = "success", run_attempt = 1], index) => ({ id: 800 + index, name, status, conclusion, run_attempt })) }, next: undefined };
-    const ofTrain = /^repos\/ownmcp\/ownmcp\/actions\/runs\/80\d\/attempts\/\d+\/jobs\?per_page=100$/u.test(url) ? open.find(({ lost }) => lost !== undefined)?.lost : undefined;
+    const [, index, tried] = /^repos\/ownmcp\/ownmcp\/actions\/runs\/80(\d)\/attempts\/(\d+)\/jobs\?per_page=100$/u.exec(url) ?? [];
+    const ofTrain = open.find(({ lost, runs }) => lost !== undefined && index !== undefined && (runs[Number(index)]?.[3] ?? 1) === Number(tried))?.lost;
     if (ofTrain !== undefined) return { body: { jobs: [{ id: 1, name: "check ubuntu-latest", conclusion: "success", steps: [{}] }, { id: ofTrain, name: "platform macos-latest", conclusion: "cancelled", steps: [] }] }, next: undefined };
     const check = Number(/^repos\/ownmcp\/ownmcp\/check-runs\/(\d+)\/annotations\?per_page=100$/u.exec(url)?.[1]);
     const list = annotations[check];
@@ -101,6 +102,7 @@ describe("the retry of a run that lost jobs before a runner took them", () => {
     ["the fourth attempt of a nightly run", { event: "schedule", pulls: [], attempt: 4 }, "given up"],
     ["a nightly run beside a train whose tests wait for a Mac", { event: "schedule", pulls: [], open: [{ branch: "feat/one", runs: [] }, { branch: "train/1", runs: [["platform", "queued"], ["release", "completed"]] }] }, "behind a train"],
     ["a nightly run beside a train that lost its Mac and is not started again yet", { event: "schedule", pulls: [], open: [{ branch: "train/1", runs: [["platform", "completed", "cancelled"], ["release", "completed"]], lost: 147519094673 }] }, "behind a train"],
+    ["a nightly run beside a train that lost its Mac in the fifth attempt", { event: "schedule", pulls: [], open: [{ branch: "train/1", runs: [["platform", "completed", "cancelled", 5]], lost: 147519094673 }] }, "behind a train"],
     ["a nightly run beside a train whose packages run", { event: "schedule", pulls: [], open: [{ branch: "train/1", runs: [["platform", "completed"], ["release", "in_progress"]] }] }, "behind a train"],
   ])("leaves %s alone", async (_, state, verdict) => {
     const { posted, run } = github(48078296798, lost, state);
