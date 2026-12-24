@@ -63,6 +63,11 @@ const networkUnavailable: CatalogError = { _tag: "NetworkUnavailable" };
 
 const refusedAt = (path: string, text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: [path] });
 
+const remaining = ({ account, held }: Registered) => {
+  if (held?._tag === "Deleting") return Effect.fail(refusedAt("/account", "This account is being deleted. A new sign-in adds a new account."));
+  return held?._tag === "Erased" ? Effect.fail(unknownAccount(account)) : Effect.void;
+};
+
 const refused = (error: CatalogError): Event => ({ _tag: "Refused", error });
 
 const endedByEngine: Event = { _tag: "Cancel", by: "engine" };
@@ -106,6 +111,8 @@ const publicationOf = (answer: Published | Confirmed): Event => {
 };
 
 const isFailing = (event: Event) => event._tag === "Refused" || (event._tag === "Found" && (event.finding._tag === "Nobody" || event.finding._tag === "Unknown"));
+
+const isNamed = (event: Event) => event._tag === "Refused" && event.error._tag === "InputInvalid";
 
 const isOver = ({ state }: Held) => state._tag === "Ended";
 
@@ -225,6 +232,10 @@ const make = Effect.gen(function* () {
         yield* closed(former);
         if ((yield* mirror.current)._tag === "Unavailable") yield* stores.ensure;
         yield* saved.inSettledTurn(account, Effect.void);
+        const row = yield* rowOf;
+        if (row !== undefined) yield* remaining(row);
+        if ((yield* fence.use((held) => held.pending)).some((held) => held.account === account)) return yield* Effect.fail(refusedAt("/account", "OwnMCP still deletes data of this account. Try again once that is done."));
+        if (row?.held?.connection !== connection) return yield* Effect.fail(sessionUnavailable);
         const identity = (yield* fence.use((held) => held.identities)).find((held) => held.account === account);
         if (identity === undefined) return yield* Effect.fail<CatalogError>({ _tag: "AccountIdentityUnverified" });
         yield* Effect.addFinalizer(() => resting);
@@ -235,7 +246,7 @@ const make = Effect.gen(function* () {
         return finding._tag === "Expected" ? Effect.map(fence.use((held) => held.compared(account, finding.person)), (comparison) => besideSaved(account, finding, comparison)) : Effect.succeed(finding);
       },
       publish: (person) => Effect.map(saved.confirm(account, connection, "one", person), publicationOf),
-      event: (event) => (isFailing(event) ? Effect.match(rowOf, { onFailure: () => event, onSuccess: (row) => (row?.held?.connection === connection ? event : endedByEngine) }) : Effect.succeed(event)),
+      event: (event) => (isFailing(event) && !isNamed(event) ? Effect.match(rowOf, { onFailure: () => event, onSuccess: (row) => (row?.held?.connection === connection ? event : endedByEngine) }) : Effect.succeed(event)),
     };
   };
 
@@ -343,6 +354,7 @@ const make = Effect.gen(function* () {
       const row = rows.find((held) => held.account === account);
       if (row === undefined) return yield* Effect.fail(unknownAccount(account));
       if (row.held === undefined) return yield* Effect.fail(refusedAt("/account", "This version does not support this account."));
+      yield* remaining(row);
       const { integration } = row;
       const recipe = yield* signedInWith(integration, "/account", { _tag: "RecipeRemoved" });
       if (!isConnected(row)) yield* placeFree(rows, integration);

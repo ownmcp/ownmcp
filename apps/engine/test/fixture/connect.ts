@@ -164,6 +164,22 @@ describe("account connect with Chrome", () => {
     expect({ before, started: watch.watched().length > starts, ended, after: await noChrome(), listed: (await engine.list()).accounts.map(({ state }) => state) }).toEqual({ before: true, started: true, ended: end, after: true, listed: ["disconnected"] });
   }, 120_000);
 
+  test("a deletion ends the repair of a disconnected account in its open window, and leaves no folder, key, person or Chrome", async () => {
+    const { root, added, engine, windowOf } = await worldOf("deleted");
+    const { account } = await added();
+    const [folder = ""] = foldersIn(root);
+    const noChrome = () => until(async () => (await holdersIn(root, folder)) === 0);
+    await callAction(engine.target, "account disconnect", { account });
+    const before = await noChrome();
+    rmSync(accountLayout(root, folder).root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    const attempt = await engine.start({ account });
+    await evaluateIn(await windowOf(attempt), signedInAs("a"));
+    const deleted = await callAction(engine.target, "account delete-data", { account, classes: ["mirror", "browser"] });
+    const end = stateOf(await engine.ends(attempt));
+    const left = { folders: foldersIn(root), keys: keysIn(root), people: inFenceFile(root, "SELECT account FROM identity"), chromes: await holdersIn(root, folder) };
+    expect({ before, deleted, end, left, listed: await engine.list() }).toEqual({ before: true, deleted: expect.objectContaining({ account, state: "erased" }), end: "cancelled", left: { folders: [], keys: [], people: [], chromes: 0 }, listed: { accounts: [] } });
+  }, 120_000);
+
   test("ends a cancelled sign-in at once while its Chrome still starts, and no window and no file of it is there later", async () => {
     const { root, engine, watch } = await worldOf("cancel");
     const attempt = await engine.start({ integration });
