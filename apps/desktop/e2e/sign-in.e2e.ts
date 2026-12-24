@@ -792,6 +792,17 @@ test.describe("the page of one account", () => {
     });
   }
 
+  test("leaves the focus on Connect again when the accounts are read again", async ({ page }) => {
+    const { panel } = await own(page, "disconnected");
+    const button = panel.getByRole("button", { name: "Connect again" });
+    await button.focus();
+    await enroll(page, [account("linkedin-1", "alex-m", "linkedin", "disconnected")]);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.locator("[data-location]").getByText("alex-m", { exact: true })).toBeVisible();
+    await settle(page);
+    await expect(button).toBeFocused();
+  });
+
   test("shows a connected account without a button of a sign-in", async ({ page }) => {
     const { panel } = await own(page, "active");
     await expect(panel.getByRole("button")).toHaveCount(0);
