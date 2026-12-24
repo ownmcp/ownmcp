@@ -15,7 +15,7 @@ import { always, limitsOf, session } from "../core/test/dispatch.ts";
 import { runAt, start, withJournal } from "../core/test/journal-store.ts";
 import { NoAnswer } from "./errors.ts";
 import { bindAppChrome } from "./executor.ts";
-import { bindingMarker, type PageOutcome, type PageRequest } from "./page.ts";
+import { inPage, type PageOutcome, type PageRequest } from "./page.ts";
 import type { Event, Generation } from "./supervisor.ts";
 import { account, probeAt, type Recipe } from "./test/chrome.ts";
 
@@ -41,8 +41,8 @@ const doubled = (answers: ReadonlyArray<Answer>) =>
     let observing = 0;
     let loaderId = "l";
     const evaluated = (expression: string) => {
-      if (expression === bindingMarker) return Effect.succeed({ result: { value: true } });
-      const request: PageRequest = JSON.parse(expression.slice(expression.lastIndexOf(")(") + 2, -1));
+      if (!expression.includes(inPage.toString())) return Effect.succeed({ result: { value: true } });
+      const [, request]: [string, PageRequest] = JSON.parse(`[${expression.slice(expression.lastIndexOf(")(") + 2, -1)}]`);
       sent.push(request);
       const next = queue.shift();
       if (typeof next === "object" && "replaced" in next) loaderId = "m";
@@ -79,7 +79,7 @@ const doubled = (answers: ReadonlyArray<Answer>) =>
             case "Page.getFrameTree":
               return Effect.succeed({ frameTree: { frame: { id: "f", loaderId, url: `${origin}/` } } });
             case "Page.createIsolatedWorld":
-              return Effect.as(PubSub.publish(events, { method: "Runtime.executionContextCreated", sessionId: "s", params: { context: { id: 1, uniqueId: "c" } } }), { executionContextId: 1 });
+              return Effect.succeed({ executionContextId: 1 });
             case "Runtime.evaluate":
               return evaluated(String(Reflect.get(params ?? {}, "expression")));
             case "Network.getCookies":

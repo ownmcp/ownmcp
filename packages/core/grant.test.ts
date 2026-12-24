@@ -217,4 +217,16 @@ describe("authorize", () => {
     const foreign: Authorities = { principal: caller, grant: allAccounts("readWrite"), accounts, tools };
     expect([decided(own, { tool: write.name, account: "a1" }), decided(foreign, { tool: write.name, account: "a1" })]).toEqual([`write ${write.name} on a1`, "GrantDenied"]);
   });
+
+  test("K4: finds the tool of the site that holds the account where two sites share its name, in either order, for the owner and for a profile, and denies an account of neither", () => {
+    const other: CurrentTool = { ...write, integration: "other" };
+    const held: ReadonlyArray<Resource> = [...accounts, { kind: "account", account: "b1", integration: "other" }];
+    const sites = (current: (tools: ReadonlyArray<CurrentTool>) => Authorities) =>
+      [[write, other], [other, write]].map((shared) =>
+        ["a1", "b1", "c1"].map((account) => Result.match(authorize(current(shared), { tool: write.name, account }), { onFailure: ({ _tag }) => _tag, onSuccess: ({ integration }) => integration })),
+      );
+    const expected = [["site", "other", "GrantDenied"], ["site", "other", "GrantDenied"]];
+    const profile = Result.getOrThrow(profileOf("default"));
+    expect({ owner: sites((shared) => ({ principal: owner, accounts: held, tools: shared })), profile: sites((shared) => ({ principal: profile, grant: allAccounts("readWrite"), accounts: held, tools: shared })) }).toEqual({ owner: expected, profile: expected });
+  });
 });

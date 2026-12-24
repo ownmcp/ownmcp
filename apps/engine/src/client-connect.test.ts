@@ -163,6 +163,28 @@ describe("client connect", () => {
     });
   });
 
+  test("makes the missing profile of its own entry that has more than the arguments, with Read and write, and leaves the entry as it was", async () => {
+    const where = rootIn("client-connect-extras");
+    prepareDirectory(where, definition("grok-build"));
+    const file = destinationIn(where, definition("grok-build"));
+    const own = JSON.stringify({ mcpServers: { ownmcp: { command: where.command, args: ["--client-profile", "grok-build", "--installation", installationOf(where)], env: { DEBUG: "1" } } } });
+    fs.writeFileSync(file, own);
+    const seen = await onDevice(where, (client) =>
+      Effect.gen(function* () {
+        const before = yield* listed(client);
+        const { state } = yield* client["client connect"]({ client: "grok-build" });
+        return { before, state, profiles: yield* listed(client), grant: (yield* grantOf(client, "grok-build")).grant };
+      }),
+    );
+    expect({ ...seen, kept: fs.readFileSync(file, "utf8") === own }).toEqual({
+      before: [["default", true]],
+      state: "already_configured",
+      profiles: [["default", true], ["grok-build", true]],
+      grant: freshGrant(stdio("grok-build")),
+      kept: true,
+    });
+  });
+
   const refused = async (where: Root, id: "codex-cli" | "grok-build", store?: string) => {
     const seen = await onDevice(where, (client) => Effect.all({ outcome: Effect.result(client["client connect"]({ client: id })), profiles: listed(client) }), store);
     return { failed: Result.isFailure(seen.outcome) && seen.outcome.failure._tag, profiles: seen.profiles };

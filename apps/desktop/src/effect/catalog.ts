@@ -79,6 +79,7 @@ const reading = (failed: string): Place => ({ failed, again: "This page loads ag
 
 export const places = {
   accounts: reading("Your accounts could not be loaded."),
+  account: reading("This account did not load."),
   assistants: reading("Your list of assistants did not load."),
   assistant: reading("This assistant or what it can use did not load."),
   appAccess: reading("What OwnMCP itself can use did not load."),
@@ -154,6 +155,7 @@ const texts: Texts = {
   Redirected: (_, { again, look }) => `The site sent OwnMCP to another page without giving an answer. ${look ?? again}`,
   SignedOut: () => "Your account is signed out right now. Sign in to your account so this tool works again.",
   AccountPaused: () => "Your account is paused right now. This tool works again once your account is active.",
+  AccountDisconnected: () => "Your account is disconnected. Choose another account on this page to run this tool.",
   AccountCheckpoint: (_, { again }) => `The site wants a security check for your account, so complete it there. ${again}`,
   SessionChanged: (_, { again }) => `The browser signed in to your account changed while this tool ran. ${again}`,
   SessionUnavailable: (_, { again }) => `OwnMCP could not reach the browser signed in to your account. ${again}`,

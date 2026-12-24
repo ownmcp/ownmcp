@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { Refused } from "@ownmcp/browser/errors";
 import { Effect, Schema } from "effect";
 import { type Browser, compare, differing, leaksIn, redactRows, type Row, type Rule, type Signal, store } from "./compare.ts";
 import { asListed, deviations, knownInReadTab, knownInWindow, type Known, notShown } from "./known.ts";
@@ -172,6 +173,14 @@ const foreignUserAgent: Fault = {
     method === "Emulation.setFocusEmulationEnabled" ? Effect.andThen(chrome.call("Emulation.setUserAgentOverride", { userAgent: "Coherence/1.0" }, sessionId), chrome.call(method, params, sessionId, within)) : chrome.call(method, params, sessionId, within),
 };
 
+const observedConsole: Fault = {
+  call: (chrome) => (method, params, sessionId, within) => (method === "Page.createIsolatedWorld" ? Effect.andThen(chrome.call("Runtime.enable", {}, sessionId), chrome.call(method, params, sessionId, within)) : chrome.call(method, params, sessionId, within)),
+};
+
+const withoutVisibleSize: Fault = {
+  call: (chrome) => (method, params, sessionId, within) => (method === "Emulation.setVisibleSize" ? Effect.fail(new Refused({ method, detail: "wasn't found" })) : chrome.call(method, params, sessionId, within)),
+};
+
 const movedMouse: Fault = { whileCounting: (chrome, sessionId) => chrome.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 100, y: 100 }, sessionId) };
 
 const Described = Schema.Struct({ targetInfo: Schema.Record(Schema.String, Schema.Json) });
@@ -193,7 +202,9 @@ const caught = (rows: ReadonlyArray<Row>, named: ReadonlyArray<string>, before =
 const pageFaults: ReadonlyArray<{ readonly name: string; readonly fault: Fault; readonly named: ReadonlyArray<string> }> = [
   { name: "f-bare-hidden", fault: swallowing, named: ["L2 focus", ...(process.platform === "darwin" ? ["L2 visibility state", ...(steadyClock ? ["L2 frames per second", "L2 100 ms timer"] : [])] : [])] },
   { name: "f-cross-context", fault: foreignUserAgent, named: ["L2 service worker user agent equals the page"] },
+  { name: "f-runtime-enable", fault: observedConsole, named: ["L2 an error logged at load runs Error.prepareStackTrace", "L2 console runs Error.prepareStackTrace"] },
   { name: "f-input", fault: movedMouse, named: ["L2 input events"] },
+  ...(process.platform === "darwin" ? [{ name: "f-visible-size", fault: withoutVisibleSize, named: ["L2 available screen size"] }] : []),
 ];
 
 const browserFaults: ReadonlyArray<{ readonly name: string; readonly fault: Fault; readonly named: ReadonlyArray<string> }> = [

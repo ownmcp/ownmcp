@@ -28,6 +28,7 @@ import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
+import { limitedConnection, limitedEngine } from "./log.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { actingAs, Principal, Profiles, stdio } from "./profiles.ts";
 import { settledAtOpening } from "./publication-rule.ts";
@@ -224,14 +225,14 @@ export type OwnInstallation = Effect.Effect<string, CatalogError>;
 const readAtStart = (installation: OwnInstallation) =>
   Effect.catch(Effect.asVoid(installation), (error) => Effect.logError(`every assistant is refused, because the installation id cannot be read: ${error._tag}`));
 
-const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, stopping: Deferred.Deferred<void>, report: (error: Error) => void) =>
+const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, stopping: Deferred.Deferred<void>) =>
   Effect.gen(function* () {
     const { catalog, dispatcher, desktopControl, provider } = yield* toolbox;
     const profiles = yield* Profiles;
     const accounts = yield* Accounts;
     const platform = yield* PlatformTools;
     const sessions = yield* SessionTransport;
-    const front = { identity: { name: "ownmcp", version, instructions }, catalog, onError: report };
+    const front = { identity: { name: "ownmcp", version, instructions }, catalog };
     yield* Effect.logInfo(mirrorLine(yield* (yield* Mirror).current));
 
     const decided = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>) => {
@@ -270,30 +271,32 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl))
         : Effect.flatMap(profiles.grant(stdio(profile)), (grant) => Effect.map(grantedTo(grant), (decision) => decision.visible(name)));
 
-    const frontOf = (profile: string): Front => ({
+    const frontOf = (profile: string, onError: (error: Error) => void): Front => ({
       ...front,
+      onError,
       catalog: { ...catalog, tools: visibleTo(profile) },
       dispatcher: { dispatch: (call) => Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile)) },
       onClient: (name) => profiles.used(profile, name),
       visible: allowed(profile),
     });
 
-    const profileServed = (streams: ByteStreams, profile: string) =>
+    const profileServed = (streams: ByteStreams, profile: string, onError: (error: Error) => void) =>
       Effect.flatMap(profiles.find(profile), (held) =>
         Option.isSome(held)
-          ? Effect.flatMap(openConnection(frontOf(profile), streams), (connection) => connection.ended)
+          ? Effect.flatMap(openConnection(frontOf(profile, onError), streams), (connection) => connection.ended)
           : refuseConnection(streams, { message: `No client profile is named ${profile} on this device. Run ownmcp client connect for this assistant again.` }),
       );
 
     const serveMcp = (duplex: Duplex, { profile = defaultProfile, installation: named }: Pick<Routed, "profile" | "installation">) =>
       Effect.gen(function* () {
         const session = yield* sessions.open(duplex);
+        const log = Effect.runForkWith(yield* Effect.context<never>());
         yield* Effect.forkScoped(Effect.andThen(Deferred.await(stopping), session.endInput));
         const refusal = yield* Effect.match(installation, {
           onSuccess: (own) => (own === named ? undefined : toRefusal({ _tag: "InstallationUnavailable" })),
           onFailure: toRefusal,
         });
-        const served = refusal === undefined ? profileServed(session.streams, profile) : refuseConnection(session.streams, refusal);
+        const served = refusal === undefined ? profileServed(session.streams, profile, (error) => void log(Effect.logError(error))) : refuseConnection(session.streams, refusal);
         yield* Effect.scoped(Effect.onInterrupt(served, () => session.forceEnd));
       });
 
@@ -319,7 +322,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
       );
 
     const services = yield* Effect.context<ActionServices>();
-    const served: Serve = (duplex) => Effect.provideContext(serve(duplex), services);
+    const served: Serve = (duplex) => Effect.provideContext(limitedConnection(serve(duplex)), services);
     return served;
   });
 
@@ -330,17 +333,16 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
       const ready = yield* Deferred.make<Serve>();
       const transport = yield* Transport;
       const log = Effect.runForkWith(yield* Effect.context<never>());
-      const report = (error: Error) => void log(Effect.logError(error.message));
       const stopping = yield* Deferred.make<void>();
       const listening = yield* Scope.fork(yield* Effect.scope);
       const admitted = yield* FiberSet.make<void>();
       const run = yield* FiberSet.runtime(admitted)<never>();
-      yield* Scope.provide(transport.listen(where, (duplex) => void run(Effect.flatMap(Deferred.await(ready), (serve) => serve(duplex))), report), listening);
+      yield* Scope.provide(transport.listen(where, (duplex) => void run(Effect.flatMap(Deferred.await(ready), (serve) => serve(duplex))), (error) => void log(Effect.logError(error))), listening);
       yield* fenced;
       yield* readAtStart(installation);
       yield* Effect.provide(
         Effect.gen(function* () {
-          yield* Deferred.succeed(ready, yield* serving(toolbox, installation, stopping, report));
+          yield* Deferred.succeed(ready, yield* serving(toolbox, installation, stopping));
           yield* Effect.logInfo(`listening on ${where.path}`);
           const supervisor = yield* SupervisorChannel;
           yield* supervisor.announce(where.path);
@@ -355,6 +357,6 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
         platform,
       );
     }),
-  );
+  ).pipe(limitedEngine);
 
 export const daemon = <R = never, E = never>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, target?: Endpoint, fenced: Effect.Effect<void, E, Scope.Scope> = Effect.void) => daemonWith(toolbox, installation, target, fenced, Layer.empty);
