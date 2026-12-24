@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { $ } from "bun";
 import { type JsonSchema, JsonPointer, Schema, SchemaAST } from "effect";
 import type { Rpc } from "effect/rpc";
@@ -18,10 +17,7 @@ const ActionSchema = Schema.Struct({
   output: JsonSchemaDocument,
 });
 
-const SnapshotSchema = Schema.Struct({
-  actions: Schema.Record(Schema.String, ActionSchema),
-  breaking: Schema.optionalKey(Schema.Struct({ base: Schema.String, candidate: Schema.String, names: Schema.Array(Schema.String) })),
-});
+const SnapshotSchema = Schema.Struct({ actions: Schema.Record(Schema.String, ActionSchema) });
 
 export type Action = typeof ActionSchema.Type;
 
@@ -30,11 +26,6 @@ export type Snapshot = typeof SnapshotSchema.Type;
 export type Actions = Snapshot["actions"];
 
 export const decodeSnapshot = (text: string) => Schema.decodeUnknownSync(SnapshotSchema)(JSON.parse(text));
-
-export interface Break {
-  readonly action: string;
-  readonly reason: string;
-}
 
 export const snapshotPath = "api/actions.json";
 
@@ -120,8 +111,6 @@ export const currentActions = (declared: ReadonlyMap<string, Declared> = actions
 };
 
 export const render = (snapshot: Snapshot) => `${JSON.stringify(snapshot, null, 2)}\n`;
-
-export const digestOf = (actions: Actions) => `sha256:${createHash("sha256").update(JSON.stringify(actions)).digest("hex")}`;
 
 export const isObject = (value: Json | undefined): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -287,63 +276,44 @@ const changesOf = (before: Action, after: Action): ReadonlyArray<string> => [
   ...sideChanges("output", before.output, after.output),
 ];
 
-export const breaksOf = (base: Actions, candidate: Actions): ReadonlyArray<Break> =>
+export const verdict = (base: Actions, candidate: Actions): ReadonlyArray<string> =>
   Object.entries(base).flatMap(([action, before]) => {
     const after = candidate[action];
-    return (after === undefined ? ["the action is gone"] : changesOf(before, after)).map((reason) => ({ action, reason }));
+    return (after === undefined ? ["the action is gone"] : changesOf(before, after)).map((reason) => `"${action}" breaks: ${reason}.`);
   });
 
-export const bound = (base: Snapshot, candidate: Snapshot) => candidate.breaking !== undefined && candidate.breaking.base === digestOf(base.actions) && candidate.breaking.candidate === digestOf(candidate.actions);
-
-export const acceptedBy = (base: Snapshot, candidate: Snapshot): ReadonlySet<string> => new Set(bound(base, candidate) ? (candidate.breaking?.names ?? []) : []);
-
-export const verdict = (base: Snapshot, candidate: Snapshot, accepted = acceptedBy(base, candidate)): ReadonlyArray<string> => {
-  const breaks = breaksOf(base.actions, candidate.actions);
-  return [
-    ...breaks.filter(({ action }) => !accepted.has(action)).map(({ action, reason }) => `"${action}" breaks: ${reason}.`),
-    ...[...accepted].filter((name) => !breaks.some(({ action }) => action === name)).map((name) => `"breaking" names "${name}", and that action has no breaking change.`),
-  ];
-};
+const newestRelease = async () => /\trefs\/tags\/(v\S+)/u.exec(await $`git -c versionsort.suffix=- ls-remote --tags --refs --sort=-version:refname origin ${"refs/tags/v*"}`.text())?.[1];
 
 const firstParent = async () => {
   const parent = /^parent ([0-9a-f]{40})$/mu.exec(await $`git cat-file -p HEAD`.text())?.[1];
   if (parent === undefined) throw new Error("HEAD has no parent.");
-  await $`git fetch --quiet --no-tags --depth=1 origin ${parent}`;
   return parent;
 };
 
-const baseAt = async (ref: string) => {
-  const listed = await $`git ls-tree --name-only ${ref} -- ${snapshotPath}`.text();
-  return listed.trim() === "" ? undefined : decodeSnapshot(await $`git show ${`${ref}:${snapshotPath}`}`.text());
+const snapshotAt = async (ref: string) => {
+  const depth = (await $`git rev-parse --is-shallow-repository`.text()).trim() === "true" ? ["--depth=1"] : [];
+  await $`git fetch --quiet --no-tags ${depth} origin ${ref}`;
+  const listed = await $`git ls-tree --name-only FETCH_HEAD -- ${snapshotPath}`.text();
+  return listed.trim() === "" ? undefined : decodeSnapshot(await $`git show ${`FETCH_HEAD:${snapshotPath}`}`.text());
 };
 
-const compare = async (ref: string) => {
-  const base = await baseAt(ref);
+const compare = async () => {
+  const release = await newestRelease();
+  const ref = release === undefined ? await firstParent() : `refs/tags/${release}`;
+  const base = await snapshotAt(ref);
   if (base === undefined) {
     console.log(`${ref} holds no ${snapshotPath}, so no base to compare with.`);
     return 0;
   }
-  const candidate = decodeSnapshot(await Bun.file(snapshotFile).text());
-  if (candidate.breaking !== undefined && !bound(base, candidate)) console.log(`"breaking" names other digests than ${ref} and ${snapshotPath}, so it accepts no change.`);
-  const failures = verdict(base, candidate);
-  for (const failure of failures) console.log(`::error file=${snapshotPath}::${failure}`);
-  if (failures.length > 0) console.log(`To accept a breaking change, run: bun scripts/action-schema.ts --base ${ref} --break "<action>"`);
-  return failures.length === 0 ? 0 : 1;
+  const breaks = verdict(base.actions, decodeSnapshot(await Bun.file(snapshotFile).text()).actions);
+  for (const line of breaks) console.log(`::${release === undefined ? "notice" : "error"} file=${snapshotPath}::${line}`);
+  console.log(release === undefined ? `No release holds these actions yet, so a breaking change against ${ref} passes.` : `Compared with the release ${release}.`);
+  return release !== undefined && breaks.length > 0 ? 1 : 0;
 };
 
-const write = async (base: string | undefined, names: ReadonlyArray<string>) => {
-  const before = base === undefined ? undefined : await baseAt(base);
-  if (names.length > 0 && before === undefined) throw new Error(`--break needs --base with a ref that holds ${snapshotPath}.`);
-  const actions = currentActions();
-  const breaking = before === undefined || names.length === 0 ? {} : { breaking: { base: digestOf(before.actions), candidate: digestOf(actions), names } };
-  await Bun.write(snapshotFile, render({ actions, ...breaking }));
+const write = async () => {
+  await Bun.write(snapshotFile, render({ actions: currentActions() }));
   return 0;
 };
 
-const valuesOf = (argv: ReadonlyArray<string>, flag: string) => argv.flatMap((value, index) => (argv[index - 1] === flag ? [value] : []));
-
-if (import.meta.main) {
-  const argv = process.argv.slice(2);
-  const [base] = valuesOf(argv, "--base");
-  process.exitCode = argv.includes("--compare") ? await compare(base ?? (await firstParent())) : await write(base, valuesOf(argv, "--break"));
-}
+if (import.meta.main) process.exitCode = process.argv.includes("--compare") ? await compare() : await write();
