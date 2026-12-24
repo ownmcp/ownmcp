@@ -7,6 +7,7 @@ import { processTable } from "@ownmcp/browser/processes";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, resetProfiles, settledRows } from "@ownmcp/browser/profile";
 import { type Generation, generation, type Place } from "@ownmcp/browser/supervisor";
 import { type Executor, type ExecutorFailure, type Identity, type LeaseFailure, SessionUnavailable } from "@ownmcp/core/executor";
+import { said } from "@ownmcp/core/log";
 import { compileRecipe } from "@ownmcp/core/recipe";
 import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
 import { ChildProcessSpawner } from "effect/process";
@@ -301,7 +302,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             Effect.gen(function* () {
               const subject = known.bindings.find((binding) => binding.origin === origin)?.subject;
               const compiled = compileRecipe(recipe.value, { account, device: source.device, generation: 0, subject });
-              if (Result.isFailure(compiled)) return yield* Effect.die(new Error(`The recipe of ${recipe.value.document.id} does not compile: ${compiled.failure._tag}.`));
+              if (Result.isFailure(compiled)) return yield* Effect.die(said`The recipe does not compile`.because({ _tag: compiled.failure._tag }));
               const proof = compiled.success.probes[origin];
               if (proof === undefined) return yield* Effect.die(new Error(`The recipe of ${recipe.value.document.id} declares no probe for ${origin}.`));
               const identity: Identity | undefined = anonymous ? { _tag: "Anonymous" } : subject === undefined ? undefined : { _tag: "Subject", subject };

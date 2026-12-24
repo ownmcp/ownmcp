@@ -2,7 +2,7 @@ import { splitControls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import type { Attribution, Observation, RowAttribution } from "@ownmcp/contracts/result";
 import type { Period } from "@ownmcp/contracts/settings";
-import { Cause, Clock, DateTime, Deferred, Duration, Effect, Exit, Layer, Option, Result, Schema } from "effect";
+import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { SqlError } from "effect/sql";
 import {
@@ -380,7 +380,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const zones = yield* Zones;
     const keyOf = (keys: Keys) => JSON.stringify([keys.class, keys.route]);
     yield* bind(journal, session);
-    const context = yield* Effect.context<ExecutorLease | Digest.Digest>();
+    const context = Context.pick(ExecutorLease, Digest.Digest)(yield* Effect.context<ExecutorLease | Digest.Digest>());
     const lease = yield* ExecutorLease;
     const whileOpen: WhileOpen = session.whileOpen ?? ((work) => work);
     const unpaused = Effect.mapError(whileOpen(Effect.void), catalogErrorOf);

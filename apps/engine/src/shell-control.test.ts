@@ -3,6 +3,7 @@ import path from "node:path";
 import type { AutostartAttempt, AutostartOutcome } from "@ownmcp/contracts/device-activity";
 import { Effect, Exit, Result, Scope } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
+import { childTarget } from "../test/platform-engine.ts";
 import { forget, hear, heard, within } from "../test/process-errors.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
@@ -120,11 +121,10 @@ const unsupervised = async (env = isolatedEnvironment()) => {
   children.push(child);
   const next = lines(child.stderr);
   for (let line = await within(next()); line !== undefined; line = await within(next())) {
-    const where = /message="listening on (.+)"$/.exec(line)?.[1];
-    if (where === undefined) continue;
+    if (!line.includes('message="listening on ')) continue;
     const scope = await Effect.runPromise(Scope.make());
     scopes.push(scope);
-    return within(Effect.runPromise(connectRpc(endpointAt(where)).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
+    return within(Effect.runPromise(connectRpc(await Effect.runPromise(childTarget(env["HOME"] ?? ""))).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
   }
   throw new Error("The engine ended before it listened.");
 };

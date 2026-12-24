@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as BunServices from "@effect/platform-bun/BunServices";
-import { Context, Duration, Effect, Fiber, Layer, Result } from "effect";
+import { traceOf } from "@ownmcp/core/log";
+import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Result } from "effect";
 import { TestClock } from "effect/testing";
 import { type Candidate, InstalledChromes } from "../../../packages/browser/locator.ts";
 import { processTable, type Row } from "../../../packages/browser/processes.ts";
@@ -13,7 +14,7 @@ import { layerCandidates } from "../src/candidates.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { layerChromeLease } from "../src/lease.ts";
 import { scratch } from "./harness.ts";
-import { chromeEnrolment, enrolled, enrolledOpen, layerFenceOpen, sourceWith } from "./platform-engine.ts";
+import { chromeEnrolment, enrolled, enrolledOpen, fixtureRecipe, integration, layerFenceOpen, sourceWith } from "./platform-engine.ts";
 
 const services = Layer.mergeAll(BunServices.layer, layerCandidates, layerFenceOpen);
 
@@ -160,6 +161,20 @@ describe("forgetting an account whose Chrome does not run", () => {
     );
     expect(seen).toEqual({ before: true, after: false });
   });
+});
+
+test("a recipe whose probe cannot be built leaves the class of the failure in the log text, and neither the operation nor the origin", async () => {
+  const unbuilt = { ...fixtureRecipe, origins: new Map([...fixtureRecipe.origins].map(([origin, held]) => [origin, { ...held, probe: "getConversation" }])) };
+  const [origin = ""] = fixtureRecipe.origins.keys();
+  const exit = await Effect.runPromiseExit(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const context = yield* Layer.build(chromeEnrolment(scratch("lease-unbuilt"), sourceWith([enrolled("a")]), undefined, new Map([[integration, unbuilt]])).enrolment);
+        yield* Context.get(context, AccountLease).leaseOf("a").acquire(origin);
+      }),
+    ),
+  );
+  expect(Exit.isFailure(exit) && traceOf(Cause.squash(exit.cause))).toBe("The recipe does not compile, caused by ProbeUnbuilt");
 });
 
 describe("the Chrome lease while a Chrome process of a recorded profile exits", () => {

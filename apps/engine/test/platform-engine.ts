@@ -548,7 +548,7 @@ const dataServedAt = new Map<string, string>();
 
 export const servesFrom = (target: Endpoint, data: string) => void dataServedAt.set(target.path, data);
 
-const installationServedAt = (target: Endpoint) => {
+export const installationServedAt = (target: Endpoint) => {
   const data = dataServedAt.get(target.path);
   if (data === undefined) throw new Error(`No data directory is known for the engine on ${target.path}.`);
   return installationAt(data);
