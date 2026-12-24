@@ -122,7 +122,7 @@ export const InboxNoDeps = Html.component({
               ? { target: { _tag: "Index" as const, index: selectedIndex }, align: "nearest" as const, id: -1 - h.props.visit }
               : undefined;
         const intent = selected === undefined ? undefined : intents.get(selected.id);
-        return h.div.class("flex min-h-0 flex-1 gap-6").attrs({ "data-test": "inbox", "data-revision": String(value.revision), "data-reloads": String(value.reloads) }).children(
+        return h.div.class("flex min-h-0 grow basis-0 gap-6").attrs({ "data-test": "inbox", "data-revision": String(value.revision), "data-reloads": String(value.reloads) }).children(
           VirtualList(h, {
             props: {
               count: items.length,
