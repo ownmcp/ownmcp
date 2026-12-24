@@ -9,10 +9,11 @@ import { gate } from "../../../engine/test/registered-accounts.ts";
 import { type Engine, engineAt, personOf, prepareFor } from "../../../engine/test/saved-accounts.ts";
 import { fixtureRecipe, integration } from "../../../engine/test/platform-engine.ts";
 import { scratchDirectories } from "../../../engine/test/scratch-directories.ts";
+import { chromeOnSite } from "./chrome.mts";
 import type { Held, Listening, Order, SeededState, Start } from "./start.ts";
 import { installationAt } from "../../../engine/test/stdio-arguments.ts";
 
-const { root, accounts }: Start = JSON.parse(process.argv[2] ?? "");
+const { root, accounts, chrome }: Start = JSON.parse(process.argv[2] ?? "");
 
 const seed = async (engine: Engine, label: string, state: SeededState) => {
   const published = await engine.run(engine.saved.publish(await prepareFor(root, engine, label), { ...personOf(label), bindings: [...fixtureRecipe.origins.keys()].map((origin) => ({ origin, subject: label })) }, "several", label));
@@ -82,7 +83,8 @@ if (seeds.length > 0) {
 
 const requests = gates();
 const browser = scriptedBrowser(root);
-const engine = await connectEngineAt(root, { lease: requests.through(browser.lease) });
+const site = chrome ? await chromeOnSite(root) : undefined;
+const engine = await connectEngineAt(root, site?.browser ?? { lease: requests.through(browser.lease) }, site?.options);
 
 const signIn = async (subject: string, account: string | undefined) => {
   const attempt = await engine.start(account === undefined ? { integration, label: subject } : { account });
@@ -119,9 +121,23 @@ for await (const line of console) {
     case "unblock":
       for (const blocker of blockersOf(order.account)) rmSync(blocker, { recursive: true, force: true });
       console.log("unblocked");
+      break;
+    case "person":
+      await site?.signsIn(order.person);
+      console.log("done");
+      break;
+    case "signOut":
+      await site?.signsOut();
+      console.log("done");
+      break;
+    case "minuteLater":
+      site?.pass(61);
+      console.log("done");
+      break;
   }
 }
 requests.release();
 await engine.stop();
+await site?.close();
 for (const directory of scratchDirectories) rmSync(directory, { recursive: true, force: true });
 process.exit(0);
