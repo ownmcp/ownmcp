@@ -16,6 +16,7 @@ const view: View = {
   name: "view",
   read: { contents: [{ uri: viewUri, mimeType: "text/html;profile=mcp-app", text: "<p>Fixture</p>", _meta: { ui: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [] } } } }] },
   meta: () => ({}),
+  refusal: () => ({}),
 };
 const Answer = Schema.Struct({ tool: Schema.String });
 

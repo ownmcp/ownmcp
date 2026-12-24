@@ -54,6 +54,10 @@ describe("the view build", () => {
     expect(meta({ title: "wrong", head: { line: "Right" }, people: ["Ada", "Pat"] })).toEqual({ "ownmcp/card": { title: "Right", author: "Pat" } });
   });
 
+  test("puts the sentence of a refused call beside the place of the card", () => {
+    expect(buildView(profile, endpoint).refusal("Not allowed.")).toEqual({ "ownmcp/sentence": "Not allowed." });
+  });
+
   test("builds a view that shows one field with a long pointer many times within ten seconds", () => {
     const { html } = buildView({ recipe: "synthetic", template: "{{ a }}".repeat(12_000), css: "", bindings: { a: `#/${"b/".repeat(10_000)}c` } }, endpoint);
     expect(html.match(/data-field="a"/g)).toHaveLength(12_000);

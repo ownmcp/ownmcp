@@ -24,6 +24,14 @@ describe("the views of a recipe", () => {
     expect(viewed({ html: "<p>{{ title }}</p>", bindings: title })).toEqual({ names: ["get_conversation", "read_conversation"], refused: [] });
   });
 
+  test("stay off a write also when it has the name of a read that has one", () => {
+    const recipe = recipeWith({ html: "<p>{{ title }}</p>", bindings: title });
+    const { definitions } = Result.getOrThrow(compileRecipe(recipe, { account: "", device: "", generation: 0, subject: undefined }));
+    const write = definitions.find(({ name }) => name === "send_message");
+    if (write === undefined || write.annotations.readOnlyHint) throw new Error("The recipe has no write.");
+    expect(withView(recipe)({ ...write, name: "get_conversation" }).view).toBeUndefined();
+  });
+
   test("stay off with the reason when two fields select the same part of the result, or the page is over the limit of one read", () => {
     const refusals = [{ html: "<p>{{ title }}{{ again }}</p>", bindings: { ...title, again: "#/title" } }, { html: `<p>${"{{ title }}".repeat(readLimit / 40)}</p>`, bindings: title }].map(viewed);
     expect(refusals).toEqual(["overlapping-binding", "size"].map((reason) => ({ names: [], refused: [{ entity: "conversation", reason }] })));
