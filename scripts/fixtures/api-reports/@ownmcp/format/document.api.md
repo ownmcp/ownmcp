@@ -567,6 +567,9 @@ export const signedOutMarkersOf: (input: RecipeDocument) => never[] | readonly [
 }[]];
 
 // @public (undocumented)
+export const signInMayHaveChanged: (input: Operation, status: number) => boolean;
+
+// @public (undocumented)
 export const statusErrorOf: (input: RecipeDocument, status: number) => "SignedOut" | "Cooldown" | "UpstreamChanged" | "RequestDenied" | undefined;
 
 // @public (undocumented)
