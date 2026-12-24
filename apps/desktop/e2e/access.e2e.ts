@@ -35,7 +35,7 @@ const open = async (page: Page, path: string, { accounts = 8, newTools = "level"
   );
   await running(page);
   await expect(page.getByRole("heading", { level: 2, name: "LinkedIn" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop / LinkedIn");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude / LinkedIn");
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 };
 
@@ -190,7 +190,7 @@ for (const width of [1120, 390]) {
       await page.goto("/assistant/claude-desktop");
       await running(page);
       await page.locator('[data-account="linkedin/alex-morgan-consulting"] a').click();
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop / LinkedIn");
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude / LinkedIn");
       await expect(chip(page, "alex-morgan-consulting")).toHaveAttribute("aria-checked", "true");
       await expect(chip(page, "alex-morgan")).toHaveAttribute("aria-checked", "false");
       await expect(page.locator('a[href="/assistants"]')).toHaveAttribute("aria-current", "page");
@@ -394,7 +394,7 @@ for (const width of [1120, 390]) {
       await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBeGreaterThan(0);
       await expect(page.getByRole("heading", { level: 1 })).toHaveAttribute("aria-busy", "true");
       await page.evaluate(() => window.ownmcpShell.release());
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop / LinkedIn");
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude / LinkedIn");
       await expect(page.getByRole("heading", { level: 1 })).not.toHaveAttribute("aria-busy", "true");
     });
 

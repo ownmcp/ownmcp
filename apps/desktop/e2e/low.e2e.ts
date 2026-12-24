@@ -88,11 +88,11 @@ test.describe("after a list that was scrolled down", () => {
     await open(page, "/assistants");
     await expect(rows(page)).toHaveCount(12);
     await wheel(page, 5_000);
-    const link = page.getByRole("link", { name: /Claude Desktop/ });
+    const link = page.getByRole("link", { name: /Claude/ });
     await expect(link).toBeInViewport({ ratio: 0.99 });
     await link.click();
     await expect(rows(page)).toHaveCount(13);
     await settle(page);
-    await expect(page.locator("[data-location]").getByText("Claude Desktop", { exact: true })).toBeInViewport({ ratio: 0.99 });
+    await expect(page.locator("[data-location]").getByText("Claude", { exact: true })).toBeInViewport({ ratio: 0.99 });
   });
 });
