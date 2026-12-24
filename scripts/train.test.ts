@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { field, type Get, GitHubError } from "./github.ts";
 import type { Verdict } from "./required.ts";
-import { build, type Depot, land, type Text } from "./train.ts";
+import { build, close, type Depot, land, type Text } from "./train.ts";
 import { membersOf, treeOf } from "./train-merges.ts";
 
 const repo = "ownmcp/ownmcp";
@@ -50,11 +50,14 @@ const world = async (root: string) => {
   const written: { readonly number: number; readonly subject: unknown; readonly body: unknown }[] = [];
   const printed: string[] = [];
   const pauses: number[] = [];
+  const restarted: string[] = [];
   let changeLanding: Files | undefined;
 
   const shown = ({ number, state, draft, merged, commit: landed, head, branch, repository, base }: Pull) => ({ number, state, draft, merged, merged_at: merged ? "2026-12-23T10:00:00Z" : null, merge_commit_sha: landed ?? null, head: { sha: head, ref: branch, repo: { full_name: repository } }, base: { ref: base } });
   const get: Get = async (url) => {
     if (url === "repos/ownmcp/ownmcp/pulls?state=open&base=main&per_page=100") return { body: [...pulls.values()].filter((pull) => pull.state === "open" && pull.base === "main").map(shown), next: undefined };
+    const reviewed = /^repos\/ownmcp\/ownmcp\/actions\/workflows\/dependency-review\.yml\/runs\?head_sha=([0-9a-f]{40})&per_page=1$/u.exec(url)?.[1];
+    if (reviewed !== undefined) return { body: { workflow_runs: [...pulls.values()].filter((pull) => pull.head === reviewed).map(({ number }) => ({ id: number * 100 })) }, next: undefined };
     const holds = /^repos\/ownmcp\/ownmcp\/commits\/([0-9a-f]{40})\/pulls\?per_page=100$/u.exec(url)?.[1];
     if (holds !== undefined) return { body: [...pulls.values()].filter((pull) => pull.head === holds).map(shown), next: undefined };
     const number = Number(/^repos\/ownmcp\/ownmcp\/pulls\/(\d+)$/u.exec(url)?.[1]);
@@ -71,7 +74,8 @@ const world = async (root: string) => {
     if (landed !== undefined) return { body: { sha: landed, tree: { sha: await treeOf(remote, landed) } }, next: undefined };
     throw new Error(`unexpected request ${url}`);
   };
-  const post = async (_: string, body: unknown) => {
+  const post = async (url: string, body: unknown) => {
+    if (url.endsWith("/rerun")) return restarted.push(url);
     const [number, branch] = [440, String(field(body, "head"))];
     pulls.set(number, { number, head: await git(remote, "rev-parse", branch), branch, repository: repo, base: String(field(body, "base")), state: "open", draft: field(body, "draft") === true, merged: false });
     return { number };
@@ -94,7 +98,7 @@ const world = async (root: string) => {
   };
   const judge = async (head: string) => verdicts.get(head) ?? green;
   const depot: Depot = { get, post, patch, put, repo, base: "main", remote, folder, own: judge, tested: judge, print: (line) => printed.push(line), pause: async (milliseconds) => void pauses.push(milliseconds) };
-  return { git, remote, folder, open, push, pulls, verdicts, redChecks, unposted, written, printed, pauses, depot, main: () => git(remote, "rev-parse", "main"), branches: async () => (await git(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/train")).split("\n").filter(Boolean), change: (files: Files) => (changeLanding = files) };
+  return { git, remote, folder, open, push, pulls, verdicts, redChecks, unposted, written, printed, pauses, restarted, depot, main: () => git(remote, "rev-parse", "main"), branches: async () => (await git(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads/train")).split("\n").filter(Boolean), change: (files: Files) => (changeLanding = files) };
 };
 
 const text = (number: number): Text => ({ number, subject: `feat(engine): Land member ${number} (#${number})`, body: `I checked the text of ${number}.` });
@@ -318,5 +322,34 @@ describe("landing a train", () => {
     await expect(landBoth()).rejects.toThrow("Stop: #1 landed on");
     expect(state.written.map(({ number }) => number)).toEqual([1]);
     expect(state.pulls.get(440)?.state).toBe("open");
+  });
+});
+
+describe("closing a train", () => {
+  const verdictOf = (train: Verdict) => state.verdicts.set(state.pulls.get(440)?.head ?? "", train);
+
+  test("asks for a new verdict on each member of a green train", async () => {
+    await build(state.depot, both(), day);
+    await close(state.depot, 440);
+    expect(state.pulls.get(440)?.state).toBe("closed");
+    expect(await state.branches()).toEqual([]);
+    expect(state.restarted).toEqual([100, 200].map((id) => `repos/ownmcp/ownmcp/actions/runs/${id}/rerun`));
+    expect(state.written).toEqual([]);
+  });
+
+  test.each<Verdict>([
+    { state: "failure", summary: "check ubuntu-latest ended with failure." },
+    { state: "pending", summary: "ci runs." },
+  ])("starts nothing again for a train that is $state", async (train) => {
+    await build(state.depot, both(), day);
+    verdictOf(train);
+    await close(state.depot, 440);
+    expect(state.pulls.get(440)?.state).toBe("closed");
+    expect(state.restarted).toEqual([]);
+  });
+
+  test("leaves a pull request alone that is no train", async () => {
+    await expect(close(state.depot, 1)).rejects.toThrow("#1 is no open train into main.");
+    expect(state.pulls.get(1)?.state).toBe("open");
   });
 });

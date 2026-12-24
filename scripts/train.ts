@@ -182,9 +182,29 @@ export const land = async (depot: Depot, number: number, texts: readonly Text[],
   print(`${base} ${after} has the expected tree ${expected}. #${number} is closed.`);
 };
 
+export const close = async (depot: Depot, number: number): Promise<void> => {
+  const { get, post, patch, repo, base, remote, folder, tested, print } = depot;
+  const train = await readPull(depot, number);
+  if (train.state !== "open" || train.base !== base || !isTrain(repo, train.branch, train.repository)) throw new TrainError(`#${number} is no open train into ${base}.`);
+  const members = (await membersOf(folder, await fetched(depot, [train.head]), train.head)) ?? [];
+  const green = (await tested(train.head)).state === "success";
+  await patch(`repos/${repo}/pulls/${number}`, { state: "closed" });
+  await $`git push -q ${remote} --delete ${train.branch}`.cwd(folder);
+  print(`#${number} is closed.`);
+  if (!green) return;
+  for (const member of members) {
+    const run = field((await get(`repos/${repo}/actions/workflows/dependency-review.yml/runs?head_sha=${member}&per_page=1`)).body, "workflow_runs");
+    const id = Array.isArray(run) ? field(run[0], "id") : undefined;
+    if (typeof id !== "number") throw new TrainError(`${member} is still green by #${number}: GitHub holds no dependency review of it to start again.`);
+    await post(`repos/${repo}/actions/runs/${id}/rerun`, {});
+    print(`${member} gets a new verdict without #${number}.`);
+  }
+};
+
 const usage = `Usage:
   bun scripts/train.ts build <PR>@<head> ...
-  bun scripts/train.ts land <train PR> <PR>=<subject file>:<body file> ...`;
+  bun scripts/train.ts land <train PR> <PR>=<subject file>:<body file> ...
+  bun scripts/train.ts close <train PR>`;
 
 const run = async (folder: string, [command, ...rest]: readonly string[]): Promise<void> => {
   const [repo, base] = ["ownmcp/ownmcp", "main"];
@@ -202,6 +222,8 @@ const run = async (folder: string, [command, ...rest]: readonly string[]): Promi
     if (!/^\d+$/u.test(number ?? "") || !files.every((file) => file !== null)) throw new TrainError(usage);
     const texts = await Promise.all(files.map(async ([, pull, subject = "", body = ""]) => ({ number: Number(pull), subject: (await Bun.file(subject).text()).trim(), body: (await Bun.file(body).text()).trimEnd() })));
     await land(depot, Number(number), texts);
+  } else if (command === "close" && rest.length === 1 && /^\d+$/u.test(rest[0] ?? "")) {
+    await close(depot, Number(rest[0]));
   } else throw new TrainError(usage);
 };
 
