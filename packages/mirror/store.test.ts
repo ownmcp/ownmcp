@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
@@ -71,7 +71,7 @@ describe("existing-only acquisition", () => {
       expect(await refusalOf(optionsOf(file))).toMatchObject({ _tag: "StoreRefused", reason: "StoreMissing" });
       expect(await readdir(directory)).toEqual([]);
       await withStore(optionsOf(file, { generation: "fresh" }), write("kept"));
-      expect(existsSync(file)).toBe(true);
+      expect(fs.existsSync(file)).toBe(true);
       await rm(file);
       expect(await refusalOf(optionsOf(file))).toMatchObject({ _tag: "StoreRefused", reason: "StoreMissing" });
       expect(await readdir(directory)).toEqual([]);
@@ -115,6 +115,32 @@ describe("existing-only acquisition", () => {
       await rename(`${file}.log`, `${file}-wal`);
       expect(Exit.isSuccess(await creation(file))).toBe(true);
       expect(await withStore(optionsOf(file), bodies)).toEqual([]);
+    });
+  });
+
+  test("a store never has its name while the log of a lost one lies beside it, so an end in the middle leaves the store missing", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      const keptLog = path.join(directory, "store.db.lost-1-wal");
+      await writeFile(`${file}-wal`, "the log of the lost store");
+      const renamed = fs.renameSync;
+      const seen: Array<{ readonly store: boolean; readonly oldLog: boolean }> = [];
+      const spy = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        renamed(from, to);
+        seen.push({ store: fs.existsSync(file), oldLog: fs.existsSync(`${file}-wal`) });
+      });
+      try {
+        await Effect.runPromise(create({ ...optionsOf(file), keptLog }).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)));
+      } finally {
+        spy.mockRestore();
+      }
+      expect({ seen, kept: await readFile(keptLog, "utf8") }).toEqual({
+        seen: [
+          { store: false, oldLog: false },
+          { store: true, oldLog: false },
+        ],
+        kept: "the log of the lost store",
+      });
     });
   });
 
