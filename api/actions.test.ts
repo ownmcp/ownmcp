@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { $ } from "bun";
 import { Schema } from "effect";
 import { action, group } from "../packages/actions/registry.ts";
 import { CatalogError } from "../packages/contracts/errors.ts";
 import type { Json } from "../packages/format/source.ts";
-import { type Action, type Actions, at, currentActions, decodeSnapshot, digestOf, isObject, lossesOf, render, type Snapshot, snapshotFile, verdict } from "../scripts/action-schema.ts";
+import { type Action, type Actions, at, currentActions, decodeSnapshot, isObject, lossesOf, render, snapshotFile, snapshotPath, verdict } from "../scripts/action-schema.ts";
 
 const committed = decodeSnapshot(await Bun.file(snapshotFile).text());
 
@@ -37,18 +41,13 @@ const appended = (name: string) => (present: Json | undefined) => [...(Array.isA
 
 const omitted = (name: string) => (present: Json | undefined) => (isObject(present) ? Object.fromEntries(Object.entries(present).filter(([key]) => key !== name)) : true);
 
-const judged = (before: Actions, after: Actions, breaking?: Snapshot["breaking"]) => verdict({ actions: before }, { actions: after, ...(breaking === undefined ? {} : { breaking }) });
-
 const labels = ["properties", "profiles", "items", "properties"];
 
 const patterned = { type: "string", pattern: "^[a-z]+$" };
 
 describe("the action schema snapshot", () => {
-  test("api/actions.json holds the output of its generator, and breaking names the digest of its actions", async () => {
-    expect({ text: await Bun.file(snapshotFile).text(), bound: committed.breaking === undefined || committed.breaking.candidate === digestOf(committed.actions) }).toEqual({
-      text: render({ ...committed, actions: currentActions() }),
-      bound: true,
-    });
+  test("api/actions.json holds the output of its generator", async () => {
+    expect(await Bun.file(snapshotFile).text()).toBe(render({ actions: currentActions() }));
   });
 
   test("a removed or renamed output field, a new required input, a narrowed enum, a new write effect, a changed MCP exposure and a removed action each break", () => {
@@ -56,15 +55,15 @@ describe("the action schema snapshot", () => {
     const modes = (values: ReadonlyArray<string>) => changed("settings set", "input", ["properties", "mode"], set({ type: "string", enum: values }));
     const unlabelled = changed("client list", "output", labels, omitted("label"));
     expect({
-      removedRequired: judged(base, changed("status show", "output", ["required"], set([]))),
-      removedOptional: judged(base, unlabelled),
-      renamed: judged(base, changed("client list", "output", [...labels, "displayName"], set({ type: "string" }), unlabelled)),
-      requiredInput: judged(base, required),
-      narrowedEnum: judged(modes(["light", "dark"]), modes(["light"])),
-      writes: judged(base, changed("client list", "effect", [], set(null))),
-      opened: judged(base, exposed("client group", "desktopControl")),
-      closed: judged(base, exposed("client list", "none")),
-      removed: judged(base, Object.fromEntries(Object.entries(base).filter(([name]) => name !== "client list"))),
+      removedRequired: verdict(base, changed("status show", "output", ["required"], set([]))),
+      removedOptional: verdict(base, unlabelled),
+      renamed: verdict(base, changed("client list", "output", [...labels, "displayName"], set({ type: "string" }), unlabelled)),
+      requiredInput: verdict(base, required),
+      narrowedEnum: verdict(modes(["light", "dark"]), modes(["light"])),
+      writes: verdict(base, changed("client list", "effect", [], set(null))),
+      opened: verdict(base, exposed("client group", "desktopControl")),
+      closed: verdict(base, exposed("client list", "none")),
+      removed: verdict(base, Object.fromEntries(Object.entries(base).filter(([name]) => name !== "client list"))),
     }).toEqual({
       removedRequired: ['"status show" breaks: the candidate returns an output the base does not at /output/required: the other side requires version.'],
       removedOptional: ['"client list" breaks: the candidate drops the output field /output/properties/profiles/items/properties/label.'],
@@ -81,8 +80,8 @@ describe("the action schema snapshot", () => {
   test("a narrowed enum in a union and a changed pattern break", () => {
     const tagged = (values: ReadonlyArray<string>) => changed("settings show", "input", ["properties", "effectiveFor", "anyOf", "0", "properties", "_tag", "enum"], set(values));
     expect({
-      narrowedUnion: judged(tagged(["group", "client"]), tagged(["group"])),
-      pattern: judged(base, changed("client group", "input", ["properties", "id", "pattern"], set("^[a-z]+$"))),
+      narrowedUnion: verdict(tagged(["group", "client"]), tagged(["group"])),
+      pattern: verdict(base, changed("client group", "input", ["properties", "id", "pattern"], set("^[a-z]+$"))),
     }).toEqual({
       narrowedUnion: ['"settings show" breaks: the candidate refuses an input the base accepts at /input/properties/effectiveFor/anyOf/0/properties/_tag: the other side refuses the value "client".'],
       pattern: ['"client group" breaks: the comparison is inconclusive at /input/properties/id: the comparator does not read pattern.'],
@@ -97,10 +96,10 @@ describe("the action schema snapshot", () => {
     const tree = (name: Json) =>
       changed("status show", "output", ["$defs", "Node"], set({ type: "object", properties: { name, children: { type: "array", items: { $ref: "#/$defs/Node" } } }, required: ["name", "children"], additionalProperties: false }), changed("status show", "output", ["properties", "tree"], set({ $ref: "#/$defs/Node" })));
     expect({
-      tuple: judged(tupled("^[a-z0-9]+$"), tupled("^[a-z]+$")),
-      map: judged(mapped("^[a-z0-9]+$"), mapped("^[a-z]+$")),
-      unchangedTree: judged(tree({ type: "string" }), tree({ type: "string" })),
-      changedTree: judged(tree({ type: "string" }), tree({ type: "string", enum: ["root"] })),
+      tuple: verdict(tupled("^[a-z0-9]+$"), tupled("^[a-z]+$")),
+      map: verdict(mapped("^[a-z0-9]+$"), mapped("^[a-z]+$")),
+      unchangedTree: verdict(tree({ type: "string" }), tree({ type: "string" })),
+      changedTree: verdict(tree({ type: "string" }), tree({ type: "string", enum: ["root"] })),
     }).toEqual({
       tuple: ['"schema" breaks: the comparison is inconclusive at /input/properties/filter: the comparator does not read prefixItems.'],
       map: ['"schema" breaks: the comparison is inconclusive at /input/properties/filter: the comparator does not read patternProperties.'],
@@ -116,35 +115,51 @@ describe("the action schema snapshot", () => {
     const described = changed("settings show", "output", ["properties", "effective", "description"], set("Availability"));
     const mode = (schema: Json) => changed("settings set", "input", ["properties", "mode"], set(schema));
     expect({
-      optionalInput: judged(base, changed("settings show", "input", ["properties", "verbose"], set({ type: "boolean" }))),
-      patternedInput: judged(base, changed("schema", "input", ["properties", "profile"], set(patterned))),
-      outputField: judged(base, changed("status show", "output", ["properties", "build"], set(patterned))),
-      unionField: judged(base, changed("settings show", "output", [...alternatives, "0", "properties", "detail"], set({ type: "string" }))),
-      removedAlternative: judged(base, changed("settings show", "output", alternatives, (present) => (Array.isArray(present) ? present.slice(1) : []))),
-      annotatedUnion: judged(described, changed("settings show", "output", [...alternatives, "0", "properties", "detail"], set({ type: "string" }), described)),
-      widenedEnum: judged(mode({ anyOf: [{ type: "string", enum: ["light"] }] }), mode({ type: "string", enum: ["light", "dark"] })),
-      newAction: judged(base, { ...base, "status trace": statusShow }),
-      reads: judged(base, changed("settings set", "effect", [], set(null))),
-      unrecorded: judged(exposed("client group", undefined), base),
+      optionalInput: verdict(base, changed("settings show", "input", ["properties", "verbose"], set({ type: "boolean" }))),
+      patternedInput: verdict(base, changed("schema", "input", ["properties", "profile"], set(patterned))),
+      outputField: verdict(base, changed("status show", "output", ["properties", "build"], set(patterned))),
+      unionField: verdict(base, changed("settings show", "output", [...alternatives, "0", "properties", "detail"], set({ type: "string" }))),
+      removedAlternative: verdict(base, changed("settings show", "output", alternatives, (present) => (Array.isArray(present) ? present.slice(1) : []))),
+      annotatedUnion: verdict(described, changed("settings show", "output", [...alternatives, "0", "properties", "detail"], set({ type: "string" }), described)),
+      widenedEnum: verdict(mode({ anyOf: [{ type: "string", enum: ["light"] }] }), mode({ type: "string", enum: ["light", "dark"] })),
+      newAction: verdict(base, { ...base, "status trace": statusShow }),
+      reads: verdict(base, changed("settings set", "effect", [], set(null))),
+      unrecorded: verdict(exposed("client group", undefined), base),
     }).toEqual({ optionalInput: [], patternedInput: [], outputField: [], unionField: [], removedAlternative: [], annotatedUnion: [], widenedEnum: [], newAction: [], reads: [], unrecorded: [] });
   });
 
-  test("breaking accepts a named change only between the two digests it records", () => {
-    const writes = changed("client list", "effect", [], set(null));
-    const required = changed("schema", "input", ["required"], appended("action"));
-    const accepted = { base: digestOf(base), candidate: digestOf(writes), names: ["client list"] };
-    const elsewhere = changed("settings show", "input", ["properties", "verbose"], set({ type: "boolean" }));
-    expect({
-      bound: judged(base, writes, accepted),
-      otherBase: judged(elsewhere, changed("client list", "effect", [], set(null), elsewhere), accepted),
-      otherCandidate: judged(base, required, { ...accepted, names: ["schema"] }),
-      otherName: judged(base, writes, { ...accepted, names: ["settings set"] }),
-    }).toEqual({
-      bound: [],
-      otherBase: ['"client list" breaks: the action now writes.'],
-      otherCandidate: ['"schema" breaks: the candidate refuses an input the base accepts at /input/required: the other side requires action.'],
-      otherName: ['"client list" breaks: the action now writes.', '"breaking" names "settings set", and that action has no breaking change.'],
-    });
+  test("a break against the newest release fails the comparison, and before the first release a break against the first parent is a notice", async () => {
+    const root = await mkdtemp(join(tmpdir(), "action-schema-"));
+    try {
+      const statusShow = base["status show"];
+      if (statusShow === undefined) throw new Error('The snapshot has no action "status show".');
+      const git = (...args: ReadonlyArray<string>) => $`git ${args}`.cwd(root).quiet();
+      await git("init", "-q", "-b", "main");
+      for (const [key, value] of [["user.name", "test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"], ["tag.gpgsign", "false"], ["core.autocrlf", "false"], ["uploadpack.allowAnySHA1InWant", "true"]] as const) await git("config", key, value);
+      await git("remote", "add", "origin", root);
+      const commit = async (removed: string) => {
+        await Bun.write(join(root, snapshotPath), render({ actions: { ...base, [removed]: statusShow } }));
+        await git("add", snapshotPath);
+        await git("commit", "-q", "-m", removed);
+      };
+      const compare = async () => {
+        const { exitCode, stdout } = await $`${process.execPath} ${join(import.meta.dir, "../scripts/action-schema.ts")} --compare`.cwd(root).nothrow().quiet();
+        return { exitCode, breaks: stdout.toString().split("\n").filter((line) => line.startsWith("::")) };
+      };
+      await commit("only parent");
+      await commit("head");
+      const unreleased = await compare();
+      for (const [version, removed] of [["v0.10.0-rc.1", "candidate"], ["v0.10.0", "newest"], ["v0.9.0", "older"]] as const) {
+        await commit(removed);
+        await git("tag", version);
+      }
+      expect({ unreleased, released: await compare() }).toEqual({
+        unreleased: { exitCode: 0, breaks: ['::notice file=api/actions.json::"only parent" breaks: the action is gone.'] },
+        released: { exitCode: 1, breaks: ['::error file=api/actions.json::"newest" breaks: the action is gone.'] },
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   test("a check that JSON Schema loses refuses the snapshot and names the field and the exact form", () => {
