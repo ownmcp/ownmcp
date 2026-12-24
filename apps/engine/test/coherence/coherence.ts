@@ -4,7 +4,7 @@ import path from "node:path";
 import { Refused } from "@ownmcp/browser/errors";
 import { Effect, Schema } from "effect";
 import { type Browser, compare, differing, leaksIn, redactRows, type Row, type Rule, type Signal, store } from "./compare.ts";
-import { asListed, deviations, knownInReadTab, knownInWindow, type Known, notShown } from "./known.ts";
+import { asListed, deviations, knownInReadTab, type Known, notShown } from "./known.ts";
 import { startSite, startWire, type Site, type WireServer } from "./servers.ts";
 import { type Fault, type Opened, ordinaryChrome, type Read, type Reader, readTab, signInWindow } from "./tabs.ts";
 import { toolsIn } from "./tools.ts";
@@ -155,13 +155,12 @@ describe("a read tab that the lease opened and the executor bound", () => {
 });
 
 test(
-  "the sign-in window of a new account differs from an ordinary Chrome in the known signals and in no other",
+  "the sign-in window of a new account differs from an ordinary Chrome in no signal",
   async () => {
     const rows = recorded("sign-in-window", await bothLayers("sign-in window", signInWindow));
-    const known = knownInWindow[process.platform] ?? [];
-    table("Sign-in window", rows, known);
+    table("Sign-in window", rows, []);
     windowBaseline = differing(rows);
-    expect(deviations(rows, known)).toEqual(asListed);
+    expect(windowBaseline).toEqual([]);
   },
   minutes(4),
 );
