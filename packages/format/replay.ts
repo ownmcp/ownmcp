@@ -288,14 +288,13 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const given = Object.fromEntries(declared.flatMap((name) => (Object.hasOwn(input, name) ? [[name, input[name] ?? null] as const] : [])));
           const slots = declaration.request?.slots ?? {};
           const derived = recipe.origins.get(operation.origin)?.derived;
-          const qualified = declaration.subject !== undefined || Object.values(slots).some((slot) => slot.from === "binding");
-          if (qualified && binding.subject === undefined) return yield* refused("SignedOut");
+          const signedOut = document.auth.kind !== "anonymous" && binding.subject === undefined;
           const missingCookies: string[] = [];
           const valueOf = (name: string): Json | undefined => {
             const slot = own(slots, name);
             if (slot === undefined) return declaration.paging?.kind === "cursor" && declaration.paging.slot === name ? paging.cursor : undefined;
             if (slot.from === "input") return own(given, slot.field);
-            if (slot.from === "binding") return binding.subject;
+            if (slot.from === "binding") return binding.subject ?? "subject";
             if (slot.from === "role") {
               const output = roles.get(slot.role);
               return isObject(output) ? own(output, slot.field) : undefined;
@@ -309,8 +308,9 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
             return value.transform === "unquote" ? unquote(cookie) : cookie;
           };
           const built = buildRequest(declaration, operation.origin, valueOf);
-          if (missingCookies.length > 0) return yield* refused("UpstreamChanged");
+          if (missingCookies.length > 0) return yield* refused(signedOut ? "SignedOut" : "UpstreamChanged");
           if (Result.isFailure(built)) return yield* refused(built.failure._tag === "RouteRefused" && built.failure.reason === "foreignOrigin" ? "OriginDenied" : "InputInvalid");
+          if (signedOut) return yield* refused("SignedOut");
           const url = appendPosition(built.success, paging);
           if (url.origin !== operation.origin) return yield* refused("OriginDenied");
           const request = { ...built.success, url: url.href };

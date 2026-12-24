@@ -24,7 +24,9 @@ type Moved = { readonly moved: { readonly to: string; readonly from?: string; re
 
 type Held = { readonly until: Effect.Effect<void>; readonly then: PageOutcome };
 
-type Answer = PageOutcome | Moved | Held | "pipeLost" | "evaluationLost" | "stalled";
+type Replaced = { readonly replaced: PageOutcome };
+
+type Answer = PageOutcome | Moved | Held | Replaced | "pipeLost" | "evaluationLost" | "stalled";
 
 const fetched: ReadonlySet<string> = new Set(["reply", "redirected", "failed", "timeout", "ceiling"]);
 
@@ -36,11 +38,14 @@ const doubled = (answers: ReadonlyArray<Answer>) =>
     const sent: Array<PageRequest> = [];
     let fetches = 0;
     let observing = 0;
+    let loaderId = "l";
     const evaluated = (expression: string) => {
       if (expression === bindingMarker) return Effect.succeed({ result: { value: true } });
       const request: PageRequest = JSON.parse(expression.slice(expression.lastIndexOf(")(") + 2, -1));
       sent.push(request);
-      const answer = queue.shift();
+      const next = queue.shift();
+      if (typeof next === "object" && "replaced" in next) loaderId = "m";
+      const answer = typeof next === "object" && "replaced" in next ? next.replaced : next;
       if (answer === undefined) return Effect.die(new Error(`The double holds no answer for ${request.method} ${request.url}.`));
       if (answer === "pipeLost") return Effect.fail(new NoAnswer({ method: "Runtime.evaluate" }));
       if (answer === "evaluationLost") return Effect.succeed({ result: {}, exceptionDetails: { text: "lost" } });
@@ -71,7 +76,7 @@ const doubled = (answers: ReadonlyArray<Answer>) =>
             case "Target.getTargetInfo":
               return Effect.succeed({ targetInfo: { targetId: "t", type: "page" } });
             case "Page.getFrameTree":
-              return Effect.succeed({ frameTree: { frame: { id: "f", loaderId: "l", url: `${origin}/` } } });
+              return Effect.succeed({ frameTree: { frame: { id: "f", loaderId, url: `${origin}/` } } });
             case "Page.createIsolatedWorld":
               return Effect.as(PubSub.publish(events, { method: "Runtime.executionContextCreated", sessionId: "s", params: { context: { id: 1, uniqueId: "c" } } }), { executionContextId: 1 });
             case "Runtime.evaluate":
@@ -97,6 +102,8 @@ const signedInA = reply(200, { account: { id: "a", name: "Ada" } });
 
 const conversation: SessionRequest = { account, operation: "message.list", method: "GET", url: `${origin}/api/conversations/c-1/messages`, subject: { reply: ["account", "id"] } };
 
+const bare: SessionRequest = { account, operation: "message.list", method: "GET", url: `${origin}/api/conversations/c-1/messages` };
+
 const checkpointed = (recipe: Recipe): Recipe => ({ ...recipe, auth: { ...recipe.auth, checkpoint: [{ text: "Verify it is you" }] } });
 
 const located = (recipe: Recipe): Recipe => ({ ...recipe, auth: { ...recipe.auth, checkpoint: [{ location: "/checkpoint/" }] } });
@@ -118,17 +125,17 @@ const classOf = (failure: ExecutorFailure | undefined) => {
   }
 };
 
-const read = (answers: ReadonlyArray<Answer>, request: SessionRequest = conversation, proof: ProbeRole = probeAt(origin)) =>
+const read = (answers: ReadonlyArray<Answer>, request: SessionRequest = conversation, proof: ProbeRole = probeAt(origin), effect: "read" | "write" = "read") =>
   Effect.gen(function* () {
     const double = yield* doubled(answers);
     const executor = yield* boundOn(double.generation, proof);
-    const exit = yield* Effect.exit(executor.read(request));
+    const exit = yield* Effect.exit(executor[effect](request));
     const result = Exit.isSuccess(exit) ? { status: exit.value.status } : classOf(Option.getOrUndefined(Exit.findErrorOption(exit)));
     return { result, evaluations: double.sent.length, fetches: double.fetches(), sent: double.sent };
   }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
 
-const counted = async (answers: ReadonlyArray<Answer>, request?: SessionRequest, proof?: ProbeRole) => {
-  const { result, fetches } = await read(answers, request, proof);
+const counted = async (answers: ReadonlyArray<Answer>, request?: SessionRequest, proof?: ProbeRole, effect: "read" | "write" = "read") => {
+  const { result, fetches } = await read(answers, request, proof, effect);
   return { result, fetches };
 };
 
@@ -170,6 +177,48 @@ describe("the proof exchange behind a simulated page", () => {
       originDenied: { result: { failure: "SessionChanged" }, fetches: 0 },
       timeout: { result: { failure: "SessionChanged" }, fetches: 1 },
     });
+  });
+
+  test("returns a read that names no account only after a second proof of the same account in the same document", async () => {
+    const answered = reply(200, { items: ["secret of b"] });
+    const after = (...second: ReadonlyArray<Answer>) => counted([signedInA, answered, ...second], bare);
+    const observed = {
+      same: await after(signedInA),
+      otherAccount: await after(reply(200, { account: { id: "b", name: "Ben" } })),
+      noAccount: await after(reply(200, {})),
+      signedOut: await after(reply(401, { error: "signed-out" })),
+      throttled: await after(reply(429, {}, { "retry-after": "120" })),
+      redirected: await after({ kind: "redirected" }),
+      timeout: await after({ kind: "timeout" }),
+      offline: await after({ kind: "failed", message: "offline" }),
+      lostDocument: await after("evaluationLost"),
+      lostTab: await after("pipeLost"),
+      replacedDocument: await counted([signedInA, { replaced: answered }, signedInA], bare),
+      refusedRead: await counted([signedInA, reply(404, {})], bare),
+      namedInReply: await counted([signedInA, reply(200, { account: { id: "a" }, items: [] })]),
+    };
+    expect(observed).toEqual({
+      same: { result: { status: 200 }, fetches: 3 },
+      otherAccount: { result: { failure: "SessionChanged" }, fetches: 3 },
+      noAccount: { result: { failure: "SessionChanged" }, fetches: 3 },
+      signedOut: { result: { proof: "Rejected", error: "SignedOut" }, fetches: 3 },
+      throttled: { result: { proof: "Throttled", until: 120_000 }, fetches: 3 },
+      redirected: { result: { proof: "Redirected" }, fetches: 3 },
+      timeout: { result: { failure: "SessionChanged" }, fetches: 3 },
+      offline: { result: { failure: "SessionChanged" }, fetches: 3 },
+      lostDocument: { result: { failure: "SessionChanged" }, fetches: 2 },
+      lostTab: { result: { failure: "SessionUnavailable" }, fetches: 2 },
+      replacedDocument: { result: { failure: "SessionChanged" }, fetches: 2 },
+      refusedRead: { result: { status: 404 }, fetches: 2 },
+      namedInReply: { result: { status: 200 }, fetches: 2 },
+    });
+  });
+
+  test("asks for no second proof after a write, and sends no write without a condition of the site", async () => {
+    const unconditioned: SessionRequest = { ...bare, operation: "message.send", method: "POST", body: "{}" };
+    const conditioned: SessionRequest = { ...unconditioned, subject: { provider: "the site applies a write only for the account the request names", mismatch: 412 } };
+    const observed = { conditioned: await counted([signedInA, reply(201, { id: "m-1" })], conditioned, undefined, "write"), unconditioned: await counted([], unconditioned, undefined, "write") };
+    expect(observed).toEqual({ conditioned: { result: { status: 201 }, fetches: 2 }, unconditioned: { result: { failure: "UpstreamChanged" }, fetches: 0 } });
   });
 
   test("a proof the page never answers gives SessionChanged for a lost evaluation and SessionUnavailable for a lost pipe, with no operation request", async () => {
@@ -388,6 +437,19 @@ describe("a pause of the account inside the executor", () => {
       alone: { outcomes: ["AccountPaused"], evaluations: 1 },
       queued: { outcomes: ["AccountPaused", "AccountPaused", "AccountPaused", "AccountPaused"], evaluations: 1 },
     });
+  });
+
+  test("a pause while the site answers a read that names no account asks for no second proof and returns no reply, and a write that is already sent keeps its answer", async () => {
+    const pausedOnTheWay = (request: SessionRequest, effect: "read" | "write") =>
+      Effect.gen(function* () {
+        const { unpaused, pause } = pausable();
+        const double = yield* doubled([signedInA, { until: pause, then: reply(200, { id: "m-1" }) }]);
+        const executor = yield* boundOn(double.generation, probeAt(origin));
+        const exit = yield* Effect.exit(executor[effect]({ ...request, unpaused }));
+        return { outcome: Exit.isSuccess(exit) ? exit.value.status : Option.getOrUndefined(Exit.findErrorOption(exit))?._tag, evaluations: double.sent.length };
+      }).pipe(Effect.runPromise);
+    const write: SessionRequest = { ...bare, operation: "message.send", method: "POST", body: "{}", subject: { provider: "the site applies a write only for the account the request names", mismatch: 412 } };
+    expect({ read: await pausedOnTheWay(bare, "read"), write: await pausedOnTheWay(write, "write") }).toEqual({ read: { outcome: "AccountPaused", evaluations: 2 }, write: { outcome: 200, evaluations: 2 } });
   });
 });
 

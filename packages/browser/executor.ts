@@ -90,7 +90,7 @@ const subjectAt = (value: unknown, path: ReadonlyArray<string>): string | undefi
 const subjectOf = (body: string, path: ReadonlyArray<string>) => Option.getOrUndefined(Option.map(decodeJson(body), (value) => subjectAt(value, path)));
 
 const qualified = (identity: Identity, request: SessionRequest, send: boolean, effect: "read" | "write") =>
-  identity._tag === "Anonymous" ? send && effect === "read" && request.subject === undefined : request.subject !== undefined && ("provider" in request.subject || effect === "read");
+  identity._tag === "Anonymous" ? send && effect === "read" && request.subject === undefined : effect === "read" || (request.subject !== undefined && "provider" in request.subject);
 
 const unanswered = (operation: string) => new ReplyLost({ operation });
 
@@ -299,7 +299,10 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
             return undefined;
           case "reply":
             if (request.subject !== undefined && "provider" in request.subject && outcome.status === request.subject.mismatch) return yield* changed;
-            if (outcome.status >= 200 && outcome.status < 300 && request.subject !== undefined && "reply" in request.subject && (identity._tag !== "Subject" || subjectOf(outcome.body, request.subject.reply) !== identity.subject)) return yield* changed;
+            if (outcome.status >= 200 && outcome.status < 300) {
+              if (request.subject === undefined && identity._tag !== "Anonymous") yield* proved(yield* authority(request.operation, identity), identity, unpaused);
+              if (request.subject !== undefined && "reply" in request.subject && (identity._tag !== "Subject" || subjectOf(outcome.body, request.subject.reply) !== identity.subject)) return yield* changed;
+            }
             return { status: outcome.status, headers: outcome.headers, body: outcome.body } satisfies SessionReply;
         }
       });

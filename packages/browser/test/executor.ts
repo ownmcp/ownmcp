@@ -312,7 +312,7 @@ describe("the Chrome executor against the fixture site", () => {
     });
   }, 60_000);
 
-  test("a write needs a provider condition and a read needs it or a subject in the reply, else nothing is sent", async () => {
+  test("a write needs a provider condition, else nothing is sent, and a read with no account in its request or reply is proved before and after it", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const { site, executor } = yield* signedIn;
@@ -320,18 +320,19 @@ describe("the Chrome executor against the fixture site", () => {
         const message = { text: "hello" };
         const csrf = { cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "raw" } } } as const;
         const refused = {
-          bareRead: yield* outcome(executor.read({ account, operation: "conversation.list", method: "GET", url: "/api/conversations" })),
           replyWrite: yield* outcome(executor.write(post("message.send", "/api/conversations/c-1/messages", message, { ...csrf, subject: subjectInReply }))),
           replyPrepare: tagOf(yield* Effect.exit(executor.prepare(post("message.send", "/api/conversations/c-1/messages", message, { ...csrf, subject: subjectInReply })))),
         };
-        const refusedReads = (yield* site.count("conversations")).requests;
         const refusedSends = (yield* site.count("send")).requests;
         const refusedProofs = (yield* site.count("session")).requests - sessions;
+        const bareRead = yield* outcome(executor.read({ account, operation: "conversation.list", method: "GET", url: "/api/conversations" }));
+        const bareProofs = (yield* site.count("session")).requests - sessions - refusedProofs;
         return {
           refused,
-          refusedReads,
           refusedSends,
           refusedProofs,
+          bareRead,
+          bareProofs,
           providerRead: yield* outcome(executor.read(get("held", "/api/held", askedForA))),
           replyRead: yield* outcome(executor.read(get("conversation.list", "/api/conversations"))),
           providerWrite: yield* outcome(executor.write(post("message.send", "/api/conversations/c-1/messages", { ...message, token: yield* Effect.flatMap(executor.read(composeRead("c-1")), tokenIn) }, csrf))),
@@ -340,10 +341,11 @@ describe("the Chrome executor against the fixture site", () => {
       }),
     );
     expect(observed).toEqual({
-      refused: { bareRead: { failure: "UpstreamChanged" }, replyWrite: { failure: "UpstreamChanged" }, replyPrepare: "UpstreamChanged" },
-      refusedReads: 0,
+      refused: { replyWrite: { failure: "UpstreamChanged" }, replyPrepare: "UpstreamChanged" },
       refusedSends: 0,
       refusedProofs: 0,
+      bareRead: { status: 200 },
+      bareProofs: 2,
       providerRead: { status: 200 },
       replyRead: { status: 200 },
       providerWrite: { status: 201 },
@@ -657,7 +659,7 @@ describe("the Chrome executor on an anonymous binding", () => {
     expect(observed).toEqual({ replaced: { failure: "SessionChanged" }, gone: { failure: "SessionUnavailable" }, navigated: { failure: "SessionChanged" }, login: { proof: "Rejected", error: "AccountCheckpoint" }, stations: 0 });
   }, 120_000);
 
-  test("B5: an anonymous binding refuses a subject proof, a reply-checked read, a write and a prepare, and a subject binding refuses a read without subject check, each with no stations request", async () => {
+  test("B5: an anonymous binding refuses a subject proof, a reply-checked read, a write and a prepare, each with no stations request", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const crossed = yield* anonymousAt(anonymously((origin) => probeOn(origin, "/next")));
@@ -669,16 +671,13 @@ describe("the Chrome executor on an anonymous binding", () => {
           prepare: tagOf(yield* Effect.exit(executor.prepare(stations({ method: "POST", body: "{}" })))),
         };
         const statuses = (yield* site.count("status")).requests;
-        const subject = yield* signedIn;
-        const bare = yield* outcome(subject.executor.read(stations()));
-        return { subjectProof, refused, statuses, bare, stations: (yield* site.count("stations")).requests };
+        return { subjectProof, refused, statuses, stations: (yield* site.count("stations")).requests };
       }),
     );
     expect(observed).toEqual({
       subjectProof: { failure: "SessionChanged" },
       refused: { replyChecked: { failure: "UpstreamChanged" }, write: { failure: "UpstreamChanged" }, prepare: "UpstreamChanged" },
       statuses: 0,
-      bare: { failure: "UpstreamChanged" },
       stations: 0,
     });
   }, 90_000);
