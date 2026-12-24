@@ -16,7 +16,7 @@ import { type StorageFull, storageFull } from "@ownmcp/mirror/storage-authority"
 import { cannotOpen, creationLimitOf, diagnosed } from "@ownmcp/mirror/storage-limit";
 import { mirrorStore, StoreRefused } from "@ownmcp/mirror/store";
 import { UnicodeUnavailable } from "@ownmcp/mirror/unicode";
-import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope, Semaphore } from "effect";
+import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Semaphore } from "effect";
 import { type SqlClient, SqlError } from "effect/sql";
 import { type Deletions, deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
@@ -65,6 +65,8 @@ export class DeviceStores extends Context.Service<
     readonly finish: (account: string) => Effect.Effect<void, CatalogError>;
   }
 >()("ownmcp/engine/DeviceStores") {}
+
+export const resumed = Effect.flatMap(Effect.serviceOption(DeviceStores), Option.match({ onNone: () => Effect.void, onSome: ({ resume }) => resume }));
 
 export class FenceStore extends Context.Service<
   FenceStore,
@@ -342,14 +344,19 @@ export const layerPlatform = (place: MirrorPlace) =>
         const journalWaits = yield* opensLater(journalFile(place.installation), (yield* device.status).cause);
         return journalWaits || (yield* opensLater(settingsFile(place.installation), (yield* settings.device.status).cause));
       });
-      const [shared, renewed] = yield* Effect.cachedInvalidateWithTTL(
+      let forget: Effect.Effect<void> = Effect.void;
+      const [look, forgotten] = yield* Effect.cachedInvalidateWithTTL(
         Effect.gen(function* () {
           const { keyring } = Context.get(yield* services, Credentials);
           if ((yield* keyring)._tag === "Ready") yield* ensure;
-        }).pipe(Effect.catch((error) => (isStorageFull(error) ? Effect.fail(error) : Effect.void))),
+        }).pipe(
+          Effect.catch((error) => (isStorageFull(error) ? Effect.fail(error) : Effect.void)),
+          Effect.ensuring(Effect.suspend(() => forget)),
+        ),
         0,
       );
-      const resume = Effect.flatMap(closed, (again) => (again ? Effect.ensuring(shared, renewed) : Effect.void));
+      forget = forgotten;
+      const resume = Effect.flatMap(closed, (again) => (again ? Effect.flatMap(Effect.forkIn(look, lifetime), Fiber.join) : Effect.void));
       const deleting = <A>({ handles, fence: register }: StartedMirror, use: (deletions: Deletions) => Effect.Effect<A, unknown>) =>
         Effect.catch(
           Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry))),

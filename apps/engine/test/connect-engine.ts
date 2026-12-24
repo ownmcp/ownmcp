@@ -136,7 +136,7 @@ export const scriptedBrowser = (root: string) => {
 
 export type ScriptedBrowser = ReturnType<typeof scriptedBrowser>;
 
-export const heldClock = () => {
+export const heldClock = (heldMs = 10_000) => {
   const real = Clock.Clock.defaultValue();
   const sleeping = new Set<{ readonly until: number; readonly wake: () => void }>();
   let offset = 0;
@@ -150,7 +150,7 @@ export const heldClock = () => {
     monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
     monotonicTimeNanos: Effect.sync(() => real.monotonicTimeNanosUnsafe()),
     sleep: (duration) => {
-      if (Duration.toMillis(duration) < 10_000) return real.sleep(duration);
+      if (Duration.toMillis(duration) < heldMs) return real.sleep(duration);
       return Effect.callback<void>((resume) => {
         const sleeper = { until: millis() + Duration.toMillis(duration), wake: () => resume(Effect.void) };
         sleeping.add(sleeper);
@@ -160,10 +160,15 @@ export const heldClock = () => {
   };
   const pass = async (seconds: number) => {
     offset += seconds * 1_000;
-    for (const sleeper of [...sleeping]) if (sleeper.until <= millis()) sleeper.wake();
+    for (const sleeper of [...sleeping])
+      if (sleeper.until <= millis()) {
+        sleeping.delete(sleeper);
+        sleeper.wake();
+      }
     await Bun.sleep(100);
   };
-  return { clock, pass };
+  const due = (seconds: number) => [...sleeping].filter(({ until }) => until <= millis() + seconds * 1_000).length;
+  return { clock, pass, due };
 };
 
 export type Reply = AccountConnectState | { readonly error: string; readonly reason?: string | undefined; readonly paths?: ReadonlyArray<string> | undefined };
