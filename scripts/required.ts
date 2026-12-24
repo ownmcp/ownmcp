@@ -14,7 +14,11 @@ export const ci: Check = {
   ],
 };
 export const dependencyReview: Check = { workflow: ".github/workflows/dependency-review.yml", shapes: [["dependency review"]] };
-const release = ".github/workflows/release.yml";
+const macosPackages: Shape = ["package macos-latest", "update drill macos-latest"];
+export const packages: Check = {
+  workflow: ".github/workflows/release.yml",
+  shapes: [["macOS package inputs", "package windows-latest", "package ubuntu-latest", "negative windows-latest", "negative ubuntu-latest", ...macosPackages]],
+};
 
 export type Job = { readonly name: string; readonly conclusion: string | null };
 export type State = "success" | "failure" | "pending";
@@ -157,12 +161,10 @@ const evaluateTrain = async ({ get, repo, members }: Source, head: string): Prom
   const held = await members(head);
   if (held === undefined || held.length === 0) return { state: "failure", summary: "The train is not made of clean merges alone." };
   for (const member of held) if (!(await wasPullRequestHead(get, repo, member))) return { state: "failure", summary: `The train holds ${member}, which was never the head of a pull request.` };
-  const packages = evaluateRun(
-    release,
-    (await runsOf(get, repo, head, release)).find(({ event }) => event === "pull_request"),
-    ({ conclusion }) => (conclusion === "success" ? { state: "success", summary: `${release} succeeded.` } : { state: "failure", summary: `${release} ended with ${String(conclusion)}.` }),
-  );
-  return packages.state === "success" ? { ...tested, summary: `ci, dependency review and release succeeded on ${held.length} pull requests.` } : packages;
+  const run = (await runsOf(get, repo, head, packages.workflow)).find(({ event }) => event === "pull_request");
+  const jobs = (await completedJobs(get, repo, run)).map((job) => (skipped(job) && macosPackages.includes(job.name) ? { ...job, conclusion: "success" } : job));
+  const packaged = evaluateRun(packages.workflow, run, () => verdict(packages, jobs));
+  return packaged.state === "success" ? { ...tested, summary: `ci, dependency review and release succeeded on ${held.length} pull requests.` } : packaged;
 };
 
 export const evaluateOwn = async (source: Source, head: string): Promise<{ readonly verdict: Verdict; readonly waits: boolean }> => {

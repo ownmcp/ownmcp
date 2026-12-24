@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Get, GitHubError } from "./github.ts";
-import { type Check, ci, headOf, type Job, report, verdict } from "./required.ts";
+import { type Check, ci, headOf, type Job, packages, report, verdict } from "./required.ts";
 
 const [expected] = ci.shapes;
 const split = ["ubuntu-latest", "macos-latest", "windows-latest", "desktop ubuntu-latest", "desktop macos-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
@@ -355,7 +355,8 @@ describe("the status required on a head that leaves macOS to a train", () => {
   const conclude = (jobs: readonly Job[], name: string, conclusion: string) => jobs.map((job) => (job.name === name ? { ...job, conclusion } : job));
   const leftToTrain = conclude(passing, "platform macos-latest", "skipped");
   const waiting: Commit = { ci: { jobs: leftToTrain }, review: { jobs: reviewed } };
-  const tested = (changes: Commit = {}): Commit => ({ ci: { branch: "train/1", jobs: passing }, review: { branch: "train/1", jobs: reviewed }, release: { branch: "train/1" }, ...changes });
+  const packaged = succeeded(packages.shapes[0]);
+  const tested = (changes: Commit = {}): Commit => ({ ci: { branch: "train/1", jobs: passing }, review: { branch: "train/1", jobs: reviewed }, release: { branch: "train/1", jobs: packaged }, ...changes });
   const openTrain: Pull = { number: 440, head: train, branch: "train/1" };
 
   const evaluate = async (commits: Readonly<Record<string, Commit>>, pulls: readonly Pull[], held: Readonly<Record<string, readonly string[] | undefined>>, on = member) => {
@@ -404,6 +405,11 @@ describe("the status required on a head that leaves macOS to a train", () => {
     expect((await evaluate({ ...green, [member]: { ...waiting, twin } }, [openTrain], holdsBoth)).state).toBe(state as "failure");
   });
 
+  test("passes the members of a train that changes no input of the macOS packages", async () => {
+    const unchanged = conclude(conclude(packaged, "package macos-latest", "skipped"), "update drill macos-latest", "skipped");
+    expect((await evaluate({ ...green, [train]: tested({ release: { branch: "train/1", jobs: unchanged } }) }, [openTrain], holdsBoth)).state).toBe("success");
+  });
+
   test("passes the others after one member landed or got a new head", async () => {
     expect((await evaluate({ ...green, [oldHead]: waiting }, [openTrain], { [train]: [oldHead, member] })).state).toBe("success");
   });
@@ -424,7 +430,9 @@ describe("the status required on a head that leaves macOS to a train", () => {
     ["a skipped Mac", { ci: { branch: "train/1", jobs: leftToTrain } }, "failure", "Train #440: platform macos-latest ended with skipped."],
     ["a red Linux job", { ci: { branch: "train/1", jobs: conclude(passing, "check ubuntu-latest", "failure") } }, "failure", "Train #440: check ubuntu-latest ended with failure."],
     ["a red dependency review", { review: { branch: "train/1", jobs: [{ name: "dependency review", conclusion: "failure" }] } }, "failure", "Train #440: dependency review ended with failure."],
-    ["red packages", { release: { branch: "train/1", conclusion: "failure" } }, "failure", "Train #440: .github/workflows/release.yml ended with failure."],
+    ["red packages", { release: { branch: "train/1", conclusion: "failure", jobs: conclude(packaged, "package macos-latest", "failure") } }, "failure", "Train #440: package macos-latest ended with failure."],
+    ["packages without Windows", { release: { branch: "train/1", jobs: conclude(packaged, "package windows-latest", "skipped") } }, "failure", "Train #440: package windows-latest ended with skipped."],
+    ["packages that lack a job", { release: { branch: "train/1", jobs: packaged.filter(({ name }) => name !== "negative ubuntu-latest") } }, "failure", "Train #440: negative ubuntu-latest did not run."],
     ["packages that still run", { release: { branch: "train/1", status: "in_progress" } }, "pending", "Train #440: .github/workflows/release.yml run 5 is in_progress."],
     ["no run of the packages", { release: undefined }, "pending", "Train #440: .github/workflows/release.yml has no run on this commit yet."],
     ["packages of a manual run only", { release: { branch: "train/1", event: "workflow_dispatch" } }, "pending", "Train #440: .github/workflows/release.yml has no run on this commit yet."],
@@ -487,6 +495,10 @@ describe("the status required on a head that leaves macOS to a train", () => {
     ["has a skipped dependency review", { ...untested(), review: { jobs: [{ name: "dependency review", conclusion: "skipped" }] } }],
   ])("fails a head with skipped tests on a green train when it %s", async (_, commit) => {
     expect((await evaluate({ ...green, [member]: commit }, [openTrain], holdsBoth)).state).toBe("failure");
+  });
+
+  test("counts a member whose branch starts with a capital letter, as GitHub does", async () => {
+    expect((await evaluate({ ...green, [member]: untested({ branch: "Member/log" }) }, [openTrain], holdsBoth)).state).toBe("success");
   });
 
   test("fails a train that skipped its own tests", async () => {

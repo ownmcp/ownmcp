@@ -37,7 +37,7 @@ export const memberPrefix = "member/";
 const startsWith =
   (prefix: string) =>
   (repo: string, branch: unknown, repository: unknown): boolean =>
-    repository === repo && typeof branch === "string" && branch.startsWith(prefix);
+    repository === repo && typeof branch === "string" && branch.toLowerCase().startsWith(prefix);
 
 export const isTrain = startsWith(trainPrefix);
 export const isMember = startsWith(memberPrefix);
