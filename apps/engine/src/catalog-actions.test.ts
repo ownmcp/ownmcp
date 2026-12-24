@@ -158,7 +158,7 @@ describe("account list", () => {
 const shell: ShellControl = { present: true, autostart: Effect.succeed(false), setAutostart: Effect.succeed };
 
 const effective = (caller: ActionCaller, grants: ReadonlyArray<Grant>, selected: ReadonlyArray<string>) =>
-  served(caller, grants, Layer.merge(installed([...accounts, { account: "s-d", integration: "site", number: 11, placement: "device", state: "signedOut" }, { account: "s-e", integration: "site", number: 12, placement: "device", state: "deleting" }, { account: "s-f", integration: "site", number: 13, placement: "device", state: "checkpoint" }], { site: plain }), Layer.succeed(ShellControl)(shell)), (client) =>
+  served(caller, grants, Layer.merge(installed([...accounts, { account: "s-d", integration: "site", number: 11, placement: "device", state: "signedOut" }, { account: "s-e", integration: "site", number: 12, placement: "device", state: "deleting" }, { account: "s-f", integration: "site", number: 13, placement: "device", state: "checkpoint" }, { account: "s-g", integration: "site", number: 14, placement: "device", state: "active" }, { account: "o-2", integration: "other", number: 2, placement: "device", state: "paused" }], { site: plain }), Layer.succeed(ShellControl)(shell)), (client) =>
     Effect.forEach(selected, (account) =>
       Effect.map(
         Effect.result(client["settings show"]({ effectiveFor: { _tag: "account", account } })),
@@ -173,7 +173,11 @@ const effective = (caller: ActionCaller, grants: ReadonlyArray<Grant>, selected:
 
 describe("settings show for one account", () => {
   test("says for each state of an account whether its site tools are available, and why not", async () => {
-    expect(await effective(owner, [], ["o-1", "s-b", "s-f", "s-d", "s-a", "s-e", "s-c", "gone"])).toEqual(["available", "account_paused", "account_checkpoint", "signed_out", "account_disconnected", "account_deleting", "account_unsupported", ["InputInvalid", ["/effectiveFor/account"]]]);
+    expect(await effective(owner, [], ["s-g", "s-b", "s-f", "s-d", "s-a", "s-e", "s-c", "gone"])).toEqual(["available", "account_paused", "account_checkpoint", "signed_out", "account_disconnected", "account_deleting", "account_unsupported", ["InputInvalid", ["/effectiveFor/account"]]]);
+  });
+
+  test("names the missing integration of an active account, and the state of a paused one first", async () => {
+    expect(await effective(owner, [], ["o-1", "o-2"])).toEqual(["integration_not_installed", "account_paused"]);
   });
 
   test("answers a client for the accounts of its grant alone, an account outside it like an absent one", async () => {
