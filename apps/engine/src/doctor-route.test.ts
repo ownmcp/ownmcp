@@ -49,12 +49,16 @@ const serve = async (socket: string, peer: Peer | "end") => {
   const duplexes = new Set<Duplex>();
   let connected = false;
   const listener = await Effect.runPromise(
-    listenSocket(socketIn(path.dirname(socket)), (duplex) => {
-      connected = true;
-      duplexes.add(duplex);
-      if (peer === "end") return duplex.destroy();
-      void answered(duplex, peer).catch(() => undefined);
-    }),
+    listenSocket(
+      socketIn(path.dirname(socket)),
+      (duplex) => {
+        connected = true;
+        duplexes.add(duplex);
+        if (peer === "end") return duplex.destroy();
+        void answered(duplex, peer).catch(() => undefined);
+      },
+      () => undefined,
+    ),
   );
   let stopped = false;
   const stop = () => {

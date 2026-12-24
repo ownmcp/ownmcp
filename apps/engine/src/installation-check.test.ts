@@ -4,7 +4,7 @@ import path from "node:path";
 import type { LocalClient } from "@ownmcp/actions/clients";
 import { accountLayout } from "@ownmcp/browser/profile";
 import { preface } from "@ownmcp/protocol/interface";
-import { Effect, Fiber, Layer, Logger, Schema } from "effect";
+import { Deferred, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect";
 import { layerNoMirror, layerNoPlatform } from "../test/admission-seams.ts";
 import { launchIn } from "../test/client-entry.ts";
 import { definition, destinationIn, outcomeOf, prepareDirectory, privateOnWindows, rootIn, using } from "../test/configurator-fixture.ts";
@@ -14,7 +14,7 @@ import { assistantAt, closeAll, grantedIn, joinedIn, startedAt } from "../test/r
 import { dataIn, entryArguments, installationAt } from "../test/stdio-arguments.ts";
 import { layerActions } from "./actions.ts";
 import { installationFile } from "./clients/installation.ts";
-import { daemon } from "./daemon.ts";
+import { Broken, daemon } from "./daemon.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { SessionTransport } from "./session.ts";
 import { makeToolbox } from "./tools.ts";
@@ -318,6 +318,19 @@ describe("a raw connection to the engine", () => {
       data: { code: "storage_full", nextAction: { kind: "ask_the_user" } },
     };
     expect(await answersTo(target, preface("mcp", "default", other))).toEqual([notFound, refused, refused, refused]);
+  });
+
+  test.each([
+    ["a defect of the read", Effect.die(new RangeError("broken")), false],
+    ["an error that nothing caught while the read runs", Effect.never, true],
+  ] as const)("finds no engine after %s at the start, and the log has no line that every assistant is refused", async (_, read, breaks) => {
+    const target = testEndpoint(scratch("installation-defect-endpoint"));
+    const logs: string[] = [];
+    const reading = Deferred.makeUnsafe<void>();
+    const services = Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), layerNoMirror, Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]));
+    const started = daemon(makeToolbox({ tools: [] }), Effect.andThen(Deferred.succeed(reading, undefined), read), target).pipe(Effect.provideService(Broken, breaks ? Deferred.await(reading) : Effect.never), Effect.provide(services));
+    const exit = await Effect.runPromiseExit(Effect.timeoutOption(started, 10_000));
+    expect({ ended: Exit.isFailure(exit), listens: await listens(target), refused: logs.filter((line) => line.includes("every assistant is refused")) }).toEqual({ ended: true, listens: false, refused: [] });
   });
 
   test("with the id that the engine read at its start is served, and an id written under the running engine is refused", async () => {
