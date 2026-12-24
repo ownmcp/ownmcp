@@ -2,7 +2,7 @@ name: main packages
 
 on:
   workflow_run:
-    workflows: [release]
+    workflows: [platform, release]
     types: [completed]
   schedule:
     - cron: "41 * * * *"
@@ -37,7 +37,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
-      - name: Open, update or close the issue on the macOS packages
+      - name: Open, update or close the issues on macOS
         env:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/main-packages.ts
