@@ -1,3 +1,4 @@
+import type { ClassResult, DataDeletion, HeldCause } from "@ownmcp/contracts/account-data";
 import { type Connected, type ConnectRequest, localClients, type Step, type Undone, type UndoRequest } from "./clients.ts";
 
 const plain = /^[\w@%+=:,./\\-]+$/u;
@@ -67,4 +68,33 @@ export const undoReport = (result: Undone, { client }: typeof UndoRequest.Type) 
     case "unresolved":
       return unfinished(result);
   }
+};
+
+const dataNames: { readonly [name: string]: string } = { browser: "the browser folder with its sign-in", mirror: "the stored messages" };
+
+const dataName = (name: string) => dataNames[name] ?? name;
+
+const heldBecause: { readonly [cause in HeldCause]: string } = {
+  locked: "The keyring of this device is locked.",
+  inUse: "Another program still uses it.",
+  fileError: "The system did not let go of a file.",
+  unknownClass: "This version of OwnMCP does not know it.",
+  rotationOpen: "A change of its key has not finished.",
+};
+
+const heldName = ({ name, cause }: Extract<ClassResult, { readonly result: "held" }>) => (name === "mirror" && cause === "locked" ? "the key of the stored messages" : dataName(name));
+
+const allOf = (names: ReadonlyArray<string>) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")}${names.length > 2 ? "," : ""} and ${names.at(-1)}`);
+
+const nextTry = "OwnMCP tries again every 30 seconds and at its next start.";
+
+export const deletionReport = ({ state, classes }: DataDeletion) => {
+  if (state === "erased") return "The account and its data are deleted from this device. A new sign-in adds a new account.";
+  const listed = (label: string, result: "erased" | "retained") => {
+    const names = classes.flatMap((entry) => (entry.result === result ? [dataName(entry.name)] : []));
+    return names.length === 0 ? [] : [`${label}: ${allOf(names)}.`];
+  };
+  const held = classes.flatMap((entry) => (entry.result === "held" ? [`Not deleted yet: ${heldName(entry)}. ${heldBecause[entry.cause]}`] : []));
+  const next = state === "deleting" ? [`The account is being deleted. ${nextTry} A new sign-in adds a new account.`] : held.length === 0 ? [] : [`${nextTry} Until then the account cannot be connected.`];
+  return paragraphs(...listed("Deleted", "erased"), ...held, ...next, ...listed("Still on this device", "retained"));
 };

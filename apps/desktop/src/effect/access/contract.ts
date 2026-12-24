@@ -15,7 +15,7 @@ export const readAccess = (principal: Principal) => Effect.scoped(Effect.flatMap
 
 export const saveGrant = (payload: GrantSave) => Effect.scoped(Effect.flatMap(engine, (client) => client["client grant"](payload)));
 
-const connectedOf = (accounts: AccountList["accounts"]) => accounts.filter(({ state }) => state !== "disconnected");
+const connectedOf = (accounts: AccountList["accounts"]) => accounts.filter(({ state }) => state !== "disconnected" && state !== "deleting");
 
 const selectorsOf = (accounts: AccountList["accounts"]) => new Set(accounts.map(({ selector }) => selector));
 
