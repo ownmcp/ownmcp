@@ -25,7 +25,7 @@ tauri-plugin-deep-link.workspace = true
 tauri-plugin-single-instance.workspace = true
 tauri-plugin-updater.workspace = true
 log = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["io-util", "net", "sync"] }
+tokio = { workspace = true, features = ["io-util", "net", "sync", "time"] }
 tough = { workspace = true, features = ["http"] }
 url.workspace = true
 
@@ -49,7 +49,6 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 
 [dev-dependencies]
 tauri = { workspace = true, features = ["test"] }
-tokio = { workspace = true, features = ["time"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-core-graphics = { workspace = true, features = ["std", "CGEvent", "CGEventTypes"] }
