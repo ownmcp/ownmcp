@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { StoreName } from "./errors.ts";
 
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 
@@ -45,3 +46,23 @@ export const ReclaimReceipt = Schema.Struct({
 });
 
 export type ReclaimReceipt = typeof ReclaimReceipt.Type;
+
+export const StorageRenew = Schema.Struct({ store: Schema.optionalKey(StoreName) });
+
+export type StorageRenew = typeof StorageRenew.Type;
+
+export const StoreContent = Schema.Literals(["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins"]);
+
+export type StoreContent = typeof StoreContent.Type;
+
+export const MissingStore = Schema.Struct({ store: StoreName, restartFirst: Schema.Boolean, lost: Schema.Array(StoreContent) });
+
+export type MissingStore = typeof MissingStore.Type;
+
+export const UsedLimit = Schema.Struct({ account: Schema.String, integration: Schema.String, key: Schema.Literals(["class", "day"]), name: Schema.NullOr(Schema.String), until: Schema.DateTimeUtcFromString });
+
+export type UsedLimit = typeof UsedLimit.Type;
+
+export const StorageRenewal = Schema.Struct({ renewed: Schema.NullOr(StoreName), missing: Schema.Array(MissingStore), usedLimits: Schema.Array(UsedLimit) });
+
+export type StorageRenewal = typeof StorageRenewal.Type;

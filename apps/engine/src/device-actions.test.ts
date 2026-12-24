@@ -128,6 +128,16 @@ describe("the calls that change this device", () => {
     ]);
   });
 
+  test("name the assistant whose storage renew is denied, with and without a store", async () => {
+    const place = installation();
+    fs.writeFileSync(place.profiles, JSON.stringify({ profiles: [{ id: "work", desktopControl: true }] }));
+    const answers = await served(place, (client) => Effect.all([Effect.result(client["storage renew"]({})), Effect.result(client["storage renew"]({ store: "journal" }))]), { caller: actingAs("work") });
+    expect({ answers: answers.map((answer) => (Result.isFailure(answer) ? answer.failure._tag : "answered")), listed: await recordIn(place.record) }).toEqual({
+      answers: ["GrantDenied", "GrantDenied"],
+      listed: [{ by: { kind: "assistant", profile: "work" }, action: "storage renew", target: "journal", outcome: { kind: "failed", error: "GrantDenied" } }],
+    });
+  });
+
   test("name the assistant whose storage reclaim is denied, for the owner to read", async () => {
     const place = installation();
     fs.writeFileSync(place.profiles, JSON.stringify({ profiles: [{ id: "work", desktopControl: false }] }));

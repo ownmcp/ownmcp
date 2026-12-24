@@ -3,7 +3,7 @@ import type { AccountConnectRequest, AccountConnectState } from "@ownmcp/contrac
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageRenew, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
@@ -23,7 +23,7 @@ import { fencedOverKnown } from "./policy.ts";
 import { type ActionCaller, actionCaller, desktop, opensNothing, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
-import { reclaimStorage, showStorage } from "./storage-actions.ts";
+import { reclaimStorage, renewStorage, showStorage } from "./storage-actions.ts";
 import { ShellControl } from "./supervised.ts";
 import { system } from "./system.ts";
 import { type EngineTool, engineTool } from "./tools.ts";
@@ -217,6 +217,10 @@ const handlers = {
       endedOrFailed(({ completed, remaining, skipped }) => ({ kind: "returned" as const, completed: distinct(completed), remaining: distinct(remaining), skipped: distinct(skipped.map(({ id }) => id)) })),
       (outcome) => ({ action: "storage reclaim", target: null, asked: distinct(request.selections), outcome }),
     ),
+  "storage renew": (request) => {
+    const { store } = request;
+    return store === undefined ? renewStorage(request) : recorded(renewStorage(request), endedOrFailed(() => ({ kind: "renewed" as const })), (outcome) => ({ action: "storage renew", target: store, outcome }));
+  },
 } satisfies Handlers;
 
 export const layerActionsFor = (caller: ActionCaller) => Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites).pipe(Layer.provide(Layer.succeed(Principal)(caller)));
@@ -294,6 +298,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "activity device": toolOf(activityDevice, handlers["activity device"]),
   "storage show": toolOf(storageShow, () => Effect.provideContext(handlers["storage show"](), services)),
   "storage reclaim": toolOf(storageReclaim, (request) => Effect.provideContext(handlers["storage reclaim"](request), services)),
+  "storage renew": toolOf(storageRenew, handlers["storage renew"]),
 });
 
 export const actionTools = Effect.map(Effect.context<AdmissionServices>(), (services) => {

@@ -80,6 +80,16 @@ export const DestinationBytes: Schema.Struct<{
 export const DestinationId: Schema.String;
 
 // @public (undocumented)
+export const MissingStore: Schema.Struct<{
+    readonly store: Schema.Literals<readonly ["journal", "settings", "accounts"]>;
+    readonly restartFirst: Schema.Boolean;
+    readonly lost: Schema.$Array<Schema.Literals<readonly ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins"]>>;
+}>;
+
+// @public (undocumented)
+export type MissingStore = typeof MissingStore.Type;
+
+// @public (undocumented)
 export const ReclaimReceipt: Schema.Struct<{
     readonly completed: Schema.$Array<Schema.String>;
     readonly remaining: Schema.$Array<Schema.String>;
@@ -134,6 +144,34 @@ export const StorageReclaim: Schema.Struct<{
 
 // @public (undocumented)
 export type StorageReclaim = typeof StorageReclaim.Type;
+
+// @public (undocumented)
+export const StorageRenew: Schema.Struct<{
+    readonly store: Schema.optionalKey<Schema.Literals<readonly ["journal", "settings", "accounts"]>>;
+}>;
+
+// @public (undocumented)
+export type StorageRenew = typeof StorageRenew.Type;
+
+// @public (undocumented)
+export const StorageRenewal: Schema.Struct<{
+    readonly renewed: Schema.NullOr<Schema.Literals<readonly ["journal", "settings", "accounts"]>>;
+    readonly missing: Schema.$Array<Schema.Struct<{
+        readonly store: Schema.Literals<readonly ["journal", "settings", "accounts"]>;
+        readonly restartFirst: Schema.Boolean;
+        readonly lost: Schema.$Array<Schema.Literals<readonly ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins"]>>;
+    }>>;
+    readonly usedLimits: Schema.$Array<Schema.Struct<{
+        readonly account: Schema.String;
+        readonly integration: Schema.String;
+        readonly key: Schema.Literals<readonly ["class", "day"]>;
+        readonly name: Schema.NullOr<Schema.String>;
+        readonly until: Schema.DateTimeUtcFromString;
+    }>>;
+}>;
+
+// @public (undocumented)
+export type StorageRenewal = typeof StorageRenewal.Type;
 
 // @public (undocumented)
 export const StorageShown: Schema.Struct<{
@@ -202,9 +240,27 @@ export const StorageShown: Schema.Struct<{
 export type StorageShown = typeof StorageShown.Type;
 
 // @public (undocumented)
+export const StoreContent: Schema.Literals<readonly ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins"]>;
+
+// @public (undocumented)
+export type StoreContent = typeof StoreContent.Type;
+
+// @public (undocumented)
 export const UnknownBytes: Schema.Struct<{
     readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
 }>;
+
+// @public (undocumented)
+export const UsedLimit: Schema.Struct<{
+    readonly account: Schema.String;
+    readonly integration: Schema.String;
+    readonly key: Schema.Literals<readonly ["class", "day"]>;
+    readonly name: Schema.NullOr<Schema.String>;
+    readonly until: Schema.DateTimeUtcFromString;
+}>;
+
+// @public (undocumented)
+export type UsedLimit = typeof UsedLimit.Type;
 
 // (No @packageDocumentation comment for this package)
 

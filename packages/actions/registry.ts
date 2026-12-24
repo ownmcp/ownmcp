@@ -7,11 +7,11 @@ import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions,
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
 import { ActivityList, ActivityPage, LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
-import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
+import { ReclaimReceipt, StorageReclaim, StorageRenew, StorageRenewal, StorageShown } from "@ownmcp/contracts/storage";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 import { ConnectRequest, Connected, Detected, Undone, UndoRequest } from "./clients.ts";
-import { connectReport, deletionReport, undoReport } from "./reports.ts";
+import { connectReport, deletionReport, renewalReport, undoReport } from "./reports.ts";
 
 export type EffectClass = "read" | "write";
 
@@ -479,7 +479,7 @@ export const scheduleOff = action("schedule off", {
 
 export const limitShow = action("limit show", {
   description:
-    "Returns per action class, route and the day total of one account the configured limit with its revision, the integration's maximum, the effective limit after any share, the spent and remaining count in the current window, its reset and the scope install.",
+    "Returns per action class, route and the day total of one account the configured limit with its revision, the integration's maximum, the effective limit after any share, the spent and remaining count in the current window, its reset and the scope install. The spentReason journal_renewed says that OwnMCP started a new journal and counts this limit as used up until its reset.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -513,7 +513,7 @@ export const activityList = action("activity list", {
 
 export const activityDevice = action("activity device", {
   description:
-    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data and storage reclaim. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
+    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, storage reclaim and storage renew with a store. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -542,7 +542,19 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, activityDevice, storageShow, storageReclaim);
+export const storageRenew = action("storage renew", {
+  description:
+    "Starts a new journal or settings store after its file went missing. Without store it changes nothing and returns each missing file with what a new one loses. With store journal or settings it creates that file. It refuses a file that is there, a file that went missing while OwnMCP ran until OwnMCP is started again, and accounts, which this version cannot renew. A new journal knows no earlier message, so a message that was already sent can be sent a second time once the limits are free again. All day and class limits of every account then count as used up until they reset, at the earliest after one hour, and no stored answer is used again.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  payload: StorageRenew,
+  success: StorageRenewal,
+  error: CatalogError,
+  report: renewalReport,
+});
+
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, activityList, activityDevice, storageShow, storageReclaim, storageRenew);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

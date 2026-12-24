@@ -1,7 +1,7 @@
 import { lstatSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { DataDeletion } from "@ownmcp/contracts/account-data";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { CatalogError, StoreName } from "@ownmcp/contracts/errors";
 import { type AttemptRecord, type LookupFailure, recordOf } from "@ownmcp/core/attempt";
 import { scopeOf } from "@ownmcp/core/grant";
 import { type Journal, makeJournal, type StoredAttempt } from "@ownmcp/core/journal";
@@ -62,6 +62,8 @@ export class DeviceStores extends Context.Service<
     readonly retire: (account: string) => Effect.Effect<void>;
     readonly erase: (account: string, classes: ReadonlyArray<string>) => Effect.Effect<Omit<DataDeletion, "account">, CatalogError>;
     readonly finish: (account: string) => Effect.Effect<void, CatalogError>;
+    readonly missing: Effect.Effect<ReadonlyArray<{ readonly store: StoreName; readonly restartFirst: boolean }>>;
+    readonly renew: (store: StoreName) => Effect.Effect<void, CatalogError>;
   }
 >()("ownmcp/engine/DeviceStores") {}
 
@@ -108,6 +110,7 @@ type Opener<S> = {
   readonly name: string;
   readonly store: "journal" | "settings";
   readonly create: (file: string) => Effect.Effect<void, unknown, JournalServices>;
+  readonly renew: (file: string) => Effect.Effect<void, unknown, JournalServices>;
   readonly open: (file: string, generation: "retained") => Effect.Effect<SqlClient.SqlClient, unknown, JournalServices | Scope.Scope>;
   readonly ready: (sql: SqlClient.SqlClient, file: string) => Effect.Effect<S, unknown>;
 };
@@ -120,6 +123,7 @@ const journalOpener = (place: MirrorPlace): Opener<Journal> => ({
   name: journalStore,
   store: "journal",
   create: place.stores.created.journal,
+  renew: place.stores.renewed.journal,
   open: place.stores.journal,
   ready: (sql, file) =>
     Effect.gen(function* () {
@@ -132,7 +136,7 @@ const journalOpener = (place: MirrorPlace): Opener<Journal> => ({
     }),
 });
 
-const settingsOpener = (place: MirrorPlace): Opener<SqlClient.SqlClient> => ({ name: settingsStore, store: "settings", create: place.stores.created.settings, open: place.stores.settings, ready: (sql) => Effect.succeed(sql) });
+const settingsOpener = (place: MirrorPlace): Opener<SqlClient.SqlClient> => ({ name: settingsStore, store: "settings", create: place.stores.created.settings, renew: place.stores.renewed.settings, open: place.stores.settings, ready: (sql) => Effect.succeed(sql) });
 
 const opened = <S>(opener: Opener<S>, file: string, services: Services): Effect.Effect<Sampled<S>, never, Scope.Scope> =>
   Effect.gen(function* () {
@@ -153,9 +157,9 @@ const opened = <S>(opener: Opener<S>, file: string, services: Services): Effect.
     return { exit, identity };
   });
 
-const created: typeof opened = (opener, file, services) =>
+const createdBy = (way: "create" | "renew"): typeof opened => (opener, file, services) =>
   Effect.gen(function* () {
-    const exit = yield* Effect.exit(Effect.flatMap(services, (context) => Effect.provideContext(opener.create(file), context)));
+    const exit = yield* Effect.exit(Effect.flatMap(services, (context) => Effect.provideContext(opener[way](file), context)));
     return Exit.isSuccess(exit) ? yield* opened(opener, file, services) : { exit: Exit.failCause(exit.cause), identity: absentFile };
   });
 
@@ -184,6 +188,8 @@ const sayingFull = (store: string, file: string) => {
       Effect.catchDefect((defect) => said(defect, Effect.die(defect))),
     );
 };
+
+const notRenewed = (text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/store"] });
 
 const deviceAt = <S>(opener: Opener<S>, file: string, services: Services, inUse: Effect.Effect<boolean>) =>
   Effect.gen(function* () {
@@ -216,10 +222,18 @@ const deviceAt = <S>(opener: Opener<S>, file: string, services: Services, inUse:
     });
     const ensure = Effect.gen(function* () {
       if ((yield* status).readiness !== "absent") return yield* reopen;
-      yield* start(created);
+      yield* start(createdBy("create"));
       if (Exit.isFailure(current.exit)) return yield* refusal(Cause.squash(current.exit.cause));
     });
-    return { device, reopen, ensure };
+    const lost = Effect.map(status, ({ readiness }) => (readiness === "missing" ? [{ store: opener.store, restartFirst: Exit.isSuccess(current.exit) }] : []));
+    const renew = Effect.gen(function* () {
+      const [found] = yield* lost;
+      if (found === undefined) return yield* Effect.fail(notRenewed("This file is not missing, so nothing was changed."));
+      if (found.restartFirst) return yield* Effect.fail(notRenewed("OwnMCP had this file open when it went missing. Nothing was changed. Quit OwnMCP and open it again, then try again."));
+      yield* start(createdBy("renew"));
+      if (Exit.isFailure(current.exit)) return yield* refusal(Cause.squash(current.exit.cause));
+    });
+    return { device, reopen, ensure, lost, renew };
   });
 
 const lookupIn =
@@ -395,6 +409,15 @@ export const layerPlatform = (place: MirrorPlace) =>
         retire: (account) => Effect.flatMap(running, Option.match({ onNone: () => Effect.void, onSome: ({ handles }) => handles.retire(account, "Disconnected") })),
         erase: (account, classes) => Effect.flatMap(registerAlone, (state) => deleting(state, ({ erase }) => erase(account, classes))),
         finish: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? deleting(state, ({ finish }) => finish(account)) : Effect.void)),
+        missing: Effect.gen(function* () {
+          const state = yield* mirror.current;
+          const accounts = state._tag === "Unavailable" && isStoreMissing(state.cause) ? [{ store: "accounts" as const, restartFirst: false }] : [];
+          return [...(yield* journal.lost), ...(yield* settings.lost), ...accounts];
+        }),
+        renew: (store) =>
+          store === "accounts"
+            ? Effect.fail(notRenewed("This version of OwnMCP cannot start a new fence/fence.db. Nothing was changed. Put the file back, for example from a backup."))
+            : one.withPermits(1)(Effect.uninterruptible(Effect.andThen((store === "journal" ? journal : settings).renew, joined))),
       };
       const fences: FenceStore["Service"] = {
         open: Effect.map(mirror.current, ({ _tag }) => _tag === "Started"),

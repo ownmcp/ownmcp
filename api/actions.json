@@ -10938,6 +10938,146 @@
                     "outcome"
                   ],
                   "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "owner"
+                              ]
+                            },
+                            "face": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "interface",
+                                    "command"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "face"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "assistant"
+                              ]
+                            },
+                            "profile": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "profile"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "storage renew"
+                      ]
+                    },
+                    "target": {
+                      "type": "string",
+                      "enum": [
+                        "journal",
+                        "settings",
+                        "accounts"
+                      ]
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "renewed"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "failed"
+                              ]
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "error"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "by",
+                    "action",
+                    "target",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
                 }
               ]
             }
@@ -11607,6 +11747,142 @@
           }
         }
       }
+    },
+    "storage renew": {
+      "effect": "write",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "type": "string",
+            "enum": [
+              "journal",
+              "settings",
+              "accounts"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "renewed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "journal",
+                  "settings",
+                  "accounts"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "store": {
+                  "type": "string",
+                  "enum": [
+                    "journal",
+                    "settings",
+                    "accounts"
+                  ]
+                },
+                "restartFirst": {
+                  "type": "boolean"
+                },
+                "lost": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "sent_record",
+                      "used_limits",
+                      "site_waits",
+                      "repeat_guard",
+                      "stored_answers",
+                      "own_limits",
+                      "working_times",
+                      "earlier_settings",
+                      "sign_ins"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "store",
+                "restartFirst",
+                "lost"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "usedLimits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "account": {
+                  "type": "string"
+                },
+                "integration": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string",
+                  "enum": [
+                    "class",
+                    "day"
+                  ]
+                },
+                "name": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "until": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "account",
+                "integration",
+                "key",
+                "name",
+                "until"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "renewed",
+          "missing",
+          "usedLimits"
+        ],
+        "additionalProperties": false
+      }
     }
+  },
+  "breaking": {
+    "base": "sha256:d06a7df22408faf204b6db837a58f78fe7d2e50a884ba2774ef102cc658f2d23",
+    "candidate": "sha256:082a07e92f27d0b305b3b599b5ed34108f88c6afbeef92db0700f3dc18c025de",
+    "names": [
+      "activity device"
+    ]
   }
 }

@@ -23,7 +23,7 @@ import { joined, marker, markerIn, migrationCopy, nativeCarrier, placeAt, servic
 
 const [root, step, named, halt = "none", chosen] = Bun.argv.slice(2);
 const account = named ?? "a";
-const steps = ["seed", "connect", "rotate", "erase", "copy", "reclaim", "check", "clean"] as const;
+const steps = ["seed", "connect", "renew", "rotate", "erase", "copy", "reclaim", "check", "clean"] as const;
 if (root === undefined || !steps.some((known) => known === step)) {
   process.stderr.write(`usage: bun mirror-start-child.ts <installation> ${steps.join("|")} [account] [halt step] [selection id]\n`);
   process.exit(2);
@@ -106,6 +106,10 @@ const halting = (): Carrier["Service"] => {
   const created = new Set<unknown>();
   return {
     ...nativeCarrier,
+    openExisting: (file, key) => {
+      if (point === "open" && file === target) kill();
+      return nativeCarrier.openExisting(file, key);
+    },
     create: (file, key) => {
       const connection = nativeCarrier.create(file, key);
       if (target !== undefined && file.startsWith(target)) created.add(connection);
@@ -123,6 +127,8 @@ const halting = (): Carrier["Service"] => {
 };
 
 const storesOver = (registry: AccountRegistry) => Effect.map(Layer.build(layerPlatform({ ...placeAt(root, { carrier: halting() }), stores: storesFor("linux") }).pipe(Layer.provide(Layer.succeed(AccountRegistry)(registry)))), (context) => Context.get(context, DeviceStores));
+
+const renewed = Effect.flatMap(storesOver(unreadRegistry), ({ renew }) => renew("journal"));
 
 const connected = Effect.gen(function* () {
   const stores = yield* storesOver({ ...unreadRegistry, known: Effect.succeed([]) });
@@ -161,6 +167,6 @@ const interrupted = Effect.gen(function* () {
   }
 });
 
-const work = step === "check" ? Effect.map(checked, (report) => writeSync(1, `${JSON.stringify(report)}\n`)) : step === "clean" ? Effect.map(cleaned, (removed) => writeSync(1, `${JSON.stringify(removed)}\n`)) : step === "seed" ? seed : step === "connect" ? Effect.orDie(connected) : step === "copy" ? held : interrupted;
+const work = step === "check" ? Effect.map(checked, (report) => writeSync(1, `${JSON.stringify(report)}\n`)) : step === "clean" ? Effect.map(cleaned, (removed) => writeSync(1, `${JSON.stringify(removed)}\n`)) : step === "seed" ? seed : step === "connect" ? Effect.orDie(connected) : step === "renew" ? Effect.orDie(renewed) : step === "copy" ? held : interrupted;
 
 await Effect.runPromise(work.pipe(Effect.scoped, Effect.provide(process.env["OWNMCP_START_CREDENTIALS"] === "system" ? systemServices : servicesAt(root))));

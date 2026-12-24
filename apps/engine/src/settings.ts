@@ -2,13 +2,13 @@ import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { ActivityPage, LimitRow } from "@ownmcp/contracts/settings";
 import { type ActivityRequest, type CursorExpired, makeActivity } from "@ownmcp/core/activity";
 import type { Limits, Snapshot } from "@ownmcp/core/dispatcher";
-import type { Budget, ShareExpired } from "@ownmcp/core/journal";
+import { type Budget, heldAfterRenewal, type ShareExpired } from "@ownmcp/core/journal";
 import { type Bounds, type LimitTarget, makeLimitStore, type LimitStore } from "@ownmcp/core/limit-store";
 import type { Balance, Balances, Names } from "@ownmcp/core/limits";
 import { Rule, Schedule } from "@ownmcp/core/schedule";
 import { type Actor, type InputInvalid, makeScheduleStore, type ScheduleStore } from "@ownmcp/core/schedule-store";
 import { dataVersion, offsetAt, offsetChanges, type TimeZone, timeZoneNames } from "@ownmcp/core/time";
-import { zonedBudget } from "@ownmcp/core/windows";
+import { dayWindowIn, periodWindow, zonedBudget } from "@ownmcp/core/windows";
 import type { RecipeDocument } from "@ownmcp/format/document";
 import type { StorageFull } from "@ownmcp/mirror/storage-authority";
 import { Clock, Context, DateTime, Effect, Layer, Option, Semaphore } from "effect";
@@ -78,6 +78,14 @@ export const hostZone = () => {
   } catch {
     return accountZone(undefined);
   }
+};
+
+export const usedUpByRenewal = (limits: RecipeLimits, now: number) => {
+  const windows = [
+    ...Object.entries(limits.classes).map(([name, { window }]) => ({ key: "class" as const, name, window: periodWindow(window)(now) })),
+    { key: "day" as const, name: null, window: dayWindowIn(reader, hostZone())(now) },
+  ];
+  return windows.map(({ key, name, window }) => ({ key, name, until: DateTime.makeUnsafe(heldAfterRenewal(window, now, now) ?? window.end) }));
 };
 
 const configured = (stores: Stores, account: string, limits: RecipeLimits) =>

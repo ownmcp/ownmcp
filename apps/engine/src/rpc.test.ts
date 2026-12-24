@@ -90,6 +90,7 @@ const engine = Effect.gen(function* () {
     "activity device": () => Effect.succeed({ attempts: [] }),
     "storage show": () => Effect.succeed({ destinations: [], selections: [], accounts: [], other: { apparent: 0, allocated: 0 } }),
     "storage reclaim": ({ selections }) => Effect.succeed({ completed: selections, remaining: [], skipped: [], capacity: { destination: null, available: 0 } }),
+    "storage renew": () => Effect.succeed({ renewed: null, missing: [], usedLimits: [] }),
   });
   return { handlers: Layer.merge(handlers, layerRunningWrites), asked: () => asked, writes: Ref.get(writes), settings: Ref.get(settings), writing: Deferred.await(writing), release: Deferred.succeed(release, undefined) };
 });
