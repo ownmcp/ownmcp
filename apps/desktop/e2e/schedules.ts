@@ -37,7 +37,7 @@ export const schedules = {
   inSixDays: schedule(thursdayEvening, row("r1", { weekdays: ["wednesday"] }, { opensAt: winter("2026-12-30T08:00"), closesAt: winter("2026-12-30T18:00") })),
   inSevenDays: schedule(thursdayEvening, row("r1", { weekdays: ["thursday"] }, { opensAt: winter("2026-12-31T08:00"), closesAt: winter("2026-12-31T18:00") })),
   everyTwoWeeks: schedule(thursday, row("r1", { interval: 2, anchor: "2027-01-04" }, { opensAt: winter("2027-01-04T08:00"), closesAt: winter("2027-01-04T18:00") })),
-  auckland: schedule(thursday, row("r1", { zone: "Pacific/Auckland" }, { opensAt: auckland("2026-12-25T08:00"), closesAt: auckland("2026-12-25T18:00") })),
+  auckland: schedule("2026-12-24T12:00:00.000Z", row("r1", { zone: "Pacific/Auckland" }, { opensAt: auckland("2026-12-25T08:00"), closesAt: auckland("2026-12-25T18:00") })),
   summerTime: schedule("2026-03-28T22:30:00.000Z", row("r1", { weekdays: ["sunday"] }, { opensAt: summer("2026-03-29T08:00"), closesAt: summer("2026-03-29T18:00") })),
   untilMidnight: schedule(thursday, row("r1", { end: "24:00" }, { opensAt: winter("2026-12-25T08:00"), closesAt: winter("2026-12-25T00:00") })),
   always: schedule(thursday, row("r1", { weekdays: ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"], start: "00:00", end: "24:00" }, { opensAt: null, closesAt: null })),
