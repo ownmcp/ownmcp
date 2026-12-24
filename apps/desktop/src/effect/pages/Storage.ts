@@ -77,8 +77,10 @@ const TemporaryRow = Html.ref("Storage.temporary", "li");
 
 const Panel = Html.ref("Storage.panel", "div");
 
-const unreadIn = ({ phase, snapshot, unread }: Model) =>
-  phase === null || phase === "running" || (snapshot === null && waitingText(phase) === null) ? unread : null;
+const unreadIn = ({ phase, snapshot, unread }: Model) => {
+  if (snapshot === null && phase === "stopped") return stoppedText;
+  return phase === null || phase === "running" || (snapshot === null && waitingText(phase) === null) ? unread : null;
+};
 
 const offers = ({ snapshot }: Model) => snapshot !== null && snapshot.shown.selections.length > 0;
 
