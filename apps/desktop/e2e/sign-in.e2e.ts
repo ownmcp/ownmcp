@@ -579,8 +579,25 @@ test.describe("an engine that restarts during a sign-in", () => {
 
   test("shows the account as connected when the list says so", async ({ page }) => {
     const { dialog, badge } = await repairing(page);
+    await move(page, waitingToClose);
+    await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
     await page.evaluate(() => window.ownmcpShell.restartEngine());
     await enroll(page, [alex("active")]);
+    await running(page);
+    await expect(dialog).toHaveCount(0);
+    await expect(badge("alex-morgan")).toHaveText("Connected");
+    expect((await calls(page)).starts).toHaveLength(1);
+  });
+
+  test("before it answered the start shows the account as connected when the list says so", async ({ page }) => {
+    const { step, press, dialog, badge } = await open(page, [alex("signedOut")]);
+    await set(page, { holding: ["account connect"] });
+    await step("alex-morgan").click();
+    await press("Sign in").click();
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await page.evaluate(() => window.ownmcpShell.restartEngine());
+    await enroll(page, [alex("active")]);
+    await release(page);
     await running(page);
     await expect(dialog).toHaveCount(0);
     await expect(badge("alex-morgan")).toHaveText("Connected");
