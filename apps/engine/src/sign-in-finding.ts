@@ -34,7 +34,7 @@ const personIn = (recipe: CompiledRecipe, reports: Reports, subject: string): Pe
   bindings: [...reports].flatMap(([origin, report]) => (report._tag === "Subject" ? [{ origin, subject: report.subject }] : [])),
 });
 
-export const refusedWith = (refusal: SignInRefusal): CatalogError => (refusal._tag === "Denied" ? { _tag: "RequestDenied" } : { _tag: "Cooldown", until: DateTime.makeUnsafe(refusal.until), untilOrigin: "provider" });
+export const refusedWith = (refusal: SignInRefusal): CatalogError => (refusal._tag === "Denied" ? { _tag: "RequestDenied" } : { _tag: "Cooldown", until: DateTime.makeUnsafe(refusal.until), untilOrigin: refusal.untilOrigin });
 
 export const foundIn = (recipe: CompiledRecipe, reports: Reports): SignInFinding => {
   const report = reports.get(signInOrigin(recipe));
