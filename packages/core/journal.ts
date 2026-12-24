@@ -1,7 +1,9 @@
 import { Clock, Context, Effect, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { AttemptRecord } from "@ownmcp/contracts/attempt";
+import type { Origin } from "@ownmcp/contracts/errors";
 import { LimitKey } from "@ownmcp/contracts/settings";
+import { Cooldown } from "./executor.ts";
 import { scopedFences } from "./mirror-answers.ts";
 
 export const slotSpan = 60_000;
@@ -112,13 +114,17 @@ export const journalMigrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`INSERT OR IGNORE INTO invalidation (claim, entity) SELECT claim, substr(entity, 1, instr(entity, ':') - 1) FROM invalidation WHERE instr(entity, ':') > 0`;
   }),
+  "7_cooldown_source": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE cooldown ADD COLUMN until_origin TEXT NOT NULL DEFAULT 'unknown'`;
+  }),
 };
 
 export { LimitKey };
 
 export class LimitReached extends Schema.TaggedError<LimitReached>()("LimitReached", { key: LimitKey, resetAt: Schema.Number, share: Schema.Boolean }) {}
 export class ShareExpired extends Schema.TaggedError<ShareExpired>()("ShareExpired", { key: LimitKey }) {}
-export class CoolingDown extends Schema.TaggedError<CoolingDown>()("CoolingDown", { until: Schema.Number, attempted: Schema.optionalKey(Schema.Literal(true)) }) {}
+export class CoolingDown extends Schema.TaggedError<CoolingDown>()("CoolingDown", { ...Cooldown.fields, attempted: Schema.optionalKey(Schema.Literal(true)) }) {}
 export class IntentConflict extends Schema.TaggedError<IntentConflict>()("IntentConflict", { claim: Schema.String }) {}
 export class RepeatInvalid extends Schema.TaggedError<RepeatInvalid>()("RepeatInvalid", { repeatOf: Schema.String }) {}
 export class NotDispatchable extends Schema.TaggedError<NotDispatchable>()("NotDispatchable", { claim: Schema.String, state: Schema.String }) {}
@@ -215,8 +221,8 @@ export type SpentClasses = Readonly<Record<string, number>>;
 
 export type Settlement =
   | { readonly outcome: "committed"; readonly value?: Schema.Json; readonly continuation?: Schema.Json; readonly classes?: SpentClasses }
-  | { readonly outcome: "rejected"; readonly retry?: Retry; readonly classes?: SpentClasses; readonly cooldownUntil?: number }
-  | { readonly outcome: "maybe_committed"; readonly cooldownUntil?: number };
+  | { readonly outcome: "rejected"; readonly retry?: Retry; readonly classes?: SpentClasses; readonly cooldown?: Cooldown }
+  | { readonly outcome: "maybe_committed"; readonly cooldown?: Cooldown };
 
 const attemptOfSettlement = (claim: string, settlement: Settlement): StoredAttempt => {
   switch (settlement.outcome) {
@@ -417,12 +423,13 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const cooling = (call: CoolingCall, now: number) =>
     Effect.gen(function* () {
-      const [row] = yield* sql<{ readonly until: number }>`SELECT until FROM cooldown WHERE account = ${call.account} AND origin = ${call.origin} AND until > ${now}`;
+      const [row] = yield* sql<{ readonly until: number; readonly until_origin: Origin }>`SELECT until, until_origin FROM cooldown WHERE account = ${call.account} AND origin = ${call.origin} AND until > ${now}`;
       if (row === undefined) return;
-      if (call.effect === "read") return yield* new CoolingDown({ until: row.until });
+      const cooldown = { until: row.until, untilOrigin: row.until_origin };
+      if (call.effect === "read") return yield* new CoolingDown(cooldown);
       const attempted = yield* sql`SELECT id FROM claim WHERE account = ${call.account} AND scope = ${call.scope} AND operation = ${call.operation} AND identity = ${call.identity}
         AND json_extract(attempt, '$.cooldownUntil') > ${now} LIMIT 1`;
-      return yield* new CoolingDown({ until: row.until, ...(attempted.length === 0 ? {} : { attempted: true }) });
+      return yield* new CoolingDown({ ...cooldown, ...(attempted.length === 0 ? {} : { attempted: true }) });
     });
 
   const admit = <G = never>(budgets: Budgets, admission: Admission, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
@@ -545,16 +552,16 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const unknown = settlement.outcome === "maybe_committed";
-        const cooldownUntil = settlement.outcome === "committed" ? undefined : settlement.cooldownUntil;
+        const cooldown = settlement.outcome === "committed" ? undefined : settlement.cooldown;
         const [row] = yield* sql<{ readonly account: string; readonly origin: string; readonly outcome: Outcome | null }>`SELECT account, origin, outcome FROM claim
           WHERE id = ${claim} AND state = 'dispatched' AND (outcome IS NULL OR outcome = 'maybe_committed')`;
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
         yield* accounted(claim, result, now);
         if (settlement.outcome !== "maybe_committed" && settlement.classes !== undefined) yield* unspent(claim, row.account, settlement.classes);
-        yield* sql`UPDATE claim SET state = ${unknown ? "dispatched" : "settled"}, outcome = ${settlement.outcome}, settled_at = ${now}, attempt = ${encodeAttempt(attemptOfSettlement(claim, settlement), cooldownUntil)} WHERE id = ${claim}`;
+        yield* sql`UPDATE claim SET state = ${unknown ? "dispatched" : "settled"}, outcome = ${settlement.outcome}, settled_at = ${now}, attempt = ${encodeAttempt(attemptOfSettlement(claim, settlement), cooldown?.until)} WHERE id = ${claim}`;
         if (row.outcome === null) yield* freed(claim);
         yield* bumpFences(claim, row.account);
-        if (cooldownUntil !== undefined) yield* coolDownIn(row.account, row.origin, cooldownUntil);
+        if (cooldown !== undefined) yield* coolDownIn(row.account, row.origin, cooldown);
         yield* sql`UPDATE occurrence SET consumed = ${now} WHERE claim = ${claim} AND consumed IS NULL`;
       }),
     );
@@ -628,10 +635,13 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
     }),
   );
 
-  const coolDownIn = (account: string, origin: string, until: number) =>
-    sql`INSERT INTO cooldown (account, origin, until) VALUES (${account}, ${origin}, ${until}) ON CONFLICT (account, origin) DO UPDATE SET until = MAX(until, excluded.until)`;
+  const coolDownIn = (account: string, origin: string, { until, untilOrigin }: Cooldown) =>
+    sql`INSERT INTO cooldown (account, origin, until, until_origin) VALUES (${account}, ${origin}, ${until}, ${untilOrigin})
+      ON CONFLICT (account, origin) DO UPDATE SET until = excluded.until, until_origin = excluded.until_origin WHERE excluded.until > cooldown.until`;
 
-  const coolDown = (account: string, origin: string, until: number) => Effect.asVoid(coolDownIn(account, origin, until));
+  const coolDown = (account: string, origin: string, cooldown: Cooldown) => Effect.asVoid(coolDownIn(account, origin, cooldown));
+
+  const cooled = (account: string, origin: string) => Effect.flatMap(Clock.currentTimeMillis, (now) => cooling({ account, origin, effect: "read" }, now));
 
   const setShare = (account: string, kind: LimitKey, name: string, numerator: number, denominator: number, expiresAt: number | null = null) =>
     Effect.asVoid(
@@ -704,7 +714,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       (rows) => rows.map(({ account, entity, epoch, open }) => ({ account, entity, epoch, open: open === 1 })),
     );
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, coolDown, cooled, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

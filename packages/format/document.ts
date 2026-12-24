@@ -283,7 +283,8 @@ export const authorshipOf = (entity: Entity, row: Json, subject: string | undefi
 
 export const statusErrorOf = ({ auth }: RecipeDocument, status: number) => {
   const mapped = (auth.errors ?? []).find((entry) => entry.status === status)?.error;
-  return status === 429 || mapped === "RateLimited" ? "Cooldown" : mapped;
+  if (status === 429 || mapped === "RateLimited") return "Cooldown";
+  return status === 999 && mapped !== "Cooldown" ? "RequestDenied" : mapped;
 };
 
 export const signedOutMarkersOf = ({ auth }: RecipeDocument) => (auth.kind === "browserSession" ? (auth.signedOut ?? []) : []);
