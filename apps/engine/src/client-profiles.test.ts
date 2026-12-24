@@ -172,7 +172,7 @@ const idsOf = (output: unknown) => (output as { readonly profiles: readonly Clie
 
 const everyProfile = ["ownmcp_attempt_list", "ownmcp_attempt_show"];
 
-const listedWithDesktopControl = ["ownmcp_account_connect", "ownmcp_account_disconnect", "ownmcp_account_list", "ownmcp_account_pause", "ownmcp_account_resume", "ownmcp_activity_list", ...everyProfile, "ownmcp_client_list", "ownmcp_limit_set", "ownmcp_limit_show", "ownmcp_schedule_off", "ownmcp_schedule_set", "ownmcp_schedule_show", "ownmcp_schema", "ownmcp_settings_set", "ownmcp_settings_show", "ownmcp_status_show", "ownmcp_storage_reclaim", "ownmcp_storage_show"];
+const listedWithDesktopControl = ["ownmcp_account_connect", "ownmcp_account_disconnect", "ownmcp_account_list", "ownmcp_account_pause", "ownmcp_account_resume", "ownmcp_activity_list", ...everyProfile, "ownmcp_client_list", "ownmcp_integration_list", "ownmcp_limit_set", "ownmcp_limit_show", "ownmcp_schedule_off", "ownmcp_schedule_set", "ownmcp_schedule_show", "ownmcp_schema", "ownmcp_settings_set", "ownmcp_settings_show", "ownmcp_status_show", "ownmcp_storage_reclaim", "ownmcp_storage_show"];
 
 describe("client profiles", () => {
   test("a profile with desktop control off lists no desktop-control tool, refuses a call of one, keeps the command line working and keeps the switch across a restart", async () => {
