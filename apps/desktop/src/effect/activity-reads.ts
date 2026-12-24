@@ -8,6 +8,7 @@ import { DateTime, Effect, Result, Schema } from "effect";
 import { engine } from "$lib/shell.ts";
 import { listKnownAccounts, readSite, Site } from "./access/contract.ts";
 import { activityCopy, changeTold, deviceTold, type Names, writeTold } from "./activity-copy.ts";
+import { Setting, settingOf } from "./activity-restore.ts";
 import { failureText, places } from "./catalog.ts";
 import { readLimits } from "./limits.ts";
 
@@ -27,6 +28,7 @@ export const Row = Schema.Struct({
   word: Schema.NullOr(Schema.String),
   result: Schema.NullOr(Schema.String),
   ended: Schema.NullOr(Schema.Number),
+  setting: Schema.NullOr(Setting),
 });
 
 export type Row = typeof Row.Type;
@@ -41,7 +43,7 @@ export type Depth = typeof Depth.Type;
 
 export const Known = Schema.Struct({
   sources: Schema.Record(Schema.String, Loaded),
-  accounts: Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, integration: Schema.String })),
+  accounts: Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, integration: Schema.String, connected: Schema.Boolean })),
   sites: Schema.Record(Schema.String, Site),
   callers: Schema.Record(Schema.String, Schema.String),
   unread: Schema.Array(Schema.String),
@@ -103,6 +105,7 @@ const writeRow = (write: Listed, names: Names): Row => ({
   action: write.tool ?? "",
   ...writeTold(write, names),
   ended: write.settledAt === null ? null : timeOf(write.settledAt),
+  setting: null,
 });
 
 const changeRow = (change: ActivityChange, names: Names): Row => ({
@@ -115,6 +118,7 @@ const changeRow = (change: ActivityChange, names: Names): Row => ({
   action: change.setting === "limit" ? "limit set" : change.action === "off" ? "schedule off" : "schedule set",
   ...changeTold(change, names),
   ended: null,
+  setting: settingOf(change, names),
 });
 
 const deviceKinds: { readonly [A in DeviceAttempt["action"]]: Kind } = {
@@ -155,9 +159,12 @@ const deviceRow = (attempt: DeviceAttempt, names: Names): Row => ({
   action: attempt.action,
   ...deviceTold(attempt, names),
   ended: null,
+  setting: null,
 });
 
-const settingsOf = (account: string) => `settings ${account}`;
+const connected: ReadonlySet<AccountList["accounts"][number]["state"]> = new Set(["active", "paused", "signedOut", "checkpoint"] as const);
+
+export const settingsOf = (account: string) => `settings ${account}`;
 
 const listWrites = (journal: { since: number | null }) =>
   reading((limit, cursor) =>
@@ -229,7 +236,7 @@ export const readActivity = ({ depths, further }: Reach): Effect.Effect<Known> =
     ];
     return {
       sources,
-      accounts: Object.fromEntries(known.map(({ selector, label, integration }) => [selector, { label, integration }])),
+      accounts: Object.fromEntries(known.map(({ selector, label, integration, state }) => [selector, { label, integration, connected: connected.has(state) }])),
       sites,
       callers,
       unread: failures.filter(({ error }) => !keyringLocked(error)).map(({ error, failed }) => shownFailure(error, failed)),

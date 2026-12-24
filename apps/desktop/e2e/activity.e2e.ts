@@ -63,7 +63,7 @@ test("writes, changes and device actions stand in one order, by caller and day",
     device: [pause],
   });
   await expect(headings(page)).toHaveText(["Claude, today", "You, today", "ChatGPT, yesterday"]);
-  await expect(rows(page)).toHaveText([/Used “Send message” on LinkedIn$/u, /Changed the LinkedIn limit for Messages from 10 to 20 a day$/u, /Paused the LinkedIn account$/u, /Used “Send message” on LinkedInUnclear$/u]);
+  await expect(rows(page)).toHaveText([/Used “Send message” on LinkedIn$/u, /Changed the LinkedIn limit for Messages from 10 to 20 a dayRestore$/u, /Paused the LinkedIn account$/u, /Used “Send message” on LinkedInUnclear$/u]);
   await expect(page.getByText("alex-morgan", { exact: true })).toHaveCount(0);
   await details(page, "Used “Send message” on LinkedIn").nth(1).click();
   await expect(rows(page).nth(3).locator("dl")).toHaveText("Accountalex-morganActionsend_messageResultOwnMCP could not confirm this. It may have gone through or not, so look on LinkedIn before you ask again.");
@@ -171,6 +171,72 @@ test("a journal that started anew says since when, in place of an empty page", a
   await expect(page.getByText("OwnMCP started this list anew on 22 December. Earlier messages are not in it.")).toBeVisible();
   await expect(page.getByText("Nothing yet")).toHaveCount(0);
 });
+
+const restoreOf = (page: Page, sentence: string) => page.getByRole("button", { name: `Restore: ${sentence}`, exact: true });
+
+const restores = (page: Page) => page.evaluate(() => window.ownmcpShell.activity.restores);
+
+const lowered = limitChange("c-1", at(13, 58), 10, 6);
+
+test("a limit comes back with one click, by the id of its change and without a value, and focus goes to the new entry", async ({ page }) => {
+  await open(page, { changes: { alex: [limitChange("c-2", at(14, 0), 3, 4), lowered].map((change, index) => (index === 0 ? { ...change, name: "invite" } : change)) } });
+  await restoreOf(page, "Changed the LinkedIn limit for Messages from 10 to 6 a day").click();
+  await expect(rows(page).first()).toContainText("Restored the LinkedIn limit for Messages to 10 a day");
+  await expect(rows(page).first().getByRole("button", { name: /^Details/u })).toBeFocused();
+  await expect(page.getByRole("button", { name: /^Restore: .*Messages/u })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Restore:/u })).toHaveCount(1);
+  expect(await restores(page)).toEqual([{ account: "alex", key: "class", name: "message", expectedRevision: "r-2", reverses: "c-1" }]);
+});
+
+test("only the current value of a connected account has the button", async ({ page }) => {
+  const { values: _values, isHead: _isHead, ...kept } = limitChange("c-3", at(13, 40), 1, 2);
+  const unkept = { ...kept, history: "capacity" as const };
+  await open(
+    page,
+    { changes: { alex: [{ ...lowered, isHead: false }, { ...limitChange("c-2", at(13, 50), 6, 10), action: "restore" as const, name: "invite" }, unkept], consulting: [{ ...lowered, change: "c-4", account: "consulting" }] } },
+    [main, { ...consulting, state: "disconnected" }],
+  );
+  await expect(rows(page)).toHaveCount(4);
+  await expect(page.getByRole("button", { name: /^Restore:/u })).toHaveCount(0);
+});
+
+test("a value that has changed since stays, and the entry says who changed it", async ({ page }) => {
+  await open(page, { changes: { alex: [lowered] } });
+  const button = restoreOf(page, "Changed the LinkedIn limit for Messages from 10 to 6 a day");
+  await expect(button).toBeVisible();
+  const later = { ...limitChange("c-2", at(14, 30), 6, 15), by: { kind: "assistant" as const, profile: "claude" } };
+  await change(page, { changes: { alex: [later, { ...lowered, isHead: false }] } });
+  await button.click();
+  await expect(page.locator("[data-entry='settings alex c-1']").getByRole("status")).toHaveText(/^Claude changed this limit to 15 a day at (?:2:30\sPM|14:30), so nothing was restored\.$/u);
+  await expect(button).toHaveCount(0);
+  await expect(details(page, "Changed the LinkedIn limit for Messages from 10 to 6 a day")).toBeFocused();
+  await change(page, { device: [pause] });
+  await reread(page);
+  await expect(rows(page)).toHaveCount(3);
+  await expect(page.getByRole("status").filter({ hasText: "so nothing was restored" })).toHaveCount(1);
+});
+
+test("a restore without an answer goes out once, and the page shows what holds now", async ({ page }) => {
+  await open(page, { changes: { alex: [lowered] }, refused: { restore: { _tag: "OutcomeUnknown" } } });
+  const button = restoreOf(page, "Changed the LinkedIn limit for Messages from 10 to 6 a day");
+  await button.click();
+  await expect(button).toBeEnabled();
+  await expect(button).toBeFocused();
+  await expect(rows(page).first().getByRole("status")).toHaveCount(0);
+  await reread(page);
+  expect(await restores(page)).toHaveLength(1);
+});
+
+for (const [why, refusal, text] of [
+  ["a value above today's maximum", { _tag: "InputInvalid", details: [{ origin: "core", text: "The limit exceeds the maximum." }], paths: ["/limit"] }, "The highest value for this limit is lower now, so nothing was restored."],
+  ["an account that was disconnected meanwhile", { _tag: "InputInvalid", details: [{ origin: "core", text: "This account is not connected." }], paths: ["/account"] }, "This account is disconnected, so nothing was restored."],
+  ["a store that is locked", { _tag: "StoreLocked" }, "This setting was not restored. OwnMCP cannot open your data. Quit OwnMCP and open it again."],
+] satisfies ReadonlyArray<readonly [string, Activity["refused"][string], string]>)
+  test(`${why} is not restored, and the entry says why`, async ({ page }) => {
+    await open(page, { changes: { alex: [lowered] }, refused: { restore: refusal } });
+    await page.getByRole("button", { name: /^Restore:/u }).click();
+    await expect(rows(page).first().getByRole("status")).toHaveText(text);
+  });
 
 for (const width of [1120, 390]) {
   test(`a long page has no part outside a window of ${width} px`, async ({ page }) => {

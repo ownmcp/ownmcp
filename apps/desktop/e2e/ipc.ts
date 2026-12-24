@@ -61,6 +61,7 @@ type Activity = {
   readonly device: ReadonlyArray<typeof DeviceAttempt.Encoded>;
   readonly journalSince: string | null;
   readonly refused: Readonly<Record<string, CatalogError>>;
+  readonly restores: ReadonlyArray<unknown>;
 };
 
 export type MockedShell = {
@@ -317,6 +318,20 @@ const deletedData = (payload: unknown): unknown => {
   return { account, ...deletion };
 };
 
+const restored = (payload: unknown): unknown => {
+  const { activity } = window.ownmcpShell;
+  const [account, reverses, expected] = [String(channelOf(payload, "account")), channelOf(payload, "reverses"), channelOf(payload, "expectedRevision")];
+  window.ownmcpShell.activity = { ...activity, restores: [...activity.restores, payload] };
+  const refusal = activity.refused["restore"];
+  if (refusal !== undefined) return { refused: refusal };
+  const changes = activity.changes[account] ?? [];
+  const source = changes.find(({ change }) => change === reverses);
+  if (source === undefined || source.history !== "retained" || !source.isHead || source.after !== expected) return { refused: { _tag: "SettingsConflict", read: "limit show" } };
+  const next = { ...source, change: `restore of ${source.change}`, action: "restore", before: source.after, after: `${source.after}+`, at: new Date().toISOString(), by: { kind: "owner" }, reverses: source.change, values: { before: source.values.after, after: source.values.before } } as (typeof changes)[number];
+  window.ownmcpShell.activity = { ...window.ownmcpShell.activity, changes: { ...activity.changes, [account]: [next, ...changes.map((change) => (change === source ? { ...change, isHead: false } : change))] } };
+  return { status: "unchanged", revision: `${source.after}+` };
+};
+
 const pageAfter = <Item>(items: ReadonlyArray<Item>, idOf: (item: Item) => string, payload: unknown): { readonly page: ReadonlyArray<Item>; readonly cursor: string | null } | { readonly refused: CatalogError } => {
   const [cursor, limit]: readonly [unknown, unknown] = [channelOf(payload, "cursor"), channelOf(payload, "limit")];
   const start = cursor === undefined ? 0 : items.findIndex((item) => idOf(item) === cursor) + 1;
@@ -376,11 +391,12 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "limit show":
       return shownLimits(channelOf(payload, "account"));
     case "limit set":
-      return setLimit(payload);
+      return channelOf(payload, "reverses") === undefined ? setLimit(payload) : restored(payload);
     case "schedule show":
       return shownSchedule(channelOf(payload, "account"));
     case "schedule set":
     case "schedule off":
+      if (channelOf(payload, "reverses") !== undefined) return restored(payload);
       return isScheduleChange(payload) ? changeSchedule({ action: tag, ...payload }) : undefined;
     case "account delete-data":
       return deletedData(payload);
@@ -513,7 +529,7 @@ window.ownmcpShell = {
   },
   schedule: { on: true, rules: [], closedDates: [], revision: "schedule.0", from: "2026-12-24T09:30:00.000Z", unread: null, refused: null },
   deletion: { state: "erased", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }] },
-  activity: { writes: [], changes: {}, device: [], journalSince: null, refused: {} },
+  activity: { writes: [], changes: {}, device: [], journalSince: null, refused: {}, restores: [] },
   refusing: null,
   saves: [],
   resumes: [],

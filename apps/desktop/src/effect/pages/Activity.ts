@@ -3,7 +3,8 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { type ClockStyle, dayText, deviceClock, edgeBelow, groupsOf, isBelow, orderOf, type Place, timeText } from "../activity.ts";
 import { activityCopy } from "../activity-copy.ts";
-import { Depth, Known, openStores, readActivity, type Row, you } from "../activity-reads.ts";
+import { Depth, Known, openStores, readActivity, type Row, settingsOf, you } from "../activity-reads.ts";
+import { outOfDateText, restore, RestoreEnd, Undo } from "../activity-restore.ts";
 import { places } from "../catalog.ts";
 import { AtSignIcon, CirclePauseIcon, CirclePlayIcon, ClockIcon, HistoryIcon, LimitIcon, PlugIcon, RestoreIcon } from "../icons.ts";
 import { LockedNotice, TryAgain } from "../locked.ts";
@@ -24,6 +25,8 @@ const ActivityMessage = UiSchema.TaggedEnum({
   ClickedEarlier: {},
   ClickedRetry: {},
   ClickedDetails: { key: Schema.String },
+  ClickedRestore: { key: Schema.String, undo: Undo },
+  Restored: { end: RestoreEnd, at: Schema.Number },
   Focused: {},
 });
 
@@ -37,6 +40,9 @@ const Model = Schema.Struct({
   again: Schema.Boolean,
   earlier: Schema.Boolean,
   trying: Schema.Boolean,
+  restoring: Schema.NullOr(Schema.Struct({ key: Schema.String, change: Schema.String })),
+  end: Schema.NullOr(RestoreEnd),
+  note: Schema.NullOr(Schema.Struct({ key: Schema.String, text: Schema.String })),
 });
 
 type Model = typeof Model.Type;
@@ -48,6 +54,10 @@ class ReadActivity extends Command.Service<ReadActivity>()("ownmcp/ReadActivity"
   static readonly layer = this.toLayer(({ depths, further, opens }) =>
     takingTurn(Effect.map(Effect.andThen(opens ? openStores : Effect.void, readActivity({ depths, further })), (known) => ActivityMessage.Read({ known, at: Date.now() }))),
   );
+}
+
+class RestoreSetting extends Command.Service<RestoreSetting>()("ownmcp/RestoreSetting", { args: { undo: Undo }, success: ActivityMessage }) {
+  static readonly layer = this.toLayer(({ undo }) => Effect.map(restore(undo), (end) => ActivityMessage.Restored({ end, at: Date.now() })));
 }
 
 const sourcesIn = (known: Known | null) => Object.entries(known?.sources ?? {}).map(([name, { entries, cursor }]) => ({ name, entries, more: cursor !== null }));
@@ -91,6 +101,25 @@ const factsOf = (row: Row, known: Known, clock: ClockStyle, now: number) => {
   return ([[facts.account, accountText(row, known)], [facts.action, row.action === "" ? null : row.action], [facts.result, row.result], [facts.ended, ended]] as const).flatMap(([term, text]) => (text === null ? [] : [{ term, text }]));
 };
 
+const callerIn = ({ callers }: Known) => (caller: string) => (caller === you ? activityCopy.you : (callers[caller] ?? activityCopy.goneAssistant));
+
+const noteOf = (row: Row, known: Known, { kind, text }: RestoreEnd, now: number) => {
+  switch (kind) {
+    case "changed": {
+      const clock = deviceClock();
+      return outOfDateText(row, row.account === null ? [] : (known.sources[settingsOf(row.account)]?.entries ?? []), callerIn(known), (at) => activityCopy.outOfDate.moment(dayText(at, now), timeText(at, clock)));
+    }
+    case "tooHigh":
+      return activityCopy.outOfDate.tooHigh;
+    case "disconnected":
+      return activityCopy.outOfDate.disconnected;
+    default:
+      return text;
+  }
+};
+
+const undoIn = ({ accounts }: Known, { account, setting }: Row) => (account !== null && accounts[account]?.connected === true ? (setting?.undo ?? null) : null);
+
 const none = <Msg>(h: Html.H<Msg>) =>
   Empty(h, { class: "max-md:px-0" }).children(
     EmptyHeader(h).children(EmptyMedia(h, { variant: "icon" }).children(Icon(h, HistoryIcon)), EmptyTitle(h).children(activityCopy.empty.title), EmptyDescription(h).children(activityCopy.empty.text)),
@@ -102,7 +131,7 @@ export const ActivityNoDeps = Html.component({
   model: Model,
   message: ActivityMessage,
 }).make({
-  init: () => ({ known: null, failure: null, edges: [], open: [], now: Date.now(), reading: false, again: false, earlier: false, trying: false }),
+  init: () => ({ known: null, failure: null, edges: [], open: [], now: Date.now(), reading: false, again: false, earlier: false, trying: false, restoring: null, end: null, note: null }),
   update: ($, message) => {
     const { model } = $;
     const read = (change: Partial<Model>, further: string | null = null, opens = false) => $.evolve({ ...change, reading: true, again: false }).run(ReadActivity.make({ depths: depthsIn(model.known), further, opens }));
@@ -111,9 +140,15 @@ export const ActivityNoDeps = Html.component({
       Failed: ({ failure, at }) => $.evolve({ failure, now: at }),
       Read: ({ known, at }) => {
         const kept = joined(model.known, known);
-        const evolved = $.evolve({ known: kept, now: at, reading: model.again, again: false, earlier: false, trying: false, failure: null });
-        const settled = model.again ? evolved.run(ReadActivity.make({ depths: depthsIn(kept), further: null, opens: false })) : evolved;
         const order = orderOf(sourcesIn(kept));
+        const pressed = model.again || model.end === null ? undefined : order.entries.find(({ entry, place }) => keyOf(place, entry) === model.restoring?.key);
+        const text = pressed === undefined || model.end === null ? null : noteOf(pressed.entry, kept, model.end, at);
+        const ended = model.again || model.end === null ? {} : { restoring: null, end: null, note: pressed === undefined || text === null ? null : { key: keyOf(pressed.place, pressed.entry), text } };
+        const evolved = $.evolve({ known: kept, now: at, reading: model.again, again: false, earlier: false, trying: false, failure: null, ...ended });
+        const settled = model.again ? evolved.run(ReadActivity.make({ depths: depthsIn(kept), further: null, opens: false })) : evolved;
+        const restored = pressed === undefined ? undefined : order.entries.find(({ entry }) => entry.setting?.reverses === model.restoring?.change);
+        const moved = restored ?? (pressed !== undefined && undoIn(kept, pressed.entry) === null ? pressed : undefined);
+        if (moved !== undefined) return settled.run(HtmlCommand.focus(Details.at(keyOf(moved.place, moved.entry)), () => ActivityMessage.Focused()));
         const edge = model.edges.at(-1);
         const first = !model.earlier || order.next !== null || edge === undefined ? undefined : order.entries.find(({ place }) => isBelow(place, edge));
         return first === undefined ? settled : settled.run(HtmlCommand.focus(Details.at(keyOf(first.place, first.entry)), () => ActivityMessage.Focused()));
@@ -126,6 +161,8 @@ export const ActivityNoDeps = Html.component({
       },
       ClickedRetry: () => (model.reading ? $ : read({ trying: true }, null, true)),
       ClickedDetails: ({ key }) => $.evolve({ open: model.open.includes(key) ? model.open.filter((held) => held !== key) : [...model.open, key] }),
+      ClickedRestore: ({ key, undo }) => (model.restoring === null ? $.evolve({ restoring: { key, change: undo.change }, note: null }).run(RestoreSetting.make({ undo })) : $),
+      Restored: ({ end, at }) => (model.reading ? $.evolve({ end, now: at, again: true }) : read({ end, now: at, failure: null })),
       Focused: () => $,
     });
   },
@@ -135,7 +172,7 @@ export const ActivityNoDeps = Html.component({
       rereading(Effect.void, places.account).pipe(Stream.map((due) => ("failure" in due ? ActivityMessage.Failed({ failure: due.failure, at: due.at }) : ActivityMessage.Due({ at: due.at })))),
     ),
   ],
-  view: (h, { known, failure, edges, open, now, earlier, trying }) => {
+  view: (h, { known, failure, edges, open, now, earlier, trying, restoring, note }) => {
     const { waiting } = h.props;
     if (known === null) return h.div.class("contents").children(waitingOrFailure(h, waiting, failure));
     const clock = deviceClock();
@@ -154,12 +191,13 @@ export const ActivityNoDeps = Html.component({
         h.section.key(rows.map((row) => keys.get(row)).at(-1) ?? caller).attr("data-part", "group").class("flex flex-col gap-2").children(
           h.h2.class("text-muted-foreground flex items-center gap-2 text-xs leading-4 font-medium").children(
             Icon(h, caller === you ? UserIcon : BotIcon, { class: "size-3.5" }),
-            `${caller === you ? activityCopy.you : (known.callers[caller] ?? activityCopy.goneAssistant)}, ${day}`,
+            `${callerIn(known)(caller)}, ${day}`,
           ),
           h.ul.attr("role", "list").class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
             rows.map((row) => {
               const key = keys.get(row) ?? row.id;
               const shown = open.includes(key);
+              const undo = undoIn(known, row);
               return h.li.key(key).attr("data-entry", key).class(`grid min-h-12 ${columns} content-center gap-x-3 px-4 py-2 max-md:py-3`).children(
                 h.span.class("text-muted-foreground flex min-h-5 items-center self-center text-sm leading-5 whitespace-nowrap tabular-nums max-md:self-start").children(timeText(row.at, clock)),
                 h.span.class("flex min-h-5 items-center self-center max-md:self-start").children(iconOf(h, row, known.sites)),
@@ -167,8 +205,15 @@ export const ActivityNoDeps = Html.component({
                   h.div.class("min-w-0").children(
                     h.p.class("text-sm leading-5 text-pretty wrap-break-word").children(row.sentence),
                     severalOf(known, row) ? h.p.class("text-muted-foreground text-xs leading-4 wrap-break-word").children(accountText(row, known)) : null,
+                    note?.key === key ? h.p.attr("role", "status").class("text-muted-foreground mt-1 text-xs leading-4 text-pretty wrap-break-word").children(note.text) : null,
                   ),
                   row.word === null ? null : h.span.class("shrink-0 text-sm leading-5 font-medium whitespace-nowrap").children(row.word),
+                  undo === null
+                    ? null
+                    : Button(h, { variant: "outline", size: "sm", props: { disabled: restoring !== null || waiting !== null, focusableWhenDisabled: true }, onPress: ActivityMessage.ClickedRestore({ key, undo }) })
+                        .attr("aria-label", activityCopy.restoreOf(row.sentence))
+                        .class("max-md:mt-1")
+                        .children(activityCopy.restore),
                 ),
                 Button(h, { variant: "ghost-muted", size: "icon-xs", onPress: ActivityMessage.ClickedDetails({ key }) })
                   .ref(Details.at(key))
@@ -199,4 +244,4 @@ export const ActivityNoDeps = Html.component({
   },
 });
 
-export const Activity = ActivityNoDeps.pipe(Component.provide([ReadActivity.layer]));
+export const Activity = ActivityNoDeps.pipe(Component.provide([ReadActivity.layer, RestoreSetting.layer]));

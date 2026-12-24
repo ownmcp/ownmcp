@@ -36,6 +36,17 @@ export const activityCopy = {
   details: (sentence: string) => `Details: ${sentence}`,
   facts: { account: "Account", action: "Action", result: "Result", ended: "Ended" },
   restore: "Restore",
+  restoreOf: (sentence: string) => `Restore: ${sentence}`,
+  unrestored: "This setting was not restored.",
+  outOfDate: {
+    limit: (amount: string) => `changed this limit to ${amount}`,
+    times: "changed these active times",
+    moment: (day: string, time: string) => (day === "today" ? `at ${time}` : `${day === "yesterday" ? day : `on ${day}`} at ${time}`),
+    nothing: ", so nothing was restored.",
+    unnamed: "This setting has changed since, so nothing was restored.",
+    tooHigh: "The highest value for this limit is lower now, so nothing was restored.",
+    disconnected: "This account is disconnected, so nothing was restored.",
+  },
 } as const;
 
 const quoted = (words: string) => `“${words}”`;
