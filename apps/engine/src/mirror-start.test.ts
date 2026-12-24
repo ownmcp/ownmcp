@@ -14,6 +14,7 @@ import { Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { Effect, Exit, Fiber, Layer, Logger } from "effect";
 import { layerNoPlatform, mirrorIn } from "../test/admission-seams.ts";
 import { countedCarrier, fileCredentials, hasKey, journalServicesAt, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
+import { registryOf } from "../test/platform-engine.ts";
 import { layerActions } from "./actions.ts";
 import { daemonWith, layerMirror, type MirrorPlace, type MirrorState, openFence } from "./daemon.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
@@ -88,13 +89,13 @@ const statusCall = (target: Endpoint) =>
     ),
   );
 
-const running = async (place: MirrorPlace, classes: ReadonlyArray<ClassEraser> = []) => {
+const running = async (place: MirrorPlace, classes: ReadonlyArray<ClassEraser> = [], registry: Layer.Layer<never> = Layer.empty) => {
   const target = await testEndpoint();
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const mirror = Promise.withResolvers<MirrorState>();
   const logs: string[] = [];
   const logger = Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]);
-  const stores = Layer.tap(layerMirror(place), (context) => Effect.sync(() => mirror.resolve(mirrorIn(context))));
+  const stores = Layer.tap(layerMirror(place).pipe(Layer.provide(registry)), (context) => Effect.sync(() => mirror.resolve(mirrorIn(context))));
   const engine = Effect.scoped(
     Effect.gen(function* () {
       const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => undefined });
@@ -302,7 +303,7 @@ describe("a daemon that starts over mirror stores", () => {
 
   test("answers without loading the carrier when the installation holds no fence store", async () => {
     const root = await installation();
-    const daemonRun = await running({ ...placeAt(root), journalServices: Layer.effect(Carrier)(Effect.die(new Error("the carrier loaded"))).pipe(Layer.merge(journalServicesAt(root))) });
+    const daemonRun = await running({ ...placeAt(root), journalServices: Layer.effect(Carrier)(Effect.die(new Error("the carrier loaded"))).pipe(Layer.merge(journalServicesAt(root))) }, [], registryOf([]));
     expect(await daemonRun.listening()).toBe(true);
     expect((await daemonRun.mirror)._tag).toBe("Absent");
     expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);

@@ -15,6 +15,7 @@ import { makeReclaimer, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
 import { open } from "@ownmcp/mirror/store";
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
+import { AccountRegistry, unreadRegistry } from "../src/accounts.ts";
 import { openFence, reclaimSecret, storesFor } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { DeviceStores, journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
@@ -121,8 +122,10 @@ const halting = (): Carrier["Service"] => {
   };
 };
 
+const storesOver = (registry: AccountRegistry) => Effect.map(Layer.build(layerPlatform({ ...placeAt(root, { carrier: halting() }), stores: storesFor("linux") }).pipe(Layer.provide(Layer.succeed(AccountRegistry)(registry)))), (context) => Context.get(context, DeviceStores));
+
 const connected = Effect.gen(function* () {
-  const stores = Context.get(yield* Layer.build(layerPlatform({ ...placeAt(root, { carrier: halting() }), stores: storesFor("linux") })), DeviceStores);
+  const stores = yield* storesOver({ ...unreadRegistry, known: Effect.succeed([]) });
   yield* stores.create(account, "g1");
   yield* stores.admit(account, "g1");
 });

@@ -101,6 +101,8 @@ export type StartedMirror = { readonly _tag: "Started"; readonly fence: Fence; r
 
 export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly cause: unknown } | StartedMirror;
 
+const absent: MirrorState = { _tag: "Absent" };
+
 const unavailableFor = (error: unknown): MirrorState => ({ _tag: "Unavailable", detail: described(error), cause: error });
 
 type StoreMissing = Extract<CatalogError, { readonly _tag: "StoreMissing" }>;
@@ -141,21 +143,19 @@ const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Stor
 
 const hasFence = (installation: string) => Effect.sync(() => lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined);
 
-export const lostOnceSeen = (absent: Effect.Effect<boolean>) => {
-  let seen = false;
-  return Effect.map(absent, (gone) => {
-    seen ||= !gone;
-    return seen && gone;
-  });
-};
+export const hasAccounts = ({ known }: Pick<AccountRegistry, "known">) => Effect.match(known, { onFailure: () => true, onSuccess: (rows) => rows.length > 0 });
+
+const registerMissing = storeMissing("accounts");
 
 const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltServices, check: FenceCheck | undefined) =>
   Effect.gen(function* () {
+    const fresh = !(yield* hasFence(place.installation));
+    if (fresh && (yield* hasAccounts(registry))) return yield* Effect.fail(registerMissing);
     const services: Context.Context<MirrorServices> = Context.merge(yield* shared, yield* Layer.build(place.unicode));
     return yield* Effect.provideContext(
       Effect.gen(function* () {
         const layout = mirrorLayout(place.installation);
-        if (!(yield* hasFence(place.installation))) yield* place.stores.created.fence(layout.fence);
+        if (fresh) yield* place.stores.created.fence(layout.fence);
         const fence = yield* openFence(place.installation, "retained");
         yield* settledAtOpening(fence, registry, (account, generation) => existsSync(layout.fileOf(account, generation)));
         const rows = yield* fence.lifetimes;
@@ -190,7 +190,7 @@ export const layerMirror = (place: MirrorPlace, check?: FenceCheck, shared: Buil
       const registry = yield* AccountRegistry;
       const one = yield* Semaphore.make(1);
       const opened = yield* Deferred.make<void>();
-      let state: MirrorState = { _tag: "Absent" };
+      let state: MirrorState = unavailableFor(registerMissing);
       const start = Effect.gen(function* () {
         const scope = yield* Scope.fork(lifetime, "sequential");
         const exit = yield* Effect.exit(Scope.provide(started(place, registry, shared, check), scope));
@@ -200,20 +200,23 @@ export const layerMirror = (place: MirrorPlace, check?: FenceCheck, shared: Buil
         return exit;
       });
       const present = yield* Effect.exit(hasFence(place.installation));
-      const isLost = lostOnceSeen(Effect.map(Effect.exit(hasFence(place.installation)), (there) => Exit.isSuccess(there) && !there.value));
-      yield* isLost;
       if (Exit.isFailure(present)) state = unavailableFor(Cause.squash(present.cause));
       else if (present.value) yield* start;
+      const current = Effect.gen(function* () {
+        const there = yield* Effect.exit(hasFence(place.installation));
+        if (Exit.isFailure(there) || there.value) return state;
+        return state._tag === "Started" || (yield* hasAccounts(registry)) ? unavailableFor(registerMissing) : absent;
+      });
       const ensure = one.withPermits(1)(
         Effect.uninterruptible(
-          Effect.flatMap(isLost, (lost) => {
-            if (state._tag === "Started") return Effect.succeed(state);
-            if (lost) return Effect.fail(new StoreLocked({ cause: "Indeterminate" }));
+          Effect.flatMap(current, (held) => {
+            if (held._tag === "Started") return Effect.succeed(held);
+            if (state._tag === "Started") return Effect.fail(registerMissing);
             return Effect.flatMap(start, (exit) => (Exit.isSuccess(exit) ? Effect.succeed(exit.value) : Effect.fail(Cause.squash(exit.cause))));
           }),
         ),
       );
-      return { current: Effect.sync(() => state), opened: Deferred.await(opened), ensure };
+      return { current, opened: Deferred.await(opened), ensure };
     }),
   );
 
