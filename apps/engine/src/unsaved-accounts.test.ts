@@ -112,7 +112,7 @@ describe("the list of accounts refuses the write", () => {
 });
 
 const signingIn = async (disk: Disk) => {
-  symlinkSync(scratch("full-keys"), path.join(disk.root, "keys"), "junction");
+  for (const beside of ["keys", "browser"]) symlinkSync(scratch(`full-${beside}`), path.join(disk.root, beside), "junction");
   const browser = scriptedBrowser(disk.root);
   const engine = await connectEngineAt(disk.root, browser, { fixture: { carrier: disk.carrier } });
   closers.push(engine.stop);
