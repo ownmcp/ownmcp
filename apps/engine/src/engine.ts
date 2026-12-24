@@ -34,9 +34,10 @@ import { probeTime } from "./probe-time.ts";
 import { doctor } from "./doctor.ts";
 import { EngineFenced, UsageError } from "./errors.ts";
 import { engineFence, fenceIn } from "./fence-file.ts";
-import { homeFolders, withoutHome } from "./home-folder.ts";
+import { homeFolders } from "./home-folder.ts";
 import { DesktopApp } from "./launch.ts";
 import { layerChromeLease } from "./lease.ts";
+import { lineOf } from "./log.ts";
 import { SessionTransport, writeGrace } from "./session.ts";
 import { type FenceStore, layerPlatform } from "./platform.ts";
 import { layerProfiles } from "./profiles.ts";
@@ -216,7 +217,7 @@ const program = (toolbox: ProductToolbox, args: readonly string[], grace: number
 
 export const stopWithin = 20_000;
 
-const endsOnUncaught = (hidden: (line: string) => string, within: number) => {
+const endsOnUncaught = (written: (line: string) => string, within: number) => {
   const broken = Promise.withResolvers<void>();
   let ending: ReturnType<typeof setTimeout> | undefined;
   const expired = () => {
@@ -226,7 +227,7 @@ const endsOnUncaught = (hidden: (line: string) => string, within: number) => {
   const uncaught = (error: unknown) => {
     ending ??= setTimeout(expired, within);
     broken.resolve();
-    console.error(hidden(`An error that nothing caught: ${traceOf(error)}`));
+    console.error(written(`An error that nothing caught: ${traceOf(error)}`));
   };
   process.on("uncaughtException", uncaught);
   process.on("unhandledRejection", uncaught);
@@ -235,14 +236,14 @@ const endsOnUncaught = (hidden: (line: string) => string, within: number) => {
 
 export const runCommand = async <E>(command: Effect.Effect<void, E, Layer.Success<ReturnType<typeof engineLayer>>>, args: readonly string[], grace = writeGrace, within = stopWithin) => {
   const daemon = args[0] === "daemon";
-  const hidden = withoutHome(system, daemon ? homeFolders() : []);
-  const { broken, codeOf } = daemon ? endsOnUncaught(hidden, within) : { broken: Effect.never, codeOf: (code: number) => code };
+  const written = lineOf(system, daemon ? homeFolders() : []);
+  const { broken, codeOf } = daemon ? endsOnUncaught(written, within) : { broken: Effect.never, codeOf: (code: number) => code };
   const exit = await Effect.runPromiseExit(
     command.pipe(
       Effect.catchIf(CliError.isCliError, () => Effect.fail(new UsageError())),
       Effect.tapCause(reported(daemon)),
       Effect.provideService(Broken, broken),
-      Effect.provide(engineLayer(grace, daemon ? Logger.map(engineLog, hidden) : Logger.formatSimple)),
+      Effect.provide(engineLayer(grace, daemon ? Logger.map(engineLog, written) : Logger.formatSimple)),
     ),
   );
   Runtime.defaultTeardown(exit, (code) => process.exit(codeOf(code)));
