@@ -40,6 +40,7 @@ const started = async (start: Start) => {
     stop: async () => {
       child.stdin.end();
       await exited;
+      if (child.exitCode !== 0) throw new Error(`The engine ended with ${child.exitCode}.`);
     },
   };
 };

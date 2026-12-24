@@ -103,6 +103,7 @@ const blockersOf = (account: string) => {
 
 console.log(JSON.stringify({ endpoint: engine.target.path, installation: installationAt(root) } satisfies Listening));
 for await (const line of console) {
+  if (line === "") continue;
   const order: Order = JSON.parse(line);
   switch (order.do) {
     case "hold":
