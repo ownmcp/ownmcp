@@ -21,18 +21,21 @@ const connectedOf = (accounts: AccountList["accounts"]) => accounts.filter(({ st
 
 const selectorsOf = (accounts: AccountList["accounts"]) => new Set(accounts.map(({ selector }) => selector));
 
-export const listKnownAccounts = Effect.suspend(() => {
+export const listAccountsAndSignIns = Effect.suspend(() => {
   const asked = performance.now();
-  return Effect.scoped(Effect.flatMap(engine, (client) => Effect.map(client["account list"]({}), ({ accounts }) => accounts))).pipe(
-    Effect.tap((accounts) => {
+  return Effect.scoped(Effect.flatMap(engine, (client) => client["account list"]({}))).pipe(
+    Effect.tap(({ accounts }) => {
       const connected = selectorsOf(connectedOf(accounts));
       confirmAccounts({ listed: selectorsOf(accounts), connected });
       return settleDeletions(connected, asked);
     }),
+    Effect.map((listed) => ({ ...listed, asked })),
   );
 });
 
 export const changeAccount = (change: AccountChange, account: string) => Effect.andThen(forgetDeletion(account), Effect.scoped(Effect.flatMap(engine, (client) => client[`account ${change}`]({ account }))));
+
+export const listKnownAccounts = Effect.map(listAccountsAndSignIns, ({ accounts }) => accounts);
 
 export const listAccounts = Effect.map(listKnownAccounts, connectedOf);
 
@@ -40,4 +43,3 @@ export const readOffering = (integration: string) => Effect.scoped(Effect.flatMa
 
 export const Site = Schema.Struct({ label: Schema.String, logo: Schema.String });
 
-export const readSite = (integration: string) => Effect.match(readOffering(integration), { onFailure: () => null, onSuccess: ({ label, logo }): typeof Site.Type => ({ label, logo }) });

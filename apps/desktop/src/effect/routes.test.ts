@@ -5,8 +5,8 @@ import { AppRoute, inputsOf, linkPath, noListedTools, type ToolLink } from "./ro
 const parsed = (location: string) => Option.getOrUndefined(AppRoute.parse(location));
 
 describe("the route map", () => {
-  test("opens Inbox at the root and the catch-all at a path that names no destination", () => {
-    expect(parsed("/")?._tag).toBe("Inbox");
+  test("opens Accounts at the root and the catch-all at a path that names no destination", () => {
+    expect(parsed("/")?._tag).toBe("Accounts");
     for (const location of ["/nowhere", "/integration/", "/tool/only-one", "/tool/a/%E0%A4%A", "/integration/%GG"]) expect(parsed(location)?._tag).toBe("NotFound");
   });
 
