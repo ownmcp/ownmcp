@@ -1,8 +1,8 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { AccountState } from "@ownmcp/contracts/grant";
 import { LimitRow } from "@ownmcp/contracts/settings";
-import { Effect, Result, Schema, Stream } from "effect";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Effect, Fiber, Result, Schema, Stream } from "effect";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
 import { failureText, type Place, places } from "./catalog.ts";
@@ -76,16 +76,35 @@ const standing = (edits: Model["edits"], limits: ReadonlyArray<LimitRow>): Model
     }),
   );
 
+const Change = Schema.Struct({ account: Schema.String, key: LimitRow.fields.key, name: LimitRow.fields.name, value: Schema.Number, revision: Schema.String });
+
+type Change = typeof Change.Type;
+
+const changeOf = (account: string, { key, name }: LimitRow, { value, seen }: typeof Draft.Type): Change | null => (seen === null || seen.limit === value ? null : { account, key, name, value, revision: seen.revision });
+
+const outlivingThePage = ({ account, key, name, value, revision }: Change) =>
+  Effect.forkDetach(Effect.scoped(Effect.flatMap(engine, (client) => client["limit set"]({ account, key, ...(name === null ? {} : { name }), limit: value, expectedRevision: revision }))));
+
+const SaveOnLeave = Mount.make("ownmcp/SaveOnLeave", { args: { resting: Schema.NullOr(Change) } }, (_row: HTMLElement, args, changes) =>
+  Effect.gen(function* () {
+    let { resting } = args;
+    yield* Effect.addFinalizer(() => (resting === null ? Effect.void : outlivingThePage(resting)));
+    yield* Stream.runForEach(changes, (next) => Effect.sync(() => void ({ resting } = next)));
+    return Component.noop;
+  }),
+);
+
 class SaveLimit extends Command.Service<SaveLimit>()("ownmcp/SaveLimit", {
-  args: { account: Schema.String, key: LimitRow.fields.key, name: LimitRow.fields.name, value: Schema.Number, revision: Schema.String },
+  args: Change.fields,
   success: LimitsMessage,
 }) {
-  static readonly layer = this.toLayer(({ account, key, name, value, revision }) =>
+  static readonly layer = this.toLayer((change) =>
     Effect.gen(function* () {
-      const done = yield* Effect.result(Effect.scoped(Effect.flatMap(engine, (client) => client["limit set"]({ account, key, ...(name === null ? {} : { name }), limit: value, expectedRevision: revision }))));
+      const { account, value } = change;
+      const done = yield* Effect.result(Effect.flatMap(outlivingThePage(change), Fiber.join));
       const read = yield* inTurnResult(readLimits(account));
       const limits = Result.isSuccess(read) ? read.success : null;
-      const id = idOf({ key, name });
+      const id = idOf(change);
       if (Result.isSuccess(done)) return LimitsMessage.Saved({ id, seen: { limit: value, revision: done.success.revision }, note: null, limits });
       const elsewhere = done.failure._tag === "SettingsConflict" && limits !== null;
       return LimitsMessage.Saved({ id, seen: null, note: { text: elsewhere ? copy.elsewhere : failureText(done.failure, changing), wanted: value, failed: !elsewhere }, limits });
@@ -109,10 +128,9 @@ export const LimitsNoDeps = Html.component({
       const { draft } = edit;
       if (row === undefined || draft === null) return write(id, { ...edit, draft: null }, change);
       if (draft.seen === null) return write(id, { ...edit, draft: { ...draft, step: "queued" } }, change);
-      if (draft.value === draft.seen.limit) return write(id, { ...edit, draft: null }, change);
-      return write(id, { draft: null, sent: { value: draft.value, seen: draft.seen }, note: null }, change).run(
-        SaveLimit.make({ account: $.props.account, key: row.key, name: row.name, value: draft.value, revision: draft.seen.revision }),
-      );
+      const saving = changeOf($.props.account, row, draft);
+      if (saving === null) return write(id, { ...edit, draft: null }, change);
+      return write(id, { draft: null, sent: { value: draft.value, seen: draft.seen }, note: null }, change).run(SaveLimit.make(saving));
     };
     return LimitsMessage.match(message, {
       Read: ({ limits }) => $.evolve({ limits, unread: null, edits: standing(edits, limits) }),
@@ -165,7 +183,7 @@ export const LimitsNoDeps = Html.component({
               const { draft, sent, note } = edits[id] ?? untouched;
               const value = draft?.value ?? sent?.value ?? limit.configured.limit;
               const amount = copy.amount(value, limit.window);
-              return h.li.key(id).class("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 @lg:grid-cols-[minmax(0,1fr)_11rem_7rem] @lg:py-4 @2xl:grid-cols-[minmax(0,1fr)_15rem_7rem]").children(
+              return h.li.key(id).onMount(SaveOnLeave({ resting: draft?.step === "resting" ? changeOf(h.props.account, limit, draft) : null })).class("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 @lg:grid-cols-[minmax(0,1fr)_11rem_7rem] @lg:py-4 @2xl:grid-cols-[minmax(0,1fr)_15rem_7rem]").children(
                 h.p.attr("id", `limit-${index}`).class("text-sm leading-5 font-medium wrap-break-word").children(limit.label ?? copy.dayTotal),
                 h.p.class("text-muted-foreground self-start text-right text-sm leading-5 whitespace-nowrap tabular-nums @lg:col-start-3 @lg:self-center").children(amount),
                 h.div.class("col-span-full -mb-1 @lg:mb-0 @lg:col-span-1 @lg:col-start-2 @lg:row-start-1").children(
