@@ -53,7 +53,7 @@ const world = async (root: string) => {
   const restarted: string[] = [];
   let changeLanding: Files | undefined;
 
-  const shown = ({ number, state, draft, merged, commit: landed, head, branch, repository, base }: Pull) => ({ number, state, draft, merged, merged_at: merged ? "2026-12-23T10:00:00Z" : null, merge_commit_sha: landed ?? null, head: { sha: head, ref: branch, repo: { full_name: repository } }, base: { ref: base } });
+  const shown = ({ number, state, draft, merged, commit: landed, head, branch, repository, base }: Pull) => ({ number, state, draft, merged, merged_at: merged ? "2026-12-23T10:00:00Z" : null, merge_commit_sha: landed ?? "e".repeat(40), head: { sha: head, ref: branch, repo: { full_name: repository } }, base: { ref: base } });
   const get: Get = async (url) => {
     if (url === "repos/ownmcp/ownmcp/pulls?state=open&base=main&per_page=100") return { body: [...pulls.values()].filter((pull) => pull.state === "open" && pull.base === "main").map(shown), next: undefined };
     const reviewed = /^repos\/ownmcp\/ownmcp\/actions\/workflows\/dependency-review\.yml\/runs\?head_sha=([0-9a-f]{40})&per_page=1$/u.exec(url)?.[1];
@@ -140,6 +140,20 @@ describe("building a train", () => {
     await fork({ "second.txt": "second\n" });
     await build(state.depot, both(), day);
     expect(await membersOf(state.remote, "main", `train/${day}-1`)).toEqual([first, second]);
+  });
+
+  test("holds back a new train beside an open one that somebody pushed to", async () => {
+    await build(state.depot, both(), day);
+    await state.git(join(root, "work"), "fetch", "-q", state.remote, `train/${day}-1`);
+    Object.assign(state.pulls.get(440) ?? {}, { head: await state.push(`train/${day}-1`, state.pulls.get(440)?.head ?? "", { "repair.txt": "repair\n" }) });
+    await expect(build(state.depot, both(), day)).rejects.toThrow("The open train #440 is not made of clean merges alone. Close it.");
+  });
+
+  test("ignores a branch of a fork that is named like a train", async () => {
+    await state.open(9, "train/fork", "main", { "fork.txt": "fork\n" });
+    Object.assign(state.pulls.get(9) ?? {}, { repository: "fork/ownmcp" });
+    await build(state.depot, both(), day);
+    expect(await state.branches()).toContain(`train/${day}-1`);
   });
 
   test("takes the next free number of the day", async () => {
@@ -252,19 +266,39 @@ describe("landing a train", () => {
     await land(failing(fails, afterwards), 440, [text(1), text(2)]);
     expect(state.written.map(({ number }) => number)).toEqual([1, 2]);
     expect(await treeOf(state.remote, "main")).toBe(tree);
-    expect(state.pauses).toHaveLength(waits);
+    expect(state.pauses).toEqual(Array.from({ length: waits }, () => 30_000));
     expect(state.pulls.get(440)?.state).toBe("closed");
   });
 
   test("names what is missing after five tries, holds back a new train and lands the rest in a second run", async () => {
     await build(state.depot, both(), day);
-    await expect(land(failing((merge) => merge >= 2), 440, [text(1), text(2)])).rejects.toThrow("GitHub answered 502.\nStop: #2 of #440 did not land. Run the same command again, it goes on from here.");
+    await expect(land(failing((merge) => merge >= 2), 440, [text(1), text(2)])).rejects.toThrow("GitHub answered 502.\nStop: GitHub did not confirm #2 of #440. Run the same command again, it goes on from here.");
     expect(state.pauses).toHaveLength(4);
     await expect(build(state.depot, [{ number: 2, head: second }], day)).rejects.toThrow("Nothing was changed.\n#1 of the open train #440 has landed. Land the rest of #440 or close it.");
     expect(await state.branches()).toEqual([`train/${day}-1`]);
     await landBoth();
     expect(state.written.map(({ number }) => number)).toEqual([1, 2]);
     expect(await state.branches()).toEqual([]);
+  });
+
+  test("names the members behind the one that GitHub did not confirm", async () => {
+    await build(state.depot, both(), day);
+    await expect(land(failing(() => true), 440, [text(1), text(2)])).rejects.toThrow("GitHub did not confirm #1 of #440. #2 did not land. Run the same command again");
+    expect(state.written).toEqual([]);
+  });
+
+  test.each<[string, () => unknown, string]>([
+    ["gets a new head", () => state.open(2, "feat/second", "feat/second", { "second.txt": "untested\n" }), "Stop: #2 has the head"],
+    ["is closed", () => Object.assign(state.pulls.get(2) ?? {}, { state: "closed" }), "Stop: #2 is not open. #2 of #440 did not land. Close #440 and build a new train."],
+  ])("stops at once when a member %s between two tries", async (_, change, message) => {
+    await build(state.depot, both(), day);
+    const pause = async (milliseconds: number) => {
+      await state.depot.pause(milliseconds);
+      await change();
+    };
+    await expect(land({ ...failing((merge) => merge === 2), pause }, 440, [text(1), text(2)])).rejects.toThrow(message);
+    expect(state.written.map(({ number }) => number)).toEqual([1]);
+    expect(state.pauses).toHaveLength(1);
   });
 
   test("goes on after a landing that stopped halfway", async () => {

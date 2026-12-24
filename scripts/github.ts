@@ -15,15 +15,16 @@ export const client = (token: string, root = "https://api.github.com"): { readon
   const call = async (method: "GET" | "POST" | "PATCH" | "PUT", url: string, body?: unknown): Promise<Page> => {
     const target = url.startsWith("https://") ? url : `${root}/${url}`;
     if (!target.startsWith(`${root}/`)) throw new GitHubError(`GitHub pointed outside ${root}: ${url}.`);
+    const unanswered = (error: unknown): never => {
+      throw new GitHubError(`GitHub gave no answer for ${method} ${url}: ${String(error)}`);
+    };
     const response = await fetch(target, {
       method,
       headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "Content-Type": "application/json", "X-GitHub-Api-Version": "2022-11-28" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    }).catch((error: unknown) => {
-      throw new GitHubError(`GitHub gave no answer for ${method} ${url}: ${String(error)}`);
-    });
+    }).catch(unanswered);
     if (!response.ok) throw new GitHubError(`GitHub answered ${response.status} for ${method} ${url}.`);
-    return { body: await response.json(), next: nextLink(response.headers.get("link")) };
+    return { body: await response.json().catch(unanswered), next: nextLink(response.headers.get("link")) };
   };
   return { get: (url) => call("GET", url), post: async (url, body) => (await call("POST", url, body)).body, patch: async (url, body) => (await call("PATCH", url, body)).body, put: async (url, body) => (await call("PUT", url, body)).body };
 };
