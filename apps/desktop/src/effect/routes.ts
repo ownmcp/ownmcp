@@ -7,6 +7,7 @@ const places = {
   Message: Route.make("/inbox/:id", { params: { id: Schema.String } }),
   Activity: Route.make("/activity"),
   Accounts: Route.make("/accounts"),
+  Account: Route.make("/accounts/:selector", { params: { selector: Schema.String } }),
   Assistants: Route.make("/assistants"),
   Assistant: Route.make("/assistant/:id", { params: { id: Schema.String } }),
   AssistantIntegration: Route.make("/assistant/:id/:integration", { params: { id: Schema.String, integration: Schema.String } }),
