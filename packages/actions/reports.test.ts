@@ -32,6 +32,15 @@ describe("what the command line says about a connect", () => {
     );
   });
 
+  test("says what to do with a file that it cannot read any more, and names what else is gone", () => {
+    const broken = { state: "unresolved", operation: "o", destination, observed: "unreadable", step } as const;
+    const sentence = `OwnMCP cannot read ${destination} any more. Repair it in an editor, then run the same command again.`;
+    expect([connectReport(broken, { client: "claude-code" }), connectReport({ ...broken, changed: ["mcpServers.notes"] }, { client: "claude-code" })]).toEqual([
+      sentence,
+      `${sentence}\n\nSomething else in ${destination} changed or disappeared at the same moment: mcpServers.notes. Check it in the file. OwnMCP keeps no copy.`,
+    ]);
+  });
+
   test("names what else changed in the file, at a connect and at an undo", () => {
     const changed = ["mcpServers.github", "mcpServers.notes"];
     const warning = `Something else in ${destination} changed or disappeared at the same moment: mcpServers.github and mcpServers.notes. Check it in the file. OwnMCP keeps no copy.`;

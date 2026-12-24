@@ -32,13 +32,12 @@ const observations = {
   absent: "The file has no entry for OwnMCP.",
   own_fingerprint: "The file has the entry for OwnMCP.",
   foreign_entry: "The file has another entry with the name ownmcp.",
-  unreadable: "OwnMCP cannot read the file any more.",
 } as const;
 
 const affected = ({ changed = [], destination }: { readonly changed?: ReadonlyArray<string>; readonly destination: string }) =>
   changed.length === 0 ? [] : [`Something else in ${destination} changed or disappeared at the same moment: ${allOf(changed)}. Check it in the file. OwnMCP keeps no copy.`];
 
-const unfinished = ({ destination, observed }: Extract<Connected, { readonly state: "unresolved" }>) => paragraphs(`The last change of ${destination} did not finish. ${observations[observed]}`, "Run the same command again.");
+const unfinished = ({ destination, observed }: Extract<Connected, { readonly state: "unresolved" }>) => observed === "unreadable" ? `OwnMCP cannot read ${destination} any more. Repair it in an editor, then run the same command again.` : paragraphs(`The last change of ${destination} did not finish. ${observations[observed]}`, "Run the same command again.");
 
 const connected = (result: Connected, { client }: typeof ConnectRequest.Type) => {
   const name = nameOf(client);

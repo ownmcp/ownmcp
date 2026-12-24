@@ -194,8 +194,11 @@ const handlers = {
     ),
   "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
   "client connect": ({ client, profile, others = false }) =>
-    Effect.flatMap(profile === undefined ? Profiles.use(({ chosenFor }) => chosenFor(programOf(client))) : Effect.succeed(profile), (id) =>
-      recorded(
+    Effect.gen(function* () {
+      const { chosenFor, trying } = yield* Profiles;
+      const id = profile ?? (yield* chosenFor(programOf(client)));
+      const trial = yield* trying(id, programOf(client));
+      return yield* recorded(
         configured((configurator) =>
           Effect.gen(function* () {
             const definition = yield* definitionOf(client);
@@ -216,13 +219,13 @@ const handlers = {
                   ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}),
                 };
               });
-            return yield* profiles.trying(id, program, connecting, ({ state }) => state !== "unresolved");
+            return yield* trial(connecting, ({ state }) => state !== "unresolved");
           }),
         ),
         endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),
         (outcome) => ({ action: "client connect", target: client, profile: id, outcome }),
-      ),
-    ),
+      );
+    }),
   "client undo": ({ client, others = false }) =>
     recorded(
       Effect.gen(function* () {

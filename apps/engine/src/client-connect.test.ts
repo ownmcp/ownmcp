@@ -107,7 +107,7 @@ describe("client connect", () => {
 
   const endedIn = (client: Client) => Effect.map(client["client list"]({}), ({ profiles }) => profiles.filter(({ disconnected }) => disconnected === true).map(({ id }) => id));
 
-  const connectsAs = (client: Client, id: "claude-code" | "codex-cli" | "codex-desktop", profile?: string) => client["client connect"]({ client: id, ...(profile === undefined ? {} : { profile }) });
+  const connectsAs = (client: Client, id: "claude-code" | "codex-cli" | "codex-desktop" | "grok-build", profile?: string) => client["client connect"]({ client: id, ...(profile === undefined ? {} : { profile }) });
 
   test.each([
     ["the entry names a profile that nobody has", "ghost", ["claude-code", "work"]],
@@ -626,6 +626,90 @@ describe("client connect", () => {
       ended: ["work"],
       next: { again: expect.objectContaining({ state: process.platform === "win32" ? "client_managed" : "applied", profile: "work" }), ended: [], work: readOnly("work") },
     });
+  });
+
+  type Racing = { readonly closed?: boolean; readonly at?: "build" | "own test"; readonly passes?: boolean; readonly behind?: boolean; readonly ending?: "grok-build" };
+
+  const racing: ReadonlyArray<readonly [string, Racing]> = [
+    ["that has not opened its profile yet", {}],
+    ["that has not opened its closed profile yet", { closed: true }],
+    ["that has not opened its profile yet and whose own test would fail", { passes: false }],
+    ["that waits for its own test", { at: "own test" }],
+    ["that waits for its own test on a closed profile", { at: "own test", closed: true }],
+    ["that waits for another connect", { behind: true }],
+    ["whose profile the other assistant on it loses", { ending: "grok-build" }],
+  ];
+
+  const programs = process.platform === "win32" ? (["codex-cli"] as const) : (["codex-cli", "claude-code"] as const);
+
+  test.each(programs.flatMap((id) => racing.map(([name, each]) => [name, id, each] as const)))("an undo wins over a connect %s: %s", async (_, id, { closed = false, at = "build", passes = true, behind = false, ending }) => {
+    const where = rootIn("client-connect-raced");
+    for (const each of [id, "grok-build"] as const) prepareDirectory(where, definition(each));
+    const file = destinationIn(where, definition(id));
+    const settings = '{"mcpServers":{"other":{"command":"x"}}}';
+    if (id === "claude-code") {
+      fs.writeFileSync(file, settings);
+      installVendor(where, id);
+    }
+    fs.writeFileSync(
+      path.join(where.data, "profiles.json"),
+      JSON.stringify({
+        profiles: [{ id: "default", desktopControl: true }, { id: "work", desktopControl: true, ...(closed ? { disconnected: true } : {}) }],
+        chosen: { [id]: "work", ...(ending === undefined ? {} : { [ending]: "work" }) },
+        connected: { [id]: closed ? [] : ["work"], ...(ending === undefined ? {} : { [ending]: ["work"] }) },
+      }),
+    );
+    const [arrived, go] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
+    let ownTest = passes;
+    let builds = 0;
+    const held = (point: "build" | "own test") => (point === at ? Effect.andThen(Deferred.succeed(arrived, undefined), Deferred.await(go)) : Effect.void);
+    const seen = await onDevice(
+      where,
+      (client) =>
+        Effect.gen(function* () {
+          const first = behind ? yield* Effect.forkChild(connectsAs(client, "grok-build")) : undefined;
+          if (behind) yield* Deferred.await(arrived);
+          const connecting = yield* Effect.forkChild(Effect.result(connectsAs(client, id)));
+          yield* Deferred.await(arrived);
+          yield* Effect.sleep(behind ? 50 : 0);
+          yield* client["client undo"]({ client: ending ?? id, others: true });
+          yield* Deferred.succeed(go, undefined);
+          if (first !== undefined) yield* Fiber.join(first);
+          const outcome = yield* Fiber.join(connecting);
+          const after = { ended: yield* endedIn(client), text: fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined, builds };
+          ownTest = true;
+          const next = yield* client["client connect"]({ client: id, others: true });
+          return { outcome: Result.isFailure(outcome) ? outcome.failure._tag : outcome.success.state, after, next: next.state, ended: yield* endedIn(client) };
+        }),
+      undefined,
+      { qualifies: () => Effect.suspend(() => ((builds += 1), Effect.as(held("build"), true))), answers: () => Effect.map(held("own test"), () => ownTest) },
+    );
+    expect(seen).toEqual({ outcome: "ConnectionEnded", after: { ended: ["work"], text: id === "claude-code" ? settings : undefined, builds: 1 }, next: "applied", ended: [] });
+  });
+
+  test.skipIf(process.platform === "win32").each([
+    ["the entry it wrote", "none", "{}", { state: "applied" }, ["ownmcp"]],
+    ["the other entries that the program lost", "loses", '{"mcpServers":{"other":{"command":"x"},"ownmcp":OLDER}}', { state: "client_managed", changed: ["mcpServers.other"] }, []],
+  ])("a connect whose assistant is disconnected while the program writes names %s, and the access stays ended", async (_, fault, text, answer, entries) => {
+    const where = rootIn("client-connect-late-end");
+    const file = destinationIn(where, definition("claude-code"));
+    fs.writeFileSync(file, text.replace("OLDER", JSON.stringify({ type: "stdio", command: where.command, args: ["--client-profile", "claude-code", "--installation", "abcdefghijklmnopqrstuvwxyz"], env: {} })));
+    installVendor(where, "claude-code", { fault });
+    const [arrived, go] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
+    const seen = await onDevice(
+      where,
+      (client) =>
+        Effect.gen(function* () {
+          const connecting = yield* Effect.forkChild(connectsAs(client, "claude-code"));
+          yield* Deferred.await(arrived);
+          yield* client["client undo"]({ client: "claude-code" });
+          yield* Deferred.succeed(go, undefined);
+          return { answer: yield* Fiber.join(connecting), ended: yield* endedIn(client) };
+        }),
+      undefined,
+      { reached: (point) => (point === "connect:asked" ? Effect.andThen(Deferred.succeed(arrived, undefined), Deferred.await(go)) : Effect.void) },
+    );
+    expect({ ...seen, entries: Object.keys(JSON.parse(fs.readFileSync(file, "utf8")).mcpServers) }).toEqual({ answer: expect.objectContaining({ ...answer, withoutAccess: "claude-code" }), ended: ["claude-code"], entries });
   });
 
   test("starts no program and no own test before the caller agrees to give another assistant its access back", async () => {

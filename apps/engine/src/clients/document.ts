@@ -8,7 +8,7 @@ export type Invalid = "malformed" | "duplicate_key" | "unsupported_syntax";
 
 export type Fingerprints = { readonly [name: string]: string };
 
-export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined; readonly others: Fingerprints; readonly noted: boolean } | { readonly _tag: "Invalid"; readonly reason: Invalid };
+export type Decoded = { readonly _tag: "Decoded"; readonly entry: Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly plain: boolean } | { readonly _tag: "Invalid"; readonly reason: Invalid };
 
 const isObject = (value: unknown): value is { readonly [key: string]: Json } => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -130,6 +130,25 @@ const withoutDefaults = (entry: Json | undefined) => (isObject(entry) ? Object.f
 
 const noteAbove = new RegExp(`^[ \\t]*#[^\\n]*\\n\\s*\\[?[^\\n#=\\]]*(?<![\\w-])${alias}(?![\\w-])`, "mu");
 
+const serversHeader = /^\s*\[\s*mcp_servers\s*[.\]]/u;
+
+const serversKey = /^\s*["']?mcp_servers["']?\s*[.=]/u;
+
+const ownHeader = new RegExp(`^\\[mcp_servers\\.${alias} ?\\]\\s*$`, "u");
+
+const isPlainToml = (text: string, servers: { readonly [name: string]: Json }) => {
+  const lines = text.split(/\r?\n/u);
+  if (lines.some((line) => serversKey.test(line)) || (Object.keys(servers).length > 0 && !lines.some((line) => serversHeader.test(line)))) return false;
+  const entry = servers[alias];
+  if (entry === undefined) return true;
+  const start = lines.findIndex((line) => ownHeader.test(line));
+  if (start === -1) return false;
+  const next = lines.findIndex((line, at) => at > start && /^\s*\[/u.test(line));
+  const below = lines.slice(start + 1, next === -1 ? undefined : next);
+  const own = below.slice(0, below.findLastIndex((line) => !/^\s*(?:#|$)/u.test(line)) + 1);
+  return isObject(entry) && !Object.values(entry).some(isObject) && !own.some((line) => line.includes("#"));
+};
+
 const fingerprintsOf = (settings: { readonly [key: string]: Json }, prefix = ""): Fingerprints => Object.fromEntries(Object.entries(settings).map(([name, value]) => [`${prefix}${name}`, fingerprintOf(value)]));
 
 export const entryIn = ({ key: [table] }: Format, settings: Json): Json | undefined => {
@@ -150,6 +169,7 @@ export const decodeDocument = (format: Format, text: string): Decoded => {
     entry: entryIn(format, decoded.value),
     others: { ...fingerprintsOf(entries, `${table}.`), ...(format.format === "toml" ? fingerprintsOf(settings) : {}) },
     noted: format.format === "toml" && noteAbove.test(text),
+    plain: format.format === "json" || isPlainToml(text, servers),
   };
 };
 
