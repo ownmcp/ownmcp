@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { accountLayout } from "@ownmcp/browser/profile";
 import { AccountList } from "@ownmcp/contracts/grant";
@@ -8,7 +8,7 @@ import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, fixtureSite } from "../test/platform-engine.ts";
 import { answerOf, assistantAt, closeAll, decodeAttempts, grantedIn, joinedIn, startedAt, withLostIn } from "../test/registered-accounts.ts";
 import { filledStoresIn, foldersIn, inFenceFile, keysIn } from "../test/saved-accounts.ts";
-import { mirrorLayout } from "./mirror-layout.ts";
+import { mirrorLayout, settingsFile } from "./mirror-layout.ts";
 import { freshGrant, stdio } from "./profiles.ts";
 
 afterEach(closeAll);
@@ -72,6 +72,21 @@ describe("account delete-data", () => {
       ["owner", gone, ["mirror"], { kind: "returned", state: "erased", held: [] }],
       ["owner", gone, ["browser"], { kind: "failed", error: "InputInvalid" }],
     ]);
+  });
+
+  test("the deletion of one account leaves the files that storage renew put aside, and they go with the last account", async () => {
+    const root = scratch("delete-aside");
+    const [first = "", last = ""] = await joinedIn(root, 2);
+    const { target } = await startedAt(root, () => Effect.succeed(fixtureSite().executor));
+    const aside = `${settingsFile(root)}.2026-12-24T19-30-00Z.lost`;
+    writeFileSync(aside, "the settings of both accounts");
+    const seen = [];
+    for (const account of [first, last]) {
+      await callAction(target, "account disconnect", { account });
+      const { state } = Object(await callAction(target, "account delete-data", { account, classes: ["mirror", "browser"] }));
+      seen.push([state, existsSync(aside)]);
+    }
+    expect(seen).toEqual([["erased", true], ["erased", false]]);
   });
 
   test("an account whose last file cannot go is listed as deleting, takes no pause, resume, disconnect or call, and leaves the list with that file", async () => {

@@ -403,7 +403,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"storage renew">;
-    readonly target: Schema.Literals<readonly ["journal", "settings", "accounts"]>;
+    readonly target: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list"]>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"renewed">;
     }>, Schema.Struct<{
@@ -687,7 +687,7 @@ export const DeviceAttempts: Schema.Struct<{
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"storage renew">;
-        readonly target: Schema.Literals<readonly ["journal", "settings", "accounts"]>;
+        readonly target: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list"]>;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"renewed">;
         }>, Schema.Struct<{
@@ -852,7 +852,7 @@ export const ReclaimAttempt: Schema.Struct<{
 // @public (undocumented)
 export const RenewalAttempt: Schema.Struct<{
     readonly action: Schema.Literal<"storage renew">;
-    readonly target: Schema.Literals<readonly ["journal", "settings", "accounts"]>;
+    readonly target: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list"]>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"renewed">;
     }>, Schema.Struct<{

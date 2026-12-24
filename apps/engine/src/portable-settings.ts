@@ -105,7 +105,7 @@ const importSchedule = (account: string, { on, closedDates, rules }: Schedule) =
     return yield* setSchedule({ account, on, closedDates: sameDates(closedDates, current.closedDates) ? current.closedDates : closedDates, rules: identified(rules, current.rules), expectedRevision: current.revision });
   });
 
-const stops = { StoreLocked: "storeLocked", StoreMissing: "storeLocked", StorageFull: "storageFull", NotSaved: "notSaved" } as const;
+const stops = { StoreLocked: "storeLocked", StoreMissing: "storeLocked", StoreRefused: "storeLocked", StorageFull: "storageFull", NotSaved: "notSaved" } as const;
 
 const makeRun = () => {
   let applied = false;
@@ -117,7 +117,7 @@ const makeRun = () => {
           applied ||= status === "applied";
         }),
       ),
-      Effect.catchTag(["StoreLocked", "StoreMissing", "StorageFull", "NotSaved"], (error) =>
+      Effect.catchTag(["StoreLocked", "StoreMissing", "StoreRefused", "StorageFull", "NotSaved"], (error) =>
         Effect.suspend(() => {
           if (!applied) return Effect.fail(error);
           stopped = stops[error._tag];

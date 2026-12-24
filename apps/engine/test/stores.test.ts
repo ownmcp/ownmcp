@@ -176,6 +176,8 @@ const usedOf = (context: Context.Context<DeviceJournal>) =>
 
 const locked = { failure: { _tag: "StoreLocked" }, work: 0 };
 
+const keyless = { failure: { _tag: "StoreRefused", reason: "key_missing" }, work: 0 };
+
 const withFence = (root: string) =>
   Effect.runPromise(
     Effect.scoped(
@@ -331,7 +333,7 @@ describe("the engine opens its stores behind the fence", () => {
         return { status: (yield* statusOf(context)).readiness, used: yield* usedOf(context), row: row?.body, hits: page.hits.map((hit) => hit.id) };
       }),
     );
-    expect(seen).toEqual({ status: "key_missing", used: locked, row: markerBody("a"), hits: [markerId("a")] });
+    expect(seen).toEqual({ status: "key_missing", used: keyless, row: markerBody("a"), hits: [markerId("a")] });
   });
 
   test.skipIf(process.platform === "win32")("S6b: a ready journal replaced on disk turns unknown and runs no work", async () => {
@@ -369,7 +371,7 @@ describe("the engine opens its stores behind the fence", () => {
         return { before, opens: fixture.opens(journalFile(root)), after: (yield* statusOf(context)).readiness, used: yield* usedOf(context) };
       }),
     );
-    expect(seen).toEqual({ before: "key_missing", opens: 0, after: "unknown", used: locked });
+    expect(seen).toEqual({ before: "key_missing", opens: 0, after: "unknown", used: keyless });
   });
 
   test("S6e: a key_missing journal replaced by its neighbouring NTFS file id turns unknown", async () => {
@@ -408,7 +410,7 @@ describe("the engine opens its stores behind the fence", () => {
         }),
       ).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")).pipe(Layer.provide(layerNoAccounts)))),
     );
-    expect(seen).toEqual({ journal: "key_missing", a: "locked", call: "StoreLocked", dispatched: 0 });
+    expect(seen).toEqual({ journal: "key_missing", a: "locked", call: "StoreRefused", dispatched: 0 });
   });
 
   test("S8a: the attempt adapter reads a settled write by intent and by id in its scope", async () => {
@@ -464,7 +466,7 @@ describe("the engine opens its stores behind the fence", () => {
     expect(seen).toEqual(["GrantDenied", "GrantDenied"]);
   });
 
-  test("S8b: the attempt adapter over a key_missing journal fails StoreLocked", async () => {
+  test("S8b: the attempt adapter over a key_missing journal fails StoreRefused", async () => {
     const root = installation();
     const id = await seedClaim(root, true);
     rmSync(keyFile(root, journalRef));
@@ -474,7 +476,7 @@ describe("the engine opens its stores behind the fence", () => {
         return [(yield* Effect.flip(journal.find(sendAuthority(), "i-1")))._tag, (yield* Effect.flip(journal.resolve(scope, id)))._tag];
       }),
     );
-    expect(seen).toEqual(["StoreLocked", "StoreLocked"]);
+    expect(seen).toEqual(["StoreRefused", "StoreRefused"]);
   });
 
   test("S8c: the attempt adapter over a closed connection fails OutcomeUnknown", async () => {
@@ -1098,11 +1100,11 @@ describe("a running engine creates the stores of its first account", () => {
       if (lost !== undefined) rmSync(keyFile(root, { purpose: "journal", account: lost, generation: "0" }));
       const seen = await built(fixture, (context) =>
         Effect.gen(function* () {
-          const lookups = fixture.keyLookups();
-          return { answer: yield* Effect.flatten(replying(context)), lookups: fixture.keyLookups() - lookups };
+          const [lookups, asked] = [fixture.keyLookups(), service.asked];
+          return { answer: yield* Effect.flatten(replying(context)), lookups: fixture.keyLookups() - lookups, asked: service.asked - asked };
         }),
       );
-      expect({ ...seen, asked: service.asked, keys: fixture.createdKeys() }).toEqual({ answer: Result.fail({ _tag: "StoreLocked" }), lookups: 0, asked: 0, keys: [] });
+      expect({ ...seen, keys: fixture.createdKeys() }).toEqual({ answer: Result.fail(lost === undefined ? { _tag: "StoreLocked" } : { _tag: "StoreRefused", reason: "key_missing" }), lookups: 0, asked: 0, keys: [] });
     });
 
   test("S26: a call that arrives while another one opens the stores waits for them", async () => {
