@@ -150,6 +150,7 @@ const storeReasons: { readonly [R in NonNullable<Member<"StoreRefused">["reason"
 
 const texts: Texts = {
   OutcomeUnknown: (_, { again, look }) => (look === undefined ? `OwnMCP got no answer. ${again} Quit and reopen OwnMCP if this keeps happening.` : `OwnMCP did not get an answer. ${look}`),
+  AnswerUnreadable: () => "OwnMCP could not read the answer. It may have been updated while it was open, so quit OwnMCP and open it again.",
   AttemptRejected: (_, { again }) => `Your earlier try was refused, so OwnMCP did not repeat it. ${again}`,
   UpstreamChanged: (_, { again, look }) => (look === undefined ? `OwnMCP could not read the answer, and updating OwnMCP can help if this stays. ${again}` : `OwnMCP could not read the answer from the site. ${look}`),
   Redirected: (_, { again, look }) => `The site sent OwnMCP to another page without giving an answer. ${look ?? again}`,
@@ -199,14 +200,7 @@ const texts: Texts = {
   SettingHistoryUnavailable: () => "There is no earlier value to go back to. You can set the value you want yourself.",
   DesktopAppNotRunning: () => "A part of OwnMCP is not running right now. Quit OwnMCP and open it again.",
   InstallationUnavailable: () => "This assistant is set up for another installation of OwnMCP. Connect the assistant to OwnMCP again.",
-  DeviceOffline: (_, { again }) => `Your device does not answer, so check that it is on and online. ${again}`,
-  RecordingOff: () => "Recording is turned off, and this action needs it. This action works again once recording is on.",
-  CaptureUnavailable: (_, { again }) => `OwnMCP cannot record this action right now. ${again}`,
   RecipeRemoved: () => "The integration for this tool was removed. You can use another tool instead.",
-  BridgeIncompatible: () => "The integration for this tool does not match its saved data. An OwnMCP update can fix this.",
-  IntegrationDisabled: () => "The integration for this tool is turned off. You can use another tool instead.",
-  CapabilityNotGranted: () => "This tool is not made for what you asked. You can use another tool for this instead.",
-  ProviderOrderViolation: (_, { again }) => `The site sent its results in the wrong order. ${again}`,
   CursorExpired: () => "This list is out of date, so start from the beginning.",
   AccountRequired: (_, { again }) => `More than one of your accounts fits, so choose one first. ${again}`,
   NameInUse: () => "Your assistant's settings file already has another entry named ownmcp. Rename or remove that entry in the file.",

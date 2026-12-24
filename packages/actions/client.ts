@@ -1,15 +1,15 @@
 import { type Face, faceHeader } from "@ownmcp/contracts/device-activity";
 import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
-import { Context, Effect, Exit, Layer, Option, Result, Schedule, Schema, Scope } from "effect";
-import { Rpc, RpcClient, RpcClientError, RpcGroup, type RpcMessage, RpcSerialization } from "effect/rpc";
+import { Context, Effect, Layer, Option, Predicate, Result, Schedule, Schema, Scope } from "effect";
+import { Rpc, RpcClient, type RpcClientError, RpcGroup, type RpcMessage, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
-import { type ActionName, actions, type Declared, type Input, type Output } from "./registry.ts";
+import { type ActionName, actions, type Declared, effectOf, type Input, type Output } from "./registry.ts";
 
 export type Client = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError> };
 
 const lost: CatalogError = { _tag: "OutcomeUnknown" };
 
-const outsideSchema = new RpcClientError.RpcClientError({ reason: new RpcClientError.RpcClientDefect({ message: "A reply is outside the schema of its method.", cause: undefined }) });
+const unreadable: CatalogError = { _tag: "AnswerUnreadable" };
 
 export type Methods = Map<string, string>;
 
@@ -23,10 +23,27 @@ type Wire = ReturnType<typeof onWire>;
 
 const wireOf = <Rpcs extends Declared>(group: RpcGroup.RpcGroup<Rpcs>) => RpcGroup.make(...[...group.requests.values()].map(onWire));
 
-const outcomeLost = (group: RpcGroup.RpcGroup<Wire>, methods: Methods, close: Effect.Effect<void>) => (protocol: RpcClient.Protocol["Service"]): RpcClient.Protocol["Service"] => {
-  const fits = (message: RpcMessage.ResponseExitEncoded) => {
+const strict = { onExcessProperty: "error" } as const;
+
+const tolerant = { onExcessProperty: "ignore" } as const;
+
+const unknownFields = (sent: unknown, known: unknown): ReadonlyArray<string> => {
+  if (Array.isArray(sent) && Array.isArray(known)) return sent.flatMap((entry, index) => unknownFields(entry, known[index]));
+  if (!Predicate.isObject(sent) || !Predicate.isObject(known)) return [];
+  return Object.entries(sent).flatMap(([name, value]) => (Object.hasOwn(known, name) ? unknownFields(value, known[name]) : [name]));
+};
+
+const readable = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) => (protocol: RpcClient.Protocol["Service"]): RpcClient.Protocol["Service"] => {
+  const read = (message: RpcMessage.ResponseExitEncoded): Effect.Effect<RpcMessage.ResponseExitEncoded> => {
     const rpc = group.requests.get(methods.get(String(message.requestId)) ?? "");
-    return rpc === undefined || Exit.isSuccess(Schema.decodeUnknownExit(protocol.codecFor(Rpc.exitSchema(rpc)), Context.get(rpc.annotations, Rpc.ParseOptions))(message.exit));
+    if (rpc === undefined) return Effect.succeed(message);
+    const codec = protocol.codecFor(Rpc.exitSchema(rpc));
+    if (Result.isSuccess(Schema.decodeUnknownResult(codec, strict)(message.exit))) return Effect.succeed(message);
+    return Result.match(Result.flatMap(Schema.decodeUnknownResult(codec, tolerant)(message.exit), Schema.encodeUnknownResult(codec)), {
+      onFailure: () => Effect.as(Effect.logWarning(`This copy of OwnMCP cannot read the answer of ${rpc._tag}.`), { ...message, exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: effectOf(rpc) === "read" ? unreadable : lost }] } }),
+      onSuccess: (exit) =>
+        Effect.as(Effect.logWarning(`This copy of OwnMCP does not know these fields in the answer of ${rpc._tag}: ${[...new Set(unknownFields(message.exit, exit))].join(", ")}.`), { ...message, exit: exit as RpcMessage.ResponseExitEncoded["exit"] }),
+    });
   };
   const remember = (request: RpcMessage.RequestEncoded) =>
     Effect.flatMap(
@@ -36,31 +53,15 @@ const outcomeLost = (group: RpcGroup.RpcGroup<Wire>, methods: Methods, close: Ef
         onSome: (call) => Effect.uninterruptible(Effect.andThen(Effect.sync(() => methods.set(String(request.id), request.tag)), Scope.addFinalizer(call, Effect.sync(() => methods.delete(String(request.id)))))),
       }),
     );
-  let lost = false;
-  const lose = Effect.andThen(
-    Effect.sync(() => {
-      lost = true;
-    }),
-    close,
-  );
   return {
     ...protocol,
-    run: (clientId, deliver) => protocol.run(clientId, (message) => (message._tag === "Exit" && !fits(message) ? Effect.andThen(lose, deliver({ _tag: "ClientProtocolError", error: outsideSchema })) : deliver(message))),
-    send: (clientId, request, transferables) =>
-      request._tag === "Request" ? Effect.suspend(() => (lost ? Effect.fail(outsideSchema) : Effect.andThen(remember(request), protocol.send(clientId, request, transferables)))) : protocol.send(clientId, request, transferables),
+    run: (clientId, deliver) => protocol.run(clientId, (message) => (message._tag === "Exit" ? Effect.flatMap(read(message), deliver) : deliver(message))),
+    send: (clientId, request, transferables) => (request._tag === "Request" ? Effect.andThen(remember(request), protocol.send(clientId, request, transferables)) : protocol.send(clientId, request, transferables)),
   };
 };
 
 const layerProtocol = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) =>
-  Layer.effect(RpcClient.Protocol)(
-    Effect.gen(function* () {
-      const writer = yield* (yield* Socket.Socket).writer;
-      const protocol = yield* RpcClient.makeProtocolSocket({ retryPolicy: Schedule.recurs(0) });
-      return outcomeLost(group, methods, Effect.ignore(writer.write(new Socket.CloseEvent())))(protocol);
-    }),
-  ).pipe(Layer.provide(RpcSerialization.layerNdjson));
-
-const strict = { onExcessProperty: "error" } as const;
+  Layer.effect(RpcClient.Protocol)(Effect.map(RpcClient.makeProtocolSocket({ retryPolicy: Schedule.recurs(0) }), readable(group, methods))).pipe(Layer.provide(RpcSerialization.layerNdjson));
 
 const unknownOutcome = (call: Effect.Effect<unknown, CatalogError | RpcClientError.RpcClientError>): Effect.Effect<unknown, CatalogError> =>
   Effect.scoped(Effect.flatMap(Effect.scope, (scope) => Effect.provideService(call, Call, scope))).pipe(
