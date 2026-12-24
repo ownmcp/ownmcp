@@ -5,7 +5,7 @@ import { patient } from "../dial.ts";
 import { EndpointForeign, EndpointUnavailable, EngineAlreadyRunning, PipeBusy } from "../errors.ts";
 import type { Duplex } from "../session.ts";
 import type { Listener } from "../socket.ts";
-import { errors, flags, invalidHandle, win32 } from "./ffi.ts";
+import { errors, flags, handleOf, win32 } from "./ffi.ts";
 import { poll, pollInterval } from "./poll.ts";
 
 type Completion = { readonly ok: true; readonly bytes: number } | { readonly ok: false; readonly error: number };
@@ -47,7 +47,7 @@ const sidOf = (process: bigint): string | undefined => {
   }
 };
 
-const ownerOfPipe = (handle: bigint) => {
+const ownerOfPipe = (handle: number) => {
   const api = win32();
   const owner = new BigUint64Array(1);
   const descriptor = new BigUint64Array(1);
@@ -76,7 +76,7 @@ const ownerOfProcess = (pid: number) => {
   }
 };
 
-const overlapped = (handle: bigint, start: (block: Uint8Array) => number): Promise<Completion> => {
+const overlapped = (handle: number, start: (block: Uint8Array) => number): Promise<Completion> => {
   const api = win32();
   const block = new Uint8Array(32);
   const event = api.CreateEventW(null, 1, 0, null);
@@ -93,7 +93,7 @@ const overlapped = (handle: bigint, start: (block: Uint8Array) => number): Promi
   const settled = (): Completion | undefined => {
     if (api.GetOverlappedResult(handle, block, transferred, 0)) return { ok: true, bytes: transferred[0] ?? 0 };
     const error = api.GetLastError();
-    return error === errors.ioIncomplete ? undefined : { ok: false, error };
+    return error === errors.ioIncomplete || error === errors.lost ? undefined : { ok: false, error };
   };
   const now = settled();
   if (now !== undefined) return Promise.resolve(done(now));
@@ -109,7 +109,7 @@ const overlapped = (handle: bigint, start: (block: Uint8Array) => number): Promi
   );
 };
 
-const pipeDuplex = (handle: bigint): Duplex => {
+const pipeDuplex = (handle: number): Duplex => {
   const api = win32();
   const operations = new Set<Promise<Completion>>();
   let writes: Promise<void> = Promise.resolve();
@@ -190,7 +190,7 @@ const securityAttributes = (endpoint: PipeEndpoint) => {
 const open = (endpoint: PipeEndpoint) =>
   win32().CreateFileW(wide(endpoint.path), flags.genericReadWrite, 0, null, flags.openExisting, flags.fileFlagOverlapped | flags.securityIdentification, 0n);
 
-const served = Effect.fnUntraced(function* (endpoint: PipeEndpoint, handle: bigint) {
+const served = Effect.fnUntraced(function* (endpoint: PipeEndpoint, handle: number) {
   const api = win32();
   const pid = new Uint32Array(1);
   const server = api.GetNamedPipeServerProcessId(handle, pid) ? ownerOfProcess(pid[0] ?? 0) : undefined;
@@ -200,9 +200,8 @@ const served = Effect.fnUntraced(function* (endpoint: PipeEndpoint, handle: bigi
 });
 
 export const connectPipe = Effect.fnUntraced(function* (endpoint: PipeEndpoint) {
-  const handle = open(endpoint);
-  if (handle !== invalidHandle) return yield* served(endpoint, handle);
-  const error = win32().GetLastError();
+  const { handle, error } = handleOf(() => open(endpoint));
+  if (error === undefined) return yield* served(endpoint, handle);
   if (error === errors.fileNotFound) return "absent" as const;
   if (error === errors.accessDenied) return yield* new EndpointForeign({ endpoint: endpoint.path });
   const reason = reasonOf("CreateFileW", error);
@@ -232,16 +231,15 @@ export const listenPipe = Effect.fnUntraced(function* (endpoint: PipeEndpoint, a
       0,
       security.attributes,
     );
-  const first = create(true);
-  if (first === invalidHandle) {
-    const error = api.GetLastError();
+  const { handle: first, error } = handleOf(() => create(true));
+  if (error !== undefined) {
     security.free();
     if (error === errors.accessDenied) return yield* taken(endpoint);
     return yield* new EndpointUnavailable({ endpoint: endpoint.path, reason: reasonOf("CreateNamedPipeW", error) });
   }
   let stopped = false;
-  let waiting: bigint | undefined = first;
-  const admit = (handle: bigint) => {
+  let waiting: number | undefined = first;
+  const admit = (handle: number) => {
     const duplex = pipeDuplex(handle);
     try {
       accept(duplex);
@@ -256,14 +254,14 @@ export const listenPipe = Effect.fnUntraced(function* (endpoint: PipeEndpoint, a
       const connected = await overlapped(handle, (block) => api.ConnectNamedPipe(handle, block));
       if (stopped) return;
       waiting = undefined;
-      const next = create(false);
+      const next = handleOf(() => create(false));
       if (connected.ok || connected.error === errors.pipeConnected) admit(handle);
       else api.CloseHandle(handle);
-      if (next === invalidHandle) {
-        report(said`CreateNamedPipeW failed with error ${api.GetLastError()}`);
+      if (next.error !== undefined) {
+        report(said`CreateNamedPipeW failed with error ${next.error}`);
         return;
       }
-      handle = next;
+      handle = next.handle;
     }
   };
   void serve();
