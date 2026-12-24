@@ -9,7 +9,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, openSchedule, type ReadBinding, type Session, settingsOf, type WhileOpen, type WriteBinding } from "./dispatcher.ts";
-import { AccountPaused, CeilingReached, CommittedUnreadable, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
+import { AccountMarked, AccountPaused, CeilingReached, CommittedUnreadable, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
@@ -45,7 +45,7 @@ export type ASessionWriteOutsideTheHandoffFailsTheTypeCheck = Holds<Blocked<Retu
 
 type WriteReplyFailure = Effect.Error<ReturnType<WriteBinding["task"]["write"]["decode"]>>;
 
-export type AWriteReplyCannotEndAsStoppedBeforeTheSite = Holds<[Extract<WriteReplyFailure, OriginDenied | SessionUnavailable | AccountPaused | CoolingDown | ProofFailed>] extends [never] ? true : false>;
+export type AWriteReplyCannotEndAsStoppedBeforeTheSite = Holds<[Extract<WriteReplyFailure, OriginDenied | SessionUnavailable | AccountPaused | AccountMarked | CoolingDown | ProofFailed>] extends [never] ? true : false>;
 
 type Bound<T> = [T] extends [Session] ? true : false;
 
@@ -1761,6 +1761,30 @@ describe("a pause of the account during a dispatch", () => {
       }),
     );
     expect(observed).toEqual({ outcome: accountPaused, acquired: 0, sent: 0, claims: [["released", "not_sent"]] });
+  });
+
+  test("a mark after the admission starts no browser and releases the claim, and a hold or a pause beside it gives way to the mark or hides it", async () => {
+    const marked = (beside: "nothing" | "hold" | "pause") =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          const lease = leasing(origin.executor);
+          const { bound, pause } = pausedAt(() => false);
+          let mark = false;
+          const unmarked = Effect.suspend(() => (mark ? Effect.fail(new AccountMarked({ account: session.account, mark: "AccountCheckpoint" })) : Effect.void));
+          const stopping = Effect.gen(function* () {
+            mark = true;
+            if (beside === "hold") yield* Effect.orDie(journal.coolDown(session.account, fixture, { until: start + 120_000, untilOrigin: "provider" }));
+            if (beside === "pause") yield* pause;
+          });
+          const store: Journal = { ...journal, admit: (...args) => Effect.tap(journal.admit(...args), () => stopping) };
+          const call = callOf(yield* dispatcherOf(store, origin.executor, {}, { ...bound, unmarked }, limitsOf(), always, lease.service));
+          const outcome = yield* call("conversation_read", {});
+          return { outcome: "error" in outcome ? outcome.error : outcome, acquired: lease.acquired(), sent: origin.sent().length, ...(yield* ledger(journal, { class: "read", route: "read" })) };
+        }),
+      );
+    const stopped = (mark: string): Awaited<ReturnType<typeof marked>> => ({ outcome: expect.objectContaining({ class: mark }), acquired: 0, sent: 0, spent: { class: 0, route: 0, day: 0 }, history: [], claims: [["released", "not_sent"]] });
+    expect([await marked("nothing"), await marked("hold"), await marked("pause")]).toEqual([stopped("AccountCheckpoint"), stopped("AccountCheckpoint"), stopped("AccountPaused")]);
   });
 
   test.each([

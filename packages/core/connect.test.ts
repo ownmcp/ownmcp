@@ -4,8 +4,7 @@ import { type Attempt, type AttemptEvent, next } from "./connect.ts";
 type Named = { readonly person: string; readonly other: string; readonly window: string };
 
 const attempts: { readonly [name: string]: Attempt<Named> } = {
-  "preparing an add": { _tag: "Preparing", purpose: "add" },
-  "preparing a repair": { _tag: "Preparing", purpose: "repair" },
+  preparing: { _tag: "Preparing" },
   looking: { _tag: "Looking" },
   "clearing before the window": { _tag: "Clearing", before: "window", other: "bob" },
   "clearing before the end": { _tag: "Clearing", before: "end", other: "bob" },
@@ -20,7 +19,8 @@ const attempts: { readonly [name: string]: Attempt<Named> } = {
 };
 
 const events: { readonly [name: string]: AttemptEvent<Named> } = {
-  prepared: { _tag: "Prepared" },
+  "prepared to look": { _tag: "Prepared", look: true },
+  "prepared for the window": { _tag: "Prepared", look: false },
   "expected person": { _tag: "Found", finding: { _tag: "Expected", person: "ann" } },
   "other person": { _tag: "Found", finding: { _tag: "Other", other: "bob" } },
   nobody: { _tag: "Found", finding: { _tag: "Nobody" } },
@@ -38,8 +38,6 @@ const events: { readonly [name: string]: AttemptEvent<Named> } = {
 
 const shown = (attempt: Attempt<Named>) => {
   switch (attempt._tag) {
-    case "Preparing":
-      return `Preparing ${attempt.purpose}`;
     case "Clearing":
       return `Clearing ${attempt.other} before ${attempt.before}`;
     case "Waiting":
@@ -61,8 +59,7 @@ test("each event moves an attempt as the table says, and every other event leave
   );
   const open = { cancel: "Cancelled by caller", "engine stops": "Cancelled by engine", "store refuses": "Failed StoreRefused" };
   expect(moves).toEqual({
-    "preparing an add": { prepared: "Opening", ...open },
-    "preparing a repair": { prepared: "Looking", ...open },
+    preparing: { "prepared to look": "Looking", "prepared for the window": "Opening", ...open },
     looking: { "expected person": "Publishing ann", "other person": "Clearing bob before window", nobody: "Opening", checkpoint: "Opening", ...open },
     "clearing before the window": { cleared: "Opening", ...open },
     "clearing before the end": { cleared: "Failed AccountIdentityMismatch", ...open },
@@ -95,13 +92,13 @@ test("no sequence of events breaks a law of an attempt", () => {
   const broken = new Set<string>();
   const visited = new Set<string>();
   for (let sequence = 0; sequence < 4_000; sequence++) {
-    let attempt: Attempt<Named> = { _tag: "Preparing", purpose: sequence % 2 === 0 ? "add" : "repair" };
+    let attempt: Attempt<Named> = { _tag: "Preparing" };
     let publications = 0;
     let prepared = false;
     for (let step = 0; step < 40; step++) {
       const moving = sent.filter((event) => !fromOutside(event) && next(attempt, event) !== attempt);
       const among = draw(4) > 0 && moving.length > 0 ? moving : sent;
-      const event = among[draw(among.length)] ?? { _tag: "Prepared" };
+      const event = among[draw(among.length)] ?? { _tag: "Prepared", look: true };
       const after: Attempt<Named> = next(attempt, event);
       visited.add(after._tag);
       if (event._tag === "Prepared") prepared = true;

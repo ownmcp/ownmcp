@@ -1,0 +1,39 @@
+import type { Witness } from "@ownmcp/browser/executor";
+import type { AccountEvent } from "@ownmcp/core/account";
+import type { CompiledRecipe } from "@ownmcp/format/document";
+import { Clock, Effect } from "effect";
+import type { AccountRegistry } from "./accounts.ts";
+import { described } from "./daemon.ts";
+import { signInOrigin } from "./sign-in-finding.ts";
+
+type Registry = Pick<AccountRegistry, "known" | "apply">;
+
+type Seen = Parameters<Effect.Success<Witness>>[0];
+
+const eventOf = (seen: Seen, connection: number, at: number): Exclude<AccountEvent, { readonly _tag: "Connect" }> => {
+  switch (seen) {
+    case "signedIn":
+      return { _tag: "SignedInSeen", connection };
+    case "signedOut":
+      return { _tag: "SignedOutSeen", connection };
+    case "unauthorized":
+      return { _tag: "UnauthorizedSeen", connection, at };
+    case "checkpoint":
+      return { _tag: "CheckpointSeen", connection };
+  }
+};
+
+const witnessOf = ({ known, apply }: Registry, account: string): Witness =>
+  Effect.map(
+    Effect.orElseSucceed(known, () => []),
+    (rows) => {
+      const connection = rows.find((row) => row.account === account)?.held?.connection;
+      return (seen) => {
+        if (connection === undefined) return Effect.void;
+        const stored = Effect.flatMap(Clock.currentTimeMillis, (at) => apply(account, eventOf(seen, connection, at)));
+        return Effect.catch(Effect.asVoid(stored), (error) => Effect.logWarning(`What the site showed for account ${account} could not be stored: ${described(error)}.`));
+      };
+    },
+  );
+
+export const watchingAt = (origin: string, recipe: CompiledRecipe, registry: Registry, account: string): { readonly witness?: Witness } => (origin === signInOrigin(recipe) ? { witness: witnessOf(registry, account) } : {});

@@ -73,7 +73,7 @@ export const deleteAccountData = ({ account, classes }: DataDeletionRequest) =>
     }
   });
 
-const blockedBy = { paused: "account_paused", signedOut: "signed_out", disconnected: "account_disconnected", deleting: "account_deleting", unsupported: "account_unsupported" } as const satisfies { readonly [S in Exclude<AccountState, "active">]: string };
+const blockedBy = { paused: "account_paused", checkpoint: "account_checkpoint", signedOut: "signed_out", disconnected: "account_disconnected", deleting: "account_deleting", unsupported: "account_unsupported" } as const satisfies { readonly [S in Exclude<AccountState, "active">]: string };
 
 export const accountEffective = (account: string) =>
   Effect.gen(function* () {

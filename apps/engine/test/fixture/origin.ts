@@ -3,8 +3,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { validateRecipe } from "@ownmcp/format/document";
 import { Effect, Result } from "effect";
-import { shifted, storeRows } from "../platform-engine.ts";
-import { composed, composedBehindFront, field, type Front, heldOnce, midweek, pausedCalls, recipeWithAuth, rewritten } from "./harness.ts";
+import { chromeBrowser, connectEngineAt, savedWithoutChrome } from "../connect-engine.ts";
+import { scratch } from "../harness.ts";
+import { actionOver, integration, shifted, storeRows, watching } from "../platform-engine.ts";
+import { answerOf } from "../registered-accounts.ts";
+import { signedInAs } from "./person.ts";
+import { behindFront, composed, composedBehindFront, field, type Front, heldOnce, midweek, pausedCalls, recipeWithAuth, rewritten } from "./harness.ts";
 
 const composes = (expression: string) => expression.includes("/api/compose") && expression.includes('"send":true');
 
@@ -349,26 +353,44 @@ describe("the origin rules of a signed-in account through its Chrome", () => {
 });
 
 describe("a site that turns away a signed-in account", () => {
-  test("a call whose probe is redirected to the declared security check or login page gives AccountCheckpoint or SignedOut and sends no read, and the next call reads the site in the same Chrome", async () => {
+  test("an account whose probe is redirected to the declared security check or login page answers three calls after one request, also after a restart, and a repair at the check opens its window before any probe", async () => {
     const recipe = recipeWithAuth({ checkpoint: [{ location: "/checkpoint/challenge" }], signedOut: [{ location: "/login" }] });
-    const seen = await composedBehindFront({ recipe }, async ({ call, chromeStarts }, front) => {
-      const read = async () => {
-        const before = front.requests().length;
-        const { error, meta, result } = await call("get_conversation", { id: "c-1", fresh: true });
-        return { answer: error ?? field(result, "title"), next: field(field(meta, "nextAction"), "kind"), requests: front.requests().slice(before) };
-      };
-      const redirectedTo = (location: string) => front.during({ matches: (method, url) => method === "GET" && url.pathname === "/session", answer: () => new Response(null, { status: 302, headers: { location } }) }, read);
-      return { checkpoint: await redirectedTo("/checkpoint/challenge/token-7"), passed: await read(), login: await redirectedTo("/login"), again: await read(), starts: chromeStarts() };
+    const recipes = new Map([[integration, recipe]]);
+    const redirectedTo = (location: string) => {
+      const root = scratch("signed-out-chrome");
+      return behindFront(async (front) => {
+        const account = await savedWithoutChrome(root, "a", recipes);
+        const watch = watching();
+        const started = () => connectEngineAt(root, chromeBrowser(root, watch.instrument, ({ evaluate }) => Effect.asVoid(evaluate(signedInAs("a")))), { chromes: "installed", recipes });
+        let engine = await started();
+        let probes = 0;
+        const counting: Parameters<Front["during"]>[0] = { matches: (method, url) => (asksSession(method, url) && (probes += 1), false), answer: (forward) => forward() };
+        const redirecting: typeof counting = { matches: (method, url) => asksSession(method, url) && (probes += 1) > 0, answer: () => new Response(null, { status: 302, headers: { location } }) };
+        const call = () => answerOf(actionOver(engine.target, "tool call", { tool: "get_conversation", account, input: { id: "c-1" } }));
+        try {
+          return await front.during(counting, async () => {
+            const answers = [await front.during(redirecting, call), await call()];
+            const chromes = watch.watched().length;
+            await engine.stop();
+            engine = await started();
+            answers.push(await call());
+            const seen = { answers, probes, requests: front.requests(), chromes, restarted: watch.watched().length - chromes, state: (await engine.list()).accounts.map(({ state }) => state) };
+            if (location === "/login") return { ...seen, window: "not opened", before: 0 };
+            const attempt = await engine.start({ account });
+            const opened = await engine.waits(attempt);
+            return { ...seen, window: "state" in opened ? opened.state : opened.error, before: probes - seen.probes };
+          });
+        } finally {
+          await engine.stop();
+        }
+      });
+    };
+    const stopped = (mark: string, state: "checkpoint" | "signedOut") => ({ answers: [mark, mark, mark], probes: 1, requests: [], chromes: 1, restarted: 0, state: [state] });
+    expect({ check: await redirectedTo("/checkpoint/challenge/token-7"), login: await redirectedTo("/login") }).toEqual({
+      check: { ...stopped("AccountCheckpoint", "checkpoint"), window: "waiting", before: 0 },
+      login: { ...stopped("SignedOut", "signedOut"), window: "not opened", before: 0 },
     });
-    const answered = { answer: "Pat and Ada", next: undefined, requests: ["GET /api/conversations/c-1"] };
-    expect(seen).toEqual({
-      checkpoint: { answer: "AccountCheckpoint", next: "ask_the_user", requests: [] },
-      passed: answered,
-      login: { answer: "SignedOut", next: "sign_in_again", requests: [] },
-      again: answered,
-      starts: 1,
-    });
-  }, 120_000);
+  }, 240_000);
 
   test("a read or its probe answered 999 gives RequestDenied, the next read names the time and sends nothing, also after a restart, and a read after one hour reaches the site", async () => {
     const time = shifted();

@@ -3,10 +3,10 @@ import { randomInt } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import { type Account, firstConnection, next } from "@ownmcp/core/account";
+import { type Account, type AccountEvent, firstConnection, next, type Step } from "@ownmcp/core/account";
 import type { AccountIdentity } from "@ownmcp/mirror/fence";
 import { nodeHost } from "@ownmcp/mirror/storage";
-import { Effect, Layer, Result, Stream, SubscriptionRef } from "effect";
+import { Effect, Layer, Option, Result, Stream, SubscriptionRef } from "effect";
 import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Recorded, type Registered, stateOf, unreadRegistry } from "./accounts.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { FenceStore } from "./platform.ts";
@@ -28,9 +28,9 @@ export const freshSelector = () => Array.from({ length: 12 }, () => alphabet.cha
 
 const device = "device";
 
-const version = 1;
+const version = 2;
 
-const schema = `
+const firstSchema = `
   CREATE TABLE account (
     selector TEXT NOT NULL PRIMARY KEY CHECK (length(selector) = 12 AND selector NOT GLOB '*[^0-9a-z]*'),
     integration TEXT NOT NULL,
@@ -41,20 +41,29 @@ const schema = `
     placement TEXT NOT NULL,
     UNIQUE (integration, number)
   ) STRICT;
+  PRAGMA user_version = 1;
+`;
+
+const secondSchema = `
+  ALTER TABLE account ADD COLUMN checkpoint INTEGER NOT NULL DEFAULT 0 CHECK (checkpoint IN (0, 1));
+  ALTER TABLE account ADD COLUMN unauthorized_at INTEGER;
   PRAGMA user_version = ${version};
 `;
 
-type Row = { readonly selector: string; readonly integration: string; readonly number: number; readonly connection: number; readonly state: string; readonly signed_out: number; readonly placement: string };
+type Row = { readonly selector: string; readonly integration: string; readonly number: number; readonly connection: number; readonly state: string; readonly signed_out: number; readonly placement: string; readonly checkpoint: number; readonly unauthorized_at: number | null };
 
 const states = { Active: "active", Paused: "paused", Disconnected: "disconnected", Deleting: "deleting", Erased: "erased" } as const;
 
-const heldOf = ({ placement, state, connection, signed_out }: Row): Account | undefined => {
+const signsOf = ({ signed_out, checkpoint, unauthorized_at }: Row) => ({ signedOut: signed_out === 1, checkpoint: checkpoint === 1, unauthorizedAt: unauthorized_at ?? undefined });
+
+const heldOf = (row: Row): Account | undefined => {
+  const { placement, state, connection } = row;
   if (placement !== device) return undefined;
   switch (state) {
     case states.Active:
-      return { _tag: "Active", connection, signedOut: signed_out === 1 };
+      return { _tag: "Active", connection, ...signsOf(row) };
     case states.Paused:
-      return { _tag: "Paused", connection, signedOut: signed_out === 1 };
+      return { _tag: "Paused", connection, ...signsOf(row) };
     case states.Disconnected:
       return { _tag: "Disconnected", connection };
     case states.Deleting:
@@ -66,12 +75,15 @@ const heldOf = ({ placement, state, connection, signed_out }: Row): Account | un
   }
 };
 
-const columnsOf = (held: Account) => ({ connection: held.connection, state: states[held._tag], signedOut: "signedOut" in held && held.signedOut ? 1 : 0 });
+const columnsOf = (held: Account) => ({ connection: held.connection, state: states[held._tag], signedOut: "signedOut" in held && held.signedOut ? 1 : 0, checkpoint: "checkpoint" in held && held.checkpoint ? 1 : 0, unauthorizedAt: ("unauthorizedAt" in held ? held.unauthorizedAt : undefined) ?? null });
+
+const upgrade = (db: Database) => db.transaction(() => db.exec(secondSchema)).immediate();
 
 const emptyImage = () => {
   const db = new Database(":memory:");
   try {
-    db.exec(schema);
+    db.exec(firstSchema);
+    upgrade(db);
     return db.serialize();
   } finally {
     db.close();
@@ -104,9 +116,10 @@ const openAt = (installation: string) => {
   try {
     db.exec("PRAGMA busy_timeout = 10000");
     const found = db.query<{ readonly user_version: number }, []>("PRAGMA user_version").get()?.user_version;
-    if (found !== version) throw new Error(`it has version ${found}, and this engine reads version ${version}`);
+    if (found !== 1 && found !== version) throw new Error(`it has version ${found}, and this engine reads version ${version}`);
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA synchronous = FULL");
+    if (found === 1) upgrade(db);
     return db;
   } catch (error) {
     db.close();
@@ -121,20 +134,34 @@ const prepared = (db: Database) => {
   const find = db.query<Row, [string]>("SELECT * FROM account WHERE selector = ?");
   const connectedOn = db.query<{ readonly held: number }, [string, string, string]>("SELECT count(*) AS held FROM account WHERE integration = ? AND state IN (?, ?)");
   const insert = db.query(
-    "INSERT INTO account (selector, integration, number, connection, state, signed_out, placement) VALUES ($account, $integration, (SELECT coalesce(max(number), 0) + 1 FROM account WHERE integration = $integration), $connection, $state, $signedOut, $placement)",
+    "INSERT INTO account (selector, integration, number, connection, state, signed_out, checkpoint, unauthorized_at, placement) VALUES ($account, $integration, (SELECT coalesce(max(number), 0) + 1 FROM account WHERE integration = $integration), $connection, $state, $signedOut, $checkpoint, $unauthorizedAt, $placement)",
   );
-  const update = db.query("UPDATE account SET connection = $connection, state = $state, signed_out = $signedOut WHERE selector = $account");
+  const update = db.query("UPDATE account SET connection = $connection, state = $state, signed_out = $signedOut, checkpoint = $checkpoint, unauthorized_at = $unauthorizedAt WHERE selector = $account");
   const read = (): ReadonlyArray<Registered> => all.all().map((row) => ({ account: row.selector, integration: row.integration, number: row.number, placement: row.placement, held: heldOf(row) }));
   return { find, connectedOn, insert, update, read, first: read() };
 };
+
+const unmovedBy =
+  (account: string, event: AccountEvent) =>
+  (rows: ReadonlyArray<Registered>): Option.Option<Step> => {
+    const held = rows.find((row) => row.account === account)?.held;
+    const step = held === undefined || !("connection" in event) ? undefined : next(held, event);
+    return Option.filter(Option.fromUndefinedOr(step), ({ _tag }) => _tag !== "Moved");
+  };
 
 const registryOver = (db: Database) =>
   Effect.gen(function* () {
     const { find, connectedOn, insert, update, read, first } = yield* Effect.try({ try: () => prepared(db), catch: reasonOf });
     const rows = yield* SubscriptionRef.make<Result.Result<ReadonlyArray<Registered>, string>>(Result.succeed(first));
-    const changing = <A>(work: () => A) =>
+    const changing = <A>(work: () => A, settled: (held: ReadonlyArray<Registered>) => Option.Option<A> = () => Option.none()) =>
       Effect.uninterruptible(
-        SubscriptionRef.modifyEffect(rows, () => Effect.sync(() => [Result.try(() => db.transaction(work).immediate()), Result.try({ try: read, catch: reasonOf })] as const)),
+        SubscriptionRef.modifySomeEffect(rows, (held) =>
+          Effect.sync(() => {
+            const known = Option.flatMap(Result.getSuccess(held), settled);
+            if (Option.isSome(known)) return [Result.succeed(known.value), Option.none()] as const;
+            return [Result.try(() => db.transaction(work).immediate()), Option.some(Result.try({ try: read, catch: reasonOf }))] as const;
+          }),
+        ),
       );
     const full = (integration: string, limit: AccountLimit) => limit === "one" && (connectedOn.get(integration, states.Active, states.Paused)?.held ?? 0) > 0;
     const publishing = (work: () => Publication) => Effect.map(changing(work), Result.getOrElse(() => unclear));
@@ -169,7 +196,7 @@ const registryOver = (db: Database) =>
             const step = next(held, event);
             if (step._tag === "Moved") update.run({ account, ...columnsOf(step.account) });
             return step;
-          }),
+          }, unmovedBy(account, event)),
           (answer) => Effect.mapError(Effect.fromResult(answer), () => refused),
         ),
     };

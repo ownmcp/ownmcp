@@ -1,5 +1,6 @@
 import { Origin } from "@ownmcp/contracts/errors";
 import { Context, Effect, Schema, type Scope } from "effect";
+import type { Mark } from "./account.ts";
 import type { Admitted, CoolingDown } from "./journal.ts";
 
 export const TaskKind = Schema.Literals(["single", "listPaged", "lookupThenRead", "listThenDetail", "tokenThenWrite"]);
@@ -21,7 +22,7 @@ export interface SessionRequest {
   readonly cookieHeaders?: Readonly<Record<string, CookieHeader>>;
   readonly subject?: SubjectCheck;
   readonly notAfter?: number;
-  readonly unpaused?: Effect.Effect<void, AccountPaused | CoolingDown>;
+  readonly unpaused?: Effect.Effect<void, AccountPaused | AccountMarked | CoolingDown>;
   readonly heard?: (reply: SessionReply) => Effect.Effect<void>;
 }
 
@@ -46,13 +47,20 @@ export type Cooldown = typeof Cooldown.Type;
 export class Throttled extends Schema.TaggedError<Throttled>()("Throttled", { operation: Schema.String, ...Cooldown.fields, zeroEffect: Schema.Boolean }) {}
 export class CeilingReached extends Schema.TaggedError<CeilingReached>()("CeilingReached", { operation: Schema.String, ceiling: Schema.Literals(["requests", "body"]) }) {}
 
-export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged", "RequestDenied", "AccountCheckpoint"]), cooldown: Schema.optionalKey(Cooldown) }) {}
+export const Sign = Schema.Literals(["signedIn", "signedOut", "unauthorized", "checkpoint"]);
+export type Sign = typeof Sign.Type;
+
+export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged", "RequestDenied", "AccountCheckpoint"]), cooldown: Schema.optionalKey(Cooldown), sign: Schema.optionalKey(Sign) }) {}
 
 export class ProofFailed extends Schema.TaggedError<ProofFailed>()("ProofFailed", { failure: Schema.Union([Throttled, Rejected, Redirected, UpstreamChanged]) }) {}
 
 export class AccountPaused extends Schema.TaggedError<AccountPaused>()("AccountPaused", { account: Schema.String }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
+const marks = ["SignedOut", "AccountCheckpoint"] as const satisfies ReadonlyArray<Mark>;
+
+export class AccountMarked extends Schema.TaggedError<AccountMarked>()("AccountMarked", { account: Schema.String, mark: Schema.Literals(marks) }) {}
+
+export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | AccountMarked | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
 
 export interface Executor {
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;

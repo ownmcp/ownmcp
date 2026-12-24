@@ -354,7 +354,7 @@ describe("a checkpoint and a denial by the site", () => {
     expect(shown).toEqual([
       {
         meta: { class: "AccountCheckpoint", code: "account_checkpoint", nextAction: { kind: "ask_the_user" } },
-        text: ["AccountCheckpoint (account_checkpoint): The site holds the account at a security check that the user passes at the device.", advice],
+        text: ["AccountCheckpoint (account_checkpoint): The site holds the account at a security check that the user passes at the device.", `Engine diagnostic: "Only the user can end this, at the device. Do not call this account again before that."`, advice],
       },
       { meta: { class: "RequestDenied", code: "request_denied", nextAction: { kind: "ask_the_user" } }, text: ["RequestDenied (request_denied): The site denied the request.", advice] },
     ]);

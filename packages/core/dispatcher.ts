@@ -5,6 +5,7 @@ import { Cause, Clock, DateTime, Deferred, Duration, Effect, Exit, Layer, Option
 import { Digest } from "effect/crypto";
 import { SqlError } from "effect/sql";
 import {
+  type AccountMarked,
   type AccountPaused,
   CeilingReached,
   type CommittedUnreadable,
@@ -98,7 +99,7 @@ export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T
 
 export type WhileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | AccountPaused, R>;
 
-export type Session = { readonly account: string; readonly scope: Scope; readonly authorities: Fenced; readonly afterSend?: Fenced; readonly whileOpen?: WhileOpen };
+export type Session = { readonly account: string; readonly scope: Scope; readonly authorities: Fenced; readonly afterSend?: Fenced; readonly whileOpen?: WhileOpen; readonly unmarked?: Effect.Effect<void, AccountMarked> };
 
 export const region =
   (hold: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>, read: Effect.Effect<Authorities, GrantDenied>): Fenced =>
@@ -170,6 +171,7 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "SessionChanged",
   "SessionUnavailable",
   "AccountPaused",
+  "AccountMarked",
   "ReplyLost",
   "Throttled",
   "CeilingReached",
@@ -223,7 +225,7 @@ const historyOf = (failure: Failure): HistoryResult => {
   if (failure._tag === "Withdrawn" || failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return "platformRefused";
   if (failure._tag === "ProofFailed") return historyOf(failure.failure);
   if (failure._tag === "Throttled" || failure._tag === "CoolingDown") return "cooldown";
-  if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "AccountPaused") return "sessionLost";
+  if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "AccountPaused" || failure._tag === "AccountMarked") return "sessionLost";
   return failure._tag === "ReplyLost" || failure._tag === "NotDispatchable" ? "outcomeUnknown" : "platformRefused";
 };
 
@@ -275,7 +277,7 @@ type Charge = { readonly role: string; readonly units: number };
 
 type Charging = { readonly chargeOf: (operation: string) => Charge; readonly spend: (charge: Charge) => Effect.Effect<void>; readonly performed: Map<string, number> };
 
-type Hold = { readonly over: Effect.Effect<void, CoolingDown>; readonly heard: (reply: SessionReply) => Effect.Effect<void> };
+type Hold = { readonly over: Effect.Effect<void, AccountMarked | CoolingDown>; readonly heard: (reply: SessionReply) => Effect.Effect<void> };
 
 const gated = (inner: Executor, allowance: Allowance, charging: Charging, whileOpen: WhileOpen, { over, heard }: Hold): Executor => {
   const spent = new Map<string, number>();
@@ -291,11 +293,20 @@ const gated = (inner: Executor, allowance: Allowance, charging: Charging, whileO
         total += 1;
         spent.set(request.operation, used + 1);
         const charge = charging.chargeOf(request.operation);
-        if (!seen.has(request)) {
+        const perform = (count: number) => void charging.performed.set(charge.role, (charging.performed.get(charge.role) ?? 0) + count);
+        const first = !seen.has(request);
+        if (first) {
           seen.add(request);
-          charging.performed.set(charge.role, (charging.performed.get(charge.role) ?? 0) + 1);
+          perform(1);
         }
-        return Effect.flatMap(Effect.andThen(mutation ? Effect.void : charging.spend(charge), timed(request, send({ ...request, ...watched }))), (reply) => screened(request, reply, mutation));
+        let begun = false;
+        const unpaused = Effect.tap(watched.unpaused, () => Effect.sync(() => (begun = true)));
+        const uncounted = Effect.suspend(() => {
+          if (first) perform(-1);
+          return charging.spend({ ...charge, units: -charge.units });
+        });
+        const sending = Effect.tapError(timed(request, send({ ...request, ...watched, unpaused })), (failure) => (failure._tag === "AccountMarked" && !begun ? uncounted : Effect.void));
+        return Effect.flatMap(Effect.andThen(mutation ? Effect.void : charging.spend(charge), sending), (reply) => screened(request, reply, mutation));
       });
   const read = pass(inner.read, false);
   const write = pass(inner.write, true);
@@ -366,7 +377,7 @@ const receiptOf = (claim: Claim): Effect.Effect<Dispatched, ToolResultError> => 
   return Effect.fail(claim.outcome === "rejected" || claim.outcome === "not_sent" ? attemptRejected : outcomeUnknown);
 };
 
-const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "CoolingDown" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "SessionUnavailable";
+const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "AccountMarked" || _tag === "CoolingDown" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "SessionUnavailable";
 
 const provedUnchanged = (claim: Claim | undefined) => claim !== undefined && (claim.state === "claimed" || claim.outcome === "not_sent" || claim.outcome === "rejected");
 
@@ -383,6 +394,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const lease = yield* ExecutorLease;
     const whileOpen: WhileOpen = session.whileOpen ?? ((work) => work);
     const unpaused = Effect.mapError(whileOpen(Effect.void), catalogErrorOf);
+    const unmarked = session.unmarked ?? Effect.void;
     const answers = yield* Effect.serviceOption(MirrorAnswers);
     const pages = yield* Effect.serviceOption(MirrorPages);
     const held = new Map<string, Deferred.Deferred<Option.Option<ToolResultError>>>();
@@ -468,7 +480,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const coolDown = (binding: Binding, cooldown: Cooldown) => Effect.orDie(journal.coolDown(session.account, binding.origin, cooldown));
 
     const holdOf = (binding: Binding): Hold => ({
-      over: Effect.catchTag(journal.cooled(session.account, binding.origin), "SqlError", Effect.die),
+      over: Effect.andThen(unmarked, Effect.catchTag(journal.cooled(session.account, binding.origin), "SqlError", Effect.die)),
       heard: (reply) => (reply.status === 429 || reply.status === 999 ? Effect.flatMap(cooldownUntil(reply), (cooldown) => coolDown(binding, cooldown)) : Effect.void),
     });
 
@@ -499,13 +511,13 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         );
       });
 
-    const released = (claim: string, failure: LeaseFailure) =>
+    const released = (claim: string, failure: LeaseFailure | AccountMarked) =>
       Effect.andThen(Effect.ignore(journal.release(claim, "sessionLost", "as_is")), Effect.fail(catalogErrorOf(failure)));
 
     const leased = <A, E, R>(binding: Binding, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const acquired = yield* Effect.result(whileOpen(lease.acquire(binding.origin)).pipe(Effect.onInterrupt(() => Effect.ignore(journal.release(claim, "sessionLost", "as_is")))));
+          const acquired = yield* Effect.result(whileOpen(Effect.andThen(unmarked, lease.acquire(binding.origin))).pipe(Effect.onInterrupt(() => Effect.ignore(journal.release(claim, "sessionLost", "as_is")))));
           if (Result.isFailure(acquired)) return yield* released(claim, acquired.failure);
           const performed = new Map<string, number>();
           const charging: Charging = { chargeOf: chargesOf(binding), spend: ({ role, units }) => Effect.orDie(journal.spend(claim, role, units)), performed };
@@ -538,7 +550,9 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
 
     const signedOut: ToolResultError = { _tag: "SignedOut" };
 
-    const usable = (binding: Binding) => Effect.andThen(unpaused, binding.signedOut === true ? Effect.fail(signedOut) : Effect.void);
+    const signedIn = (binding: Binding) => Effect.andThen(Effect.mapError(unmarked, catalogErrorOf), binding.signedOut === true ? Effect.fail(signedOut) : Effect.void);
+
+    const usable = (binding: Binding) => Effect.andThen(unpaused, signedIn(binding));
 
     const read = (tool: string, binding: ReadBinding, call: Json) =>
       Effect.gen(function* () {
@@ -555,7 +569,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           const value = yield* fitted(body, binding.rows);
           return { value, observation: { source: "mirror", readAt, attribution, ...observedRows(binding, value) } } satisfies Dispatched;
         }
-        if (binding.signedOut === true) return yield* Effect.fail(signedOut);
+        yield* signedIn(binding);
         const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
         const paging = Option.flatMap(pages, (store) => Option.map(pageRuleOf(binding.task), (rule) => ({ store, rule })));
         const pageEpoch = Option.isSome(paging) ? yield* Effect.orDie(journal.fenceOf(session.account, scopeFenceOf(paging.value.rule.entity))) : 0;

@@ -180,6 +180,14 @@ describe("account connect with Chrome", () => {
     expect({ before, deleted, end, left, listed: await engine.list() }).toEqual({ before: true, deleted: expect.objectContaining({ account, state: "erased" }), end: "cancelled", left: { folders: [], keys: [], people: [], chromes: 0 }, listed: { accounts: [] } });
   }, 120_000);
 
+  test("ends as cancelled by the window when nobody signs in, although the probe needs a cookie that only a sign-in sets, and leaves nothing", async () => {
+    const recipe = siteRecipeWith({ "operations.session.request": { headers: { "x-csrf-token": "{csrf}" }, slots: { csrf: { from: "auth", value: "csrf" } } } });
+    const { root, site, engine, windowOf, closes } = await worldOf("nobody", new Map([[integration, recipe]]));
+    const attempt = await engine.start({ integration });
+    const end = await closes(attempt, await windowOf(attempt));
+    expect({ end, left: await settledIn(root), probes: await Effect.runPromise(site.requestsAt("origin", "session")) }).toEqual({ end: { state: "cancelled", attempt, by: "window" }, left: nothing, probes: 0 });
+  }, 120_000);
+
   test("ends a cancelled sign-in at once while its Chrome still starts, and no window and no file of it is there later", async () => {
     const { root, engine, watch } = await worldOf("cancel");
     const attempt = await engine.start({ integration });

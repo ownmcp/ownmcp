@@ -67,7 +67,7 @@ db.exec("COMMIT");
 db.close();
 `.replaceAll("\n", " ");
 
-const kinds = ["enrol", "pause", "resume", "disconnect", "connect", "signedOut", "signedIn", "late", "start", "kill"] as const;
+const kinds = ["enrol", "pause", "resume", "disconnect", "connect", "signedOut", "unauthorized", "checkpoint", "signedIn", "late", "start", "kill"] as const;
 
 type Kind = (typeof kinds)[number];
 
@@ -90,6 +90,8 @@ const sequences = (count: number, seed: number) => {
     ...Array.from({ length: 1 + draw(12) }, (): Event => ({ kind: kinds[draw(kinds.length)] ?? "start", target: draw(4) })),
   ]);
 };
+
+const sightings = { signedOut: "SignedOutSeen", checkpoint: "CheckpointSeen", signedIn: "SignedInSeen" } as const;
 
 const ownerEvents = { pause: "Pause", resume: "Resume", disconnect: "Disconnect" } as const;
 
@@ -137,7 +139,8 @@ const violationsOf = async (events: ReadonlyArray<Event>, directory: string) => 
       }
       let started = false;
       if (kind === "connect") started = (await Effect.runPromise(registry.connect(row.account, connection, "several")))._tag === "Done";
-      else if (kind === "signedOut" || kind === "signedIn") await Effect.runPromise(registry.apply(row.account, { _tag: kind === "signedOut" ? "SignedOutSeen" : "SignedInSeen", connection }));
+      else if (kind === "unauthorized") await Effect.runPromise(registry.apply(row.account, { _tag: "UnauthorizedSeen", connection, at: at * 40_000 }));
+      else if (kind === "signedOut" || kind === "checkpoint" || kind === "signedIn") await Effect.runPromise(registry.apply(row.account, { _tag: sightings[kind], connection }));
       else {
         const event = { _tag: ownerEvents[kind] };
         const first = await Effect.runPromise(registry.apply(row.account, event));
@@ -205,7 +208,7 @@ describe("the registry of accounts", () => {
       async (root: string) => {
         await within(root, async ({ registry }) => enrolledIn(registry));
         const db = new Database(registryFile(root));
-        db.exec("PRAGMA user_version = 2");
+        db.exec("PRAGMA user_version = 3");
         db.close();
       },
     ],
@@ -261,6 +264,69 @@ describe("the registry of accounts", () => {
       const seen = [await Effect.runPromise(registry.enrol(freshSelector(), integration, "several")), await Effect.runPromise(registry.connect(account, 1, "several"))];
       expect({ seen, known: await Effect.runPromise(Effect.map(Effect.flip(source.known), ({ _tag }) => _tag)), current: await Effect.runPromise(source.current) }).toEqual({ seen: [{ _tag: "Unclear" }, { _tag: "Unclear" }], known: "StoreRefused", current: [] });
     });
+  });
+
+  const versionOne = (root: string) => {
+    const db = new Database(registryFile(root), { create: true });
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE account (
+        selector TEXT NOT NULL PRIMARY KEY CHECK (length(selector) = 12 AND selector NOT GLOB '*[^0-9a-z]*'),
+        integration TEXT NOT NULL,
+        number INTEGER NOT NULL CHECK (number > 0),
+        connection INTEGER NOT NULL CHECK (connection > 0),
+        state TEXT NOT NULL,
+        signed_out INTEGER NOT NULL CHECK (signed_out IN (0, 1)),
+        placement TEXT NOT NULL,
+        UNIQUE (integration, number)
+      ) STRICT;
+      PRAGMA user_version = 1;
+      INSERT INTO account VALUES ('activeaccoun', 'site', 1, 3, 'active', 0, 'device'), ('pausedaccoun', 'site', 2, 4, 'paused', 0, 'device'), ('signedoutacc', 'site', 3, 5, 'active', 1, 'device'), ('disconnected', 'site', 4, 6, 'disconnected', 0, 'device');
+    `);
+    db.close();
+  };
+
+  const versionOf = (root: string) => {
+    const db = new Database(registryFile(root), { readonly: true });
+    try {
+      return db.query<{ readonly user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+    } finally {
+      db.close();
+    }
+  };
+
+  const plain = { signedOut: false, checkpoint: false, unauthorizedAt: undefined };
+
+  const taken: ReadonlyArray<Registered> = [
+    { account: "activeaccoun", integration: "site", number: 1, placement: "device", held: { _tag: "Active", connection: 3, ...plain } },
+    { account: "pausedaccoun", integration: "site", number: 2, placement: "device", held: { _tag: "Paused", connection: 4, ...plain } },
+    { account: "signedoutacc", integration: "site", number: 3, placement: "device", held: { _tag: "Active", connection: 5, ...plain, signedOut: true } },
+    { account: "disconnected", integration: "site", number: 4, placement: "device", held: { _tag: "Disconnected", connection: 6 } },
+  ];
+
+  test("one of the first version opens with its accounts as they were, also at the start after, and then keeps a check", async () => {
+    const root = scratch("registry-first");
+    versionOne(root);
+    const opens = [];
+    for (let time = 0; time < 2; time++) opens.push(await within(root, ({ registry }) => rowsOf(registry)));
+    await within(root, ({ registry }) => Effect.runPromise(registry.apply("activeaccoun", { _tag: "CheckpointSeen", connection: 3 })));
+    const later = await within(root, async ({ registry }) => (await rowsOf(registry))[0]?.held);
+    expect({ opens, version: versionOf(root), later }).toEqual({ opens: [taken, taken], version: 2, later: { _tag: "Active", connection: 3, ...plain, checkpoint: true } });
+  });
+
+  test("one of the first version whose upgrade was killed opens with its accounts as they were", async () => {
+    const root = scratch("registry-cut");
+    versionOne(root);
+    const cut = `
+const db = new (require("bun:sqlite").Database)(process.env.REGISTRY);
+db.exec("BEGIN IMMEDIATE");
+db.exec("ALTER TABLE account ADD COLUMN checkpoint INTEGER NOT NULL DEFAULT 0 CHECK (checkpoint IN (0, 1))");
+db.exec("PRAGMA user_version = 2");
+process.kill(process.pid, "SIGKILL");
+`.replaceAll("\n", " ");
+    await Bun.spawn([process.execPath, "-e", cut], { env: { ...process.env, REGISTRY: registryFile(root) }, stdout: "ignore", stderr: "ignore" }).exited;
+    const version = versionOf(root);
+    expect({ version, opened: await within(root, ({ registry }) => rowsOf(registry)), after: versionOf(root) }).toEqual({ version: 1, opened: taken, after: 2 });
   });
 
   test("a new one takes no account from the log of a lost one", async () => {
@@ -319,6 +385,29 @@ describe("the registry of accounts", () => {
         connected: { _tag: "Void", reason: "absent" },
         rows: before,
       });
+    });
+  });
+
+  test("writes a good probe only when it removes a 401", async () => {
+    await within(scratch("registry-silent"), async ({ registry }) => {
+      const account = await enrolledIn(registry);
+      const seen = await Effect.runPromise(
+        Effect.gen(function* () {
+          const subscribed = yield* Deferred.make<void>();
+          const collected = yield* registry.changes.pipe(
+            Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+            Stream.take(3),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* Deferred.await(subscribed);
+          const good = registry.apply(account, { _tag: "SignedInSeen", connection: 1 });
+          const answers = [yield* good, yield* good];
+          yield* registry.apply(account, { _tag: "UnauthorizedSeen", connection: 1, at: 5 });
+          return { answers: [...answers, yield* good].map((step) => step._tag), rows: yield* Fiber.join(collected) };
+        }),
+      );
+      expect({ answers: seen.answers, times: [...seen.rows].map(([row]) => (row?.held !== undefined && "unauthorizedAt" in row.held ? row.held.unauthorizedAt : "none")) }).toEqual({ answers: ["Unchanged", "Unchanged", "Moved"], times: [undefined, 5, undefined] });
     });
   });
 
