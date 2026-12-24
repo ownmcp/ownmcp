@@ -211,7 +211,7 @@ const swept = async (kind: keyof typeof calls, pause?: Pause) => {
     if (!met) {
       console.log(`The disk got full at ${steps.length} writes of a ${kind}${pause === undefined ? "" : ` that the site answers with ${pause}`}, and ${step.answer} is its answer with space:`);
       for (const { count, answer, sent, journal, again, later } of steps) console.log(`  write ${count}: ${answer} after ${sent.requests} requests and ${sent.messages} messages, journal ${journal.join(" ") || "empty"}, then ${again} with ${later} more requests`);
-      return { steps, named: steps.filter(({ answer }) => answer === "StorageFull").length, usual: step.answer };
+      return { steps, named: steps.filter(({ answer }) => answer === "StorageFull").length, spared: step };
     }
     steps.push(step);
   }
@@ -243,11 +243,11 @@ describe("a disk that gets full at any write", () => {
   }, 300_000);
 
   test.each(pauses)("of a message that the site answers with %s never answers StorageFull beside a message that may have left, and one message leaves in all", async (_, pause) => {
-    const { steps, named, usual } = await swept("write", pause);
+    const { steps, named, spared } = await swept("write", pause);
     const holds = ({ answer, sent, journal, messages }: (typeof steps)[number]) => {
       if (messages !== 1) return false;
       if (answer === "StorageFull") return sent.messages === 0 && !journal.some((state) => mayHaveLeft.has(state));
-      return sent.messages === 1 && journal.length === 1 && (answer === "OutcomeUnknown" || answer === usual);
+      return sent.messages === 1 && journal.length === 1 && (answer === "OutcomeUnknown" || answer === spared.answer);
     };
     expect(steps.filter((step) => !holds(step))).toEqual([]);
     expect(named).toBeGreaterThan(0);
@@ -255,9 +255,9 @@ describe("a disk that gets full at any write", () => {
   }, 300_000);
 
   test.each(pauses)("of a read that the site answers with %s answers StorageFull or the pause, and a pause that was answered holds the next read back", async (_, pause) => {
-    const { steps, named, usual } = await swept("read", pause);
-    const holds = ({ answer, sent, later, messages }: (typeof steps)[number]) => messages === 0 && sent.requests <= 1 && (answer === "StorageFull" || (answer === usual && later === 0));
-    expect(steps.filter((step) => !holds(step))).toEqual([]);
+    const { steps, named, spared } = await swept("read", pause);
+    const holds = ({ answer, sent, later, messages }: (typeof steps)[number]) => messages === 0 && sent.requests <= 1 && (answer === "StorageFull" || (answer === spared.answer && later === 0));
+    expect([...steps, spared].filter((step) => !holds(step))).toEqual([]);
     expect(named).toBeGreaterThan(0);
     expect(steps.some(({ answer, sent }) => answer === "StorageFull" && sent.requests === 1)).toBe(true);
   }, 300_000);
