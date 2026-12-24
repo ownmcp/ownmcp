@@ -11,6 +11,7 @@ import { type Account, type Action, cycle, type Draft, dirty, keyOf, levelLine, 
 import { accessReads, accountsOf, Changed, changedLine, DraftModel, labelOf, type Listed, received, save, Snapshot } from "../access/reads.ts";
 import { collectiveState, type Group, type SectionLevel, sectionLevel, sectionsOf, setSection } from "../access/sections.ts";
 import { failureText, places } from "../catalog.ts";
+import { nameOf } from "../logo.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { Checkbox } from "../ui/checkbox.ts";
@@ -19,7 +20,7 @@ import { LockIcon, SearchIcon, XIcon } from "../ui/icons.ts";
 import { Input } from "../ui/input.ts";
 import { Select } from "../ui/select.ts";
 import { cn } from "../ui/utils.ts";
-import { accessPlace, nameOf, profileOf } from "./Assistant.ts";
+import { accessPlace, profileOf } from "./Assistant.ts";
 import { waitingOrFailure } from "./lines.ts";
 import { rereading } from "./reads.ts";
 
@@ -187,7 +188,7 @@ export const AssistantIntegrationNoDeps = Html.component({
     const offering = access?.offered[integration];
     const alert = waitingOrFailure(h, access === null ? waiting : null, failure);
     if (access === null || offering === undefined) return h.div.class("contents").children(alert);
-    const assistant = principal.entry === "desktop" ? desktopCopy.lead : model.profile === null ? principal.profile : nameOf(model.profile);
+    const assistant = principal.entry === "desktop" ? desktopCopy.lead : nameOf(model.profile ?? { id: principal.profile });
     const accounts = ownAccounts(access.accounts, integration);
     const draft = access.draft;
     const actions = offering.actions.map((action) => actionOf(integration, action));

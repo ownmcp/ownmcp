@@ -11,11 +11,11 @@ import { dirty, levelWord, payload, setNewAccounts, start } from "../access/draf
 import { accessReads, accountRows, accountsOf, Changed, changedLine, DraftModel, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
 import { StateBadge } from "../account-state.ts";
 import { failureText, places } from "../catalog.ts";
-import { Logo } from "../logo.ts";
+import { Logo, nameOf, ProgramLogo } from "../logo.ts";
 import { Button } from "../ui/button.ts";
 import { DropdownMenu } from "../ui/dropdown-menu.ts";
 import { Icon } from "../ui/icon.ts";
-import { BotIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.ts";
+import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
 import { lastUse } from "./Assistants.ts";
 import { waitingOrFailure } from "./lines.ts";
@@ -78,8 +78,6 @@ class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
 }
 
 export const accessPlace = (principal: Principal) => (principal.entry === "desktop" ? places.appAccess : places.assistant);
-
-export const nameOf = (profile: ClientProfile) => profile.label ?? profile.id;
 
 const levels = (["readWrite", "read", "none"] as const).map((value) => ({ value, label: levelWord[value] }));
 
@@ -174,7 +172,7 @@ export const AssistantNoDeps = Html.component({
                 ? null
                 : h.div.class("flex justify-end").children(actions)
               : h.div.class("flex items-center gap-3").children(
-                  h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(Icon(h, BotIcon, { class: "size-5" })),
+                  ProgramLogo(h, profile),
                   h.div.class("flex min-w-0 grow flex-col").children(
                     h.p.class("truncate text-sm leading-5 font-medium").children(nameOf(profile)),
                     h.p.class("text-muted-foreground truncate text-sm leading-5").children(`On this device, ${lastUse(profile, model.now).toLowerCase()}`),
