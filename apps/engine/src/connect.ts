@@ -553,11 +553,7 @@ const make = Effect.gen(function* () {
       const live = liveIn(repairsOf(account));
       if (live === undefined) return change;
       live.givenUp += 1;
-      return Effect.tapError(change, () =>
-        Effect.sync(() => {
-          if (!isOver(live)) live.givenUp -= 1;
-        }),
-      );
+      return Effect.tapError(change, () => Effect.sync(() => void (live.givenUp -= 1)));
     });
 
   const ended: Connects["ended"] = (account) =>

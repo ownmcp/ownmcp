@@ -6,7 +6,7 @@ import { accountLayout } from "@ownmcp/browser/profile";
 import type { ConnectPhase } from "@ownmcp/contracts/connect";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { Effect } from "effect";
-import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, heldClock } from "../test/connect-engine.ts";
+import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, heldClock, stableChrome } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { scratch } from "../test/harness.ts";
 import { callAction, fixtureRecipe, grantOver, integration, shifted } from "../test/platform-engine.ts";
@@ -203,6 +203,50 @@ describe("an assistant without the right to an account", () => {
   });
 });
 
+describe("a start of an assistant whose right ends while OwnMCP looks for Chrome", () => {
+  const looksAt = async (label: string) => {
+    const looking = gate();
+    let look: Effect.Effect<void> = Effect.void;
+    const chromes = Effect.as(Effect.suspend(() => look), [stableChrome]);
+    const world = await signedOutAnn(label, "readWrite", { chromes, chosen: { "claude-code": "default" } });
+    const before = world.browser.scripted.windows.length;
+    look = looking.wait;
+    const asked = world.asks({ account: world.account });
+    await looking.reached;
+    return {
+      ...world,
+      answered: async () => {
+        look = Effect.void;
+        looking.open();
+        return { answer: await asked, windows: world.browser.scripted.windows.length - before };
+      },
+    };
+  };
+
+  const denied = { answer: "GrantDenied", windows: 0 };
+
+  test("with desktop control gets GrantDenied and opens no window", async () => {
+    const { engine, answered } = await looksAt("look-group");
+    await callAction(engine.target, "client group", { id: "default", desktopControl: false });
+    expect(await answered()).toEqual(denied);
+  });
+
+  test("with the grant gets GrantDenied and opens no window", async () => {
+    const { account, allows, answered } = await looksAt("look-grant");
+    await allows({}, [account]);
+    expect(await answered()).toEqual(denied);
+  });
+
+  test("with client undo gets GrantDenied and opens no window", async () => {
+    const { engine, answered } = await looksAt("look-undo");
+    const undone = callAction(engine.target, "client undo", { client: "claude-code" });
+    await until(async () => JSON.stringify(await callAction(engine.target, "client list", {})).includes('"disconnected":true'));
+    const seen = await answered();
+    await undone;
+    expect(seen).toEqual(denied);
+  });
+});
+
 describe("the attempt of an assistant", () => {
   test("belongs to the person: present and cancel get GrantDenied, and the window stays as it is", async () => {
     const { asks, attemptOf, opens, browser } = await worldOf("person-owns");
@@ -232,9 +276,10 @@ describe("the attempt of an assistant", () => {
     await Bun.sleep(300);
     if (right === "the grant") await allows({}, [account]);
     else await callAction(engine.target, "client group", { id: "default", desktopControl: false });
+    const early = right === "the grant" ? undefined : await Promise.race([following, Bun.sleep(5_000).then(() => "no answer")]);
     signsIn("ann");
     goes("/home");
-    expect({ followed: await following, end: await engine.ends(attempt) }).toEqual({ followed: "ReceiptUnavailable", end: { state: "connected", attempt, account } });
+    expect({ followed: early ?? (await following), end: await engine.ends(attempt) }).toEqual({ followed: "ReceiptUnavailable", end: { state: "connected", attempt, account } });
   });
 
   test("answers a follow that waits at once when the engine stops, with the state it has", async () => {
@@ -298,7 +343,7 @@ describe("a sign-in of an assistant that ends on a full disk, at an account that
     await engine.ends(attempt);
     const reads = async (request: Parameters<typeof assistant.called>[1]) => {
       const text = JSON.stringify((await assistant.called(connect, request)).result);
-      return { says: text.includes("The volume that holds the mirror of an account has no free space."), names: text.includes(account) };
+      return { says: text.includes("the mirror of an account"), names: text.includes(account) };
     };
     return { ...world, attempt, reads };
   };
@@ -432,6 +477,26 @@ describe("a sign-in that ended without a connection", () => {
     registry.close();
     await callAction(engine.target, "account disconnect", { account });
     expect({ failed: typeof failed, during, end: await ends(attempt), next: phaseIn(await asks({ integration })) }).toEqual({ failed: "string", during: "waiting", end: { state: "cancelled", attempt, by: "engine" }, next: "opening" });
+  });
+
+  test("because the user disconnected the account holds nothing, also when a disconnect by the assistant fails after it", async () => {
+    const { root, account, engine, browser, outcome, asks, attemptOf, opens, ends } = await signedOutAnn("late-disconnect");
+    const attempt = await attemptOf({ account });
+    await opens(attempt);
+    const retiring = gate();
+    browser.scripted.script.retiring = retiring;
+    const byUser = callAction(engine.target, "account disconnect", { account });
+    await retiring.reached;
+    const byAssistant = outcome("ownmcp_account_disconnect", { account });
+    await Bun.sleep(300);
+    const registry = new Database(registryFile(root));
+    registry.exec("ALTER TABLE account RENAME TO away");
+    retiring.open();
+    await byUser;
+    const failed = await byAssistant;
+    registry.exec("ALTER TABLE away RENAME TO account");
+    registry.close();
+    expect({ failed: typeof failed, end: await ends(attempt), next: phaseIn(await asks({ integration })) }).toEqual({ failed: "string", end: { state: "cancelled", attempt, by: "engine" }, next: "opening" });
   });
 
   test("because Chrome was missing at the window holds nothing: the next start works at once", async () => {

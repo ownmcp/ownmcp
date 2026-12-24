@@ -31,7 +31,7 @@ describe("account delete-data", () => {
     expect({ paused, disconnected, tools, deletion, state, left: { stores: filledStoresIn(root), keys: keysIn(root), people: inFenceFile(root, "SELECT account FROM identity") } }).toEqual({
       paused: { account, state: "paused" },
       disconnected: { account, state: "disconnected" },
-      tools: ["ownmcp_account_disconnect", "ownmcp_account_list", "ownmcp_account_pause", "ownmcp_account_resume"],
+      tools: ["ownmcp_account_connect", "ownmcp_account_disconnect", "ownmcp_account_list", "ownmcp_account_pause", "ownmcp_account_resume"],
       deletion: -32602,
       state: "disconnected",
       left: { stores: [account], keys: [account], people: [[account]] },

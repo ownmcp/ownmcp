@@ -194,7 +194,7 @@ type Lease = { readonly lease: Layer.Layer<AccountLease, never, AccountSource | 
 
 export const chromeBrowser = (root: string, instrument?: Instrument, signsIn?: SignIn): Lease => ({ lease: layerChromeLease(root, signsIn, undefined, instrument).pipe(Layer.provide(BunServices.layer)) });
 
-export type ConnectOptions = { readonly chromes?: ReadonlyArray<InstalledChrome> | "installed"; readonly clock?: Clock.Clock; readonly fixture?: FixtureOptions; readonly recipes?: ReadonlyMap<string, CompiledRecipe> };
+export type ConnectOptions = { readonly chromes?: ReadonlyArray<InstalledChrome> | Effect.Effect<ReadonlyArray<InstalledChrome>> | "installed"; readonly clock?: Clock.Clock; readonly fixture?: FixtureOptions; readonly recipes?: ReadonlyMap<string, CompiledRecipe> };
 
 const phaseIn = (reply: Reply) => ("state" in reply && (reply.state === "opening" || reply.state === "waiting" || reply.state === "checking") ? reply.state : undefined);
 
@@ -202,7 +202,7 @@ const isRunning = (reply: Reply) => phaseIn(reply) !== undefined;
 
 export const enrolmentWith = ({ lease }: Lease, chromes: NonNullable<ConnectOptions["chromes"]>, recipes = fixtureRecipes): Enrolment => {
   const registered = Layer.merge(layerRegistered, Layer.succeed(Recipes)({ ids: () => [...recipes.keys()], of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: () => Option.some(fixtureLogo) }));
-  return lease.pipe(Layer.provideMerge(chromes === "installed" ? registered : Layer.merge(registered, Layer.succeed(InstalledChromes)(Effect.succeed(chromes)))));
+  return lease.pipe(Layer.provideMerge(chromes === "installed" ? registered : Layer.merge(registered, Layer.succeed(InstalledChromes)(Effect.isEffect(chromes) ? chromes : Effect.succeed(chromes)))));
 };
 
 export const connectEngineAt = async (root: string, browser: Lease, { chromes = [stableChrome], clock, fixture, recipes }: ConnectOptions = {}) => {
