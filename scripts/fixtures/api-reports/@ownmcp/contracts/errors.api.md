@@ -215,7 +215,7 @@ export const catalog: {
     };
     readonly AssistantDisconnected: {
         readonly code: "assistant_disconnected";
-        readonly summary: "The user disconnected this assistant from OwnMCP. Only the user can connect it again, in the OwnMCP app under Assistants or with `ownmcp client connect`.";
+        readonly summary: "The user disconnected this assistant from OwnMCP on purpose. This is no fault, so do not try again. Only the user can connect it again, in the OwnMCP app under Assistants.";
         readonly next: () => NextAction;
     };
     readonly CaptureUnavailable: {

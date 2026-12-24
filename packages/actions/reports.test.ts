@@ -51,7 +51,7 @@ describe("what the command line says about an undo", () => {
 
   test("says that access ended also when the entry stays, names each other assistant and profile that ended with it, and hints at a setup by hand", () => {
     expect(undoReport({ state: "entry_left", reason: "changed", alsoDisconnected: ["codex-cli"], closedProfile: "work", maybeByHand: "default" }, { client: "claude-code" })).toBe(
-      "Claude Code is disconnected from OwnMCP. Somebody changed the entry for OwnMCP in its settings, so OwnMCP left it as it is.\n\nCodex used the same profile, so it is disconnected too.\n\nThe entry named the work profile, so OwnMCP closed that profile too.\n\nA program with the same name used the default profile in the last 30 days. That can be a setup by hand, for example in a project folder. To close it, open OwnMCP, go to Assistants, and choose No access for that profile.",
+      'Claude Code is disconnected from OwnMCP. The entry for OwnMCP in its settings was changed, so OwnMCP left it as it is.\n\nCodex used the same profile, so it is disconnected too.\n\nThe settings of Claude Code named the work profile, so OwnMCP ended the access of that profile too.\n\nA program that gives the same name used the default profile in the last 30 days. It may be a second setup that was made by hand, for example in a project folder, and it may still have access. To end that access, open OwnMCP, go to Assistants, and set its accounts and "New accounts" to "No access".',
     );
   });
 });

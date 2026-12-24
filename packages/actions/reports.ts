@@ -60,8 +60,8 @@ export const connectReport = (result: Connected, request: typeof ConnectRequest.
 };
 
 const entryLeft: { readonly [reason in LeftReason]: string } = {
-  changed: "Somebody changed the entry for OwnMCP in its settings, so OwnMCP left it as it is.",
-  unreadable: "OwnMCP cannot read its settings, so the entry for OwnMCP can still be there.",
+  changed: "The entry for OwnMCP in its settings was changed, so OwnMCP left it as it is.",
+  unreadable: "OwnMCP cannot read its settings, so the entry for OwnMCP may still be there.",
   failed: "OwnMCP could not remove the entry from its settings. Run the same command again to remove it.",
 };
 
@@ -86,8 +86,8 @@ export const undoReport = (result: Disconnected, { client }: typeof UndoRequest.
   return paragraphs(
     undoing(result, nameOf(client)),
     ...alsoDisconnected.map((other) => `${nameOf(other)} used the same profile, so it is disconnected too.`),
-    ...(closedProfile === undefined ? [] : [`The entry named the ${closedProfile} profile, so OwnMCP closed that profile too.`]),
-    ...(maybeByHand === undefined ? [] : [`A program with the same name used the ${maybeByHand} profile in the last 30 days. That can be a setup by hand, for example in a project folder. To close it, open OwnMCP, go to Assistants, and choose No access for that profile.`]),
+    ...(closedProfile === undefined ? [] : [`The settings of ${nameOf(client)} named the ${closedProfile} profile, so OwnMCP ended the access of that profile too.`]),
+    ...(maybeByHand === undefined ? [] : [`A program that gives the same name used the ${maybeByHand} profile in the last 30 days. It may be a second setup that was made by hand, for example in a project folder, and it may still have access. To end that access, open OwnMCP, go to Assistants, and set its accounts and "New accounts" to "No access".`]),
   );
 };
 

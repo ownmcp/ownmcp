@@ -69,10 +69,10 @@ const namesOf = (programs: ReadonlyArray<string>) => programs.map((program) => `
 
 const askedFirst = (text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/others"] });
 
-const sharedWith = (others: ReadonlyArray<string>) => askedFirst(`The same profile belongs to ${namesOf(others)}, which would be disconnected too. Set others to true to disconnect all of them.`);
+const sharedWith = (others: ReadonlyArray<string>) => askedFirst(`The same profile also belongs to ${namesOf(others)}, which would be disconnected too. Nothing was changed. Set others to true to disconnect all of them.`);
 
 const returningTo = (others: ReadonlyArray<string>) =>
-  askedFirst(`This profile is closed, and it also belongs to ${namesOf(others)}, which would get its access back too. Set others to true to connect all of them, or choose another profile.`);
+  askedFirst(`This profile is disconnected, and it also belongs to ${namesOf(others)}, which would get its access back too. Nothing was changed. Set others to true to connect all of them, or choose another profile.`);
 
 const leftBecause = (error: CatalogError): LeftReason => {
   if (error._tag === "ClientRegistrationChanged") return "changed";

@@ -218,7 +218,7 @@ export const catalog = {
   },
   AssistantDisconnected: {
     code: "assistant_disconnected",
-    summary: "The user disconnected this assistant from OwnMCP. Only the user can connect it again, in the OwnMCP app under Assistants or with `ownmcp client connect`.",
+    summary: "The user disconnected this assistant from OwnMCP on purpose. This is no fault, so do not try again. Only the user can connect it again, in the OwnMCP app under Assistants.",
     next: askTheUser,
   },
   CaptureUnavailable: { code: "capture_unavailable", summary: "The capture store cannot record this action.", next: askTheUser },
