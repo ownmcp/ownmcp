@@ -268,7 +268,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly action: Schema.Literal<"account pause">;
     readonly target: Schema.String;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;
@@ -289,7 +289,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly action: Schema.Literal<"account resume">;
     readonly target: Schema.String;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;
@@ -310,7 +310,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     readonly action: Schema.Literal<"account disconnect">;
     readonly target: Schema.String;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;
@@ -532,7 +532,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly action: Schema.Literal<"account pause">;
         readonly target: Schema.String;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
-            readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+            readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
             readonly kind: Schema.Literal<"returned">;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"failed">;
@@ -553,7 +553,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly action: Schema.Literal<"account resume">;
         readonly target: Schema.String;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
-            readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+            readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
             readonly kind: Schema.Literal<"returned">;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"failed">;
@@ -574,7 +574,7 @@ export const DeviceAttempts: Schema.Struct<{
         readonly action: Schema.Literal<"account disconnect">;
         readonly target: Schema.String;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
-            readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+            readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
             readonly kind: Schema.Literal<"returned">;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"failed">;
@@ -676,7 +676,7 @@ export const DisconnectAttempt: Schema.Struct<{
     readonly action: Schema.Literal<"account disconnect">;
     readonly target: Schema.String;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;
@@ -763,7 +763,7 @@ export const PauseAttempt: Schema.Struct<{
     readonly action: Schema.Literal<"account pause">;
     readonly target: Schema.String;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;
@@ -814,7 +814,7 @@ export const ResumeAttempt: Schema.Struct<{
     readonly action: Schema.Literal<"account resume">;
     readonly target: Schema.String;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
-        readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;

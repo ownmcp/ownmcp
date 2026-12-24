@@ -9,7 +9,7 @@ import { Schema } from 'effect';
 // @public (undocumented)
 export const AccountChange: Schema.Struct<{
     readonly account: Schema.String;
-    readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+    readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
 }>;
 
 // @public (undocumented)
@@ -22,7 +22,7 @@ export const AccountList: Schema.Struct<{
         readonly label: Schema.String;
         readonly integration: Schema.String;
         readonly executionPlacement: Schema.String;
-        readonly state: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+        readonly state: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
     }>>;
     readonly attempts: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
         readonly integration: Schema.String;
@@ -36,7 +36,7 @@ export const AccountList: Schema.Struct<{
 export type AccountList = typeof AccountList.Type;
 
 // @public (undocumented)
-export const AccountState: Schema.Literals<readonly ["active", "paused", "signedOut", "disconnected", "deleting", "unsupported"]>;
+export const AccountState: Schema.Literals<readonly ["active", "paused", "checkpoint", "signedOut", "disconnected", "deleting", "unsupported"]>;
 
 // @public (undocumented)
 export type AccountState = typeof AccountState.Type;

@@ -203,7 +203,7 @@ const EffectiveFor = Schema.Union([
 
 const Effective = Schema.Union([
   Schema.Struct({ state: Schema.Literal("available") }),
-  Schema.Struct({ state: Schema.Literal("blocked"), source: Schema.Literals(["group_off", "account_paused", "signed_out", "account_disconnected", "account_deleting", "account_unsupported"]) }),
+  Schema.Struct({ state: Schema.Literal("blocked"), source: Schema.Literals(["group_off", "account_paused", "account_checkpoint", "signed_out", "account_disconnected", "account_deleting", "account_unsupported"]) }),
 ]);
 
 export const settingsShow = action("settings show", {
@@ -307,7 +307,7 @@ export const clientUndo = action("client undo", {
 });
 
 export const accountList = action("account list", {
-  description: "Lists the accounts on this device: every account for the owner, and for a client the accounts its grant opens at read or read and write. Each account has its selector, label, integration, execution placement and state: active, paused, signed out, disconnected, deleting or unsupported. A disconnected account keeps its stored data, and no tool runs on it. A deleting account has nothing left but data that ownmcp could not delete yet, and it leaves the list once that is gone. The execution placement device is the only one this version supports. An account with another one is unsupported, and no tool runs on it. The list is sorted by integration, then by the order in which the accounts were connected. The owner also gets the sign-ins that are running, each with its attempt id, integration and state, and the account it repairs.",
+  description: "Lists the accounts on this device: every account for the owner, and for a client the accounts its grant opens at read or read and write. Each account has its selector, label, integration, execution placement and state: active, paused, checkpoint, signed out, disconnected, deleting or unsupported. A disconnected account keeps its stored data, and no tool runs on it. A deleting account has nothing left but data that ownmcp could not delete yet, and it leaves the list once that is gone. The execution placement device is the only one this version supports. An account with another one is unsupported, and no tool runs on it. The list is sorted by integration, then by the order in which the accounts were connected. The owner also gets the sign-ins that are running, each with its attempt id, integration and state, and the account it repairs.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -330,7 +330,7 @@ export const accountPause = action("account pause", {
 });
 
 export const accountResume = action("account resume", {
-  description: "Ends the pause of one account and returns it with its state: active, or signedOut when the account has no usable sign-in.",
+  description: "Ends the pause of one account and returns it with its state: active, or signedOut or checkpoint when it needs a new sign-in.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",

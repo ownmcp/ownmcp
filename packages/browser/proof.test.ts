@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { type ToolResultError } from "@ownmcp/contracts/errors";
 import { ceilings, makeDispatcher, type ReadBinding, settingsOf, type WhileOpen, type WriteBinding } from "@ownmcp/core/dispatcher";
-import { AccountPaused, type ExecutorFailure, fixedLease, ExecutorLease, type ProbeRole, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
+import { AccountPaused, type ExecutorFailure, fixedLease, ExecutorLease, type Identity, type ProbeRole, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { ReadTool, WriteTool } from "@ownmcp/core/tool";
-import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schema } from "effect";
+import { DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { TestClock } from "effect/testing";
 import { layerZones } from "../core/schedule.ts";
@@ -95,7 +95,7 @@ const doubled = (answers: ReadonlyArray<Answer>) =>
     return { generation, sent, fetches: () => fetches, observing: () => observing, stalled: Deferred.await(stalled) };
   });
 
-const boundOn = (generation: Generation, proof: ProbeRole) => bindAppChrome({ generation, current: Effect.succeed(Option.some(generation)), target: "t", targetType: "page", account, identity: { _tag: "Subject", subject: "a" }, origin, proof });
+const boundOn = (generation: Generation, proof: ProbeRole, identity: Identity = { _tag: "Subject", subject: "a" }) => bindAppChrome({ generation, current: Effect.succeed(Option.some(generation)), target: "t", targetType: "page", account, identity, origin, proof });
 
 const reply = (status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): PageOutcome => ({ kind: "reply", status, headers, body: typeof body === "string" ? body : JSON.stringify(body) });
 
@@ -173,7 +173,7 @@ describe("the proof exchange behind a simulated page", () => {
       unknownStatus: { result: { proof: "UpstreamChanged" }, fetches: 1 },
       denied: { result: { proof: "Rejected", error: "RequestDenied", until: 3_600_000 }, fetches: 1 },
       deniedFirst: { result: { proof: "Rejected", error: "RequestDenied", until: 120_000 }, fetches: 1 },
-      cookie: { result: { proof: "UpstreamChanged", derived: "x-csrf-token" }, fetches: 0 },
+      cookie: { result: { proof: "Rejected", error: "SignedOut" }, fetches: 0 },
       header: { result: { proof: "UpstreamChanged", derived: "x-unsettable" }, fetches: 0 },
       otherSubject: { result: { failure: "SessionChanged" }, fetches: 1 },
       noSubject: { result: { failure: "SessionChanged" }, fetches: 1 },
@@ -182,6 +182,17 @@ describe("the proof exchange behind a simulated page", () => {
       originDenied: { result: { failure: "SessionChanged" }, fetches: 0 },
       timeout: { result: { failure: "SessionChanged" }, fetches: 1 },
     });
+  });
+
+  test("a probe without its cookie is a changed site for an account without a sign-in, and sends no request", async () => {
+    const observed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const { generation, fetches } = yield* doubled([{ kind: "cookie", name: "consent", header: "x-consent", url: `${origin}/open/consent` }]);
+        const executor = yield* boundOn(generation, probeAt(origin), { _tag: "Anonymous" });
+        return { result: classOf(yield* Effect.flip(executor.read(bare))), fetches: fetches() };
+      }),
+    );
+    expect(observed).toEqual({ result: { proof: "UpstreamChanged", derived: "x-consent" }, fetches: 0 });
   });
 
   test("returns a read that names no account only after a second proof of the same account in the same document", async () => {
@@ -407,6 +418,50 @@ describe("the probe redirect observed through network events", () => {
       otherSession: redirected(1),
       otherRequest: redirected(1),
       unmarked: redirected(0),
+    });
+  });
+});
+
+describe("the witness of a probe", () => {
+  const witnessed = (answers: ReadonlyArray<Answer>, proof: ProbeRole, request = conversation) =>
+    Effect.gen(function* () {
+      const double = yield* doubled(answers);
+      const seen: Array<string> = [];
+      let connection = 1;
+      const witness = Effect.sync(() => {
+        const began = connection;
+        return (sign: string) => Effect.sync(() => void seen.push(`${sign} of ${began}`));
+      });
+      const executor = yield* bindAppChrome({ generation: double.generation, current: Effect.succeed(Option.some(double.generation)), target: "t", targetType: "page", account, identity: { _tag: "Subject", subject: "a" }, origin, proof, witness });
+      const reading = yield* Effect.forkChild(Effect.exit(executor.read(request)));
+      yield* Effect.raceFirst(double.stalled, Fiber.await(reading));
+      connection = 2;
+      yield* Fiber.join(reading);
+      return seen;
+    }).pipe(Effect.runPromise);
+
+  test("learns what the probe showed with the connection it began under, before and after a read, and nothing of the reply to the read itself", async () => {
+    const byLocation = probeAt(origin, located);
+    const signedOut = reply(401, { error: "signed-out" });
+    const later = Effect.sleep(Duration.millis(20));
+    expect({
+      held: await witnessed([{ until: later, then: signedOut }], probeAt(origin)),
+      redirected: await witnessed([{ moved: { to: challenge } }], byLocation),
+      elsewhere: await witnessed([{ moved: { to: `${origin}/login` } }], byLocation),
+      good: await witnessed([signedInA, reply(200, { account: { id: "a" } })], probeAt(origin)),
+      reply: await witnessed([signedInA, signedOut], probeAt(origin)),
+      after: await witnessed([signedInA, reply(200, {}), signedOut], probeAt(origin), bare),
+      nobody: await witnessed([reply(200, {})], probeAt(origin)),
+      throttled: await witnessed([reply(429, {})], probeAt(origin)),
+    }).toEqual({
+      held: ["unauthorized of 1"],
+      redirected: ["checkpoint of 1"],
+      elsewhere: [],
+      good: ["signedIn of 1"],
+      reply: ["signedIn of 1"],
+      after: ["signedIn of 1", "unauthorized of 1"],
+      nobody: [],
+      throttled: [],
     });
   });
 });

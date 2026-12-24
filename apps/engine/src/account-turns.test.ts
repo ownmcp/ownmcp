@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Step } from "@ownmcp/core/account";
+import { firstConnection, type Step } from "@ownmcp/core/account";
 import { Context, Deferred, Duration, Effect, Fiber, Layer, Result, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { scriptedLease } from "../test/platform-engine.ts";
@@ -12,7 +12,7 @@ import { DeviceStores } from "./platform.ts";
 
 type Apply = AccountRegistry["apply"];
 
-const moved: Step = { _tag: "Moved", account: { _tag: "Paused", connection: 1, signedOut: false } };
+const moved: Step = { _tag: "Moved", account: { ...firstConnection, _tag: "Paused" } };
 
 const left: Step = { _tag: "Moved", account: { _tag: "Disconnected", connection: 2 } };
 

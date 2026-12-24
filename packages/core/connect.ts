@@ -3,14 +3,12 @@ import type { CatalogError } from "@ownmcp/contracts/errors";
 
 export type Evidence = { readonly person: unknown; readonly other: unknown; readonly window: unknown };
 
-export type Purpose = "add" | "repair";
-
 export type WindowClosedBy = "person" | "chrome";
 
 export type AttemptResult = { readonly _tag: "Connected"; readonly account: string } | { readonly _tag: "Cancelled"; readonly by: CancelledBy } | { readonly _tag: "Failed"; readonly error: CatalogError };
 
 export type Attempt<E extends Evidence> =
-  | { readonly _tag: "Preparing"; readonly purpose: Purpose }
+  | { readonly _tag: "Preparing" }
   | { readonly _tag: "Looking" }
   | { readonly _tag: "Clearing"; readonly before: "window" | "end"; readonly other: E["other"] }
   | { readonly _tag: "Opening" }
@@ -26,7 +24,8 @@ export type Finding<E extends Evidence> =
   | { readonly _tag: "Unknown"; readonly error: CatalogError };
 
 export type AttemptEvent<E extends Evidence> =
-  | { readonly _tag: "Prepared" | "Cleared" | "Superseded" }
+  | { readonly _tag: "Prepared"; readonly look: boolean }
+  | { readonly _tag: "Cleared" | "Superseded" }
   | { readonly _tag: "Opened"; readonly window: E["window"] }
   | { readonly _tag: "Found"; readonly finding: Finding<E> }
   | { readonly _tag: "WindowClosed"; readonly by: WindowClosedBy }
@@ -71,7 +70,7 @@ export const next = <E extends Evidence>(attempt: Attempt<E>, event: AttemptEven
   if (event._tag === "Cancel") return attempt._tag === "Publishing" ? attempt : cancelled(event.by);
   switch (attempt._tag) {
     case "Preparing":
-      return event._tag === "Prepared" ? { _tag: attempt.purpose === "add" ? "Opening" : "Looking" } : attempt;
+      return event._tag === "Prepared" ? { _tag: event.look ? "Looking" : "Opening" } : attempt;
     case "Looking":
       return event._tag === "Found" ? beforeWindow(event.finding) : attempt;
     case "Clearing":
