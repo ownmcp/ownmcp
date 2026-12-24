@@ -296,11 +296,25 @@ test.describe("the motion", () => {
     }
   });
 
-  test("a closing frame shows the panel between its open and closed place", async ({ page }) => {
-    const trace = await closing(page);
-    expect(trace).toMatchObject({ sidebar: 288, open: { x: 288 }, closed: { x: 0, y: 0, width: 1120 } });
-    expect(trace["between"]).toBeGreaterThan(0);
-  });
+  for (const drawing of ["every frame", "no frame during the motion"]) {
+    test(`the closing panel lies between its open and closed place halfway through on a computer that draws ${drawing}`, async ({ page }) => {
+      if (drawing !== "every frame")
+        await page.evaluate(() => {
+          const block = () => {
+            const end = performance.now() + 400;
+            while (performance.now() < end);
+          };
+          const stall = () => {
+            setTimeout(block);
+            requestAnimationFrame(stall);
+          };
+          requestAnimationFrame(stall);
+        });
+      const trace = await closing(page);
+      expect(trace).toMatchObject({ sidebar: 288, open: { x: 288 }, closed: { x: 0, y: 0, width: 1120 } });
+      expect(trace["between"]).toBe(1);
+    });
+  }
 
   test("under reduced motion the sidebar closes and opens in one step", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -417,6 +431,28 @@ test.describe("the edge", () => {
     await page.keyboard.press("ControlOrMeta+b");
     await settle(page);
     await expect(shell(page).opener).toBeFocused();
+  });
+
+  test("the shortcut moves focus to the opener for a person who reached the edge while the page opened", async ({ page }) => {
+    await page.addInitScript(() => {
+      const insertBefore = Node.prototype.insertBefore;
+      Node.prototype.insertBefore = function <T extends Node>(this: Node, node: T, before: Node | null) {
+        const inserted = insertBefore.call(this, node, before);
+        const edge = document.querySelector<HTMLElement>('[data-slot="sidebar-edge"]');
+        if (edge !== null) {
+          Node.prototype.insertBefore = insertBefore;
+          edge.focus();
+        }
+        return inserted as T;
+      };
+    });
+    await page.goto("/");
+    const { edge, opener } = shell(page);
+    await expect(page.getByText("MacBook Pro")).toBeVisible();
+    await expect(edge).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect(opener).toHaveAttribute("aria-expanded", "false");
+    await expect(opener).toBeFocused();
   });
 
   test("the opener still closes the sidebar after a resize, and the closed sidebar has no edge", async ({ page }) => {

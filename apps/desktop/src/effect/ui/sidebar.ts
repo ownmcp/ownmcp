@@ -88,7 +88,7 @@ const WatchSidebar = Mount.makeStream("WatchSidebar", {}, (node: HTMLElement) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         const media = window.matchMedia(MOBILE_QUERY)
-        let held: Element | null = null
+        let held: Element | null = document.activeElement?.closest(SIDEBAR_PARTS) ? document.activeElement : null
         const onFocusIn = (event: FocusEvent) => {
           held = event.target instanceof Element && event.target.closest(SIDEBAR_PARTS) !== null ? event.target : null
         }
