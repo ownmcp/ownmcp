@@ -3,7 +3,7 @@ import { type Controls, readControlProperties } from "@ownmcp/contracts/controls
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import { markOf } from "@ownmcp/core/account";
 import { type Binding, type Dispatched, type DispatcherOf, layerDispatch, makeSession, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
-import { AccountMarked, ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
+import { AccountMarked, AccountPaused, ConnectionReplaced, ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
@@ -126,7 +126,12 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
     const policy = yield* Effect.context<Effect.Services<ReturnType<typeof fencedFor>>>();
     const sessions = new Map<string, { readonly connection: number; readonly made: Deferred.Deferred<Kept> }>();
 
-    const open = ({ account, connection }: Enrolled) => Effect.map(source.current, (enrolled) => enrolled.some((held) => held.account === account && held.connection === connection && !held.paused));
+    const open = ({ account, connection }: Enrolled) =>
+      Effect.flatMap(source.current, (enrolled): Effect.Effect<void, AccountPaused | ConnectionReplaced> => {
+        const held = enrolled.find((row) => row.account === account);
+        if (held === undefined || held.paused) return Effect.fail(new AccountPaused({ account }));
+        return held.connection === connection ? Effect.void : Effect.fail(new ConnectionReplaced({ account }));
+      });
 
     const unmarked = (account: string) =>
       Effect.flatMap(Effect.orElseSucceed(known, () => []), (rows) => {

@@ -22,7 +22,7 @@ export interface SessionRequest {
   readonly cookieHeaders?: Readonly<Record<string, CookieHeader>>;
   readonly subject?: SubjectCheck;
   readonly notAfter?: number;
-  readonly unpaused?: Effect.Effect<void, AccountPaused | AccountMarked | CoolingDown>;
+  readonly unpaused?: Effect.Effect<void, AccountPaused | ConnectionReplaced | AccountMarked | CoolingDown>;
   readonly heard?: (reply: SessionReply) => Effect.Effect<void>;
 }
 
@@ -55,12 +55,13 @@ export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { opera
 export class ProofFailed extends Schema.TaggedError<ProofFailed>()("ProofFailed", { failure: Schema.Union([Throttled, Rejected, Redirected, UpstreamChanged]) }) {}
 
 export class AccountPaused extends Schema.TaggedError<AccountPaused>()("AccountPaused", { account: Schema.String }) {}
+export class ConnectionReplaced extends Schema.TaggedError<ConnectionReplaced>()("ConnectionReplaced", { account: Schema.String }) {}
 
 const marks = ["SignedOut", "AccountCheckpoint"] as const satisfies ReadonlyArray<Mark>;
 
 export class AccountMarked extends Schema.TaggedError<AccountMarked>()("AccountMarked", { account: Schema.String, mark: Schema.Literals(marks) }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | AccountMarked | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
+export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
 
 export interface Executor {
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;

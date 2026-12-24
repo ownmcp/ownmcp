@@ -9,6 +9,7 @@ import {
   type AccountPaused,
   CeilingReached,
   type CommittedUnreadable,
+  type ConnectionReplaced,
   type Cooldown,
   type DecodeFailure,
   type Executor,
@@ -97,7 +98,7 @@ export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T
   readonly [T in Tools as T extends WriteTool ? never : T["name"]]?: ReadBinding;
 };
 
-export type WhileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | AccountPaused, R>;
+export type WhileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | AccountPaused | ConnectionReplaced, R>;
 
 export type Session = { readonly account: string; readonly scope: Scope; readonly authorities: Fenced; readonly afterSend?: Fenced; readonly whileOpen?: WhileOpen; readonly unmarked?: Effect.Effect<void, AccountMarked> };
 
@@ -171,6 +172,7 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "SessionChanged",
   "SessionUnavailable",
   "AccountPaused",
+  "ConnectionReplaced",
   "AccountMarked",
   "ReplyLost",
   "Throttled",
@@ -225,7 +227,7 @@ const historyOf = (failure: Failure): HistoryResult => {
   if (failure._tag === "Withdrawn" || failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return "platformRefused";
   if (failure._tag === "ProofFailed") return historyOf(failure.failure);
   if (failure._tag === "Throttled" || failure._tag === "CoolingDown") return "cooldown";
-  if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "AccountPaused" || failure._tag === "AccountMarked") return "sessionLost";
+  if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "AccountPaused" || failure._tag === "ConnectionReplaced" || failure._tag === "AccountMarked") return "sessionLost";
   return failure._tag === "ReplyLost" || failure._tag === "NotDispatchable" ? "outcomeUnknown" : "platformRefused";
 };
 
@@ -377,7 +379,7 @@ const receiptOf = (claim: Claim): Effect.Effect<Dispatched, ToolResultError> => 
   return Effect.fail(claim.outcome === "rejected" || claim.outcome === "not_sent" ? attemptRejected : outcomeUnknown);
 };
 
-const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "AccountMarked" || _tag === "CoolingDown" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "SessionUnavailable";
+const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "ConnectionReplaced" || _tag === "AccountMarked" || _tag === "CoolingDown" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "SessionUnavailable";
 
 const provedUnchanged = (claim: Claim | undefined) => claim !== undefined && (claim.state === "claimed" || claim.outcome === "not_sent" || claim.outcome === "rejected");
 
@@ -511,7 +513,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         );
       });
 
-    const released = (claim: string, failure: LeaseFailure | AccountMarked) =>
+    const released = (claim: string, failure: LeaseFailure | ConnectionReplaced | AccountMarked) =>
       Effect.andThen(Effect.ignore(journal.release(claim, "sessionLost", "as_is")), Effect.fail(catalogErrorOf(failure)));
 
     const leased = <A, E, R>(binding: Binding, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>) =>
