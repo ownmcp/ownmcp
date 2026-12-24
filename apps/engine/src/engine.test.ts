@@ -39,20 +39,18 @@ const engine = async (args: readonly string[], env: Record<string, string>) => {
   return { stdout, stderr, exitCode };
 };
 
-const logLine = /level=[A-Z]+ fiber=#\d+ message=/;
-
 describe("the engine binary", () => {
   test("leaves exit code 2 and the usage on stderr for an unknown mode", async () => {
     const seen = await engine(["unknown"], environment(await home()));
     expect({ exitCode: seen.exitCode, stdout: seen.stdout, usage: seen.stderr.includes("USAGE\n  ownmcp-engine <subcommand>") }).toEqual({ exitCode: 2, stdout: "", usage: true });
   });
 
-  test("leaves exit code 3 in the mode stdio with no desktop app beside it, and writes its log lines to stderr alone, without the path of the desktop app", async () => {
+  test("leaves exit code 3 in the mode stdio with no desktop app beside it, and says on stderr alone that it starts the app, without the path of the desktop app", async () => {
     const seen = await engine(["stdio"], environment(await home()));
-    expect({ exitCode: seen.exitCode, stdout: seen.stdout, logged: logLine.test(seen.stderr) && seen.stderr.includes("starting the desktop app"), path: seen.stderr.includes(desktopApp(process.execPath)) }).toEqual({
+    expect({ exitCode: seen.exitCode, stdout: seen.stdout, said: seen.stderr.startsWith("Starting OwnMCP. Takes up to 10 seconds.\n"), path: seen.stderr.includes(desktopApp(process.execPath)) }).toEqual({
       exitCode: 3,
       stdout: "",
-      logged: true,
+      said: true,
       path: false,
     });
   });

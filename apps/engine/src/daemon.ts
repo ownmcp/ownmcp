@@ -214,6 +214,9 @@ const terminated = Effect.callback<string>((resume) => {
   });
 });
 
+const instructions =
+  "OwnMCP gives you the user's own accounts on this device. Only the user can change what you see, in the OwnMCP app: the Accounts page adds an account, and your page under Assistants allows accounts for you and lets you change OwnMCP settings, such as limits. When something is missing or refused, tell the user which page to open.";
+
 type Serve = (duplex: Duplex) => Effect.Effect<void>;
 
 const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferred.Deferred<void>, report: (error: Error) => void) =>
@@ -223,7 +226,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferre
     const accounts = yield* Accounts;
     const platform = yield* PlatformTools;
     const sessions = yield* SessionTransport;
-    const front = { identity: { name: "ownmcp", version }, catalog, onError: report };
+    const front = { identity: { name: "ownmcp", version, instructions }, catalog, onError: report };
     yield* Effect.logInfo(mirrorLine(yield* (yield* Mirror).current));
 
     const decided = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>) => {

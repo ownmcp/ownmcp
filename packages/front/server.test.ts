@@ -686,7 +686,7 @@ describe("the results of a tool registered from the catalog", () => {
     const result = await connected.callTool("write", { value: "denied" });
     expect(result).toEqual({
       isError: true,
-      content: [{ type: "text", text: "GrantDenied (grant_denied): The grant of this client does not cover the call.\nEngine advice: Ask the user to act at the device, then call again." }],
+      content: [{ type: "text", text: "GrantDenied (grant_denied): OwnMCP refused this call: the account or tool does not exist on this device, or the user has not allowed it for you. In the OwnMCP app, the Accounts page adds an account, and the page of this assistant under Assistants allows it.\nEngine advice: Ask the user to act at the device, then call again." }],
       _meta: { "io.modelcontextprotocol/serverInfo": identity, [errorMeta]: { class: "GrantDenied", code: "grant_denied", nextAction: { kind: "ask_the_user" } } },
     });
   });
