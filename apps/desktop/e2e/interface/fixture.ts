@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { bundled } from "../fixture.ts";
 import { askEngine, type Assistant, connectAssistant } from "./connections.ts";
 import { type Shell, shellFor } from "./shell.ts";
-import type { Held, Listening, Seeds, Start } from "./start.ts";
+import type { Held, Listening, Person, Seeds, Start } from "./start.ts";
 
 const entry = fileURLToPath(new URL("./engine.mts", import.meta.url));
 
@@ -23,6 +23,10 @@ const started = async (start: Start) => {
     if (done === true) throw new Error("The engine ended.");
     return value;
   };
+  const told = async (line: string) => {
+    child.stdin.write(`${line}\n`);
+    await said();
+  };
   const { endpoint }: Listening = JSON.parse(await said());
   return {
     endpoint,
@@ -31,6 +35,9 @@ const started = async (start: Start) => {
       await said();
       return { reached: said, release: () => void child.stdin.write("release\n") };
     },
+    signsIn: (person: Person) => told(person),
+    signsOut: () => told("signed out"),
+    aMinuteLater: () => told("a minute later"),
     stop: async () => {
       child.stdin.end();
       await exited;
@@ -43,25 +50,29 @@ export type Engine = {
   readonly selectorOf: (label: string) => Promise<string>;
   readonly sizeOf: (label: string) => Promise<number>;
   readonly hold: (kind: Held) => Promise<{ readonly reached: () => Promise<string>; readonly release: () => void }>;
+  readonly signsIn: (person: Person) => Promise<void>;
+  readonly signsOut: () => Promise<void>;
+  readonly aMinuteLater: () => Promise<void>;
   readonly endpoint: () => string;
   readonly stop: () => Promise<void>;
   readonly start: () => Promise<void>;
 };
 
-type Fixtures = { readonly accounts: Seeds; readonly shell: Shell; readonly engine: Engine; readonly assistant: Assistant };
+type Fixtures = { readonly accounts: Seeds; readonly chrome: boolean; readonly shell: Shell; readonly engine: Engine; readonly assistant: Assistant };
 
 export const test = base.extend<Fixtures, { script: string }>({
   accounts: [{}, { option: true }],
+  chrome: [false, { option: true }],
   script: [async ({}, use) => use(await bundled(new URL("./page.ts", import.meta.url))), { scope: "worker" }],
   shell: async ({}, use) => {
     const shell = shellFor();
     await use(shell);
     shell.end();
   },
-  engine: async ({ accounts, shell }, use) => {
+  engine: async ({ accounts, chrome, shell }, use) => {
     const root = await mkdtemp(path.join(tmpdir(), "ownmcp-interface-"));
     const run = async (seeds: Seeds) => {
-      const engine = await started({ root, accounts: seeds });
+      const engine = await started({ root, accounts: seeds, chrome });
       shell.enter("running", engine.endpoint);
       return engine;
     };
@@ -85,6 +96,9 @@ export const test = base.extend<Fixtures, { script: string }>({
           return apparent;
         },
         hold: (kind) => running.hold(kind),
+        signsIn: (person) => running.signsIn(person),
+        signsOut: () => running.signsOut(),
+        aMinuteLater: () => running.aMinuteLater(),
         endpoint: () => running.endpoint,
         stop: async () => {
           await running.stop();
