@@ -63,7 +63,7 @@ const erases = (page: Page) => set(page, { deletion: { state: "erased", classes:
 
 test.describe("the menu on the page of the account", () => {
   for (const [state, offered] of [
-    ["active", ["Remove account", "Delete data on this device"]],
+    ["active", ["Sign in again", "Remove account", "Delete data on this device"]],
     ["paused", ["Remove account", "Delete data on this device"]],
     ["checkpoint", ["Remove account", "Delete data on this device"]],
     ["signedOut", ["Remove account", "Delete data on this device"]],
@@ -626,7 +626,7 @@ test.describe("a deletion that fails after the removal", () => {
     await page.locator("header").getByRole("link", { name: "Accounts" }).click();
     await page.getByRole("link", { name: /alex-morgan/ }).click();
     await expect(badge).toHaveText("Disconnected");
-    await expect(use).toHaveText("Assistants and apps cannot use this account");
+    await expect(use).toHaveText("Assistants and apps cannot use this accountConnect again");
   });
 });
 
@@ -812,7 +812,7 @@ test.describe("an old request says nothing about an account that was removed lat
     const { badge, use, again, failure } = view(page);
     await expect(badge).toHaveText("Disconnected");
     await settle(page);
-    await expect(use).toHaveText("Assistants and apps cannot use this account");
+    await expect(use).toHaveText("Assistants and apps cannot use this accountConnect again");
     await expect(again).toHaveCount(0);
     await expect(failure).toHaveCount(0);
     expect((await sent(page)).deletions).toHaveLength(deletions);

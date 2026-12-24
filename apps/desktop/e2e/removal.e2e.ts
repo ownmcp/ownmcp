@@ -82,6 +82,7 @@ for (const place of [list, own]) {
       const { more, entry, dialog, badge } = await open(page, place);
       await more.focus();
       await page.keyboard.press("Enter");
+      await page.keyboard.press("ArrowDown");
       await expect(entry).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(dialog).toBeFocused();
@@ -242,6 +243,7 @@ for (const place of [list, own]) {
     test("a read leaves the open menu and its focus alone", async ({ page }) => {
       const { more, entry } = await open(page, place);
       await more.press("Enter");
+      await page.keyboard.press("ArrowDown");
       await expect(entry).toBeFocused();
       const before = await lists(page);
       await reread(page);
