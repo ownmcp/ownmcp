@@ -37,6 +37,7 @@ const Attached = Schema.Struct({ sessionId: Schema.String });
 const Unreached = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ unreachableUrl: Schema.String }) }) });
 const Visited = Schema.Struct({ currentIndex: Schema.Number, entries: Schema.Array(Schema.Struct({ url: Schema.String })) });
 const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optionalKey(Schema.Unknown) }) });
+const Measured = Schema.Struct({ result: Schema.Struct({ value: Schema.Tuple([Schema.Number, Schema.Number]) }) });
 const PageCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.Literal("page") }) });
 
 const PageShown = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.Literal("page"), subtype: Schema.optionalKey(Schema.Never), url: Schema.String }) });
@@ -69,7 +70,7 @@ const pagesAskedAgain = Schedule.spaced(Duration.seconds(1));
 
 const pagesClosedWithin = Duration.seconds(5);
 
-const hiddenViewport = { width: 1280, height: 720, deviceScaleFactor: 0, mobile: false };
+const sizeWithoutScreen = { width: 1280, height: 720 };
 
 const withoutFolder = (text: string) => text.replaceAll(/(?<=[\\/]browser[\\/])(?:[0-9a-f]{2})+/g, "[folder]");
 
@@ -116,8 +117,16 @@ const loadedTab = (chrome: Generation, origin: string, targetId: string, session
 
 const attached = (chrome: Generation, targetId: string) => Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
 
+const screenOf = (chrome: Generation, sessionId: string) =>
+  chrome.call("Runtime.evaluate", { expression: "[screen.width, screen.height]", returnByValue: true }, sessionId).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Measured)),
+    Effect.map(({ result: { value: [width, height] } }) => (width > 0 && height > 0 ? { width, height } : sizeWithoutScreen)),
+  );
+
 const sized = (chrome: Generation, sessionId: string) =>
-  Effect.catchTag(chrome.call("Emulation.setVisibleSize", { width: hiddenViewport.width, height: hiddenViewport.height }, sessionId), "Refused", () => chrome.call("Emulation.setDeviceMetricsOverride", hiddenViewport, sessionId));
+  Effect.flatMap(screenOf(chrome, sessionId), (size) =>
+    Effect.catchTag(chrome.call("Emulation.setVisibleSize", size, sessionId), "Refused", () => chrome.call("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 0, mobile: false }, sessionId)),
+  );
 
 type OwnPages = { readonly lock: Semaphore.Semaphore; readonly ids: Set<string> };
 
