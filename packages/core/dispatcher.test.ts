@@ -9,7 +9,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, openSchedule, type ReadBinding, type Session, settingsOf, type WhileOpen, type WriteBinding } from "./dispatcher.ts";
-import { AccountMarked, AccountPaused, CeilingReached, CommittedUnreadable, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
+import { AccountMarked, AccountPaused, CeilingReached, CommittedUnreadable, ConnectionReplaced, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
@@ -45,7 +45,7 @@ export type ASessionWriteOutsideTheHandoffFailsTheTypeCheck = Holds<Blocked<Retu
 
 type WriteReplyFailure = Effect.Error<ReturnType<WriteBinding["task"]["write"]["decode"]>>;
 
-export type AWriteReplyCannotEndAsStoppedBeforeTheSite = Holds<[Extract<WriteReplyFailure, OriginDenied | SessionUnavailable | AccountPaused | AccountMarked | CoolingDown | ProofFailed>] extends [never] ? true : false>;
+export type AWriteReplyCannotEndAsStoppedBeforeTheSite = Holds<[Extract<WriteReplyFailure, OriginDenied | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | CoolingDown | ProofFailed>] extends [never] ? true : false>;
 
 type Bound<T> = [T] extends [Session] ? true : false;
 
@@ -2274,7 +2274,7 @@ describe("the repeat of a write that ended after its dispatch marker", () => {
       new Redirected({ operation }),
       new UpstreamChanged({ operation, derived: "x-csrf-token" }),
     ].map((failure) => new ProofFailed({ failure }));
-    const failures = [...proofs, new AccountPaused({ account: session.account }), new OriginDenied({ operation }), new SessionUnavailable({ account: session.account })];
+    const failures = [...proofs, new AccountPaused({ account: session.account }), new ConnectionReplaced({ account: session.account }), new OriginDenied({ operation }), new SessionUnavailable({ account: session.account })];
     const observed = await Promise.all(failures.map((failure) => repeated(once(failure), hello)));
     expect(observed).toEqual(failures.map((): Repeated => ({ failed: true, attempt: { state: "rejected", retry: "as_is" }, second: sent, third: receipt, sentAgain: 1 })));
   });

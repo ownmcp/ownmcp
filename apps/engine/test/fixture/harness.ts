@@ -338,6 +338,10 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
         if (running.source === undefined) throw new Error("The accounts of an engine process are fixed.");
         await Effect.runPromise(SubscriptionRef.update(running.source, (held) => held.map((entry) => (entry.account === account ? enrolled(account, state) : entry))));
       },
+      signedInAgain: async (account: string) => {
+        if (running.source === undefined) throw new Error("The accounts of an engine process are fixed.");
+        await Effect.runPromise(SubscriptionRef.update(running.source, (held) => held.map((entry) => (entry.account === account ? { ...entry, connection: entry.connection + 1 } : entry))));
+      },
       declaring: async <A>(capabilities: Schema.JsonObject, use: (client: Awaited<ReturnType<typeof mcpAt>>) => Promise<A>) => {
         const client = await mcpAt(running.target, "default", capabilities);
         try {
