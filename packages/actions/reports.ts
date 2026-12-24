@@ -42,6 +42,8 @@ const connection = (result: Connected, { client }: typeof ConnectRequest.Type) =
       return `${name} is already connected through ${result.destination}.\n${result.next}`;
     case "already_configured":
       return `${name} is already connected through ${result.destination}.`;
+    case "not_supported":
+      return `${name} version ${result.build} cannot use OwnMCP yet, and no settings were changed. If a later version of ${name} adds support, run this command again after updating.`;
     case "client_managed": {
       const { step, destination, reason } = result;
       if (reason === "replacement") return paragraphs(`${name} still has an older entry for OwnMCP.`, paragraphs(`Replace ${step.key} in ${destination} with this:`, indented(step.entry ?? "")), step.after);
@@ -54,7 +56,7 @@ const connection = (result: Connected, { client }: typeof ConnectRequest.Type) =
 
 export const connectReport = (result: Connected, request: typeof ConnectRequest.Type) => {
   const text = connection(result, request);
-  if (result.state === "unresolved") return text;
+  if (result.state === "unresolved" || result.state === "not_supported") return text;
   const { alsoConnected = [], profile, withoutAccess } = result;
   const again = alsoConnected.map((other) => `${nameOf(other)} uses the same profile, so it has its access back too.`);
   if (withoutAccess !== undefined) return paragraphs(text, ...again, `The ${withoutAccess} profile has no access to any accounts. Open OwnMCP, go to Assistants, and choose which accounts it can use.`);
