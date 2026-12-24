@@ -1397,6 +1397,25 @@
               "state": {
                 "type": "string",
                 "enum": [
+                  "not_supported"
+                ]
+              },
+              "build": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "build"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
                   "client_managed"
                 ]
               },
@@ -11075,6 +11094,7 @@
                                 "applied",
                                 "already_registered",
                                 "already_configured",
+                                "not_supported",
                                 "unresolved"
                               ]
                             }

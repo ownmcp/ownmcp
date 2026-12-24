@@ -40,6 +40,12 @@ describe("what the command line says about a connect", () => {
       `Claude Code is already connected through ${destination}.\n\nThe work profile has no access to any accounts. Open OwnMCP, go to Assistants, and choose which accounts it can use.`,
     );
   });
+
+  test("names the installed version of an assistant that cannot use OwnMCP yet, and when to run the command again", () => {
+    expect(connectReport({ state: "not_supported", build: "2.0.25" }, { client: "grok-terminal" })).toBe(
+      "Grok Build version 2.0.25 cannot use OwnMCP yet, and no settings were changed. If a later version of Grok Build adds support, run this command again after updating.",
+    );
+  });
 });
 
 describe("what the command line says about an undo", () => {

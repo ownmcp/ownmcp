@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
 import { checkLogo } from "../format/brand.ts";
-import { checkedSignalsIn, clients, Evidence, type EvidenceRow, httpRouteOf, launchOf, type LocalClient, localClients, qualifiedBuilds, qualifiedIn, signalText, systems } from "./clients.ts";
+import { checkedSignalsIn, clients, Evidence, type EvidenceRow, httpRouteOf, launchOf, type LocalClient, localClients, qualifiedBuilds, qualifiedIn, signalText, systems, verdictOf } from "./clients.ts";
 import { clientsDocumentFile, qualifiedFile, readEvidence, renderClientsDocument, renderQualified, renderSignals, signalsFile } from "./clients-document.ts";
 
 const row = (client: EvidenceRow["client"], kind: EvidenceRow["class"], revision: string): EvidenceRow => ({
@@ -28,6 +28,16 @@ describe("the assistant program definitions", () => {
       ["Read on ChatGPT desktop app: not supported until it updates. An observed row opened on an earlier revision than 2026-07-28.", "| 2026-12-01 | observed | 9.9.9 | not recorded | not recorded | ChatGPT desktop app | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2025-06-18, initialize<br>list, passed | listChange, failed |"],
       ["Read on Terminal: unverified.", "| 2026-12-01 | observed | 9.9.9 | not recorded | not recorded | Terminal | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2026-07-28, initialize<br>list, passed | listChange, failed |"],
     ]);
+  });
+
+  test("client connect refuses the assistants that the evidence calls not supported, each up to the build of its latest row, and no other", async () => {
+    const { rows } = await readEvidence();
+    const refused = localClients.flatMap(({ id, unsupported }: LocalClient) => (unsupported === undefined ? [] : [{ id, build: unsupported.through }]));
+    const seen = localClients.flatMap(({ id, surface }) => {
+      const own = rows.filter((held) => held.client === id && (held.surface ?? surface) === surface && held.class === "observed");
+      return verdictOf(own) === "notSupported" ? [{ id, build: own.filter(({ observations }) => observations.firstMethod !== undefined).toSorted((left, right) => right.observedOn.localeCompare(left.observedOn))[0]?.build ?? "no build" }] : [];
+    });
+    expect({ refused, any: refused.length > 0 }).toEqual({ refused: seen, any: true });
   });
 
   test("a read needs the release revision and a passing fixture read in one observed row", () => {

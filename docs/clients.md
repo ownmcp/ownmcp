@@ -198,7 +198,7 @@ Program `codex-cli`, group "On this device", logo `packages/actions/logos/openai
 
 The dialog offers no setup. The format is a configurator fixture.
 
-Read on Terminal: unverified.
+Read on Terminal: observed on 2026-07-28 in at least one row. This makes no setup offer.
 
 Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
 
@@ -221,6 +221,7 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 0.180.0 | Windows | not recorded | Terminal | WinGet | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 0.180.0 | Windows | not recorded | Terminal | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 0.180.0 | Windows | not recorded | Terminal | npm | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-23 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51426557271) | 0.180.0 | Linux | not recorded | Terminal | not recorded | localStdio | not recorded | not recorded | the entry of `client connect`, a scripted model | configuration, passed, `codex mcp add` wrote the entry<br>firstMethod, 2026-07-28, server/discover<br>fixtureRead, passed, one read reached the fixture site and named the intended account | none |
 
 The entry is `mcp_servers.ownmcp` in TOML.
 
@@ -299,7 +300,7 @@ Program `grok-terminal`, group "On this device", logo `packages/actions/logos/gr
 
 The dialog offers no setup. The format is a configurator fixture.
 
-Read on Terminal: unverified.
+Read on Terminal: not supported until it updates. An observed row opened on an earlier revision than 2026-07-28.
 
 Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
 
@@ -310,6 +311,7 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51596862476) | 2.0.25 | macOS | not recorded | Terminal | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, made by the installation | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 2.0.25 | Linux | not recorded | Terminal | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, made by the installation | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 2.0.25 | Windows | not recorded | Terminal | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, made by the installation | none |
+| 2026-12-23 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51420856817) | 2.0.25 | Linux | not recorded | Terminal | not recorded | localStdio | not recorded | not recorded | the entry of `client connect`, a scripted model | configuration, passed, `grok mcp add` wrote the entry<br>firstMethod, 2025-11-25, initialize<br>list, failed, zero tools on a server that speaks only 2026-07-28 | none |
 
 The entry is `mcp_servers.ownmcp` in TOML.
 

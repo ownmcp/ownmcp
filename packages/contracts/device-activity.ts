@@ -52,7 +52,7 @@ export const ConnectAttempt = Schema.Struct({
   action: Schema.Literal("client connect"),
   target: Schema.String,
   profile: Schema.String,
-  outcome: ended(stateOf(["applied", "already_registered", "already_configured", "unresolved"])),
+  outcome: ended(stateOf(["applied", "already_registered", "already_configured", "not_supported", "unresolved"])),
 });
 
 export const UndoAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("client undo"), target: Schema.String, outcome: ended(stateOf(["removed", "already_absent", "unresolved", "entry_left"])) });
