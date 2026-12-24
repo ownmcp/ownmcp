@@ -253,6 +253,9 @@ export const bindAppChromeTab = (binding: Omit<Binding, "identity">): Effect.Eff
             return yield* new ProofFailed({ failure: new UpstreamChanged({ operation: probe.operation, derived: outcome.header }) });
           case "ceiling":
             return yield* new CeilingReached({ operation: probe.operation, ceiling: "body" });
+          case "failed":
+          case "timeout":
+            return yield* new ProofFailed({ failure: unanswered(probe.operation) });
           case "reply":
             break;
           default:
