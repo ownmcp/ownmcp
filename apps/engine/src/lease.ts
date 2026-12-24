@@ -553,6 +553,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
         forget,
         rest,
         retire,
+        fork: (account, work) => Effect.forkIn(work, scopeOf(account)),
       };
     }),
   );

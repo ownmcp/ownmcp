@@ -38,7 +38,7 @@ type Repair = { readonly kind: "repair"; readonly integration: string; readonly 
 type Held = {
   readonly attempt: string;
   readonly target: Add | Repair;
-  readonly work: Deferred.Deferred<Fiber.Fiber<void>>;
+  readonly steps: Deferred.Deferred<Fiber.Fiber<void>>;
   readonly finished: Latch.Latch;
   state: Attempt<SignInEvidence>;
   changed: Latch.Latch;
@@ -152,8 +152,8 @@ const make = Effect.gen(function* () {
   const recipes = yield* Recipes;
   const saved = yield* SavedAccounts;
   const chromes = yield* InstalledChromes;
-  const beside = yield* Scope.fork(yield* Effect.scope, "parallel");
   const attempts = new Map<string, Held>();
+  let stopping = false;
 
   const chromeThere = Effect.mapError(Effect.provideService(locate, InstalledChromes, chromes), ({ reason }): CatalogError => ({ _tag: "BrowserMissing", reason }));
 
@@ -172,6 +172,17 @@ const make = Effect.gen(function* () {
       changed.openUnsafe();
       return true;
     });
+
+  yield* Effect.addFinalizer(() =>
+    Effect.suspend(() => {
+      stopping = true;
+      return Effect.forEach(attempts.values(), (held) => moved(held, endedByEngine), { discard: true });
+    }),
+  );
+
+  const untilStopped = (work: Effect.Effect<void>) => Effect.catchCause(work, (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.failCause(cause)));
+
+  const chromesEnded = Effect.suspend(() => (stopping ? untilStopped(Effect.interruptible(Effect.never)) : Effect.void));
 
   const heldOf = (attempt: string) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) => {
@@ -209,7 +220,7 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const made = yield* saved.prepare(integration);
             prepared = made;
-            yield* Effect.addFinalizer(() => Effect.andThen(leases.retire(key), logged("The end of a sign-in could not be stored", saved.abandon(made.attempt))));
+            yield* Effect.addFinalizer(() => Effect.andThen(Effect.andThen(untilStopped(leases.retire(key)), chromesEnded), logged("The end of a sign-in could not be stored", saved.abandon(made.attempt))));
             yield* candidates.hold({ ...made, account: key });
           }),
         ),
@@ -286,18 +297,26 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const stepsOf = (held: Held, way: Way) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        while (!isOver(held)) {
+          const publishes = held.state._tag === "Publishing";
+          const event = yield* Effect.catch(eventOf(held, way, restore), (error) => Effect.succeed(refused(error)));
+          yield* moved(held, publishes ? event : yield* way.event(event));
+        }
+      }),
+    );
+
   const run = (held: Held, way: Way) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const scope = yield* Scope.make();
-        const steps = Effect.gen(function* () {
-          while (!isOver(held)) {
-            const publishes = held.state._tag === "Publishing";
-            const event = yield* Effect.catch(eventOf(held, way, restore), (error) => Effect.succeed(refused(error)));
-            yield* moved(held, publishes ? event : yield* way.event(event));
-          }
-        });
-        const exit = yield* Effect.exit(Scope.provide(steps, scope));
+        const steps = yield* Effect.forkChild(Scope.provide(stepsOf(held, way), scope));
+        yield* Deferred.succeed(held.steps, steps);
+        yield* Effect.exit(restore(Fiber.await(steps)));
+        yield* Fiber.interrupt(steps);
+        const exit = yield* Fiber.await(steps);
         if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
           yield* Effect.logError(`A sign-in ended with a defect: ${described(Cause.squash(exit.cause))}.`);
           yield* moved(held, refused({ _tag: "OutcomeUnknown" }));
@@ -315,7 +334,7 @@ const make = Effect.gen(function* () {
         const held: Held = {
           attempt: Bun.randomUUIDv7(),
           target,
-          work: Deferred.makeUnsafe(),
+          steps: Deferred.makeUnsafe(),
           finished: Latch.makeUnsafe(),
           state: { _tag: "Preparing", purpose: target.kind },
           changed: Latch.makeUnsafe(),
@@ -324,10 +343,7 @@ const make = Effect.gen(function* () {
         const former = formerOf(target);
         attempts.set(held.attempt, held);
         const way = target.kind === "add" ? adding(held.attempt, target, former) : repairing(target, former);
-        const working = Effect.flatMap(Effect.forkIn(run(held, way), beside), (fiber) => {
-          fiber.addObserver(() => held.finished.openUnsafe());
-          return Deferred.succeed(held.work, fiber);
-        });
+        const working = Effect.map(leases.fork(way.key, run(held, way)), (fiber) => fiber.addObserver(() => held.finished.openUnsafe()));
         return Effect.andThen(working, seen(held));
       }),
     );
@@ -390,7 +406,7 @@ const make = Effect.gen(function* () {
     });
 
   const stopped = (held: Held, by: "caller" | "engine") =>
-    Effect.flatMap(moved(held, { _tag: "Cancel", by }), (moves) => (moves ? Effect.asVoid(Effect.forkIn(Effect.flatMap(Deferred.await(held.work), Fiber.interrupt), beside)) : Effect.void));
+    Effect.flatMap(moved(held, { _tag: "Cancel", by }), (moves) => (moves ? Effect.asVoid(Effect.forkDetach(Effect.flatMap(Deferred.await(held.steps), Fiber.interrupt))) : Effect.void));
 
   const ended: Connects["ended"] = (account) =>
     Effect.suspend(() => {
