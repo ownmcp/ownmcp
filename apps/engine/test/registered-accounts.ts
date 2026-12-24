@@ -33,7 +33,7 @@ const signedInAs = (personOf: (account: string) => string) => {
 
 const recipes = Layer.succeed(Recipes)({ ids: () => [...fixtureRecipes.keys()], of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.some(fixtureLogo) });
 
-const enrolmentWith = (lease: AccountLease["Service"]): Enrolment => Layer.mergeAll(
+export const enrolmentWith = (lease: AccountLease["Service"]): Enrolment => Layer.mergeAll(
   signedInAs((account) => account),
   recipes,
   Layer.succeed(AccountLease)(lease),
