@@ -38,4 +38,4 @@ const handlers = notes.toLayer(notes.of({ "notes count": count, "notes add": add
 
 const surface = Layer.succeed(RpcSurface)((duplex) => serveGroup(notes)(duplex).pipe(Effect.provide(handlers)));
 
-await runEngine(makeToolbox({ tools: [toolOf(notesCount, count), toolOf(notesAdd, add)], resources: [] }), writeGrace, surface, actionCommands(notes, callEngine(notes)));
+await runEngine(makeToolbox({ tools: [toolOf(notesCount, count), toolOf(notesAdd, add)] }), writeGrace, surface, actionCommands(notes, callEngine(notes)));

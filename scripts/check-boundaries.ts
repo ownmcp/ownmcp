@@ -98,7 +98,7 @@ export const line: Line = {
   layers: {
     "apps/engine": {
       imports: {
-        ...workspace("actions", "browser", "contracts", "core", "format", "front", "icu", "mirror", "protocol"),
+        ...workspace("actions", "browser", "contracts", "core", "format", "front", "icu", "mirror", "protocol", "views"),
         ...effect("", "ai", "cli", "devtools", "net", "process", "reactivity", "rpc", "socket", "sql"),
         "@effect/platform-bun/BunServices": "4.2.0",
         "clockworktz/tzdb": "1.0.2",
@@ -132,7 +132,7 @@ export const line: Line = {
     "packages/sqlcipher": { ...none, imports: {}, builtins: ["node:crypto", "node:fs/promises", "node:os", "node:path"] },
     "packages/views": {
       ...none,
-      imports: workspace("format"),
+      imports: { ...workspace("format"), ...effect("") },
       builtins: ["node:crypto", "node:path"],
       build: { typescript: { pin: "6.0.3", files: ["packages/views/generate-style-keys.ts"] } },
     },

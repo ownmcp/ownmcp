@@ -175,7 +175,7 @@ describe("settings setters", () => {
   });
 
   test("an MCP call of a setter without expectedRevision returns InputInvalid at that path with the show read through the front and dispatches nothing, and a wrong type returns no read", async () => {
-    const toolbox = await Effect.runPromise(Effect.provide(Effect.flatMap(actionTools, (tools) => makeToolbox({ tools, resources: [] })), seams));
+    const toolbox = await Effect.runPromise(Effect.provide(Effect.flatMap(actionTools, (tools) => makeToolbox({ tools })), seams));
     let dispatched = 0;
     const front: Front = {
       identity: { name: "test", version: "1.0.0" },

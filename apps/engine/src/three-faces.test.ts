@@ -200,6 +200,7 @@ describe("one declared read and write on every face", () => {
           inputSchema: { type: "object", properties: note, required: ["text", "at"], additionalProperties: false },
           outputSchema: { type: "object", properties: { number: { type: "string" }, ...note }, required: ["number", "text", "at"], additionalProperties: false },
           annotations: writes,
+          _meta: { ui: { visibility: ["model"] } },
         },
       ],
       handled: ["notes count {}"],
