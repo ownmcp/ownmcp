@@ -6,7 +6,7 @@ import { rereads, waitingText } from "$lib/current.ts";
 import { allowEngineFront, engine, enginePhases, openedEngine } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
 import { answered, begun, cancelling, cooled, coolsUntil, type FollowEnd, followed, type Known, type Listed, noted, nothingKnown, phaseOf, read, refused, shownSignIn, signInOf, type Started, startedBetween, type Target, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
-import { forgetDeletion } from "./deletion-run.ts";
+import { forgetEnded } from "./deletion-run.ts";
 import { takingTurn } from "./pages/reads.ts";
 
 const store = Effect.runSync(SubscriptionRef.make(nothingKnown));
@@ -79,7 +79,7 @@ const showsInList = (end: FollowEnd) => (end._tag === "Answer" ? end.answer.stat
 
 const arrived = (attempt: string, end: FollowEnd) =>
   Effect.gen(function* () {
-    if (end._tag === "Answer" && end.answer.state === "connected") yield* forgetDeletion(end.answer.account);
+    if (end._tag === "Answer" && end.answer.state === "connected") yield* forgetEnded(end.answer.account);
     if (showsInList(end)) yield* Effect.ignore(readAccounts);
     yield* change((held) => followed(held, attempt, end));
   });

@@ -36,6 +36,7 @@ const ShowWindow = Command.make("ownmcp/ShowWindow", { args: { attempt: Schema.S
 export const openers = {
   header: "[data-part=add] button",
   page: "[data-slot=empty] button",
+  add: "[data-slot=empty] button, [data-part=add] button",
   step: (account: string | null, integration: string) => `[data-sign-in="${CSS.escape(account ?? `new ${integration}`)}"] button`,
   more: (account: string) => `[data-account="${CSS.escape(account)}"] [data-part=more] button, header [data-part=more] button`,
 };
@@ -46,7 +47,7 @@ const frame = Effect.promise(() => new Promise((done) => requestAnimationFrame(d
 
 const framesForFocus = 120;
 
-const FocusAfterSignIn = Command.make("ownmcp/FocusAfterSignIn", { args: { opener: Schema.String, account: Schema.NullOr(Schema.String) } }, ({ opener, account }) =>
+export const FocusAfterSignIn = Command.make("ownmcp/FocusAfterSignIn", { args: { opener: Schema.String, account: Schema.NullOr(Schema.String) } }, ({ opener, account }) =>
   Effect.gen(function* () {
     const own = account === null ? [] : [openers.step(account, ""), `[data-account="${CSS.escape(account)}"] a`, "[data-part=use]"];
     yield* frame;

@@ -44,6 +44,8 @@ export const settleDeletions = (connected: ReadonlySet<string>, asked: number) =
 
 export const forgetDeletion = (account: string) => keeping((deletion, other) => (other === account && deletion.step !== "deleting" ? null : deletion));
 
+export const forgetEnded = (account: string) => keeping((deletion, other) => (other === account && (deletion.step === "stopped" || deletion.step === "answered") ? null : deletion));
+
 const forgetStopped = (account: string) => keeping((deletion, other) => (other === account && deletion.step === "stopped" ? null : deletion));
 
 export const deletionOf = (account: string) => Stream.ensuring(Stream.changes(Stream.map(SubscriptionRef.changes(deletions), (all) => all.get(account) ?? null)), forgetStopped(account));

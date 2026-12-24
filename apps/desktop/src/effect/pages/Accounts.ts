@@ -13,7 +13,7 @@ import { AtSignIcon } from "../icons.ts";
 import { Logo } from "../logo.ts";
 import { AccountMenu, menuStep, RemovalContent, RemovalStep } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
-import { AddAccount, AskSignIn, DismissSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
+import { AddAccount, AskSignIn, DismissSignIn, FocusAfterSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
 import { Button } from "../ui/button.ts";
 import { Dialog } from "../ui/dialog.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
@@ -132,6 +132,8 @@ const lines = (known: Known): ReadonlyArray<Line> => {
   return shown;
 };
 
+const rowName = ({ integration, account }: Target) => account ?? `new ${integration}`;
+
 const needsSignIn = ({ account }: Line) => account?.state === "signedOut" || account?.state === "checkpoint";
 
 const stateOf = ({ account, signIn }: Line, removing: ReadonlyArray<string>): ShownState => {
@@ -174,7 +176,8 @@ export const AccountsNoDeps = Html.component({
         step: accounts.some(({ selector, state }) => selector === asked && removable(state)) ? step : "closed",
       });
       const row = accounts.find((held) => held.selector === focused?.account && ((focused.part === "step" && !hasStep(known, held)) || (focused.part === "more" && !removable(held.state)) || (focused.part === "about" && signInFor(known, { integration: held.integration, account: held.selector }) === null)));
-      return row === undefined ? evolved : evolved.run(HtmlCommand.focus(Row.at(row.selector), () => AccountsMessage.FocusedRow()));
+      if (row !== undefined) return evolved.run(HtmlCommand.focus(Row.at(row.selector), () => AccountsMessage.FocusedRow()));
+      return focused === null || lines(known).some(({ target }) => rowName(target) === focused.account) ? evolved : evolved.run(FocusAfterSignIn.make({ opener: openers.add, account: null }).pipe(Command.asNoop));
     };
     return AccountsMessage.match(message, {
       Changed: ({ known, focused }) => listed(known, focused, {}),
@@ -260,11 +263,11 @@ export const AccountsNoDeps = Html.component({
           const over = signIn !== null && !isRunning(signIn);
           const cross = (size: "icon-sm" | "icon-xs", label: string) =>
             Button(h, { variant: "ghost", size, onPress: AccountsMessage.ClickedForget({ target }) }).attr("aria-label", label).children(Icon(h, XIcon));
-          return h.li.key(account?.selector ?? `new ${target.integration}`).attr("data-account", account?.selector).class("relative flex flex-col gap-1 px-4 py-2.5").children(
+          return h.li.key(rowName(target)).attr("data-account", rowName(target)).class("relative flex flex-col gap-1 px-4 py-2.5").children(
             h.div.class("flex min-h-11 items-center gap-3").children(
               account === null ? h.div.class(nameClass).children(...name) : linked(account.selector),
               h.div.class("flex shrink-0 flex-col-reverse items-end gap-1 self-start @2xl:flex-row @2xl:items-center @2xl:gap-3 @2xl:self-auto").children(
-                h.div.attrs({ "data-part": "step", "data-sign-in": target.account ?? `new ${target.integration}` }).class("flex justify-end @2xl:min-w-30").children(
+                h.div.attrs({ "data-part": "step", "data-sign-in": rowName(target) }).class("flex justify-end @2xl:min-w-30").children(
                   next === null
                     ? null
                     : h.span.class("relative").children(
