@@ -28,6 +28,10 @@ const lose = (root: string, store: Store) => fs.renameSync(fileOf(root, store), 
 
 const besides = (root: string, store: Store) => fs.readdirSync(path.dirname(fileOf(root, store))).filter((name) => name.startsWith(path.basename(fileOf(root, store))));
 
+const openFilesMove = process.platform !== "win32";
+
+const times = openFilesMove ? (["at the start", "while the engine runs"] as const) : (["at the start"] as const);
+
 const missing = (store: Store) => ({ _tag: "StoreMissing", store }) as const;
 
 const answering = (target: Parameters<typeof actionOver>[0]) => async (name: string, input: object): Promise<unknown> => {
@@ -125,7 +129,7 @@ const usesOf = (store: Store, state: State) => {
 };
 
 describe("a store that is missing beside an account", () => {
-  const cases = stores.flatMap((store) => (Object.keys(states) as ReadonlyArray<State>).flatMap((state) => (["at the start", "while the engine runs"] as const).map((when) => [store, state, when] as const)));
+  const cases = stores.flatMap((store) => (Object.keys(states) as ReadonlyArray<State>).flatMap((state) => times.map((when) => [store, state, when] as const)));
 
   test.each(cases)("%s, beside a %s account, gone %s: each call that needs it says so, nothing reaches the site, and no file comes in its place", async (store, state, when) => {
     const { root, account } = await worldOf(state);
@@ -187,7 +191,7 @@ test("a device without an account gets its stores from the first sign-in and non
 describe("a store whose file comes back", () => {
   const back = { moved: (aside: string, file: string) => fs.renameSync(aside, file), copied: (aside: string, file: string) => fs.copyFileSync(aside, file) } as const;
 
-  const cases = stores.flatMap((store) => [[store, "at the start", "moved"], [store, "at the start", "copied"], [store, "while the engine runs", "moved"]] as const);
+  const cases = stores.flatMap((store) => [...times.map((when) => [store, when, "moved"] as const), [store, "at the start", "copied"] as const]);
 
   test.each(cases)("%s, gone %s and %s back, works without a restart, and the message leaves once", async (store, when, how) => {
     const { root, account } = await worldOf("connected");
@@ -202,7 +206,7 @@ describe("a store whose file comes back", () => {
     expect({ gone, answers, messages: engine.browser.site.mutations() }).toEqual({ gone: missing(store), answers: [receipt, receipt, "answered"], messages: 0 });
   });
 
-  test("the journal, gone while the engine runs and copied back, sends nothing until the restart, and then knows the message", async () => {
+  test.skipIf(!openFilesMove)("the journal, gone while the engine runs and copied back, sends nothing until the restart, and then knows the message", async () => {
     const { root, account } = await worldOf("connected");
     const engine = await signInEngine(root);
     const first = tagIn(await engine.ask("tool call", send(account, "i-2", "again")));
@@ -284,7 +288,7 @@ describe("storage renew", () => {
     expect({ answers, register, same: Bun.deepEquals(bytes(), before) }).toEqual({ answers: ["InputInvalid", "InputInvalid", "InputInvalid"], register: false, same: true });
   });
 
-  test("creates no journal for one that went missing while the engine ran, and the same intent sends nothing until the restart, the renewal and the reset of the limits", async () => {
+  test.skipIf(!openFilesMove)("creates no journal for one that went missing while the engine ran, and the same intent sends nothing until the restart, the renewal and the reset of the limits", async () => {
     const { root, account } = await worldOf("connected");
     const engine = await signInEngine(root);
     await engine.ask("tool call", send(account, "i-2", "again"));

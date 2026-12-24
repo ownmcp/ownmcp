@@ -2908,6 +2908,9 @@
                 "enum": [
                   "absent"
                 ]
+              },
+              "journalSince": {
+                "type": "string"
               }
             },
             "required": [
@@ -2972,6 +2975,9 @@
               ],
               "additionalProperties": false
             }
+          },
+          "journalSince": {
+            "type": "string"
           }
         },
         "required": [
@@ -11884,7 +11890,7 @@
   },
   "breaking": {
     "base": "sha256:d06a7df22408faf204b6db837a58f78fe7d2e50a884ba2774ef102cc658f2d23",
-    "candidate": "sha256:082a07e92f27d0b305b3b599b5ed34108f88c6afbeef92db0700f3dc18c025de",
+    "candidate": "sha256:3c549a691a228c5e516cec7996c793892f7d3f4798c4d5f2bde741905b72fb87",
     "names": [
       "activity device"
     ]

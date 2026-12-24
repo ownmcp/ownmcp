@@ -124,7 +124,7 @@ describe("the attempt read", () => {
   test("says since when the journal knows writes, for an unused id and an unused attempt id alone, once it was started anew", () => {
     const { journal } = journalOf([[scope("k1"), committed]], { renewedAt: settledAt });
     const read = (request: AttemptRequest) => outcome(run(readAttempt(reading(current(owner, "readWrite")), request, journal)));
-    const unknown = { state: "absent", journalSince: DateTime.makeUnsafe(settledAt) };
+    const unknown = { state: "absent", journalSince: DateTime.makeUnsafe(settledAt) } as const;
     expect({ intent: read({ tool: send.name, account: "a1", intentId: "k9" }), attempt: read({ attemptId: "h9" }), known: read({ tool: send.name, account: "a1", intentId: "k1" }) }).toEqual({ intent: unknown, attempt: unknown, known: stated(committed) });
   });
 
