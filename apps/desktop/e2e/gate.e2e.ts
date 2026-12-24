@@ -189,6 +189,7 @@ test("a narrow window closes the sidebar sheet after the user picks an app", asy
 });
 
 test("a reopened message far down the list is rendered and takes the keyboard focus", async ({ page }) => {
+  await load(page, "/inbox");
   await page.locator('[role="option"]').first().focus();
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
@@ -202,6 +203,7 @@ test("a reopened message far down the list is rendered and takes the keyboard fo
 });
 
 test("a list scrolled away from the active row keeps one row in the tab order", async ({ page }) => {
+  await load(page, "/inbox");
   await expect(page.locator('[role="option"][data-id="m0001"]')).toHaveAttribute("tabindex", "0");
   await page.locator('[data-slot="virtual-list-viewport"]').evaluate((viewport) => viewport.scrollTo({ top: viewport.scrollHeight }));
   await expect(page.locator('[role="option"][data-id="m0500"]')).toBeVisible();
@@ -210,6 +212,7 @@ test("a list scrolled away from the active row keeps one row in the tab order", 
 });
 
 test("End reaches the last message again after the user scrolls back to the top", async ({ page }) => {
+  await load(page, "/inbox");
   await page.locator('[role="option"]').first().focus();
   await page.keyboard.press("End");
   await expect(page.locator('[role="option"][data-id="m0500"]')).toBeFocused();
@@ -223,6 +226,7 @@ test("End reaches the last message again after the user scrolls back to the top"
 
 for (const linked of ["m0003", "m0500"]) {
   test(`a deep link to ${linked} over a saved selection puts the linked message in the tab order`, async ({ page }) => {
+    await load(page, "/inbox");
     await page.locator('[role="option"][data-id="m0001"]').click();
     await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox/m0001");
     await page.addInitScript((id) => (window.ownmcpShell.links = [[1, `ownmcp://inbox/${id}`]]), linked);
@@ -464,7 +468,7 @@ const coldStart = async (page: Page, link: string) => {
     window.ownmcpShell.answering = false;
     window.ownmcpShell.links = [[1, link]];
   }, link);
-  await load(page, "/");
+  await load(page, "/inbox");
   await grantSend(page);
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
 };

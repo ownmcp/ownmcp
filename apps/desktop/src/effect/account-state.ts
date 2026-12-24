@@ -6,7 +6,7 @@ import { cn } from "./ui/utils.ts";
 
 export type AccountChange = "resume" | "pause" | "disconnect";
 
-export type ShownState = AccountState | "removing";
+export type ShownState = AccountState | "removing" | "signingIn" | "notConnected";
 
 const states: Readonly<Record<ShownState, { readonly word: string; readonly dot: string; readonly inUse: boolean | null }>> = {
   active: { word: "Connected", dot: "bg-success", inUse: true },
@@ -14,9 +14,23 @@ const states: Readonly<Record<ShownState, { readonly word: string; readonly dot:
   checkpoint: { word: "Check needed", dot: "bg-destructive", inUse: true },
   signedOut: { word: "Signed out", dot: "bg-destructive", inUse: true },
   disconnected: { word: "Disconnected", dot: "bg-muted-foreground", inUse: null },
+  signingIn: { word: "Signing in", dot: "bg-muted-foreground", inUse: null },
+  notConnected: { word: "Not connected", dot: "bg-muted-foreground", inUse: null },
   removing: { word: accountCopy.removingState, dot: "bg-muted-foreground", inUse: null },
   deleting: { word: "Deleting", dot: "bg-muted-foreground", inUse: null },
   unsupported: { word: "Not supported", dot: "bg-muted-foreground", inUse: null },
+};
+
+export type NextStep = "resume" | "signIn" | "open" | "connect";
+
+export const nextSteps: Readonly<Record<AccountState, NextStep | null>> = {
+  active: null,
+  paused: "resume",
+  checkpoint: "open",
+  signedOut: "signIn",
+  disconnected: "connect",
+  deleting: null,
+  unsupported: null,
 };
 
 export const inUse = (state: ShownState) => states[state].inUse;

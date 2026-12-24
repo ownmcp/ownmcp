@@ -585,8 +585,8 @@ test("Settings opens the access page of the desktop, and its saves write the des
 });
 
 const pages = [
-  { name: "Accounts", path: "/accounts", tags: ["account list", "integration actions"], content: (page: Page) => page.locator("[data-location]").getByText("alex-morgan", { exact: true }) },
-  { name: "an account", path: "/accounts/alex-morgan", tags: ["account list", "integration actions", "limit show", "schedule show"], content: (page: Page) => page.getByRole("region", { name: "Limits" }) },
+  { name: "Accounts", path: "/accounts", tags: ["account list", "integration list"], content: (page: Page) => page.locator("[data-location]").getByText("alex-morgan", { exact: true }) },
+  { name: "an account", path: "/accounts/alex-morgan", tags: ["account list", "integration list", "limit show", "schedule show"], content: (page: Page) => page.getByRole("region", { name: "Limits" }) },
   { name: "Assistants", path: "/assistants", tags: ["client list"], content: (page: Page) => page.getByRole("link", { name: /Claude Desktop/ }) },
   { name: "an assistant", path: "/assistant/claude-desktop", tags: ["client list", "client access"], content: (page: Page) => accountRow(page, "alex-morgan") },
   { name: "an integration of an assistant", path: "/assistant/claude-desktop/linkedin", tags: ["client list", "client access"], content: (page: Page) => page.getByRole("heading", { level: 2, name: "LinkedIn" }) },
@@ -618,8 +618,9 @@ const reads = (page: Page, tags: readonly string[]) =>
 
 for (const { name, path, tags, content } of pages) {
   const none = { refused: 0, read: tags.map(() => 0) };
-  const once = { refused: 0, read: tags.map(() => 1) };
-  const twice = { refused: 0, read: tags.map(() => 2) };
+  const each = tags.map((tag) => (tag === "account list" && !path.startsWith("/accounts") ? 2 : 1));
+  const once = { refused: 0, read: each };
+  const twice = { refused: 0, read: each.map((count) => 2 * count) };
 
   for (const [phase, text] of [
     ["starting", starting],
@@ -649,6 +650,7 @@ for (const { name, path, tags, content } of pages) {
       await running(page);
       await expect(content(page)).toBeVisible();
       await expect.poll(() => reads(page, tags)).toEqual(once);
+      await expect.poll(() => reads(page, ["integration list"])).toEqual({ refused: 0, read: [1] });
       await enter(page, phase);
       await waited(page);
       await expect(content(page)).toBeVisible();

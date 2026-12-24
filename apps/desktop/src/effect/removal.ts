@@ -2,13 +2,14 @@ import { Schema } from "effect";
 import type { Html } from "effect/ui/html";
 import type { Site } from "./access/contract.ts";
 import { accountCopy } from "./account-copy.ts";
+import { connectCopy } from "./connect-copy.ts";
 import { CircleMinusIcon } from "./icons.ts";
 import { Logo } from "./logo.ts";
 import { Button } from "./ui/button.ts";
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
 import { DropdownMenu } from "./ui/dropdown-menu.ts";
 import { Icon } from "./ui/icon.ts";
-import { MoreHorizontalIcon } from "./ui/icons.ts";
+import { MoreHorizontalIcon, RefreshCcwIcon } from "./ui/icons.ts";
 
 export const RemovalStep = Schema.Literals(["closed", "menu", "dialog"]);
 
@@ -18,16 +19,16 @@ export const menuStep = (step: RemovalStep, open: boolean): RemovalStep => (open
 
 export const AccountMenu = <Msg>(
   h: Html.H<Msg>,
-  { key, label, step, onOpenChange, onRemove }: { readonly key: string; readonly label: string; readonly step: RemovalStep; readonly onOpenChange: (open: boolean) => NoInfer<Msg>; readonly onRemove: NoInfer<Msg> },
+  { key, label, step, onOpenChange, onSignIn, onRemove }: { readonly key: string; readonly label: string; readonly step: RemovalStep; readonly onOpenChange: (open: boolean) => NoInfer<Msg>; readonly onSignIn: NoInfer<Msg> | null; readonly onRemove: NoInfer<Msg> },
 ) =>
   DropdownMenu(h, {
     key,
-    props: { open: step === "menu", items: [{ value: "remove", label: accountCopy.remove, icon: CircleMinusIcon }] },
+    props: { open: step === "menu", items: [...(onSignIn === null ? [] : [{ value: "signIn" as const, label: connectCopy.signInAgain, icon: RefreshCcwIcon }]), { value: "remove" as const, label: accountCopy.remove, icon: CircleMinusIcon }] },
     align: "end",
     class: "w-auto whitespace-nowrap",
     trigger: (element) => Button(h, { variant: "ghost", size: "icon-sm", element }).attr("aria-label", label).children(Icon(h, MoreHorizontalIcon)),
     onOpenChange,
-    onPick: () => onRemove,
+    onPick: (value) => (value === "signIn" && onSignIn !== null ? onSignIn : onRemove),
   });
 
 export const RemovalContent = <Msg>(

@@ -106,6 +106,7 @@ export const places = {
     again: 'You can select "Clear" to try again.',
     look: 'Some temporary files may already be cleared. The size next to "Clear" shows what is left, and clearing again is safe.',
   },
+  signIn: { failed: "", again: 'You can select "Try again".' },
   runTool: { failed: "This tool did not finish running.", again: 'You can select "Run" to try again.' },
 } as const satisfies Readonly<Record<string, Place>>;
 
@@ -117,7 +118,7 @@ export const resuming = (label: string): Place => ({
 
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 
-const timeOf = (until: DateTime.Utc) => {
+export const timeOf = (until: DateTime.Utc) => {
   const at = DateTime.toEpochMillis(until);
   return new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${clock(at)} on ${day.format(at)}`;
 };
