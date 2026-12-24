@@ -77,9 +77,6 @@ const helped = process.argv.find((argument) => argument.startsWith(helperOf));
 
 if (helped !== undefined) {
   const parent = Number(helped.slice(helperOf.length));
-  process.on("SIGTERM", () => {
-    if (mode !== "ignores-terminate") process.exit(0);
-  });
   const watch = setInterval(() => {
     if (!obedient) return;
     try {
@@ -126,8 +123,5 @@ if (helped !== undefined) {
       if (obedient) process.exit(0);
     },
   );
-  process.on("SIGTERM", () => {
-    if (mode !== "ignores-terminate") process.exit(0);
-  });
   setInterval(() => {}, 1000);
 }
