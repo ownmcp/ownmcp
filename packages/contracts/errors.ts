@@ -62,6 +62,7 @@ export const CatalogError = Schema.Union([
     BridgeIncompatible: {},
     ResultTooLarge: {},
     DesktopAppNotRunning: {},
+    InstallationUnavailable: {},
     CaptureUnavailable: {},
     AccountPaused: {},
     AccountRequired: { choices: Schema.optionalKey(Schema.Array(Schema.String)) },
@@ -79,7 +80,7 @@ export const CatalogError = Schema.Union([
     SessionUnavailable: {},
     UnicodeUnavailable: {},
     CarrierUnavailable: {},
-    StoreRefused: { reason: Schema.optionalKey(Schema.Literal("key_missing")) },
+    StoreRefused: { reason: Schema.optionalKey(Schema.Literals(["key_missing", "installation_unreadable"])) },
     AccountCheckpoint: {},
     RequestDenied: {},
     NameInUse: {},
@@ -135,6 +136,11 @@ const storageLimits: { readonly [L in Member<"StorageFull">["limit"]]: (store: s
   quota: (store) => `The disk quota that covers ${store} is reached. Free space under that quota or raise it; storage show lists the bytes of each store.`,
   pageCeiling: (store) => `${store} reached its configured page ceiling, and its volume may still have space. The store cannot grow past that ceiling; storage show lists its reusable bytes.`,
   cannotGrow: (store) => `${store} could not grow. Free space at its destination; storage show lists the space of each destination.`,
+};
+
+const storeReasons: { readonly [R in NonNullable<Member<"StoreRefused">["reason"]>]: string } = {
+  key_missing: "The key of this store is no longer on this device. Nothing was deleted, and a new try does not help.",
+  installation_unreadable: "The file named installation in OwnMCP's data folder cannot be read. Check that your user is allowed to read the file. If the file is damaged, you can delete it without losing your accounts or data, then connect your assistants again with ownmcp client connect.",
 };
 
 const configReasons: { readonly [R in Member<"InvalidConfig">["reason"]]: string } = {
@@ -197,6 +203,11 @@ export const catalog = {
   BridgeIncompatible: { code: "bridge_incompatible", summary: "The bridge of this integration is incompatible with its state.", next: repairIntegration },
   ResultTooLarge: { code: "result_too_large", summary: "The result is larger than the ceiling.", next: correctInput },
   DesktopAppNotRunning: { code: "desktop_app_not_running", summary: "OwnMCP does not answer. Open the app. If it is open, choose Restart engine in its settings.", next: askTheUser },
+  InstallationUnavailable: {
+    code: "installation_unavailable",
+    summary: "This assistant is set up for another installation of OwnMCP. Run `ownmcp client connect` for it and change its entry as shown.",
+    next: askTheUser,
+  },
   CaptureUnavailable: { code: "capture_unavailable", summary: "The capture store cannot record this action.", next: askTheUser },
   AccountPaused: { code: "account_paused", summary: "The account is paused.", next: askTheUser },
   AccountRequired: {
@@ -222,7 +233,7 @@ export const catalog = {
   StoreRefused: {
     code: "store_refused",
     summary: "OwnMCP cannot open a local store.",
-    details: (error) => engineText(error.reason === undefined ? "The store does not fit this version of ownmcp." : "The key of this store is no longer on this device. Nothing was deleted, and a new try does not help."),
+    details: (error) => engineText(error.reason === undefined ? "The store does not fit this version of ownmcp." : storeReasons[error.reason]),
     next: askTheUser,
   },
   AccountCheckpoint: { code: "account_checkpoint", summary: "The site holds the account at a security check that the user passes at the device.", next: askTheUser },
@@ -299,11 +310,23 @@ const quoted = (text: string) => JSON.stringify(text).replace(/[\u0085\u2028\u20
 
 export const reasonsOf = (error: CatalogError): ReadonlyArray<string> => explain(error).details.map(({ origin, text }) => (origin === "core" ? text : quoted(text)));
 
-export type ToolResultError = Exclude<CatalogError, { readonly _tag: "DesktopAppNotRunning" }>;
+export const toRefusal = (error: CatalogError) => {
+  const { summary, nextAction } = explain(error);
+  const { code } = catalog[error._tag];
+  return { message: [`${error._tag} (${code}): ${summary}`, ...reasonsOf(error)].join(" "), data: { code, nextAction } };
+};
+
+const outsideToolResults = ["DesktopAppNotRunning", "InstallationUnavailable"] as const;
+
+type OutsideToolResults = (typeof outsideToolResults)[number];
+
+export type ToolResultError = Exclude<CatalogError, { readonly _tag: OutsideToolResults }>;
 
 type ToolResultClass = ToolResultError["_tag"];
 
-const toolResultClasses = Record.keys(catalog).filter((errorClass): errorClass is ToolResultClass => errorClass !== "DesktopAppNotRunning");
+const toolResultClasses = Record.keys(catalog).filter((errorClass): errorClass is ToolResultClass => !outsideToolResults.some((outside) => outside === errorClass));
+
+export const isToolResultError = (error: CatalogError): error is ToolResultError => !outsideToolResults.some((outside) => outside === error._tag);
 
 const metaFields = <C extends ToolResultClass>(errorClass: C) => ({ class: Schema.Literal(errorClass), code: Schema.Literal(catalog[errorClass].code), nextAction: NextAction });
 

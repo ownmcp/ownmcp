@@ -3,6 +3,7 @@ import path from "node:path";
 import { Option, Schema } from "effect";
 import { build, buildDevelopment, developmentAllowlist, developmentEntry, engineEntry, executable, markedOutput } from "../build.ts";
 import { answering, buildEngine, isolatedEnvironment, type Message, onFinish, open, run, row, scratch, script, tracked, until, verdict, within } from "./harness.ts";
+import { stdioIn } from "./stdio-arguments.ts";
 
 const peerHost = "127.0.0.1";
 
@@ -160,7 +161,7 @@ await script(async () => {
   tracked(daemon.pid);
   const stderr = daemon.stderr.text();
   await until(() => answering(developmentEngine, env), 10_000, "The development daemon's answer");
-  const call = await run([developmentEngine, "stdio"], { env, stdin: session, timeoutMs: 10_000 });
+  const call = await run([developmentEngine, ...stdioIn(env)], { env, stdin: session, timeoutMs: 10_000 });
   const spanName = "tools/call ownmcp_status_show";
   let daemonConnection: Connection | undefined;
 

@@ -204,6 +204,11 @@ export const catalog: {
         readonly summary: "OwnMCP does not answer. Open the app. If it is open, choose Restart engine in its settings.";
         readonly next: () => NextAction;
     };
+    readonly InstallationUnavailable: {
+        readonly code: "installation_unavailable";
+        readonly summary: "This assistant is set up for another installation of OwnMCP. Run `ownmcp client connect` for it and change its entry as shown.";
+        readonly next: () => NextAction;
+    };
     readonly CaptureUnavailable: {
         readonly code: "capture_unavailable";
         readonly summary: "The capture store cannot record this action.";
@@ -323,7 +328,7 @@ export const catalog: {
         readonly summary: "OwnMCP cannot open a local store.";
         readonly details: (error: {
             readonly _tag: "StoreRefused";
-            readonly reason?: "key_missing";
+            readonly reason?: "key_missing" | "installation_unreadable";
         }) => readonly {
             readonly origin: "integration" | "caller" | "core" | "provider" | "unknown";
             readonly text: string;
@@ -478,6 +483,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly BridgeIncompatible: Schema.TaggedStruct<"BridgeIncompatible", {}>;
     readonly ResultTooLarge: Schema.TaggedStruct<"ResultTooLarge", {}>;
     readonly DesktopAppNotRunning: Schema.TaggedStruct<"DesktopAppNotRunning", {}>;
+    readonly InstallationUnavailable: Schema.TaggedStruct<"InstallationUnavailable", {}>;
     readonly CaptureUnavailable: Schema.TaggedStruct<"CaptureUnavailable", {}>;
     readonly AccountPaused: Schema.TaggedStruct<"AccountPaused", {}>;
     readonly AccountRequired: Schema.TaggedStruct<"AccountRequired", {
@@ -503,7 +509,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly UnicodeUnavailable: Schema.TaggedStruct<"UnicodeUnavailable", {}>;
     readonly CarrierUnavailable: Schema.TaggedStruct<"CarrierUnavailable", {}>;
     readonly StoreRefused: Schema.TaggedStruct<"StoreRefused", {
-        readonly reason: Schema.optionalKey<Schema.Literal<"key_missing">>;
+        readonly reason: Schema.optionalKey<Schema.Literals<readonly ["key_missing", "installation_unreadable"]>>;
     }>;
     readonly AccountCheckpoint: Schema.TaggedStruct<"AccountCheckpoint", {}>;
     readonly RequestDenied: Schema.TaggedStruct<"RequestDenied", {}>;
@@ -628,6 +634,9 @@ export const invalidInput: (error: Schema.SchemaError) => Member<"InputInvalid">
 export const invalidInputFor: (revisionRead: SettingsRead | undefined) => (error: Schema.SchemaError) => Member<"InputInvalid">;
 
 // @public (undocumented)
+export const isToolResultError: (error: CatalogError) => error is ToolResultError;
+
+// @public (undocumented)
 export const JsonPointer: Schema.String;
 
 // @public (undocumented)
@@ -694,8 +703,41 @@ export type ToolResult = {
 
 // @public (undocumented)
 export type ToolResultError = Exclude<CatalogError, {
-    readonly _tag: "DesktopAppNotRunning";
+    readonly _tag: OutsideToolResults;
 }>;
+
+// @public (undocumented)
+export const toRefusal: (error: CatalogError) => {
+    message: string;
+    data: {
+        code: "signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "attempt_rejected" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "desktop_app_not_running" | "installation_unavailable" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "not_saved" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy" | "account_mismatch" | "identity_unverified" | "account_limit_reached" | "browser_missing" | "receipt_unavailable";
+        nextAction: {
+            readonly kind: "sign_in_again";
+        } | {
+            readonly kind: "correct_input";
+        } | {
+            readonly until: DateTime.Utc;
+            readonly untilOrigin: "integration" | "caller" | "core" | "provider" | "unknown";
+            readonly kind: "wait_until";
+        } | {
+            readonly kind: "repair_integration";
+        } | {
+            readonly kind: "check_outcome";
+        } | {
+            readonly kind: "call_again";
+        } | {
+            readonly kind: "ask_the_user";
+        } | {
+            readonly kind: "ask_before_new_attempt";
+            readonly after?: DateTime.Utc;
+        } | {
+            readonly kind: "unlock_keyring";
+        } | {
+            readonly read: "schedule show" | "limit show" | "client access";
+            readonly kind: "read_current_settings";
+        };
+    };
+};
 
 // @public (undocumented)
 export const toToolResult: (error: ToolResultError) => ToolResult;
