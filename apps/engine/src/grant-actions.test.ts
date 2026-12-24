@@ -14,7 +14,7 @@ import { accountsOf, layerNoAccounts, layerNoPlatform } from "../test/admission-
 import { noEdit, regranted } from "../test/grants.ts";
 import { fixtureRecipe } from "../test/platform-engine.ts";
 import { Installed, type Known } from "./accounts.ts";
-import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
+import { Accounts, type AdmissionServices, PlatformTools, WriteJournal, WrittenTools } from "./admission.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { makeToolbox } from "./tools.ts";
 
@@ -477,6 +477,93 @@ describe("the attempts of an account that left as the last one of its site", () 
       writer: ["committed", "committed", 1],
       reader: ["GrantDenied", "GrantDenied", "GrantDenied"],
       other: ["GrantDenied", "GrantDenied", "GrantDenied"],
+    });
+  });
+});
+
+describe("the attempts of a write that the integration of its account does not offer now", () => {
+  const gone = { kind: "account", account: "gone", integration: "gone-site" } as const;
+  const kept = { kind: "account", account: "kept", integration: "kept-site" } as const;
+  const tool = "send_message";
+  const unclear: AttemptRecord = { state: "maybe_committed", retry: "check_first" };
+  const offeredBy = ({ integration }: Resource, effect: CurrentTool["effect"] = "write"): CurrentTool => ({ name: tool, effect, integration });
+  const wroteOn =
+    (...accounts: ReadonlyArray<string>): WrittenTools =>
+    (scope, asked) =>
+      Effect.succeed(scope === "default" ? [] : asked.flatMap((account) => (accounts.includes(account) ? [{ account, tool }] : [])));
+  const seamsOf = (accounts: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>, written: WrittenTools) =>
+    Layer.mergeAll(
+      accountsOf(accounts),
+      Layer.succeed(PlatformTools)({ current: Effect.succeed(tools) }),
+      Layer.succeed(WriteJournal)({
+        find: () => Effect.succeed(Option.some({ tool, record: unclear, settledAt })),
+        resolve: (_, account) => Effect.succeed(Option.some({ tool, record: unclear, settledAt, account })),
+        list: () => Effect.succeed([{ attemptId: "h1", state: "maybe_committed" as const }]),
+      }),
+      Layer.succeed(WrittenTools)(written),
+    );
+  const entry = (resource: Resource, level: Level = "readWrite", exceptions: ReadonlyArray<string> = []): Entry => ({ ...resource, level, exceptions });
+  const read = (caller: ActionCaller, seams: ReturnType<typeof seamsOf>, accounts: ReadonlyArray<string>, grant: Partial<Grant> = {}) =>
+    served(store(), caller, seams, (client) =>
+      Effect.gen(function* () {
+        if (caller._tag === "Profile") yield* regranted({ principal: stdio(caller.profile), selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [entry(gone), entry(kept)], ...grant });
+        const answers: { [account: string]: ReadonlyArray<string> } = {};
+        for (const account of accounts) {
+          const shown = yield* Effect.forEach([{ tool, account, intentId: "i-1" }, { attemptId: account }], (request) => Effect.result(client["attempt show"](request)));
+          const listed = yield* Effect.result(client["attempt list"]({ tool, account }));
+          answers[account] = [...shown.map((result) => (Result.isSuccess(result) ? result.success.state : result.failure._tag)), Result.isSuccess(listed) ? listed.success.attempts.map(({ state }) => state).join() : listed.failure._tag];
+        }
+        return answers;
+      }),
+    );
+  const every = (answer: string) => [answer, answer, answer];
+  const callers = [owner, actingAs("work")];
+
+  test("stay readable with their unclear outcome when another site offers the same name, in both orders, for the owner and for the client that wrote", async () => {
+    const answers = [];
+    for (const caller of callers)
+      for (const accounts of [[gone, kept], [kept, gone]])
+        for (const written of [wroteOn("gone", "kept"), wroteOn("kept", "gone")]) answers.push(await read(caller, seamsOf(accounts, [offeredBy(kept)], written), ["gone", "kept"]));
+    expect(answers).toEqual(Array.from({ length: 8 }, () => ({ gone: every("maybe_committed"), kept: every("maybe_committed") })));
+  });
+
+  test("give no right to a site that offers the same name as a read and that the client never wrote on, and stay readable where their own site made the name a read", async () => {
+    const answers = [];
+    for (const caller of callers) answers.push([await read(caller, seamsOf([gone, kept], [offeredBy(kept, "read")], wroteOn("gone")), ["gone", "kept"]), await read(caller, seamsOf([kept], [offeredBy(kept, "read")], wroteOn("kept")), ["kept"])]);
+    expect(answers).toEqual(callers.map(() => [{ gone: every("maybe_committed"), kept: every("GrantDenied") }, { kept: every("maybe_committed") }]));
+  });
+
+  test("answer GrantDenied to a client that only reads there, that never wrote there, whose grant takes the tool out, or that keeps new tools off and never knew the name", async () => {
+    const seams = seamsOf([gone], [], wroteOn("gone"));
+    const work = (grant: Partial<Grant>) => read(actingAs("work"), seams, ["gone"], grant);
+    expect({
+      reads: await work({ entries: [entry(gone, "read")] }),
+      hidden: await work({ entries: [] }),
+      excepted: await work({ entries: [entry(gone, "readWrite", [tool])] }),
+      unknown: await work({ newTools: "off" }),
+      known: await work({ newTools: "off", known: [tool] }),
+      other: await read(actingAs("default"), seams, ["gone"]),
+    }).toEqual({
+      reads: { gone: every("GrantDenied") },
+      hidden: { gone: every("GrantDenied") },
+      excepted: { gone: every("GrantDenied") },
+      unknown: { gone: every("GrantDenied") },
+      known: { gone: every("maybe_committed") },
+      other: { gone: every("GrantDenied") },
+    });
+  });
+
+  test("are looked up by their old names only where the tools of today give no right", async () => {
+    const seams = seamsOf([kept], [offeredBy(kept)], () => Effect.fail({ _tag: "StoreLocked" }));
+    expect([await read(owner, seams, ["kept"]), await read(actingAs("work"), seams, ["kept"])]).toEqual(callers.map(() => ({ kept: every("maybe_committed") })));
+  });
+
+  test("answer the error of the store when it cannot be read, but GrantDenied to a client without write access", async () => {
+    const seams = seamsOf([gone], [], () => Effect.fail({ _tag: "StoreLocked" }));
+    expect({ owner: await read(owner, seams, ["gone"]), writer: await read(actingAs("work"), seams, ["gone"]), reader: await read(actingAs("work"), seams, ["gone"], { entries: [entry(gone, "read")] }) }).toEqual({
+      owner: { gone: every("StoreLocked") },
+      writer: { gone: every("StoreLocked") },
+      reader: { gone: every("GrantDenied") },
     });
   });
 });

@@ -20,7 +20,7 @@ import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Sema
 import { type SqlClient, SqlError } from "effect/sql";
 import { type Deletions, deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
-import { WriteJournal } from "./admission.ts";
+import { type Written, WriteJournal, WrittenTools } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
 import { described, isStorageFull, type JournalServices, layerMirror, lostOnceSeen, Mirror, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror, storeLockedBy } from "./daemon.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
@@ -261,6 +261,17 @@ const adapterOf = (device: Device, resume: Effect.Effect<void, StorageFull>): Wr
   };
 };
 
+const writtenIn = (device: Device, resume: Effect.Effect<void, StorageFull>): WrittenTools => {
+  const lookup = lookupIn(device, resume);
+  return (scope, accounts) =>
+    lookup<ReadonlyArray<Written>>([], (journal) =>
+      Effect.forEach(accounts, (account) => Effect.map(journal.writtenTools(account, scope), (tools) => tools.map((tool) => ({ account, tool })))).pipe(
+        Effect.map((written) => written.flat()),
+        Effect.mapError(() => outcomeUnknown),
+      ),
+    );
+};
+
 const fencesOf =
   (device: Device): FenceCheck =>
   (rows) =>
@@ -411,6 +422,7 @@ export const layerPlatform = (place: MirrorPlace) =>
         Context.add(SettingsFile, configuring),
         Context.add(DispatchJournal, dispatching),
         Context.add(WriteJournal, adapterOf(device, resume)),
+        Context.add(WrittenTools, writtenIn(device, resume)),
         Context.add(MirrorAnswers, {
           get: (account, entity, key) => answersOr(({ answers }) => answers.get(account, entity, key), unfilled.get(account, entity, key)),
           update: (account, entity, key, next) => answersOr(({ answers }) => answers.update(account, entity, key, next), unfilled.update(account, entity, key, next)),

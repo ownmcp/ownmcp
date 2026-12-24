@@ -780,6 +780,30 @@ describe("the attempt record", () => {
     );
   });
 
+  test("the written tools of an account in one scope are each write tool once, without a read, a row that names no tool, another scope or another account", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const writes: ReadonlyArray<Parameters<typeof writeOf>[0]> = [{}, {}, { tool: "message_post" }, { tool: "unnamed" }, { tool: "profile_edit", scope: "profile-2" }, { tool: "post_delete", account: "account-b" }];
+                for (const [at, named] of writes.entries()) yield* committed(journal, (yield* journal.admit(budgetOf(), writeOf({ intent: `w${at}`, identity: `w${at}`, ...named }))).claim.id);
+                yield* journal.admit(budgetOf(), readOf());
+              }),
+            fresh,
+          );
+          yield* withSql(file, journalMigrations, (sql) => sql`UPDATE claim SET tool = NULL WHERE tool = 'unnamed'`);
+          const written = yield* withJournal(file, (journal) =>
+            Effect.all([journal.writtenTools("account-a", "profile-1"), journal.writtenTools("account-a", "profile-2"), journal.writtenTools("account-b", "profile-1"), journal.writtenTools("account-b", "profile-2")]),
+          );
+          expect(written).toEqual([["message_post", "message_send"], ["profile_edit"], ["post_delete"], []]);
+        }),
+      ),
+    );
+  });
+
   test("a write released before its send or stopped before the site is claimed anew under its intent or its repeat, and every other write under an intent stays the one claim", async () => {
     await scratch((file) =>
       runAt(

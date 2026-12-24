@@ -530,6 +530,9 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         }),
     );
 
+  const writtenTools = (account: string, scope: string) =>
+    Effect.map(sql<{ readonly tool: string }>`SELECT DISTINCT tool FROM claim WHERE account = ${account} AND scope = ${scope} AND effect = 'write' AND tool IS NOT NULL ORDER BY tool`, (rows) => rows.map(({ tool }) => tool));
+
   const marked = (claim: string, occurrence: Occurrence | undefined, tool: string | undefined) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -737,7 +740,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       (rows) => rows.map(({ account, entity, epoch, open }) => ({ account, entity, epoch, open: open === 1 })),
     );
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, coolDown, cooled, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, coolDown, cooled, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

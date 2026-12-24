@@ -19,7 +19,7 @@ import { ClientConfigurator, type Configurator, readersOf } from "./clients/conf
 import { installedClients } from "./clients/detect.ts";
 import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
-import { fencedOverKnown } from "./policy.ts";
+import { readingWrites } from "./policy.ts";
 import { exportSettings, importSettings } from "./portable-settings.ts";
 import { type ActionCaller, actionCaller, desktop, type Entries, opensNothing, owner, Principal, Profiles, type Returning, stdio } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
@@ -257,14 +257,14 @@ const handlers = {
   "attempt show": (request) =>
     Effect.gen(function* () {
       yield* accountsRead;
-      const fenced = yield* fencedOverKnown(yield* Principal);
-      return yield* readAttempt(fenced, request, yield* WriteJournal);
+      const journal = yield* WriteJournal;
+      return yield* readingWrites(yield* Principal, (fenced) => readAttempt(fenced, request, journal));
     }),
   "attempt list": ({ tool, account, limit }) =>
     Effect.gen(function* () {
       yield* accountsRead;
-      const fenced = yield* fencedOverKnown(yield* Principal);
-      return { attempts: yield* listAttempts(fenced, { tool, account, limit: limit ?? 20 }, yield* WriteJournal) };
+      const journal = yield* WriteJournal;
+      return { attempts: yield* readingWrites(yield* Principal, (fenced) => listAttempts(fenced, { tool, account, limit: limit ?? 20 }, journal)) };
     }),
   "tool call": (request) => Principal.use((caller) => runTool(caller, request)),
   "catalog list": () => listTools(desktop),

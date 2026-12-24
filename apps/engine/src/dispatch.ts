@@ -4,7 +4,7 @@ import type { ToolResultError } from "@ownmcp/contracts/errors";
 import { markOf } from "@ownmcp/core/account";
 import { type Binding, type Dispatched, type DispatcherOf, layerDispatch, makeSession, type Settings, SettingsUnavailable, type WhileOpen } from "@ownmcp/core/dispatcher";
 import { AccountMarked, AccountPaused, ConnectionReplaced, ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
-import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
+import { type Authorities, authorize, type Fenced, grantDenied, idOf, resourceLevel, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { said } from "@ownmcp/core/log";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
@@ -14,7 +14,7 @@ import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Context, Deferred, type Duration, Effect, Exit, Fiber, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
 import { AccountTurns } from "./account-turns.ts";
-import { AccountRegistry, AccountSource, type Enrolled } from "./accounts.ts";
+import { AccountRegistry, AccountSource, type Enrolled, Installed } from "./accounts.ts";
 import { type Offer, Offered } from "./offered.ts";
 import { DispatchJournal } from "./platform.ts";
 import { connectionFor, fencedFor, fencedOverKnown, principalFor } from "./policy.ts";
@@ -71,6 +71,8 @@ export const PlatformDispatcher = Context.Reference<Platform>("ownmcp/engine/Pla
 
 const storeLocked: ToolResultError = { _tag: "StoreLocked" };
 
+const recipeRemoved: ToolResultError = { _tag: "RecipeRemoved" };
+
 const compiled = (recipe: CompiledRecipe, account: string, device: string, subject: string | undefined) =>
   Result.match(compileRecipe(recipe, { account, device, generation: 0, subject }), {
     onSuccess: Effect.succeed,
@@ -96,6 +98,8 @@ const definitionsIn = (offers: ReadonlyArray<Offer>) => offers.flatMap(({ tools 
 
 const choicesOf = (current: Authorities, tool: string) =>
   current.accounts.flatMap((resource) => (resource.kind === "account" && Result.isSuccess(authorize(current, { tool, account: resource.account })) ? [resource.account] : []));
+
+const knows = (current: Authorities, account: string) => current.accounts.some((resource) => idOf(resource) === account && (!("grant" in current) || resourceLevel(current.grant, resource) !== "none"));
 
 const writes = (current: Authorities, tool: string) => current.tools.some(({ name, effect }) => name === tool && effect === "write");
 
@@ -125,6 +129,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
     const source = yield* AccountSource;
     const { known } = yield* AccountRegistry;
     const offered = yield* Offered;
+    const installed = yield* Installed;
     const leases = yield* AccountLease;
     const journals = yield* DispatchJournal;
     const answers = yield* MirrorAnswers;
@@ -222,10 +227,13 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
 
     const refusalOver = (tool: string, account: string | undefined, everKnown: Fenced) =>
       Effect.gen(function* () {
-        const left = (yield* source.known).flatMap((known) => (known.state === "disconnected" || known.state === "deleting" ? [known.account] : []));
-        const usable = yield* everKnown((current) => Effect.succeed(choicesOf(current, tool)));
+        const known = yield* source.known;
+        const { usable, shown } = yield* everKnown((current) => Effect.succeed({ usable: choicesOf(current, tool), shown: known.filter((row) => row.account === account && knows(current, row.account)) }));
+        const left = known.flatMap(({ state, account }) => (state === "disconnected" || state === "deleting" ? [account] : []));
         const [first, ...others] = left.filter((each) => usable.includes(each) && (account === undefined || each === account));
-        return first === undefined ? grantDenied : ({ _tag: "AccountDisconnected", accounts: [first, ...others] } satisfies ToolResultError);
+        if (first !== undefined) return { _tag: "AccountDisconnected", accounts: [first, ...others] } satisfies ToolResultError;
+        const removed = shown.some(({ state, integration }) => state !== "deleting" && state !== "erased" && Option.isNone(installed.integrationOf(integration)));
+        return removed ? recipeRemoved : grantDenied;
       }).pipe(Effect.orElseSucceed((): ToolResultError => grantDenied));
 
     const explained =

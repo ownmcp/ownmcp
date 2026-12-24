@@ -33,14 +33,11 @@ const signedInAs = (personOf: (account: string) => string) => {
   ).pipe(Layer.provide(layerRegistered));
 };
 
-const recipesBut = (missing?: string) => {
-  const held = new Map([...fixtureRecipes].filter(([named]) => named !== missing));
-  return Layer.succeed(Recipes)({ ids: () => [...held.keys()], of: (named) => Option.fromUndefinedOr(held.get(named)), logoOf: () => Option.some(fixtureLogo) });
-};
+const recipesOf = (installed: typeof fixtureRecipes) => Layer.succeed(Recipes)({ ids: () => [...installed.keys()], of: (named) => Option.fromUndefinedOr(installed.get(named)), logoOf: () => Option.some(fixtureLogo) });
 
-export const enrolmentWith = (lease: AccountLease["Service"], missing?: string): Enrolment => Layer.mergeAll(
+export const enrolmentWith = (lease: AccountLease["Service"], installed = fixtureRecipes): Enrolment => Layer.mergeAll(
   signedInAs((account) => account),
-  recipesBut(missing),
+  recipesOf(installed),
   Layer.succeed(AccountLease)(lease),
 );
 
@@ -49,7 +46,7 @@ export const chromeAs = (root: string, person: string, signIn: SignIn, instrumen
     Layer.provideMerge(
       Layer.merge(
         signedInAs(() => person),
-        recipesBut(),
+        recipesOf(fixtureRecipes),
       ),
     ),
     Layer.provide(BunServices.layer),
@@ -80,8 +77,8 @@ export const startedOn = async (root: string, enrolment: Enrolment) => {
   return { target, stop, stateOf };
 };
 
-export const startedAt = (root: string, acquire: Parameters<typeof scriptedLease>[0], retire: AccountLease["Service"]["retire"] = () => Effect.void, missing?: string) =>
-  startedOn(root, enrolmentWith({ ...scriptedLease(acquire).lease, retire }, missing));
+export const startedAt = (root: string, acquire: Parameters<typeof scriptedLease>[0], retire: AccountLease["Service"]["retire"] = () => Effect.void, installed = fixtureRecipes) =>
+  startedOn(root, enrolmentWith({ ...scriptedLease(acquire).lease, retire }, installed));
 
 export const grantedIn = (root: string, levels: { readonly [account: string]: Level }, exceptions: ReadonlyArray<string> = []) => {
   const grant: Grant = {

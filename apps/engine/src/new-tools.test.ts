@@ -5,7 +5,7 @@ import { type Entry, type Grant, GrantAccess, type GrantEdit, type Level } from 
 import { Effect, Result, Schema } from "effect";
 import { noEdit } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
-import { actionOver, callAction, fixtureSite, integration, openIntegration, seedAccounts } from "../test/platform-engine.ts";
+import { actionOver, callAction, fixtureRecipes, fixtureSite, integration, openIntegration, seedAccounts } from "../test/platform-engine.ts";
 import { assistantAt, closeAll, inRegistry, lostIntegration, startedAt } from "../test/registered-accounts.ts";
 import { freshSelector } from "./account-registry.ts";
 import { stdio } from "./profiles.ts";
@@ -34,7 +34,7 @@ const offFor = async (label: string, events: ReadonlyArray<"Disconnect" | "Forge
   const off: Grant = { principal: stdio("default"), selection, newTools: "off", known: ["whoami"], entries };
   fs.writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }], grants: [off] }));
   const started = async (missing?: string) => {
-    const { target, stop } = await startedAt(root, () => Effect.succeed(fixtureSite().executor), undefined, missing);
+    const { target, stop } = await startedAt(root, () => Effect.succeed(fixtureSite().executor), undefined, new Map([...fixtureRecipes].filter(([named]) => named !== missing)));
     const access = async () => decodeAccess(await callAction(target, "client access", { principal: stdio("default") }));
     const save = async (newTools: Grant["newTools"], edit: GrantEdit = noEdit) => {
       const { grant, revision } = await access();
