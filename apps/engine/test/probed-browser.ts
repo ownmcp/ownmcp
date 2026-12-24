@@ -161,6 +161,7 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
           ),
         rest: (account) => Effect.andThen(ended(account), inner.rest(account)),
         retire: (account) => Effect.andThen(ended(account), inner.retire(account)),
+        renew: (accounts, change) => Effect.andThen(Effect.forEach(accounts, ended, { discard: true }), inner.renew(accounts, change)),
       };
     }),
   ).pipe(Layer.provide(scripted.lease));
