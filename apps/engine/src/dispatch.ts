@@ -149,7 +149,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
 
     const opened = (enrolled: Enrolled, scope: CallerScope, rights: { readonly authorities: Fenced; readonly afterSend: Fenced }, journal: Journal) => {
       const { account } = enrolled;
-      const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(stores.snapshot(account), () => new SettingsUnavailable()), use));
+      const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(stores.snapshot(account), (error) => new SettingsUnavailable(error._tag === "StoreMissing" ? { missing: true } : {})), use));
       const whileOpen = turns.whileOpen(account, open(enrolled));
       const inConnection: WhileOpen = (work) => Effect.flatMap(CallConnection, ({ during }) => during(new AccountPaused({ account }))(whileOpen(work)));
       return makeSession(journal, settings, { account, scope, ...rights, whileOpen: inConnection, unmarked: unmarked(account) }).pipe(

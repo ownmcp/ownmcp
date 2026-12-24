@@ -61,11 +61,11 @@ if (import.meta.main) {
   const recipes = new Map([[integration, Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(recipe))))]]);
   const toolbox = Effect.flatMap(end === "defect" ? Effect.sync(fail) : end === "long" ? Effect.andThen(Effect.logWarning(long), actionTools) : actionTools, (tools) => makeToolbox({ tools: [...tools, labelled, searched] }));
   const daemon = fencedDaemon(toolbox, platformAt(root).place, { target, enrolment: enrolmentOf(sourceWith([enrolled("a")]), scriptedLease(() => Effect.succeed(site.executor)).lease, recipes) });
-  if (end === "exception") setTimeout(fail, 0);
+  if (end === "exception") queueMicrotask(fail);
   if (end === "path" || end === "long path")
-    setTimeout(() => {
+    queueMicrotask(() => {
       throw new EndpointUnsafe({ path: end === "path" ? root : long, reason: "is not private" });
-    }, 0);
+    });
   if (end === "rejection") void Promise.resolve().then(fail);
   await runCommand(
     Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon.pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell)))),

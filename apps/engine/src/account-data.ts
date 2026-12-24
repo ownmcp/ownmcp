@@ -47,7 +47,7 @@ export const layerAccountData = Layer.effect(AccountData)(
           Effect.gen(function* () {
             yield* permitted;
             if (!(yield* isKept(account)) && (yield* connects.repairs(account))) return undefined;
-            yield* stores.ensure;
+            yield* stores.openRegister;
             const step = yield* registry.apply(account, { _tag: "Delete" });
             if (step._tag === "Refused") return step;
             if (step._tag !== "Moved" && step._tag !== "Unchanged") return { _tag: "Absent" } as const;
