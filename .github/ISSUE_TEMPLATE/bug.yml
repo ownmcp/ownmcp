@@ -4,6 +4,9 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
+      value: Strangers can answer here too, and some post harmful commands. Run a command or open a download only when the answer is from the account stickerdaniel.
+  - type: markdown
+    attributes:
       value: Report a security vulnerability privately through [the advisory form](https://github.com/ownmcp/ownmcp/security/advisories/new), never in an issue.
   - type: textarea
     id: reproduction
