@@ -183,8 +183,9 @@ export const AssistantIntegrationNoDeps = Html.component({
   view: (h, model) => {
     const { principal, integration, waiting } = h.props;
     const access = model.access;
-    const failure = model.unread ?? model.accessUnread ?? model.accessFailure;
     const offering = access?.offered[integration];
+    const removed = access !== null && offering === undefined && ownAccounts(access.accounts, integration).length > 0;
+    const failure = model.unread ?? model.accessUnread ?? model.accessFailure ?? (removed ? failureText({ _tag: "RecipeRemoved" }, accessPlace(principal)) : null);
     const alert = waitingOrFailure(h, access === null ? waiting : null, failure);
     if (access === null || offering === undefined) return h.div.class("contents").children(alert);
     const assistant = principal.entry === "desktop" ? desktopCopy.lead : model.profile === null ? principal.profile : nameOf(model.profile);

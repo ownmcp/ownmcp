@@ -137,13 +137,13 @@ const listed = (caller: ActionCaller, grants: ReadonlyArray<Grant>) =>
   served(caller, grants, installed(accounts, { site: plain }), (client) => Effect.map(client["account list"]({}), (answer) => wire(accountList.successSchema, answer)));
 
 describe("account list", () => {
-  test("lists the accounts of every integration by integration, then number, each with its placement and state", async () => {
+  test("lists the accounts of every integration by integration, then number, each with its placement, its state and whether its integration is installed", async () => {
     expect(await listed(owner, [])).toStrictEqual({
       accounts: [
-        { selector: "o-1", label: "other 1", integration: "other", executionPlacement: "device", state: "active" },
-        { selector: "s-b", label: "Fixture site 2", integration: "site", executionPlacement: "device", state: "paused" },
-        { selector: "s-a", label: "Fixture site 3", integration: "site", executionPlacement: "device", state: "disconnected" },
-        { selector: "s-c", label: "Fixture site 10", integration: "site", executionPlacement: "cloud", state: "unsupported" },
+        { selector: "o-1", label: "other 1", integration: "other", executionPlacement: "device", state: "active", integrationInstalled: false },
+        { selector: "s-b", label: "Fixture site 2", integration: "site", executionPlacement: "device", state: "paused", integrationInstalled: true },
+        { selector: "s-a", label: "Fixture site 3", integration: "site", executionPlacement: "device", state: "disconnected", integrationInstalled: true },
+        { selector: "s-c", label: "Fixture site 10", integration: "site", executionPlacement: "cloud", state: "unsupported", integrationInstalled: true },
       ],
     });
   });
@@ -151,14 +151,14 @@ describe("account list", () => {
   test("lists to a client only the accounts that its grant opens at read or read and write", async () => {
     const entry = (account: string, level: "none" | "read") => ({ kind: "account" as const, account, integration: "site", level, exceptions: [] });
     const named: Grant = { principal: { entry: "stdio", profile: "work" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [entry("s-b", "none"), entry("s-a", "read")] };
-    expect(await listed(actingAs("work"), [named])).toStrictEqual({ accounts: [{ selector: "s-a", label: "Fixture site 3", integration: "site", executionPlacement: "device", state: "disconnected" }] });
+    expect(await listed(actingAs("work"), [named])).toStrictEqual({ accounts: [{ selector: "s-a", label: "Fixture site 3", integration: "site", executionPlacement: "device", state: "disconnected", integrationInstalled: true }] });
   });
 });
 
 const shell: ShellControl = { present: true, autostart: Effect.succeed(false), setAutostart: Effect.succeed };
 
 const effective = (caller: ActionCaller, grants: ReadonlyArray<Grant>, selected: ReadonlyArray<string>) =>
-  served(caller, grants, Layer.merge(installed([...accounts, { account: "s-d", integration: "site", number: 11, placement: "device", state: "signedOut" }, { account: "s-e", integration: "site", number: 12, placement: "device", state: "deleting" }, { account: "s-f", integration: "site", number: 13, placement: "device", state: "checkpoint" }], { site: plain }), Layer.succeed(ShellControl)(shell)), (client) =>
+  served(caller, grants, Layer.merge(installed([...accounts, { account: "s-d", integration: "site", number: 11, placement: "device", state: "signedOut" }, { account: "s-e", integration: "site", number: 12, placement: "device", state: "deleting" }, { account: "s-f", integration: "site", number: 13, placement: "device", state: "checkpoint" }, { account: "s-g", integration: "site", number: 14, placement: "device", state: "active" }, { account: "o-2", integration: "other", number: 2, placement: "device", state: "paused" }], { site: plain }), Layer.succeed(ShellControl)(shell)), (client) =>
     Effect.forEach(selected, (account) =>
       Effect.map(
         Effect.result(client["settings show"]({ effectiveFor: { _tag: "account", account } })),
@@ -173,7 +173,11 @@ const effective = (caller: ActionCaller, grants: ReadonlyArray<Grant>, selected:
 
 describe("settings show for one account", () => {
   test("says for each state of an account whether its site tools are available, and why not", async () => {
-    expect(await effective(owner, [], ["o-1", "s-b", "s-f", "s-d", "s-a", "s-e", "s-c", "gone"])).toEqual(["available", "account_paused", "account_checkpoint", "signed_out", "account_disconnected", "account_deleting", "account_unsupported", ["InputInvalid", ["/effectiveFor/account"]]]);
+    expect(await effective(owner, [], ["s-g", "s-b", "s-f", "s-d", "s-a", "s-e", "s-c", "gone"])).toEqual(["available", "account_paused", "account_checkpoint", "signed_out", "account_disconnected", "account_deleting", "account_unsupported", ["InputInvalid", ["/effectiveFor/account"]]]);
+  });
+
+  test("names the missing integration of an active account, and the state of a paused one first", async () => {
+    expect(await effective(owner, [], ["o-1", "o-2"])).toEqual(["integration_not_installed", "account_paused"]);
   });
 
   test("answers a client for the accounts of its grant alone, an account outside it like an absent one", async () => {
