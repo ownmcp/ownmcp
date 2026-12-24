@@ -5,12 +5,14 @@ import { SetupFailed } from "@ownmcp/browser/errors";
 import type { ProcessTable } from "@ownmcp/browser/profile";
 import { ready, unavailable } from "@ownmcp/mirror/credential";
 import { mirrorClass } from "@ownmcp/mirror/erase";
-import { Duration, Effect } from "effect";
+import { Duration, Effect, Layer } from "effect";
 import { scratch } from "../test/harness.ts";
 import { fileCredentials } from "../test/mirror-start.ts";
-import { until } from "../test/registered-accounts.ts";
-import { connect, type Engine, engineAt, foldersIn, keysIn, markerBody, prepareFor, type Seams, signedInAs, storesIn } from "../test/saved-accounts.ts";
+import { scriptedLease } from "../test/platform-engine.ts";
+import { gate, until } from "../test/registered-accounts.ts";
+import { connect, type Engine, engineAt, filledStoresIn, foldersIn, keysIn, markerBody, prepareFor, type Seams, signedInAs, storesIn } from "../test/saved-accounts.ts";
 import { browserClass } from "./account-erasers.ts";
+import { AccountLease } from "./dispatch.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 
 const engines: Array<Engine> = [];
@@ -53,6 +55,28 @@ describe("the deletion of the data of an account", () => {
       keys: [b],
       persons: [a, b].toSorted(),
       message: markerBody(b),
+    });
+  });
+
+  test("waits for a disconnect that still ends the browser of the account, and deletes nothing before", async () => {
+    const root = scratch("data-leaving");
+    const leaving = gate();
+    const { lease } = scriptedLease(() => Effect.die(new Error("No account of this test calls its site.")));
+    const engine = await started(root, { lease: Layer.succeed(AccountLease)({ ...lease, retire: () => leaving.wait }) });
+    const account = await connect(root, engine, "alice");
+    const disconnecting = engine.disconnect(account);
+    await leaving.reached;
+    let over = false;
+    const deleting = engine.erase(account, both).finally(() => (over = true));
+    await Bun.sleep(300);
+    const during = { over, state: (await stateIn(engine, account))?._tag, signedIn: signedInAs(root, account), stores: storesIn(root), keys: keysIn(root) };
+    leaving.open();
+    await disconnecting;
+    const deleted = await deleting;
+    expect({ during, deleted: deleted._tag === "Done" && deleted.state, left: [foldersIn(root), filledStoresIn(root), keysIn(root)] }).toEqual({
+      during: { over: false, state: "Disconnected", signedIn: "alice", stores: [account], keys: [account] },
+      deleted: "erased",
+      left: [[], [], []],
     });
   });
 
