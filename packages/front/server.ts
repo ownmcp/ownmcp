@@ -7,6 +7,7 @@ import { isJournaled, type Meta, outputOf, type ToolDefinition, uriOf, type View
 import { Cause, Context, Data, Deferred, Effect, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { lines } from "./lines.ts";
+import { viewSentence } from "./sentence.ts";
 
 export type ByteStreams = {
   readonly readable: ReadableStream<Uint8Array>;
@@ -83,10 +84,10 @@ const succeeded = (output: Schema.Json, { attemptId, observation }: Omit<Dispatc
   });
 };
 
-const failed = (error: ToolResultError, attemptId?: string) => {
+const failed = (error: ToolResultError, attemptId?: string, viewed: Meta = {}) => {
   const { content, _meta, ...result } = toToolResult(error);
   const named = attemptId === undefined ? [] : [{ type: "text" as const, text: `Attempt id: ${attemptId}` }];
-  return new McpSchema.CallToolResult({ ...result, content: [...content, ...named], _meta: { ..._meta, ...attemptOf(attemptId) } });
+  return new McpSchema.CallToolResult({ ...result, content: [...content, ...named], _meta: { ...viewed, ..._meta, ...attemptOf(attemptId) } });
 };
 
 type Report = (error: Error) => Effect.Effect<void>;
@@ -142,7 +143,7 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
                 ),
             });
         return call.pipe(
-          Effect.matchEffect({ onFailure: (error) => Effect.succeed(failed(error)), onSuccess: answered }),
+          Effect.matchEffect({ onFailure: (error) => Effect.succeed(failed(error, undefined, view?.refusal(viewSentence(error)))), onSuccess: answered }),
         );
       },
     };

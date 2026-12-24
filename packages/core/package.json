@@ -24,6 +24,7 @@
     "./retry-after": "./retry-after.ts",
     "./schedule": "./schedule.ts",
     "./schedule-store": "./schedule-store.ts",
+    "./sentences": "./sentences.ts",
     "./time": "./time.ts",
     "./tool": "./tool.ts",
     "./windows": "./windows.ts"
