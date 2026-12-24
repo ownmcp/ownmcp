@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, writeS
 import path from "node:path";
 import type { DataClass } from "@ownmcp/contracts/account-data";
 import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { Journal } from "@ownmcp/core/journal";
 import { accountLayout, type ProcessTable } from "@ownmcp/browser/profile";
 import type { Fence, Person } from "@ownmcp/mirror/fence";
 import type { StoreState } from "@ownmcp/mirror/credential";
@@ -15,7 +16,7 @@ import { type AccountLimit, AccountRegistry, AccountSource } from "../src/accoun
 import { Mirror } from "../src/daemon.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
-import { DeviceStores, FenceStore } from "../src/platform.ts";
+import { DeviceJournal, DeviceStores, FenceStore } from "../src/platform.ts";
 import { layerSavedAccounts, type Prepared, SavedAccounts } from "../src/saved-accounts.ts";
 import { fileCredentials, keyFile, marker, markerBody, markerId, nativeCarrier } from "./mirror-start.ts";
 import { type FixtureOptions, integration, platformAt, scriptedLease } from "./platform-engine.ts";
@@ -88,6 +89,7 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
     run,
     saved,
     erase: (account: string, classes: ReadonlyArray<DataClass>) => run(Context.get(context, AccountData).erase(account, classes)),
+    journal: <A>(work: (journal: Journal) => Effect.Effect<A, unknown>) => run(Context.get(context, DeviceJournal).use(work)),
     registry: Context.get(context, AccountRegistry),
     turns: Context.get(context, AccountTurns),
     source: Context.get(context, AccountSource),

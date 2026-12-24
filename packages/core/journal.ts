@@ -10,6 +10,8 @@ export const slotSpan = 60_000;
 export const contentWindow = 600_000;
 export const historySpan = 30 * 86_400_000;
 
+const longestWindow = 7 * 86_400_000;
+
 export type StoredAttempt = AttemptRecord | { readonly state: "incomplete" };
 
 export type ListedAttempt = { readonly attemptId: string; readonly state: AttemptRecord["state"] };
@@ -117,6 +119,10 @@ export const journalMigrations = {
   "7_cooldown_source": Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE cooldown ADD COLUMN until_origin TEXT NOT NULL DEFAULT 'unknown'`;
+  }),
+  "8_taken": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE counter ADD COLUMN taken INTEGER NOT NULL DEFAULT 0 CHECK (taken >= 0)`;
   }),
 };
 
@@ -286,8 +292,10 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       return { limit: Math.floor((limit * share.numerator) / share.denominator), shared: true };
     });
 
-  const spentIn = (account: string, kind: "class" | "day", name: string, starts: number) =>
-    Effect.map(sql<{ readonly spent: number }>`SELECT spent FROM counter WHERE account = ${account} AND kind = ${kind} AND name = ${name} AND starts = ${starts}`, (rows) => rows[0]?.spent ?? 0);
+  const countedIn = (account: string, kind: "class" | "day", name: string, starts: number) =>
+    Effect.map(sql<{ readonly spent: number; readonly taken: number }>`SELECT spent, taken FROM counter WHERE account = ${account} AND kind = ${kind} AND name = ${name} AND starts = ${starts}`, (rows) => rows[0] ?? { spent: 0, taken: 0 });
+
+  const spentIn = (...counter: Parameters<typeof countedIn>) => Effect.map(countedIn(...counter), ({ spent }) => spent);
 
   const freePlaces = (account: string, route: string, limit: number, now: number) =>
     Effect.gen(function* () {
@@ -643,6 +651,21 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const cooled = (account: string, origin: string) => Effect.flatMap(Clock.currentTimeMillis, (now) => cooling({ account, origin, effect: "read" }, now));
 
+  const takeOver = (account: string, former: ReadonlyArray<string>) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const accounts = JSON.stringify(former);
+        yield* sql`INSERT INTO counter (account, kind, name, starts, spent, taken)
+          SELECT ${account}, kind, name, starts, SUM(spent), SUM(spent) FROM counter WHERE account IN (SELECT value FROM json_each(${accounts})) AND starts > ${now - longestWindow} GROUP BY kind, name, starts
+          ON CONFLICT (account, kind, name, starts) DO UPDATE SET spent = spent - taken + excluded.spent, taken = excluded.taken`;
+        const holds = yield* sql<{ readonly origin: string; readonly until: number; readonly until_origin: Origin }>`SELECT origin, until, until_origin FROM cooldown WHERE account IN (SELECT value FROM json_each(${accounts})) AND until > ${now}`;
+        for (const { origin, until, until_origin } of holds) yield* coolDownIn(account, origin, { until, untilOrigin: until_origin });
+      }),
+    );
+
+  const passedOn = (former: ReadonlyArray<string>) => Effect.asVoid(sql`DELETE FROM counter WHERE account IN (SELECT value FROM json_each(${JSON.stringify(former)}))`);
+
   const setShare = (account: string, kind: LimitKey, name: string, numerator: number, denominator: number, expiresAt: number | null = null) =>
     Effect.asVoid(
       sql`INSERT INTO share (account, kind, name, numerator, denominator, expires_at) VALUES (${account}, ${kind}, ${name}, ${numerator}, ${denominator}, ${expiresAt})
@@ -667,9 +690,9 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       const dayLimit = yield* effective(account, "day", "", budget.dayLimit, now);
       const slots = yield* freePlaces(account, names.route, routeLimit.limit, now);
       return {
-        class: { limit: budget.classLimit, effective: classLimit.limit, shared: classLimit.shared, spent: yield* spentIn(account, "class", names.class, budget.classWindow(now).start) },
+        class: { limit: budget.classLimit, effective: classLimit.limit, shared: classLimit.shared, ...(yield* countedIn(account, "class", names.class, budget.classWindow(now).start)) },
         route: { limit: budget.routeLimit, effective: routeLimit.limit, shared: routeLimit.shared, spent: routeLimit.limit - slots.free.length, resetAt: slots.free.length < routeLimit.limit ? slots.resetAt : null },
-        day: { limit: budget.dayLimit, effective: dayLimit.limit, shared: dayLimit.shared, spent: yield* spentIn(account, "day", "", budget.dayWindow(now).start) },
+        day: { limit: budget.dayLimit, effective: dayLimit.limit, shared: dayLimit.shared, ...(yield* countedIn(account, "day", "", budget.dayWindow(now).start)) },
       };
     });
 
@@ -714,7 +737,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       (rows) => rows.map(({ account, entity, epoch, open }) => ({ account, entity, epoch, open: open === 1 })),
     );
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, coolDown, cooled, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, coolDown, cooled, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;
