@@ -237,6 +237,14 @@ describe("the proof exchange behind a simulated page", () => {
     expect(observed).toEqual({ conditioned: { result: { status: 201 }, fetches: 2 }, unconditioned: { result: { failure: "UpstreamChanged" }, fetches: 0 } });
   });
 
+  test("the mismatch status of the condition is the reply of a write and gives SessionChanged for a read, and a write whose proof names another account sends nothing", async () => {
+    const conditioned: SessionRequest = { ...bare, subject: { provider: "the site answers only for the account the request names", mismatch: 412 } };
+    const mismatched = [signedInA, reply(412, {})];
+    const otherPerson = reply(200, { account: { id: "b" } });
+    const observed = { read: await counted(mismatched, conditioned, undefined, "read"), write: await counted(mismatched, conditioned, undefined, "write"), unsent: await counted([otherPerson], conditioned, undefined, "write") };
+    expect(observed).toEqual({ read: { result: { failure: "SessionChanged" }, fetches: 2 }, write: { result: { status: 412 }, fetches: 2 }, unsent: { result: { failure: "SessionChanged" }, fetches: 1 } });
+  });
+
   test("a proof the page never answers gives SessionChanged for a lost evaluation and SessionUnavailable for a lost pipe, with no operation request", async () => {
     const lost = await read(["evaluationLost"]);
     const pipe = await read(["pipeLost"]);

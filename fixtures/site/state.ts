@@ -112,7 +112,7 @@ export const makeState = Effect.sync(() => {
   const receipts = new Map<string, Receipt>();
   const tokens = new Map<string, { readonly account: AccountId; readonly conversationId: string; readonly spent: boolean }>();
   const connections = new WeakSet<object>();
-  const armed: { misdirections: number; drops: number; repeatsAfter: string | undefined; secondOriginRequests: number } = { misdirections: 0, drops: 0, repeatsAfter: undefined, secondOriginRequests: 0 };
+  const armed: { misdirections: number; drops: Array<(session: string | undefined) => void>; repeatsAfter: string | undefined; secondOriginRequests: number } = { misdirections: 0, drops: [], repeatsAfter: undefined, secondOriginRequests: 0 };
   const secondOriginPaths: string[] = [];
   const streamEnds = { cancelled: 0, completed: 0 };
 
@@ -243,13 +243,22 @@ export const makeState = Effect.sync(() => {
         return true;
       }),
     dropReply: Effect.sync(() => {
-      armed.drops += 1;
+      armed.drops.push(() => {});
     }),
-    takeDrop: Effect.sync(() => {
-      if (armed.drops === 0) return false;
-      armed.drops -= 1;
-      return true;
-    }),
+    dropReplyAndSwitch: (account: AccountId | undefined) =>
+      Effect.sync(() => {
+        armed.drops.push((id) => {
+          if (id === undefined) return;
+          if (account === undefined) sessions.delete(id);
+          else sessions.set(id, { account, csrf: crypto.randomUUID() });
+        });
+      }),
+    takeDrop: (session: string | undefined) =>
+      Effect.sync(() => {
+        const drop = armed.drops.shift();
+        drop?.(session);
+        return drop !== undefined;
+      }),
     limitRepeats: (retryAfter: string) =>
       Effect.sync(() => {
         armed.repeatsAfter = retryAfter;
