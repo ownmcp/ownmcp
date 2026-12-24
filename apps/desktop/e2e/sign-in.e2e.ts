@@ -572,7 +572,7 @@ test.describe("an engine that restarts during a sign-in", () => {
     await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
     await running(page);
     await expect(dialog).toHaveAccessibleName("Sign-in to LinkedIn did not finish");
-    await expect(dialog).toHaveAccessibleDescription('OwnMCP stopped during this sign-in and has no result for it. You can select "Try again".');
+    await expect(dialog).toHaveAccessibleDescription(noResult);
     await expect(dialog.getByRole("button")).toHaveText(["Close", "Try again", ""]);
     expect((await calls(page)).starts).toHaveLength(1);
   });
@@ -617,6 +617,357 @@ test.describe("an engine that restarts during a sign-in", () => {
     await expect(press("Try again")).toBeVisible();
     expect((await calls(page)).starts).toHaveLength(1);
   });
+});
+
+const reachable = (page: Page, answering: boolean) => page.evaluate((answering) => void (window.ownmcpShell.answering = answering), answering);
+
+const refusedOpens = (page: Page) => page.evaluate(() => window.ownmcpShell.refused());
+
+const noAnswer = 'OwnMCP does not answer. You can select "Try again". Quit and reopen OwnMCP if this keeps happening.';
+
+const noResult = 'OwnMCP stopped during this sign-in and has no result for it. You can select "Try again".';
+
+test.describe("an engine that cannot be reached", () => {
+  for (const phase of ["running", "stopped"]) {
+    test(`while it is ${phase} starts nothing, says so at once, and Try again starts one sign-in`, async ({ page }) => {
+      const { step, press, dialog, row, badge } = await open(page, [alex("signedOut")]);
+      await step("alex-morgan").click();
+      const read = await lists(page);
+      if (phase === "running") await reachable(page, false);
+      else await enter(page, phase);
+      await press("Sign in").click();
+      await expect(dialog).toHaveAccessibleName("Sign-in to LinkedIn did not start");
+      await expect(dialog).toHaveAccessibleDescription(noAnswer);
+      await expect(dialog.getByRole("button")).toHaveText(["Close", "Try again", ""]);
+      await expect(row("alex-morgan")).toContainText(noAnswer);
+      await expect(badge("alex-morgan")).toHaveText("Signed out");
+      expect([(await calls(page)).starts, await lists(page)]).toEqual([[], read]);
+      await running(page);
+      await press("Try again").click();
+      await expect(dialog).toHaveAccessibleName("Opening LinkedIn");
+      await expect.poll(async () => (await calls(page)).starts).toHaveLength(1);
+    });
+  }
+
+  for (const [name, sentence, ended] of [
+    ["Cancel", 'Your sign-in is still running. Select "Cancel" again to end it.', "cancels"],
+    ["Show the window", 'The browser window did not come to the front. Select "Show the window" again.', "presents"],
+  ] as const) {
+    test(`says that ${name} had no effect, keeps the focus on the button, and takes the next press`, async ({ page }) => {
+      const { dialog, press } = await repairing(page);
+      await move(page, waitingToClose);
+      const line = dialog.locator("[aria-live=polite]").getByText(sentence, { exact: true });
+      await press(name).focus();
+      await expect(line).toHaveCount(0);
+      await reachable(page, false);
+      await page.keyboard.press("Enter");
+      await expect(line).toBeVisible();
+      await expect(press(name)).toBeFocused();
+      await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
+      expect((await calls(page))[ended]).toEqual([]);
+      await reachable(page, true);
+      await page.keyboard.press("Enter");
+      await expect.poll(async () => (await calls(page))[ended]).toHaveLength(1);
+      await expect(line).toHaveCount(0);
+    });
+  }
+
+  test("keeps the step of a running sign-in, tries again less and less often, and shows the end once it is there", async ({ page }) => {
+    await page.clock.install();
+    const { dialog, badge } = await repairing(page);
+    await move(page, waitingToClose);
+    await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
+    await reachable(page, false);
+    await page.clock.runFor("00:02");
+    const before = await refusedOpens(page);
+    for (let seconds = 0; seconds < 50; seconds += 5) {
+      await page.clock.runFor("00:05");
+      await settle(page);
+    }
+    const tries = (await refusedOpens(page)) - before;
+    expect(tries).toBeGreaterThan(3);
+    expect(tries).toBeLessThan(10);
+    await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
+    await enroll(page, [alex("active")]);
+    await move(page, connected("linkedin-1"));
+    await reachable(page, true);
+    await page.clock.runFor("00:16");
+    await expect(dialog).toHaveCount(0);
+    await expect(badge("alex-morgan")).toHaveText("Connected");
+  });
+
+  test("and restarts meanwhile is asked at once when it runs again, and the sign-in ends without a result", async ({ page }) => {
+    await page.clock.install();
+    const { dialog, press } = await repairing(page);
+    await move(page, waitingToClose);
+    await reachable(page, false);
+    for (let seconds = 0; seconds < 40; seconds += 5) {
+      await page.clock.runFor("00:05");
+      await settle(page);
+    }
+    await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
+    await page.evaluate(() => window.ownmcpShell.restartEngine());
+    await settle(page);
+    await running(page);
+    for (let steps = 0; steps < 10; steps++) {
+      await page.clock.runFor(100);
+      await settle(page);
+    }
+    await expect(dialog).toHaveAccessibleName("Sign-in to LinkedIn did not finish");
+    await expect(dialog).toHaveAccessibleDescription(noResult);
+    await expect(press("Try again")).toBeVisible();
+  });
+
+  test("because it stopped for good ends a running sign-in without a result", async ({ page }) => {
+    const { dialog, press, step } = await repairing(page);
+    await move(page, waitingToClose);
+    await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
+    await page.evaluate(() => window.ownmcpShell.restartEngine());
+    await enter(page, "stopped");
+    await expect(dialog).toHaveAccessibleName("Sign-in to LinkedIn did not finish");
+    await expect(dialog).toHaveAccessibleDescription(noResult);
+    await press("Close").click();
+    await expect(step("alex-morgan")).toHaveText("Sign in again");
+  });
+
+  test("lets Cancel close the dialog of a running sign-in at once, which does not come back", async ({ page }) => {
+    const { dialog, press, badge, row } = await repairing(page);
+    await move(page, waitingToClose);
+    await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
+    await page.evaluate(() => window.ownmcpShell.restartEngine());
+    await press("Cancel").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(badge("alex-morgan")).toHaveText("Signed out");
+    const read = await lists(page);
+    await running(page);
+    await expect.poll(() => lists(page)).toBeGreaterThan(read);
+    await settle(page);
+    await expect(row("alex-morgan").locator("[data-slot=sign-in-about]")).toHaveCount(0);
+    expect((await calls(page)).starts).toHaveLength(1);
+  });
+
+  test("before it answered the start lets Cancel close the dialog at once, and leaves the sign-in of another program alone", async ({ page }) => {
+    const { step, press, dialog, badge } = await open(page, [alex("signedOut")]);
+    await set(page, { holding: ["account connect"] });
+    await step("alex-morgan").click();
+    await press("Sign in").click();
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await page.evaluate(() => window.ownmcpShell.restartEngine());
+    await press("Cancel").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(badge("alex-morgan")).toHaveText("Signed out");
+    await set(page, { holding: [] });
+    await startedElsewhere(page, { integration: "linkedin", account: "linkedin-1" });
+    await running(page);
+    await expect(badge("alex-morgan")).toHaveText("Signing in");
+    await page.waitForTimeout(1_500);
+    expect((await calls(page)).cancels).toEqual([]);
+    await expect(dialog).toHaveCount(0);
+  });
+
+  for (const [when, failing] of [
+    ["", null],
+    [" again after it could not be read", { _tag: "StoreLocked" }],
+  ] as const) {
+    test(`whose answer to the start was lost gets the Cancel of the person when a list shows the sign-in${when}`, async ({ page }) => {
+      const { step, press, dialog, badge } = await open(page, [alex("signedOut")]);
+      await set(page, { holding: ["account connect"] });
+      await step("alex-morgan").click();
+      await press("Sign in").click();
+      await expect.poll(() => heldReplies(page)).toBe(1);
+      const attempts = await page.evaluate(() => window.ownmcpShell.runningAttempts());
+      const read = await lists(page);
+      await press("Cancel").click();
+      await set(page, { holding: [], accountsFailing: failing });
+      await page.evaluate(() => window.ownmcpShell.cutConnections());
+      await expect.poll(() => lists(page)).toBeGreaterThan(read);
+      await expect(dialog).toHaveCount(0);
+      await set(page, { accountsFailing: null });
+      await expect.poll(async () => (await calls(page)).cancels).toEqual(attempts);
+      await expect(badge("alex-morgan")).toHaveText("Signed out");
+    });
+  }
+});
+
+test.describe("an engine that stops in order", () => {
+  const stops = async (page: Page) => {
+    await page.evaluate(() => window.ownmcpShell.stopInOrder());
+    await page.waitForFunction(() => !window.ownmcpShell.answering && window.ownmcpShell.runningAttempts().length === 0);
+    await page.waitForTimeout(100);
+  };
+
+  test("while the app follows a sign-in leaves an offer once it runs again", async ({ page }) => {
+    const { dialog } = await repairing(page);
+    await move(page, waitingToClose);
+    await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
+    await stops(page);
+    await running(page);
+    await expect(dialog).toHaveAccessibleName("Sign-in to LinkedIn did not finish");
+    await expect(dialog).toHaveAccessibleDescription(noResult);
+  });
+
+  test("before it answered the start leaves an offer once it runs again", async ({ page }) => {
+    const { step, press, dialog } = await open(page, [alex("signedOut")]);
+    await set(page, { holding: ["account connect"] });
+    await step("alex-morgan").click();
+    await press("Sign in").click();
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await stops(page);
+    await set(page, { holding: [] });
+    await running(page);
+    await expect(dialog).toHaveAccessibleName("Sign-in to LinkedIn did not finish");
+    await expect(press("Try again")).toBeVisible();
+    expect((await calls(page)).starts).toHaveLength(1);
+  });
+
+  test("while the app reads the accounts is read again once it runs", async ({ page }) => {
+    const { badge } = await open(page, [alex("signedOut")]);
+    await expect(badge("alex-morgan")).toHaveText("Signed out");
+    await set(page, { holding: ["account list"] });
+    await reread(page);
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await stops(page);
+    await set(page, { holding: [] });
+    await enroll(page, [alex("active")]);
+    await running(page);
+    await expect(badge("alex-morgan")).toHaveText("Connected");
+  });
+});
+
+test.describe("the sentence of a failed sign-in", () => {
+  test("can be closed in the row of an account that stays, and the button of the account is back", async ({ page }) => {
+    const { row, step, dialog, badge } = await repairing(page, "disconnected");
+    await page.keyboard.press("Escape");
+    await enroll(page, [alex("disconnected"), sam("active")]);
+    await move(page, { refused: { _tag: "AccountLimitReached" } });
+    const about = row("alex-morgan").locator("[data-slot=sign-in-about]");
+    await expect(about).toHaveText("This version of OwnMCP connects one account per site, and for LinkedIn that is sam-lee. To connect another one, remove that account first.");
+    await expect(step("alex-morgan")).toHaveCount(0);
+    await row("alex-morgan").getByRole("button", { name: "Dismiss alex-morgan" }).press("Enter");
+    await expect(about).toHaveCount(0);
+    await expect(step("alex-morgan")).toHaveText("Connect again");
+    await expect(row("alex-morgan").getByRole("link")).toBeFocused();
+    await expect(badge("alex-morgan")).toHaveText("Disconnected");
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test("about the one account of a site leaves by itself once no other account is connected there", async ({ page }) => {
+    const { row, step } = await repairing(page, "disconnected");
+    await page.keyboard.press("Escape");
+    await enroll(page, [alex("disconnected"), sam("active")]);
+    await move(page, { refused: { _tag: "AccountLimitReached" } });
+    await expect(row("alex-morgan")).toContainText("that is sam-lee");
+    await enroll(page, [alex("disconnected"), sam("disconnected")]);
+    await reread(page);
+    await expect(row("alex-morgan").locator("[data-slot=sign-in-about]")).toHaveCount(0);
+    await expect(step("alex-morgan")).toHaveText("Connect again");
+  });
+
+  test("can be closed on the page of the account, and its button is back", async ({ page }) => {
+    await open(page, [alex("signedOut")], sites, "/accounts/linkedin-1");
+    const panel = page.locator("[data-part=use]");
+    await startedElsewhere(page, { integration: "linkedin", account: "linkedin-1" });
+    await reread(page);
+    await expect(panel).toContainText("Signing in to LinkedIn");
+    await move(page, { refused: { _tag: "StoreLocked" } });
+    await expect(panel).toContainText("Sign-in to LinkedIn did not finishOwnMCP cannot open your data. Quit OwnMCP and open it again.");
+    await expect(panel.getByRole("button", { name: "Sign in again" })).toHaveCount(0);
+    await panel.getByRole("button", { name: "Dismiss" }).press("Enter");
+    await expect(panel).not.toContainText("did not finish");
+    await expect(panel.getByRole("button", { name: "Sign in again" })).toBeVisible();
+    await expect(panel).toBeFocused();
+  });
+
+  test("on the page of the account follows the sign-in also while the accounts cannot be read", async ({ page }) => {
+    await open(page, [alex("signedOut")], sites, "/accounts/linkedin-1");
+    const panel = page.locator("[data-part=use]");
+    await startedElsewhere(page, { integration: "linkedin", account: "linkedin-1" });
+    await reread(page);
+    await expect(panel).toContainText("Signing in to LinkedIn");
+    await set(page, { accountsFailing: { _tag: "StoreLocked" } });
+    await reread(page);
+    await expect(page.getByRole("alert")).toBeVisible();
+    await move(page, closedEarly);
+    await expect(panel).toContainText(`Sign-in to LinkedIn did not finish${early}`);
+  });
+
+  for (const [name, accounts] of [
+    ["an account", [alex("signedOut")]],
+    ["a new account", []],
+  ] as const) {
+    test(`of ${name} can be closed while its site has to rest, and the site is still not asked before its time`, async ({ page }) => {
+      await page.clock.install({ time: new Date(Date.UTC(2026, 11, 3, 14, 0)) });
+      const { row, dialog, press, first, step } = accounts.length === 0 ? await connecting(page) : await repairing(page);
+      await move(page, { refused: { _tag: "Cooldown", until: new Date(Date.UTC(2026, 11, 3, 14, 10)).toISOString(), untilOrigin: "provider" } });
+      await expect(dialog).toContainText("asked OwnMCP to slow down");
+      await press("Close").click();
+      const label = accounts.length === 0 ? "New account" : "alex-morgan";
+      await row(label).getByRole("button", { name: accounts.length === 0 ? "Remove this row" : "Dismiss alex-morgan" }).click();
+      await expect(page.locator("[data-slot=sign-in-about]")).toHaveCount(0);
+      await (accounts.length === 0 ? first : step(label)).click();
+      await expect(dialog).toContainText("asked OwnMCP to slow down");
+      await expect(dialog.getByRole("button")).toHaveText(["Close", ""]);
+      expect((await calls(page)).starts).toHaveLength(1);
+    });
+  }
+
+  test("offers Try again as soon as a person comes back after the device has slept over the time", async ({ page }) => {
+    await page.clock.install({ time: new Date(Date.UTC(2026, 11, 3, 14, 0)) });
+    const { dialog, press, step } = await repairing(page);
+    await move(page, { refused: { _tag: "Cooldown", until: new Date(Date.UTC(2026, 11, 3, 15, 0)).toISOString(), untilOrigin: "provider" } });
+    await press("Close").click();
+    await expect(dialog).toHaveCount(0);
+    await page.clock.setSystemTime(new Date(Date.UTC(2026, 11, 3, 22, 50)));
+    await expect(step("alex-morgan")).toHaveCount(0);
+    await reread(page);
+    await expect(step("alex-morgan")).toHaveText("Try again");
+  });
+
+  test("offers Try again within a minute after the device has slept over the time", async ({ page }) => {
+    await page.clock.install({ time: new Date(Date.UTC(2026, 11, 3, 14, 0)) });
+    const { dialog, press, step } = await repairing(page);
+    await move(page, { refused: { _tag: "Cooldown", until: new Date(Date.UTC(2026, 11, 3, 15, 0)).toISOString(), untilOrigin: "provider" } });
+    await press("Close").click();
+    await expect(dialog).toHaveCount(0);
+    await page.clock.setSystemTime(new Date(Date.UTC(2026, 11, 3, 22, 50)));
+    await page.clock.runFor("01:00");
+    await expect(step("alex-morgan")).toHaveText("Try again");
+  });
+});
+
+test("the first account shows soon after its sign-in although the list failed once, and the empty page does not come back meanwhile", async ({ page }) => {
+  const { dialog, badge } = await connecting(page);
+  await page.evaluate(() => {
+    const seen = { empty: 0 };
+    const look = () => {
+      if (document.querySelector("[role=dialog]") === null && document.body.textContent?.includes("Add your first account") === true) seen.empty += 1;
+    };
+    new MutationObserver(look).observe(document, { subtree: true, childList: true, characterData: true });
+    Object.assign(window, { emptySeen: () => seen.empty });
+  });
+  await enroll(page, [alex("active")], oneSite);
+  await set(page, { accountsFailing: { _tag: "NetworkUnavailable" } });
+  await move(page, connected("linkedin-1"));
+  await expect(dialog).toHaveCount(0);
+  await page.waitForTimeout(1_500);
+  await set(page, { accountsFailing: null });
+  await expect(badge("alex-morgan")).toHaveText("Connected");
+  expect(await page.evaluate(() => (window as unknown as { emptySeen: () => number }).emptySeen())).toBe(0);
+});
+
+test("a dialog of a sign-in closes with its page, and the sign-in goes on", async ({ page }) => {
+  await open(page, [alex("signedOut")], sites, "/settings");
+  await visit(page, "Accounts");
+  const { step, press, dialog, badge, heading } = view(page);
+  await step("alex-morgan").click();
+  await press("Sign in").click();
+  await expect(dialog).toHaveAccessibleName("Opening LinkedIn");
+  await page.goBack();
+  await expect(heading).toHaveText("Settings");
+  await expect(dialog).toHaveCount(0);
+  await visit(page, "Accounts");
+  await expect(badge("alex-morgan")).toHaveText("Signing in");
+  await expect(dialog).toHaveCount(0);
 });
 
 test.describe("the focus", () => {

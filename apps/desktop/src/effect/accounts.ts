@@ -1,11 +1,11 @@
 import type { AccountConnectRequest, AccountConnectState, ConnectPhase } from "@ownmcp/contracts/connect";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState } from "@ownmcp/contracts/grant";
-import { Clock, Effect, Result, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Clock, Effect, Option, Result, Semaphore, Stream, SubscriptionRef } from "effect";
 import { rereads, waitingText } from "$lib/current.ts";
-import { allowEngineFront, engine, enginePhases } from "$lib/shell.ts";
+import { allowEngineFront, engine, enginePhases, openedEngine } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
-import { answered, begun, cancelling, cooled, coolsUntil, type FollowEnd, followed, type Known, type Listed, noted, nothingKnown, phaseOf, read, refused, signInOf, starting, type Target, unread } from "./connecting.ts";
+import { answered, begun, cancelling, cooled, coolsUntil, type FollowEnd, followed, type Known, type Listed, noted, nothingKnown, phaseOf, read, refused, shownSignIn, signInOf, type Started, startedBetween, type Target, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
 import { forgetDeletion } from "./deletion-run.ts";
 import { takingTurn } from "./pages/reads.ts";
 
@@ -42,21 +42,40 @@ export const reading = Stream.mapEffect(rereads(enginePhases), (phase) => {
   return phase === "stopped" ? change((held) => unread(held, "stopped")) : Effect.catch(Effect.asVoid(readAccounts), (error) => change((held) => unread(held, error)));
 });
 
-const asking = (first: Effect.Effect<unknown>) => (request: AccountConnectRequest) => Effect.scoped(Effect.flatMap(engine, (client) => Effect.andThen(first, client["account connect"](request))));
+type Reply = FollowEnd | { readonly _tag: "Unsent" };
+
+const asking = (first: Effect.Effect<unknown>) => (request: AccountConnectRequest) =>
+  Effect.match(Effect.scoped(Effect.flatMap(openedEngine, (client) => Effect.andThen(first, client["account connect"](request)))), {
+    onFailure: (error): Reply => (error._tag === "Unopened" ? { _tag: "Unsent" } : { _tag: "Failure", error }),
+    onSuccess: (answer): Reply => ({ _tag: "Answer", answer }),
+  });
 
 const ask = asking(Effect.void);
 
 const askForWindow = asking(Effect.promise(allowEngineFront));
 
-const running = Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running"));
+const firstPause = 1_000;
 
-const reconnected = Effect.andThen(Effect.sleep("1 second"), running);
+const longestPause = 15_000;
 
-const unanswered = (error: CatalogError) => error._tag === "OutcomeUnknown";
+const longer = (pause: number) => Math.min(pause * 2, longestPause);
 
-const endOf = (answer: Result.Result<AccountConnectState, CatalogError>): FollowEnd => (Result.isSuccess(answer) ? { _tag: "Answer", answer: answer.success } : { _tag: "Failure", error: answer.failure });
+const runs = Effect.map(Stream.runHead(enginePhases), (phase) => Option.contains(phase, "running"));
 
-const showsInList = (end: FollowEnd) => (end._tag === "Answer" ? end.answer.state === "connected" : end.error._tag === "ReceiptUnavailable");
+const leaves = Stream.runHead(Stream.filter(enginePhases, (phase) => phase !== "running"));
+
+const runsAgain = Effect.map(Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running" || phase === "stopped")), (phase) => Option.contains(phase, "running"));
+
+const afterPause = (pause: number) =>
+  Effect.gen(function* () {
+    const left = yield* Effect.raceFirst(Effect.as(Effect.sleep(pause), false), Effect.as(leaves, true));
+    if (!(yield* runsAgain)) return "stopped";
+    return left ? "restarted" : "same";
+  });
+
+const noResult: CatalogError = { _tag: "ReceiptUnavailable" };
+
+const showsInList = (end: FollowEnd) => (end._tag === "Answer" ? end.answer.state === "connected" : end.error._tag === "ReceiptUnavailable" || end.error._tag === "AccountLimitReached");
 
 const arrived = (attempt: string, end: FollowEnd) =>
   Effect.gen(function* () {
@@ -65,60 +84,112 @@ const arrived = (attempt: string, end: FollowEnd) =>
     yield* change((held) => followed(held, attempt, end));
   });
 
+const running = Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running"));
+
+export const catchUp = Effect.gen(function* () {
+  for (let pause = firstPause; now().behind; pause = longer(pause)) {
+    yield* Effect.sleep(pause);
+    yield* running;
+    yield* Effect.ignore(readAccounts);
+  }
+});
+
 const triesUnanswered = 3;
 
 export const follow = (attempt: string) =>
   Effect.gen(function* () {
     let phase: ConnectPhase | undefined;
-    let tries = 0;
+    let lost = 0;
+    let pause = firstPause;
     while (now().signIns.some((held) => held.attempt === attempt && phaseOf(held) !== undefined)) {
-      const answer = yield* Effect.result(ask({ form: "follow", attempt, ...(phase === undefined ? {} : { state: phase }) }));
-      tries = Result.isFailure(answer) && unanswered(answer.failure) ? tries + 1 : 0;
-      if (tries > 0 && tries < triesUnanswered) {
-        yield* reconnected;
+      const reply = yield* ask({ form: "follow", attempt, ...(phase === undefined ? {} : { state: phase }) });
+      if (reply._tag !== "Unsent") {
+        pause = firstPause;
+        lost = reply._tag === "Failure" && reply.error._tag === "OutcomeUnknown" ? lost + 1 : 0;
+      }
+      if (reply._tag === "Unsent" || (lost > 0 && lost < triesUnanswered)) {
+        const engine = yield* afterPause(pause);
+        if (engine === "stopped") yield* arrived(attempt, { _tag: "Failure", error: noResult });
+        pause = engine === "same" ? longer(pause) : firstPause;
         phase = undefined;
         continue;
       }
-      yield* arrived(attempt, endOf(answer));
+      yield* arrived(attempt, reply);
       const held = now().signIns.find((one) => one.attempt === attempt);
       phase = held === undefined ? undefined : phaseOf(held);
     }
   });
 
-const cancelAttempt = (attempt: string) => Effect.flatMap(Effect.result(ask({ form: "cancel", attempt })), (answer) => (Result.isSuccess(answer) ? arrived(attempt, endOf(answer)) : Effect.void));
+const cancelAttempt = (attempt: string) =>
+  Effect.gen(function* () {
+    yield* change((held) => unsent(held, attempt, null));
+    const reply = yield* ask({ form: "cancel", attempt });
+    if (reply._tag === "Unsent") yield* change((held) => unsent(held, attempt, "cancel"));
+    if (reply._tag === "Answer") yield* arrived(attempt, reply);
+    if (reply._tag === "Failure" && reply.error._tag === "ReceiptUnavailable") {
+      yield* Effect.ignore(readAccounts);
+      yield* change((held) => {
+        const over = held.signIns.find((one) => one.attempt === attempt);
+        return over === undefined ? held : withdrawn(held, over);
+      });
+    }
+    return reply._tag !== "Unsent";
+  });
+
+const cancelInTheEnd = (attempt: string) =>
+  Effect.gen(function* () {
+    for (let pause = firstPause; !(yield* cancelAttempt(attempt)) && shownSignIn(now())?.attempt !== attempt; pause = longer(pause)) if ((yield* afterPause(pause)) !== "same") return;
+  });
 
 const runningFor = ({ integration, account }: Target, { attempts }: Listed) =>
   attempts.find((one) => one.integration === integration && one.account === (account ?? undefined)) ?? attempts.find((one) => one.integration === integration && one.account === undefined);
 
 const listedPhase = ({ attempt, state }: Listed["attempts"][number]): AccountConnectState => (state === "waiting" ? { state, attempt, finish: "close_window" } : { state, attempt });
 
-const lost = (wanted: Target, error: CatalogError) =>
+const took = (started: Started, answer: AccountConnectState) =>
   Effect.gen(function* () {
-    yield* reconnected;
-    const listed = yield* Effect.result(readAccounts);
-    const found = Result.isSuccess(listed) ? runningFor(wanted, listed.success) : undefined;
-    yield* change((held) => (found === undefined ? refused(held, wanted, error) : answered(held, wanted, listedPhase(found))));
+    const cancels = wantsCancel(now(), started);
+    yield* change((held) => answered(held, started, answer));
+    if (cancels) yield* cancelInTheEnd(answer.attempt);
+  });
+
+const lost = (started: Started, error: CatalogError) =>
+  Effect.gen(function* () {
+    const engine = yield* afterPause(firstPause);
+    if (engine === "stopped") return yield* change((held) => refused(held, started, noResult));
+    let listed = yield* Effect.result(readAccounts);
+    if (wantsCancel(now(), started)) {
+      if (engine === "restarted") return yield* change((held) => refused(held, started, error));
+      for (let pause = firstPause; Result.isFailure(listed); pause = longer(pause)) {
+        yield* change((held) => refused(held, started, error));
+        if ((yield* afterPause(pause)) !== "same") return;
+        listed = yield* Effect.result(readAccounts);
+      }
+    }
+    const found = Result.isSuccess(listed) ? runningFor(started, listed.success) : undefined;
+    yield* found === undefined ? change((held) => refused(held, started, error)) : took(started, listedPhase(found));
   });
 
 const beginning = (wanted: Target, opener: string | null) =>
   SubscriptionRef.modify(store, (held) => {
     const next = begun(held, wanted, opener);
-    return [starting(held, wanted) === null && starting(next, wanted) !== null, next] as const;
+    return [startedBetween(held, next, wanted), next] as const;
   });
 
 export const start = (wanted: Target, opener: string | null) =>
   Effect.gen(function* () {
-    if (!(yield* beginning(wanted, opener))) return;
+    const started = yield* beginning(wanted, opener);
+    if (started === null) return;
     const { integration, account } = wanted;
-    const answer = yield* Effect.result(askForWindow(account === null ? { integration } : { account }));
-    if (Result.isFailure(answer)) return yield* unanswered(answer.failure) ? lost(wanted, answer.failure) : change((held) => refused(held, wanted, answer.failure));
-    yield* change((held) => answered(held, wanted, answer.success));
-    const held = now().signIns.find(({ attempt }) => attempt === answer.success.attempt);
-    if (held?.cancelling === true) yield* cancelAttempt(answer.success.attempt);
+    const reply = yield* askForWindow(account === null ? { integration } : { account });
+    if (reply._tag === "Unsent") return yield* change((held) => unstarted(held, started));
+    if (reply._tag === "Answer") return yield* took(started, reply.answer);
+    yield* reply.error._tag === "OutcomeUnknown" ? lost(started, reply.error) : change((held) => refused(held, started, reply.error));
   });
 
 export const cancel = (wanted: Target) =>
   Effect.gen(function* () {
+    if (!(yield* runs)) return yield* change((held) => withdrawn(held, wanted));
     yield* change((held) => cancelling(held, wanted));
     const held = signInOf(now(), wanted);
     if (held !== null && held.attempt !== null) yield* cancelAttempt(held.attempt);
@@ -126,13 +197,26 @@ export const cancel = (wanted: Target) =>
 
 const presenting = Semaphore.makeUnsafe(1);
 
-export const present = (attempt: string) => Effect.ignore(presenting.withPermitsIfAvailable(1)(askForWindow({ form: "present", attempt })));
+export const present = (attempt: string) =>
+  Effect.ignore(
+    presenting.withPermitsIfAvailable(1)(
+      Effect.gen(function* () {
+        yield* change((held) => unsent(held, attempt, null));
+        const reply = yield* askForWindow({ form: "present", attempt });
+        if (reply._tag === "Unsent") yield* change((held) => unsent(held, attempt, "present"));
+      }),
+    ),
+  );
+
+const longestSleep = 60_000;
+
+const comesBack = Effect.suspend(() => Stream.runHead(Stream.fromEventListener(window, "focus")));
 
 export const coolDown = (wanted: Target) =>
   Effect.gen(function* () {
     const held = signInOf(now(), wanted);
     const until = held === null ? null : coolsUntil(held);
     if (until === null) return;
-    yield* Effect.sleep(Math.max(0, until - (yield* Clock.currentTimeMillis)));
+    for (let left = until - (yield* Clock.currentTimeMillis); left > 0; left = until - (yield* Clock.currentTimeMillis)) yield* Effect.raceFirst(Effect.sleep(Math.min(left, longestSleep)), comesBack);
     yield* change((state) => cooled(state, wanted));
   });
