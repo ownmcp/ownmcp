@@ -1,11 +1,12 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isIPv4, isIPv6 } from "node:net";
 import path from "node:path";
-import type { Schema } from "effect";
+import { establish, memoryCustodian, redact } from "@ownmcp/core/redact";
+import { Effect, Schema } from "effect";
 
 export type Layer = "L1" | "L2";
 
-export type Rule = { readonly kind: "exact" } | { readonly kind: "within"; readonly distance: number } | { readonly kind: "commonOrder" } | { readonly kind: "observed"; readonly reason: string };
+export type Rule = { readonly kind: "exact" } | { readonly kind: "within"; readonly distance: number } | { readonly kind: "ordinary"; readonly values: ReadonlyArray<Schema.Json> } | { readonly kind: "commonOrder" } | { readonly kind: "observed"; readonly reason: string };
 
 export type Signal = { readonly layer: Layer; readonly name: string; readonly value: Schema.Json; readonly rule: Rule; readonly absence?: "measured" };
 
@@ -26,6 +27,7 @@ const canonical = (value: Schema.Json): string =>
 
 const holds = (rule: Rule, reference: Schema.Json, subject: Schema.Json) => {
   if (rule.kind === "within" && typeof reference === "number" && typeof subject === "number") return Math.abs(reference - subject) <= rule.distance;
+  if (rule.kind === "ordinary") return [reference, subject].every((shown) => rule.values.some((value) => canonical(value) === canonical(shown)));
   if (rule.kind === "commonOrder" && isList(reference) && isList(subject)) {
     return canonical(reference.filter((entry) => subject.includes(entry))) === canonical(subject.filter((entry) => reference.includes(entry)));
   }
@@ -44,7 +46,7 @@ export const compare = (reference: ReadonlyArray<Signal>, subject: ReadonlyArray
   });
 };
 
-const nameOf = (row: Row): ReadonlyArray<string> => {
+export const nameOf = (row: Row): ReadonlyArray<string> => {
   if (row.outcome === "missing") return [`${row.layer} ${row.signal} (missing from the ${row.from})`];
   return row.outcome === "differs" ? [`${row.layer} ${row.signal}`] : [];
 };
@@ -65,8 +67,6 @@ const foundIn = (text: string) => [...text.matchAll(addressLike)].map(([match]) 
 
 const marker = (text: string) => `<redacted ${text.length}>`;
 
-const isCookie = (signal: string) => /\bcookie\b/i.test(signal);
-
 const mapStrings = (value: Schema.Json, change: (text: string) => string): Schema.Json => {
   if (typeof value === "string") return change(value);
   if (isList(value)) return value.map((entry) => mapStrings(entry, change));
@@ -76,8 +76,22 @@ const mapStrings = (value: Schema.Json, change: (text: string) => string): Schem
 
 export type Redaction = (signal: string, value: Schema.Json) => Schema.Json;
 
-export const redacted: Redaction = (signal, value) =>
-  mapStrings(value, (text) => (isCookie(signal) ? marker(text) : foundIn(text).toSorted((left, right) => right.length - left.length).reduce((held, found) => held.replaceAll(found, marker(found)), text)));
+const withoutAddresses = (value: Schema.Json) => mapStrings(value, (text) => foundIn(text).toSorted((left, right) => right.length - left.length).reduce((held, found) => held.replaceAll(found, marker(found)), text));
+
+const holder = "signals";
+
+const withoutCredentials = (name: string, value: Schema.Json) =>
+  Effect.runSync(
+    Effect.gen(function* () {
+      const comparison = yield* establish([holder], [memoryCustodian(holder, [])]);
+      if (comparison._tag === "Unavailable") return yield* Effect.die(new Error("The redaction has no comparison."));
+      return yield* redact({ name, value }, comparison, []);
+    }),
+  );
+
+const Stored = Schema.Struct({ value: Schema.Json });
+
+export const redacted: Redaction = (signal, value) => withoutAddresses(Schema.decodeUnknownSync(Stored)(withoutCredentials(signal.replace(/^.*\bheader /u, ""), value)).value);
 
 export const redactRows = (rows: ReadonlyArray<Row>, redaction: Redaction = redacted) =>
   rows.map((row): Row => {
@@ -101,17 +115,17 @@ const stringsIn = (value: unknown): ReadonlyArray<string> => {
   return Object.values(value).flatMap(stringsIn);
 };
 
-export const leaksIn = (directory: string, cookies: ReadonlyArray<string> = []) =>
+export const leaksIn = (directory: string, planted: ReadonlyArray<string> = []) =>
   readdirSync(directory)
-    .filter((name) => name.endsWith(".jsonl"))
     .flatMap((name) => {
       const text = readFileSync(path.join(directory, name), "utf8");
       const values = text
         .split("\n")
         .filter(Boolean)
         .flatMap((line) => {
+          if (!name.endsWith(".jsonl")) return line.split(" | ").filter((_, cell) => cell !== 1);
           const { reference, subject, value, arguments: started }: { readonly reference?: unknown; readonly subject?: unknown; readonly value?: unknown; readonly arguments?: unknown } = JSON.parse(line);
           return stringsIn([reference, subject, value, started]);
         });
-      return [...values.flatMap(foundIn), ...cookies.filter((cookie) => text.includes(cookie))].map((leak) => ({ file: name, leak }));
+      return [...values.flatMap(foundIn), ...planted.filter((value) => text.includes(value))].map((leak) => ({ file: name, leak }));
     });

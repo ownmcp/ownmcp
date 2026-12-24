@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { compare, differing, redacted, redactRows, type Signal, store } from "./compare.ts";
+import { deviations, type Known } from "./known.ts";
 import { PageFailed } from "./servers.ts";
 import { type Capture, firstLoad, type Wire, wireSignals, withHeader, withoutResumption } from "./wire.ts";
 
@@ -36,6 +37,11 @@ describe("the comparison of two browsers", () => {
     expect([104, 106].map((value) => differing(compare(within(100), within(value))))).toEqual([[], ["L1 timer"]]);
   });
 
+  test("accepts each value that an ordinary Chrome shows and lists another one", () => {
+    const length = (value: number) => [signal("length", value, { kind: "ordinary", values: [1, 2] })];
+    expect([1, 2, 3].map((value) => differing(compare(length(1), length(value))))).toEqual([[], [], ["L1 length"]]);
+  });
+
   test("lists two shared headers that changed places, and not a header that one browser alone sends", () => {
     const order = (value: ReadonlyArray<string>) => [signal("order", value, { kind: "commonOrder" })];
     expect([["accept", "x-added", "cookie"], ["cookie", "accept"]].map((value) => differing(compare(order(["accept", "sec-fetch-user", "cookie"]), order(value))))).toEqual([[], ["L1 order"]]);
@@ -43,6 +49,21 @@ describe("the comparison of two browsers", () => {
 
   test("gives a resumed session the JA4_r of a fresh one", () => {
     expect(withoutResumption("t13d1518h2_002f,0035_0005,0029,002b_0403,0804")).toBe("t13d1517h2_002f,0035_0005,002b_0403,0804");
+  });
+});
+
+describe("the list of known differences", () => {
+  const frameless: Known = { id: "K", reason: "", decision: "open", signals: ["L1 size"], values: { "L1 size": [1280, 720] } };
+  const against = (subject: ReadonlyArray<Signal>) => deviations(compare([signal("size", [980, 543]), signal("focus", true)], subject), [frameless]);
+
+  test.each([
+    ["accepts the listed difference", [signal("size", [1280, 720]), signal("focus", true)], {}],
+    ["names a difference that is not listed", [signal("size", [1280, 720]), signal("focus", false)], { unlisted: ["L1 focus"] }],
+    ["names a listed difference that is gone", [signal("size", [980, 543]), signal("focus", true)], { absent: ["L1 size"] }],
+    ["names a listed difference with another value", [signal("size", [0, 0]), signal("focus", true)], { otherValue: ["L1 size"] }],
+    ["names a listed signal that the subject stopped reporting", [signal("focus", true)], { unlisted: ["L1 size (missing from the subject)"], absent: ["L1 size"] }],
+  ])("%s", (_, subject, expected) => {
+    expect(against(subject)).toEqual({ unlisted: [], absent: [], otherValue: [], ...expected });
   });
 });
 
@@ -59,8 +80,12 @@ describe("the redaction of a stored value", () => {
     expect(redacted("header referer", value)).toBe(stored);
   });
 
-  test("replaces the whole value of a cookie header", () => {
-    expect(redacted("navigation: header cookie", "a=b")).toBe("<redacted 3>");
+  test.each([
+    ["cookie", "a=b"],
+    ["authorization", "Bearer abc"],
+    ["x-csrf-token", "abc"],
+  ])("replaces the whole value of the header %s", (name, value) => {
+    expect(redacted(`navigation: header ${name}`, value)).toBe("[redacted:name]");
   });
 
   test.each(["https://localhost:8443/", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36", "159.0.8154.110", "text/html;q=0.9,*/*;q=0.8", "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"])("keeps %s", (value) => {
