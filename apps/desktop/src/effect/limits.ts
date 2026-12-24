@@ -17,7 +17,7 @@ const count = new Intl.NumberFormat("en");
 
 const copy = {
   title: "Limits",
-  dayTotal: "All requests to the site",
+  dayTotal: "All actions together",
   amount: (limit: number, window: LimitRow["window"]) => `${count.format(limit)} ${windows[window]}`,
   elsewhere: "This limit was changed somewhere else, so your change was not saved. The slider shows the current value.",
 };

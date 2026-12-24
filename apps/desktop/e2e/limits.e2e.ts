@@ -72,12 +72,12 @@ const dragTo = async (page: Page, name: string, value: number) => {
 test.describe("what a person sees", () => {
   test("each limit has its word, its amount with its window, and a slider up to its maximum", async ({ page }) => {
     await open(page);
-    await expect(page.getByRole("region", { name: "Limits" }).getByRole("listitem")).toHaveText(["Messages20 a day", "Connection requests100 a week", "Sending6 a minute", "All requests to the site2,000 a day"]);
+    await expect(page.getByRole("region", { name: "Limits" }).getByRole("listitem")).toHaveText(["Messages20 a day", "Connection requests100 a week", "Sending6 a minute", "All actions together2,000 a day"]);
     for (const [name, text, maximum] of [
       ["Messages", "20 a day", "50"],
       ["Connection requests", "100 a week", "200"],
       ["Sending", "6 a minute", "6"],
-      ["All requests to the site", "2,000 a day", "2000"],
+      ["All actions together", "2,000 a day", "2000"],
     ] as const) {
       const { slider } = limit(page, name);
       await expect(slider).toHaveAttribute("aria-valuetext", text);
@@ -175,7 +175,7 @@ test.describe("a drag", () => {
 
   test("of the day total names no class", async ({ page }) => {
     await open(page);
-    const name = "All requests to the site";
+    const name = "All actions together";
     await grab(page, name);
     await dragTo(page, name, 1);
     await page.mouse.up();
