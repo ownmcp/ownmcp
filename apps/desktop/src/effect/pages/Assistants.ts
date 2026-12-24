@@ -1,4 +1,5 @@
 import { ClientProfile } from "@ownmcp/actions/registry";
+import type { CatalogError } from "@ownmcp/contracts/errors";
 import { AccountState, type Grant } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { DateTime, Effect, Result, Schema, Stream } from "effect";
@@ -45,6 +46,8 @@ const usedSites = (grant: Grant, { accounts, sites }: Effect.Success<typeof acco
     return state === undefined ? [] : [{ integration, label: sites[integration]?.label ?? integration, logo: sites[integration]?.logo ?? null, state }];
   });
 
+const isUnanswered = ({ _tag }: CatalogError) => _tag === "OutcomeUnknown" || _tag === "EngineStopped";
+
 const list = Effect.gen(function* () {
   const profiles = yield* listProfiles;
   const known = yield* Effect.result(accountsWithSites);
@@ -56,7 +59,7 @@ const list = Effect.gen(function* () {
   });
   const reads = yield* Effect.forEach(profiles, (profile) => Effect.map(Effect.result(sitesOf(profile)), (read) => ({ profile, read })));
   const [failure = null] = reads.flatMap(({ read }) => (Result.isFailure(read) ? [failureText(read.failure, places.assistants)] : []));
-  return { rows: reads.map(({ profile, read }) => ({ profile, sites: Result.isSuccess(read) ? read.success : null, unanswered: Result.isFailure(read) && read.failure._tag === "OutcomeUnknown" })), failure };
+  return { rows: reads.map(({ profile, read }) => ({ profile, sites: Result.isSuccess(read) ? read.success : null, unanswered: Result.isFailure(read) && isUnanswered(read.failure) })), failure };
 });
 
 const none = <Msg>(h: Html.H<Msg>) =>
