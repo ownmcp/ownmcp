@@ -40,7 +40,6 @@ export const core: {
     readonly Message: Schema.Union<readonly [Schema.Struct<{
         readonly contentState: Schema.Literal<"normal">;
         readonly text: Schema.String;
-        readonly conversationId: Schema.optionalKey<Schema.NonEmptyString>;
         readonly senderId: Schema.optionalKey<Schema.NonEmptyString>;
         readonly attachments: Schema.optionalKey<Schema.$Array<Schema.Struct<{
             readonly id: Schema.NonEmptyString;
@@ -51,15 +50,18 @@ export const core: {
         }>>>;
         readonly id: Schema.NonEmptyString;
         readonly sentAt: Schema.DateTimeUtcFromString;
+        readonly conversationId: Schema.optionalKey<Schema.NonEmptyString>;
     }>, Schema.Struct<{
         readonly contentState: Schema.Literal<"expiring">;
         readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
         readonly id: Schema.NonEmptyString;
         readonly sentAt: Schema.DateTimeUtcFromString;
+        readonly conversationId: Schema.optionalKey<Schema.NonEmptyString>;
     }>, Schema.Struct<{
         readonly contentState: Schema.Literals<readonly ["view_once", "withheld"]>;
         readonly id: Schema.NonEmptyString;
         readonly sentAt: Schema.DateTimeUtcFromString;
+        readonly conversationId: Schema.optionalKey<Schema.NonEmptyString>;
     }>]>;
     readonly Attachment: Schema.Struct<{
         readonly id: Schema.NonEmptyString;
@@ -105,7 +107,6 @@ export const coreVersion = "core@1";
 export const Message: Schema.Union<readonly [Schema.Struct<{
     readonly contentState: Schema.Literal<"normal">;
     readonly text: Schema.String;
-    readonly conversationId: Schema.optionalKey<Schema.NonEmptyString>;
     readonly senderId: Schema.optionalKey<Schema.NonEmptyString>;
     readonly attachments: Schema.optionalKey<Schema.$Array<Schema.Struct<{
         readonly id: Schema.NonEmptyString;
@@ -116,15 +117,18 @@ export const Message: Schema.Union<readonly [Schema.Struct<{
     }>>>;
     readonly id: Schema.NonEmptyString;
     readonly sentAt: Schema.DateTimeUtcFromString;
+    readonly conversationId: Schema.optionalKey<Schema.NonEmptyString>;
 }>, Schema.Struct<{
     readonly contentState: Schema.Literal<"expiring">;
     readonly expiresAt: Schema.optionalKey<Schema.DateTimeUtcFromString>;
     readonly id: Schema.NonEmptyString;
     readonly sentAt: Schema.DateTimeUtcFromString;
+    readonly conversationId: Schema.optionalKey<Schema.NonEmptyString>;
 }>, Schema.Struct<{
     readonly contentState: Schema.Literals<readonly ["view_once", "withheld"]>;
     readonly id: Schema.NonEmptyString;
     readonly sentAt: Schema.DateTimeUtcFromString;
+    readonly conversationId: Schema.optionalKey<Schema.NonEmptyString>;
 }>]>;
 
 // @public (undocumented)
