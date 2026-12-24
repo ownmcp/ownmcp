@@ -95,7 +95,7 @@ describe.skipIf(process.platform === "win32")("doctor --json against a private e
       "a corrupt reply": quiet("not_answering", null, 1),
       "a wrong correlation": quiet("not_answering", null, 1),
       "an invalid release": quiet("not_answering", null, 1),
-      "a reply without a release": quiet("not_answering", null, 1),
+      "a reply without a release": { ...quiet("not_answering", null, 1), stderr: expect.stringContaining("cannot read the answer of status show") },
     });
   }, 120_000);
 });

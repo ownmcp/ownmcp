@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { Effect, Fiber, Option, Queue, Schema, type Scope, Stream } from "effect";
+import { Effect, Fiber, Logger, Queue, Schema, type Scope, Stream } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { connect, connectCaller, type Methods } from "./client.ts";
@@ -67,7 +67,6 @@ const standInOf = <C>(open: (socket: Socket.Socket) => Effect.Effect<C, never, S
       answer: (request: Sent, exit: object) => line(`${JSON.stringify({ _tag: "Exit", requestId: request.id, exit })}\n`),
       line,
       cut: Effect.promise(() => writer.close()),
-      ended: Effect.promise(() => writer.closed.then(() => "closed by the engine", () => "ended by the client")),
     };
   });
 
@@ -118,18 +117,11 @@ describe("the interface client", () => {
     expect(error).toEqual({ _tag: "AccountPaused" });
   });
 
-  test("reports an output outside its schema as an unknown outcome", async () => {
-    const error = await run(answering(() => success({ autostart: "yes" })).pipe(Effect.flatMap(({ client }) => Effect.flip(client["settings show"]({})))));
-    expect(error).toEqual({ _tag: "OutcomeUnknown" });
-  });
 });
 
 const failures = {
   "a cut connection": (engine: Effect.Success<typeof standIn>) => engine.cut,
   "a line that is no JSON": (engine: Effect.Success<typeof standIn>) => engine.line("garbage\n"),
-  "a success outside its schema": (engine: Effect.Success<typeof standIn>, first: Sent) => engine.answer(first, success({ autostart: "yes" })),
-  "a success with a field outside its schema": (engine: Effect.Success<typeof standIn>, first: Sent) => engine.answer(first, success({ autostart: true, theme: "dark" })),
-  "a tagged failure outside its schema": (engine: Effect.Success<typeof standIn>, first: Sent) => engine.answer(first, failure({ _tag: "Oops" })),
 } as const;
 
 describe("a client with two calls in flight", () => {
@@ -138,10 +130,10 @@ describe("a client with two calls in flight", () => {
       Effect.gen(function* () {
         const engine = yield* standIn;
         const write = yield* Effect.forkChild(Effect.flip(engine.client["settings set"]({ autostart: true })));
-        const first = yield* engine.arrived;
+        yield* engine.arrived;
         const read = yield* Effect.forkChild(Effect.flip(engine.client["settings show"]({})));
         yield* engine.arrived;
-        yield* failures[name](engine, first);
+        yield* failures[name](engine);
         const ended = [yield* Fiber.join(write), yield* Fiber.join(read)];
         const fresh = yield* answering(() => success({ autostart: false }));
         return { ended, sent: engine.sent.map(({ action }) => action), fresh: yield* fresh.client["settings show"]({}) };
@@ -221,34 +213,79 @@ describe("the record of a call's method", () => {
   });
 });
 
-const probes = group(action("probe run", { description: "Runs a probe.", effect: "write", mcp: "none", payload: Schema.Struct({ n: Schema.Number }), success: Schema.Struct({ n: Schema.Number }), error: CatalogError }));
+const Entry = Schema.Union([Schema.Struct({ id: Schema.String }), Schema.Struct({ id: Schema.String, state: Schema.Literals(["new", "old"]) })]);
 
-describe("a caller of a declaration group other than the product", () => {
-  test("ends both calls in flight in OutcomeUnknown when one reply is outside the schema of its own group, closes that connection and sends no later call on it, one made at once by a failed caller included", async () => {
-    const seen = await run(
-      Effect.gen(function* () {
-        const engine = yield* standInOf((socket) => connectCaller(probes)(socket));
-        const first = yield* Effect.forkChild(
-          Effect.flip(engine.client("probe run", { n: 1 })).pipe(Effect.flatMap((failure) => Effect.map(Effect.flip(engine.client("probe run", { n: 3 })).pipe(Effect.timeoutOption("5 seconds")), (chained) => [failure, chained]))),
-        );
-        const arrived = yield* engine.arrived;
-        const second = yield* Effect.forkChild(Effect.flip(engine.client("probe run", { n: 2 })));
-        yield* engine.arrived;
-        yield* engine.answer(arrived, success({ n: "one" }));
-        const ended = [yield* Fiber.join(first), yield* Fiber.join(second)];
-        const connection = yield* engine.ended.pipe(Effect.timeoutOption("5 seconds"));
-        const later = yield* Effect.flip(engine.client("probe run", { n: 4 })).pipe(Effect.timeoutOption("5 seconds"));
-        return { ended, connection, later, sent: engine.sent.map(({ action, input }) => [action, input]) };
-      }),
-    );
-    expect(seen).toEqual({
-      ended: [[{ _tag: "OutcomeUnknown" }, Option.some({ _tag: "OutcomeUnknown" })], { _tag: "OutcomeUnknown" }],
-      connection: Option.some("ended by the client"),
-      later: Option.some({ _tag: "OutcomeUnknown" }),
-      sent: [
-        ["probe run", { n: 1 }],
-        ["probe run", { n: 2 }],
+const probe = (effect: "read" | "write") => ({ description: "A probe.", effect, mcp: "none", payload: Schema.Struct({}), error: CatalogError }) as const;
+
+const probes = group(
+  action("probe list", { ...probe("read"), success: Schema.Struct({ entries: Schema.Array(Entry) }) }),
+  action("probe show", { ...probe("read"), success: Schema.Struct({ state: Schema.Literals(["new", "old"]) }) }),
+  action("probe run", { ...probe("write"), success: Schema.Struct({ state: Schema.Literals(["new", "old"]) }) }),
+);
+
+const probed = standInOf((socket) => connectCaller(probes)(socket));
+
+const settled = (call: Effect.Effect<unknown, CatalogError>) => Effect.match(call, { onFailure: (error): unknown => ({ refused: error._tag }), onSuccess: (value) => value });
+
+const answeredInTurn = async (calls: ReadonlyArray<readonly [name: string, exit: object]>) => {
+  const logs: string[] = [];
+  const logger = Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]);
+  const answers = await run(
+    Effect.gen(function* () {
+      const engine = yield* probed;
+      return yield* Effect.forEach(calls, ([name, exit]) =>
+        Effect.gen(function* () {
+          const call = yield* Effect.forkChild(settled(engine.client(name, {})));
+          yield* engine.answer(yield* engine.arrived, exit);
+          return yield* Fiber.join(call);
+        }).pipe(Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed("no answer") })),
+      );
+    }).pipe(Effect.provide(logger)),
+  );
+  return { answers, logs };
+};
+
+describe("an answer from another version", () => {
+  test("is read without the fields this version does not know, which a log line names without their values", async () => {
+    const entries = [{ id: "a", colour: "secret" }, { id: "b", colour: "secret" }];
+    expect(await answeredInTurn([["probe list", success({ entries, total: 71 })], ["probe show", failure({ _tag: "SettingRefused", setting: "autostart", hint: "secret" })]])).toEqual({
+      answers: [{ entries: [{ id: "a" }, { id: "b" }] }, { refused: "SettingRefused" }],
+      logs: [
+        "This copy of OwnMCP does not know these fields in the answer of probe list: colour, total.",
+        "This copy of OwnMCP does not know these fields in the answer of probe show: hint.",
       ],
     });
+  });
+
+  test("keeps every field of an answer that this version knows, and logs nothing", async () => {
+    const entries = [{ id: "a", state: "new" }, { id: "b" }];
+    expect(await answeredInTurn([["probe list", success({ entries })]])).toEqual({ answers: [{ entries }], logs: [] });
+  });
+
+  test.each([
+    ["a value outside the known set", success({ state: "paused" })],
+    ["a missing field", success({})],
+    ["an unknown error", failure({ _tag: "Oops" })],
+  ])("with %s is AnswerUnreadable for a read and OutcomeUnknown for a write, and the connection serves the next call", async (_, exit) => {
+    expect(await answeredInTurn([["probe show", exit], ["probe run", exit], ["probe show", success({ state: "old" })]])).toEqual({
+      answers: [{ refused: "AnswerUnreadable" }, { refused: "OutcomeUnknown" }, { state: "old" }],
+      logs: ["This copy of OwnMCP cannot read the answer of probe show.", "This copy of OwnMCP cannot read the answer of probe run."],
+    });
+  });
+
+  test("ends its own call alone, and a write that still runs gets its own answer", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const engine = yield* probed;
+        const write = yield* Effect.forkChild(settled(engine.client("probe run", {})));
+        const running = yield* engine.arrived;
+        const read = yield* Effect.forkChild(settled(engine.client("probe show", {})));
+        yield* engine.answer(yield* engine.arrived, success({ state: "paused" }));
+        const unread = yield* Fiber.join(read);
+        yield* engine.answer(running, success({ state: "new" }));
+        return { unread, written: yield* Fiber.join(write), sent: engine.sent.map(({ action }) => action) };
+      }),
+    );
+    expect(seen).toEqual({ unread: { refused: "AnswerUnreadable" }, written: { state: "new" }, sent: ["probe run", "probe show"] });
   });
 });
