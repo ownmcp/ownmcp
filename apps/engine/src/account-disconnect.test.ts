@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { type Grant, GrantAccess } from "@ownmcp/contracts/grant";
 import { type Executor, ReplyLost, SessionUnavailable } from "@ownmcp/core/executor";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, fixtureRecipe, fixtureSite, integration } from "../test/platform-engine.ts";
 import { answerOf, assistantAt, closeAll, decodeAttempts, gate, grantedIn, inRegistry, joinedIn, startedAt, until } from "../test/registered-accounts.ts";
@@ -198,6 +198,24 @@ describe("the disconnect of an account", () => {
       hidden: [["GrantDenied"], ["GrantDenied"]],
       later: ["GrantDenied"],
       unnamed: [writes],
+    });
+  });
+
+  test("is told to the owner for the only account of a site, with and without its name, and for no other account or tool", async () => {
+    const root = scratch("disconnect-only");
+    const [account = ""] = await joinedIn(root, 1);
+    const { target } = await startedAt(root, () => Effect.die(new Error("No browser starts here.")));
+    await callAction(target, "account disconnect", { account });
+    const told = async (tool: string, named: { readonly account?: string }) => {
+      const answer = await actionOver(target, "tool call", { tool, input: {}, ...named });
+      return Result.isFailure(answer) ? answer.failure : "answered";
+    };
+    expect({
+      only: [await told("whoami", { account }), await told("whoami", {}), await told("send_message", { account })],
+      absent: [await told("whoami", { account: freshSelector() }), await told("no_such_tool", { account })],
+    }).toEqual({
+      only: [1, 2, 3].map(() => ({ _tag: "AccountDisconnected", accounts: [account] })),
+      absent: [1, 2].map(() => ({ _tag: "GrantDenied" })),
     });
   });
 
