@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+aws-lc-rs.workspace = true
 base64.workspace = true
 futures-util.workspace = true
 semver.workspace = true
@@ -21,6 +22,10 @@ windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
+tough = { workspace = true, features = ["http"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
 
 [lints]
 workspace = true
