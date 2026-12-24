@@ -792,7 +792,16 @@ test.describe("an engine that cannot be reached", () => {
 
 test.describe("an engine that stops in order", () => {
   const stops = async (page: Page) => {
-    await page.evaluate(() => window.ownmcpShell.stopInOrder());
+    await page.evaluate(() => {
+      const shell = window.ownmcpShell;
+      shell.interrupting = ["account connect", "account list"];
+      shell.release();
+      shell.moveSignIn({ state: "waiting", finish: "close_window" });
+      setTimeout(() => {
+        shell.restartEngine();
+        shell.interrupting = [];
+      }, 20);
+    });
     await page.waitForFunction(() => !window.ownmcpShell.answering && window.ownmcpShell.runningAttempts().length === 0);
     await page.waitForTimeout(100);
   };
@@ -814,7 +823,6 @@ test.describe("an engine that stops in order", () => {
     await press("Sign in").click();
     await expect.poll(() => heldReplies(page)).toBe(1);
     await stops(page);
-    await set(page, { holding: [] });
     await running(page);
     await expect(dialog).toHaveAccessibleName("Sign-in to LinkedIn did not finish");
     await expect(press("Try again")).toBeVisible();
@@ -828,7 +836,6 @@ test.describe("an engine that stops in order", () => {
     await reread(page);
     await expect.poll(() => heldReplies(page)).toBe(1);
     await stops(page);
-    await set(page, { holding: [] });
     await enroll(page, [alex("active")]);
     await running(page);
     await expect(badge("alex-morgan")).toHaveText("Connected");
