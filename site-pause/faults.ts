@@ -36,6 +36,7 @@ const faults: Array<Fault> = [
   { name: "the attempt keeps to a wait that is over", changes: [[connect, "state.cooldown.until > now ? cooldownError", "state.cooldown.until > 0 ? cooldownError"]], test: tests, pattern: "still stands in the answer after it is over" },
   { name: "the second wait is not stored", changes: [[journal, "DO UPDATE SET until = excluded.until, until_origin", "DO UPDATE SET until = cooldown.until, until_origin"]], test: tests, pattern: "and asks for again at the one check" },
   { name: "an assistant learns of a wait without the right", changes: [[connect, "if (Result.isFailure(choice)) return Effect.fail(choice.failure);", "if (cooldown !== undefined) return Effect.fail(cooldownError(cooldown));\n          if (Result.isFailure(choice)) return Effect.fail(choice.failure);"]], test: tests, pattern: "GrantDenied comes first without the right" },
+  { name: "a failed attempt holds an assistant after its wait is over", changes: [[connect, ' && state.result.error._tag !== "Cooldown"', ""]], test: tests, pattern: "of two minutes holds its next start" },
   { name: "the held result goes before the wait", changes: [[connect, '("begins" in choice.success || isOver(choice.success.held))', '"begins" in choice.success']], test: tests, pattern: "that was cancelled, is the answer before the result" },
 ];
 
