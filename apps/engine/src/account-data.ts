@@ -5,7 +5,7 @@ import { Context, Duration, Effect, Latch, Layer } from "effect";
 import { AccountRegistry } from "./accounts.ts";
 import { Connects } from "./connect.ts";
 import { DeviceStores, FenceStore } from "./platform.ts";
-import { isConnected } from "./publication-rule.ts";
+import { isConnected, isDisconnected } from "./publication-rule.ts";
 import { SavedAccounts } from "./saved-accounts.ts";
 
 type Answer = ({ readonly _tag: "Done" } & Omit<DataDeletion, "account">) | Extract<Step, { readonly _tag: "Refused" }> | { readonly _tag: "Absent" };
@@ -26,13 +26,19 @@ export const layerAccountData = Layer.effect(AccountData)(
     const every = yield* HeldRetry;
     const held = yield* Latch.make(false);
     const pending = fence.use((register) => register.pending);
+    const unfinished = Effect.map(Effect.all([fence.use((register) => register.erasures), pending, registry.known]), ([asked, open, rows]) =>
+      asked.filter((account) => open.some((row) => row.account === account) || rows.some((row) => row.account === account && isDisconnected(row))),
+    );
+    const finished = (account: string) =>
+      Effect.catchCause(saved.inSettledTurn(account, Effect.uninterruptible(Effect.flatMap(connects.repairs(account), (repairs) => (repairs ? Effect.succeed(false) : stores.finish(account))))), () => Effect.succeed(false));
     const retried = Effect.gen(function* () {
       yield* held.close;
-      for (const account of new Set((yield* pending).map((row) => row.account))) yield* Effect.exit(saved.inSettledTurn(account, Effect.uninterruptible(stores.finish(account))));
-      if ((yield* pending).length > 0) yield* held.open;
+      const ends = yield* Effect.forEach(yield* unfinished, finished);
+      if (ends.includes(false) || (yield* pending).length > 0) yield* held.open;
     }).pipe(Effect.onError(() => held.open));
     const round = Effect.andThen(Effect.andThen(held.await, Effect.sleep(every)), Effect.exit(retried));
-    yield* Effect.forkScoped(Effect.andThen(Effect.andThen(fence.opened, held.open), Effect.forever(round)));
+    const opening = Effect.raceFirst(fence.opened, Effect.forever(Effect.andThen(Effect.sleep(every), Effect.exit(stores.resume))));
+    yield* Effect.forkScoped(Effect.andThen(Effect.andThen(opening, held.open), Effect.forever(round)));
     const isKept = (account: string) => Effect.map(registry.known, (rows) => rows.some((row) => row.account === account && isConnected(row)));
     const erased = (account: string, classes: ReadonlyArray<DataClass>) =>
       saved.inSettledTurn(

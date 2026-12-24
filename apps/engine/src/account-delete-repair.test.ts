@@ -4,20 +4,21 @@ import path from "node:path";
 import { InstalledChromes } from "@ownmcp/browser/locator";
 import { accountLayout } from "@ownmcp/browser/profile";
 import type { DataClass } from "@ownmcp/contracts/account-data";
-import { Context, Effect, Exit, Layer, Logger, Result, Scope } from "effect";
+import { Context, Duration, Effect, Exit, Layer, Logger, Result, Scope } from "effect";
 import { connectedAs, connectEngineAt, enrolmentWith, scriptedBrowser, stableChrome } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
 import { fileCredentials } from "../test/mirror-start.ts";
 import { type FixtureOptions, integration, platformAt } from "../test/platform-engine.ts";
-import { gate, until } from "../test/registered-accounts.ts";
+import { gate, grantedIn, until } from "../test/registered-accounts.ts";
 import { filledStoresIn, foldersIn, inFenceFile, keysIn, signedInAs, signIn } from "../test/saved-accounts.ts";
-import { AccountData } from "./account-data.ts";
+import { AccountData, HeldRetry } from "./account-data.ts";
 import { AccountTurns } from "./account-turns.ts";
 import { AccountRegistry } from "./accounts.ts";
 import { Connects, type ConnectTarget } from "./connect.ts";
 import { installationIn } from "./clients/installation.ts";
 import { platformOf } from "./engine.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
+import { Profiles, stdio } from "./profiles.ts";
 
 const everything: ReadonlyArray<DataClass> = ["mirror", "browser"];
 
@@ -40,17 +41,18 @@ const leftIn = (root: string) => ({ folders: foldersIn(root), stores: filledStor
 
 const nothing = { folders: [], stores: [], keys: [], people: [] };
 
-type Options = { readonly fixture?: (root: string) => FixtureOptions; readonly locating?: ReturnType<typeof gate> };
+type Options = { readonly fixture?: (root: string) => FixtureOptions; readonly locating?: ReturnType<typeof gate>; readonly retry?: Duration.Duration };
 
-const worldOf = async (label: string, { fixture = () => ({}), locating }: Options = {}) => {
+const worldOf = async (label: string, { fixture = () => ({}), locating, retry = Duration.seconds(30) }: Options = {}) => {
   const root = scratch(`delete-repair-${label}`);
   const browser = scriptedBrowser(root);
   const engine = await connectEngineAt(root, browser);
   const account = await connectedAs(engine, browser, "ann");
   await engine.stop();
+  grantedIn(root, { [account]: "read" });
   const scope = Scope.makeUnsafe();
   const chromes = Layer.succeed(InstalledChromes)(Effect.as(locating?.wait ?? Effect.void, [stableChrome]));
-  const layer = platformOf(platformAt(root, fixture(root)).place, installationIn(root), Layer.merge(enrolmentWith(browser, [stableChrome]), chromes)).pipe(Layer.provide(Logger.layer([])));
+  const layer = platformOf(platformAt(root, fixture(root)).place, installationIn(root), Layer.merge(enrolmentWith(browser, [stableChrome]), chromes)).pipe(Layer.provide(Layer.merge(Logger.layer([]), Layer.succeed(HeldRetry)(retry))));
   const context = await Effect.runPromise(Scope.provide(Layer.build(layer), scope));
   closers.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
   const connects = Context.get(context, Connects);
@@ -77,6 +79,7 @@ const worldOf = async (label: string, { fixture = () => ({}), locating }: Option
     ends: (attempt: string) => reaches(attempt, ["connected", "cancelled", "failed"]),
     disconnect: () => Effect.runPromise(turns.disconnect(account)),
     erase: (classes = everything) => answered(Context.get(context, AccountData).erase(account, classes)),
+    grantOf: async () => (await Effect.runPromise(Context.get(context, Profiles).grant(stdio("default")))).entries.map((entry) => [entry.kind === "account" && entry.account, entry.level]),
     stateOf: async (selector = account) => (await Effect.runPromise(Context.get(context, AccountRegistry).known)).find((row) => row.account === selector)?.held?._tag,
   };
 };
@@ -232,6 +235,107 @@ describe("a repair that meets a deletion of its account", () => {
       end: { state: "connected", attempt, account },
       windows: 0,
       signedIn: "ann",
+    });
+  });
+
+  test("of another person after the messages alone were deleted leaves the account, and its own person signs it in again with its grants", async () => {
+    const { browser, account, disconnect, start, waits, ends, erase, stateOf, grantOf } = await worldOf("stranger", { retry: Duration.millis(20) });
+    await disconnect();
+    const deleted = await erase(["mirror"]);
+    browser.script.report = { _tag: "SignedOut" };
+    const wrong = await start();
+    await waits(wrong);
+    browser.signsIn("bob");
+    browser.script.report = undefined;
+    browser.closes();
+    const refused = await ends(wrong);
+    await Bun.sleep(200);
+    const state = await stateOf();
+    const right = await start();
+    await waits(right);
+    browser.signsIn("ann");
+    browser.closes();
+    const end = await ends(right);
+    expect({ deleted, refused, state, end, grants: await grantOf() }).toEqual({
+      deleted: messagesGone,
+      refused: expect.objectContaining({ _tag: "AccountIdentityMismatch" }),
+      state: "Disconnected",
+      end: { state: "connected", attempt: right, account },
+      grants: [[account, "read"]],
+    });
+  });
+
+  test("that began before the end of a deletion could be stored signs the account in, and that deletion no longer counts, not even when the messages alone are deleted later and another person signs in", async () => {
+    let failing = false;
+    let commits = 0;
+    const { browser, account, disconnect, start, waits, ends, erase, stateOf } = await worldOf("unstored", {
+      retry: Duration.millis(20),
+      fixture: (root) => ({ commit: (file) => (failing && file === mirrorLayout(root).fence && ++commits > 2 ? "before" : undefined) }),
+    });
+    await disconnect();
+    failing = true;
+    const deleted = await erase();
+    const attempt = await start();
+    await waits(attempt);
+    failing = false;
+    await Bun.sleep(200);
+    const during = await stateOf();
+    browser.signsIn("ann");
+    browser.closes();
+    const end = await ends(attempt);
+    await Bun.sleep(200);
+    const back = await stateOf();
+    await disconnect();
+    const later = await erase(["mirror"]);
+    browser.script.report = { _tag: "SignedOut" };
+    const wrong = await start();
+    await waits(wrong);
+    browser.signsIn("bob");
+    browser.script.report = undefined;
+    browser.closes();
+    const refused = await ends(wrong);
+    await Bun.sleep(200);
+    expect({ deleted, during, end, back, later, refused, state: await stateOf() }).toEqual({
+      deleted: { ...erased, state: "deleting" },
+      during: "Disconnected",
+      end: { state: "connected", attempt, account },
+      back: "Active",
+      later: messagesGone,
+      refused: expect.objectContaining({ _tag: "AccountIdentityMismatch" }),
+      state: "Disconnected",
+    });
+  });
+
+  test("that cannot cancel the old deletion is refused and connects nothing, and the next one signs the account in", async () => {
+    let failing = false;
+    let commits = 0;
+    let refusing = false;
+    const { browser, account, disconnect, start, waits, ends, erase, stateOf } = await worldOf("uncancelled", {
+      fixture: (root) => ({
+        commit: (file) => (failing && file === mirrorLayout(root).fence && ++commits > 2 ? "before" : undefined),
+        executed: (file, statement) => {
+          if (refusing && file === mirrorLayout(root).fence && /^(?:INSERT|UPDATE|DELETE)/u.test(statement)) throw new Error("The fixture register failed before the write ran.");
+        },
+      }),
+    });
+    await disconnect();
+    failing = true;
+    const deleted = await erase();
+    failing = false;
+    const first = await start();
+    await waits(first);
+    refusing = true;
+    browser.signsIn("ann");
+    browser.closes();
+    const refused = await ends(first);
+    const state = await stateOf();
+    refusing = false;
+    const next = await start();
+    expect({ deleted, refused, state, next: await ends(next) }).toEqual({
+      deleted: { ...erased, state: "deleting" },
+      refused: { _tag: "StoreLocked" },
+      state: "Disconnected",
+      next: { state: "connected", attempt: next, account },
     });
   });
 

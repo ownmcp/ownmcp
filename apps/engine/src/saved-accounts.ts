@@ -105,7 +105,7 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
 
       const unchanging = (account: string) => Effect.flatMap(fence.use((held) => held.unsettled), (changing) => (changing.has(account) ? storeLocked : Effect.void));
 
-      const created = (account: string) => inGeneration(account, (generation) => stores.create(account, generation));
+      const created = (account: string) => Effect.andThen(fence.use((held) => held.superseded(account)), inGeneration(account, (generation) => stores.create(account, generation)));
 
       const opened = (account: string) => inGeneration(account, (generation) => stores.connect(account, generation));
 
