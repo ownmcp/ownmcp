@@ -343,6 +343,22 @@ test("a pause that ends during a removal does not end the removal", async ({ pag
   await expect(badge).toHaveText("Disconnected");
 });
 
+test("the end of a removal leaves the focus where a person moved it after another account left", async ({ page }) => {
+  const { confirm, badge, kept } = await ask(page, list);
+  await set(page, { holding: ["account disconnect"] });
+  await confirm.click();
+  await expect.poll(() => heldReplies(page)).toBe(1);
+  await page.getByRole("button", { name: "More for sam-lee", exact: true }).focus();
+  const row = page.getByRole("link", { name: /sam-lee/ });
+  await row.evaluate((link, target) => link.addEventListener("focus", () => (target as HTMLElement).focus(), { once: true }), await kept.elementHandle());
+  await enroll(page, [alex("disconnected"), sam("disconnected")]);
+  await release(page);
+  await expect(badge).toHaveText("Disconnected");
+  await expect(row).toContainText("Disconnected");
+  await settle(page);
+  await expect(kept).toBeFocused();
+});
+
 test("while one account of the list is being removed, the others resume and leave", async ({ page }) => {
   const { confirm, badge } = await ask(page, list);
   await set(page, { holding: ["account disconnect"] });
