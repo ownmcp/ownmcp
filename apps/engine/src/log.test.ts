@@ -320,11 +320,9 @@ test("a connection says 5 s after its first line how many it left out, and write
 
 const planted = async (root: string) => {
   const file = settingsFile(root);
-  mkdirSync(path.dirname(file), { recursive: true });
   const value = JSON.stringify({ [secrets.field]: secrets.message });
   await Effect.runPromise(
     Effect.gen(function* () {
-      yield* fixtureStores.created.settings(file);
       const sql = yield* fixtureStores.settings(file, "retained");
       yield* sql`INSERT INTO schedule_rule (account, id, position, value, revision) VALUES ('a', 'r-1', 0, ${value}, 1)`;
     }).pipe(Effect.scoped, Effect.provide(servicesAt(root))),

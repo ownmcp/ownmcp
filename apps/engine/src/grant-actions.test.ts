@@ -88,7 +88,7 @@ describe("client grant against its revision", () => {
     Layer.mergeAll(
       accountsOf(resources),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
+      Layer.succeed(WriteJournal)({ renewedAt: Effect.succeed(undefined), find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
     );
   const savedFrom = (resources: ReadonlyArray<Resource>, saved: Grant, edited: Grant, edit: GrantEdit = noEdit) =>
     served(store(), owner, seamsWith(resources), (client) =>
@@ -272,7 +272,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       accountsOf([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]), resolve: () => Effect.succeed(Option.none()),
+      Layer.succeed(WriteJournal)({ renewedAt: Effect.succeed(undefined), list: () => Effect.succeed([]), resolve: () => Effect.succeed(Option.none()),
         find: (_, intentId) =>
           Effect.sync(() => {
             lookups += 1;
@@ -317,7 +317,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       accountsOf([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
+      Layer.succeed(WriteJournal)({ renewedAt: Effect.succeed(undefined), list: () => Effect.succeed([]),
         find: () => Effect.succeed(Option.none()),
         resolve: (scope, attemptId) =>
           Effect.sync(() => {
@@ -357,7 +357,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]), resolve: () => Effect.succeed(Option.none()),
+      Layer.succeed(WriteJournal)({ renewedAt: Effect.succeed(undefined), list: () => Effect.succeed([]), resolve: () => Effect.succeed(Option.none()),
         find: (authority, intentId) =>
           Effect.sync(() => {
             lookups += 1;
@@ -390,7 +390,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
+      Layer.succeed(WriteJournal)({ renewedAt: Effect.succeed(undefined), list: () => Effect.succeed([]),
         resolve: () => Effect.succeed(Option.none()),
         find: ({ principal }, intentId) => Effect.succeed(principal._tag === "profile" && intentId === "k1" ? Option.some({ tool: send.name, record: committedOf(`r-${principal.profile}`), settledAt }) : Option.none()),
       }),
@@ -414,7 +414,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
+      Layer.succeed(WriteJournal)({ renewedAt: Effect.succeed(undefined), list: () => Effect.succeed([]),
         resolve: () => Effect.succeed(Option.none()),
         find: () =>
           Effect.gen(function* () {
@@ -442,7 +442,7 @@ describe("attempt list", () => {
     const seams = Layer.mergeAll(
       accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: (_, limit) => Effect.sync(() => (limits.push(limit), [])) }),
+      Layer.succeed(WriteJournal)({ renewedAt: Effect.succeed(undefined), find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: (_, limit) => Effect.sync(() => (limits.push(limit), [])) }),
     );
     const answers = await served(store(), owner, seams, (client) => Effect.all([client["attempt list"]({ tool: send.name, account: "a1" }), client["attempt list"]({ tool: send.name, account: "a1", limit: 7 })]));
     expect({ answers, limits }).toEqual({ answers: [{ attempts: [] }, { attempts: [] }], limits: [20, 7] });
@@ -455,6 +455,7 @@ describe("the attempts of an account that left as the last one of its site", () 
   const seams = Layer.mergeAll(
     layerNoPlatform,
     Layer.succeed(WriteJournal)({
+      renewedAt: Effect.succeed(undefined),
       find: () => Effect.succeed(Option.some({ ...found, tool: write.tool })),
       resolve: () => Effect.succeed(Option.some({ ...found, tool: write.tool, account: left.account })),
       list: () => Effect.succeed([{ attemptId: "h1", state: "committed" as const }]),

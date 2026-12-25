@@ -196,7 +196,7 @@ describe("settings export and settings import", () => {
     const locked = [await refusalOf(target, file), Result.isFailure(await actionOver(target, "settings export", {}))];
     renameSync(away, settingsFile(root));
     expect(outcomes(answer)).toEqual(["a read applied", "a message storeLocked", "a schedule storeLocked", "b read storeLocked"]);
-    expect(locked).toEqual(["StoreLocked", true]);
+    expect(locked).toEqual(["StoreMissing", true]);
     expect((await changesOf(target, "a")).map(({ change }) => change)).toEqual(receiptsIn(answer));
     expect(await changesOf(target, "b")).toEqual([]);
   });
