@@ -573,6 +573,34 @@ jobs:
       - *bun-run-e2e-command
       - *bun-run-e2e-connect-client
       - *bun-run-e2e-agent-setup
+      - *save-bun
+      - *record
+
+  browser_linux:
+    name: browser ubuntu-latest
+    if: *own-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *verify
+      - *pin
+      - *setup-bun
+      - *compare-bun
+      - *webview-debs
+      - *webview-debs-cache
+      - *install-the-system-libraries-of-the
+      - *restore-bun
+      - *install
+      - *sqlcipher
+      - *sqlcipher-cache
+      - *build-or-verify-the-sqlcipher-addon
+      - *icu-assets
+      - *icu-assets-cache
+      - *fetch-the-icu4c-assets-and-check
+      - *icu
+      - *icu-cache
+      - *build-or-verify-the-icu-library
       - *run-the-interface-on-an-engine
       - *test-the-browser-supervisor-against-google
       - *keyring-debs
@@ -581,7 +609,6 @@ jobs:
       - *save-keyring-debs
       - *test-the-chrome-executor-against-the
       - *test-one-chrome-per-account-against
-      - *save-bun
       - *record
 
   desktop_linux:
