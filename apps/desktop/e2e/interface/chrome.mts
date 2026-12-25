@@ -41,7 +41,7 @@ export const chromeOnSite = async (root: string) => {
       const window = newest();
       await settles(async () => (await evaluateIn(window, "location.origin")) === site.origin, "The page of the sign-in window");
       if (person !== "nobody") await evaluateIn(window, signedInAs(person));
-      const ended = () => watch.watched().some(({ pid, stopped }) => pid === window.generation.pid && stopped);
+      const ended = () => watch.watched().some(({ chrome, stopped }) => chrome === window.generation.chrome && stopped);
       for (let press = 0; press < 6 && !ended(); press++) {
         await closeByPerson(window.generation, window.page);
         await Bun.sleep(1_000);
