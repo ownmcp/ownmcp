@@ -6,9 +6,9 @@ import type { BrowserFailure, Refused } from "@ownmcp/browser/errors";
 import { locate } from "@ownmcp/browser/locator";
 import { processTable } from "@ownmcp/browser/processes";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, resetProfiles, settledRows } from "@ownmcp/browser/profile";
-import { type Generation, generation, type Place, type StopSteps, stopSteps } from "@ownmcp/browser/supervisor";
+import { type Generation, generation, type Options, type Place, type StopSteps, stopSteps } from "@ownmcp/browser/supervisor";
 import { markOf } from "@ownmcp/core/account";
-import { type Executor, type ExecutorFailure, type Identity, type LeaseFailure, ReplyLost, SessionUnavailable } from "@ownmcp/core/executor";
+import { type Executor, type ExecutorFailure, type Identity, isSilent, type LeaseFailure, ReplyLost, SessionUnavailable } from "@ownmcp/core/executor";
 import { said } from "@ownmcp/core/log";
 import { compileRecipe } from "@ownmcp/core/recipe";
 import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
@@ -60,6 +60,8 @@ const loadWithin = Duration.seconds(10);
 const recoverWithin = Duration.seconds(1);
 
 const answerWithin = Duration.seconds(5);
+
+const firstAnswer = Duration.seconds(20);
 
 const silentSteps: StopSteps = { ...stopSteps, close: Duration.seconds(1), terminate: Duration.seconds(1) };
 
@@ -391,21 +393,25 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
         };
       };
 
-      const launchedIn = (scope: Scope.Scope, account: string, layout: Layout, place: Place, fresh: boolean, steps?: Effect.Effect<StopSteps>) =>
+      const launchedIn = (scope: Scope.Scope, account: string, layout: Layout, place: Place, fresh: boolean, { steps = Effect.succeed(stopSteps), ...limits }: Pick<Options<never>, "firstAnswer" | "steps"> = {}) =>
         Effect.gen(function* () {
           const unavailable = new SessionUnavailable({ account });
           const { executable } = yield* Effect.mapError(locate, ({ reason }) => new ChromeMissing({ account, reason }));
           const admitted = Effect.flatMap(fence.open, (open) => (open ? Effect.void : Effect.fail(unavailable)));
           let launched: Generation | undefined;
+          let answers = true;
           yield* Scope.addFinalizer(
             scope,
             Effect.suspend(() =>
               launched === undefined ? Effect.void : Effect.flatMap(launched.stopped, ({ step, resolved }) => Effect.logInfo(`chrome of account ${account} stopped at step ${step}${resolved ? "" : ", processes left"}`)),
             ),
           );
-          launched = yield* generation({ executable, layout, table, admission: fresh ? Effect.andThen(admitted, emptied(layout, table, unavailable)) : admitted, place, keepsSignIn: !fresh, ...(steps === undefined ? {} : { steps }) }).pipe(
+          launched = yield* generation({ executable, layout, table, admission: fresh ? Effect.andThen(admitted, emptied(layout, table, unavailable)) : admitted, place, keepsSignIn: !fresh, ...limits, steps: Effect.suspend(() => (answers ? steps : Effect.succeed(silentSteps))) }).pipe(
             Effect.tapError((failure) => Effect.logWarning(`chrome of account ${account} not started: ${failure._tag === "SetupFailed" ? `${failure.setup}, ${withoutFolder(failure.detail)}` : failure._tag}`)),
-            Effect.mapError(() => unavailable),
+            Effect.mapError((failure) => {
+              answers = failure._tag !== "NoAnswer";
+              return answers ? unavailable : new SessionUnavailable({ account, reason: "chromeSilent" });
+            }),
           );
           return yield* instrument(account, launched);
         }).pipe(Scope.provide(scope), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
@@ -419,7 +425,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const scope = yield* Scope.fork(beside, "sequential");
           return yield* Effect.gen(function* () {
             let steps: StopSteps = stopSteps;
-            const chrome = yield* Effect.mapError(launchedIn(scope, account, layout, tabPlace.place, anonymous, Effect.sync(() => steps)), () => unavailable);
+            const chrome = yield* Effect.mapError(launchedIn(scope, account, layout, tabPlace.place, anonymous, { firstAnswer, steps: Effect.sync(() => steps) }), (failure) => (failure._tag === "ChromeMissing" ? unavailable : failure));
             const retired = yield* Effect.cached(
               Effect.uninterruptible(
                 Effect.andThen(
@@ -475,7 +481,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const prepared = (held: Scope.Scope, account: string, layout: Layout, place: Place) =>
         Effect.acquireUseRelease(
           Scope.fork(held, "sequential"),
-          (scope) => Effect.ignore(Effect.flatMap(launchedIn(scope, account, layout, place, false), (chrome) => Effect.flatMap(ownPages, (own) => keepSignIn(chrome, account, own, false)))),
+          (scope) => Effect.ignore(Effect.flatMap(launchedIn(scope, account, layout, place, false, { firstAnswer }), (chrome) => Effect.flatMap(ownPages, (own) => keepSignIn(chrome, account, own, false)))),
           (scope) => Scope.close(scope, Exit.void),
         );
 
@@ -498,7 +504,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           if (stopped) return Effect.fail(new SessionUnavailable({ account }));
           const made = Deferred.makeUnsafe<Chrome, LeaseFailure>();
           chromes.set(account, made);
-          const start = Effect.flatMap(Effect.exit(started(account, made)), (exit) =>
+          const start = Effect.flatMap(Effect.exit(Effect.retry(started(account, made), { times: 1, while: isSilent })), (exit) =>
             Effect.andThen(
               Effect.sync(() => {
                 if (Exit.isFailure(exit) && chromes.get(account) === made) chromes.delete(account);
@@ -612,7 +618,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const unavailable = new SessionUnavailable({ account });
           if ((yield* planOf(account)).anonymous) return yield* new NoSignIn({ account });
           const asked = Effect.flatMap(
-            Effect.mapError(countedOn(account, openChromeOf(account)), () => unavailable),
+            Effect.mapError(countedOn(account, openChromeOf(account)), (failure) => (failure._tag === "SessionUnavailable" ? failure : unavailable)),
             ({ chrome }) => {
               const ended = Effect.andThen(chrome.idle, chrome.end);
               if (!chrome.complete) return Effect.ensuring(chrome.reports, ended);
