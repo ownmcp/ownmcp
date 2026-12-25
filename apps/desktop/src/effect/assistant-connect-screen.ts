@@ -53,10 +53,10 @@ export const screenOf = (connection: Connection | null, seen: Seen | null, now: 
   const { result, before, profile, client, confirmed, at } = connection;
   if (result.state === "unresolved" || result.state === "not_supported") return { kind: "choose" };
   const { id } = programOf(client);
-  if (result.state === "client_managed" && (seen === null || connectedAs(seen, id) !== profile)) return { kind: "step", answer: { ...connection, result } };
   const uses = usesOf(seen?.profiles.find((held) => held.id === profile));
   const shared = confirmed !== null || (seen !== null && isShared(seen, id, profile));
   if (!shared && uses.answeredAt > before.answeredAt) return { kind: "read", answer: connection, silent: false };
   if (!shared && uses.usedAt > before.usedAt) return { kind: "opened", answer: connection, silent: false };
+  if (result.state === "client_managed" && (seen === null || connectedAs(seen, id) !== profile)) return { kind: "step", answer: { ...connection, result } };
   return { kind: "added", answer: connection, silent: uses.usedAt <= before.usedAt && now - at > waits };
 };
