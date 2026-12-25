@@ -250,6 +250,8 @@ describe("one action on every face", () => {
         ["ownmcp_account_pause", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
         ["ownmcp_account_resume", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
         ["ownmcp_account_disconnect", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
+        ["ownmcp_account_connect", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
+        ["ownmcp_integration_list", reads],
         ["ownmcp_attempt_show", reads],
         ["ownmcp_attempt_list", reads],
         ["ownmcp_schedule_show", reads],
@@ -284,7 +286,7 @@ describe("one action on every face", () => {
     const shell = await desktop();
     const client = await mcp(shell.env);
     const { tools } = await within(client.listTools());
-    const names = ["schema", "status show", "settings show", "settings set", "client list", "account list", "account pause", "account resume", "account disconnect", "attempt show", "attempt list", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "activity list", "storage show", "storage reclaim"];
+    const names = ["schema", "status show", "settings show", "settings set", "client list", "account list", "account pause", "account resume", "account disconnect", "account connect", "integration list", "attempt show", "attempt list", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "activity list", "storage show", "storage reclaim"];
     const viaCli = await Promise.all(names.map(async (name) => JSON.parse((await cli(shell.env, ["schema", "--action", name, "--json"])).stdout)));
     const viaMcp = await Promise.all(names.map(async (name) => (await within(client.callTool({ name: "ownmcp_schema", arguments: { action: name } }))).structuredContent));
     expect({ viaMcp, listed: tools.map((tool) => ({ input: tool.inputSchema, output: tool.outputSchema })) }).toEqual({
@@ -308,7 +310,7 @@ describe("the MCP tool list of a profile", () => {
     expect((await mcp(shell.env)).getInstructions()).toContain("in the OwnMCP app");
   });
 
-  test("F5: holds attempt show and attempt list and none of client access, client grant, client group, integration list, integration actions, catalog list and catalog call", async () => {
+  test("F5: holds attempt show, attempt list and integration list and none of client access, client grant, client group, integration actions, catalog list and catalog call", async () => {
     const shell = await desktop();
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => tool.name);
     const named = ["ownmcp_client_access", "ownmcp_client_grant", "ownmcp_client_group", "ownmcp_integration_list", "ownmcp_integration_actions", "ownmcp_catalog_list", "ownmcp_catalog_call", "ownmcp_attempt_show", "ownmcp_attempt_list"];
@@ -316,7 +318,7 @@ describe("the MCP tool list of a profile", () => {
       ["ownmcp_client_access", false],
       ["ownmcp_client_grant", false],
       ["ownmcp_client_group", false],
-      ["ownmcp_integration_list", false],
+      ["ownmcp_integration_list", true],
       ["ownmcp_integration_actions", false],
       ["ownmcp_catalog_list", false],
       ["ownmcp_catalog_call", false],

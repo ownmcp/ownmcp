@@ -1,27 +1,33 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { Effect, type Schema } from "effect";
 import { type ConnectEngine, connectedAs, connectEngineAt, type Reply } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { scratch } from "../test/harness.ts";
-import { actionOver, callAction, integration, shifted } from "../test/platform-engine.ts";
+import { actionOver, callAction, grantOver, integration, shifted } from "../test/platform-engine.ts";
 import { type PageAnswer, probedBrowser } from "../test/probed-browser.ts";
-import { answerOf, until } from "../test/registered-accounts.ts";
+import { answerOf, assistantAt, closeAll, until } from "../test/registered-accounts.ts";
 
 const engines: Array<ConnectEngine> = [];
 
 afterEach(async () => {
+  await closeAll();
   for (const engine of engines.splice(0).reverse()) await engine.stop();
 });
 
 const start = Date.parse("2100-03-10T10:00:00.000Z");
 
-const recipe = siteRecipeWith({ "auth.errors": [{ status: 401, error: "SignedOut" }, { status: 403, error: "RequestDenied" }, { status: 429, error: "Cooldown" }] });
+const recipe = siteRecipeWith({ "auth.signedOut": [{ location: "/login" }], "auth.errors": [{ status: 401, error: "SignedOut" }, { status: 403, error: "RequestDenied" }, { status: 429, error: "Cooldown" }] });
 
 const limited: PageAnswer = { status: 429, headers: { "retry-after": "600" } };
 
 const denied: PageAnswer = { status: 999 };
 
 const forbidden: PageAnswer = { status: 403 };
+
+const loginPage: PageAnswer = { redirect: "/login" };
 
 const withoutCookie: PageAnswer = { cookie: "csrf", header: "x-csrf-token" };
 
@@ -45,6 +51,7 @@ const waitingIn = (reply: Reply) => {
 
 const worldOf = async (label: string) => {
   const root = scratch(`site-pause-${label}`);
+  writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
   const browser = probedBrowser(root, recipe);
   const { windows, openWindows, goes, closes, signsIn } = browser.scripted;
   const time = shifted();
@@ -107,6 +114,17 @@ const worldOf = async (label: string) => {
     return { answer: value, requests: sent.probes + sent.others };
   };
 
+  const allows = (levels: { readonly [account: string]: Level }, present: ReadonlyArray<string>) => {
+    const grant: Grant = {
+      principal: { entry: "stdio", profile: "default" },
+      selection: { kind: "namedAccounts" },
+      newTools: "level",
+      known: [],
+      entries: Object.entries(levels).map(([account, level]) => ({ kind: "account", account, integration, level, exceptions: [] })),
+    };
+    return grantOver(engine.target, grant, present);
+  };
+
   return {
     browser,
     at,
@@ -116,6 +134,7 @@ const worldOf = async (label: string) => {
     closed,
     signIn,
     called,
+    allows,
     goes,
     signsIn,
     openWindows,
@@ -358,5 +377,68 @@ describe("a wait that a site asks for from an account while its sign-in window i
     const ended = await closed(attempt);
     answers();
     expect({ ended, next: (await begun({ account })).opened }).toEqual({ ended: { ...cooldownOf(21), ...oneCheck }, next: { starts: false, ...cooldownOf(21), ...nothing } });
+  });
+});
+
+describe("a wait that a site asked for, to an assistant", () => {
+  test("is the answer to its sign-in with the same time, GrantDenied comes first without the right, and after the wait a window opens", async () => {
+    const { at, answers, allows, begun, called, connected, counted, engine } = await worldOf("assistant");
+    const account = await connected();
+    await allows({ [account]: "readWrite" }, [account]);
+    const assistant = await assistantAt(engine().target);
+    const asks = (target: Target) => counted(() => assistant.outcome("ownmcp_account_connect", target));
+    answers(loginPage);
+    await called(account, "whoami");
+    answers(limited);
+    await begun({ account });
+    answers();
+    at(60);
+    const waits = await asks({ account });
+    const text = JSON.stringify(await assistant.called("ownmcp_account_connect", { account }));
+    await allows({}, [account]);
+    const unseen = await asks({ account });
+    await allows({ [account]: "readWrite" }, [account]);
+    answers(loginPage);
+    at(660);
+    const later = await asks({ account });
+    expect({ waits, named: text.includes("2100-03-10T10:10:"), unseen, later: fieldOf(later.value, "state") }).toEqual({ waits: { value: "Cooldown", sent: nothing }, named: true, unseen: { value: "GrantDenied", sent: nothing }, later: "opening" });
+  });
+
+  test("of two minutes holds its next start for these two minutes alone: Cooldown after one, and a window after three", async () => {
+    const { at, answers, closed, counted, engine } = await worldOf("assistant-short");
+    const assistant = await assistantAt(engine().target);
+    const asks = () =>
+      counted(async () => {
+        const reply = await assistant.outcome("ownmcp_account_connect", { integration });
+        const attempt = fieldOf(reply, "attempt");
+        if (typeof attempt === "string") await engine().waits(attempt);
+        return typeof attempt === "string" ? attempt : reply;
+      });
+    const first = await asks();
+    answers({ status: 429, headers: { "retry-after": "120" } });
+    const ended = await closed(String(first.value));
+    answers();
+    at(60);
+    const waits = await asks();
+    at(180);
+    const later = await asks();
+    expect({ ended: ended.answer, waits, later: later.sent, same: later.value === first.value }).toEqual({ ended: "Cooldown", waits: { value: "Cooldown", sent: nothing }, later: { ...nothing, windows: 1 }, same: false });
+  });
+
+  test("in the sign-in of a new person that was cancelled, is the answer before the result of that sign-in", async () => {
+    const { browser, at, answers, begun, counted, goes, engine } = await worldOf("assistant-add");
+    const assistant = await assistantAt(engine().target);
+    const asks = () => counted(() => assistant.outcome("ownmcp_account_connect", { integration }));
+    answers(limited);
+    const { attempt } = await begun({ integration });
+    const asked = browser.requests().length;
+    goes("/home");
+    await until(async () => browser.requests().length > asked);
+    await engine().cancel(attempt);
+    at(60);
+    const waits = await asks();
+    at(720);
+    const later = await asks();
+    expect({ waits, later: fieldOf(later.value, "state") }).toEqual({ waits: { value: "Cooldown", sent: nothing }, later: "opening" });
   });
 });

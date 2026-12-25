@@ -23,7 +23,7 @@ import { installationIn } from "./clients/installation.ts";
 import { AccountTurns } from "./account-turns.ts";
 import type { AccountRegistry } from "./accounts.ts";
 import { layerActionsFor } from "./actions.ts";
-import { Connects, type ConnectTarget } from "./connect.ts";
+import { Connects, type ConnectTarget, type Guest } from "./connect.ts";
 import type { SignInReport } from "./dispatch.ts";
 import { platformOf } from "./engine.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
@@ -207,6 +207,22 @@ describe("a person who adds an account", () => {
     let refused: unknown;
     await until(async () => (refused = await follow(adding).then(({ state }) => state, (error: unknown) => error)) !== "checking");
     expect({ back: back._tag, refused, left: await leaves(root, [account], account) }).toEqual({ back: "Connected", refused: expect.objectContaining({ _tag: "AccountLimitReached" }), left: { folders: [account], stores: [account], keys: [account], rows: [0, 0] } });
+  });
+
+  test.each([["cannot see", false, "GrantDenied"], ["sees", true, "AccountLimitReached"]] as const)("while the account comes back answers an assistant that %s it (%s) with %s", async (_, sees, error) => {
+    const { root, engine, browser, account } = await withAnn("already-assistant");
+    await callAction(engine.target, "account disconnect", { account });
+    await engine.stop();
+    const { connects, follow, saved } = await directly(root, browser);
+    const guest: Guest = { profile: "default", leaves: Effect.never, view: Effect.succeed({ sees: () => sees, manages: () => false }) };
+    const { attempt } = await Effect.runPromise(connects.startFor(guest, { integration }));
+    await until(async () => (await follow(attempt)).state === "waiting");
+    await Effect.runPromise(saved.confirm(account, 2, "one"));
+    browser.signsIn("ann");
+    browser.closes();
+    let answer: unknown;
+    await until(async () => (answer = await Effect.runPromise(Effect.match(connects.followFor(guest, attempt), { onSuccess: ({ state }) => state, onFailure: ({ _tag }) => _tag }))) !== "checking");
+    expect(answer).toBe(error);
   });
 
   test("again after a disconnect gets the account back with its first label, and its new sign-in", async () => {
@@ -1150,7 +1166,7 @@ describe("a disk that is full", () => {
   });
 });
 
-const everyForm: ReadonlyArray<AccountConnectRequest> = [{ integration }, { form: "start", account: "a" }, ...(["follow", "present", "cancel"] as const).map((form) => ({ form, attempt: Bun.randomUUIDv7() }))];
+const formsOfThePerson: ReadonlyArray<AccountConnectRequest> = (["present", "cancel"] as const).map((form) => ({ form, attempt: Bun.randomUUIDv7() }));
 
 const connected = Effect.gen(function* () {
   const onRequest = yield* wholeWrite(actions);
@@ -1160,25 +1176,25 @@ const connected = Effect.gen(function* () {
 });
 
 describe("an assistant", () => {
-  test("gets GrantDenied for every form of account connect, and neither account list nor its tools show it a running attempt", async () => {
+  test("gets GrantDenied for present and cancel of account connect, and account list shows it no running attempt", async () => {
     const used: Array<string> = [];
     const attempt = Bun.randomUUIDv7();
     const using = (form: string) => () => Effect.sync(() => (used.push(form), { state: "checking" as const, attempt }));
-    const connects = Layer.succeed(Connects)({ start: using("start"), follow: using("follow"), present: using("present"), cancel: using("cancel"), running: Effect.succeed([{ attempt, integration, state: "waiting" }]), ended: () => Effect.void, repairs: () => Effect.succeed(false) });
+    const connects = Layer.succeed(Connects)({ start: using("start"), follow: using("follow"), present: using("present"), cancel: using("cancel"), startFor: using("startFor"), followFor: using("followFor"), givingUp: () => (change) => change, running: Effect.succeed([{ attempt, integration, state: "waiting" }]), ended: () => Effect.void, repairs: () => Effect.succeed(false) });
     const profiles = layerProfiles(path.join(scratch("connect-assistant"), "profiles.json"));
     const seen = await Effect.gen(function* () {
       const client = yield* connected;
-      const answers = yield* Effect.forEach(everyForm, (request) => Effect.map(Effect.result(client["account connect"](request)), (answer) => (Result.isFailure(answer) ? answer.failure._tag : answer.success)));
+      const answers = yield* Effect.forEach(formsOfThePerson, (request) => Effect.map(Effect.result(client["account connect"](request)), (answer) => (Result.isFailure(answer) ? answer.failure._tag : answer.success)));
       return { answers, list: Object.keys(yield* client["account list"]({})) };
     }).pipe(Effect.scoped, Effect.provide(layerActionsFor(actingAs("default")).pipe(Layer.provideMerge(Layer.mergeAll(connects, profiles.pipe(Layer.provide(layerNoPlatform)), layerNoPlatform)))), Effect.runPromise);
-    expect({ ...seen, used }).toEqual({ answers: everyForm.map(() => "GrantDenied"), list: ["accounts"], used: [] });
+    expect({ ...seen, used }).toEqual({ answers: formsOfThePerson.map(() => "GrantDenied"), list: ["accounts"], used: [] });
 
     const { root, engine } = await withAnn("assistant");
     await engine.stop();
     grantedIn(root, {});
     const again = await startedOn(root, scriptedBrowser(root));
     const { listed, outcome } = await assistantAt(again.target);
-    expect({ tools: (await listed()).filter((name) => name.includes("connect")), list: await outcome("ownmcp_account_list", {}) }).toEqual({ tools: ["ownmcp_account_disconnect"], list: { accounts: [] } });
+    expect({ tools: (await listed()).filter((name) => name.includes("connect")).toSorted(), list: await outcome("ownmcp_account_list", {}) }).toEqual({ tools: ["ownmcp_account_connect", "ownmcp_account_disconnect"], list: { accounts: [] } });
   });
 });
 

@@ -10,7 +10,7 @@ import { Clock, Deferred, Duration, Effect, Layer, Option, Result, Schema, Scope
 import { layerRegistered } from "../src/account-registry.ts";
 import { AccountSource, Recipes } from "../src/accounts.ts";
 import { Candidates } from "../src/candidates.ts";
-import { AccountLease, FolderKept, noPause, type SignInPause, type SignInRefusal, type SignInReport, type WindowEnd, WindowOpen } from "../src/dispatch.ts";
+import { AccountLease, ChromeMissing, FolderKept, noPause, type SignInPause, type SignInRefusal, type SignInReport, type WindowEnd, WindowOpen } from "../src/dispatch.ts";
 import type { Endpoint } from "../src/endpoint.ts";
 import type { Enrolment } from "../src/engine.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
@@ -41,7 +41,7 @@ export const scriptedBrowser = (root: string, special: Special = () => undefined
   const retired: Array<string> = [];
   const rested: Array<string> = [];
   const open = new Map<string, Shown | undefined>();
-  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; report?: SignInReport | "no answer" | undefined; beside?: ((account: string, pause: SignInPause) => Effect.Effect<CheckAnswer>) | undefined } = {};
+  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; chromeMissing?: boolean; report?: SignInReport | "no answer" | undefined; beside?: ((account: string, pause: SignInPause) => Effect.Effect<CheckAnswer>) | undefined } = {};
   const leaving = new Map<string, Deferred.Deferred<void, SessionUnavailable>>();
   const reportOf = (folder: string): SignInReport | undefined => {
     if (script.report !== undefined) return script.report === "no answer" ? undefined : script.report;
@@ -63,6 +63,7 @@ export const scriptedBrowser = (root: string, special: Special = () => undefined
       const window: AccountLease["Service"]["window"] = (key, origin, pause = noPause) =>
         Effect.gen(function* () {
           const { folder, integration: site } = yield* knownAs(key);
+          if (script.chromeMissing === true) return yield* new ChromeMissing({ account: key, reason: "absent" });
           const ended = yield* Deferred.make<WindowEnd>();
           const asksNoMore = yield* Deferred.make<SignInRefusal | undefined>();
           const { document } = Option.getOrThrow(recipes.of(site));
@@ -194,7 +195,7 @@ type Lease = { readonly lease: Layer.Layer<AccountLease, never, AccountSource | 
 
 export const chromeBrowser = (root: string, instrument?: Instrument, signsIn?: SignIn): Lease => ({ lease: layerChromeLease(root, signsIn, undefined, instrument).pipe(Layer.provide(BunServices.layer)) });
 
-export type ConnectOptions = { readonly chromes?: ReadonlyArray<InstalledChrome> | "installed"; readonly clock?: Clock.Clock; readonly fixture?: FixtureOptions; readonly recipes?: ReadonlyMap<string, CompiledRecipe> };
+export type ConnectOptions = { readonly chromes?: ReadonlyArray<InstalledChrome> | Effect.Effect<ReadonlyArray<InstalledChrome>> | "installed"; readonly clock?: Clock.Clock; readonly fixture?: FixtureOptions; readonly recipes?: ReadonlyMap<string, CompiledRecipe> };
 
 const phaseIn = (reply: Reply) => ("state" in reply && (reply.state === "opening" || reply.state === "waiting" || reply.state === "checking") ? reply.state : undefined);
 
@@ -202,7 +203,7 @@ const isRunning = (reply: Reply) => phaseIn(reply) !== undefined;
 
 export const enrolmentWith = ({ lease }: Lease, chromes: NonNullable<ConnectOptions["chromes"]>, recipes = fixtureRecipes): Enrolment => {
   const registered = Layer.merge(layerRegistered, Layer.succeed(Recipes)({ ids: () => [...recipes.keys()], of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: () => Option.some(fixtureLogo) }));
-  return lease.pipe(Layer.provideMerge(chromes === "installed" ? registered : Layer.merge(registered, Layer.succeed(InstalledChromes)(Effect.succeed(chromes)))));
+  return lease.pipe(Layer.provideMerge(chromes === "installed" ? registered : Layer.merge(registered, Layer.succeed(InstalledChromes)(Effect.isEffect(chromes) ? chromes : Effect.succeed(chromes)))));
 };
 
 export const connectEngineAt = async (root: string, browser: Lease, { chromes = [stableChrome], clock, fixture, recipes }: ConnectOptions = {}) => {
@@ -254,7 +255,7 @@ export const connectedAs = async (engine: ConnectEngine, browser: ScriptedBrowse
   browser.signsIn(subject);
   browser.closes();
   const reply = await engine.ends(attempt);
-  if (!("state" in reply) || reply.state !== "connected") throw new Error(`The account did not connect: ${JSON.stringify(reply)}.`);
+  if (!("state" in reply) || reply.state !== "connected" || reply.account === undefined) throw new Error(`The account did not connect: ${JSON.stringify(reply)}.`);
   return reply.account;
 };
 
