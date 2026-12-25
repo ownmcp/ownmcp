@@ -8,6 +8,7 @@ const oneWindowsJob = ["platform ubuntu-latest", "platform macos-latest", "windo
 const oneLinuxJob = ["platform ubuntu-latest", "platform macos-latest", "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
 const succeeded = (names: readonly string[]): readonly Job[] => names.map((name) => ({ name, conclusion: "success" }));
 const passing = succeeded(expected);
+const withLinuxBrowser: readonly Job[] = [...passing, { name: "browser ubuntu-latest", conclusion: "success" }];
 
 describe("the verdict of ci", () => {
   test("passes when every expected job succeeded", () => {
@@ -46,6 +47,15 @@ describe("the verdict of ci", () => {
     const result = verdict(ci, jobs);
     expect(result.state).toBe("failure");
     expect(result.summary).toContain(message);
+  });
+
+  test("passes when the Linux Chrome steps have a job of their own", () => {
+    expect(verdict(ci, withLinuxBrowser)).toEqual({ state: "success", summary: "The 9 jobs of .github/workflows/ci.yml succeeded." });
+  });
+
+  test.each(["failure", "cancelled", "skipped"])("fails when browser ubuntu-latest ended with %s", (conclusion) => {
+    const jobs = withLinuxBrowser.map((job) => (job.name === "browser ubuntu-latest" ? { ...job, conclusion } : job));
+    expect(verdict(ci, jobs)).toEqual({ state: "failure", summary: `browser ubuntu-latest ended with ${conclusion}.` });
   });
 
   test("passes a run only on a complete shape", () => {
