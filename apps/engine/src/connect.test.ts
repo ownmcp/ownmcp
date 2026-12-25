@@ -794,16 +794,22 @@ describe("a sign-in and its engine", () => {
   });
 
   test("tells each caller of a change at once, whatever another caller has learned before", async () => {
-    const { engine, browser } = await worldOf("callers");
+    const { clock, due } = heldClock();
+    const { engine, browser } = await worldOf("callers", { clock });
     const opening = gate();
     browser.script.opening = opening;
     const attempt = await engine.start({ integration });
-    const present = await within(engine.follow(attempt), 1_000);
-    const following = Promise.all([engine.follow(attempt, "opening"), engine.follow(attempt, "opening")]);
+    const present = await engine.follow(attempt);
+    const following = [engine.follow(attempt, "opening"), engine.follow(attempt, "opening")];
+    while (due(25) < following.length) await Bun.sleep(5);
     await opening.reached;
     opening.open();
     const waiting: Reply = { state: "waiting", attempt, finish: "automatic" };
-    expect({ present, both: await within(following, 5_000), late: await within(engine.follow(attempt, "opening"), 1_000) }).toEqual({ present: { state: "opening", attempt }, both: [waiting, waiting], late: waiting });
+    expect({ present, first: await Promise.race(following), untold: due(25) }).toEqual({ present: { state: "opening", attempt }, first: waiting, untold: 0 });
+    let late: Reply | undefined;
+    void engine.follow(attempt, "opening").then((reply) => (late = reply));
+    while (late === undefined && due(25) === 0) await Bun.sleep(5);
+    expect({ both: await Promise.all(following), late }).toEqual({ both: [waiting, waiting], late: waiting });
   });
 
   test("has a result that can be read for 600 seconds", async () => {
