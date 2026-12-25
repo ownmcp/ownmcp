@@ -18,7 +18,7 @@ Known behaviour of the programs, measured on 24 December 2026:
 
 Program `claude-desktop`, group "On this device", logo `packages/actions/logos/claude.svg`.
 
-The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build.
+The app offers no setup, because no observed row has a read of an account.
 
 Read on Desktop app: unverified.
 
@@ -65,9 +65,9 @@ After a write: Quit Claude completely, then open it again.
 
 Program `claude-code`, group "On this device", logo `packages/actions/logos/claude-code.svg`.
 
-The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build.
+The app offers its setup on macOS, Linux, Windows: an observed row has a read of an account there.
 
-Read on For coding: unverified.
+Read on For coding: observed on 2026-07-28 in at least one row.
 
 Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
 
@@ -89,6 +89,9 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 2.1.356 | Windows | not recorded | For coding | WinGet | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 2.1.358 | Windows | not recorded | For coding | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, made by the installation | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 2.1.358 | Windows | not recorded | For coding | npm | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
+| 2026-12-23 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51434428249) | 2.1.357 | Linux | not recorded | For coding | npm | localStdio | not recorded | not recorded | the entry of `client connect`, a scripted model | configuration, passed, the step of `client connect` wrote the entry<br>firstMethod, 2026-07-28, OwnMCP answers no earlier revision<br>fixtureRead, passed, one read reached the fixture site and named the intended account | none |
+| 2026-12-23 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51434428249) | 2.1.357 | Windows | not recorded | For coding | npm | localStdio | not recorded | not recorded | the entry of `client connect`, a scripted model | configuration, passed, the step of `client connect` wrote the entry<br>firstMethod, 2026-07-28, OwnMCP answers no earlier revision<br>fixtureRead, passed, one read reached the fixture site and named the intended account | none |
+| 2026-12-23 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51434428249) | 2.1.357 | macOS | not recorded | For coding | npm | localStdio | not recorded | not recorded | the entry of `client connect`, a scripted model | configuration, passed, the step of `client connect` wrote the entry<br>firstMethod, 2026-07-28, OwnMCP answers no earlier revision<br>fixtureRead, passed, one read reached the fixture site and named the intended account | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139) | 2.1.358 | Linux | not recorded | For coding | npm | localStdio | not recorded | not recorded | a home folder made for the test | vendorWrite, passed, 20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139) | 2.1.358 | Windows | not recorded | For coding | npm | localStdio | not recorded | not recorded | a home folder made for the test | vendorWrite, passed, 20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139) | 2.1.358 | macOS | not recorded | For coding | npm | localStdio | not recorded | not recorded | a home folder made for the test | vendorWrite, passed, 20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was | none |
@@ -143,7 +146,7 @@ After a write: Start a new Claude Code session, then run /mcp to see OwnMCP.
 
 Program `grok-build`, group "On this device", logo `packages/actions/logos/grok.svg`.
 
-The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build.
+The app offers no setup, because no observed row has a read of an account.
 
 Read on Code editor: unverified.
 Read on Cursor CLI: not supported until it updates. An observed row opened on an earlier revision than 2026-07-28.
@@ -205,9 +208,9 @@ After a write: Restart Grok Build.
 
 Program `codex-cli`, group "On this device", logo `packages/actions/logos/openai.svg`.
 
-The dialog offers no setup. The format is a configurator fixture.
+The app offers its setup on macOS, Linux, Windows: an observed row has a read of an account there.
 
-Read on Terminal: observed on 2026-07-28 in at least one row. This makes no setup offer.
+Read on Terminal: observed on 2026-07-28 in at least one row.
 
 Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
 
@@ -231,6 +234,8 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51597564045) | 0.180.0 | Windows | not recorded | Terminal | install script | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 0.180.0 | Windows | not recorded | Terminal | npm | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
 | 2026-12-23 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51426557271) | 0.180.0 | Linux | not recorded | Terminal | not recorded | localStdio | not recorded | not recorded | the entry of `client connect`, a scripted model | configuration, passed, `codex mcp add` wrote the entry<br>firstMethod, 2026-07-28, server/discover<br>fixtureRead, passed, one read reached the fixture site and named the intended account | none |
+| 2026-12-23 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51434428249) | 0.180.0 | Windows | not recorded | Terminal | npm | localStdio | not recorded | not recorded | the entry of `client connect`, a scripted model | configuration, passed, the step of `client connect` wrote the entry<br>firstMethod, 2026-07-28, OwnMCP answers no earlier revision<br>fixtureRead, passed, one read reached the fixture site and named the intended account | none |
+| 2026-12-23 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51434428249) | 0.180.0 | macOS | not recorded | Terminal | npm | localStdio | not recorded | not recorded | the entry of `client connect`, a scripted model | configuration, passed, the step of `client connect` wrote the entry<br>firstMethod, 2026-07-28, OwnMCP answers no earlier revision<br>fixtureRead, passed, one read reached the fixture site and named the intended account | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139) | 0.180.0 | Linux | not recorded | Terminal | npm | localStdio | not recorded | not recorded | a home folder made for the test | vendorWrite, passed, 20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was, and the file had the same bytes after the undo | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139) | 0.180.0 | Windows | not recorded | Terminal | npm | localStdio | not recorded | not recorded | a home folder made for the test | vendorWrite, passed, 20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was, and the file had the same bytes after the undo | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139) | 0.180.0 | macOS | not recorded | Terminal | npm | localStdio | not recorded | not recorded | a home folder made for the test | vendorWrite, passed, 20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was, and the file had the same bytes after the undo | none |
@@ -266,7 +271,7 @@ After a write: Start a new Codex session.
 
 Program `codex-desktop`, group "On this device", logo `packages/actions/logos/openai.svg`.
 
-The dialog offers no setup. The format is a configurator fixture.
+The app offers no setup, because no observed row has a read of an account.
 
 Read on ChatGPT desktop app: unverified.
 
@@ -308,7 +313,7 @@ After a write: In ChatGPT, open Settings, then MCP servers, and select Restart.
 
 Program `grok-terminal`, group "On this device", logo `packages/actions/logos/grok.svg`.
 
-The dialog offers no setup. The format is a configurator fixture.
+The app offers no setup, because no observed row has a read of an account.
 
 Read on Terminal: not supported until it updates. An observed row opened on an earlier revision than 2026-07-28.
 

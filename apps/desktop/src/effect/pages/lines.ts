@@ -14,7 +14,7 @@ export const quietLine = <Msg>(h: Html.H<Msg>, text: string) => h.p.class("text-
 export const failureParts = <Msg>(h: Html.H<Msg>, text: string) =>
   text === stoppedText ? [before, h.a.class("underline underline-offset-4").attr("href", AppRoute.Settings.href()).children(link), after] : [text];
 
-export const failureLine = <Msg>(h: Html.H<Msg>, text: string) => h.p.attr("role", "alert").class("text-destructive text-sm").children(...failureParts(h, text));
+export const failureLine = <Msg>(h: Html.H<Msg>, text: string) => h.p.attr("role", "alert").class("text-destructive text-sm wrap-anywhere").children(...failureParts(h, text));
 
 export const waitingOrFailure = <Msg>(h: Html.H<Msg>, waiting: string | null, failure: string | null) => {
   if (waiting !== null) return quietLine(h, waiting);
