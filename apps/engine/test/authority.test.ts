@@ -487,6 +487,26 @@ const shownAsDesktop = (root: string, attemptId: string) => {
   return Effect.runPromise(read.pipe(Effect.provide(stores)));
 };
 
+describe("the writes of this device", () => {
+  test("the owner sees the writes of two assistants, of the app and of the owner newest first with their callers, without the read and without content, and an unknown account is refused", async () => {
+    const engine = await started(fixtureSite());
+    await granted(engine.target, ["default", "local"]);
+    await desktopOver(engine.target, [on("a", "readWrite")]);
+    const [first, second] = [await engine.stdio("default"), await engine.stdio("local")];
+    await actionOver(engine.target, "tool call", { tool: "whoami", account: "a", input: {} });
+    await first.callTool({ name: "send_message", arguments: { ...message, account: "a", intentId: "w1" } });
+    await actionOver(engine.target, "tool call", { tool: "send_message", account: "a", input: message, intentId: "w2" });
+    await second.callTool({ name: "send_message", arguments: { ...message, account: "a", intentId: "w3" } });
+    await actionOver(engine.target, "catalog call", { tool: "send_message", account: "a", input: message, intentId: "w4" });
+    const answer = outcomeOf(await actionOver(engine.target, "activity writes", {}));
+    const unknown = outcomeOf(await actionOver(engine.target, "activity writes", { account: "nobody" }));
+    await engine.stop();
+    const write = { attemptId: expect.any(String), tool: "send_message", account: "a", integration, state: "committed", at: expect.anything(), settledAt: expect.anything() };
+    expect(unknown).toBe("InputInvalid");
+    expect(answer).toEqual({ writes: [{ entry: "desktop" }, { entry: "stdio", profile: "local" }, { entry: "owner" }, { entry: "stdio", profile: "default" }].map((by) => ({ ...write, by })), cursor: null });
+  });
+});
+
 describe("the desktop through catalog list and catalog call", () => {
   test("D1: with read on account a, catalog call reads whoami as the desktop, and its claim lies in the desktop scope", async () => {
     const site = fixtureSite();

@@ -2,9 +2,10 @@ import { lstatSync, rmSync } from "node:fs";
 import type { DataDeletion } from "@ownmcp/contracts/account-data";
 import type { CatalogError, StoreName } from "@ownmcp/contracts/errors";
 import { type CheckedStore, LostState } from "@ownmcp/contracts/storage";
+import type { CursorExpired } from "@ownmcp/core/activity";
 import { type AttemptRecord, type LookupFailure, recordOf } from "@ownmcp/core/attempt";
 import { scopeOf } from "@ownmcp/core/grant";
-import { type Journal, makeJournal, renewedAtIn, type StoredAttempt } from "@ownmcp/core/journal";
+import { type Journal, makeJournal, type RecordedWrites, renewedAtIn, type StoredAttempt } from "@ownmcp/core/journal";
 import { MirrorAnswers, rowFenceOf } from "@ownmcp/core/mirror-answers";
 import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { CarrierUnavailable } from "@ownmcp/mirror/carrier";
@@ -20,7 +21,7 @@ import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Result, Schema, Sco
 import { type SqlClient, SqlError } from "effect/sql";
 import { type Deletions, deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
-import { type Written, WriteJournal, WrittenTools } from "./admission.ts";
+import { WriteHistory, type Written, WriteJournal, WrittenTools } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
 import { described, hasAccounts, isNewer, isStorageFull, isStoreMissing, type JournalServices, layerMirror, lossOf, Mirror, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror, type StoreClosed, storeLockedBy, storeMissing } from "./daemon.ts";
 import { journalFile, mirrorLayout, registryFile, settingsFile } from "./mirror-layout.ts";
@@ -305,7 +306,7 @@ const deviceAt = <S>(opener: Opener<S>, file: string, services: Services, inUse:
 
 const lookupIn =
   (device: Device, resume: Effect.Effect<void, StorageFull>) =>
-  <A>(absent: A, read: (journal: Journal) => Effect.Effect<A, LookupFailure>) =>
+  <A, E = LookupFailure>(absent: A, read: (journal: Journal) => Effect.Effect<A, E>) =>
     Effect.andThen(
       resume,
       Effect.flatMap(device.status, ({ readiness }) => (readiness === "absent" ? Effect.succeed(absent) : device.use(read))),
@@ -342,6 +343,14 @@ const writtenIn = (device: Device, resume: Effect.Effect<void, StorageFull>): Wr
         Effect.mapError(() => outcomeUnknown),
       ),
     );
+};
+
+const historyOf = (device: Device, resume: Effect.Effect<void, StorageFull>): WriteHistory => {
+  const lookup = lookupIn(device, resume);
+  return {
+    page: (request) =>
+      lookup<RecordedWrites, LookupFailure | CursorExpired>({ writes: [], cursor: null }, (journal) => Effect.catchTag(journal.writesOf(request), "SqlError", () => Effect.fail(outcomeUnknown))),
+  };
 };
 
 const fencesOf =
@@ -578,6 +587,7 @@ export const layerPlatform = (place: MirrorPlace) =>
         Context.add(DispatchJournal, dispatching),
         Context.add(WriteJournal, adapterOf(device, resume)),
         Context.add(WrittenTools, writtenIn(device, resume)),
+        Context.add(WriteHistory, historyOf(device, resume)),
         Context.add(MirrorAnswers, {
           get: (account, entity, key) => answersOr(({ answers }) => answers.get(account, entity, key), unfilled.get(account, entity, key)),
           update: (account, entity, key, next) => answersOr(({ answers }) => answers.update(account, entity, key, next), unfilled.update(account, entity, key, next)),

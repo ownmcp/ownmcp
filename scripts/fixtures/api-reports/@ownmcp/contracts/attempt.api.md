@@ -147,6 +147,69 @@ export const JournalStart: Schema.Struct<{
 // @public (undocumented)
 export type JournalStart = typeof JournalStart.Type;
 
+// @public (undocumented)
+export const ListedWrite: Schema.Struct<{
+    readonly attemptId: Schema.String;
+    readonly tool: Schema.NullOr<Schema.String>;
+    readonly account: Schema.String;
+    readonly integration: Schema.NullOr<Schema.String>;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"owner">;
+    }>, Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"stdio">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>]>]>;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly settledAt: Schema.NullOr<Schema.DateTimeUtcFromString>;
+    readonly state: Schema.Literals<readonly ["pending", "not_sent", "maybe_committed", "committed", "rejected"]>;
+}>;
+
+// @public (undocumented)
+export type ListedWrite = typeof ListedWrite.Type;
+
+// @public (undocumented)
+export const WriteList: Schema.Struct<{
+    readonly account: Schema.optionalKey<Schema.String>;
+    readonly limit: Schema.optionalKey<Schema.Int>;
+    readonly cursor: Schema.optionalKey<Schema.String>;
+}>;
+
+// @public (undocumented)
+export type WriteList = typeof WriteList.Type;
+
+// @public (undocumented)
+export const WritePage: Schema.Struct<{
+    readonly journalSince: Schema.optionalKey<Schema.DateTimeUtcFromString>;
+    readonly writes: Schema.$Array<Schema.Struct<{
+        readonly attemptId: Schema.String;
+        readonly tool: Schema.NullOr<Schema.String>;
+        readonly account: Schema.String;
+        readonly integration: Schema.NullOr<Schema.String>;
+        readonly by: Schema.Union<readonly [Schema.Struct<{
+            readonly entry: Schema.Literal<"owner">;
+        }>, Schema.Union<readonly [Schema.Struct<{
+            readonly entry: Schema.Literal<"stdio">;
+            readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly entry: Schema.Literal<"desktop">;
+            readonly profile: Schema.optionalKey<Schema.Never>;
+        }>]>]>;
+        readonly at: Schema.DateTimeUtcFromString;
+        readonly settledAt: Schema.NullOr<Schema.DateTimeUtcFromString>;
+        readonly state: Schema.Literals<readonly ["pending", "not_sent", "maybe_committed", "committed", "rejected"]>;
+    }>>;
+    readonly cursor: Schema.NullOr<Schema.String>;
+}>;
+
+// @public (undocumented)
+export type WritePage = typeof WritePage.Type;
+
+// @public (undocumented)
+export const WriteState: Schema.Literals<readonly ["pending", "not_sent", "maybe_committed", "committed", "rejected"]>;
+
 // (No @packageDocumentation comment for this package)
 
 ```

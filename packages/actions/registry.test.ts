@@ -114,6 +114,7 @@ describe("the audience of each action", () => {
       "settings import": owner,
       "activity list": desktop,
       "activity device": owner,
+      "activity writes": owner,
       "storage show": desktop,
       "storage check": owner,
       "storage reclaim": desktop,

@@ -130,17 +130,20 @@ const connected = Effect.gen(function* () {
   return client;
 });
 
-const listedAs = (principal: ActionCaller) =>
+const answeredAs = <A>(principal: ActionCaller, ask: (client: Effect.Success<typeof connected>) => Effect.Effect<A>) =>
   Effect.runPromise(
-    Effect.scoped(Effect.flatMap(connected, (client) => Effect.result(client["activity device"]({})))).pipe(Effect.provide(layerActionsFor(principal).pipe(Layer.provide(Layer.merge(layerNoPlatform, layerDeviceActivity(fresh())))))),
+    Effect.scoped(Effect.flatMap(connected, ask)).pipe(Effect.provide(layerActionsFor(principal).pipe(Layer.provide(Layer.merge(layerNoPlatform, layerDeviceActivity(fresh())))))),
   );
 
-test("activity device answers the owner, refuses a profile with GrantDenied, and is no MCP tool", async () => {
-  const [mine, theirs] = await Promise.all([listedAs(owner), listedAs(actingAs("default"))]);
+const tagOf = <A>(result: Result.Result<A, { readonly _tag: string }>) => (Result.isFailure(result) ? result.failure._tag : "answered");
+
+test("activity device answers the owner, it and activity writes refuse a profile with GrantDenied, and neither is an MCP tool", async () => {
+  const mine = await answeredAs(owner, (client) => Effect.result(client["activity device"]({})));
+  const theirs = await answeredAs(actingAs("default"), (client) => Effect.all([Effect.map(Effect.result(client["activity device"]({})), tagOf), Effect.map(Effect.result(client["activity writes"]({})), tagOf)]));
   const tools = await Effect.runPromise(Effect.provide(actionTools, layerNoPlatform));
-  expect({ mine: Result.getOrThrow(mine), theirs: Result.isFailure(theirs) ? theirs.failure._tag : "answered", listed: tools.map((tool) => tool.definition.name).filter((name) => name.startsWith("ownmcp_activity_")) }).toEqual({
+  expect({ mine: Result.getOrThrow(mine), theirs, listed: tools.map((tool) => tool.definition.name).filter((name) => name.startsWith("ownmcp_activity_")) }).toEqual({
     mine: { attempts: [] },
-    theirs: "GrantDenied",
+    theirs: ["GrantDenied", "GrantDenied"],
     listed: ["ownmcp_activity_list"],
   });
 });

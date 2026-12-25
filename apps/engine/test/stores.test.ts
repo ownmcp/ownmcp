@@ -1151,6 +1151,7 @@ describe("a running engine creates the stores of its first account", () => {
     "a tool call": ["tool call", { tool: "whoami", account: "a", input: {} }],
     "a look at the settings": ["schedule show", { account: "a" }],
     "a look at the attempts": ["attempt list", { tool: "send_message", account: "a" }],
+    "a look at the writes": ["activity writes", {}],
     "a look at the storage": ["storage show", {}],
     "a clear of the storage": ["storage reclaim", { selections: [`${"A".repeat(22)}.${"A".repeat(22)}`] }],
   };

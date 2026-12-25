@@ -30,7 +30,7 @@ export const recordOf = (stored: Option.Option<StoredAttempt>): Effect.Effect<Op
     onSome: (attempt) => (attempt.state === "incomplete" ? Effect.fail(outcomeUnknown) : Effect.succeed(Option.some(attempt))),
   });
 
-export const writerOf = (scope: Scope): AttemptWriter => {
+export const writerOf = (scope: string): AttemptWriter => {
   if (scope === ownerScope) return { entry: "owner" };
   if (scope === desktopScope) return { entry: "desktop" };
   return { entry: "stdio", profile: scope };
@@ -64,7 +64,7 @@ const writeAuthority = (current: Authorities, call: Call): Result.Result<Authori
 const writesSomewhere = (current: Authorities) =>
   current.accounts.some((resource) => current.tools.some(({ name }) => Result.isSuccess(writeAuthority(current, { tool: name, account: idOf(resource) }))));
 
-const startOf = ({ renewedAt }: Journal) => Effect.map(renewedAt, (at): JournalStart => (at === undefined ? {} : { journalSince: DateTime.makeUnsafe(at) }));
+export const startOf = ({ renewedAt }: Journal) => Effect.map(renewedAt, (at): JournalStart => (at === undefined ? {} : { journalSince: DateTime.makeUnsafe(at) }));
 
 const absentIn = (journal: Journal) => Effect.map(startOf(journal), (start): AttemptState => ({ state: "absent", ...start }));
 
