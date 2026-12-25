@@ -713,6 +713,7 @@ test.describe("an engine that cannot be reached", () => {
     await page.clock.install();
     const { dialog, press } = await repairing(page);
     await move(page, waitingToClose);
+    await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
     await reachable(page, false);
     for (let seconds = 0; seconds < 40; seconds += 5) {
       await page.clock.runFor("00:05");
