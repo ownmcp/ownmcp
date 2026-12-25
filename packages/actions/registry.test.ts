@@ -96,7 +96,7 @@ describe("the audience of each action", () => {
       "account resume": desktop,
       "account disconnect": desktop,
       "account connect": owner,
-      "account delete-data": desktop,
+      "account delete-data": owner,
       "integration list": owner,
       "integration actions": owner,
       "attempt show": client,

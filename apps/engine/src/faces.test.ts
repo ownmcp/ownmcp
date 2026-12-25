@@ -250,7 +250,6 @@ describe("one action on every face", () => {
         ["ownmcp_account_pause", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
         ["ownmcp_account_resume", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
         ["ownmcp_account_disconnect", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
-        ["ownmcp_account_delete_data", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
         ["ownmcp_attempt_show", reads],
         ["ownmcp_attempt_list", reads],
         ["ownmcp_schedule_show", reads],
@@ -285,7 +284,7 @@ describe("one action on every face", () => {
     const shell = await desktop();
     const client = await mcp(shell.env);
     const { tools } = await within(client.listTools());
-    const names = ["schema", "status show", "settings show", "settings set", "client list", "account list", "account pause", "account resume", "account disconnect", "account delete-data", "attempt show", "attempt list", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "activity list", "storage show", "storage reclaim"];
+    const names = ["schema", "status show", "settings show", "settings set", "client list", "account list", "account pause", "account resume", "account disconnect", "attempt show", "attempt list", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "activity list", "storage show", "storage reclaim"];
     const viaCli = await Promise.all(names.map(async (name) => JSON.parse((await cli(shell.env, ["schema", "--action", name, "--json"])).stdout)));
     const viaMcp = await Promise.all(names.map(async (name) => (await within(client.callTool({ name: "ownmcp_schema", arguments: { action: name } }))).structuredContent));
     expect({ viaMcp, listed: tools.map((tool) => ({ input: tool.inputSchema, output: tool.outputSchema })) }).toEqual({

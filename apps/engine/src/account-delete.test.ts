@@ -9,46 +9,68 @@ import { actionOver, callAction, fixtureSite } from "../test/platform-engine.ts"
 import { answerOf, assistantAt, closeAll, decodeAttempts, grantedIn, joinedIn, startedAt, withLostIn } from "../test/registered-accounts.ts";
 import { filledStoresIn, foldersIn, inFenceFile, keysIn } from "../test/saved-accounts.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
+import { freshGrant, stdio } from "./profiles.ts";
 
 afterEach(closeAll);
 
 const selectorsIn = (answer: unknown) => Schema.decodeUnknownSync(AccountList)(answer).accounts.map(({ selector }) => selector);
 
 describe("account delete-data", () => {
-  test("needs the right of limit set and a disconnected account, takes an erased account out of the list, keeps its attempts, and leaves an entry with the classes in activity device, but none for a class that is named twice", async () => {
-    const root = scratch("delete-rights");
-    const [writes = "", reads = ""] = await joinedIn(root, 2);
+  test("is no tool of an assistant with every right, which gets no answer by its name, and the data stays", async () => {
+    const root = scratch("delete-assistant");
+    const [account = ""] = await joinedIn(root, 1);
+    writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }], grants: [freshGrant(stdio("default"))] }));
+    const { target, stateOf, stop } = await startedAt(root, () => Effect.succeed(fixtureSite().executor));
+    const { listed, outcome } = await assistantAt(target);
+    const paused = await outcome("ownmcp_account_pause", { account });
+    const disconnected = await outcome("ownmcp_account_disconnect", { account });
+    const tools = (await listed()).filter((name) => name.startsWith("ownmcp_account_"));
+    const deletion = await outcome("ownmcp_account_delete_data", { account, classes: ["mirror", "browser"] });
+    const state = await stateOf(account);
+    await stop();
+    expect({ paused, disconnected, tools, deletion, state, left: { stores: filledStoresIn(root), keys: keysIn(root), people: inFenceFile(root, "SELECT account FROM identity") } }).toEqual({
+      paused: { account, state: "paused" },
+      disconnected: { account, state: "disconnected" },
+      tools: ["ownmcp_account_disconnect", "ownmcp_account_list", "ownmcp_account_pause", "ownmcp_account_resume"],
+      deletion: -32602,
+      state: "disconnected",
+      left: { stores: [account], keys: [account], people: [[account]] },
+    });
+  });
+
+  test("needs a disconnected account, takes an erased account out of the list, keeps its attempts, and leaves an entry with the classes in activity device, but none for a class that is named twice", async () => {
+    const root = scratch("delete-owner");
+    const [gone = "", left = ""] = await joinedIn(root, 2);
     const site = fixtureSite();
-    grantedIn(root, { [writes]: "readWrite", [reads]: "read" });
+    grantedIn(root, { [gone]: "readWrite", [left]: "read" });
     const { target } = await startedAt(root, () => Effect.succeed(site.executor));
     const { outcome } = await assistantAt(target);
-    const erase = (account: string, classes: ReadonlyArray<string> = ["mirror"]) => outcome("ownmcp_account_delete_data", { account, classes });
-    await outcome("send_message", { account: writes, conversation: "c-1", text: "hi", intentId: "i-1" });
-    const repeated = await erase(writes, ["mirror", "mirror"]);
-    const connected = await erase(writes);
-    await callAction(target, "account disconnect", { account: writes });
-    const denied = [await erase(reads), await erase("nobody")];
-    const deleted = await erase(writes);
+    const erase = (account: string, classes: ReadonlyArray<string> = ["mirror"]) => answerOf(actionOver(target, "account delete-data", { account, classes }));
+    await outcome("send_message", { account: gone, conversation: "c-1", text: "hi", intentId: "i-1" });
+    const repeated = await erase(gone, ["mirror", "mirror"]);
+    const connected = await erase(gone);
+    await callAction(target, "account disconnect", { account: gone });
+    const unknown = await erase("nobody");
+    const deleted = await erase(gone);
     const listed = selectorsIn(await callAction(target, "account list", {}));
-    const attempt = await outcome("ownmcp_attempt_show", { tool: "send_message", account: writes, intentId: "i-1" });
-    const again = [await erase(writes), await answerOf(actionOver(target, "account delete-data", { account: writes, classes: ["browser"] }))];
+    const attempt = await outcome("ownmcp_attempt_show", { tool: "send_message", account: gone, intentId: "i-1" });
+    const again = await erase(gone, ["browser"]);
     const { attempts } = decodeAttempts(await callAction(target, "activity device", {}));
-    expect({ repeated, connected, denied, deleted, listed, attempt, again }).toEqual({
-      repeated: "InputInvalid",
-      connected: "InputInvalid",
-      denied: ["GrantDenied", "GrantDenied"],
-      deleted: { account: writes, state: "erased", classes: [{ name: "mirror", result: "erased" }] },
-      listed: [reads],
+    const refused = ["InputInvalid", ["/account"]];
+    expect({ repeated, connected, unknown, deleted, listed, attempt, again }).toEqual({
+      repeated: ["InputInvalid", ["/classes"]],
+      connected: refused,
+      unknown: refused,
+      deleted: { account: gone, state: "erased", classes: [{ name: "mirror", result: "erased" }] },
+      listed: [left],
       attempt: expect.objectContaining({ state: "committed" }),
-      again: ["GrantDenied", ["InputInvalid", ["/account"]]],
+      again: refused,
     });
     expect(attempts.flatMap((entry) => (entry.action === "account delete-data" ? [[entry.by.kind, entry.target, entry.asked, entry.outcome]] : [])).toReversed()).toEqual([
-      ["assistant", writes, ["mirror"], { kind: "failed", error: "InputInvalid" }],
-      ["assistant", reads, ["mirror"], { kind: "failed", error: "GrantDenied" }],
-      ["assistant", "nobody", ["mirror"], { kind: "failed", error: "GrantDenied" }],
-      ["assistant", writes, ["mirror"], { kind: "returned", state: "erased", held: [] }],
-      ["assistant", writes, ["mirror"], { kind: "failed", error: "GrantDenied" }],
-      ["owner", writes, ["browser"], { kind: "failed", error: "InputInvalid" }],
+      ["owner", gone, ["mirror"], { kind: "failed", error: "InputInvalid" }],
+      ["owner", "nobody", ["mirror"], { kind: "failed", error: "InputInvalid" }],
+      ["owner", gone, ["mirror"], { kind: "returned", state: "erased", held: [] }],
+      ["owner", gone, ["browser"], { kind: "failed", error: "InputInvalid" }],
     ]);
   });
 
@@ -59,7 +81,7 @@ describe("account delete-data", () => {
     grantedIn(root, { [account]: "readWrite", [other]: "read" });
     const { target, stateOf } = await startedAt(root, () => Effect.succeed(site.executor));
     const { outcome } = await assistantAt(target);
-    const erase = () => outcome("ownmcp_account_delete_data", { account, classes: ["mirror"] });
+    const erase = () => answerOf(actionOver(target, "account delete-data", { account, classes: ["mirror"] }));
     const stuck = `${mirrorLayout(root).fileOf(account, "g1")}-journal`;
     await callAction(target, "account disconnect", { account });
     mkdirSync(path.join(stuck, "inner"), { recursive: true });
