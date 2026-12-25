@@ -1146,6 +1146,141 @@
       "features": {}
     },
     {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51434428249",
+      "observedOn": "2026-12-23",
+      "build": "2.1.357",
+      "system": "linux",
+      "channel": "npm",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "the entry of `client connect`, a scripted model",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "the step of `client connect` wrote the entry"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "OwnMCP answers no earlier revision"
+        },
+        "fixtureRead": {
+          "outcome": "passed",
+          "detail": "one read reached the fixture site and named the intended account"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51434428249",
+      "observedOn": "2026-12-23",
+      "build": "2.1.357",
+      "system": "win32",
+      "channel": "npm",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "the entry of `client connect`, a scripted model",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "the step of `client connect` wrote the entry"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "OwnMCP answers no earlier revision"
+        },
+        "fixtureRead": {
+          "outcome": "passed",
+          "detail": "one read reached the fixture site and named the intended account"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51434428249",
+      "observedOn": "2026-12-23",
+      "build": "2.1.357",
+      "system": "darwin",
+      "channel": "npm",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "the entry of `client connect`, a scripted model",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "the step of `client connect` wrote the entry"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "OwnMCP answers no earlier revision"
+        },
+        "fixtureRead": {
+          "outcome": "passed",
+          "detail": "one read reached the fixture site and named the intended account"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51434428249",
+      "observedOn": "2026-12-23",
+      "build": "0.180.0",
+      "system": "win32",
+      "channel": "npm",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "the entry of `client connect`, a scripted model",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "the step of `client connect` wrote the entry"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "OwnMCP answers no earlier revision"
+        },
+        "fixtureRead": {
+          "outcome": "passed",
+          "detail": "one read reached the fixture site and named the intended account"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51434428249",
+      "observedOn": "2026-12-23",
+      "build": "0.180.0",
+      "system": "darwin",
+      "channel": "npm",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "the entry of `client connect`, a scripted model",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "the step of `client connect` wrote the entry"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "OwnMCP answers no earlier revision"
+        },
+        "fixtureRead": {
+          "outcome": "passed",
+          "detail": "one read reached the fixture site and named the intended account"
+        }
+      },
+      "features": {}
+    },
+    {
       "client": "grok-terminal",
       "class": "observed",
       "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51420856817",

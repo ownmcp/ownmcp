@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
 import { checkLogo } from "../format/brand.ts";
-import { checkedSignalsIn, clients, Evidence, type EvidenceRow, httpRouteOf, launchOf, type LocalClient, localClients, qualifiedBuilds, qualifiedIn, signalText, systems, verdictOf } from "./clients.ts";
+import { checkedSignalsIn, clients, Evidence, type EvidenceRow, httpRouteOf, isOffered, launchOf, type LocalClient, localClients, qualifiedBuilds, qualifiedIn, signalText, systems, verdictOf } from "./clients.ts";
 import { clientsDocumentFile, qualifiedFile, readEvidence, renderClientsDocument, renderQualified, renderSignals, signalsFile } from "./clients-document.ts";
 
 const row = (client: EvidenceRow["client"], kind: EvidenceRow["class"], revision: string): EvidenceRow => ({
@@ -46,12 +46,20 @@ describe("the assistant program definitions", () => {
     const earlier = read({ ...row("claude-code", "observed", "2025-11-25"), build: "9.9.8" });
     const verdict = (...rows: EvidenceRow[]) => sectionOf(renderClientsDocument({ rows }), "## Claude Code, For coding").split("\n").find((line) => line.startsWith("Read on"));
     const unverified = "Read on For coding: unverified.";
-    expect(verdict(read(current))).toBe("Read on For coding: observed on 2026-07-28 in at least one row. This makes no setup offer.");
+    expect(verdict(read(current))).toBe("Read on For coding: observed on 2026-07-28 in at least one row.");
     expect(verdict(current, earlier)).toBe(unverified);
     expect(verdict(current, read({ ...current, observations: {} }))).toBe(unverified);
     expect(verdict(read({ ...current, class: "synthetic" }), read({ ...current, class: "vendor-declared" }))).toBe(unverified);
     expect(verdict({ ...current, observations: { ...current.observations, fixtureRead: { outcome: "failed" } } })).toBe(unverified);
     expect(verdict({ ...current, observations: { ...current.observations, fixtureRead: { outcome: "passed", revision: "2025-11-25" } } })).toBe(unverified);
+  });
+
+  test("the app offers a program only on a system where an observed row on this computer read an account", () => {
+    const read: EvidenceRow = { ...row("claude-code", "observed", "2026-07-28"), system: "linux", route: "localStdio", scope: "personal", observations: { firstMethod: { revision: "2026-07-28" }, fixtureRead: { outcome: "passed" } } };
+    const offered = (rows: ReadonlyArray<EvidenceRow>) => localClients.flatMap(({ id }) => systems.flatMap((system) => (isOffered(qualifiedIn({ rows }), id, system) ? [[id, system]] : [])));
+    const { system: _, ...nowhere } = read;
+    expect(offered([read])).toEqual([["claude-code", "linux"]]);
+    expect(offered([{ ...read, class: "vendor-declared" }, { ...read, route: "relayHttp" }, nowhere, { ...read, observations: { firstMethod: { revision: "2026-07-28" }, vendorWrite: { outcome: "passed" } } }])).toEqual([]);
   });
 
   test("every logo file passes the integration logo check", async () => {

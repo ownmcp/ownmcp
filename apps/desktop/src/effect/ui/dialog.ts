@@ -58,13 +58,14 @@ export const Dialog = <Msg>(
     readonly onOpen?: NoInfer<Msg> | undefined
     readonly onClose: NoInfer<Msg>
     readonly returnsFocus?: boolean | undefined
+    readonly onClosed?: NoInfer<Msg> | undefined
     readonly view: (dialog: DialogParts) => View.Content<NoInfer<Msg>>
   }
 ) =>
   DialogPrimitive(h, {
     key: options.key,
     props: { open: options.open, initialFocus: false, finalFocus: options.returnsFocus !== false },
-    onEmit: { RequestedOpen: () => options.onOpen, RequestedClose: () => options.onClose, Settled: () => undefined },
+    onEmit: { RequestedOpen: () => options.onOpen, RequestedClose: () => options.onClose, Settled: ({ open }) => (open ? undefined : options.onClosed) },
     view: options.view
   })
 
@@ -72,7 +73,7 @@ export const DialogContent = <Msg>(
   h: Html.H<Msg>,
   dialog: DialogParts,
   options: { readonly closeLabel: string; readonly class?: string | undefined },
-  ...children: ReadonlyArray<View.Content<NoInfer<Msg>>>
+  ...children: ReadonlyArray<View.Input<NoInfer<Msg>>>
 ) =>
   dialog.portal(h.div)?.children(
     dialog.backdrop(h.div.class(cn(dialogOverlayClass, "supports-backdrop-filter:backdrop-blur-none")))?.attr("data-slot", "dialog-overlay"),

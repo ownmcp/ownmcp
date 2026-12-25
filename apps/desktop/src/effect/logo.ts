@@ -1,7 +1,6 @@
 import { localClients } from "@ownmcp/actions/clients";
-import type { ClientProfile } from "@ownmcp/actions/registry";
-import { defaultProfile } from "@ownmcp/contracts/profile";
 import type { Html } from "effect/ui/html";
+import type { Named } from "./assistant-programs.ts";
 import { cn } from "./ui/utils.ts";
 
 export const Logo = <Msg>(h: Html.H<Msg>, svg: string, options: { readonly class: string }) =>
@@ -14,11 +13,7 @@ const packaged = "../../../../packages/actions/";
 
 const logos = import.meta.glob<string>("../../../../packages/actions/logos/*.svg", { query: "?raw", import: "default", eager: true });
 
-type Named = Pick<ClientProfile, "id" | "label">;
+const fileOf = ({ id }: Named) => localClients.find((client) => client.id === id)?.logo ?? "logos/assistant.svg";
 
-const programOf = ({ id }: Named) => localClients.find((client) => client.id === id);
-
-export const nameOf = (profile: Named) => programOf(profile)?.name ?? profile.label ?? (profile.id === defaultProfile ? "Assistant without a name" : profile.id);
-
-export const ProgramLogo = <Msg>(h: Html.H<Msg>, profile: Named) =>
-  h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(Logo(h, logos[`${packaged}${programOf(profile)?.logo ?? "logos/assistant.svg"}`] ?? "", { class: "size-5" }));
+export const ProgramLogo = <Msg>(h: Html.H<Msg>, profile: Named, options: { readonly tile?: string; readonly logo?: string } = {}) =>
+  h.span.class(cn("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg", options.tile)).children(Logo(h, logos[`${packaged}${fileOf(profile)}`] ?? "", { class: cn("size-5", options.logo) }));
