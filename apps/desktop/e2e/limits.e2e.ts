@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp/contracts/grant";
-import { account, enroll, enter, heldReplies, release, reread, set } from "./accounts.ts";
+import { account, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
@@ -98,13 +98,15 @@ test.describe("what a person sees", () => {
   }
 
   for (const state of ["disconnected", "deleting", "unsupported"] as const) {
-    test(`an account in the state ${state}, for which the engine has no limits, has no section`, async ({ page }) => {
+    test(`an account in the state ${state}, for which the engine has no limits, has no section, and the page asks for none`, async ({ page }) => {
       await open(page, state);
-      await expect.poll(() => asked(page)).toBeGreaterThan(0);
+      const before = await lists(page);
+      await reread(page);
+      await expect.poll(() => lists(page)).toBeGreaterThan(before);
       await settle(page);
       await expect(page.getByText("Limits", { exact: true })).toHaveCount(0);
       await expect(page.getByRole("alert")).toHaveCount(0);
-      await expect(page.getByText("Runs on", { exact: true })).toBeVisible();
+      expect(await asked(page)).toBe(0);
     });
   }
 

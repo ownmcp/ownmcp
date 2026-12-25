@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp/contracts/grant";
-import { account, enroll, heldReplies, release, reread, set } from "./accounts.ts";
+import { account, enroll, heldReplies, lists, release, reread, set } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 import { schedules } from "./schedules.ts";
@@ -229,10 +229,13 @@ test.describe("the section", () => {
   });
 
   for (const state of ["disconnected", "deleting", "unsupported"] as const) {
-    test(`and the hint are absent for an account in the state ${state}`, async ({ page }) => {
+    test(`and the hint are absent for an account in the state ${state}, and the page asks for no times`, async ({ page }) => {
       const { section, hint } = await open(page, schedules.open, state);
-      await expect.poll(() => asked(page)).toBeGreaterThan(0);
+      const before = await lists(page);
+      await reread(page);
+      await expect.poll(() => lists(page)).toBeGreaterThan(before);
       await settle(page);
+      expect(await asked(page)).toBe(0);
       await expect(section).toHaveCount(0);
       await expect(hint).toHaveCount(0);
       await expect(page.getByRole("alert")).toHaveCount(0);
@@ -273,6 +276,15 @@ test.describe("the hint", () => {
     });
     await page.keyboard.press("ControlOrMeta+v");
     await expect(page.locator("textarea")).toHaveValue("Let LinkedIn work on weekdays from 9 to 5");
+  });
+
+  test("leaves with an account that was disconnected elsewhere, and focus goes to the sentence in place of the switch", async ({ page }) => {
+    const { hint } = await open(page, schedules.open);
+    await page.getByRole("button", { name: "Copy sentence" }).focus();
+    await enroll(page, [alex("disconnected")]);
+    await reread(page);
+    await expect(hint).toHaveCount(0);
+    await expect(page.locator(":focus")).toHaveText("Assistants and apps cannot use this account");
   });
 
   test("says when the copy did not work", async ({ page }) => {
