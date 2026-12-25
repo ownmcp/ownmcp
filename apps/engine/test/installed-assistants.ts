@@ -1,15 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { givenBy } from "./client-entry.ts";
-import { type Environment, onFinish, row, run, scratch, script, verdict } from "./harness.ts";
+import { type Environment, fail, onFinish, row, run, scratch, script, verdict } from "./harness.ts";
 import { endAll, shown, targets } from "./installed-targets.ts";
+import { plant } from "./planted-folders.ts";
 
 const tool = "ownmcp_status_show";
 
 const lines = (...messages: readonly object[]) => messages.map((message) => `${JSON.stringify(message)}\n`).join("");
 
-const answered = async (command: readonly string[], env: Environment, input: string, id: number) => {
-  const child = Bun.spawn([...command], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+const answered = async (command: readonly string[], env: Environment, input: string, id: number, cwd?: string) => {
+  const child = Bun.spawn([...command], { env, ...(cwd === undefined ? {} : { cwd }), stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   const timer = setTimeout(() => child.kill("SIGKILL"), 90_000);
   void child.stdin.write(input);
   void child.stdin.flush();
@@ -27,15 +28,17 @@ const answered = async (command: readonly string[], env: Environment, input: str
 
 await script(async () => {
   if (process.env.CI !== "true") throw new Error("The harness installs and removes the native package, so it runs only on a disposable CI runner (CI=true).");
-  const [bundle, modules] = process.argv.slice(2);
-  if (bundle === undefined || modules === undefined) throw new Error("usage: bun installed-assistants.ts <bundle> <node_modules with Claude Code and Codex>");
+  const [bundle, prefix] = process.argv.slice(2);
+  if (bundle === undefined || prefix === undefined) throw new Error("usage: bun installed-assistants.ts <bundle> <npm prefix with Claude Code and Codex>");
+  const windows = process.platform === "win32";
+  const modules = path.resolve(prefix, ...(windows ? [] : ["lib"]), "node_modules");
   const factory = targets[process.platform];
   if (factory === undefined) throw new Error(`No installed target exists for ${process.platform}.`);
   const target = await factory(path.resolve(bundle));
   onFinish(async () => {
     await target.remove();
   });
-  const unrelated = scratch("unrelated");
+  const unrelated = fs.realpathSync.native(scratch("unrelated"));
   onFinish(async () => {
     await endAll(target.shell);
     await endAll(target.engine);
@@ -43,30 +46,87 @@ await script(async () => {
   const installed = await target.install();
   if (installed.exitCode !== 0) throw new Error(`The install failed: ${shown(installed)}`);
   const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])));
-  const codexHome = scratch("codex");
-  const env: Environment = { ...inherited, CLAUDE_CONFIG_DIR: scratch("claude"), CODEX_HOME: codexHome, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
+  const homes = () => {
+    const [claude, codex] = [scratch("claude"), scratch("codex")];
+    fs.writeFileSync(path.join(claude, ".claude.json"), JSON.stringify({ projects: { [unrelated.replaceAll("\\", "/")]: { hasTrustDialogAccepted: true } } }));
+    fs.writeFileSync(path.join(codex, "config.toml"), "# kept\n");
+    return { ...inherited, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
+  };
   const programs = {
     "claude-code": ["node", path.resolve(modules, "@anthropic-ai", "claude-code", "cli-wrapper.cjs")],
     "codex-cli": ["node", path.resolve(modules, "@openai", "codex", "bin", "codex.js")],
   };
-  const given = async (client: keyof typeof programs) => {
-    const connected = await run([target.command, "client", "connect", "--client", client, "--json"], { env: inherited, cwd: unrelated, timeoutMs: 30_000 });
+  const connect = async (client: keyof typeof programs, env: Environment) => {
+    const connected = await run([target.command, "client", "connect", "--client", client, "--json"], { env, cwd: unrelated, timeoutMs: 60_000 });
     if (connected.exitCode !== 0) throw new Error(`client connect failed: ${shown(connected)}`);
-    return givenBy(connected.stdout);
+    return connected.stdout;
+  };
+  const claudeConnects = async (env: Environment) => {
+    const listed = await run([...programs["claude-code"], "mcp", "list"], { env, cwd: unrelated, timeoutMs: 90_000 });
+    return verdict(listed.exitCode === 0 && /^ownmcp: .* Connected$/mu.test(listed.stdout), `${shown(listed)}, stdout ${JSON.stringify(listed.stdout)}`);
+  };
+  const initialize = [{ id: 1, method: "initialize", params: { clientInfo: { name: "ownmcp-e2e", version: "1.0.0" } } }, { method: "initialized" }] as const;
+  const codexLists = async (env: Environment) => {
+    const answer = await answered([...programs["codex-cli"], "app-server"], env, lines(...initialize, { id: 2, method: "mcpServerStatus/list", params: {} }), 2);
+    return verdict(answer.includes(`"${tool}"`), answer.slice(0, 600));
   };
 
+  const byHand = homes();
+
   await row("the released Claude Code takes the printed command and connects to the installed package", async () => {
-    const [, ...args] = (await given("claude-code")).add;
-    const ran = await run([...programs["claude-code"], ...args], { env, timeoutMs: 60_000 });
+    const [, ...args] = givenBy(await connect("claude-code", inherited)).add;
+    const ran = await run([...programs["claude-code"], ...args], { env: byHand, timeoutMs: 60_000 });
     if (args.length === 0 || ran.exitCode !== 0) throw new Error(`The printed command ${JSON.stringify(args)} failed: ${shown(ran)}`);
-    const listed = await run([...programs["claude-code"], "mcp", "list"], { env, timeoutMs: 90_000 });
-    return verdict(listed.exitCode === 0 && /^ownmcp: .* Connected$/mu.test(listed.stdout), `${shown(listed)}, stdout ${JSON.stringify(listed.stdout)}`);
+    return claudeConnects(byHand);
   });
 
   await row("the released Codex takes the printed entry and lists the tools of the installed package", async () => {
-    fs.writeFileSync(path.join(codexHome, "config.toml"), (await given("codex-cli")).entry);
-    const input = lines({ id: 1, method: "initialize", params: { clientInfo: { name: "ownmcp-e2e", version: "1.0.0" } } }, { method: "initialized" }, { id: 2, method: "mcpServerStatus/list", params: {} });
-    const answer = await answered([...programs["codex-cli"], "app-server"], env, input, 2);
-    return verdict(answer.includes(`"${tool}"`), answer.slice(0, 600));
+    fs.writeFileSync(path.join(byHand.CODEX_HOME, "config.toml"), givenBy(await connect("codex-cli", inherited)).entry);
+    return codexLists(byHand);
+  });
+
+  await endAll(target.shell);
+  await endAll(target.engine);
+  const root = path.parse(path.resolve(prefix)).root;
+  const planted = windows ? await plant(root) : undefined;
+  const searched = Object.keys(inherited).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+  const found = { ...homes(), [searched]: [path.resolve(prefix, ...(windows ? [] : ["bin"])), inherited[searched]].join(path.delimiter) };
+
+  await row("the installed package adds itself through the released Claude Code, which then connects", async () => {
+    const answer = await connect("claude-code", found);
+    return JSON.parse(answer).state === "applied" ? claudeConnects(found) : fail(answer);
+  });
+
+  await row("the installed package adds itself through the released Codex, which then lists its tools", async () => {
+    const answer = await connect("codex-cli", found);
+    return JSON.parse(answer).state === "applied" ? codexLists(found) : fail(answer);
+  });
+
+  if (planted === undefined) return;
+
+  await row(`no setting that another person left in ${root} takes part`, async () => {
+    const kept = [path.join(found.CLAUDE_CONFIG_DIR, ".claude.json"), path.join(found.CODEX_HOME, "config.toml")].map((file) => fs.readFileSync(file, "utf8").includes("ownmcp-stdio"));
+    return verdict(planted.ran().length === 0 && kept.every(Boolean), JSON.stringify({ ran: planted.ran(), kept }));
+  });
+
+  await row(`control: Claude Code runs the command from ${root} when a person starts it there`, async () => {
+    planted.clear();
+    const refusing = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ type: "error", error: { type: "invalid_request_error", message: "none" } }, { status: 400 }) });
+    const ran = await run([...programs["claude-code"], "-p", "hi"], { env: { ...found, ANTHROPIC_BASE_URL: String(refusing.url), ANTHROPIC_API_KEY: "none" }, cwd: root, timeoutMs: 60_000 });
+    await refusing.stop(true);
+    return verdict(planted.ran().includes("claude"), `${JSON.stringify(planted.ran())}, ${shown(ran)}, stdout ${JSON.stringify(ran.stdout.slice(0, 200))}`);
+  });
+
+  await row(`control: Codex starts the server from ${root} once a person trusts the folder`, async () => {
+    planted.clear();
+    fs.writeFileSync(path.join(found.CODEX_HOME, "config.toml"), `[projects.${JSON.stringify(root.toLowerCase())}]\ntrust_level = "trusted"\n`);
+    const answer = await answered([...programs["codex-cli"], "app-server"], found, lines(...initialize, { id: 2, method: "thread/start", params: { cwd: root } }, { id: 3, method: "mcpServerStatus/list", params: {} }), 3, root);
+    return verdict(planted.ran().includes("codex"), `${JSON.stringify(planted.ran())}, ${answer.slice(0, 300)}`);
+  });
+
+  await row(`control: git runs the command from ${root} for a person who trusts the folder`, async () => {
+    planted.clear();
+    const ran = await run(["git", "-c", "safe.directory=*", "status", "--short", "--untracked-files=no"], { env: found, cwd: root, timeoutMs: 60_000 });
+    return verdict(planted.ran().includes("git"), `${JSON.stringify(planted.ran())}, ${shown(ran)}`);
   });
 });
