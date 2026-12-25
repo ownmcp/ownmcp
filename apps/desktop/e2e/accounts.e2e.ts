@@ -27,7 +27,7 @@ const view = (page: Page) => {
     resume: (label: string) => row(label).getByRole("button", { name: `Resume ${label}`, exact: true }),
     more: (label: string) => row(label).getByRole("button", { name: `More for ${label}`, exact: true }),
     failure: page.getByRole("alert"),
-    empty: page.getByText("No accounts connected yet", { exact: true }),
+    empty: page.getByText("Add your first account", { exact: true }),
   };
 };
 
@@ -191,9 +191,9 @@ test.describe("the empty page", () => {
     await set(page, { accountsFailing: null });
     await reread(page);
     await expect(empty).toBeVisible();
-    await expect(page.getByText("OwnMCP lets your AI assistant read and reply on LinkedIn for you. Your connected accounts on this device show up here.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Sign in to a site once to connect your account. Your AI assistant can then read and reply for you.", { exact: true })).toBeVisible();
     await expect(failure).toHaveCount(0);
-    await expect(page.locator("[data-location]").getByRole("button")).toHaveCount(0);
+    await expect(page.locator("[data-location]").getByRole("button")).toHaveText(["Add account"]);
   });
 });
 
@@ -213,6 +213,8 @@ test.describe("the keyboard", () => {
     const { row, link, resume, more } = await open(page, twoPaused);
     await expect(resume("alex-morgan")).toBeEnabled();
     await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.locator("header").getByRole("button", { name: "Add account" })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(link("alex-morgan")).toBeFocused();
     await page.keyboard.press("Tab");

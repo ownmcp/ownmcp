@@ -113,7 +113,7 @@ test.describe("an account that signs in again elsewhere", () => {
     await page.getByRole("menuitem", { name: "Remove account", exact: true }).click();
     await page.getByRole("dialog", { name: "Remove this account?" }).getByRole("button", { name: "Remove account", exact: true }).click();
     await expect(badge(page)).toHaveText("Disconnected");
-    await expect(page.locator("[data-part=use]")).toHaveText("Assistants and apps cannot use this account");
+    await expect(page.locator("[data-part=use]")).toHaveText("Assistants and apps cannot use this accountConnect again");
     await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
     expect(await stateOf(engine, ben)).toBe("disconnected");
     expect(await tries(engine)).toBe(1);
