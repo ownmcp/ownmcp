@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { supervisorChannelOver } from "./supervised.ts";
+import { ShellControl, supervisorChannelOver } from "./supervised.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -104,5 +104,37 @@ describe("a reply of the shell that the end of its output cuts", () => {
       return yield* Fiber.join(call);
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
     expect(answer).toEqual(expected);
+  });
+});
+
+describe("the registry of the shell", () => {
+  const state = { line: 1, running: true, checkedAt: 1_798_070_400_000, failure: "offline", file: { path: "/data/registry/1/1da3.json", sha256: "1da3", length: 41 } };
+
+  const asked = (method: "registry" | "refreshRegistry", reply: (side: Effect.Success<typeof shellSide>) => Effect.Effect<void>) =>
+    Effect.gen(function* () {
+      const side = yield* shellSide;
+      const call = yield* Effect.forkChild(outcome(side.shell[method]));
+      yield* settle;
+      const request = side.request();
+      yield* reply(side);
+      return { request, answer: yield* Fiber.join(call) };
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
+
+  test.each([
+    ["registry", "registry.show"],
+    ["refreshRegistry", "registry.refresh"],
+  ] as const)("%s asks %s without parameters and returns the answer", async (method, wire) => {
+    const { request, answer } = await asked(method, (side) => side.send(`${JSON.stringify({ jsonrpc: "2.0", id: side.request()?.id, result: state })}\n`));
+    expect(request).toMatchObject({ method: wire, params: {} });
+    expect(answer).toEqual(state);
+  });
+
+  test.each(["registry", "refreshRegistry"] as const)("%s is OutcomeUnknown when the app leaves without an answer", async (method) => {
+    expect((await asked(method, (side) => side.end)).answer).toEqual({ _tag: "OutcomeUnknown" });
+  });
+
+  test("is DesktopAppNotRunning without an app", async () => {
+    const answers = Effect.flatMap(ShellControl, ({ registry, refreshRegistry }) => Effect.all([outcome(registry), outcome(refreshRegistry)]));
+    expect(await Effect.runPromise(answers)).toEqual([{ _tag: "DesktopAppNotRunning" }, { _tag: "DesktopAppNotRunning" }]);
   });
 });

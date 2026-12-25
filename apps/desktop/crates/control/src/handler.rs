@@ -1,6 +1,7 @@
 use crate::generated::{
     AutostartSetCause, AutostartSetCauseItem, AutostartSetCauseItemError, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowCauseItem,
-    AutostartShowCauseItemError, AutostartShowParams, AutostartShowResult,
+    AutostartShowCauseItemError, AutostartShowParams, AutostartShowResult, RegistryRefreshParams, RegistryRefreshResult, RegistryShowParams,
+    RegistryShowResult, RegistryState,
 };
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -12,6 +13,15 @@ pub trait Autostart {
     fn enabled(&self) -> Result<bool, String>;
     fn set(&self, enabled: bool) -> Result<(), String>;
 }
+
+pub trait Registry {
+    fn state(&self) -> RegistryState;
+    fn refresh(&self);
+}
+
+pub trait Shell: Autostart + Registry {}
+
+impl<T: Autostart + Registry> Shell for T {}
 
 struct Members<'a>(Vec<(String, &'a RawValue)>);
 
@@ -146,18 +156,27 @@ fn set_unverified(reason: String) -> Failure {
     Failure::Cause(encoded(AutostartSetCause(vec![AutostartSetCauseItem::Die { defect: Value::String(reason) }])))
 }
 
-fn call(method: &str, params: Option<&RawValue>, autostart: &dyn Autostart) -> Result<Value, Failure> {
+fn call(method: &str, params: Option<&RawValue>, shell: &dyn Shell) -> Result<Value, Failure> {
     match method {
         "autostart.show" => {
             let AutostartShowParams {} = parse(params)?;
-            let enabled = autostart.enabled().map_err(show_refused)?;
+            let enabled = shell.enabled().map_err(show_refused)?;
             Ok(encoded(AutostartShowResult { enabled }))
         }
         "autostart.set" => {
             let AutostartSetParams { enabled } = parse(params)?;
-            autostart.set(enabled).map_err(set_refused)?;
-            let enabled = autostart.enabled().map_err(set_unverified)?;
+            shell.set(enabled).map_err(set_refused)?;
+            let enabled = shell.enabled().map_err(set_unverified)?;
             Ok(encoded(AutostartSetResult { enabled }))
+        }
+        "registry.show" => {
+            let RegistryShowParams {} = parse(params)?;
+            Ok(encoded(RegistryShowResult(shell.state())))
+        }
+        "registry.refresh" => {
+            let RegistryRefreshParams {} = parse(params)?;
+            shell.refresh();
+            Ok(encoded(RegistryRefreshResult(shell.state())))
         }
         _ => Err(Failure::UnknownMethod),
     }
@@ -199,7 +218,7 @@ fn in_profile(frame: &Members) -> Option<String> {
     }
 }
 
-pub fn answer(input: &str, autostart: &dyn Autostart) -> Option<String> {
+pub fn answer(input: &str, shell: &dyn Shell) -> Option<String> {
     let Ok(raw) = serde_json::from_str::<&RawValue>(input) else {
         return refuse(&Value::Null, Failure::Parse);
     };
@@ -226,7 +245,7 @@ pub fn answer(input: &str, autostart: &dyn Autostart) -> Option<String> {
         Member::Once(params) => Some(params),
         Member::Repeated => return refuse(&id, Failure::InvalidParams),
     };
-    match call(&method, params, autostart) {
+    match call(&method, params, shell) {
         Ok(result) => reply(&id, Reply::Result(result)),
         Err(failure) => refuse(&id, failure),
     }

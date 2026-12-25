@@ -5,10 +5,27 @@ export const SettingRefused = Schema.TaggedStruct("SettingRefused", { reason: Sc
 
 const Autostart = Schema.Struct({ enabled: Schema.Boolean });
 
+const NoParameters = Schema.Record(Schema.String, Schema.Never);
+
+export const RegistryState = Schema.Struct({
+  line: Schema.Int,
+  running: Schema.Boolean,
+  checkedAt: Schema.optionalKey(Schema.Int),
+  failure: Schema.optionalKey(Schema.Literals(["offline", "gone", "expired", "refused", "clock", "storage"])),
+  file: Schema.optionalKey(Schema.Struct({ path: Schema.String, sha256: Schema.String, length: Schema.Int })),
+}).annotate({ identifier: "RegistryState" });
+
+export type RegistryState = typeof RegistryState.Type;
+
 export const control = RpcGroup.make(
-  Rpc.make("autostart.show", { payload: Schema.Record(Schema.String, Schema.Never), success: Autostart, error: SettingRefused }).annotate(OpenRpc.Description, "Returns whether the desktop app starts at login."),
+  Rpc.make("autostart.show", { payload: NoParameters, success: Autostart, error: SettingRefused }).annotate(OpenRpc.Description, "Returns whether the desktop app starts at login."),
   Rpc.make("autostart.set", { payload: Autostart, success: Autostart, error: SettingRefused }).annotate(
     OpenRpc.Description,
     "Makes the desktop app start at login or not, and returns the setting that holds afterwards. A refusal leaves the setting unchanged.",
   ),
+  Rpc.make("registry.show", { payload: NoParameters, success: RegistryState }).annotate(
+    OpenRpc.Description,
+    "Returns the last verified file of the registry, the time of the last check that passed in milliseconds since 1970, and why the last run failed.",
+  ),
+  Rpc.make("registry.refresh", { payload: NoParameters, success: RegistryState }).annotate(OpenRpc.Description, "Starts a run when none is running, and returns the same answer as registry.show at once."),
 ).annotateRpcs(Rpc.ParseOptions, { onExcessProperty: "error" });

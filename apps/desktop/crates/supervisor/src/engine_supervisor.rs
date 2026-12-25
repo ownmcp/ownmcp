@@ -2,7 +2,7 @@ use crate::decisions::{Beat, Crashes, Heartbeat};
 use crate::log;
 use crate::record::{RECORD_BYTES, records};
 use crate::tree::Tree;
-use ownmcp_control::{Autostart, answer};
+use ownmcp_control::{Shell, answer};
 use std::ffi::OsString;
 use std::io::{BufReader, Write};
 use std::path::PathBuf;
@@ -90,7 +90,7 @@ pub enum Retirement {
 
 const RESTART_ADMISSION: Duration = Duration::from_secs(2);
 
-pub type Handler = Arc<dyn Autostart + Send + Sync>;
+pub type Handler = Arc<dyn Shell + Send + Sync>;
 
 type Listener = Arc<dyn Fn(&Status) + Send + Sync>;
 
@@ -718,28 +718,37 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::{Msg, deliver};
+    use ownmcp_control::generated::RegistryState;
+    use ownmcp_control::{Autostart, Registry};
     use std::sync::mpsc::{self, TryRecvError};
+
+    struct Off;
+
+    impl Autostart for Off {
+        fn enabled(&self) -> Result<bool, String> {
+            Ok(false)
+        }
+
+        fn set(&self, _enabled: bool) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    impl Registry for Off {
+        fn state(&self) -> RegistryState {
+            unreachable!()
+        }
+
+        fn refresh(&self) {}
+    }
 
     #[cfg(unix)]
     #[test]
     fn a_pause_queued_while_the_last_cleanup_attempt_ends_the_tree_is_kept_for_the_resume() {
         use super::{Engine, Status, Timing, Worker};
         use crate::tree::Tree;
-        use ownmcp_control::Autostart;
         use std::process::Command;
         use std::sync::Arc;
-
-        struct Off;
-
-        impl Autostart for Off {
-            fn enabled(&self) -> Result<bool, String> {
-                Ok(false)
-            }
-
-            fn set(&self, _enabled: bool) -> Result<(), String> {
-                Ok(())
-            }
-        }
 
         let engine = Engine {
             program: "true".into(),
@@ -760,21 +769,8 @@ mod tests {
     fn a_shutdown_queued_while_the_last_cleanup_attempt_ends_the_tree_reports_the_retired_engine() {
         use super::{Engine, Retirement, Status, Timing, Worker};
         use crate::tree::Tree;
-        use ownmcp_control::Autostart;
         use std::process::Command;
         use std::sync::Arc;
-
-        struct Off;
-
-        impl Autostart for Off {
-            fn enabled(&self) -> Result<bool, String> {
-                Ok(false)
-            }
-
-            fn set(&self, _enabled: bool) -> Result<(), String> {
-                Ok(())
-            }
-        }
 
         let engine = Engine {
             program: "true".into(),
@@ -795,22 +791,9 @@ mod tests {
     #[test]
     fn lines_of_an_earlier_generation_neither_publish_an_endpoint_nor_answer_the_heartbeat() {
         use super::{End, Engine, Status, Timing, Worker};
-        use ownmcp_control::Autostart;
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
-
-        struct Off;
-
-        impl Autostart for Off {
-            fn enabled(&self) -> Result<bool, String> {
-                Ok(false)
-            }
-
-            fn set(&self, _enabled: bool) -> Result<(), String> {
-                Ok(())
-            }
-        }
 
         let endpoints = Arc::new(Mutex::new(Vec::new()));
         let record = endpoints.clone();
@@ -878,21 +861,8 @@ mod tests {
     #[test]
     fn a_restart_request_read_after_its_deadline_starts_nothing() {
         use super::{Engine, Phase, Status, Timing, Worker};
-        use ownmcp_control::Autostart;
         use std::sync::Arc;
         use std::time::{Duration, Instant};
-
-        struct Off;
-
-        impl Autostart for Off {
-            fn enabled(&self) -> Result<bool, String> {
-                Ok(false)
-            }
-
-            fn set(&self, _enabled: bool) -> Result<(), String> {
-                Ok(())
-            }
-        }
 
         let engine = Engine {
             program: "/nonexistent/ownmcp-engine".into(),

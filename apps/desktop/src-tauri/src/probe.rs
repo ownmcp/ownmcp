@@ -71,6 +71,7 @@ enum Step {
     Settings,
     Tray,
     Windows,
+    Quit,
     Gate(String),
 }
 
@@ -120,6 +121,7 @@ fn step(line: &[u8]) -> Option<Step> {
         b"settings" => Some(Step::Settings),
         b"tray" => Some(Step::Tray),
         b"windows" => Some(Step::Windows),
+        b"quit" => Some(Step::Quit),
         _ => {
             if let Some(name) = line.strip_prefix(b"gate ") {
                 let name = std::str::from_utf8(name).ok()?;
@@ -215,6 +217,7 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
         }
         Step::Settings => crate::go_to(app, crate::links::Place::Settings),
         Step::Windows => eprintln!("driver windows {}", app.webview_windows().len()),
+        Step::Quit => app.exit(0),
         Step::Gate(name) => page(app, &format!("void window.__OWNMCP_GATE__?.run(\"{name}\")")),
         Step::Tray => {
             let app = app.clone();

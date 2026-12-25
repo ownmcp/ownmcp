@@ -47,7 +47,7 @@ describe("the control document of the shell", () => {
   test("names the input, the result and the cause of every method as a root in one Draft 7 document", () => {
     expect({ dialect: document.$schema, roots: [...control.requests.keys()].flatMap((method) => Object.values(rootNames(method)).filter((root) => root in document.definitions)) }).toEqual({
       dialect: "http://json-schema.org/draft-07/schema#",
-      roots: ["AutostartShowParams", "AutostartShowResult", "AutostartShowCause", "AutostartSetParams", "AutostartSetResult", "AutostartSetCause"],
+      roots: ["AutostartShow", "AutostartSet", "RegistryShow", "RegistryRefresh"].flatMap((method) => [`${method}Params`, `${method}Result`, `${method}Cause`]),
     });
   });
 
@@ -63,7 +63,7 @@ describe("the control document of the shell", () => {
     expect(verdicts).toEqual(cases.replies.map(() => ({ root: true, decoded: true })));
   });
 
-  test("the root and the engine refuse every malformed result and cause of either method", () => {
+  test("the root and the engine refuse every malformed result and cause of each method", () => {
     const replies = [...cases.malformed.result.map((result) => ({ result })), ...cases.malformed.cause.map((cause) => ({ cause }))];
     const verdicts = [...control.requests.keys()].flatMap((method) => {
       const names = rootNames(method);
@@ -75,6 +75,18 @@ describe("the control document of the shell", () => {
   test("the root and the engine hold the causes the shell never emits but the schema permits", () => {
     const verdicts = [...control.requests.keys()].flatMap((method) => cases.accepted.cause.map((cause) => ({ method, cause, root: validate(rootNames(method).cause)(cause), decoded: decodesAsExit(method, { cause }) })));
     expect(verdicts.filter(({ root, decoded }) => !root || !decoded)).toEqual([]);
+  });
+});
+
+describe("the answer about the registry", () => {
+  test("is one definition for both methods", () => {
+    const result = { $ref: "#/definitions/RegistryState" };
+    expect([document.definitions.RegistryShowResult, document.definitions.RegistryRefreshResult]).toEqual([result, result]);
+  });
+
+  test("refuses a setting that is refused, because neither method has an error", () => {
+    const cause = [{ _tag: "Fail", error: { _tag: "SettingRefused", reason: "locked" } }];
+    expect(["registry.show", "registry.refresh"].map((method) => [validate(rootNames(method).cause)(cause), decodesAsExit(method, { cause })])).toEqual([[false, false], [false, false]]);
   });
 });
 
