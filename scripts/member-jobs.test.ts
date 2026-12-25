@@ -10,20 +10,21 @@ const jobsOf = async (file: string) => {
   return Object.entries(jobs);
 };
 type Pull = { readonly repository: string; readonly branch: string };
-type Inputs = { readonly result: string; readonly outputs: { readonly macos?: string } };
-const changed: Inputs = { result: "success", outputs: { macos: "true" } };
-const runs = (condition: unknown, event: string, pull: Pull | undefined, inputs: Inputs): boolean => {
+type Needed = { readonly result: string; readonly outputs: { readonly macos?: string } };
+const changed: Needed = { result: "success", outputs: { macos: "true" } };
+const runs = (condition: unknown, event: string, pull: Pull | undefined, needed: Needed, platform?: boolean): boolean => {
   if (condition === undefined) return true;
   const github = { event_name: event, repository: "ownmcp/ownmcp", head_ref: pull?.branch ?? "", event: { pull_request: { head: { repo: { full_name: pull?.repository } } } } };
   const source = String(condition).replace(/^\$\{\{|\}\}$/gu, "");
-  return Boolean(new Function("github", "needs", "startsWith", "cancelled", `return (${source});`)(github, { inputs }, (text: string, start: string) => text.toLowerCase().startsWith(start.toLowerCase()), () => false));
+  return Boolean(new Function("github", "needs", "inputs", "startsWith", "cancelled", `return (${source});`)(github, { inputs: needed, tested: needed }, { platform }, (text: string, start: string) => text.toLowerCase().startsWith(start.toLowerCase()), () => false));
 };
-const started = async (file: string, event: string, pull?: Pull, inputs = changed): Promise<readonly string[]> => {
+const started = async (file: string, event: string, pull?: Pull, needed = changed, platform?: boolean): Promise<readonly string[]> => {
   const jobs = await jobsOf(file);
   const on = new Set<string>();
   for (const [key, job] of jobs) {
     const needs = field(job, "needs");
-    if (runs(field(job, "if"), event, pull, inputs) && (typeof needs !== "string" || on.has(needs) || String(field(job, "if")).includes("cancelled()"))) on.add(key);
+    const given = typeof needs === "string" && !on.has(needs) ? { result: "skipped", outputs: {} } : needed;
+    if (runs(field(job, "if"), event, pull, given, platform) && (typeof needs !== "string" || on.has(needs) || String(field(job, "if")).includes("cancelled()"))) on.add(key);
   }
   return jobs.filter(([key]) => on.has(key)).map(([, job]) => String(field(job, "name")));
 };
@@ -36,12 +37,13 @@ test.each([
   ["release.yml", `${memberPrefix}log`],
   ["ci.yml", "Member/log"],
   ["release.yml", "Member/log"],
+  ["platform.yml", `${memberPrefix}log`],
 ])("a member starts no job of %s on the branch %s", async (file, branch) => {
   expect(await started(file, "pull_request", { repository: here, branch })).toEqual([]);
 });
 
 test.each([
-  ["a train", { repository: here, branch: `${trainPrefix}1` }, everyJob],
+  ["a train", { repository: here, branch: `${trainPrefix}1` }, withoutMac],
   ["another branch", { repository: here, branch: "fix/log" }, withoutMac],
   ["a branch that only holds the prefix", { repository: here, branch: `fix/${memberPrefix}log` }, withoutMac],
   ["a fork with the prefix", { repository: "fork/ownmcp", branch: `${memberPrefix}log` }, withoutMac],
@@ -49,8 +51,29 @@ test.each([
   expect([...(await started("ci.yml", "pull_request", pull))].sort()).toEqual([...expected].sort());
 });
 
-test("a push to main starts every job of ci.yml", async () => {
-  expect([...(await started("ci.yml", "push"))].sort()).toEqual([...everyJob].sort());
+test("a push to main starts every job of ci.yml except macOS", async () => {
+  expect([...(await started("ci.yml", "push"))].sort()).toEqual([...withoutMac].sort());
+});
+
+test.each<[string, string, Pull | undefined]>([
+  ["a push", "push", undefined],
+  ["the nightly run", "schedule", undefined],
+  ["a train", "pull_request", { repository: here, branch: `${trainPrefix}1` }],
+])("%s starts only macOS when platform.yml calls ci.yml", async (_, event, pull) => {
+  expect(await started("ci.yml", event, pull, changed, true)).toEqual(["platform macos-latest"]);
+});
+
+test.each<[string, string, Pull | undefined, Needed, readonly string[]]>([
+  ["a train", "pull_request", { repository: here, branch: `${trainPrefix}1` }, changed, ["tested tree", "platform"]],
+  ["a train on an old main", "pull_request", { repository: here, branch: `${trainPrefix}1` }, { result: "failure", outputs: {} }, ["tested tree"]],
+  ["a train in a fork", "pull_request", { repository: "fork/ownmcp", branch: `${trainPrefix}1` }, changed, []],
+  ["another branch", "pull_request", { repository: here, branch: "fix/log" }, changed, []],
+  ["a push of an untested tree", "push", undefined, changed, ["tested tree", "platform"]],
+  ["a push of a tested tree", "push", undefined, { result: "success", outputs: { macos: "false" } }, ["tested tree"]],
+  ["a push without a decision", "push", undefined, { result: "failure", outputs: {} }, ["tested tree", "platform"]],
+  ["the nightly run", "schedule", undefined, changed, ["tested tree", "platform"]],
+])("%s starts its jobs of platform.yml", async (_, event, pull, needed, expected) => {
+  expect(await started("platform.yml", event, pull, needed)).toEqual([...expected]);
 });
 
 const [everyPackage] = packages.shapes;
@@ -66,7 +89,7 @@ test.each<[string, string, Pull | undefined, readonly string[]]>([
   expect([...(await started("release.yml", event, pull))].sort()).toEqual([...expected].sort());
 });
 
-test.each<[string, string, Pull | undefined, Inputs, readonly string[]]>([
+test.each<[string, string, Pull | undefined, Needed, readonly string[]]>([
   ["a push of a tested tree", "push", undefined, { result: "success", outputs: { macos: "false" } }, []],
   ["a push of an untested tree", "push", undefined, { result: "success", outputs: { macos: "true" } }, packageJobs],
   ["a push without a decision", "push", undefined, { result: "failure", outputs: {} }, packageJobs],
