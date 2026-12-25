@@ -2,17 +2,19 @@ import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import promises from "node:fs/promises";
 import path from "node:path";
+import type { LocalClient } from "@ownmcp/actions/clients";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { Grant } from "@ownmcp/contracts/grant";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Effect, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { configuratorIn, definition, destinationIn, installationOf, prepareDirectory, type Root, rootIn } from "../test/configurator-fixture.ts";
+import { configuratorIn, definition, destinationIn, installationOf, type Options, prepareDirectory, type Root, rootIn } from "../test/configurator-fixture.ts";
 import { noEdit } from "../test/grants.ts";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { layerActionsFor } from "./actions.ts";
 import { ClientConfigurator, type Configurator } from "./clients/configurator.ts";
+import { unsupportedBy } from "./clients/layer.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
 import { closedGrant, type Entries, freshGrant, layerProfiles, owner, stdio } from "./profiles.ts";
 
@@ -44,12 +46,23 @@ const served = async <A, E>(file: string, program: (client: Client) => Effect.Ef
   return { answer: await Effect.runPromise(answered(file, configurator, program)), launched };
 };
 
-const onDevice = <A, E>(where: Root, program: (client: Client) => Effect.Effect<A, E>, profiles = path.join(where.data, "profiles.json")) =>
-  Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(where), (configurator) => answered(profiles, configurator, program))));
+const onDevice = <A, E>(where: Root, program: (client: Client) => Effect.Effect<A, E>, profiles = path.join(where.data, "profiles.json"), options: Options = {}) =>
+  Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(where, options), (configurator) => answered(profiles, configurator, program))));
 
 const listed = (client: Client) => Effect.map(client["client list"]({}), ({ profiles }) => profiles.map(({ id, desktopControl }) => [id, desktopControl]));
 
 const grantOf = (client: Client, profile: string) => client["client access"]({ principal: stdio(profile) });
+
+const copies: ReadonlyArray<readonly [string, ReadonlyArray<string | undefined>, string | undefined]> = [
+  ["the build that was seen", ["2.0.25"], "2.0.25"],
+  ["an older build", ["2.0.9"], "2.0.9"],
+  ["two copies that are too old", ["2.0.24", "2.0.25"], "2.0.24"],
+  ["a newer build", ["2.0.26"], undefined],
+  ["a newer copy beside an old one", ["2.0.25", "2.1.0"], undefined],
+  ["a build that cannot be read", [undefined], undefined],
+  ["an unread copy beside an old one", ["2.0.25", undefined], undefined],
+  ["no copy", [], undefined],
+];
 
 describe("client connect", () => {
   test("gives each assistant a profile of its own, and the programs that read one file share theirs", async () => {
@@ -71,6 +84,38 @@ describe("client connect", () => {
         ["codex-desktop", "codex-cli"],
       ],
     });
+  });
+
+  test.each(copies)("refuses Grok Build only where every copy is too old, and then adds no entry, no profile and no step: %s", async (_, builds, refused) => {
+    const where = rootIn("unsupported");
+    const answer = await onDevice(
+      where,
+      (client) =>
+        Effect.gen(function* () {
+          const connect = yield* client["client connect"]({ client: "grok-terminal" });
+          const { attempts } = yield* client["activity device"]({});
+          return { connect, profiles: yield* listed(client), noted: attempts.map(({ outcome }) => outcome) };
+        }),
+      undefined,
+      { unsupported: unsupportedBy(() => Effect.succeed(builds.map((build) => Option.fromUndefinedOr(build)))) },
+    );
+    expect({ ...answer, connect: refused === undefined ? answer.connect.state : answer.connect }).toEqual(
+      refused === undefined
+        ? { connect: "client_managed", profiles: [["default", true], ["grok-terminal", true]], noted: [{ kind: "returned", state: "client_managed", reason: "missing_directory" }] }
+        : { connect: { state: "not_supported", build: refused }, profiles: [["default", true]], noted: [{ kind: "returned", state: "not_supported" }] },
+    );
+  });
+
+  test("still gives the entry of Grok Build for a version that is no valid SemVer", async () => {
+    const connect = await onDevice(rootIn("odd-version"), (client) => client["client connect"]({ client: "grok-terminal" }), undefined, {
+      unsupported: unsupportedBy(({ version }) => Effect.succeed([Option.fromUndefinedOr(version?.build.exec("grok 2.1.0_beta (abc)\n")?.[1])])),
+    });
+    expect(connect.state).toBe("client_managed");
+  });
+
+  test("reads the build from what the released Grok Build prints", () => {
+    const { version }: LocalClient = definition("grok-terminal");
+    expect(version?.build.exec("grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]\n")?.[1]).toBe("2.0.25");
   });
 
   test("starts a new profile with Read and write for all accounts, and makes the profile that the caller names", async () => {

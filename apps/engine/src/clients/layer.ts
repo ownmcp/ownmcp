@@ -76,6 +76,14 @@ export const qualifiedBy =
     return Effect.map(builds(client), (found) => found.length > 0 && found.every(Option.exists((build) => passed.includes(build))));
   };
 
+export const unsupportedBy =
+  (builds: (client: LocalClient) => Effect.Effect<Builds>): Settings["unsupported"] =>
+  (client) => {
+    const { unsupported } = client;
+    if (unsupported === undefined) return Effect.succeed(undefined);
+    return Effect.map(builds(client), (found) => (found.every(Option.exists((build) => Bun.semver.order(build, unsupported.through) <= 0)) ? found.flatMap(Option.toArray)[0] : undefined));
+  };
+
 export const osUserOf = (on: System) => (on === "win32" ? currentUserSid() : `uid:${process.getuid?.() ?? -1}`);
 
 export const journalIn = (directory: string) => path.join(directory, "clients.sqlite");
@@ -86,6 +94,7 @@ const openIn = (directory: string, own: Effect.Effect<string, CatalogError>) =>
     const osUser = osUserOf(system);
     const journal = yield* openJournal(journalIn(directory), osUser);
     const surroundings = surroundingsOf(system, process.env);
+    const builds = buildsOf(system, surroundings);
     const configurator = makeConfigurator({
       journal,
       system,
@@ -93,7 +102,8 @@ const openIn = (directory: string, own: Effect.Effect<string, CatalogError>) =>
       osUser,
       installation,
       command: stdioBeside(process.execPath),
-      qualifies: qualifiedBy(qualifiedOperations, system, buildsOf(system, surroundings)),
+      unsupported: unsupportedBy(builds),
+      qualifies: qualifiedBy(qualifiedOperations, system, builds),
     });
     yield* configurator.reconcile;
     return configurator;

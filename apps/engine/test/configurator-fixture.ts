@@ -57,7 +57,7 @@ export const definition = (id: LocalClient["id"]) => {
 
 export const prepareDirectory = (where: Root, client: LocalClient) => made(path.dirname(destinationIn(where, client)));
 
-export type Options = { readonly qualified?: boolean; readonly qualifies?: Settings["qualifies"]; readonly reached?: (point: Point) => Effect.Effect<void>; readonly on?: System };
+export type Options = { readonly qualified?: boolean; readonly unsupported?: Settings["unsupported"]; readonly qualifies?: Settings["qualifies"]; readonly reached?: (point: Point) => Effect.Effect<void>; readonly on?: System };
 
 export const configuratorIn = (where: Root, options: Options = {}) =>
   Effect.gen(function* () {
@@ -71,6 +71,7 @@ export const configuratorIn = (where: Root, options: Options = {}) =>
       osUser,
       installation,
       command: where.command,
+      unsupported: options.unsupported ?? (() => Effect.succeed(undefined)),
       qualifies: options.qualifies ?? (() => Effect.succeed(options.qualified ?? true)),
       ...(options.reached === undefined ? {} : { reached: options.reached }),
     });

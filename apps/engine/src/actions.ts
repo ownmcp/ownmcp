@@ -206,7 +206,7 @@ const handlers = {
             const { returning } = back;
             if (returning.length + back.unread.length > 0 && !others) return yield* Effect.fail(returningTo(back));
             const result = yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id, program) });
-            if (result.state === "unresolved") return result;
+            if (result.state === "unresolved" || result.state === "not_supported") return result;
             return {
               ...result,
               ...(id === program ? {} : { profile: id }),
