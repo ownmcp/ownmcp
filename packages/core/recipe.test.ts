@@ -992,6 +992,8 @@ describe("an account that the site answered with 999 or 429", () => {
 
   const hour = start + 3_600_000;
 
+  const nextDay = start + 86_400_000;
+
   const [computed, reported] = ["The engine computed this time.", "The provider reported this time."];
 
   test.each([
@@ -1001,6 +1003,11 @@ describe("an account that the site answered with 999 or 429", () => {
     [429, "no Retry-After", {}, start + 60_000, computed],
     [429, "a Retry-After that cannot be read", { "retry-after": "soon" }, start + 60_000, computed],
     [429, "a Retry-After of 120 s", { "retry-after": "120" }, start + 120_000, reported],
+    [429, "a Retry-After of 23 hours", { "retry-after": "82800" }, start + 82_800_000, reported],
+    [429, "a time stamp as its Retry-After", { "retry-after": "1798000000" }, nextDay, reported],
+    [429, "a Retry-After too long for a date", { "retry-after": "8999999999999" }, nextDay, reported],
+    [429, "a Retry-After date in ten years", { "retry-after": "Wed, 10 Dec 2036 09:00:00 GMT" }, nextDay, reported],
+    [999, "a time stamp as its Retry-After", { "retry-after": "1798000000" }, nextDay, reported],
   ])("is held after a %i with %s, by a read and by each read before a write, across a restart, with the source of the time, and the same call sends once when the hold ends", async (status, _, headers, until, source) => {
     const observed = {
       read: await heldUntil(until, thenServed(found, 0, { status, headers })),
