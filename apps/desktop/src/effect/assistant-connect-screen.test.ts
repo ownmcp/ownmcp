@@ -68,7 +68,11 @@ describe("the answer in the dialog", () => {
     expect([work(), work({ usedAt: minutes(1) }), work(read)].map((profile) => kind(connect(), { profiles: [profile], setup: mine }))).toEqual([["added", false], ["opened", false], ["read", false]]);
   });
 
-  test("stays the step until the settings of this assistant name this profile, whoever uses the profile", () => {
+  test("is the first call and the first read too when OwnMCP does not see the settings of the assistant", () => {
+    expect([work(), work({ usedAt: minutes(1) }), work(read)].map((profile) => kind(connect({ result: byHand }), { profiles: [profile] }))).toEqual([["step"], ["opened", false], ["read", false]]);
+  });
+
+  test("stays the step while another assistant uses the profile, until the settings of this one name it", () => {
     const given = (claude: Registration) => kind(connect({ result: byHand }), { profiles: [work(read), work({ id: "claude-code" })], setup: setup({ "claude-code": claude, "codex-cli": valid("work") }) });
     expect([{ state: "absent" } as const, valid("claude-code"), valid("work")].map(given)).toEqual([["step"], ["step"], ["added", false]]);
     expect(screenOf(connect({ result: byHand }), null, at).kind).toBe("step");

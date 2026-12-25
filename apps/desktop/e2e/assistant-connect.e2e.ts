@@ -475,14 +475,14 @@ test.describe("a connect that gives another assistant its access back", () => {
     expect(await requests(page)).toEqual([{ client: "claude-code", others: false, profile: "work" }, { client: "claude-code", others: true, profile: "work" }]);
   });
 
-  test("never says that this one opened OwnMCP or read an account, because the other one may have done it", async ({ page }) => {
-    const { dialog, connect, press, listed } = await openDialog(page, ended);
+  test("never says that this one opened OwnMCP or read an account, because the one that nobody can see may have done it", async ({ page }) => {
+    const { dialog, connect, press, listed } = await openDialog(page, { ...ended, setup: [inSettings("claude-code")], connects: askedAbout([], ["grok-build"]) });
     await connect("Claude Code").click();
-    await expect(dialog).toHaveAccessibleName("Connect Claude Code and Codex?");
-    await page.evaluate((connects) => void Object.assign(window.ownmcpShell, { connects }), { ...added, alsoConnected: ["codex-cli"] });
+    await expect(dialog).toHaveAccessibleName("Connect Claude Code?");
+    await page.evaluate((connects) => void Object.assign(window.ownmcpShell, { connects }), added);
     await press("Connect").click();
     await expect(dialog).toHaveAccessibleName("Added to Claude Code");
-    await change(page, { profiles: [assistant("claude-code", { programs: ["claude-code", "codex-cli"], usedAt: minutesAgo(0), answeredAt: minutesAgo(0) })] });
+    await change(page, { profiles: [assistant("claude-code", { usedAt: minutesAgo(0), answeredAt: minutesAgo(0) })] });
     await expect(listed).toContainText("Used this minute");
     await settle(page);
     await expect(dialog).toHaveAccessibleName("Added to Claude Code");
