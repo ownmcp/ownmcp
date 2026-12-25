@@ -166,13 +166,26 @@ export const failingMarker = () => {
   return { stores, arm: (failure: CommitFailure) => void (armed = failure), fired: () => armed === undefined };
 };
 
+const expressionIn = (params: object | undefined) => {
+  const expression: unknown = params === undefined ? undefined : Reflect.get(params, "expression");
+  return typeof expression === "string" ? expression : "";
+};
+
+export const beforeLastCheck = (arrive: () => Promise<void>, timeLimit: number): Intercept => {
+  let [prepared, arrived] = [false, false];
+  return (_, chrome) => (method, params, sessionId, within) =>
+    Effect.suspend(() => {
+      const expression = method === "Runtime.evaluate" ? expressionIn(params) : "";
+      prepared ||= expression.includes('"send":false');
+      if (arrived || !prepared || !expression.includes('"send":true')) return chrome.call(method, params, sessionId, within);
+      arrived = true;
+      return Effect.andThen(Effect.promise(arrive), chrome.call(method, { ...params, expression: expression.replace(/"timeLimit":\d+/u, `"timeLimit":${timeLimit}`) }, sessionId, within));
+    });
+};
+
 export const pausedCalls = () => {
   type Stop = { readonly side: "before" | "after"; readonly matches: (expression: string) => boolean; readonly reached: PromiseWithResolvers<void>; readonly released: PromiseWithResolvers<void> };
   let next: Stop | undefined;
-  const expressionIn = (params: object | undefined) => {
-    const expression: unknown = params === undefined ? undefined : Reflect.get(params, "expression");
-    return typeof expression === "string" ? expression : "";
-  };
   const intercept: Intercept = (_, chrome) => (method, params, sessionId, within) =>
     Effect.suspend(() => {
       const call = chrome.call(method, params, sessionId, within);
@@ -304,7 +317,7 @@ export interface Options {
   readonly recipe?: CompiledRecipe;
 }
 
-const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, intercept, stores, killable = false, entries = false, desktopControl = false, recipe }: Options, stopSite: () => Promise<void>) => {
+const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, intercept, stores, killable = false, entries = false, desktopControl = false, recipe }: Options) => {
   await seedAccounts(root, accounts);
   writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [...entryProfiles, "second"].map((id) => ({ id, desktopControl })) }));
   const home = entries ? path.join(root, "home") : undefined;
@@ -329,7 +342,8 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
     engine: {
       site,
       root,
-      stopSite,
+      stopSite: () => Effect.runPromise(site.stop),
+      startSite: () => Effect.runPromise(site.start),
       call: async (tool: string, input: { readonly [key: string]: Schema.Json }, account: string | null = "a") => answerOf(await running.client.called(tool, account === null ? input : { account, ...input })),
       listed: () => running.client.listed(),
       granted: (profile: string, level: Level, held: ReadonlyArray<{ readonly account: string; readonly level: Level; readonly exceptions: ReadonlyArray<string> }> = []) =>
@@ -435,7 +449,7 @@ const composedOver = async <A>(options: Options, fronted: boolean, use: (engine:
     const site = await runtime.runPromise(FixtureSite);
     const front = fronted ? frontOver(site.origin) : undefined;
     try {
-      const { engine, stop } = await engineOn(site, root, options, () => runtime.dispose());
+      const { engine, stop } = await engineOn(site, root, options);
       try {
         return await use(engine, front);
       } finally {

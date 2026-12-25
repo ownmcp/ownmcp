@@ -52,7 +52,7 @@ export type Sign = typeof Sign.Type;
 
 export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged", "RequestDenied", "AccountCheckpoint"]), cooldown: Schema.optionalKey(Cooldown), sign: Schema.optionalKey(Sign) }) {}
 
-export class ProofFailed extends Schema.TaggedError<ProofFailed>()("ProofFailed", { failure: Schema.Union([Throttled, Rejected, Redirected, UpstreamChanged]) }) {}
+export class ProofFailed extends Schema.TaggedError<ProofFailed>()("ProofFailed", { failure: Schema.Union([Throttled, Rejected, Redirected, UpstreamChanged, ReplyLost]) }) {}
 
 export class AccountPaused extends Schema.TaggedError<AccountPaused>()("AccountPaused", { account: Schema.String }) {}
 export class ConnectionReplaced extends Schema.TaggedError<ConnectionReplaced>()("ConnectionReplaced", { account: Schema.String }) {}
@@ -71,7 +71,7 @@ export interface Executor {
 
 export class SessionExecutor extends Context.Service<SessionExecutor, Executor>()("ownmcp/core/SessionExecutor") {}
 
-export type LeaseFailure = SessionChanged | SessionUnavailable | AccountPaused;
+export type LeaseFailure = SessionChanged | SessionUnavailable | AccountPaused | ReplyLost;
 
 export class ExecutorLease extends Context.Service<ExecutorLease, { readonly acquire: (origin: string) => Effect.Effect<Executor, LeaseFailure, Scope.Scope> }>()("ownmcp/core/ExecutorLease") {}
 

@@ -540,6 +540,18 @@ describe("fixture site options", () => {
     expect({ first: first.status, changed: rotated !== "" && rotated !== ada.csrf, stale: stale.status, fresh: fresh.status }).toEqual({ first: 201, changed: true, stale: 403, fresh: 201 });
   });
 
+  test("refuses connections at both origins while it is stopped, and serves the same sessions there after its start", async () => {
+    const { site, run } = await start({});
+    const ada = await signIn(site.origin, "a");
+    const status = (origin: string) => fetch(`${origin}/session`, { headers: { cookie: ada.cookie } }).then((response) => response.status, () => "refused");
+    const both = async () => [await status(site.origin), await status(site.transportOrigin)];
+    const before = await both();
+    await run(site.stop);
+    const stopped = await both();
+    await run(site.start);
+    expect({ before, stopped, after: await both() }).toEqual({ before: [200, 200], stopped: ["refused", "refused"], after: [200, 200] });
+  });
+
   test("refuses to start on a held port and leaves its holder serving", async () => {
     const holder = createServer((socket) => socket.end("held"));
     const port = await new Promise<number>((resolve) => holder.listen(0, "127.0.0.1", () => resolve((holder.address() as { port: number }).port)));
