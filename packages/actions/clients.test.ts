@@ -46,7 +46,7 @@ describe("the assistant program definitions", () => {
     const earlier = read({ ...row("claude-code", "observed", "2025-11-25"), build: "9.9.8" });
     const verdict = (...rows: EvidenceRow[]) => sectionOf(renderClientsDocument({ rows }), "## Claude Code, For coding").split("\n").find((line) => line.startsWith("Read on"));
     const unverified = "Read on For coding: unverified.";
-    expect(verdict(read(current))).toBe("Read on For coding: observed on 2026-07-28 in at least one row. This makes no setup offer.");
+    expect(verdict(read(current))).toBe("Read on For coding: observed on 2026-07-28 in at least one row.");
     expect(verdict(current, earlier)).toBe(unverified);
     expect(verdict(current, read({ ...current, observations: {} }))).toBe(unverified);
     expect(verdict(read({ ...current, class: "synthetic" }), read({ ...current, class: "vendor-declared" }))).toBe(unverified);

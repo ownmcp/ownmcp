@@ -1,7 +1,8 @@
+import { ConnectRequest } from "@ownmcp/actions/clients";
 import { Effect, Option, Queue, Schema, Stream } from "effect";
 import { Command, Component, Head, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlHead } from "effect/ui/html";
-import { waitingText } from "$lib/current.ts";
+import { minute, waitingText } from "$lib/current.ts";
 import { type Delivery, followLinks, pace } from "$lib/links.ts";
 import { mac } from "$lib/platform.ts";
 import { deviceName, enginePhases, linksApplied, listenForLinks, shown } from "$lib/shell.ts";
@@ -9,6 +10,8 @@ import { desktop, stdio } from "./access/contract.ts";
 import { desktopCopy } from "./access/copy.ts";
 import { accountCopy } from "./account-copy.ts";
 import { appById, installedApps } from "./apps.ts";
+import { ConnectDialog, often } from "./assistant-connect.ts";
+import { ConnectAssistant, connectionChanges } from "./assistant-connect-run.ts";
 import { signedOutCounts } from "./attention.ts";
 import { listCatalog, listedIn } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
@@ -21,7 +24,7 @@ import { Activity } from "./pages/Activity.ts";
 import { AppSurface, Launcher } from "./pages/Apps.ts";
 import { Assistant } from "./pages/Assistant.ts";
 import { AssistantIntegration } from "./pages/AssistantIntegration.ts";
-import { Assistants } from "./pages/Assistants.ts";
+import { Assistants, connectLabel } from "./pages/Assistants.ts";
 import { Inbox } from "./pages/Inbox.ts";
 import { Settings } from "./pages/Settings.ts";
 import { Storage } from "./pages/Storage.ts";
@@ -32,8 +35,9 @@ import { save, SavedView } from "./saved.ts";
 import { Scrolled } from "./scrolled.ts";
 import { AddButton, AskSignIn, HideSignIn, openers, SignIn } from "./sign-in.ts";
 import { storageCopy } from "./storage.ts";
+import { Button } from "./ui/button.ts";
 import { Icon, type IconData } from "./ui/icon.ts";
-import { ChevronRightIcon, InboxIcon, LayoutGridIcon, SettingsIcon } from "./ui/icons.ts";
+import { ChevronRightIcon, InboxIcon, LayoutGridIcon, PlusIcon, SettingsIcon } from "./ui/icons.ts";
 import { cn } from "./ui/utils.ts";
 import { Separator } from "./ui/separator.ts";
 import {
@@ -71,6 +75,12 @@ const AppMessage = UiSchema.TaggedEnum({
   CountedSignedOut: { count: Schema.Number },
   NamedDevice: { name: Schema.String },
   ChangedEngine: { phase: Schema.String },
+  ListedAssistants: { any: Schema.Boolean },
+  AskedConnect: {},
+  AskedConnectAgain: { client: ConnectRequest.fields.client, profile: Schema.String },
+  DismissedConnect: {},
+  ClosedConnect: {},
+  ChangedConnection: { connecting: Schema.Boolean },
 });
 
 export const sidebarWidth = { initial: 288, min: 208, max: 384 } as const;
@@ -79,12 +89,15 @@ const clampWidth = (width: number) => Math.min(sidebarWidth.max, Math.max(sideba
 
 const Heading = Html.ref("App.heading", "h1");
 
-const FocusUnlessHeld = Mount.make("ownmcp/FocusUnlessHeld", {}, (heading: HTMLElement) =>
-  Effect.sync(() => {
-    if (document.activeElement === null || document.activeElement === document.body) heading.focus();
-    return Component.noop;
-  }),
-);
+const focusUnlessHeld = (heading: HTMLElement | null) => {
+  if (document.activeElement === null || document.activeElement === document.body) heading?.focus();
+};
+
+const FocusUnlessHeld = Mount.make("ownmcp/FocusUnlessHeld", {}, (heading: HTMLElement) => Effect.sync(() => (focusUnlessHeld(heading), Component.noop)));
+
+class KeepFocus extends Command.Service<KeepFocus>()("ownmcp/KeepFocus", { args: {}, success: Schema.Boolean }) {
+  static readonly layer = this.toLayer(() => Effect.sync(() => (focusUnlessHeld(document.querySelector("h1")), true)));
+}
 
 class SaveView extends Command.Service<SaveView>()("ownmcp/SaveView", {
   args: { location: Schema.String, sidebar: Schema.Boolean, apps: SavedView.fields.apps, width: Schema.Number },
@@ -245,6 +258,9 @@ export const App = Html.component({
     signedOut: Schema.Number,
     device: Schema.String,
     waiting: Schema.NullOr(Schema.String),
+    hasAssistants: Schema.Boolean,
+    choosing: Schema.Boolean,
+    connecting: Schema.Boolean,
   }),
   message: AppMessage,
 }).make({
@@ -266,6 +282,9 @@ export const App = Html.component({
       signedOut: 0,
       device: "",
       waiting: null,
+      hasAssistants: false,
+      choosing: false,
+      connecting: false,
     };
     const opened = $.set(model);
     return strays(model.route, model.location) ? opened.run(home) : opened;
@@ -275,7 +294,7 @@ export const App = Html.component({
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, naming: named(route), offers: [], renews: null, removal: "closed", arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
+        return $.evolve({ route, location, assistant: null, naming: named(route), offers: [], renews: null, removal: "closed", choosing: false, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
       },
       ChangedSidebar: ({ open }) => {
         const next =
@@ -306,17 +325,25 @@ export const App = Html.component({
       CountedSignedOut: ({ count }) => $.evolve({ signedOut: count }),
       NamedDevice: ({ name }) => $.evolve({ device: name }),
       ChangedEngine: ({ phase }) => $.evolve({ waiting: waitingText(phase) }),
+      ListedAssistants: ({ any }) => $.evolve({ hasAssistants: any }),
+      AskedConnect: () => $.evolve({ choosing: true }),
+      AskedConnectAgain: ({ client, profile }) => $.evolve({ choosing: true }).run(ConnectAssistant.make({ client, profile, others: false }).pipe(Command.asNoop)),
+      DismissedConnect: () => $.evolve({ choosing: false }),
+      ClosedConnect: () => $.evolve({}).run(KeepFocus.make().pipe(Command.asNoop)),
+      ChangedConnection: ({ connecting }) => $.evolve({ connecting }),
     });
   },
   subscriptions: ({ model }) => [Router.subscription(AppRoute, model.route, (route, location) => AppMessage.ChangedRoute({ route, location: location.url })), Subscription.make("links", links),
     Subscription.make("signedOut", Stream.map(signedOutCounts, (count) => AppMessage.CountedSignedOut({ count }))),
     Subscription.make("device", Stream.fromEffect(Effect.map(Effect.promise(() => deviceName().catch(() => "")), (name) => AppMessage.NamedDevice({ name })))),
     Subscription.make("engine", Stream.map(enginePhases, (phase) => AppMessage.ChangedEngine({ phase }))),
+    Subscription.make("connecting", Stream.map(connectionChanges, (connection) => AppMessage.ChangedConnection({ connecting: connection?.step === "connecting" }))),
   ],
   head: ({ model }) => [Head.titleTemplate((title) => `${title} - OwnMCP`), Head.title(titleOf(model.route, model.location, model.assistant)), HtmlHead.lang("en")],
   view: (h, model) => {
     const section = sectionOf(model.route);
-    const { location, waiting } = model;
+    const { location, waiting, connecting } = model;
+    const every = model.choosing || connecting ? often : minute;
     const title = titleOf(model.route, location, model.assistant);
     const parent = parentOf(model.route);
     const entry = (item: Entry, link: SidebarParts["link"], openLink: SidebarParts["openLink"]) =>
@@ -417,6 +444,9 @@ export const App = Html.component({
                   : model.route._tag === "Accounts"
                     ? AddButton(h, { key: "add", props: { waiting: waiting !== null } })
                     : null,
+                model.route._tag === "Assistants" && model.hasAssistants
+                  ? Button(h, { variant: "outline", size: "sm", class: "ml-auto shrink-0", onPress: AppMessage.AskedConnect() }).attr("aria-haspopup", "dialog").children(Icon(h, PlusIcon), connectLabel)
+                  : null,
               ),
               Separator(h),
               Scrolled(h, { location, visit: model.visit, arrivals: model.arrivals })(
@@ -425,7 +455,7 @@ export const App = Html.component({
                   Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id, visit: model.visit } }),
                   Settings: () => Settings(h, { key: "/settings" }),
                   Storage: () => Storage(h, { key: "/settings/storage" }),
-                  Access: () => Assistant(h, { key: location, props: { principal: desktop, waiting } }),
+                  Access: () => Assistant(h, { key: location, props: { principal: desktop, waiting, every: minute, connecting } }),
                   AccessIntegration: ({ params }) =>
                     AssistantIntegration(h, {
                       key: location,
@@ -444,8 +474,18 @@ export const App = Html.component({
                       props: { selector: params.selector, waiting, asking: model.removal === "dialog", entry: model.entry },
                       onEmit: { Named: ({ label, offers, renews }) => AppMessage.NamedAccount({ label, offers, renews }), Asked: ({ entry }) => AppMessage.AskedEntry({ entry }), Dismissed: () => AppMessage.DismissedDialog() },
                     }),
-                  Assistants: () => Assistants(h, { key: "/assistants", props: { waiting } }),
-                  Assistant: ({ params }) => Assistant(h, { key: location, props: { principal: stdio(params.id), waiting }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
+                  Assistants: () =>
+                    Assistants(h, {
+                      key: "/assistants",
+                      props: { waiting, every },
+                      onEmit: { Listed: ({ any }) => AppMessage.ListedAssistants({ any }), AskedConnect: () => AppMessage.AskedConnect() },
+                    }),
+                  Assistant: ({ params }) =>
+                    Assistant(h, {
+                      key: location,
+                      props: { principal: stdio(params.id), waiting, every, connecting },
+                      onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }), AskedConnect: ({ client, profile }) => AppMessage.AskedConnectAgain({ client, profile }) },
+                    }),
                   AssistantIntegration: ({ params }) =>
                     AssistantIntegration(h, {
                       key: location,
@@ -460,6 +500,7 @@ export const App = Html.component({
                   NotFound: () => null,
                 }),
               ),
+              ConnectDialog(h, { key: "connect", props: { open: model.choosing, waiting }, onEmit: { Dismissed: () => AppMessage.DismissedConnect(), Closed: () => AppMessage.ClosedConnect() } }),
             ),
           ),
           SignIn(h, { key: "sign-in", props: { waiting: waiting !== null } }),
@@ -467,4 +508,4 @@ export const App = Html.component({
       },
     });
   },
-}).pipe(Component.provide([SaveView.layer, Navigate.layer]));
+}).pipe(Component.provide([ConnectAssistant.layer, KeepFocus.layer, SaveView.layer, Navigate.layer]));

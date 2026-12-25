@@ -1,0 +1,64 @@
+import { Detected, Setup } from "@ownmcp/actions/clients";
+import { Schema } from "effect";
+import { type LocalClientId, programOf, type ShownProgram, shownPrograms } from "./assistant-programs.ts";
+import { ListedProfile } from "./assistant-state.ts";
+import { type Connection, usesOf } from "./assistant-connect-run.ts";
+
+export const Seen = Schema.Struct({ found: Schema.Array(Detected), profiles: Schema.Array(ListedProfile), setup: Setup.fields.clients });
+
+export type Seen = typeof Seen.Type;
+
+type Answered = Extract<Connection, { readonly step: "answered" }>;
+
+type Stopped = Extract<Connection, { readonly step: "stopped" }>;
+
+export type Row = { readonly program: ShownProgram; readonly client: LocalClientId } & ({ readonly state: "free" | "refused" } | { readonly state: "connected"; readonly profile: string });
+
+const registeredIn = ({ setup }: Seen, id: LocalClientId) => setup.filter(({ client }) => programOf(client).id === id).map(({ registration }) => registration);
+
+const connectedAs = (seen: Seen, id: LocalClientId) =>
+  registeredIn(seen, id)
+    .flatMap((registration) => (registration.state === "valid" ? [registration.profile] : []))
+    .find((profile) => seen.profiles.some((held) => held.id === profile && held.disconnected !== true));
+
+export const rowsIn = (seen: Seen): ReadonlyArray<Row> =>
+  shownPrograms.flatMap((program): ReadonlyArray<Row> => {
+    const profile = connectedAs(seen, program.id);
+    const client = program.clients.find((id) => seen.found.some((found) => found.client === id && found.status === "found"));
+    if (profile !== undefined) return [{ program, client: client ?? program.id, state: "connected", profile }];
+    if (client === undefined || (!program.offered && program.refusal === null)) return [];
+    return [{ program, client, state: program.offered ? "free" : "refused" }];
+  });
+
+const asksFirst = ({ error }: Stopped) => error._tag === "InputInvalid" && error.paths?.includes("/others") === true;
+
+const profileNamed = (seen: Seen, id: LocalClientId) =>
+  registeredIn(seen, id).flatMap((registration) => ("profile" in registration ? [registration.profile] : []))[0] ?? seen.profiles.find(({ programs }) => programs?.includes(id))?.id ?? id;
+
+export const othersOn = (seen: Seen | null, { client, profile }: Pick<Stopped, "client" | "profile">): ReadonlyArray<string> => {
+  if (seen === null) return [];
+  const { id } = programOf(client);
+  const opened = profile ?? profileNamed(seen, id);
+  return shownPrograms.flatMap((other) => (other.id !== id && registeredIn(seen, other.id).some((registration) => "profile" in registration && registration.profile === opened) ? [other.name] : []));
+};
+
+const waits = 10 * 60_000;
+
+export type Screen =
+  | { readonly kind: "choose" }
+  | { readonly kind: "ask"; readonly client: LocalClientId; readonly profile: string | null; readonly running: boolean }
+  | { readonly kind: "step"; readonly answer: Answered & { readonly result: Extract<Answered["result"], { readonly state: "client_managed" }> } }
+  | { readonly kind: "added" | "opened" | "read"; readonly answer: Answered; readonly silent: boolean };
+
+export const screenOf = (connection: Connection | null, seen: Seen | null, now: number): Screen => {
+  if (connection === null) return { kind: "choose" };
+  if (connection.step === "connecting") return connection.others ? { kind: "ask", client: connection.client, profile: connection.profile, running: true } : { kind: "choose" };
+  if (connection.step === "stopped") return asksFirst(connection) ? { kind: "ask", client: connection.client, profile: connection.profile, running: false } : { kind: "choose" };
+  const { result, before, profile, client, at } = connection;
+  if (result.state === "unresolved" || result.state === "not_supported") return { kind: "choose" };
+  const uses = usesOf(seen?.profiles.find(({ id }) => id === profile));
+  if (uses.answeredAt > before.answeredAt) return { kind: "read", answer: connection, silent: false };
+  if (uses.usedAt > before.usedAt) return { kind: "opened", answer: connection, silent: false };
+  if (result.state === "client_managed" && (seen === null || connectedAs(seen, programOf(client).id) !== profile)) return { kind: "step", answer: { ...connection, result } };
+  return { kind: "added", answer: connection, silent: now - at > waits };
+};

@@ -72,7 +72,6 @@ type Shown = { readonly id: string; readonly name: string; readonly surface: str
 
 export type LocalClient = Shown & {
   readonly setup: "local";
-  readonly offer: "afterResult" | "none";
   readonly format: Format;
   readonly entries: Entries;
   readonly commands?: Commands;
@@ -133,7 +132,6 @@ export const clients = [
     logo: "logos/claude.svg",
     group: "device",
     setup: "local",
-    offer: "afterResult",
     format: json,
     entries: { stdio: commandAndArgs },
     after: "Quit Claude completely, then open it again.",
@@ -159,7 +157,6 @@ export const clients = [
     logo: "logos/claude-code.svg",
     group: "device",
     setup: "local",
-    offer: "afterResult",
     format: json,
     entries: { stdio: (launch) => ({ type: "stdio", ...commandAndArgs(launch) }), http: (url) => ({ type: "http", url }) },
     commands: {
@@ -194,7 +191,6 @@ export const clients = [
     logo: "logos/grok.svg",
     group: "device",
     setup: "local",
-    offer: "afterResult",
     format: json,
     entries: { stdio: commandAndArgs, http: urlOnly },
     after: "Restart Grok Build.",
@@ -220,7 +216,6 @@ export const clients = [
     logo: "logos/openai.svg",
     group: "device",
     setup: "local",
-    offer: "none",
     format: toml,
     entries: { stdio: commandAndArgs, http: urlOnly },
     commands: {
@@ -251,7 +246,6 @@ export const clients = [
     logo: "logos/openai.svg",
     group: "device",
     setup: "local",
-    offer: "none",
     format: toml,
     entries: { stdio: commandAndArgs, http: urlOnly },
     after: "In ChatGPT, open Settings, then MCP servers, and select Restart.",
@@ -268,7 +262,6 @@ export const clients = [
     logo: "logos/grok.svg",
     group: "device",
     setup: "local",
-    offer: "none",
     format: toml,
     entries: { stdio: commandAndArgs, http: urlOnly },
     commands: {
@@ -408,7 +401,7 @@ export const checkedSignalsIn = ({ rows }: Evidence): ReadonlyArray<CheckedSigna
 
 export const fileOperations = ["creation", "removal"] as const;
 
-export type Operation = (typeof fileOperations)[number] | "vendorWrite";
+export type Operation = (typeof fileOperations)[number] | "vendorWrite" | "accountRead";
 
 export const QualifiedOperation = Schema.Struct({
   client: LocalClientId,
@@ -417,7 +410,7 @@ export const QualifiedOperation = Schema.Struct({
   filesystem: Schema.optionalKey(Schema.String),
   route: Schema.Literal("localStdio"),
   scope: Schema.Literal("personal"),
-  operation: Schema.Literals([...fileOperations, "vendorWrite"]),
+  operation: Schema.Literals([...fileOperations, "vendorWrite", "accountRead"]),
   date: Day,
 });
 
@@ -430,11 +423,17 @@ const isQualified = Schema.is(QualifiedOperation);
 export const qualifiedIn = ({ rows }: Evidence): ReadonlyArray<QualifiedOperation> =>
   rows
     .filter((row) => row.class === "observed")
-    .flatMap(({ client, build, system, filesystem, route, scope, observedOn: date, observations }) => [
-      ...(filesystem === undefined || filesystem === unknownFilesystem ? [] : fileOperations.flatMap((operation) => (observations[operation]?.outcome === "passed" ? [{ client, build, system, filesystem, route, scope, operation, date }] : []))),
-      ...(observations.vendorWrite?.outcome === "passed" ? [{ client, build, system, route, scope, operation: "vendorWrite", date }] : []),
-    ])
+    .flatMap((row) => {
+      const { client, build, system, filesystem, route, scope, observedOn: date, observations } = row;
+      return [
+        ...(filesystem === undefined || filesystem === unknownFilesystem ? [] : fileOperations.flatMap((operation) => (observations[operation]?.outcome === "passed" ? [{ client, build, system, filesystem, route, scope, operation, date }] : []))),
+        ...(observations.vendorWrite?.outcome === "passed" ? [{ client, build, system, route, scope, operation: "vendorWrite", date }] : []),
+        ...(verdictOf([row]) === "observed" ? [{ client, build, system, route, scope, operation: "accountRead", date }] : []),
+      ];
+    })
     .filter(isQualified);
+
+export const isOffered = (qualified: ReadonlyArray<QualifiedOperation>, client: string, system: System) => qualified.some((row) => row.client === client && row.system === system && row.operation === "accountRead");
 
 export const qualifiedBuilds = (qualified: ReadonlyArray<QualifiedOperation>, wanted: Omit<QualifiedOperation, "client" | "build" | "date"> & { readonly client: string }) =>
   qualified.flatMap((row) =>
