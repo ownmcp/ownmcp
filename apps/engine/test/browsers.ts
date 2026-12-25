@@ -2235,6 +2235,142 @@ describe("an account that rests or leaves", () => {
     expect(observed).toEqual({ left: { account, state: "disconnected" }, answer: "OutcomeUnknown", attempt: expect.objectContaining({ state: "maybe_committed" }), ended: true });
   }, 120_000);
 
+  const mutation = { account: "a", operation: "sendMessage", method: "POST", url: "/api/conversations/c-1/messages", body: JSON.stringify({ text: "beside a renewal" }), headers: { "content-type": "application/json" }, subject: { provider: "x-account", mismatch: 403 } };
+
+  const borrowing = (lease: AccountLease["Service"], origin: string) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      return { ...(yield* Scope.provide(lease.leaseOf("a").acquire(origin), scope)), done: Scope.close(scope, Exit.void) };
+    });
+
+  test("a renewed a keeps its Chrome until the write between its preparation and its send has ended, a second renewal joins the first, reads that come after it wait and share the next Chrome, and b keeps its own", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, read, running, starts } = yield* leased(site);
+        yield* read("b");
+        const call = yield* borrowing(lease, site.origin);
+        const prepared = outcomeOf(yield* Effect.exit(Effect.as(call.prepare(mutation), { status: 200, headers: {}, body: "" })));
+        const changes: Array<number> = [];
+        yield* lease.renew(["a"], () => void changes.push(starts()));
+        const waiting = yield* Effect.forkChild(Effect.all([read("a"), read("a")], { concurrency: 2 }));
+        yield* lease.renew(["a"], () => void changes.push(starts()));
+        yield* Effect.sleep("1 second");
+        const during = { running: running("a"), waits: waiting.pollUnsafe() === undefined, starts: starts() };
+        const sent = outcomeOf(yield* Effect.exit(call.read({ account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })));
+        yield* call.done;
+        return { prepared, changes, during, sent, next: yield* Fiber.join(waiting), starts: starts(), b: running("b") };
+      }),
+    );
+    expect(observed).toEqual({ prepared: 200, changes: [1, 1], during: { running: true, waits: true, starts: 1 }, sent: 200, next: [200, 200], starts: 2, b: true });
+  }, 120_000);
+
+  test("a renewal ends the Chrome of a at its limit under a read that does not end, a retirement ends it at once, and a change that fails leaves a as it was", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, read, running, starts } = yield* leased(site);
+        const stuck = (within: Duration.Input, ends: Effect.Effect<unknown>) =>
+          Effect.gen(function* () {
+            const hold = yield* site.hold("held", "before");
+            const reading = yield* Effect.forkChild(read("a"));
+            yield* hold.reached;
+            const before = starts();
+            const begun = yield* Clock.currentTimeMillis;
+            yield* lease.renew(["a"], undefined, Duration.fromInputUnsafe(within));
+            yield* ends;
+            const cut = yield* Fiber.join(reading);
+            const soon = (yield* Clock.currentTimeMillis) - begun < 20_000;
+            yield* hold.release;
+            return { cut, soon, next: yield* read("a"), started: starts() - before, running: running("a") };
+          });
+        const ends = [yield* stuck("2 seconds", Effect.void), yield* stuck("5 minutes", lease.retire("a"))];
+        const failed = Exit.isFailure(yield* Effect.exit(lease.renew(["a"], () => {
+          throw new Error("The change failed.");
+        })));
+        return { ends, failed, kept: yield* read("a"), starts: starts() };
+      }),
+    );
+    const ended = { cut: expect.stringMatching(/^Session(Changed|Unavailable)$/), soon: true, next: 200, started: 1, running: true };
+    expect(observed).toEqual({ ends: [ended, ended], failed: true, kept: 200, starts: 3 });
+  }, 120_000);
+
+  test("a renewal waits for a read and for the question who is signed in, a second one with a shorter limit cuts neither, and both get their answers from the old Chrome", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const asking = yield* Deferred.make<void>();
+        const answers = yield* Deferred.make<void>();
+        const started: Array<number> = [];
+        let holds = false;
+        const isQuestion = (params: object = {}) => String(Reflect.get(params, "expression")).includes("/session") && String(Reflect.get(params, "expression")).includes('"send":true');
+        const instrument: Instrument = (_, chrome) =>
+          Effect.sync(() => {
+            started.push(chrome.pid);
+            return {
+              ...chrome,
+              call: (method, params, ...rest) =>
+                Effect.suspend(() => {
+                  if (!holds || method !== "Runtime.evaluate" || !isQuestion(params)) return chrome.call(method, params, ...rest);
+                  holds = false;
+                  return Effect.andThen(Effect.andThen(Deferred.succeed(asking, undefined), Deferred.await(answers)), chrome.call(method, params, ...rest));
+                }),
+            };
+          });
+        const lease = Context.get(yield* Layer.build(chromeEnrolment(temporary("ownmcp-browsers-"), sourceOf(["a"]), instrument).enrolment), AccountLease);
+        const read = Effect.map(Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(site.origin), (executor) => executor.read({ account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })))), outcomeOf);
+        const renewedTwice = Effect.andThen(lease.renew(["a"], undefined, Duration.minutes(5)), Effect.andThen(lease.renew(["a"], undefined, Duration.millis(1)), Effect.sleep("1 second")));
+        const kept = () => started.length === 1 && started.every(alive);
+        const hold = yield* site.hold("held", "before");
+        const reading = yield* Effect.forkChild(read);
+        yield* hold.reached;
+        yield* renewedTwice;
+        const duringRead = kept();
+        yield* hold.release;
+        const answer = yield* Fiber.join(reading);
+        const next = yield* read;
+        started.splice(0, 1);
+        holds = true;
+        const question = yield* Effect.forkChild(lease.identify("a"));
+        yield* Deferred.await(asking);
+        yield* renewedTwice;
+        const duringQuestion = kept();
+        yield* Deferred.succeed(answers, undefined);
+        const named = (yield* Fiber.join(question)).get(site.origin)?._tag;
+        return { duringRead, answer, next, duringQuestion, named, last: yield* read, started: started.length };
+      }),
+    );
+    expect(observed).toEqual({ duringRead: true, answer: 200, next: 200, duringQuestion: true, named: "Subject", last: 200, started: 2 });
+  }, 120_000);
+
+  test("a read that comes after a renewal gets the next Chrome of a although the old one fails to start", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const starting = yield* Deferred.make<void>();
+        const fails = yield* Deferred.make<void>();
+        let starts = 0;
+        const instrument: Instrument = (_, chrome) =>
+          Effect.suspend(() => {
+            starts += 1;
+            if (starts > 1) return Effect.succeed(chrome);
+            const killed = Effect.andThen(Effect.sync(() => process.kill(chrome.pid, "SIGKILL")), chrome.ended);
+            return Effect.as(Effect.andThen(Effect.andThen(Deferred.succeed(starting, undefined), Deferred.await(fails)), killed), chrome);
+          });
+        const lease = Context.get(yield* Layer.build(chromeEnrolment(temporary("ownmcp-browsers-"), sourceOf(["a"]), instrument).enrolment), AccountLease);
+        const read = Effect.map(Effect.exit(Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(site.origin), (executor) => executor.read({ account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } })))), outcomeOf);
+        const before = yield* Effect.forkChild(read);
+        yield* Deferred.await(starting);
+        yield* lease.renew(["a"]);
+        const after = yield* Effect.forkChild(read);
+        yield* Effect.sleep("300 millis");
+        yield* Deferred.succeed(fails, undefined);
+        return { before: yield* Fiber.join(before), after: yield* Fiber.join(after), starts };
+      }),
+    );
+    expect(observed).toEqual({ before: "SessionUnavailable", after: 200, starts: 2 });
+  }, 120_000);
+
   test("a that leaves between two reads loses its Chrome and gets no new one, and b keeps its own", async () => {
     const observed = await withSite(
       Effect.gen(function* () {
