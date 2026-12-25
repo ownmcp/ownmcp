@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { ReplyLost } from "@ownmcp/core/executor";
 import { Effect, Layer } from "effect";
@@ -14,9 +14,7 @@ import { useDevice } from "./device.mts";
 import type { Held, Listening, Order, SeededState, Start } from "./start.ts";
 import { installationAt } from "../../../engine/test/stdio-arguments.ts";
 
-const { root, device, programs, accounts, chrome }: Start = JSON.parse(process.argv[2] ?? "");
-
-const { endpointFile } = useDevice(device, programs);
+const { root, accounts, chrome }: Start = JSON.parse(process.argv[2] ?? "");
 
 const seed = async (engine: Engine, label: string, state: SeededState) => {
   const published = await engine.run(engine.saved.publish(await prepareFor(root, engine, label), { ...personOf(label), bindings: [...fixtureRecipe.origins.keys()].map((origin) => ({ origin, subject: label })) }, "several", label));
@@ -76,6 +74,8 @@ const gates = () => {
   };
 };
 
+const device = useDevice(JSON.parse(process.argv[3] ?? ""));
+
 const seeds = Object.entries(accounts);
 
 if (seeds.length > 0) {
@@ -104,7 +104,7 @@ const blockersOf = (account: string) => {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [path.join(directory, entry.name, "mirror.db-journal")] : []));
 };
 
-writeFileSync(endpointFile, engine.target.path);
+device.reaches(engine.target.path);
 console.log(JSON.stringify({ endpoint: engine.target.path, installation: installationAt(root) } satisfies Listening));
 for await (const line of console) {
   const order: Order = JSON.parse(line);

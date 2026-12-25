@@ -2,20 +2,21 @@ import type { ActionName, Input, Output } from "@ownmcp/actions/registry";
 import { expect, test as base } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { bundled } from "../fixture.ts";
 import { askEngine, type Assistant, connectAssistant } from "./connections.ts";
+import type { Device, Program } from "./device.mts";
 import { type Shell, shellFor } from "./shell.ts";
-import type { Held, Listening, Order, Person, Program, Seeds, Start } from "./start.ts";
+import type { Held, Listening, Order, Person, Seeds, Start } from "./start.ts";
 
 const entry = fileURLToPath(new URL("./engine.mts", import.meta.url));
 
-const started = async (start: Start) => {
-  const child = spawn("bun", [entry, JSON.stringify(start)], { stdio: ["pipe", "pipe", "inherit"] });
+const startedOn = (device: Device) => async (start: Start) => {
+  const child = spawn("bun", [entry, JSON.stringify(start), JSON.stringify(device)], { stdio: ["pipe", "pipe", "inherit"] });
   const exited = once(child, "exit");
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const said = async () => {
@@ -62,7 +63,7 @@ export type Engine = {
   readonly start: () => Promise<void>;
 };
 
-type Fixtures = { readonly accounts: Seeds; readonly programs: ReadonlyArray<Program>; readonly chrome: boolean; readonly shell: Shell; readonly engine: Engine; readonly assistant: Assistant };
+type Fixtures = { readonly accounts: Seeds; readonly programs: ReadonlyArray<Program>; readonly chrome: boolean; readonly shell: Shell; readonly device: Device; readonly engine: Engine; readonly assistant: Assistant };
 
 export const test = base.extend<Fixtures, { script: string }>({
   accounts: [{}, { option: true }],
@@ -74,12 +75,16 @@ export const test = base.extend<Fixtures, { script: string }>({
     await use(shell);
     shell.end();
   },
-  engine: async ({ accounts, programs, chrome, shell }, use) => {
-    const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-interface-"));
-    const [root, device] = [path.join(folder, "data"), path.join(folder, "device")];
-    for (const directory of [root, device]) await mkdir(directory);
+  device: async ({ programs }, use) => {
+    const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-device-"));
+    await use({ folder, programs });
+    await rm(folder, { recursive: true, force: true });
+  },
+  engine: async ({ accounts, chrome, shell, device }, use) => {
+    const started = startedOn(device);
+    const root = await mkdtemp(path.join(tmpdir(), "ownmcp-interface-"));
     const run = async (seeds: Seeds) => {
-      const engine = await started({ root, device, programs, accounts: seeds, chrome });
+      const engine = await started({ root, accounts: seeds, chrome });
       shell.enter("running", engine.endpoint);
       return engine;
     };
@@ -111,7 +116,7 @@ export const test = base.extend<Fixtures, { script: string }>({
         aMinuteLater: () => running.done({ do: "minuteLater" }),
         endpoint: () => running.endpoint,
         installation: () => running.installation,
-        home: path.join(device, "home"),
+        home: path.join(device.folder, "home"),
         stop: async () => {
           await running.stop();
           shell.enter("stopped");
@@ -122,7 +127,7 @@ export const test = base.extend<Fixtures, { script: string }>({
       });
       await running.stop();
     } finally {
-      await rm(folder, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
     }
   },
   assistant: async ({ engine }, use) => {
