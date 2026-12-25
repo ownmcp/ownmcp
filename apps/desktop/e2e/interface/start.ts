@@ -17,3 +17,7 @@ export type Order =
   | { readonly do: "signOut" | "minuteLater" };
 
 export type Listening = { readonly endpoint: string; readonly installation: string };
+
+export type Program = "claude-code" | "codex-cli";
+
+export type Device = { readonly folder: string; readonly programs: ReadonlyArray<Program> };

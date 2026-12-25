@@ -12,6 +12,8 @@ const commandText = 'claude mcp add --transport stdio --scope user ownmcp -- "/o
 
 const byHand = { state: "client_managed", destination: "/home/alex/.claude.json", reason: "existing_file", step: { kind: "add", key: "mcpServers.ownmcp", entry: '{ "command": "ownmcp-stdio" }', command, after: "Quit Claude Code, then start it again." } } as const;
 
+const { command: _command, ...entryOnly } = byHand.step;
+
 const refusedFor = (path: string) => ({ refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "This profile is disconnected." }], paths: [path] } }) as const;
 
 const connected = (...ids: ReadonlyArray<Client>) => ({ profiles: ids.map((id) => assistant(id)), setup: ids.map((id) => inSettings(id)) });
@@ -142,6 +144,7 @@ test.describe("a connect", () => {
     await expect(dialog).toHaveAccessibleDescription("Quit Claude Code and open it again. Then ask it something about your LinkedIn account.");
     await expect(dialog.getByRole("img", { name: "LinkedIn", exact: true })).toBeVisible();
     await expect(dialog.getByRole("link", { name: "Change" })).toHaveAttribute("href", "/assistant/claude-code");
+    await reread(page);
     await expect(listed.last()).toContainText("Waiting for Claude Code to reopen");
 
     const usedAt = minutesAgo(0);
@@ -338,8 +341,6 @@ test.describe("a connect that the person finishes", () => {
     await expect(shownText(page)).toHaveText(`claude mcp remove ownmcp --scope user\n${commandText}`, { useInnerText: true });
   });
 
-  const { command: _command, ...entryOnly } = byHand.step;
-
   for (const [name, reason, way] of [
     ["adds an entry", "existing_file", "Copy the text and add it to /home/alex/.claude.json. Leave everything else in the file as it is. If there is no such file yet, create it."],
     ["replaces an entry", "replacement", "Copy the text and put it in place of mcpServers.ownmcp in /home/alex/.claude.json."],
@@ -430,10 +431,10 @@ test("the words of a stopped engine in the dialog go once it runs again", async 
   await expect(connect("Claude Code")).toBeEnabled();
 });
 
-test("the dialog fits a window of 390 px with every row, command and file name", async ({ page }) => {
+test("the dialog fits a window of 390 px with every row, text and file name", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 720 });
-  const { dialog, connect } = await openDialog(page, { found: foundHere("claude-code", "codex-cli", "claude-desktop", "grok-terminal"), connects: { ...byHand, destination: `/home/alex/${"a-very-long-folder-name".repeat(6)}/.claude.json`, changed: ["other"] } });
-  const wide = () => dialog.evaluate((element) => ({ scrolls: element.scrollWidth > element.clientWidth, outside: element.getBoundingClientRect().left < 0 || element.getBoundingClientRect().right > innerWidth }));
+  const { dialog, connect } = await openDialog(page, { found: foundHere("claude-code", "codex-cli", "claude-desktop", "grok-terminal"), connects: { ...byHand, step: { ...entryOnly, entry: commandText.replaceAll(" ", "") }, destination: `/home/alex/${"a-very-long-folder-name".repeat(6)}/.claude.json`, changed: ["other"] } });
+  const wide = () => dialog.evaluate((element) => ({ scrolls: [element, ...element.querySelectorAll("p")].some((part) => part.scrollWidth > part.clientWidth), outside: element.getBoundingClientRect().left < 0 || element.getBoundingClientRect().right > innerWidth }));
   await expect(connect("Codex")).toBeInViewport({ ratio: 1 });
   expect(await wide()).toEqual({ scrolls: false, outside: false });
   await connect("Claude Code").click();

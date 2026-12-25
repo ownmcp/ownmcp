@@ -4,10 +4,7 @@ import { fileURLToPath } from "node:url";
 import { localClients } from "@ownmcp/actions/clients";
 import { system } from "../../../engine/src/system.ts";
 import { installVendor, rootAt } from "../../../engine/test/configurator-fixture.ts";
-
-export type Program = "claude-code" | "codex-cli";
-
-export type Device = { readonly folder: string; readonly programs: ReadonlyArray<Program> };
+import type { Device } from "./start.ts";
 
 const relay = fileURLToPath(new URL("./stdio.mts", import.meta.url));
 

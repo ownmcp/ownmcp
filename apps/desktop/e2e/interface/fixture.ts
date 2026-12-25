@@ -9,7 +9,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { bundled } from "../fixture.ts";
 import { askEngine, type Assistant, connectAssistant } from "./connections.ts";
-import type { Device, Program } from "./device.mts";
+import type { Device, Program } from "./start.ts";
 import { type Shell, shellFor } from "./shell.ts";
 import type { Held, Listening, Order, Person, Seeds, Start } from "./start.ts";
 
