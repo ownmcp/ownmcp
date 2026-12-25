@@ -88,7 +88,9 @@ const errorText = (error: CatalogError, { site, label, holder }: Named) => {
     case "RequestDenied":
       return `${site} did not let OwnMCP check your sign-in. Look in your own browser whether your account works there.`;
     case "SessionUnavailable":
-      return 'The browser window did not open, or it ended before you were signed in. You can select "Try again".';
+      return error.reason === "chromeSilent"
+        ? 'Google Chrome did not answer, so OwnMCP could not check your sign-in. You can select "Try again".'
+        : 'The browser window did not open, or it ended before you were signed in. You can select "Try again".';
     default:
       return failureText(error, places.signIn);
   }

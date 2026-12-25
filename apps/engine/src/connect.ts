@@ -3,6 +3,7 @@ import type { AccountConnectState, ConnectFinish, ConnectPhase, RunningConnect }
 import type { CatalogError, InputInvalidReason } from "@ownmcp/contracts/errors";
 import { markOf } from "@ownmcp/core/account";
 import { type Attempt, type AttemptEvent, next } from "@ownmcp/core/connect";
+import { isSilent } from "@ownmcp/core/executor";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import type { Person } from "@ownmcp/mirror/fence";
 import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Latch, Layer, Option, Result, Schedule, Scope } from "effect";
@@ -59,6 +60,8 @@ const receiptUnavailable: CatalogError = { _tag: "ReceiptUnavailable" };
 const limitReached: CatalogError = { _tag: "AccountLimitReached" };
 
 const sessionUnavailable: CatalogError = { _tag: "SessionUnavailable", signIn: true };
+
+const chromeSilent: CatalogError = { _tag: "SessionUnavailable", signIn: true, reason: "chromeSilent" };
 
 const networkUnavailable: CatalogError = { _tag: "NetworkUnavailable" };
 
@@ -266,7 +269,7 @@ const make = Effect.gen(function* () {
 
   const identified = (key: string, { again, within }: Asking) =>
     Effect.flatMap(
-      Effect.timeoutOption(Effect.mapError(Effect.retry(leases.identify(key), { times: again, schedule: betweenAsks }), () => sessionUnavailable), within),
+      Effect.timeoutOption(Effect.mapError(Effect.retry(leases.identify(key), { times: again, schedule: betweenAsks, while: (failure) => !isSilent(failure) }), (failure) => (isSilent(failure) ? chromeSilent : sessionUnavailable)), within),
       Option.match({ onNone: () => Effect.fail(networkUnavailable), onSome: Effect.succeed }),
     );
 

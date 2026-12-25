@@ -24,6 +24,10 @@ export const InputInvalidReason = Schema.Literals(["intentConflict", "accountDel
 
 export type InputInvalidReason = typeof InputInvalidReason.Type;
 
+export const SessionUnavailableReason = Schema.Literal("chromeSilent");
+
+export type SessionUnavailableReason = typeof SessionUnavailableReason.Type;
+
 const ReadCurrent = { read: SettingsRead };
 
 export const StoreName = Schema.Literals(["journal", "settings", "accounts", "account_list"]);
@@ -81,7 +85,7 @@ export const CatalogError = Schema.Union([
     SettingsConflict: ReadCurrent,
     SettingHistoryUnavailable: ReadCurrent,
     SessionChanged: {},
-    SessionUnavailable: { signIn: Schema.optionalKey(Schema.Literal(true)) },
+    SessionUnavailable: { signIn: Schema.optionalKey(Schema.Literal(true)), reason: Schema.optionalKey(SessionUnavailableReason) },
     UnicodeUnavailable: {},
     CarrierUnavailable: {},
     StoreRefused: { reason: Schema.optionalKey(Schema.Literals(["key_missing", "key_malformed", "unreadable", "newer_version", "installation_unreadable"])), ...Unpaused },
@@ -258,7 +262,15 @@ export const catalog = {
   SettingsConflict: { code: "settings_conflict", summary: "The edit names a revision that is no longer current or belongs to another target.", next: readCurrentSettings },
   SettingHistoryUnavailable: { code: "setting_history_unavailable", summary: "No earlier value of this setting is kept for the restore.", next: readCurrentSettings },
   SessionChanged: { code: "session_changed", summary: "The browser session no longer matches this call.", next: askTheUser },
-  SessionUnavailable: { code: "session_unavailable", summary: "No browser session of this account can be reached.", next: ({ signIn }): NextAction => (signIn === true ? signInAgain() : askTheUser()) },
+  SessionUnavailable: {
+    code: "session_unavailable",
+    summary: "No browser session of this account can be reached.",
+    details: ({ reason }): ReadonlyArray<Detail> => (reason === undefined ? [] : engineText("Google Chrome did not answer, so OwnMCP could not reach the site with this account.")),
+    next: ({ signIn, reason }): NextAction => {
+      if (signIn === true) return signInAgain();
+      return reason === undefined ? askTheUser() : callAgain();
+    },
+  },
   UnicodeUnavailable: { code: "unicode_unavailable", summary: "The text library of ownmcp is missing or unusable. Reinstall or update ownmcp.", next: askTheUser },
   CarrierUnavailable: { code: "carrier_unavailable", summary: "The storage library of ownmcp is missing or unusable. Reinstall or update ownmcp.", next: askTheUser },
   StoreRefused: {

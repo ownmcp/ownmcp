@@ -164,7 +164,7 @@ const texts: Texts = {
   AccountDisconnected: () => "Your account is disconnected. Choose another account on this page to run this tool.",
   AccountCheckpoint: () => "The site wants a security check for your account. Sign in to your account so this tool works again.",
   SessionChanged: (_, { again }) => `The browser signed in to your account changed while this tool ran. ${again}`,
-  SessionUnavailable: (_, { again }) => `OwnMCP could not reach the browser signed in to your account. ${again}`,
+  SessionUnavailable: ({ reason }, { again }) => (reason === "chromeSilent" ? `Google Chrome did not answer, so OwnMCP could not reach your account. ${again}` : `OwnMCP could not reach the browser signed in to your account. ${again}`),
   RequestDenied: () => "The site refused what this tool asked for. Check on the site whether your account is allowed to do this.",
   Cooldown: ({ attempted, until }) =>
     attempted === true
