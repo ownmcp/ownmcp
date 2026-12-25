@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { ChildProcess as NodeProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -35,6 +35,7 @@ import {
   type VendorClient,
 } from "./configurator-fixture.ts";
 import { scratch } from "./harness.ts";
+import { dropRestoreRight } from "./ordinary-rights.ts";
 
 const posix = system !== "win32";
 
@@ -1161,13 +1162,18 @@ describe("a file that OwnMCP created and that this user may not write any more",
   const icacls = (...args: ReadonlyArray<string>) => Bun.spawnSync(["icacls", ...args]).stdout.toString();
   const user = process.env["USERNAME"] ?? "";
   const rightsOf = (file: string) => (posix ? fs.statSync(file).mode : icacls(file));
+  const administrators = "*S-1-5-32-544";
+
+  beforeAll(() => {
+    if (!posix) dropRestoreRight();
+  });
 
   test.each<readonly [string, (file: string) => void]>(
     posix
       ? [["has the mode 400", (file) => fs.chmodSync(file, 0o400)]]
       : [
           ["denies its user to write", (file) => void icacls(file, "/deny", `${user}:(WD,AD)`)],
-          ["lets its user read only", (file) => void icacls(file, "/inheritance:r", "/grant:r", `${user}:(R)`)],
+          ["lets its user read only", (file) => void icacls(file, "/inheritance:r", "/grant:r", `${user}:(R)`, "/remove:g", administrators)],
           ["is read-only", (file) => fs.chmodSync(file, 0o444)],
         ],
   )("and that %s keeps its bytes and its rights at an undo, and the answer has the step by hand", async (_, close) => {
