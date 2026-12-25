@@ -6,7 +6,7 @@ import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
-import { defaultProfile } from "@ownmcp/contracts/profile";
+import { type ClosedProfile, defaultProfile } from "@ownmcp/contracts/profile";
 import { type Connected, type Disconnected, type LeftReason, type LocalDefinition, localClients } from "@ownmcp/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
@@ -22,7 +22,7 @@ import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRe
 import { PlatformDispatcher } from "./dispatch.ts";
 import { readingWrites } from "./policy.ts";
 import { exportSettings, importSettings } from "./portable-settings.ts";
-import { type ActionCaller, actionCaller, desktop, type Entries, opensNothing, owner, Principal, Profiles, type Returning, stdio } from "./profiles.ts";
+import { type ActionCaller, actionCaller, desktop, type Entries, opensNothing, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
 import { checkStorage, reclaimStorage, renewStorage, showStorage } from "./storage-actions.ts";
@@ -72,15 +72,16 @@ const nameOf = (program: string) => localClients.find(({ id }) => id === program
 
 const namesOf = (programs: ReadonlyArray<string>) => programs.map((program) => `${nameOf(program)} (${program})`).join(" and ");
 
-const askedFirst = (text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/others"] });
+const askedFirst = (text: string, profile?: ClosedProfile): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/others"], ...(profile === undefined ? {} : { profile }) });
 
 const sharedWith = (others: ReadonlyArray<string>) => askedFirst(`The same profile also belongs to ${namesOf(others)}, which would be disconnected too. Nothing was changed. Set others to true to disconnect all of them.`);
 
-const returningTo = ({ returning, unread }: Returning) => {
+const returningTo = (profile: ClosedProfile) => {
+  const { returning, unread } = profile;
   const unsure = unread.length === 0 ? [] : [`OwnMCP cannot read the settings of ${namesOf(unread)}. If ${unread.map(nameOf).join(" or ")} still uses this profile, it gets its access back too.`];
   return returning.length === 0
-    ? askedFirst(`This profile is disconnected, and ${unsure.join("")} Nothing was changed. Set others to true to connect anyway, or choose another profile.`)
-    : askedFirst([`This profile is disconnected, and it also belongs to ${namesOf(returning)}, which would get its access back too.`, ...unsure, "Nothing was changed. Set others to true to connect all of them, or choose another profile."].join(" "));
+    ? askedFirst(`This profile is disconnected, and ${unsure.join("")} Nothing was changed. Set others to true to connect anyway, or choose another profile.`, profile)
+    : askedFirst([`This profile is disconnected, and it also belongs to ${namesOf(returning)}, which would get its access back too.`, ...unsure, "Nothing was changed. Set others to true to connect all of them, or choose another profile."].join(" "), profile);
 };
 
 const leftBecause = (error: CatalogError): LeftReason => {
@@ -212,7 +213,7 @@ const handlers = {
                 const { entries, unread } = yield* entriesIn(configurator);
                 const back = yield* profiles.returningWith(id, program, entries, unread);
                 const { returning } = back;
-                if (returning.length + back.unread.length > 0 && !others) return yield* Effect.fail(returningTo(back));
+                if (returning.length + back.unread.length > 0 && !others) return yield* Effect.fail(returningTo({ id, ...back }));
                 const result = yield* configurator.connect({ client: definition, profile: id, ready });
                 if (result.state === "unresolved" || result.state === "not_supported") return result;
                 return {

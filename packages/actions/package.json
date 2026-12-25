@@ -11,6 +11,7 @@
     "./clients": "./clients.ts",
     "./qualified": "./qualified.ts",
     "./signals": "./signals.ts",
+    "./reports": "./reports.ts",
     "./cli": "./cli.ts"
   },
   "dependencies": {

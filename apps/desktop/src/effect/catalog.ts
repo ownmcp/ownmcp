@@ -116,6 +116,12 @@ export const resuming = (label: string): Place => ({
   look: "The account may already be active again. This page shows its real state within a minute.",
 });
 
+export const connecting = (name: string): Place => ({
+  failed: `Connecting ${name} did not finish.`,
+  again: 'You can select "Connect" to try again.',
+  look: `${name} may already be connected. This list shows its real state in a few seconds.`,
+});
+
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 
 export const timeOf = (until: DateTime.Utc) => {
