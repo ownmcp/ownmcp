@@ -1,5 +1,6 @@
-import { Stream } from "effect";
+import { Effect, Queue, Stream } from "effect";
 import { updating } from "./recovery.ts";
+import { listenForStates } from "./shell.ts";
 
 type Seen = { readonly phase: string; readonly read: boolean };
 
@@ -15,16 +16,32 @@ export const waitingText = (phase: string) => {
   }
 };
 
-export const rereads = (phases: Stream.Stream<string>) =>
-  Stream.mergeAll([phases, Stream.as(Stream.fromEventListener(window, "focus"), null), Stream.as(Stream.drop(Stream.tick("60 seconds"), 1), null)], { concurrency: "unbounded" }).pipe(
-    Stream.mapAccum(
-      (): Seen => ({ phase: "starting", read: false }),
-      (seen, changed) => {
-        const phase = changed ?? seen.phase;
-        const waits = waitingText(phase) !== null;
-        const due = !waits && (changed === null || phase === "running" || phase === "stopped" || !seen.read);
-        const outdated = waits && changed !== null && seen.read;
-        return [{ phase, read: seen.read || due }, due || outdated ? [phase] : []] as const;
-      },
+const events = Stream.callback<string | null>((queue) => {
+  const again = () => Queue.offerUnsafe(queue, null);
+  return Effect.all([
+    listenForStates(({ phase }) => Queue.offerUnsafe(queue, phase)),
+    Effect.acquireRelease(
+      Effect.sync(() => window.addEventListener("focus", again)),
+      () => Effect.sync(() => window.removeEventListener("focus", again)),
     ),
-  );
+    Effect.acquireRelease(
+      Effect.sync(() => setInterval(again, 60_000)),
+      (minute) => Effect.sync(() => clearInterval(minute)),
+    ),
+  ]);
+});
+
+export const rereads = events.pipe(
+  Stream.chunks,
+  Stream.mapAccum(
+    (): Seen => ({ phase: "starting", read: false }),
+    (seen, waiting) => {
+      const told = waiting.findLast((event) => event !== null);
+      const phase = told ?? seen.phase;
+      const waits = waitingText(phase) !== null;
+      const due = !waits && (waiting.includes(null) || phase === "running" || phase === "stopped" || !seen.read);
+      const outdated = waits && told !== undefined && seen.read;
+      return [{ phase, read: seen.read || due }, due || outdated ? [phase] : []] as const;
+    },
+  ),
+);
