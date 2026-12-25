@@ -37,6 +37,7 @@ export type Toolbox = {
   readonly change: (change: { readonly added: ReadonlyArray<EngineTool>; readonly removed: ReadonlyArray<string> }) => Effect.Effect<void>;
   readonly desktopControl: (name: string) => boolean;
   readonly provider: (name: string) => boolean;
+  readonly reads: (name: string) => boolean;
 };
 
 export const makeToolbox = Effect.fnUntraced(function* (contents: { readonly tools: readonly EngineTool[] }) {
@@ -44,6 +45,7 @@ export const makeToolbox = Effect.fnUntraced(function* (contents: { readonly too
   const handlers = new Map(contents.tools.map((tool) => [tool.definition.name, tool.run]));
   const controlled = new Set(contents.tools.filter((tool) => tool.desktopControl).map((tool) => tool.definition.name));
   const providers = new Set(contents.tools.filter((tool) => tool.provider).map((tool) => tool.definition.name));
+  const reading = new Set(contents.tools.filter((tool) => tool.definition.annotations.readOnlyHint).map((tool) => tool.definition.name));
   const change: Toolbox["change"] = ({ added, removed }) =>
     Effect.andThen(
       Effect.sync(() => {
@@ -53,6 +55,8 @@ export const makeToolbox = Effect.fnUntraced(function* (contents: { readonly too
           else controlled.delete(tool.definition.name);
           if (tool.provider) providers.add(tool.definition.name);
           else providers.delete(tool.definition.name);
+          if (tool.definition.annotations.readOnlyHint) reading.add(tool.definition.name);
+          else reading.delete(tool.definition.name);
         }
       }),
       catalog.change({ added: added.map(({ definition }) => definition), removed }),
@@ -66,6 +70,7 @@ export const makeToolbox = Effect.fnUntraced(function* (contents: { readonly too
     add: (tool) => change({ added: [tool], removed: [] }),
     desktopControl: (name) => controlled.has(name),
     provider: (name) => providers.has(name),
+    reads: (name) => reading.has(name),
   };
   return toolbox;
 });
