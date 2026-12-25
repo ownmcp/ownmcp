@@ -1,0 +1,131 @@
+import { describe, expect, test } from "bun:test";
+import { Result, Schema } from "effect";
+import { LoginAttempt } from "./attempt.ts";
+import { BridgeEvent } from "./connect.ts";
+import { HistoryAnswer, HistoryRequest } from "./history.ts";
+import { ChatError } from "./index.ts";
+import type { File } from "./media.ts";
+import { DeleteRequest, PostUpdate, WriteOutcome } from "./post.ts";
+
+const at = "2026-12-01T10:00:00.000Z";
+
+const thread = { platform: "fixture", account: "account-1", id: "thread-1" };
+
+const place = { device: "other_device", destination: "Linked devices", action: "Scan the code", outcome: "This window closes by itself" };
+
+const message = { id: "message-1", thread, timestamp: at, contentState: "withheld" };
+
+type Known = Schema.Codec<unknown, unknown>;
+
+const returned = (schema: Known, value: unknown): unknown => {
+  const codec = Schema.toCodecJson(schema);
+  return JSON.parse(JSON.stringify(Schema.encodeUnknownSync(codec)(Schema.decodeUnknownSync(codec)(value, { onExcessProperty: "error" }))));
+};
+
+const accepts = (schema: Known, value: unknown) => Result.isSuccess(Schema.decodeUnknownResult(Schema.toCodecJson(schema))(value, { onExcessProperty: "error" }));
+
+const update = (change: object) => ({ _tag: "Batch", source: "live", changes: [change] });
+
+const step = (data: object) => ({ attempt: "attempt-1", stepId: "step-1", step: data });
+
+const fields = [{ name: "password", label: "Password", secret: true }];
+
+describe("what crosses between the engine and a bridge comes back unchanged from JSON", () => {
+  test.each([
+    ["a password step after a wrong password", LoginAttempt, step({ _tag: "Input", place, fields, refused: true })],
+    ["the PIN of a locked session", LoginAttempt, step({ _tag: "Unlock", place, fields })],
+    ["a page that returns to an app scheme", LoginAttempt, step({ _tag: "Browser", place, address: "https://school.example/launch", scheme: "moodlemobile" })],
+    ["a consent page", LoginAttempt, step({ _tag: "OAuth", place, address: "https://site.example/authorize" })],
+    ["a code to scan, with the end that the provider gives and the one of the engine", LoginAttempt, { ...step({ _tag: "Display", place, code: { qr: "2@abc", text: "ABCD-1234" }, open: "tg://login?token=abc", expiresAt: at }), cutoff: at }],
+    ["a PIN to type on the phone", LoginAttempt, step({ _tag: "Display", place, code: { text: "123456" } })],
+    ["the end of a sign-in", LoginAttempt, step({ _tag: "Complete", identity: { authority: "fixture", subject: "person-1", displayName: "Zoë" } })],
+    ["a page with its coverage", HistoryAnswer, { _tag: "Page", rows: [message], reached: "p-1", more: "unknown", coverage: { from: "p-1", to: "p-9", covered: ["text"] } }],
+    ["an empty last page", HistoryAnswer, { _tag: "Page", rows: [], reached: "p-9", more: "no" }],
+    ["a history that comes later", HistoryAnswer, { _tag: "Pending", request: "history-1" }],
+    ["a request for what is older than a known message", HistoryRequest, { id: "history-1", thread, direction: "backward", from: { messageId: "message-1", timestamp: at, isSelf: false }, limit: 50 }],
+    ["a request that goes on from a page", HistoryRequest, { id: "history-1", thread, direction: "backward", from: "p-1", limit: 50 }],
+    ["the end of a history that nobody asked for", BridgeEvent, { _tag: "HistoryDone", more: "unknown" }],
+    ["a sent write", WriteOutcome, { _tag: "Submitted", request: "write-1", reference: "pending-7" }],
+    ["a refused write", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "TooLarge", subject: "text" } }],
+    ["a write that the provider refuses for 30 seconds", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "RateLimited", retryAfter: { _tag: "Millis", value: 30_000 } } }],
+    ["a write with an unknown end", WriteOutcome, { _tag: "Unknown", request: "write-1" }],
+    ["a deletion for one side", DeleteRequest, { id: "write-1", thread, messageId: "message-1", scope: "self" }],
+    ["a receipt of one recipient", PostUpdate, { state: "read", recipient: "person-2", timestamp: at, request: "write-1", messageId: "message-1", thread }],
+    ["a receipt for a message from the phone", PostUpdate, { state: "delivered", messageId: "message-1", thread }],
+    ["a receipt for a message and all before it", PostUpdate, { state: "read", recipient: "person-2", messageId: "message-1", thread, upTo: true }],
+    ["an edit that names no time of the message", BridgeEvent, update({ _tag: "MessageEdited", thread, messageId: "message-1", timestamp: at, content: { text: "new", mentions: [] } })],
+    ["a reaction", BridgeEvent, update({ _tag: "ReactionAdded", thread, messageId: "message-1", userId: "person-2", emoji: "👍" })],
+    ["a removal of every reaction of a person", BridgeEvent, update({ _tag: "ReactionRemoved", thread, messageId: "message-1", userId: "person-2" })],
+    ["a batch with its checkpoint", BridgeEvent, { _tag: "Batch", source: "live", changes: [{ _tag: "MessageCreated", occurrence: "event-1", message }, { _tag: "RowObserved", entity: "course", key: "42", row: { name: "Algorithms" } }], checkpoint: { scope: "account", epoch: "e1", after: null, value: "c1" } }],
+    ["a gap with both ends", BridgeEvent, { _tag: "SyncGap", source: "repair", thread, changeKinds: ["MessageCreated"], range: { from: "p-1", to: "p-9" } }],
+    ["a deletion that names no thread", BridgeEvent, update({ _tag: "MessageDeleted", messageId: "message-1" })],
+    ["a second id of one person", BridgeEvent, { _tag: "AliasFound", alias: { kind: "person", from: "phone-1", to: "lid-1", evidence: "event" } }],
+    ["the message of a write", BridgeEvent, { _tag: "PostLinked", request: "write-1", posted: { id: "message-1", thread, timestamp: at } }],
+  ] as ReadonlyArray<readonly [string, Known, unknown]>)("%s", (_, schema, value) => {
+    expect(returned(schema, value)).toEqual(value);
+  });
+
+  test.each(["ready", "disconnected", "locked", "signed_out", "rate_limited", "replaced", "outdated", "incompatible"])("the state %s of a connection", (state) => {
+    const health = { _tag: "Health", state, until: at, symptom: "phone_away" };
+    expect(returned(BridgeEvent, health)).toEqual(health);
+  });
+
+  test.each(["accepted", "refused", "delivered", "read"])("the state %s of a message at one recipient", (state) => {
+    const known = { state, recipient: "person-2", request: "write-1", thread };
+    expect(returned(PostUpdate, known)).toEqual(known);
+  });
+});
+
+describe("the contract refuses", () => {
+  test.each([
+    ["a gap with one end", BridgeEvent, { _tag: "SyncGap", source: "live", changeKinds: ["MessageCreated"], range: { from: "p-1" } }],
+    ["a gap that names no kind of change", BridgeEvent, { _tag: "SyncGap", source: "live", changeKinds: [] }],
+    ["a receipt for no message and no write", PostUpdate, { state: "read", thread }],
+    ["a receipt for all messages before a write", PostUpdate, { state: "read", request: "write-1", thread, upTo: true }],
+    ["an edit with a mention outside of its text", BridgeEvent, update({ _tag: "MessageEdited", thread, messageId: "message-1", content: { text: "new", mentions: [{ kind: "user", id: "person-2", start: 0, end: 9, isSelf: false }] } })],
+    ["a new reaction without a sign", BridgeEvent, update({ _tag: "ReactionAdded", thread, messageId: "message-1", userId: "person-2" })],
+    ["a rejection after a lost answer", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "Transport", retry: "uncertain" } }],
+    ["a rejection after an answer that nobody can read", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "InvalidResponse" } }],
+    ["a rejection without a known reason", WriteOutcome, { _tag: "Rejected", request: "write-1", reason: { _tag: "Unknown" } }],
+    ["a display with nothing to show", LoginAttempt, step({ _tag: "Display", place, code: { text: "" } })],
+    ["a page that is no web address", LoginAttempt, step({ _tag: "Browser", place, address: "file:///etc/passwd", scheme: "moodlemobile" })],
+    ["a link that runs a script", LoginAttempt, step({ _tag: "Display", place, code: { text: "123456" }, open: "javascript:alert(1)" })],
+    ["a checkpoint without the one before it", BridgeEvent, { _tag: "Batch", source: "live", changes: [], checkpoint: { scope: "account", epoch: "e1", value: "c2" } }],
+    ["a sign-in step without a field", LoginAttempt, step({ _tag: "Input", place, fields: [] })],
+    ...["https", "javascript", "https://school.example"].map((scheme) => [`the app scheme ${scheme}`, LoginAttempt, step({ _tag: "Browser", place, address: "https://school.example/launch", scheme })] as const),
+    ["a history request for no message", HistoryRequest, { id: "history-1", thread, direction: "backward", limit: 0 }],
+  ] as ReadonlyArray<readonly [string, Known, unknown]>)("%s", (_, schema, value) => {
+    expect(accepts(schema, value)).toBe(false);
+  });
+});
+
+describe("the names taken from effect/chat", () => {
+  test("a failure has its platform, its operation and one of twelve reasons", () => {
+    const reasons = {
+      RateLimited: {},
+      Unsupported: { capability: "history" },
+      Transport: { retry: "uncertain" },
+      PlatformUnavailable: { retry: "retry" },
+      NoAdapter: {},
+      Unauthenticated: {},
+      Forbidden: {},
+      NotFound: {},
+      TooLarge: { subject: "files" },
+      InvalidRequest: {},
+      InvalidResponse: {},
+      Unknown: {},
+    };
+    const names = Object.entries(reasons).map(([_tag, data]) => {
+      const failure = Schema.decodeUnknownSync(ChatError.ChatError)({ _tag: "ChatError", platform: "fixture", op: "history", reason: JSON.parse(JSON.stringify({ _tag, ...data })) });
+      return [failure.platform, failure.op, failure.reason._tag];
+    });
+    expect(names).toEqual(Object.keys(reasons).map((name) => ["fixture", "history", name]));
+    expect(accepts(ChatError.ChatErrorReason, { _tag: "Locked" })).toBe(false);
+  });
+
+  test("a file is its name, its type and its bytes", () => {
+    const file: File = { name: "a.txt", contentType: "text/plain", content: new Uint8Array([1]) };
+    const read: { readonly name: string; readonly contentType: string; readonly content: Uint8Array } = file;
+    expect(Object.keys(read)).toEqual(["name", "contentType", "content"]);
+  });
+});

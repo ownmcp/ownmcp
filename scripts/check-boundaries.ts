@@ -110,6 +110,7 @@ export const line: Line = {
       build: {},
     },
     "packages/actions": { ...none, imports: { ...workspace("contracts"), ...effect("", "cli", "rpc", "socket") } },
+    "packages/bridge-sdk": { ...none, imports: effect("", "chat") },
     "packages/browser": {
       ...none,
       imports: { ...workspace("contracts", "core"), ...effect("", "process") },

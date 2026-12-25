@@ -1,0 +1,24 @@
+# Write a bridge
+
+This package has the types that a bridge and OwnMCP share. The rules behind them are in `docs/bridge-contract.md`.
+
+1. **Write `capabilities.json` first.** Name only what your bridge does today. OwnMCP refuses an operation that the file does not name, without asking your bridge.
+2. **Write `signIn`.** Offer the steps with `signIn.offer`, and return what the provider says about the account.
+3. **Write `connect`.** Return `events` and one function for each operation in the file. Put each open socket and timer into the scope, so that it closes with the account.
+4. **Keep the session in `host.store`.** Name every key that a change depends on in `reads`.
+5. **Send once.** Turn off the retries of your library for writes, and answer `Unknown` if you lose the answer.
+6. **Pass it to `defineBridge`,** which reads the file and refuses a wrong one.
+
+| Import | What it has |
+| --- | --- |
+| `@ownmcp/bridge-sdk` | `Bridge`, `Host`, `Network`, `SiteAnswer`, `defineBridge`, `ChatError` |
+| `@ownmcp/bridge-sdk/attempt` | the steps of a sign-in |
+| `@ownmcp/bridge-sdk/capabilities` | the format of `capabilities.json` |
+| `@ownmcp/bridge-sdk/connect` | the connection, its events and changes |
+| `@ownmcp/bridge-sdk/history` | the requests and pages of older messages |
+| `@ownmcp/bridge-sdk/identity` | the ids and addresses |
+| `@ownmcp/bridge-sdk/media` | files and `bounded`, which stops a download at its limit |
+| `@ownmcp/bridge-sdk/message` | a message in its four states, and `validMentions` |
+| `@ownmcp/bridge-sdk/post` | the writes and what became of them |
+| `@ownmcp/bridge-sdk/session-store` | the saved session |
+| `@ownmcp/bridge-sdk/state-format` | the versions of the saved session, and `migrationPath` |

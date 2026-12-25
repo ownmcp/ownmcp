@@ -76,6 +76,13 @@
         "effect": "4.2.0",
       },
     },
+    "packages/bridge-sdk": {
+      "name": "@ownmcp/bridge-sdk",
+      "version": "0.0.0",
+      "dependencies": {
+        "effect": "4.2.0",
+      },
+    },
     "packages/browser": {
       "name": "@ownmcp/browser",
       "version": "0.0.0",
@@ -260,6 +267,8 @@
     "@modelcontextprotocol/ext-apps": ["@modelcontextprotocol/ext-apps@2.1.0", "", { "dependencies": { "@standard-schema/spec": "^1.1.0" }, "peerDependencies": { "@modelcontextprotocol/client": "^2.0.0", "@modelcontextprotocol/core": "^2.0.0", "@modelcontextprotocol/server": "^2.0.0", "react": "^17.0.0 || ^18.0.0 || ^19.0.0", "react-dom": "^17.0.0 || ^18.0.0 || ^19.0.0", "zod": "^4.2.0" }, "optionalPeers": ["@modelcontextprotocol/server", "react", "react-dom"] }, "sha512-clOFd1i/9GfSacMDrmLZDWcFnQpIgUutCqwOx14j5dWq/UpaeIPrctHfG3rDBpSsuB6+1X0oszMG1/0Sc0GccA=="],
 
     "@ownmcp/actions": ["@ownmcp/actions@workspace:packages/actions"],
+
+    "@ownmcp/bridge-sdk": ["@ownmcp/bridge-sdk@workspace:packages/bridge-sdk"],
 
     "@ownmcp/browser": ["@ownmcp/browser@workspace:packages/browser"],
 

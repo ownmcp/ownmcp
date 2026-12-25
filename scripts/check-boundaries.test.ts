@@ -897,6 +897,25 @@ describe("checkNamedDependencies", () => {
     ]);
   });
 
+  test("fails a kernel that loads a bridge of the engine by its path or the bridge package by its name", async () => {
+    const line: Line = { ...layerLine, clients: ["apps/engine", "packages/bridge-sdk", "packages/kit"] };
+    expect(
+      await layered(
+        {
+          "apps/engine/package.json": manifest("@fixture/engine"),
+          "apps/engine/src/bridge/provider.ts": "export const provider = 1;\n",
+          "packages/bridge-sdk/package.json": manifest("@fixture/bridge-sdk", { exports: { "./connect": "./connect.ts" } }),
+          "packages/bridge-sdk/connect.ts": "export type Batch = string;\n",
+          "packages/core/probe.ts": lines('import { provider } from "../../apps/engine/src/bridge/provider.ts";', 'import type { Batch } from "@fixture/bridge-sdk/connect";', "export const probe: Batch = String(provider);"),
+        },
+        line,
+      ),
+    ).toEqual([
+      { kind: "import-unlisted", file: "packages/core/probe.ts", specifier: "../../apps/engine/src/bridge/provider.ts" },
+      { kind: "import-unlisted", file: "packages/core/probe.ts", specifier: "@fixture/bridge-sdk/connect" },
+    ]);
+  });
+
   test("fails an unlisted builtin, a client package and a path into another package", async () => {
     expect(
       await layered({
