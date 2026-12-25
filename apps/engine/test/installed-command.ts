@@ -90,7 +90,7 @@ const besideStandInEngine = async (layout: Layout) => {
 
 const reportedBy = (layout: Layout) => {
   const folder = fs.realpathSync.native(layout.guides);
-  return JSON.stringify({ version, command: fs.realpathSync.native(layout.command), guides: { local: path.join(folder, "local.txt") } });
+  return JSON.stringify({ version, command: fs.realpathSync.native(layout.command), guides: { local: path.join(folder, "local.txt"), leaveClient: path.join(folder, "leave-client.txt"), startFresh: path.join(folder, "start-fresh.txt") } });
 };
 
 type Fixture = Layout & { readonly development: string };
@@ -201,7 +201,7 @@ const commandRows = async (layout: Layout, env: Environment) => {
     );
   });
 
-  await row(name("the stdio entry answers ownmcp_status_show with the version and the resolved paths of the command and the guide"), async () => {
+  await row(name("the stdio entry answers ownmcp_status_show with the version and the resolved paths of the command and the guides"), async () => {
     const ran = await run([layout.stdio, ...entryArguments(dataIn(env))], { env, cwd: unrelated("stdio"), stdin: statusCall, timeoutMs: 30_000 });
     const answer = JSON.stringify(answerTo(ran.stdout, 2));
     return verdict(ran.exitCode === 0 && answer.includes(`"structuredContent":${reportedBy(layout)}`), `${shown(ran)}, answer ${answer}`);

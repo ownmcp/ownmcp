@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { installedUnicode } from "@ownmcp/mirror/unicode";
 
-export const guideFiles = { local: "local.txt" } as const;
+export const guideFiles = { local: "local.txt", leaveClient: "leave-client.txt", startFresh: "start-fresh.txt" } as const;
 
 export type Guides = { readonly [G in keyof typeof guideFiles]?: string };
 
