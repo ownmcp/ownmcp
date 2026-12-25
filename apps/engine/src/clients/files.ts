@@ -53,6 +53,33 @@ export const mayWrite = (file: string) =>
 
 export const observe = (file: string) => Effect.sync(() => read(file));
 
+export type Contents = { readonly _tag: "Absent" } | { readonly _tag: "Present"; readonly text: string } | { readonly _tag: "Unreadable" };
+
+const contentsOf = async (file: string): Promise<Contents> => {
+  try {
+    const handle = await fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+    try {
+      return (await handle.stat()).isFile() ? { _tag: "Present", text: await handle.readFile("utf8") } : { _tag: "Unreadable" };
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    return { _tag: codeOf(error) === "ENOENT" ? "Absent" : "Unreadable" };
+  }
+};
+
+export const sharedContents = (read: (file: string) => Promise<Contents> = contentsOf) => {
+  const running = new Map<string, Promise<Contents>>();
+  return (file: string) =>
+    Effect.promise(() => {
+      const known = running.get(file);
+      if (known !== undefined) return known;
+      const started = read(file).finally(() => running.delete(file));
+      running.set(file, started);
+      return started;
+    });
+};
+
 export const stageOf = (file: string, operation: string) => path.join(path.dirname(file), `.${path.basename(file)}.${operation}.ownmcp-stage`);
 
 export const asideOf = (file: string, operation: string) => path.join(path.dirname(file), `.${path.basename(file)}.${operation}.ownmcp-removed`);

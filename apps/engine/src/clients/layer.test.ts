@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { alias } from "@ownmcp/actions/clients";
+import type { CatalogError } from "@ownmcp/contracts/errors";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import { Database } from "bun:sqlite";
 import { Effect, Layer, Logger, Option, Result } from "effect";
@@ -10,6 +11,7 @@ import { layerNoPlatform } from "../../test/admission-seams.ts";
 import { privateOnWindows } from "../../test/configurator-fixture.ts";
 import { scratch } from "../../test/harness.ts";
 import { layerActionsFor } from "../actions.ts";
+import { showSetup } from "../client-setup.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner } from "../profiles.ts";
 import { system } from "../system.ts";
 import { ClientConfigurator } from "./configurator.ts";
@@ -64,6 +66,28 @@ describe("the configurator at engine start", () => {
     const directory = dataIn("layer-refused");
     plant(journalIn(directory));
     expect(await startIn(directory)).toEqual({ available: false, logs: [`client configurator unavailable: ${reason}`] });
+  });
+
+  test("a slow opening goes on after a read of the setup has answered unknown, and the next request uses it with no lock on the journal", async () => {
+    const directory = dataIn("layer-slow");
+    const slow = Promise.withResolvers<void>();
+    let openings = 0;
+    const own = Effect.suspend(() => (openings++ === 0 ? Effect.fail<CatalogError>({ _tag: "StoreRefused" }) : Effect.andThen(Effect.promise(() => slow.promise), installationIn(directory))));
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { clients } = yield* showSetup;
+          slow.resolve();
+          const next = yield* Effect.option(yield* ClientConfigurator);
+          const db = new Database(journalIn(directory));
+          db.exec("BEGIN IMMEDIATE");
+          db.exec("ROLLBACK");
+          db.close();
+          return { read: [...new Set(clients.map(({ registration }) => registration.state))], next: Option.isSome(next), openings };
+        }).pipe(Effect.provide(Layer.merge(layerClientConfigurator(directory, own), layerProfiles(path.join(directory, "profiles.json")).pipe(Layer.provide(layerNoPlatform))))),
+      ),
+    );
+    expect(seen).toEqual({ read: ["unknown"], next: true, openings: 2 });
   });
 });
 

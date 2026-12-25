@@ -9,7 +9,7 @@ import { journalMigrations, markRenewed, renewalTable } from "@ownmcp/core/journ
 import type { PublishedTool } from "@ownmcp/core/catalog";
 import { limitMigrations } from "@ownmcp/core/limit-store";
 import { scheduleMigrations } from "@ownmcp/core/schedule-store";
-import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
+import { type Front, openConnection, refuseConnection, useInterval } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, isMalformed, isUnreadable, keyFor, newKeyFor, removedWith } from "@ownmcp/mirror/credential";
 import { keyringLocked, lockOf, StoreLocked } from "@ownmcp/mirror/gate";
@@ -336,19 +336,32 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
     const untilCut = <A, E, R>(tool: string, work: Effect.Effect<A, E, R>) =>
       Effect.raceFirst(work, Effect.andThen(Deferred.await(cutting), Effect.fail<ToolResultError>({ _tag: reads(tool) ? "EngineStopped" : "OutcomeUnknown" })));
 
-    const frontOf = (profile: string, connection: Connection, onError: (error: Error) => void): Front => ({
-      ...front,
-      onError,
-      catalog: { ...catalog, tools: visibleTo(profile) },
-      dispatcher: {
-        dispatch: (call) => {
-          const work = Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile));
-          return untilCut(call.tool, provider(call.tool) ? work : Effect.flatMap(Effect.forkDetach(connection.during(grantDenied)(work)), Fiber.join));
+    const answersOf = (profile: string) => {
+      let last: number | undefined;
+      return Effect.suspend(() => {
+        const at = Date.now();
+        if (last !== undefined && at - last < useInterval) return Effect.void;
+        last = at;
+        return profiles.answered(profile);
+      });
+    };
+
+    const frontOf = (profile: string, connection: Connection, onError: (error: Error) => void): Front => {
+      const answered = answersOf(profile);
+      return {
+        ...front,
+        onError,
+        catalog: { ...catalog, tools: visibleTo(profile) },
+        dispatcher: {
+          dispatch: (call) => {
+            const work = Effect.tap(Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile)), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
+            return untilCut(call.tool, provider(call.tool) ? work : Effect.flatMap(Effect.forkDetach(connection.during(grantDenied)(work)), Fiber.join));
+          },
         },
-      },
-      onClient: (name) => (Option.contains(name, ownTest) ? Effect.void : profiles.used(profile, name)),
-      visible: allowed(profile),
-    });
+        onClient: (name) => (Option.contains(name, ownTest) ? Effect.void : profiles.used(profile, name)),
+        visible: allowed(profile),
+      };
+    };
 
     const profileServed = ({ streams, endInput, forceEnd }: SessionHandle, profile: string, onError: (error: Error) => void) =>
       Effect.gen(function* () {
