@@ -13,6 +13,7 @@ concurrency:
 jobs:
   rendered_media:
     name: rendered media
+    if: github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'train/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
