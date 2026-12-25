@@ -30,6 +30,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/github.ts
+            scripts/mac-requests.ts
             scripts/main-packages.ts
             scripts/tested-trees.ts
             scripts/train-merges.ts

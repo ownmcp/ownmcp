@@ -1,20 +1,22 @@
 import { $ } from "bun";
 import { client, field, type Get, GitHubError, pages } from "./github.ts";
+import { testedOnce } from "./mac-requests.ts";
 import { isTrain } from "./train-merges.ts";
 
+const ended: ReadonlySet<unknown> = new Set(["success", "skipped"]);
 const searched = 2 * 24 * 60 * 60 * 1000;
 export const cacheRequest = "Ask main to fill the caches";
 
 type Source = { readonly get: Get; readonly repo: string; readonly workflow: string; readonly now: number };
 type Tested = Source & { readonly branch: string; readonly jobs: readonly string[] };
 
-export const greenTrainRuns = async ({ get, repo, workflow, now }: Source): Promise<readonly unknown[]> => {
+export const endedTrainRuns = async ({ get, repo, workflow, now }: Source): Promise<readonly unknown[]> => {
   const since = new Date(now - searched).toISOString().slice(0, 19);
-  const runs = await pages(get, `repos/${repo}/actions/workflows/${workflow}/runs?event=pull_request&status=success&created=%3E%3D${since}Z&per_page=100`, (body) => field(body, "workflow_runs"));
-  return runs.filter((run) => field(run, "conclusion") === "success" && isTrain(repo, field(run, "head_branch"), field(field(run, "head_repository"), "full_name")));
+  const runs = await Promise.all(["success", "failure"].map((status) => pages(get, `repos/${repo}/actions/workflows/${workflow}/runs?event=pull_request&status=${status}&created=%3E%3D${since}Z&per_page=100`, (body) => field(body, "workflow_runs"))));
+  return runs.flat().filter((run) => isTrain(repo, field(run, "head_branch"), field(field(run, "head_repository"), "full_name")));
 };
 
-export const trainRunOn = async ({ get, repo, branch, jobs, ...source }: Tested, tree: string, runs = greenTrainRuns({ get, repo, ...source })): Promise<unknown> => {
+export const trainRunOn = async ({ get, repo, branch, jobs, ...source }: Tested, tree: string, runs = endedTrainRuns({ get, repo, ...source })): Promise<unknown> => {
   for (const run of await runs) {
     if (field(field(run, "head_commit"), "tree_id") !== tree) continue;
     const [owner, from] = [repo.split("/")[0], String(field(run, "head_branch"))];
@@ -24,12 +26,12 @@ export const trainRunOn = async ({ get, repo, branch, jobs, ...source }: Tested,
       const steps = field(job, "steps");
       return Array.isArray(steps) && steps.some((step) => field(step, "name") === cacheRequest && field(step, "conclusion") === "success");
     };
-    const listed = await pages(get, `repos/${repo}/actions/runs/${String(field(run, "id"))}/jobs?filter=latest&per_page=100`, (body) => field(body, "jobs"));
+    const listed = testedOnce(await pages(get, `repos/${repo}/actions/runs/${String(field(run, "id"))}/jobs?filter=latest&per_page=100`, (body) => field(body, "jobs")));
     const passed = (name: string) => {
       const [job, ...more] = listed.filter((listedJob) => field(listedJob, "name") === name);
       return more.length === 0 && field(job, "conclusion") === "success" && !asksForCaches(job);
     };
-    if (jobs.every(passed)) return run;
+    if (jobs.every(passed) && listed.every((job) => ended.has(field(job, "conclusion")))) return run;
   }
   return undefined;
 };

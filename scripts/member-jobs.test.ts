@@ -24,7 +24,7 @@ const started = async (file: string, event: string, pull?: Pull, needed = change
   for (const [key, job] of jobs) {
     const needs = field(job, "needs");
     const given = typeof needs === "string" && !on.has(needs) ? { result: "skipped", outputs: {} } : needed;
-    if (runs(field(job, "if"), event, pull, given, platform) && (typeof needs !== "string" || on.has(needs) || String(field(job, "if")).includes("cancelled()"))) on.add(key);
+    if (runs(field(job, "if"), event, pull, given, platform) && (typeof needs !== "string" || (on.has(needs) && given.result === "success") || String(field(job, "if")).includes("cancelled()"))) on.add(key);
   }
   return jobs.filter(([key]) => on.has(key)).map(([, job]) => String(field(job, "name")));
 };
@@ -64,7 +64,7 @@ test.each<[string, string, Pull | undefined]>([
 });
 
 test.each<[string, string, Pull | undefined, Needed, readonly string[]]>([
-  ["a train", "pull_request", { repository: here, branch: `${trainPrefix}1` }, changed, ["tested tree", "platform"]],
+  ["a train", "pull_request", { repository: here, branch: `${trainPrefix}1` }, changed, ["tested tree", "platform", "platform 2", "platform 3"]],
   ["a train on an old main", "pull_request", { repository: here, branch: `${trainPrefix}1` }, { result: "failure", outputs: {} }, ["tested tree"]],
   ["a train in a fork", "pull_request", { repository: "fork/ownmcp", branch: `${trainPrefix}1` }, changed, []],
   ["another branch", "pull_request", { repository: here, branch: "fix/log" }, changed, []],

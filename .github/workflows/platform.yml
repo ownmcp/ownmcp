@@ -62,8 +62,29 @@ jobs:
     name: platform
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.macos != 'false' && (github.event_name != 'pull_request' || needs.tested.result == 'success') }}
-    permissions:
+    permissions: &read
+      actions: read
       contents: read
     uses: ./.github/workflows/ci.yml
     with:
       platform: true
+
+  platform_2:
+    name: platform 2
+    needs: tested
+    if: github.event_name == 'pull_request'
+    permissions: *read
+    uses: ./.github/workflows/ci.yml
+    with:
+      platform: true
+      request: 2
+
+  platform_3:
+    name: platform 3
+    needs: tested
+    if: github.event_name == 'pull_request'
+    permissions: *read
+    uses: ./.github/workflows/ci.yml
+    with:
+      platform: true
+      request: 3
