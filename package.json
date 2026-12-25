@@ -38,7 +38,7 @@
     "release:verify": "bun release/verify.ts",
     "test": "bun test --timeout 60000",
     "test:recipe": "bun apps/engine/test/recipe-cases.ts",
-    "typecheck": "effect-tsgo tsc@7.0.2 --noEmit && effect-tsgo tsc@7.0.2 --noEmit -p packages/views/tsconfig.endpoint.json"
+    "typecheck": "effect-tsgo tsc@7.0.2 --noEmit && effect-tsgo tsc@7.0.2 --noEmit -p packages/views/tsconfig.endpoint.json && effect-tsgo tsc@7.0.2 --noEmit -p apps/desktop/e2e/interface"
   },
   "devDependencies": {
     "@effect/tsgo": "0.74.1",
