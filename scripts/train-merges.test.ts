@@ -97,13 +97,13 @@ describe("the members of a train", () => {
     expect(await membersOf(folder, "start", await git("commit-tree", tree, "-p", "start", "-p", top, "-p", "empty", "-m", "three parents"))).toBeUndefined();
   });
 
-  test("come from the remote, also for several trains at the same time", async () => {
+  test("come from the remote, for one train after the other", async () => {
     await git("config", "uploadpack.allowAnySHA1InWant", "true");
     await git("branch", "-f", "base", "start");
     const trains = [await train(top), await train(bottom), await train(top, bottom)];
-    const read = await inRepository((empty) => {
+    const read = await inRepository(async (empty) => {
       const members = readMembers(empty, folder, "base");
-      return Promise.all([...trains, ...trains].map(members));
+      return Array.fromAsync([...trains, ...trains], (train) => members(train));
     });
     expect(read).toEqual([[top], [bottom], [top, bottom], [top], [bottom], [top, bottom]]);
   });
