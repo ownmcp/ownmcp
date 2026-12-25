@@ -1170,6 +1170,120 @@
         }
       },
       "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139",
+      "observedOn": "2026-12-24",
+      "build": "2.1.358",
+      "system": "linux",
+      "channel": "npm",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "a home folder made for the test",
+      "observations": {
+        "vendorWrite": {
+          "outcome": "passed",
+          "detail": "20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139",
+      "observedOn": "2026-12-24",
+      "build": "2.1.358",
+      "system": "win32",
+      "channel": "npm",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "a home folder made for the test",
+      "observations": {
+        "vendorWrite": {
+          "outcome": "passed",
+          "detail": "20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139",
+      "observedOn": "2026-12-24",
+      "build": "2.1.358",
+      "system": "darwin",
+      "channel": "npm",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "a home folder made for the test",
+      "observations": {
+        "vendorWrite": {
+          "outcome": "passed",
+          "detail": "20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139",
+      "observedOn": "2026-12-24",
+      "build": "0.180.0",
+      "system": "linux",
+      "channel": "npm",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "a home folder made for the test",
+      "observations": {
+        "vendorWrite": {
+          "outcome": "passed",
+          "detail": "20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was, and the file had the same bytes after the undo"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139",
+      "observedOn": "2026-12-24",
+      "build": "0.180.0",
+      "system": "win32",
+      "channel": "npm",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "a home folder made for the test",
+      "observations": {
+        "vendorWrite": {
+          "outcome": "passed",
+          "detail": "20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was, and the file had the same bytes after the undo"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51613541139",
+      "observedOn": "2026-12-24",
+      "build": "0.180.0",
+      "system": "darwin",
+      "channel": "npm",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "a home folder made for the test",
+      "observations": {
+        "vendorWrite": {
+          "outcome": "passed",
+          "detail": "20 of 20 each: connect, connect again, undo, undo again, an entry of another installation, an entry of another profile, a foreign entry, a missing file, a broken file. Every other entry stayed as it was, and the file had the same bytes after the undo"
+        }
+      },
+      "features": {}
     }
   ]
 }
