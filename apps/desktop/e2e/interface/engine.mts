@@ -1,19 +1,23 @@
+import { Database } from "bun:sqlite";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { ReplyLost } from "@ownmcp/core/executor";
+import { ready, unavailable } from "../../../../packages/mirror/credential.ts";
 import { Effect, Layer } from "effect";
+import { registryFile } from "../../../engine/src/account-registry.ts";
 import { AccountLease } from "../../../engine/src/dispatch.ts";
 import { connectEngineAt, scriptedBrowser } from "../../../engine/test/connect-engine.ts";
 import { mirrorLayout } from "../../../engine/src/mirror-layout.ts";
 import { gate } from "../../../engine/test/registered-accounts.ts";
 import { type Engine, engineAt, personOf, prepareFor } from "../../../engine/test/saved-accounts.ts";
 import { fixtureRecipe, integration } from "../../../engine/test/platform-engine.ts";
+import { fileCredentials, nativeCarrier } from "../../../engine/test/mirror-start.ts";
 import { scratchDirectories } from "../../../engine/test/scratch-directories.ts";
 import { chromeOnSite } from "./chrome.mts";
 import type { Held, Listening, Order, SeededState, Start } from "./start.ts";
 import { installationAt } from "../../../engine/test/stdio-arguments.ts";
 
-const { root, accounts, chrome }: Start = JSON.parse(process.argv[2] ?? "");
+const { root, accounts, chrome, ...start }: Start = JSON.parse(process.argv[2] ?? "");
 
 const seed = async (engine: Engine, label: string, state: SeededState) => {
   const published = await engine.run(engine.saved.publish(await prepareFor(root, engine, label), { ...personOf(label), bindings: [...fixtureRecipe.origins.keys()].map((origin) => ({ origin, subject: label })) }, "several", label));
@@ -83,8 +87,27 @@ if (seeds.length > 0) {
 
 const requests = gates();
 const browser = scriptedBrowser(root);
+let { trouble } = start;
+
+if (trouble === "newer") {
+  const list = new Database(registryFile(root));
+  list.run("PRAGMA user_version = 99");
+  list.close();
+}
+
+const noRoom = { code: 10, extendedCode: 4874, errno: 4874, osErrno: process.platform === "win32" ? 112 : 28, operation: "verify" };
+
+const openExisting: typeof nativeCarrier.openExisting = (file, key) => {
+  if (trouble === "full") throw Object.assign(new Error("disk I/O error"), noRoom);
+  return nativeCarrier.openExisting(file, key);
+};
+
 const site = chrome ? await chromeOnSite(root) : undefined;
-const engine = await connectEngineAt(root, site?.browser ?? { lease: requests.through(browser.lease) }, site?.options);
+const engine = await connectEngineAt(
+  root,
+  site?.browser ?? { lease: requests.through(browser.lease) },
+  { ...site?.options, fixture: { carrier: { ...nativeCarrier, openExisting }, unavailable: () => trouble === "locked", cause: "ItemLocked", credentials: { ...fileCredentials(root), keyring: Effect.sync(() => (trouble === "locked" ? unavailable("ItemLocked") : ready)) } } },
+);
 
 const signIn = async (subject: string, account: string | undefined) => {
   const attempt = await engine.start(account === undefined ? { integration, label: subject } : { account });
@@ -103,6 +126,7 @@ const blockersOf = (account: string) => {
 
 console.log(JSON.stringify({ endpoint: engine.target.path, installation: installationAt(root) } satisfies Listening));
 for await (const line of console) {
+  if (line === "") continue;
   const order: Order = JSON.parse(line);
   switch (order.do) {
     case "hold":
@@ -110,6 +134,10 @@ for await (const line of console) {
       break;
     case "release":
       requests.release();
+      break;
+    case "mend":
+      trouble = null;
+      console.log("mended");
       break;
     case "signIn":
       console.log(await signIn(order.subject, order.account));

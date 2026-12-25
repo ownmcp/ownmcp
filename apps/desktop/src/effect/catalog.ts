@@ -137,6 +137,8 @@ type Texts = { readonly [T in Tag]: (error: Member<T>, place: Place, shown: Read
 
 const missingPart = () => "A part of OwnMCP is missing. Install OwnMCP again on your device.";
 
+const unopenedData = "OwnMCP cannot open your data. Quit OwnMCP and open it again.";
+
 const browserTexts: { readonly [R in Member<"BrowserMissing">["reason"]]: string } = {
   absent: 'OwnMCP needs Google Chrome for the sign-in window, but could not find one it can use on your device. Install Google Chrome, then select "Try again".',
   version: 'Your version of Google Chrome is too old for OwnMCP. Update Google Chrome, then select "Try again".',
@@ -191,13 +193,10 @@ const texts: Texts = {
       ? "The answer was too big to show, so running it unchanged will fail again. If this tool lets you narrow your request, ask for less instead."
       : `The answer was too big for OwnMCP to show. ${look}`,
   OriginDenied: () => "OwnMCP stopped this tool from reaching a site it is not made for. An OwnMCP update can fix this.",
-  StoreLocked: ({ keyringLocked }, { again }) => (keyringLocked === true ? `Your device's keychain or keyring is locked, so unlock it first. ${again}` : "OwnMCP cannot open your data. Quit OwnMCP and open it again."),
+  StoreLocked: ({ keyringLocked }, { again }) => (keyringLocked === true ? `Your device's keychain or keyring is locked, so unlock it first. ${again}` : unopenedData),
   StoreMissing: () => "A file with your OwnMCP data is missing from your device. If you moved it, put it back, then quit OwnMCP and open it again.",
   StorageFull: (_, { again }) => `Your device has no room to save this, so make space first. ${again}`,
-  StoreRefused: ({ reason }) =>
-    reason === undefined
-      ? "The data on your device does not match this version of OwnMCP. Update your copy of OwnMCP first."
-      : storeReasons[reason],
+  StoreRefused: ({ reason }) => (reason === undefined ? unopenedData : storeReasons[reason]),
   UnicodeUnavailable: missingPart,
   CarrierUnavailable: missingPart,
   NetworkUnavailable: (_, { again }) => `OwnMCP could not connect, so check your internet connection first. ${again}`,

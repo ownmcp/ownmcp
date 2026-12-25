@@ -1,3 +1,4 @@
+import { CheckedStore } from "@ownmcp/contracts/storage";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
@@ -14,6 +15,9 @@ import { Logo } from "../logo.ts";
 import { AccountMenu, menuStep, RemovalContent, RemovalStep } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
 import { AddAccount, AskSignIn, DismissSignIn, FocusAfterSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
+import { StoresNotice } from "../stores-notice.ts";
+import { sharedStores } from "../stores-run.ts";
+import { allOpen, explainsList } from "../stores.ts";
 import { Button } from "../ui/button.ts";
 import { Dialog } from "../ui/dialog.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
@@ -42,6 +46,7 @@ const AccountsMessage = UiSchema.TaggedEnum({
   ClickedRemove: { account: Schema.String, label: Schema.String },
   Removed: { account: Schema.String, failure: Schema.NullOr(Schema.String), known: Known },
   FocusedRow: {},
+  SawStores: { stores: Schema.NullOr(Schema.Array(CheckedStore)) },
 });
 
 const Model = Schema.Struct({
@@ -51,6 +56,7 @@ const Model = Schema.Struct({
   asked: Schema.NullOr(Schema.String),
   step: RemovalStep,
   removing: Schema.Array(Schema.String),
+  stores: Schema.NullOr(Schema.Array(CheckedStore)),
 });
 
 type Model = typeof Model.Type;
@@ -164,7 +170,7 @@ export const AccountsNoDeps = Html.component({
   model: Model,
   message: AccountsMessage,
 }).make({
-  init: () => ({ known: null, refusal: null, pending: [], asked: null, step: "closed" as const, removing: [] }),
+  init: () => ({ known: null, refusal: null, pending: [], asked: null, step: "closed" as const, removing: [], stores: null }),
   update: ($, message) => {
     const { refusal, pending, asked, step, removing } = $.model;
     const listed = (known: Known, focused: Focused, change: Partial<Model>) => {
@@ -202,13 +208,15 @@ export const AccountsNoDeps = Html.component({
           removing: removing.filter((selector) => selector !== account),
         }),
       FocusedRow: () => $,
+      SawStores: ({ stores }) => $.evolve({ stores }),
     });
   },
   subscriptions: () => [
+    Subscription.make("stores", Stream.map(sharedStores, ({ stores }) => AccountsMessage.SawStores({ stores }))),
     Subscription.make("known", Stream.map(knowns, (known) => AccountsMessage.Changed({ known, focused: focusedPart() }))),
     Subscription.make("again", Stream.drain(Stream.fromEffect(readAgain))),
   ],
-  view: (h, { known, refusal, pending, asked, step, removing }) => {
+  view: (h, { known, refusal, pending, asked, step, removing, stores }) => {
     const { waiting } = h.props;
     const accounts = known?.accounts ?? null;
     const chosen = accounts?.find(({ selector }) => selector === asked);
@@ -216,7 +224,7 @@ export const AccountsNoDeps = Html.component({
     const urgent = shown.find(needsSignIn);
     const siteOf = (integration: string) => known?.sites?.find((held) => held.integration === integration) ?? null;
     const unread = known === null || known.unread === null ? null : unreadText(known.unread, places.accounts);
-    return Dialog(h, {
+    const page = Dialog(h, {
       key: "remove",
       open: step === "dialog",
       onClose: AccountsMessage.Dismissed(),
@@ -239,7 +247,7 @@ export const AccountsNoDeps = Html.component({
                 title === label ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(label),
               ),
               h.span.class("text-muted-foreground hidden w-28 shrink-0 text-sm leading-5 @2xl:block").children("This device"),
-              h.div.class("flex shrink-0 @2xl:w-32").children(StateBadge(h, state)),
+              h.div.class("flex shrink-0 @2xl:w-32").children(StateBadge(h, state, { available: allOpen(stores) })),
             ),
           ];
           const nameClass = "flex min-w-0 grow items-center gap-3";
@@ -258,7 +266,7 @@ export const AccountsNoDeps = Html.component({
                   label: accountCopy.moreFor(held.label),
                   step: held.selector === asked ? step : "closed",
                   onOpenChange: (open) => AccountsMessage.ChangedMenu({ account: held.selector, open }),
-                  onSignIn: held.state === "active" && signIn === null && waiting === null ? AccountsMessage.ClickedSignIn({ target, opener: openers.more(held.selector) }) : null,
+                  onSignIn: held.state === "active" && signIn === null && waiting === null && allOpen(stores) ? AccountsMessage.ClickedSignIn({ target, opener: openers.more(held.selector) }) : null,
                   onRemove: AccountsMessage.PickedRemove(),
                 })
               : null;
@@ -300,7 +308,7 @@ export const AccountsNoDeps = Html.component({
             : shown.length === 0
               ? empty(h, known, waiting !== null, AccountsMessage.ClickedAdd())
               : h.ul.attr("role", "list").class("bg-background @container divide-y overflow-hidden rounded-[10px] border").children(shown.map((line) => row(known, line))),
-          waitingOrFailure(h, accounts === null ? waiting : null, unread ?? refusal?.text ?? null),
+          waitingOrFailure(h, accounts === null ? waiting : null, (explainsList(stores) ? null : unread) ?? refusal?.text ?? null),
           chosen === undefined
             ? null
             : RemovalContent(h, dialog, {
@@ -312,6 +320,9 @@ export const AccountsNoDeps = Html.component({
         );
       },
     });
+    const connected = (accounts ?? []).filter(({ state }) => removable(state)).map(({ selector }) => selector);
+    const sites = (known?.sites ?? []).filter(({ integration }) => accounts?.some((held) => held.integration === integration) === true).map(({ label }) => label);
+    return h.div.class("contents").children(StoresNotice(h, { key: "stores", props: { waits: waiting !== null, accounts: connected, sites, onAccount: false } }), page);
   },
 });
 
