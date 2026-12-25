@@ -8,6 +8,13 @@ export class DesktopAppNotRunning extends Schema.TaggedError<DesktopAppNotRunnin
   }
 }
 
+export class InputEnded extends Schema.TaggedError<InputEnded>()("InputEnded", {}) {
+  override readonly [Runtime.errorExitCode] = 3;
+  override get message() {
+    return "InputEnded: The input ended before OwnMCP answered. Keep the input open until the answer is there.";
+  }
+}
+
 export class EngineAlreadyRunning extends Schema.TaggedError<EngineAlreadyRunning>()("EngineAlreadyRunning", { endpoint: Schema.String }) {
   override readonly [Runtime.errorExitCode] = 4;
   override get message() {
@@ -69,7 +76,7 @@ export class EndpointAbsent extends Schema.TaggedError<EndpointAbsent>()("Endpoi
 
 export class PipeBusy extends Schema.TaggedError<PipeBusy>()("PipeBusy", { endpoint: Schema.String, reason: Schema.String }) {}
 
-export type EngineError = DesktopAppNotRunning | EngineAlreadyRunning | EndpointUnsafe | EndpointForeign | EndpointUnavailable | OutputUnread;
+export type EngineError = DesktopAppNotRunning | InputEnded | EngineAlreadyRunning | EndpointUnsafe | EndpointForeign | EndpointUnavailable | OutputUnread;
 
 export class RecipeRefused extends Schema.TaggedError<RecipeRefused>()("RecipeRefused", { refusals: Schema.Number }) {
   override readonly [Runtime.errorExitCode] = 1;

@@ -56,6 +56,8 @@ const killOnJobClose = 0x00002000;
 const waitTimeout = 258;
 const pipeEnded = new Set([109, 232, 233]);
 const creationFlags = 0x00080000 | 0x00000004 | 0x00000400;
+const detachedProcess = 0x00000008;
+const newProcessGroup = 0x00000200;
 const watchAccess = 0x00100000 | 0x00001000;
 const newProcess = 6;
 const listCapacity = 1024;
@@ -200,6 +202,18 @@ const makeJob = () => {
 };
 
 export const allowForeground = (pid: number) => user.AllowSetForegroundWindow(pid) !== 0;
+
+export const startWithoutHandles = (executable: string, args: ReadonlyArray<string>, directory: string) => {
+  const application = wide(executable);
+  const command = wide([executable, ...args].map(quote).join(" "));
+  const folder = wide(directory);
+  const startup = view(104);
+  startup.setUint32(0, 104, true);
+  const info = view(24);
+  check(kernel.CreateProcessW(ptr(application), ptr(command), null, null, 0, detachedProcess | newProcessGroup, null, ptr(folder), ptr(startup), ptr(info)), "CreateProcessW");
+  kernel.CloseHandle(handleAt(info));
+  kernel.CloseHandle(handleAt(info, 8));
+};
 
 const makeDesktop = () => {
   const name = wide(`ownmcp-${crypto.randomUUID()}`);
