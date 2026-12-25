@@ -31,6 +31,11 @@ export const catalog: {
                 readonly text: string;
             }[]];
             readonly read?: "schedule show" | "limit show" | "client access";
+            readonly profile?: {
+                readonly id: string;
+                readonly returning: readonly string[];
+                readonly unread: readonly string[];
+            };
             readonly reason?: "intentConflict" | "accountDeleting" | "dataDeleting";
             readonly paths?: readonly string[];
         }) => {
@@ -504,6 +509,11 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
             readonly text: Schema.String;
         }>>;
         readonly paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        readonly profile: Schema.optionalKey<Schema.Struct<{
+            readonly id: Schema.String;
+            readonly returning: Schema.$Array<Schema.String>;
+            readonly unread: Schema.$Array<Schema.String>;
+        }>>;
         readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show", "client access"]>>;
         readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict", "accountDeleting", "dataDeleting"]>>;
     }>;

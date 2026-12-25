@@ -1,16 +1,17 @@
 import { type Connected, ConnectRequest } from "@ownmcp/actions/clients";
 import { accessBack, affected, commandLine, observations } from "@ownmcp/actions/reports";
+import { ClosedProfile } from "@ownmcp/contracts/profile";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { mac } from "$lib/platform.ts";
 import { engine } from "$lib/shell.ts";
 import { wordOf } from "./account-state.ts";
-import { type LocalClientId, programOf } from "./assistant-programs.ts";
+import { type LocalClientId, nameOf, programOf } from "./assistant-programs.ts";
 import { SiteLogo, Use, useOf } from "./assistant-sites.ts";
 import { connecting, failureText, places } from "./catalog.ts";
 import { ConnectAssistant, Connection, connectionChanges, ForgetConnection } from "./assistant-connect-run.ts";
-import { othersOn, type Row, rowsIn, type Screen, screenOf, Seen } from "./assistant-connect-screen.ts";
+import { questionIn, type Row, rowsIn, type Screen, screenOf, Seen } from "./assistant-connect-screen.ts";
 import { CopyText } from "./copy.ts";
 import { ProgramLogo } from "./logo.ts";
 import { failureLine, waitingOrFailure } from "./pages/lines.ts";
@@ -34,7 +35,7 @@ const copy = {
   connecting: "Connecting",
   connected: "Connected",
   ask: (names: ReadonlyArray<string>) => `Connect ${allOf(names)}?`,
-  shared: ({ names, more }: ReturnType<typeof othersOn>) =>
+  shared: (names: ReadonlyArray<string>, more: boolean) =>
     [
       ...(names.length === 0 ? [] : names.length === 1 ? [`${allOf(names)} uses the same profile. It gets its access back too.`] : [`${allOf(names)} use the same profile. They get their access back too.`]),
       ...(more ? [`Another assistant may use ${names.length === 0 ? "the same profile" : "it as well"}. It then gets its access back too.`] : []),
@@ -73,11 +74,14 @@ const copy = {
 
 export const often = 5_000;
 
+const untilArmed = "1 second";
+
 const ConnectMessage = UiSchema.TaggedEnum({
   Looked: { seen: Seen, use: Schema.NullOr(Use), at: Schema.Number },
   Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
   Changed: { connection: Schema.NullOr(Connection) },
-  ClickedConnect: { client: ConnectRequest.fields.client, profile: Schema.NullOr(Schema.String), others: Schema.Boolean },
+  Armed: {},
+  ClickedConnect: { client: ConnectRequest.fields.client, confirmed: Schema.NullOr(ClosedProfile) },
   ToggledText: {},
   ClickedCopy: { text: Schema.String },
   Copied: { done: Schema.Boolean },
@@ -177,34 +181,38 @@ export const ConnectDialogNoDeps = Html.component({
     failure: Schema.NullOr(Schema.String),
     now: Schema.Number,
     connection: Schema.NullOr(Connection),
+    armed: Schema.Boolean,
     unfolded: Schema.Boolean,
     copied: Schema.NullOr(Schema.Boolean),
   }),
   message: ConnectMessage,
   events: ConnectEvents,
 }).make({
-  init: () => ({ seen: null, use: null, failure: null, now: 0, connection: null, unfolded: false, copied: null }),
+  init: () => ({ seen: null, use: null, failure: null, now: 0, connection: null, armed: false, unfolded: false, copied: null }),
   update: ($, message) =>
     ConnectMessage.match(message, {
       Looked: ({ seen, use, at }) => $.evolve({ seen, use, failure: null, now: at }),
       Failed: ({ failure, at }) => $.evolve({ failure, now: at }),
-      Changed: ({ connection }) => $.evolve({ connection, unfolded: false, copied: null }),
-      ClickedConnect: ({ client, profile, others }) => $.evolve({}).run(ConnectAssistant.make({ client, profile, others }).pipe(Command.asNoop)),
+      Changed: ({ connection }) => $.evolve({ connection, armed: false, unfolded: false, copied: null }),
+      Armed: () => $.evolve({ armed: true }),
+      ClickedConnect: ({ client, confirmed }) => $.evolve({}).run(ConnectAssistant.make({ client, confirmed, profile: null }).pipe(Command.asNoop)),
       ToggledText: () => $.evolve({ unfolded: !$.model.unfolded }),
       ClickedCopy: ({ text }) => $.evolve({ copied: null }).run(CopyText.make({ text }).pipe(Command.map((done) => ConnectMessage.Copied({ done })))),
       Copied: ({ done }) => $.evolve({ copied: done, unfolded: $.model.unfolded || !done }),
       RequestedClose: () => $.emit(ConnectEvents.Dismissed()),
       Closed: () => $.emit(ConnectEvents.Closed()).run(ForgetConnection.make().pipe(Command.asNoop)),
     }),
-  subscriptions: ({ props: { open }, model: { connection } }) => {
+  subscriptions: ({ props: { open }, model: { connection, armed } }) => {
+    const asks = open && !armed && connection?.step === "stopped" && questionIn(connection) !== undefined;
     const profile = connection?.step === "answered" ? connection.profile : null;
     return [
       Subscription.make("connection", Stream.map(connectionChanges, (connection) => ConnectMessage.Changed({ connection }))),
+      ...(asks ? [Subscription.make("arm", Stream.fromEffect(Effect.as(Effect.sleep(untilArmed), ConnectMessage.Armed())))] : []),
       ...(open ? [Subscription.make(`look ${profile ?? ""}`, rereading(look(profile), places.assistants, often).pipe(Stream.map((read) => ("failure" in read ? ConnectMessage.Failed(read) : ConnectMessage.Looked({ ...read.answer, at: read.at })))))] : []),
     ];
   },
   view: (h, model) => {
-    const { connection, seen, use, copied, unfolded } = model;
+    const { connection, seen, use, armed, copied, unfolded } = model;
     const screen = screenOf(connection, seen, model.now);
     const running = connection?.step === "connecting";
     const rowOf = (row: Row) => {
@@ -228,7 +236,7 @@ export const ConnectDialogNoDeps = Html.component({
         logo,
         text,
         free
-          ? Button(h, { variant: "outline", size: "sm", class: "shrink-0", props: { disabled: running, focusableWhenDisabled: true }, onPress: ConnectMessage.ClickedConnect({ client, profile: null, others: false }) })
+          ? Button(h, { variant: "outline", size: "sm", class: "shrink-0", props: { disabled: running, focusableWhenDisabled: true }, onPress: ConnectMessage.ClickedConnect({ client, confirmed: null }) })
               .attr("aria-label", `${label} ${shown.name}`)
               .children(label)
           : null,
@@ -252,14 +260,14 @@ export const ConnectDialogNoDeps = Html.component({
         waitingOrFailure(h, seen === null ? h.props.waiting : null, model.failure),
       ];
     };
-    const ask = (dialog: DialogParts, { client, profile, running }: Extract<Screen, { readonly kind: "ask" }>) => {
-      const others = othersOn(seen, { client, profile });
+    const ask = (dialog: DialogParts, { client, question, running }: Extract<Screen, { readonly kind: "ask" }>) => {
+      const names = question.returning.map((id) => nameOf({ id }));
       return [
         program(h, client),
-        header(h, dialog, copy.ask([programOf(client).name, ...others.names]), copy.shared(others)),
+        header(h, dialog, copy.ask([programOf(client).name, ...names]), copy.shared(names, question.unread.length > 0)),
         DialogFooter(h).children(
           Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(copy.cancel),
-          Button(h, { size: "sm", props: { disabled: running, focusableWhenDisabled: true }, onPress: ConnectMessage.ClickedConnect({ client, profile, others: true }) }).children(running ? copy.connecting : copy.connect),
+          Button(h, { size: "sm", props: { disabled: running || !armed, focusableWhenDisabled: true }, onPress: ConnectMessage.ClickedConnect({ client, confirmed: question }) }).children(running ? copy.connecting : copy.connect),
         ),
       ];
     };
