@@ -1,3 +1,4 @@
+import { AccountStore, Setup } from "@ownmcp/actions/clients";
 import { actions } from "@ownmcp/actions/registry";
 import { accountLayouts, legacyLayout, resetProfiles } from "@ownmcp/browser/profile";
 import { lockOf } from "@ownmcp/mirror/gate";
@@ -25,7 +26,7 @@ const Support = Schema.Union([
     engine_version: Release,
     managed_registration: Schema.Literals(["valid", "invalid", "unknown"]),
     provider_session: Schema.Literals(["signed_in", "signed_out", "unknown"]),
-    store: Schema.Literals(["ready", "locked", "key_missing", "unknown"]),
+    store: AccountStore,
     relay_link: Schema.Literals(["connected", "unreachable", "not_configured", "unknown"]),
   }),
   Schema.Struct({
@@ -76,16 +77,37 @@ export const observe = <E extends { readonly _tag: string }, R, F, Q>(resolved: 
     );
   });
 
-export const supportOf = (observation: Observation, platform: string = process.platform) =>
+const setupOf = (target: Endpoint) =>
+  Effect.scoped(Effect.flatMap(Effect.acquireRelease(dial(target), (duplex) => Effect.sync(duplex.destroy)), (duplex) => Effect.flatMap(callerOver(duplex, actions), (call) => call("client setup", {}))));
+
+const agreed = <A extends string>(words: ReadonlyArray<A>): A | "unknown" => {
+  const [word, ...others] = new Set(words);
+  return word === undefined || others.length > 0 ? "unknown" : word;
+};
+
+const wordsOf = ({ clients, accounts = [], relay }: Setup) => ({
+  managed_registration: agreed(
+    clients.flatMap(({ registration: { state } }) => {
+      if (state === "absent") return [];
+      if (state === "valid") return ["valid" as const];
+      return [state === "other_installation" || state === "changed" ? ("invalid" as const) : ("unknown" as const)];
+    }),
+  ),
+  provider_session: agreed(accounts.map(({ session }) => session)),
+  store: agreed(accounts.map(({ store }) => store)),
+  relay_link: relay,
+});
+
+const unobserved = { managed_registration: "unknown", provider_session: "unknown", store: "unknown", relay_link: "unknown" } as const;
+
+export const supportOf = (observation: Observation, setup: Option.Option<Setup> = Option.none(), platform: string = process.platform) =>
   decodeSupport({
     format: "ownmcp-support@1",
     doctor_version: version,
     engine: observation.engine,
     engine_version: observation.engine === "answering" ? observation.release : null,
-    managed_registration: "unknown",
-    provider_session: "unknown",
-    store: observation.engine === "answering" && lockOf(platform) !== undefined ? "locked" : "unknown",
-    relay_link: "unknown",
+    ...Option.match(setup, { onNone: () => unobserved, onSome: wordsOf }),
+    ...(observation.engine === "answering" && lockOf(platform) !== undefined ? { store: "locked" } : {}),
   });
 
 const plainState = (observation: Observation) => {
@@ -102,7 +124,16 @@ const plain = (observation: Observation) =>
     if (observation.engine !== "answering") yield* Console.error("Run ownmcp-engine doctor --help for the first repair of each state.");
   });
 
-const json = (observation: Observation) => Effect.flatMap(Effect.flatMap(supportOf(observation), encodeSupport), (line) => Console.log(line));
+const json = (observation: Observation, setup: Option.Option<Setup>) => Effect.flatMap(Effect.flatMap(supportOf(observation, setup), encodeSupport), (line) => Console.log(line));
+
+const setupRead = Effect.flatMap(Effect.flatMap(endpoint, setupOf), Schema.decodeUnknownEffect(Setup));
+
+export const setupUntil = <E, R>(end: bigint, read: Effect.Effect<Setup, E, R>) =>
+  Effect.gen(function* () {
+    const left = end - (yield* Clock.monotonicTimeNanos);
+    if (left <= 0n) return Option.none<Setup>();
+    return yield* Effect.catchCause(Effect.timeoutOption(read, Duration.nanos(left)), () => Effect.succeed(Option.none<Setup>()));
+  });
 
 const help = [`ownmcp-engine ${version} reports whether the engine of the OwnMCP desktop app answers on this device, and the first repair.`, `Build ${build.id} for ${build.target}.`, ...guide(build.target, version)].join("\n  ");
 
@@ -153,8 +184,10 @@ export const doctor = Command.make(
   Effect.gen(function* () {
     if (Option.isSome(flags.reset)) return yield* browserProfile;
     if (flags.storage) return yield* storage(flags.json);
+    const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(deadline);
     const observation = yield* observe(endpoint, statusOf);
-    yield* (flags.json ? json : plain)(observation).pipe(Effect.orDie);
+    const report = flags.json ? json(observation, observation.engine === "answering" ? yield* setupUntil(end, setupRead) : Option.none()) : plain(observation);
+    yield* Effect.orDie(report);
     if (observation.engine !== "answering") return yield* new EngineNotAnswering();
   }),
 ).pipe(Command.withDescription(help));
