@@ -8,11 +8,10 @@ const oneWindowsJob = ["platform ubuntu-latest", "platform macos-latest", "windo
 const oneLinuxJob = ["platform ubuntu-latest", "platform macos-latest", "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
 const succeeded = (names: readonly string[]): readonly Job[] => names.map((name) => ({ name, conclusion: "success" }));
 const passing = succeeded(expected);
-const withLinuxBrowser: readonly Job[] = [...passing, { name: "browser ubuntu-latest", conclusion: "success" }];
 
 describe("the verdict of ci", () => {
   test("passes when every expected job succeeded", () => {
-    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 8 jobs of .github/workflows/ci.yml succeeded." });
+    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 9 jobs of .github/workflows/ci.yml succeeded." });
   });
 
   test.each([
@@ -30,32 +29,23 @@ describe("the verdict of ci", () => {
     expect(result.summary).toContain(message);
   });
 
-  test.each(["check ubuntu-latest", "desktop ubuntu-latest", "check windows-latest", "browser windows-latest"])("fails when %s is missing or red", (name) => {
+  test.each(["check ubuntu-latest", "browser ubuntu-latest", "desktop ubuntu-latest", "check windows-latest", "browser windows-latest"])("fails when %s is missing, red or skipped", (name) => {
     expect(verdict(ci, passing.filter((job) => job.name !== name))).toEqual({ state: "failure", summary: `${name} did not run.` });
-    expect(verdict(ci, passing.map((job) => (job.name === name ? { ...job, conclusion: "failure" } : job)))).toEqual({ state: "failure", summary: `${name} ended with failure.` });
+    for (const conclusion of ["failure", "skipped"]) expect(verdict(ci, passing.map((job) => (job.name === name ? { ...job, conclusion } : job)))).toEqual({ state: "failure", summary: `${name} ended with ${conclusion}.` });
   });
 
   test.each([
-    ["one Linux job in place of the check and desktop jobs", succeeded(oneLinuxJob), "check ubuntu-latest did not run. desktop ubuntu-latest did not run."],
-    ["one Linux job beside the check and desktop jobs", [...passing, { name: "platform ubuntu-latest", conclusion: "success" }], "holds the job platform ubuntu-latest, which the verdict does not expect."],
+    ["one Linux job in place of the check, browser and desktop jobs", succeeded(oneLinuxJob), "check ubuntu-latest did not run. browser ubuntu-latest did not run. desktop ubuntu-latest did not run."],
+    ["one Linux job beside the check, browser and desktop jobs", [...passing, { name: "platform ubuntu-latest", conclusion: "success" }], "holds the job platform ubuntu-latest, which the verdict does not expect."],
     ["one Windows job in place of the check and browser jobs", succeeded(oneWindowsJob), "check windows-latest did not run. browser windows-latest did not run."],
     ["one Windows job beside the check and browser jobs", [...passing, { name: "windows-latest", conclusion: "success" }], "holds the job windows-latest, which the verdict does not expect."],
-    ["the split check and desktop jobs", succeeded(split), "check ubuntu-latest did not run. platform macos-latest did not run."],
+    ["the split check and desktop jobs", succeeded(split), "check ubuntu-latest did not run. browser ubuntu-latest did not run. platform macos-latest did not run."],
     ["a split desktop job beside the platform jobs", [...passing, { name: "desktop macos-latest", conclusion: "success" }], "holds the job desktop macos-latest, which the verdict does not expect."],
     ["a split check job in place of a platform job", succeeded(expected.map((name) => (name === "platform macos-latest" ? "macos-latest" : name))), "platform macos-latest did not run."],
   ])("fails %s", (_, jobs, message) => {
     const result = verdict(ci, jobs);
     expect(result.state).toBe("failure");
     expect(result.summary).toContain(message);
-  });
-
-  test("passes when the Linux Chrome steps have a job of their own", () => {
-    expect(verdict(ci, withLinuxBrowser)).toEqual({ state: "success", summary: "The 9 jobs of .github/workflows/ci.yml succeeded." });
-  });
-
-  test.each(["failure", "cancelled", "skipped"])("fails when browser ubuntu-latest ended with %s", (conclusion) => {
-    const jobs = withLinuxBrowser.map((job) => (job.name === "browser ubuntu-latest" ? { ...job, conclusion } : job));
-    expect(verdict(ci, jobs)).toEqual({ state: "failure", summary: `browser ubuntu-latest ended with ${conclusion}.` });
   });
 
   test("passes a run only on a complete shape", () => {
@@ -99,6 +89,7 @@ const testedBefore: readonly Job[] = [{ name: "tested tree", conclusion: "succes
 const sessionsJob = ["desktop_sessions", "desktop sessions ubuntu-24.04"] as const;
 const jobsBefore = [
   ["check_linux", "check ubuntu-latest"],
+  ["browser_linux", "browser ubuntu-latest"],
   ["desktop_linux", "desktop ubuntu-latest"],
   ["platform_macos", "platform macos-latest"],
   ["check_windows", "check windows-latest"],
@@ -237,7 +228,7 @@ describe("the status required on the head commit", () => {
   test("passes a push to main on ci alone", async () => {
     const { posted, run } = github([{ id: 6, status: "completed", event: "push" }], { 6: passing }, [], ciNow);
     await run();
-    expect(posted).toEqual([status("success", "The 8 jobs of .github/workflows/ci.yml succeeded.", 6)]);
+    expect(posted).toEqual([status("success", "The 9 jobs of .github/workflows/ci.yml succeeded.", 6)]);
   });
 
   test("keeps a pull request head pending until dependency review runs on it", async () => {
@@ -306,7 +297,7 @@ describe("the status required on the head commit", () => {
   test("judges an older main commit by the jobs of its own ci.yml after main adds a job", async () => {
     const { posted, run } = github([{ id: 11, status: "completed", event: "push" }], { 11: passingBefore }, [], ciBefore);
     await run();
-    expect(posted).toEqual([status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 11)]);
+    expect(posted).toEqual([status("success", "The 8 jobs of .github/workflows/ci.yml succeeded.", 11)]);
   });
 
   test("fails a main commit whose run lacks a job of its own ci.yml", async () => {
@@ -326,8 +317,8 @@ describe("the status required on the head commit", () => {
   });
 
   test.each<[string, readonly Job[], string, string]>([
-    ["passes a main commit after macOS passed in its own workflow", ranApart, "success", "The 8 jobs of .github/workflows/ci.yml succeeded."],
-    ["passes a main commit whose tree a train had tested", testedBefore, "success", "The 8 jobs of .github/workflows/ci.yml succeeded."],
+    ["passes a main commit after macOS passed in its own workflow", ranApart, "success", "The 9 jobs of .github/workflows/ci.yml succeeded."],
+    ["passes a main commit whose tree a train had tested", testedBefore, "success", "The 9 jobs of .github/workflows/ci.yml succeeded."],
     ["fails a main commit with a red Mac in its own workflow", conclude(ranApart, inPlatform, "failure"), "failure", `${inPlatform} ended with failure.`],
     ["fails a main commit whose macOS workflow was cancelled", conclude(testedBefore, "platform", "cancelled"), "failure", `${inPlatform} did not run. .github/workflows/platform.yml holds the job platform, which the verdict does not expect.`],
     ["fails a main commit whose question for a tested tree is red", conclude(testedBefore, "tested tree", "failure"), "failure", "tested tree ended with failure."],
@@ -355,7 +346,7 @@ describe("the status required on the head commit", () => {
   test.each(["identical", "ahead"])("judges a commit by its own ci.yml when main is %s", async (onMain) => {
     const { posted, run } = github([{ id: 15, status: "completed", event: "push" }], { 15: passingBefore }, [], ciBefore, onMain);
     await run();
-    expect(posted).toEqual([status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 15)]);
+    expect(posted).toEqual([status("success", "The 8 jobs of .github/workflows/ci.yml succeeded.", 15)]);
   });
 
   test.each(["behind", "diverged"])("judges a push named main by the jobs main expects when main is %s", async (onMain) => {
