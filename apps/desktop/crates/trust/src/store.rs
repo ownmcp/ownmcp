@@ -136,7 +136,9 @@ impl Store {
     }
 
     fn write(&self, state: &State) -> Result<(), Error> {
-        write_atomic(&self.directory.join(STATE), &serde_json::to_vec(state).map_err(Error::Corrupt)?).map_err(Error::Store)
+        let bytes = serde_json::to_vec(state).map_err(Error::Corrupt)?;
+        serde_json::from_slice::<State>(&bytes).map_err(Error::Unreadable)?;
+        write_atomic(&self.directory.join(STATE), &bytes).map_err(Error::Store)
     }
 
     pub(crate) fn staging(&self) -> Result<PathBuf, Error> {

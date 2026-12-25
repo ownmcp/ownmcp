@@ -2,4 +2,4 @@
 pub mod generated;
 mod handler;
 
-pub use handler::{Autostart, answer};
+pub use handler::{Autostart, Registry, Shell, answer};

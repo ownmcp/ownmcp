@@ -6,7 +6,7 @@ use std::time::Duration;
 use tough::{HttpTransport, HttpTransportBuilder};
 use url::Url;
 
-const FIXTURE_ROOT: bool = cfg!(any(debug_assertions, feature = "fixture-root"));
+pub const FIXTURE_ROOT: bool = cfg!(any(debug_assertions, feature = "fixture-root"));
 
 #[cfg(not(feature = "update-drill"))]
 mod source {
@@ -26,7 +26,7 @@ mod source {
     pub const TARGETS: &str = env!("OWNMCP_DRILL_TARGETS");
 }
 
-const fn placeholder(root: &[u8]) -> bool {
+pub const fn placeholder(root: &[u8]) -> bool {
     let marker = b"{\"placeholder\"";
     if root.len() < marker.len() {
         return false;

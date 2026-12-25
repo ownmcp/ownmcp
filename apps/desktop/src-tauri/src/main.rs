@@ -16,12 +16,14 @@ mod links;
 mod pipe;
 #[cfg(feature = "webview-probe")]
 mod probe;
+mod registry;
 mod releases;
 mod update;
 
 use bridge::Bridge;
 use links::{Delivery, Links, Place};
-use ownmcp_control::Autostart;
+use ownmcp_control::generated::RegistryState;
+use ownmcp_control::{Autostart, Registry};
 use ownmcp_supervisor::{Engine, Phase, RestartRefused, Retirement, Status, Supervisor, Timing};
 use std::collections::HashMap;
 use std::io::Write;
@@ -48,15 +50,28 @@ const BACKGROUND: &str = "--background";
 const FORWARD_DEADLINE: Duration = Duration::from_secs(5);
 const CANNOT_START: &str = "OwnMCP cannot start";
 
-struct LoginItem(AppHandle);
+struct Shell {
+    app: AppHandle,
+    recipes: registry::Recipes,
+}
 
-impl Autostart for LoginItem {
+impl Autostart for Shell {
     fn enabled(&self) -> Result<bool, String> {
-        self.0.autolaunch().is_enabled().map_err(|error| error.to_string())
+        self.app.autolaunch().is_enabled().map_err(|error| error.to_string())
     }
 
     fn set(&self, enabled: bool) -> Result<(), String> {
-        set_autostart(&self.0.autolaunch(), enabled)
+        set_autostart(&self.app.autolaunch(), enabled)
+    }
+}
+
+impl Registry for Shell {
+    fn state(&self) -> RegistryState {
+        self.recipes.state()
+    }
+
+    fn refresh(&self) {
+        self.recipes.refresh();
     }
 }
 
@@ -754,7 +769,11 @@ fn supervise(app: &AppHandle) -> std::io::Result<Supervisor> {
             phases.observe(status);
         }
     });
-    Supervisor::start(engine, Timing::PRODUCT, Arc::new(LoginItem(app.clone())), listener)
+    let shell = Shell {
+        app: app.clone(),
+        recipes: registry::Recipes::new(&app.path().app_data_dir().map_err(std::io::Error::other)?, registry::Origin::built_in()),
+    };
+    Supervisor::start(engine, Timing::PRODUCT, Arc::new(shell), listener)
 }
 
 fn bundled(url: &tauri::Url) -> bool {
