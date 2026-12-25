@@ -11,7 +11,7 @@ import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, decoded, fencedBy, grantedFor, limitsOf, session } from "../../core/test/dispatch.ts";
 import { budgetOf, withJournal } from "../../core/test/journal-store.ts";
-import { account, askedForA, bound, composeRead, data, get, opened, type Overrides, post, probeOn, run, signedInAt, signIn, started, tokenIn, waitFor } from "./chrome.ts";
+import { account, askedForA, bound, composeRead, data, get, opened, type Overrides, post, printSamplesAtTheEnd, probeOn, run, signedInAt, signIn, started, tokenIn, waitFor } from "./chrome.ts";
 
 const send = {
   name: "message_send",
@@ -218,6 +218,8 @@ const unknownOnce = {
   effects: 1,
   sends: 1,
 } as const;
+
+printSamplesAtTheEnd();
 
 describe("the dispatcher over the Chrome executor", () => {
   test("a write whose header needs an HttpOnly cookie is released as not sent, names the header in its tool result, its two reads stay charged, and the site sees no send", async () => {

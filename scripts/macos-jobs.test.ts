@@ -109,3 +109,24 @@ test("a new push replaces the run of a pull request, and no other run replaces t
   expect(new Set([1, 2, 3].map((request) => of("pull_request", 1, 440, 1, request))).size).toBe(3);
   expect(of("pull_request", 1, 440, 1, 2)).toBe(of("pull_request", 2, 440, 1, 2));
 });
+
+const chromeSteps = /chrome-stable\.sh offline|e2e:(?:browser|executor|fixture)|coherence\/coherence\.ts/gu;
+
+test("a macOS job keeps Chrome off the internet before its Chrome suites, and never for the comparison with an ordinary Chrome", async () => {
+  const names = (await readdir(workflows)).filter((name) => name.endsWith(".yml")).sort();
+  const found = await Promise.all(
+    names.map(async (workflow) => {
+      const jobs = field(Bun.YAML.parse(await Bun.file(new URL(workflow, workflows)).text()), "jobs");
+      return Object.values(isObject(jobs) ? jobs : {}).flatMap((job) => {
+        const steps = field(job, "steps");
+        const runs = Array.isArray(steps) ? steps.map((step) => String(field(step, "run") ?? "")) : [];
+        const chrome = [...new Set(runs.join("\n").match(chromeSteps) ?? [])];
+        return String(field(job, "runs-on")).includes("macos") && chrome.length > 0 ? [{ name: field(job, "name"), chrome }] : [];
+      });
+    }),
+  );
+  expect(found.flat()).toEqual([
+    { name: "platform macos-latest", chrome: ["chrome-stable.sh offline", "e2e:browser", "e2e:executor", "e2e:fixture"] },
+    { name: "coherence macos-latest", chrome: ["coherence/coherence.ts"] },
+  ]);
+});

@@ -1,3 +1,4 @@
+import { afterAll } from "bun:test";
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -73,7 +74,7 @@ export const started = (directory: string, inFlight?: number) =>
 export class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {
   step: Schema.String,
   waitedMs: Schema.Number,
-  diagnosis: Schema.optionalKey(Schema.Struct({ sample: Schema.String, version: Schema.String })),
+  version: Schema.optionalKey(Schema.String),
 }) {}
 
 const stalled = (step: string, since: number) => Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.fail(new Stalled({ step, waitedMs: now - since })));
@@ -113,26 +114,28 @@ export const after = <A, E>(browser: Generation, sessionId: string, trigger: Eff
 
 const callGraphOf = (report: string) => report.slice(Math.max(0, report.indexOf("Call graph:"))).split("\n").slice(0, 200).join("\n");
 
-const sampled = (pid: number) =>
-  process.platform !== "darwin" || Bun.which("sample") === null
-    ? Effect.succeed("no sample on this platform")
-    : Effect.orElseSucceed(
-        Effect.tryPromise(async () => {
-          const child = Bun.spawn(["sample", String(pid), "0", "-mayDie", "-file", "/dev/stdout"], { stdout: "pipe", stderr: "ignore", timeout: 3_000, killSignal: "SIGKILL" });
-          const [report] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-          return child.signalCode === null ? callGraphOf(report) : `no report within 3 s: ${report}`;
-        }),
-        () => "sample failed to run",
-      );
+const sampleWithin = Duration.minutes(3);
 
-const diagnosisOf = (browser: Generation) =>
-  Effect.all({
-    sample: sampled(browser.pid),
-    version: Effect.match(browser.call("Browser.getVersion", undefined, undefined, Duration.seconds(2)), {
-      onFailure: (failure) => `no answer within 2 s: ${failure._tag}`,
-      onSuccess: (version) => `answered: ${JSON.stringify(version)}`,
-    }),
+const samples: Array<Promise<string>> = [];
+
+const sampleOf = async (pid: number) => {
+  const child = Bun.spawn(["sample", String(pid), "1", "-mayDie", "-file", "/dev/stdout"], { stdout: "pipe", stderr: "ignore", timeout: Duration.toMillis(sampleWithin), killSignal: "SIGKILL" });
+  const [report] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  return `sample of Chrome ${pid}:\n${child.signalCode === null ? callGraphOf(report) : `no report within ${Duration.format(sampleWithin)}: ${report}`}`;
+};
+
+export const printSamplesAtTheEnd = () =>
+  afterAll(async () => {
+    for (const sample of samples.splice(0)) console.log(await sample);
+  }, Duration.toMillis(sampleWithin) + 10_000);
+
+const versionAnswer = (browser: Generation) => {
+  if (process.platform === "darwin") samples.push(sampleOf(browser.pid).catch((error) => `sample of Chrome ${browser.pid} failed to run: ${error}`));
+  return Effect.match(browser.call("Browser.getVersion", undefined, undefined, Duration.seconds(2)), {
+    onFailure: (failure) => `no answer within 2 s: ${failure._tag}`,
+    onSuccess: (version) => `answered: ${JSON.stringify(version)}`,
   });
+};
 
 const diagnosed =
   (browser: Generation) =>
@@ -141,10 +144,7 @@ const diagnosed =
       effect,
       (error): error is Stalled => error instanceof Stalled,
       (stalled) =>
-        Effect.flatMap(diagnosisOf(browser), (diagnosis) => {
-          console.log(`Stalled at ${stalled.step}\nBrowser.getVersion: ${diagnosis.version}\nsample of Chrome ${browser.pid}:\n${diagnosis.sample}`);
-          return Effect.fail(new Stalled({ step: stalled.step, waitedMs: stalled.waitedMs, diagnosis }));
-        }),
+        Effect.flatMap(versionAnswer(browser), (version) => Effect.fail(new Stalled({ step: stalled.step, waitedMs: stalled.waitedMs, version }))),
     );
 
 const attachedTo = (browser: Generation, origin: string, targetId: string, prepared: (sessionId: string) => Effect.Effect<void, unknown>) =>
