@@ -431,16 +431,17 @@ describe("a person who repairs an account", () => {
 
   const until600 = Date.now() + 600_000;
 
-  const reports: { readonly [name: string]: readonly [SignInReport | "no answer", string] } = {
+  const reports: { readonly [name: string]: readonly [SignInReport | "no answer" | "silent Chrome", string] } = {
     "no subject": [{ _tag: "NoSubject" }, "AccountIdentityUnverified"],
     "a checkpoint": [{ _tag: "Checkpoint" }, "AccountCheckpoint"],
     "429": [{ _tag: "Throttled", until: until600, untilOrigin: "provider" }, "Cooldown"],
     "a denial": [{ _tag: "Denied" }, "RequestDenied"],
     "a changed site": [{ _tag: "Changed" }, "UpstreamChanged"],
     "no answer": ["no answer", "SessionUnavailable"],
+    "a silent Chrome": ["silent Chrome", "SessionUnavailable"],
   };
 
-  test("gets the class of what the site answered, and nothing changes: no subject, a checkpoint, 429, a denial, a changed site, no answer and a person of another scope", async () => {
+  test("gets the class of what the site answered, and nothing changes: no subject, a checkpoint, 429, a denial, a changed site, no answer, a silent Chrome and a person of another scope", async () => {
     const { root, engine, browser, account } = await withAnn("reports");
     const state = async () => ({ row: await rowOf(root, account), list: await engine.list(), identity: inFenceFile(root, "SELECT account, scope, subject, label, folder FROM identity") });
     const before = await state();
