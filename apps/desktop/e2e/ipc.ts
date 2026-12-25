@@ -61,6 +61,7 @@ export type MockedShell = {
   access: Access;
   grants: Readonly<Record<string, Grant>>;
   unreadableGrants: readonly string[];
+  interrupting: readonly string[];
   storage: Stored;
   tools: readonly Installed[];
   results: Readonly<Record<string, Json>>;
@@ -121,6 +122,8 @@ const answers: Readonly<Record<string, unknown>> = {
   "status show": { version: "0.1.0" },
   "client group": { id: "claude-desktop", label: "Claude Desktop", desktopControl: true },
 };
+
+const interrupt = { _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: 104 }] };
 
 const isSave = (payload: unknown): payload is { readonly grant: Grant; readonly expectedRevision: string } => typeof payload === "object" && payload !== null && "grant" in payload && "expectedRevision" in payload;
 
@@ -403,7 +406,8 @@ const reply = (body: unknown, connection: number) => {
     window.ownmcpShell.requests.push(tag);
     const value = answerOf(tag, "payload" in request ? request.payload : undefined);
     if (value === undefined) continue;
-    const exit = typeof value === "object" && value !== null && "refused" in value ? { _tag: "Failure", cause: [{ _tag: "Fail", error: value.refused }] } : { _tag: "Success", value };
+    const answered = typeof value === "object" && value !== null && "refused" in value ? { _tag: "Failure", cause: [{ _tag: "Fail", error: value.refused }] } : { _tag: "Success", value };
+    const exit = window.ownmcpShell.interrupting.includes(tag) ? interrupt : answered;
     const send = () => answer({ _tag: "Exit", requestId: request.id, exit });
     if (window.ownmcpShell.holding.includes(tag)) held = [...held, { tag, send }];
     else send();
@@ -467,6 +471,7 @@ window.ownmcpShell = {
   profiles: [{ id: "claude-desktop", label: "Claude Desktop", desktopControl: false }],
   grants: {},
   unreadableGrants: [],
+  interrupting: [],
   storage: { shown: null, unread: null, keeps: {}, refusals: {} },
   failing: null,
   settling: null,

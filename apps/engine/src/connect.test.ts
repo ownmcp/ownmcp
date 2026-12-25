@@ -735,7 +735,7 @@ describe("a sign-in and its engine", () => {
     browser.signsIn("ann");
     const closing = gate();
     browser.script.closing = closing;
-    const following = engine.follow(attempt, "waiting").then(() => "ended", () => "ended");
+    const following = engine.follow(attempt, "waiting");
     await Bun.sleep(200);
     const stopping = engine.stop();
     const follow = await within(following, 1_000);
@@ -746,7 +746,7 @@ describe("a sign-in and its engine", () => {
     const open = browser.openWindows();
     const again = await startedOn(root, browser);
     expect({ follow, held, open, left: await leaves(root, [], undefined), list: await again.list(), receipt: await again.follow(attempt) }).toEqual({
-      follow: "ended",
+      follow: { error: "OutcomeUnknown" },
       held: 1,
       open: 0,
       left: { folders: [], stores: [], keys: [], rows: [0, 0] },
