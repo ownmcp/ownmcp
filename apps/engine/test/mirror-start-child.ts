@@ -15,6 +15,7 @@ import { makeReclaimer, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
 import { open } from "@ownmcp/mirror/store";
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
+import { layerAccountRegistry } from "../src/account-registry.ts";
 import { AccountRegistry, unreadRegistry } from "../src/accounts.ts";
 import { openFence, reclaimSecret, storesFor } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
@@ -23,13 +24,13 @@ import { fileCredentials, joined, journalServicesAt, marker, markerIn, migration
 
 const [root, step, named, halt = "none", chosen] = Bun.argv.slice(2);
 const account = named ?? "a";
-const steps = ["seed", "connect", "renew", "rotate", "erase", "copy", "reclaim", "check", "clean"] as const;
+const steps = ["enrol", "seed", "connect", "renew", "rotate", "erase", "copy", "reclaim", "check", "stored", "clean"] as const;
 if (root === undefined || !steps.some((known) => known === step)) {
   process.stderr.write(`usage: bun mirror-start-child.ts <installation> ${steps.join("|")} [account] [halt step] [selection id]\n`);
   process.exit(2);
 }
 
-const accounts = step === "seed" && named !== undefined ? named.split(",") : ["a", "b"];
+const accounts = (step === "enrol" || step === "seed" || step === "stored" || step === "clean") && named !== undefined ? named.split(",") : ["a", "b"];
 const layout = mirrorLayout(root);
 
 const kill = () => {
@@ -45,7 +46,10 @@ const killed = Effect.sync(kill);
 
 const oldKey: CredentialRef = { purpose: "mirror", account: "a", generation: "g1" };
 const newKey: CredentialRef = { purpose: "mirror", account: "a", generation: "g2" };
-const refs: ReadonlyArray<CredentialRef> = [oldKey, newKey, { purpose: "mirror", account: "b", generation: "g1" }, { purpose: "mirror", account: "b", generation: "g2" }, ...["fence", "dispatch", "settings"].map((name) => ({ purpose: "journal", account: name, generation: "0" }) as const)];
+const refs: ReadonlyArray<CredentialRef> = [
+  ...accounts.flatMap((account) => ["g1", "g2"].map((generation) => ({ purpose: "mirror", account, generation }) as const)),
+  ...["fence", "dispatch", "settings"].map((name) => ({ purpose: "journal", account: name, generation: "0" }) as const),
+];
 
 const tagOf = (ref: CredentialRef) => Effect.map(Effect.flatMap(Credentials, (credentials) => credentials.lookup(ref)), (looked) => looked._tag);
 
@@ -64,6 +68,21 @@ const checked = Effect.gen(function* () {
     rotations: (yield* fence.rotations).map((row) => row.account),
   };
 });
+
+const enrolled = Effect.flatMap(AccountRegistry, (registry) =>
+  Effect.forEach(accounts, (account) => Effect.flatMap(registry.enrol(account, "not-installed", "several"), (publication) => (publication._tag === "Done" ? Effect.void : Effect.die(publication))), { discard: true }),
+).pipe(Effect.provide(layerAccountRegistry(root)), Effect.orDie);
+
+const stored = Effect.map(
+  Effect.forEach(accounts, (account) =>
+    Effect.gen(function* () {
+      const key = yield* tagOf({ purpose: "mirror", account, generation: "g1" });
+      const store = existsSync(layout.fileOf(account, "g1"));
+      return [account, { key, store, marker: key === "Found" && store ? yield* markerIn(root, account, "g1") : undefined }] as const;
+    }),
+  ),
+  (entries) => Object.fromEntries(entries),
+);
 
 const cleaned = Effect.forEach(refs, (ref) => Effect.map(Effect.flatMap(Credentials, (credentials) => credentials.remove(ref)), (removed) => removed._tag));
 
@@ -171,6 +190,8 @@ const interrupted = Effect.gen(function* () {
   }
 });
 
-const work = step === "check" ? Effect.map(checked, (report) => writeSync(1, `${JSON.stringify(report)}\n`)) : step === "clean" ? Effect.map(cleaned, (removed) => writeSync(1, `${JSON.stringify(removed)}\n`)) : step === "seed" ? seed : step === "connect" ? Effect.orDie(connected) : step === "renew" ? Effect.orDie(renewed) : step === "copy" ? held : interrupted;
+const told = <A, E, R>(report: Effect.Effect<A, E, R>) => Effect.map(report, (value) => void writeSync(1, `${JSON.stringify(value)}\n`));
+
+const work = step === "check" ? told(checked) : step === "stored" ? told(stored) : step === "clean" ? told(cleaned) : step === "seed" ? seed : step === "enrol" ? enrolled : step === "connect" ? Effect.orDie(connected) : step === "renew" ? Effect.orDie(renewed) : step === "copy" ? held : interrupted;
 
 await Effect.runPromise(work.pipe(Effect.scoped, Effect.provide(process.env["OWNMCP_START_CREDENTIALS"] === "system" ? systemServices : servicesAt(root))));
