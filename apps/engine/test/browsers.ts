@@ -1012,9 +1012,9 @@ describe("the sign-in window of an account", () => {
     await evaluateIn(generation, page, `fetch("/open/sign-in").then(({ status }) => status)`);
   };
 
-  const sessionInWindow = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }, account = "a") => {
-    await settles(async () => (await evaluateIn(generation, page, "location.origin")) === site.origin, "The page of the sign-in window");
-    await evaluateIn(generation, page, `fetch("/session", { method: "POST", body: JSON.stringify({ account: ${JSON.stringify(account)} }) }).then(({ status }) => status)`);
+  const sessionInWindow = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }, account = "a", shown = site.origin) => {
+    await settles(async () => (await evaluateIn(generation, page, "location.origin")) === shown, "The page of the sign-in window");
+    await evaluateIn(generation, page, `fetch(${JSON.stringify(`${site.origin}/session`)}, { method: "POST", mode: "no-cors", credentials: "include", body: JSON.stringify({ account: ${JSON.stringify(account)} }) }).then(({ type }) => type)`);
   };
 
   const signInFromAway = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }) => {
@@ -1489,11 +1489,11 @@ describe("the sign-in window of an account", () => {
     const { close, signedIn } = await opened(engine, site);
     const { executable } = await Effect.runPromise(locate);
     const known = await pagesIn(signedIn.generation);
-    children.push(Bun.spawn([executable, `--user-data-dir=${accountLayout(engine.root, "a").profile}`, "--profile-directory=Profile 1", "--no-first-run", "--no-default-browser-check", `${site.origin}/next`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
+    children.push(Bun.spawn([executable, `--user-data-dir=${accountLayout(engine.root, "a").profile}`, "--profile-directory=Profile 1", "--no-first-run", "--no-default-browser-check", `${site.origin}/`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
     const added = async () => (await pagesIn(signedIn.generation)).find((targetId) => !known.includes(targetId));
     await settles(async () => (await added()) !== undefined, "The window of the second profile");
     const other = { generation: signedIn.generation, page: (await added()) ?? "" };
-    await sessionInWindow(site, other, "b");
+    await sessionInWindow(site, other, "b", readsBeside && opened === windowInOwnChrome ? site.secondOrigin : site.origin);
     return { close, signedIn, other };
   };
 
