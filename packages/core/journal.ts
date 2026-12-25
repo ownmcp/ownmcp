@@ -1,5 +1,5 @@
-import { Clock, Context, Effect, Option, Schema } from "effect";
-import { SqlClient } from "effect/sql";
+import { Clock, Context, Effect, Latch, Option, Schema } from "effect";
+import { SqlClient, type SqlError } from "effect/sql";
 import { AttemptRecord } from "@ownmcp/contracts/attempt";
 import type { Origin } from "@ownmcp/contracts/errors";
 import { LimitKey } from "@ownmcp/contracts/settings";
@@ -714,13 +714,35 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
     }),
   );
 
+  let cooledDown = Latch.makeUnsafe();
+
+  const announced = Effect.sync(() => {
+    const before = cooledDown;
+    cooledDown = Latch.makeUnsafe();
+    before.openUnsafe();
+  });
+
   const coolDownIn = (account: string, origin: string, { until, untilOrigin }: Cooldown) =>
-    sql`INSERT INTO cooldown (account, origin, until, until_origin) VALUES (${account}, ${origin}, ${until}, ${untilOrigin})
-      ON CONFLICT (account, origin) DO UPDATE SET until = excluded.until, until_origin = excluded.until_origin WHERE excluded.until > cooldown.until`;
+    Effect.tap(sql`INSERT INTO cooldown (account, origin, until, until_origin) VALUES (${account}, ${origin}, ${until}, ${untilOrigin})
+      ON CONFLICT (account, origin) DO UPDATE SET until = excluded.until, until_origin = excluded.until_origin WHERE excluded.until > cooldown.until`, () => announced);
 
   const coolDown = (account: string, origin: string, cooldown: Cooldown) => Effect.asVoid(coolDownIn(account, origin, cooldown));
 
   const cooled = (account: string, origin: string) => Effect.flatMap(Clock.currentTimeMillis, (now) => cooling({ account, origin, effect: "read" }, now));
+
+  const longestCooldown = (accounts: ReadonlyArray<string>) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      Effect.map(
+        sql<{ readonly until: number; readonly until_origin: Origin }>`SELECT until, until_origin FROM cooldown WHERE account IN (SELECT value FROM json_each(${JSON.stringify(accounts)})) AND until > ${now} ORDER BY until DESC LIMIT 1`,
+        ([row]): Cooldown | undefined => (row === undefined ? undefined : { until: row.until, untilOrigin: row.until_origin }),
+      ),
+    );
+
+  const cooldownAfter = (accounts: ReadonlyArray<string>, after: number): Effect.Effect<Cooldown, SqlError.SqlError> =>
+    Effect.suspend(() => {
+      const changed = cooledDown;
+      return Effect.flatMap(longestCooldown(accounts), (found) => (found !== undefined && found.until > after ? Effect.succeed(found) : Effect.andThen(changed.await, cooldownAfter(accounts, after))));
+    });
 
   const takeOver = (account: string, former: ReadonlyArray<string>) =>
     sql.withTransaction(
@@ -809,7 +831,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       (rows) => rows.map(({ account, entity, epoch, open }) => ({ account, entity, epoch, open: open === 1 })),
     );
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

@@ -8,12 +8,13 @@ const proven = (proof: Proof): SignInReport => (proof._tag === "Subject" && proo
 
 const refused = (failure: ExecutorFailure): SignInReport | undefined => {
   if (failure._tag === "CeilingReached") return { _tag: "Changed" };
+  if (failure._tag === "CoolingDown") return { _tag: "Throttled", until: failure.until, untilOrigin: failure.untilOrigin };
   if (failure._tag !== "ProofFailed") return undefined;
   switch (failure.failure._tag) {
     case "Throttled":
       return { _tag: "Throttled", until: failure.failure.until, untilOrigin: failure.failure.untilOrigin };
     case "Rejected":
-      return { _tag: rejections[failure.failure.error] };
+      return failure.failure.cooldown === undefined ? { _tag: rejections[failure.failure.error] } : { _tag: "Throttled", ...failure.failure.cooldown };
     case "Redirected":
     case "UpstreamChanged":
       return { _tag: "Changed" };
