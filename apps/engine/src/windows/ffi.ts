@@ -20,6 +20,7 @@ const open = () => {
     GetNamedPipeServerProcessId: { args: [u64, ptr], returns: i32 },
     OpenProcess: { args: [u32, i32, u32], returns: u64 },
     GetCurrentProcess: { args: [], returns: u64 },
+    LoadLibraryW: { args: [ptr], returns: u64 },
     LocalFree: { args: [u64], returns: u64 },
     lstrlenW: { args: [u64], returns: i32 },
     RtlMoveMemory: { args: [ptr, u64, u64], returns: FFIType.void },
