@@ -83,7 +83,12 @@ const world = async (root: string) => {
     pulls.set(number, { number, head: await git(remote, "rev-parse", branch), branch, repository: repo, base: String(field(body, "base")), state: "open", draft: field(body, "draft") === true, merged: false });
     return { number };
   };
-  const patch = async (url: string, body: unknown) => Object.assign(pulls.get(Number(url.split("/").at(-1))) ?? {}, body);
+  const patch = async (url: string, body: unknown) => {
+    const pull = pulls.get(Number(url.split("/").at(-1)));
+    const branch = await git(remote, "for-each-ref", "--format=%(refname)", `refs/heads/${pull?.branch}`);
+    if (branch === "") throw new GitHubError(`GitHub answered 422 for PATCH ${url}.`);
+    return Object.assign(pull ?? {}, body);
+  };
   const put = async (url: string, body: unknown) => {
     const pull = pulls.get(Number(/^repos\/ownmcp\/ownmcp\/pulls\/(\d+)\/merge$/u.exec(url)?.[1]));
     if (pull === undefined || pull.head !== field(body, "sha") || field(body, "merge_method") !== "squash") throw new GitHubError("GitHub answered 409.");
@@ -125,6 +130,14 @@ const fork = async (files: Files) => {
 };
 
 const both = () => [{ number: 1, head: first }, { number: 2, head: second }];
+const unanswered = (applied: boolean): Depot => ({
+  ...state.depot,
+  patch: async (url, body) => {
+    if (applied) await state.depot.patch(url, body);
+    throw new GitHubError("GitHub answered 502.");
+  },
+});
+const denyDeletes = (deny: boolean) => state.git(state.remote, "config", "receive.denyDeletes", String(deny));
 
 describe("building a train", () => {
   test("opens a draft that holds a merge of each head in order", async () => {
@@ -198,9 +211,10 @@ describe("building a train", () => {
     expect(await state.branches()).toEqual([]);
   });
 
-  test("refuses more than seven pull requests, none and the same one twice", async () => {
-    const eight = Array.from({ length: 8 }, (_, index) => ({ number: index + 1, head: first }));
-    for (const goes of [eight, [], [...both(), { number: 1, head: first }]]) await expect(build(state.depot, goes, day)).rejects.toThrow("Name 1 to 7 different pull requests.");
+  test("refuses more than twelve pull requests, none and the same one twice", async () => {
+    const thirteen = Array.from({ length: 13 }, (_, index) => ({ number: index + 1, head: first }));
+    for (const goes of [thirteen, [], [...both(), { number: 1, head: first }]]) await expect(build(state.depot, goes, day)).rejects.toThrow("Name 1 to 12 different pull requests.");
+    await expect(build(state.depot, thirteen.slice(1), day)).rejects.toThrow("unexpected request");
   });
 });
 
@@ -213,9 +227,29 @@ describe("landing a train", () => {
     await landBoth();
     expect(state.written).toEqual([1, 2].map(text).map(({ number, subject, body }) => ({ number, subject, body })));
     expect(await treeOf(state.remote, "main")).toBe(tree);
+    expect(state.printed).toContain(`main ${await state.main()} has the expected tree ${tree}.`);
     expect(state.pulls.get(440)?.state).toBe("closed");
     expect(await state.branches()).toEqual([]);
     expect(state.printed.filter((line) => /^#[12] [0-9a-f]{40} tree [0-9a-f]{40} \d{4}-/u.test(line))).toHaveLength(2);
+  });
+
+  test("says that every member landed when GitHub keeps the branch, and a close then deletes it", async () => {
+    await build(state.depot, both(), day);
+    await denyDeletes(true);
+    await expect(landBoth()).rejects.toThrow('Every member landed. Run "bun scripts/train.ts close 440", it closes the train and deletes its branch.');
+    expect(state.pulls.get(440)?.state).toBe("closed");
+    await denyDeletes(false);
+    await close(state.depot, 440);
+    expect(await state.branches()).toEqual([]);
+  });
+
+  test.each([true, false])("says that every member landed when GitHub gives an error for the close, applied: %p", async (applied) => {
+    await build(state.depot, both(), day);
+    await expect(land(unanswered(applied), 440, [text(1), text(2)])).rejects.toThrow("GitHub answered 502.\nEvery member landed.");
+    expect(state.printed).not.toContain("#440 is closed.");
+    await close(state.depot, 440);
+    expect(state.pulls.get(440)?.state).toBe("closed");
+    expect(await state.branches()).toEqual([]);
   });
 
   test.each<[string, () => unknown, string]>([
@@ -326,6 +360,22 @@ describe("landing a train", () => {
     expect(state.printed).toContain(`main moved: the landing gives the tree ${expected}, and the train was tested with ${tested}.`);
   });
 
+  test("says that every member landed when main moves right after the last one", async () => {
+    await build(state.depot, both(), day);
+    const put: Depot["put"] = async (url, body) => {
+      const answer = await state.depot.put(url, body);
+      if (state.written.length === 2) {
+        await state.git(join(root, "work"), "fetch", "-q", state.remote, "main");
+        await state.push("main", "FETCH_HEAD", { "other.txt": "other\n" });
+      }
+      return answer;
+    };
+    await expect(land({ ...state.depot, put }, 440, [text(1), text(2)])).rejects.toThrow('Every member landed. Run "bun scripts/train.ts close 440"');
+    await close(state.depot, 440);
+    expect(state.pulls.get(440)?.state).toBe("closed");
+    expect(await state.branches()).toEqual([]);
+  });
+
   test("names one tree only when main did not move", async () => {
     await build(state.depot, both(), day);
     await landBoth();
@@ -342,17 +392,6 @@ describe("landing a train", () => {
     expect(state.written).toEqual([]);
   });
 
-  test("cleans up in a second run when GitHub kept the branch", async () => {
-    await build(state.depot, both(), day);
-    await state.git(state.remote, "config", "receive.denyDeletes", "true");
-    await expect(landBoth()).rejects.toThrow();
-    await state.git(state.remote, "config", "receive.denyDeletes", "false");
-    await landBoth();
-    expect(state.written).toHaveLength(2);
-    expect(state.pulls.get(440)?.state).toBe("closed");
-    expect(await state.branches()).toEqual([]);
-  });
-
   test("stops after the first member when GitHub lands another tree", async () => {
     await build(state.depot, both(), day);
     state.change({ "surprise.txt": "surprise\n" });
@@ -365,7 +404,6 @@ describe("landing a train", () => {
 describe("closing a train", () => {
   const byTrain = (verdict: Verdict["state"], ...heads: readonly string[]) => heads.forEach((head) => state.verdicts.set(head, { state: verdict, summary: "Train #440: ci, dependency review and release succeeded on 2 pull requests." }));
   const afterClose = (...numbers: readonly number[]) => numbers.map((number) => ({ number, train: "closed" }));
-  const denyDeletes = (deny: boolean) => state.git(state.remote, "config", "receive.denyDeletes", String(deny));
 
   beforeEach(async () => {
     await build(state.depot, both(), day);
@@ -404,6 +442,23 @@ describe("closing a train", () => {
   ])("starts nothing again for a member that %s", async (_, change) => {
     change();
     await close(state.depot, 440);
+    expect(state.restarted).toEqual(afterClose(2));
+  });
+
+  test.each([true, false])("names each member that can be green when GitHub gives an error for the close, and goes on in a second run, applied: %p", async (applied) => {
+    await expect(close(unanswered(applied), 440)).rejects.toThrow("GitHub answered 502.\n#1 can still be green by #440.\n#2 can still be green by #440.\nRun the same command again, it goes on from here.");
+    expect(state.restarted).toEqual([]);
+    await close(state.depot, 440);
+    expect(state.restarted).toEqual(afterClose(1, 2));
+    expect(await state.branches()).toEqual([]);
+  });
+
+  test.each([
+    ["the status", "/status?per_page=100"],
+    ["the dependency review", "/dependency-review.yml/runs"],
+  ])("names the member when GitHub does not show %s of it after the close", async (_, part) => {
+    const get: Get = (url) => (url.includes(first) && url.includes(part) ? Promise.reject(new GitHubError("GitHub answered 502.")) : state.depot.get(url));
+    await expect(close({ ...state.depot, get }, 440)).rejects.toThrow("#1 can still be green by #440: GitHub answered 502.\nRun the same command again, it goes on from here.");
     expect(state.restarted).toEqual(afterClose(2));
   });
 
@@ -452,8 +507,9 @@ describe("closing a train", () => {
 
   test("names the branch when the remote is gone after the close", async () => {
     const patch: Depot["patch"] = async (url, body) => {
+      const answer = await state.depot.patch(url, body);
       await rename(state.remote, `${state.remote}.gone`);
-      return state.depot.patch(url, body);
+      return answer;
     };
     await expect(close({ ...state.depot, patch }, 440)).rejects.toThrow(`The branch train/${day}-1 is still there:`);
     expect(state.restarted).toEqual(afterClose(1, 2));
