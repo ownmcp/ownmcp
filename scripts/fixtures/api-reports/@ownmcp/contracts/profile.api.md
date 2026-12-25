@@ -7,6 +7,16 @@
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const ClosedProfile: Schema.Struct<{
+    readonly id: Schema.String;
+    readonly returning: Schema.$Array<Schema.String>;
+    readonly unread: Schema.$Array<Schema.String>;
+}>;
+
+// @public (undocumented)
+export type ClosedProfile = typeof ClosedProfile.Type;
+
+// @public (undocumented)
 export const defaultProfile = "default";
 
 // @public (undocumented)
