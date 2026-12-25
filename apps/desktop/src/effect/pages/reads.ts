@@ -1,7 +1,6 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Effect, Semaphore, Stream } from "effect";
 import { rereads, waitingText } from "$lib/current.ts";
-import { enginePhases } from "$lib/shell.ts";
 import { failureText, type Place } from "../catalog.ts";
 import { stoppedText } from "./lines.ts";
 
@@ -20,7 +19,7 @@ export const inTurn = <A>(effect: Effect.Effect<A, CatalogError>, place: Place):
   );
 
 export const rereading = <A>(read: Effect.Effect<A, CatalogError>, place: Place) =>
-  Stream.mapEffect(rereads(enginePhases), (phase): Effect.Effect<Reread<A>> => {
+  Stream.mapEffect(rereads, (phase): Effect.Effect<Reread<A>> => {
     if (waitingText(phase) !== null) return Effect.sync(() => ({ failure: null, at: Date.now() }));
     return phase === "stopped" ? Effect.sync(() => ({ failure: stoppedText, at: Date.now() })) : inTurn(read, place);
   });
