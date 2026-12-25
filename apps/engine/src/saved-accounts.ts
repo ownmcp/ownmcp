@@ -42,7 +42,9 @@ const firstGeneration = "g1";
 
 const withoutFolder = (error: CatalogError): CatalogError => (error._tag === "StorageFull" ? { ...error, store: "the mirror of a new account" } : error);
 
-const forgottenOn = (site: string, rows: ReadonlyArray<Registered>, identities: ReadonlyArray<{ readonly account: string }>) =>
+export const pauseNameOf = (site: string) => `site:${site}`;
+
+export const forgottenOn = (site: string, rows: ReadonlyArray<Registered>, identities: ReadonlyArray<{ readonly account: string }>) =>
   rows.flatMap((row) => (row.integration === site && row.held !== undefined && !isConnected(row) && !identities.some(({ account }) => account === row.account) ? [row.account] : []));
 
 type Moved = { readonly _tag: "Moved" };
@@ -160,7 +162,9 @@ export const layerSavedAccounts = (installation: string, table: ProcessTable = p
           if (row !== undefined) yield* created(account);
           const withdrawn = ended(account, left, (held) => held.withdrawn(attempt));
           const deleted = row === undefined ? forgottenOn(integration, rows, yield* fence.use((held) => held.identities)) : [];
-          if (deleted.length > 0) yield* Effect.mapError(journal.use((held) => held.takeOver(account, deleted)), storeLockedBy);
+          const site = pauseNameOf(integration);
+          const paused = (yield* Effect.mapError(journal.use((held) => held.longestCooldown([site])), storeLockedBy)) !== undefined;
+          if (paused || deleted.length > 0) yield* Effect.mapError(journal.use((held) => held.takeOver(account, [site, ...deleted])), storeLockedBy);
           const announced = yield* Effect.onError(fence.use((held) => (row === undefined ? held.claimed(attempt, person, accounts, label) : held.rejoined(attempt, account, number, person.scope))), () => withdrawn);
           if (announced === "taken") return moved;
           if (announced === "ended") return { _tag: "Ended" };
