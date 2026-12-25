@@ -39,6 +39,7 @@ const served = async <A, E>(file: string, program: (client: Client) => Effect.Ef
   const launched: [string, string][] = [];
   const configurator: Configurator = {
     profileIn: ({ id }) => Effect.succeed(entries[id]),
+    registration: () => Effect.succeed({ state: "unknown" }),
     connect: ({ client, profile, ready = Effect.void }) => Effect.as(ready, (launched.push([client.id, profile]), { state: "already_configured" as const, destination: "" })),
     undo: () => Effect.succeed({ state: "already_absent", destination: "" }),
     reconcile: Effect.void,

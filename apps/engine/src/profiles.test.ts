@@ -4,7 +4,7 @@ import promises from "node:fs/promises";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
-import { Deferred, Effect, Fiber, Layer, Option, Result, Stream } from "effect";
+import { DateTime, Deferred, Effect, Fiber, Layer, Option, Result, Stream } from "effect";
 import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
@@ -282,6 +282,49 @@ describe("grant storage", () => {
       }),
     );
     expect(seen).toEqual({ restored: true, connection: "ran" });
+  });
+
+  test.each<readonly [string, object]>([
+    ["a profile that is new", { ...closedStore, profiles: [{ id: "default", desktopControl: true }], grants: [], chosen: {}, connected: {} }],
+    ["a profile that was closed before", closedStore],
+    ["a profile that was closed before and has an older answer", { ...closedStore, profiles: [{ id: "default", desktopControl: true }, { id: "work", label: "Codex", usedAt: "2026-12-01T09:30:00.000Z", answeredAt: "2026-12-01T09:31:00.000Z", desktopControl: true, disconnected: true }] }],
+  ])("a connect that fails after an answer leaves %s as it was, in the engine and in the file", async (_, store) => {
+    const file = storeWith(store);
+    const whole = Effect.flatMap(Profiles, (profiles) => Effect.map(Effect.all([profiles.all, profiles.grant(stdio("work")), stateIn]), (all) => JSON.parse(JSON.stringify(all))));
+    const seen = await opened(
+      file,
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        const before = yield* whole;
+        let trial: unknown;
+        yield* Effect.result(
+          tried(profiles, "claude-code", (ready) =>
+            Effect.gen(function* () {
+              yield* ready;
+              yield* profiles.used("work", Option.some("claude-code"));
+              yield* profiles.answered("work");
+              trial = Option.map(yield* profiles.find("work"), ({ label, answeredAt }) => [label, answeredAt !== undefined && DateTime.formatIso(answeredAt) > "2026-12-02"]);
+              return yield* failed;
+            }),
+          ),
+        );
+        return { before, trial, after: yield* whole };
+      }),
+    );
+    expect({ ...seen, file: await opened(file, whole) }).toEqual({ before: seen.before, trial: Option.some(["claude-code", true]), after: seen.before, file: seen.before });
+  });
+
+  test("a connect that fails keeps the answer that another assistant got on its open profile", async () => {
+    const seen = await opened(
+      storeWith(withoutGrants),
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        yield* profiles.open("work", "codex-cli");
+        yield* Effect.result(tried(profiles, "claude-code", (ready) => Effect.andThen(Effect.andThen(ready, profiles.answered("work")), failed)));
+        return Option.map(yield* profiles.find("work"), ({ answeredAt, disconnected = false }) => ({ answered: answeredAt !== undefined, disconnected }));
+      }),
+    );
+    expect(seen).toEqual(Option.some({ answered: true, disconnected: false }));
   });
 
   test("a profile that was closed stays closed in the file until its connect succeeds, so an engine that stops before leaves no access", async () => {
