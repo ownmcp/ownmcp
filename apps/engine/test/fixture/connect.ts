@@ -591,6 +591,79 @@ describe("a sign-in that the engine notices", () => {
     expect(await signsInAt(world, await world.engine.start({ account }), "account=b")).toEqual({ error: "AccountIdentityMismatch" });
   }, 120_000);
 
+  test("gets one request when the site answers it with a 429 beside the window: the person closes the window, and the next sign-in opens none", async () => {
+    const seen = await behindFront(async (front) => {
+      const { engine, watch, windowOf, closes } = await worldAt("pause-add", frontOrigin);
+      let probes = 0;
+      const limited: Rule = { matches: asksSession, answer: () => ((probes += 1), new Response(null, { status: 429, headers: { "retry-after": "600" } })) };
+      return front.during(limited, async () => {
+        const attempt = await engine.start({ integration });
+        const at = await windowOf(attempt);
+        await evaluateIn(at, `void (location.href = "/next")`);
+        const told = await until(async () => "cooldown" in (await engine.follow(attempt)));
+        const end = stateOf(await closes(attempt, at));
+        const starts = watch.watched().length;
+        const next = stateOf(await engine.send({ integration }));
+        return { told, end, next, probes, starts: watch.watched().length - starts };
+      });
+    });
+    expect(seen).toEqual({ told: true, end: "Cooldown", next: "Cooldown", probes: 1, starts: 0 });
+  }, 120_000);
+
+  test("opens no window when the site answers the check before it with a 429, and the Chrome that reads for the account stays", async () => {
+    const seen = await behindFront(async (front) => {
+      const { engine, watch, added, call } = await worldAt("pause-repair", frontOrigin);
+      const { account } = await added();
+      await call("whoami", account);
+      const starts = watch.watched().length;
+      const limited: Rule = { matches: asksSession, answer: () => new Response(null, { status: 429, headers: { "retry-after": "600" } }) };
+      const end = await front.during(limited, async () => stateOf(await engine.ends(await engine.start({ account }))));
+      return { end, next: stateOf(await engine.send({ account })), call: await call("whoami", account), starts: watch.watched().length - starts, reads: watch.watched().at(-1)?.stopped === false };
+    });
+    expect(seen).toEqual({ end: "Cooldown", next: "Cooldown", call: "Cooldown", starts: 0, reads: true });
+  }, 120_000);
+
+  test("opens no window when a running call gets a 429 after the check before the window", async () => {
+    const reading = versionHeld(1, "before");
+    const seen = await behindFront(async (front) => {
+      const { engine, watch, added, call } = await worldAt("pause-late", frontOrigin, undefined, { intercept: reading.intercept });
+      const { account } = await added();
+      await call("whoami", account);
+      const starts = watch.watched().length;
+      const site = gate();
+      const limited: Rule = {
+        matches: (_, url) => url.pathname === "/api/conversations/c-1",
+        answer: async () => {
+          await Effect.runPromise(site.wait);
+          return new Response(null, { status: 429, headers: { "retry-after": "600" } });
+        },
+      };
+      const looked = Promise.withResolvers<void>();
+      const signedOut: Rule = {
+        matches: asksSession,
+        answer: () => {
+          reading.arm();
+          looked.resolve();
+          return new Response(null, { status: 401 });
+        },
+      };
+      return front.during(limited, async () => {
+        const calling = call("get_conversation", account, { id: "c-1" });
+        await site.reached;
+        return front.during(signedOut, async () => {
+          const attempt = await engine.start({ account });
+          await (process.platform === "darwin" ? reading.reached : looked.promise);
+          await Bun.sleep(1_000);
+          site.open();
+          const answer = await calling;
+          reading.open();
+          return { answer, end: stateOf(await engine.ends(attempt)), starts: watch.watched().length - starts };
+        });
+      });
+    });
+    expect(seen).toEqual({ answer: "Cooldown", end: "Cooldown", starts: 0 });
+  }, 120_000);
+
   test("is asked for in a tab that nobody sees: one window is on the screen during a check, and a click on its cross cancels the sign-in", async () => {
     const seen = await behindFront(async (front) => {
       const { engine, windowOf, closes } = await worldAt("noticed-hidden", frontOrigin, recipes);
