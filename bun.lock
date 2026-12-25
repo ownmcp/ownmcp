@@ -78,6 +78,13 @@
         "effect": "4.2.0",
       },
     },
+    "packages/bridge-sdk": {
+      "name": "@ownmcp/bridge-sdk",
+      "version": "0.0.0",
+      "dependencies": {
+        "effect": "4.2.0",
+      },
+    },
     "packages/browser": {
       "name": "@ownmcp/browser",
       "version": "0.0.0",
@@ -298,6 +305,8 @@
     "@npmcli/run-script": ["@npmcli/run-script@11.0.1", "", { "dependencies": { "@npmcli/node-gyp": "^6.0.0", "@npmcli/package-json": "^8.0.1", "@npmcli/promise-spawn": "^10.0.0", "node-gyp": "^13.0.0", "proc-log": "^7.0.0" } }, "sha512-8A6ICbU8FBUd5a1jPlCozJj5HDF3MaYUbIIM0K57QcKaZcK/9vTuYf+ME+ThzaMO5XAxhvrAQRO4zL+/fEt98A=="],
 
     "@ownmcp/actions": ["@ownmcp/actions@workspace:packages/actions"],
+
+    "@ownmcp/bridge-sdk": ["@ownmcp/bridge-sdk@workspace:packages/bridge-sdk"],
 
     "@ownmcp/browser": ["@ownmcp/browser@workspace:packages/browser"],
 
