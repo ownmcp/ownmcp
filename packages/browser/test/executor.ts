@@ -687,6 +687,32 @@ describe("the Chrome executor against the fixture site", () => {
     );
     expect(observed).toEqual({ passed: { failure: "ReplyLost" }, afterPassed: { proofs: 1, sends: 0 }, open: { status: 201 }, sends: 1 });
   }, 60_000);
+
+  test("B5: a write that waits for a free connection until its send deadline has passed sends no mutation, and the same write with a later deadline sends one", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, page, executor } = yield* signedIn;
+        const token = yield* Effect.flatMap(executor.read(composeRead("c-1")), tokenIn);
+        const request = post("message.send", "/api/conversations/c-1/messages", { text: "hello", token }, { cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "raw" } } });
+        const sends = Effect.map(site.count("send"), ({ requests }) => requests);
+        const connectionsTaken = page.evaluate(`globalThis.taken = new AbortController(); Promise.all(Array.from({ length: 6 }, () => fetch("/api/stream", { signal: taken.signal }))).then((held) => (globalThis.held = held).length)`);
+        const waiting = (deadline: number) =>
+          Effect.gen(function* () {
+            let checks = 0;
+            const unpaused = Effect.suspend(() => ((checks += 1) === 2 ? Effect.asVoid(Effect.orDie(connectionsTaken)) : Effect.void));
+            const writing = yield* Effect.forkChild(outcome(executor.write({ ...request, notAfter: Date.now() + deadline, unpaused })));
+            yield* Effect.sleep(Duration.seconds(6));
+            const before = yield* sends;
+            yield* page.evaluate("taken.abort()");
+            const result = yield* Fiber.join(writing);
+            yield* Effect.sleep(Duration.seconds(1));
+            return { before, result, after: yield* sends };
+          });
+        return { passed: yield* waiting(5_000), open: yield* waiting(60_000) };
+      }),
+    );
+    expect(observed).toEqual({ passed: { before: 0, result: { failure: "ReplyLost" }, after: 0 }, open: { before: 0, result: { status: 201 }, after: 1 } });
+  }, 60_000);
 });
 
 const openCounts = (site: FixtureSite["Service"]) =>

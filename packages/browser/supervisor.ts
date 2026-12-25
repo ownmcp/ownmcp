@@ -43,7 +43,7 @@ export type Options<E> = {
   readonly firstAnswer?: Duration.Duration;
   readonly inFlight?: number;
   readonly table?: Effect.Effect<ReadonlyArray<Row>, SetupFailed>;
-  readonly steps?: StopSteps;
+  readonly steps?: Effect.Effect<StopSteps>;
 };
 
 export const inFlightLimit = 1024;
@@ -258,7 +258,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
     yield* writeRecord(layout, { pid: launched.pid, created, profile: layout.profile });
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
-        const result = yield* stopBrowser(launched, profileReleased(layout), options.steps);
+        const result = yield* stopBrowser(launched, profileReleased(layout), yield* options.steps ?? Effect.succeed(stopSteps));
         yield* Deferred.succeed(stopped, result);
         if (result.resolved) yield* removeRecord(layout);
       }),
