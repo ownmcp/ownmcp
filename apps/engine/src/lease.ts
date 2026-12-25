@@ -8,7 +8,7 @@ import { processTable } from "@ownmcp/browser/processes";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, resetProfiles, settledRows } from "@ownmcp/browser/profile";
 import { type Generation, generation, type Options, type Place, type StopSteps, stopSteps } from "@ownmcp/browser/supervisor";
 import { markOf } from "@ownmcp/core/account";
-import { type Executor, type ExecutorFailure, type Identity, isSilent, type LeaseFailure, ReplyLost, SessionUnavailable } from "@ownmcp/core/executor";
+import { AccountPaused, type Executor, type ExecutorFailure, type Identity, isSilent, type LeaseFailure, ReplyLost, SessionUnavailable } from "@ownmcp/core/executor";
 import { said } from "@ownmcp/core/log";
 import { compileRecipe } from "@ownmcp/core/recipe";
 import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
@@ -62,6 +62,8 @@ const recoverWithin = Duration.seconds(1);
 const answerWithin = Duration.seconds(5);
 
 const firstAnswer = Duration.seconds(20);
+
+const secondAnswer = Duration.seconds(30);
 
 const silentSteps: StopSteps = { ...stopSteps, close: Duration.seconds(1), terminate: Duration.seconds(1) };
 
@@ -416,7 +418,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           return yield* instrument(account, launched);
         }).pipe(Scope.provide(scope), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-      const started = (account: string, made: Deferred.Deferred<Chrome, LeaseFailure>) =>
+      const started = (account: string, made: Deferred.Deferred<Chrome, LeaseFailure>, answersWithin: Duration.Duration) =>
         Effect.gen(function* () {
           const unavailable = new SessionUnavailable({ account });
           if (tabPlace === undefined) return yield* unavailable;
@@ -425,7 +427,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const scope = yield* Scope.fork(beside, "sequential");
           return yield* Effect.gen(function* () {
             let steps: StopSteps = stopSteps;
-            const chrome = yield* Effect.mapError(launchedIn(scope, account, layout, tabPlace.place, anonymous, { firstAnswer, steps: Effect.sync(() => steps) }), (failure) => (failure._tag === "ChromeMissing" ? unavailable : failure));
+            const chrome = yield* Effect.mapError(launchedIn(scope, account, layout, tabPlace.place, anonymous, { firstAnswer: answersWithin, steps: Effect.sync(() => steps) }), (failure) => (failure._tag === "ChromeMissing" ? unavailable : failure));
             const retired = yield* Effect.cached(
               Effect.uninterruptible(
                 Effect.andThen(
@@ -487,11 +489,26 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
 
       const isMarked = (account: string) => Effect.map(Effect.orElseSucceed(registry.known, () => []), (rows) => markOf(rows.find((row) => row.account === account)?.held) !== undefined);
 
-      const isStopped = (account: string) => Effect.flatMap(candidates.current, (signingIn) => (signingIn.some((held) => held.account === account) ? Effect.succeed(false) : isMarked(account)));
+      const isPaused = (account: string) => Effect.map(Effect.orElseSucceed(source.known, () => []), (rows) => rows.some((row) => row.account === account && row.state === "paused"));
+
+      const isSigningIn = (account: string) => Effect.map(candidates.current, (signingIn) => signingIn.some((held) => held.account === account));
+
+      const isStopped = (account: string) => Effect.flatMap(isSigningIn(account), (signingIn) => (signingIn ? Effect.succeed(false) : isMarked(account)));
+
+      const isClosed = (account: string) => barred(account) || (windows.has(account) && readable(account) === undefined);
+
+      const startedAgain = (account: string, made: Deferred.Deferred<Chrome, LeaseFailure>) =>
+        Effect.gen(function* () {
+          const paused = (yield* isPaused(account)) && !(yield* isSigningIn(account));
+          const stopped = yield* isStopped(account);
+          if (paused) return yield* new AccountPaused({ account });
+          if (stopped || isClosed(account) || (yield* Deferred.isDone(stopping))) return yield* new SessionUnavailable({ account });
+          return yield* started(account, made, secondAnswer);
+        });
 
       const chromeOf = (account: string, since: number): Effect.Effect<Chrome, LeaseFailure> =>
         Effect.flatMap(isStopped(account), (stopped) => {
-          if (barred(account) || (windows.has(account) && readable(account) === undefined)) return Effect.fail(new SessionUnavailable({ account }));
+          if (isClosed(account)) return Effect.fail(new SessionUnavailable({ account }));
           const next = Effect.flatMap(leaving.over(account, since), (over) => (over ? chromeOf(account, since) : Effect.fail(new SessionUnavailable({ account }))));
           if (leaving.has(account)) return next;
           const known = chromes.get(account);
@@ -504,7 +521,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           if (stopped) return Effect.fail(new SessionUnavailable({ account }));
           const made = Deferred.makeUnsafe<Chrome, LeaseFailure>();
           chromes.set(account, made);
-          const start = Effect.flatMap(Effect.exit(Effect.retry(started(account, made), { times: 1, while: isSilent })), (exit) =>
+          const start = Effect.flatMap(Effect.exit(Effect.catchIf(started(account, made, firstAnswer), isSilent, () => startedAgain(account, made))), (exit) =>
             Effect.andThen(
               Effect.sync(() => {
                 if (Exit.isFailure(exit) && chromes.get(account) === made) chromes.delete(account);
@@ -517,8 +534,6 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
 
       const openChromeOf = (account: string) => (since: number) =>
         Effect.flatMap(chromeOf(account, since), (chrome) => Effect.flatMap(pipeOpen(chrome.generation), (open) => (open ? Effect.succeed(chrome) : Effect.andThen(Effect.flatMap(Effect.forkIn(chrome.end, scopeOf(account)), Fiber.join), chromeOf(account, since)))));
-
-      const isPaused = (account: string) => Effect.map(Effect.orElseSucceed(source.known, () => []), (rows) => rows.some((row) => row.account === account && row.state === "paused"));
 
       const endedWhile = (stopped: Effect.Effect<boolean>, account: string, chrome: Chrome) =>
         Effect.andThen(
