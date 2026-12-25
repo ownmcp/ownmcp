@@ -5,9 +5,10 @@ import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Effect, Result } from "effect";
 import { type Configurator, makeConfigurator, type Point, type Settings } from "../src/clients/configurator.ts";
 import { installationIn } from "../src/clients/installation.ts";
-import { journalIn, osUserOf } from "../src/clients/layer.ts";
+import { copiesOf, journalIn, osUserOf } from "../src/clients/layer.ts";
 import { openJournal } from "../src/clients/journal.ts";
 import { destinationOf, type Surroundings } from "../src/clients/places.ts";
+import { writerIn } from "../src/clients/programs.ts";
 import { system } from "../src/system.ts";
 import { scratch } from "./harness.ts";
 
@@ -57,7 +58,24 @@ export const definition = (id: LocalClient["id"]) => {
 
 export const prepareDirectory = (where: Root, client: LocalClient) => made(path.dirname(destinationIn(where, client)));
 
-export type Options = { readonly qualified?: boolean; readonly unsupported?: Settings["unsupported"]; readonly qualifies?: Settings["qualifies"]; readonly reached?: (point: Point) => Effect.Effect<void>; readonly on?: System };
+const vendorPrograms = { "claude-code": { program: "claude", build: "2.1.358" }, "codex-cli": { program: "codex", build: "0.180.0" } } as const;
+
+export type VendorClient = keyof typeof vendorPrograms;
+
+export const vendorCalls = (where: Root) => path.join(where.root, "calls");
+
+export const installVendor = (where: Root, id: VendorClient, { fault = "none", build = vendorPrograms[id].build, folder = path.join(where.root, "home", ".local", "bin") }: { readonly fault?: string; readonly build?: string; readonly folder?: string } = {}) => {
+  const { program } = vendorPrograms[id];
+  const order = JSON.stringify({ program, build, fault, calls: vendorCalls(where) });
+  fs.writeFileSync(path.join(made(folder), program), `#!/bin/sh\nexec '${process.execPath}' '${path.join(import.meta.dir, "vendor-program.ts")}' '${order}' "$@"\n`, { mode: 0o755 });
+};
+
+export type Options = { readonly qualified?: boolean; readonly unsupported?: Settings["unsupported"]; readonly qualifies?: Settings["qualifies"]; readonly reached?: (point: Point) => Effect.Effect<void>; readonly on?: System; readonly answers?: Settings["answers"]; readonly vendorWait?: number };
+
+export const environmentOf = ({ surroundings: { roots, loginPath, variables } }: Root) => {
+  const { CODEX_HOME: _, CLAUDE_CONFIG_DIR: __, ...inherited } = process.env;
+  return { ...inherited, HOME: roots.home, USERPROFILE: roots.home, PATH: [...loginPath, process.env["PATH"]].join(path.delimiter), ...variables };
+};
 
 export const configuratorIn = (where: Root, options: Options = {}) =>
   Effect.gen(function* () {
@@ -73,6 +91,9 @@ export const configuratorIn = (where: Root, options: Options = {}) =>
       command: where.command,
       unsupported: options.unsupported ?? (() => Effect.succeed(undefined)),
       qualifies: options.qualifies ?? (() => Effect.succeed(options.qualified ?? true)),
+      write: writerIn((client) => copiesOf(options.on ?? system, where.surroundings, client), environmentOf(where)),
+      answers: options.answers ?? (() => Effect.succeed(true)),
+      ...(options.vendorWait === undefined ? {} : { vendorWait: options.vendorWait }),
       ...(options.reached === undefined ? {} : { reached: options.reached }),
     });
   });

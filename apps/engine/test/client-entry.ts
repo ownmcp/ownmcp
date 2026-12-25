@@ -13,8 +13,9 @@ export const launchIn = (text: string): readonly string[] => {
   return typeof command === "string" ? [command, ...listOf(args)] : [];
 };
 
-export const givenBy = (stdout: string): { readonly launch: readonly string[]; readonly add: readonly string[] } => {
+export const givenBy = (stdout: string): { readonly launch: readonly string[]; readonly add: readonly string[]; readonly entry: string } => {
   const { destination, step } = fieldsOf(JSON.parse(stdout));
   const { entry, command } = fieldsOf(step);
-  return { launch: launchIn(typeof entry === "string" ? entry : fs.readFileSync(String(destination), "utf8")), add: listOf(command) };
+  const text = typeof entry === "string" ? entry : fs.readFileSync(String(destination), "utf8");
+  return { launch: launchIn(text), add: listOf(command), entry: text };
 };

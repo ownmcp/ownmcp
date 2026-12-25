@@ -1,13 +1,15 @@
-import { alias, type Connected, type FileOperation, type Launch, launchOf, type LocalClient, localClients, type ManagedReason, type ObservedKind, type Step, type System, type Undone } from "@ownmcp/actions/clients";
+import path from "node:path";
+import { alias, type Connected, type Launch, launchOf, type LocalClient, localClients, type ManagedReason, type ObservedKind, type Operation as ClientOperation, type Step, type System, type Undone } from "@ownmcp/actions/clients";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp/contracts/profile";
-import { Context, Effect, Schema } from "effect";
-import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, isSwitchedOff } from "./document.ts";
-import { asideOf, generationAt, identityOf, inodeOf, isRefusal, moveAside, type Observed, observe, publishVacant, removeFile, stage, stageOf } from "./files.ts";
-import type { Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
+import { Context, Effect, Option, Schema } from "effect";
+import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff } from "./document.ts";
+import { asideOf, generationAt, identityOf, inodeOf, isRefusal, mayWrite, moveAside, type Observed, observe, publishVacant, removeFile, stage, stageOf } from "./files.ts";
+import type { Finish, Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, type Surroundings } from "./places.ts";
+import type { Write } from "./programs.ts";
 
-export type Point = "connect:intent" | "connect:staged" | "connect:recorded" | "connect:linked" | "connect:observed" | "recover:unstaged" | "undo:intent" | "undo:moved" | "undo:removed" | "undo:verified";
+export type Point = "connect:intent" | "connect:staged" | "connect:recorded" | "connect:linked" | "connect:observed" | "connect:asked" | "connect:changed" | "undo:asked" | "undo:changed" | "recover:unstaged" | "undo:intent" | "undo:moved" | "undo:removed" | "undo:verified";
 
 export type Settings = {
   readonly journal: Journal;
@@ -17,7 +19,10 @@ export type Settings = {
   readonly installation: string;
   readonly command: string | undefined;
   readonly unsupported: (client: LocalClient) => Effect.Effect<string | undefined>;
-  readonly qualifies: (client: LocalClient, operation: FileOperation, destination: string) => Effect.Effect<boolean>;
+  readonly qualifies: (client: LocalClient, operation: ClientOperation, destination: string) => Effect.Effect<boolean>;
+  readonly write: Write;
+  readonly answers: (launch: Launch) => Effect.Effect<boolean>;
+  readonly vendorWait?: number;
   readonly reached?: (point: Point) => Effect.Effect<void>;
 };
 
@@ -32,16 +37,30 @@ export const ClientConfigurator = Context.Reference<Effect.Effect<Configurator, 
 
 type Entry = { readonly [name: string]: Schema.Json };
 
-type Intended = { readonly launch: Launch; readonly entry: Entry; readonly fingerprint: string };
+type Intended = { readonly launch: Launch; readonly entry: Entry; readonly fingerprint: string; readonly registered?: string | undefined };
 
-type Found = { readonly _tag: "File"; readonly fingerprint: string | undefined; readonly entry: Schema.Json | undefined; readonly outdated: boolean; readonly digest: string; readonly generation: string | undefined };
+type Seen = { readonly _tag: "Absent"; readonly directory: boolean } | { readonly _tag: "File"; readonly fingerprint: string | undefined; readonly entry: Schema.Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form; readonly digest: string; readonly generation: string | undefined };
 
-type Seen = { readonly _tag: "Absent"; readonly directory: boolean } | Found;
+type Present = Extract<Seen, { readonly _tag: "File" }>;
+
+const askedVendor = "vendor";
 
 const neverRemoved = "";
 
+const vendorWait = 30_000;
+
+const fingerprintIn = (seen: Seen) => (seen._tag === "File" ? seen.fingerprint : undefined);
+
+const formIn = (seen: Seen | undefined) => (seen?._tag === "File" ? seen.form : "plain");
+
+const affected = (changed: ReadonlyArray<string>) => (changed.length === 0 ? {} : { changed });
+
 const sameDestination = (system: System, client: LocalClient) => (other: LocalClient) =>
   other.format.format === client.format.format && JSON.stringify(other.systems[system].destination) === JSON.stringify(client.systems[system].destination);
+
+const definitions: ReadonlyArray<LocalClient> = localClients;
+
+const writerOf = (system: System, client: LocalClient) => definitions.filter(sameDestination(system, client)).find(({ writer }) => writer !== undefined);
 
 export const readersOf = (system: System, client: LocalClient) => localClients.filter(sameDestination(system, client)).map(({ id }) => id);
 
@@ -53,8 +72,19 @@ const launchFlags = ["--client-profile", "--installation"];
 
 const isProfile = Schema.is(ProfileId);
 
+const programIn = (system: System, command: Schema.Json | undefined) => (typeof command !== "string" ? undefined : system === "win32" ? path.win32.basename(command.toLowerCase(), ".exe") : path.posix.basename(command, ".exe"));
+
 const isServed = (entry: Schema.Json | undefined, { command, args }: Launch) =>
   !isSwitchedOff(entry) && commandOf(entry) === command && argumentsOf(entry, launchFlags).length === args.length && launchFlags.every((flag) => argumentAfter(entry, flag) === argumentAfter({ args }, flag));
+
+const removedBy = (receipt: string | undefined): Finish => ({ phase: "undone", outcome: "removed", ...(receipt === undefined ? {} : { receiptState: { id: receipt, state: "removed" } }) });
+
+const connectedBy = (operation: Planned & { readonly id: string }): Finish => ({
+  phase: "applied",
+  outcome: "own_fingerprint",
+  receipt: { ...operation, generation: neverRemoved, state: "applied" },
+  ...(operation.receipt === undefined ? {} : { receiptState: { id: operation.receipt, state: "absent" } }),
+});
 
 const managed = (destination: string, reason: ManagedReason, step: Step) => ({ state: "client_managed" as const, destination, reason, step });
 
@@ -64,19 +94,26 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const reached = settings.reached ?? (() => Effect.void);
   const encoder = new TextEncoder();
 
-  const isOutdated = (entry: Schema.Json | undefined) => settings.command !== undefined && commandOf(entry) === settings.command && argumentAfter(entry, "--installation") !== installation;
+  const isBare = (client: LocalClient, entry: Schema.Json | undefined) => {
+    const [program, profile, named] = [commandOf(entry), ...launchFlags.map((flag) => argumentAfter(entry, flag))];
+    return entry !== undefined && typeof program === "string" && typeof profile === "string" && typeof named === "string" && fingerprintOf(entry) === fingerprintOf(client.entries.stdio(launchOf(program, profile, named)));
+  };
+
+  const isWritten = (client: LocalClient, entry: Schema.Json | undefined) => commandOf(entry) === command && isBare(client, entry);
 
   const isOwn = (entry: Schema.Json | undefined) => {
     const profile = argumentAfter(entry, "--client-profile");
     return settings.command !== undefined && typeof profile === "string" && isServed(entry, launchOf(settings.command, profile, installation));
   };
 
+  const isOutdated = (entry: Schema.Json | undefined) => isOwn(entry) || (settings.command !== undefined && commandOf(entry) === settings.command && argumentAfter(entry, "--installation") !== installation);
+
   const seenOf = (client: LocalClient, observed: Observed, decode = decodeDocument): Effect.Effect<Seen, CatalogError> => {
     if (observed._tag === "Absent") return Effect.succeed(observed);
     if (observed._tag === "Unreadable") return Effect.fail({ _tag: "ConfigUnreadable" });
     const decoded = decode(client.format, new TextDecoder().decode(observed.bytes));
     if (decoded._tag === "Invalid") return Effect.fail({ _tag: "InvalidConfig", reason: decoded.reason });
-    return Effect.succeed({ _tag: "File", fingerprint: decoded.entry === undefined ? undefined : fingerprintOf(decoded.entry), entry: decoded.entry, outdated: isOutdated(decoded.entry), digest: digestOf(observed.bytes), generation: observed.generation });
+    return Effect.succeed({ _tag: "File", fingerprint: decoded.entry === undefined ? undefined : fingerprintOf(decoded.entry), entry: decoded.entry, others: decoded.others, noted: decoded.noted, form: decoded.form, digest: digestOf(observed.bytes), generation: observed.generation });
   };
 
   const look = (client: LocalClient, file: string) => Effect.flatMap(observe(file), (observed) => seenOf(client, observed));
@@ -84,17 +121,24 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const lookOrForeign = (client: LocalClient, file: string, fingerprint: string) =>
     Effect.map(Effect.exit(look(client, file)), (seen) => (seen._tag === "Success" ? { seen: seen.value, kind: kindOf(seen.value, fingerprint) } : { seen: undefined, kind: "foreign_entry" as const }));
 
-  const addStep = (client: LocalClient, { launch, entry }: Intended): Step => ({
-    kind: "add",
-    key: client.format.key.join("."),
-    entry: entryText(client.format, entry),
-    ...(client.commands === undefined ? {} : { command: client.commands.add.stdio(launch) }),
-    after: client.after,
-  });
+  const commandsFor = (client: LocalClient, seen: Seen | undefined) => (formIn(seen) === "inline" ? (writerOf(system, client) ?? client).commands : client.writer === "appServer" ? undefined : client.commands);
 
-  const argumentsStep = (client: LocalClient, { launch }: Intended): Step => ({ kind: "add", key: [...client.format.key, "args"].join("."), entry: argumentsText(client.format, launch.args), after: client.after });
+  const addStep = (client: LocalClient, { launch, entry }: Intended, seen?: Seen): Step => {
+    const commands = commandsFor(client, seen);
+    return { kind: "add", key: client.format.key.join("."), entry: entryText(client.format, entry), ...(commands === undefined ? {} : { command: commands.add.stdio(launch) }), after: client.after };
+  };
 
-  const removeStep = (client: LocalClient): Step => ({ kind: "remove", key: client.format.key.join("."), ...(client.commands === undefined ? {} : { command: client.commands.remove }), after: client.after });
+  const argumentsStep = (client: LocalClient, { launch }: Intended): Step => ({ kind: "add", key: [...client.format.key, "args"].join("."), entry: argumentsText(launch.args), after: client.after });
+
+  const isWhole = (client: LocalClient, { registered }: Intended, { entry, fingerprint, form }: Present) => form === "plain" && isBare(client, entry) && (fingerprint === registered || (client.writer === "commands" && isWritten(client, entry)));
+
+  const replaceStep = (client: LocalClient, wanted: Intended, seen: Present): Step =>
+    isWhole(client, wanted, seen) ? { ...addStep(client, wanted), ...(client.writer !== "commands" || client.commands === undefined ? {} : { commandBefore: client.commands.remove }) } : argumentsStep(client, wanted);
+
+  const removeStep = (client: LocalClient, seen?: Seen): Step => {
+    const commands = commandsFor(client, seen);
+    return { kind: "remove", key: client.format.key.join("."), ...(commands === undefined ? {} : { command: commands.remove }), after: client.after };
+  };
 
   const intended = (client: LocalClient, profile: string): Effect.Effect<Intended, CatalogError> => {
     if (settings.command === undefined) return Effect.fail({ _tag: "InstalledCommandMissing" });
@@ -115,23 +159,81 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const unresolvedOf = (operation: Operation, step: Step) => ({ state: "unresolved" as const, operation: operation.id, destination: operation.path, observed: observedOf(operation.outcome), step });
 
   const occupied = (client: LocalClient, destination: string, id: string, seen: Seen, wanted: Intended): Effect.Effect<Connected, CatalogError> => {
-    if (seen._tag === "File" && seen.outdated) return settle(id, "replacement", Effect.succeed(managed(destination, "replacement", argumentsStep(client, wanted))));
     if (seen._tag === "File" && isServed(seen.entry, wanted.launch)) return settle(id, "already_configured", Effect.succeed({ state: "already_configured" as const, destination }));
+    if (seen._tag === "File" && isOutdated(seen.entry)) return settle(id, "replacement", Effect.succeed(managed(destination, "replacement", replaceStep(client, wanted, seen))));
     return settle(id, "name_in_use", Effect.fail<CatalogError>({ _tag: "NameInUse" }));
   };
 
   const bytesFor = (client: LocalClient, { entry }: Intended) => encoder.encode(entryText(client.format, entry));
 
-  const replaced = (client: LocalClient, planned: Planned, id: string, seen: Found, wanted: Intended, old: Receipt): Effect.Effect<Connected, CatalogError> => {
+  const replaced = (client: LocalClient, planned: Planned, id: string, seen: Present, wanted: Intended, old: Receipt): Effect.Effect<Connected, CatalogError> => {
     const configured = { state: "already_configured" as const, destination: planned.path };
     if (seen.fingerprint === wanted.fingerprint) {
       const generation = (seen.digest === digestOf(bytesFor(client, wanted)) ? seen.generation : undefined) ?? neverRemoved;
       return Effect.as(journal.finish(id, { phase: "settled", outcome: "already_configured", receipt: { ...planned, id, generation, state: "applied" }, receiptState: { id: old.id, state: "absent" } }), configured);
     }
     if (isServed(seen.entry, wanted.launch)) return settle(id, "already_configured", Effect.succeed(configured));
-    if (isOwn(seen.entry)) return settle(id, "replacement", Effect.succeed(managed(planned.path, "replacement", argumentsStep(client, wanted))));
     return settle(id, "changed", Effect.fail<CatalogError>({ _tag: "ClientRegistrationChanged", receipt: old.id }));
   };
+
+  const tested = (launch: Launch) => Effect.flatMap(settings.answers(launch), (answers) => (answers ? Effect.void : Effect.fail<CatalogError>({ _tag: "InstalledCommandFailed" })));
+
+  const preparedBy = (ready: Effect.Effect<void, CatalogError>, { launch }: Intended) => Effect.andThen(ready, Effect.andThen(Effect.tapError(tested(launch), () => ready), ready));
+
+  const byHand = (client: LocalClient, destination: string, id: string, seen: Seen, wanted: Intended, changed: ReadonlyArray<string> = []) => {
+    const [reason, step] =
+      seen._tag === "File" && seen.fingerprint !== undefined
+        ? (["replacement", replaceStep(client, wanted, seen)] as const)
+        : [seen._tag === "File" ? "existing_file" : seen.directory ? "no_qualified_operation" : "missing_directory", addStep(client, wanted, seen)] as const;
+    return settle(id, reason, Effect.succeed({ ...managed(destination, reason, step), ...affected(changed) }));
+  };
+
+  const vendorFor = (client: LocalClient, destination: string) =>
+    Effect.gen(function* () {
+      const writer = writerOf(system, client);
+      if (writer === undefined || !(yield* mayWrite(destination)) || destination !== destinationOf(client, system, settings.surroundings)) return undefined;
+      return (yield* settings.qualifies(writer, "vendorWrite", destination)) ? writer : undefined;
+    });
+
+  const changedBy = (vendor: LocalClient, destination: string, first: Seen, launches: ReadonlyArray<Launch | undefined>) =>
+    Effect.gen(function* () {
+      const until = Date.now() + (settings.vendorWait ?? vendorWait);
+      let after = yield* look(vendor, destination);
+      if (fingerprintIn(after) !== fingerprintIn(first) || formIn(after) !== "plain") return { after, changed: [] };
+      for (const launch of launches) {
+        const others = after._tag === "File" ? after.others : {};
+        yield* settings.write(vendor, { file: destination, launch, expected: fingerprintIn(after), until });
+        const seen = yield* Effect.option(look(vendor, destination));
+        if (Option.isNone(seen)) return { after: undefined, changed: Object.keys(others) };
+        after = seen.value;
+        const left = after._tag === "File" ? after.others : {};
+        const changed = Object.keys(others).filter((name) => left[name] !== others[name]);
+        if (changed.length > 0 || (launch === undefined && fingerprintIn(after) !== undefined)) return { after, changed };
+      }
+      return { after, changed: [] };
+    });
+
+  const ended = (id: string, destination: string, after: Seen | undefined, changed: ReadonlyArray<string>, step: Step, error: CatalogError) => {
+    const observed: ObservedKind = after === undefined ? "unreadable" : "foreign_entry";
+    if (after !== undefined && changed.length === 0) return settle(id, observed, Effect.fail(error));
+    return settle(id, observed, Effect.succeed({ state: "unresolved" as const, operation: id, destination, observed, step, ...affected(changed) }));
+  };
+
+  const throughVendor = (client: LocalClient, vendor: LocalClient, planned: Planned, id: string, seen: Seen, wanted: Intended, ready: Effect.Effect<void, CatalogError>): Effect.Effect<Connected, CatalogError> =>
+    Effect.gen(function* () {
+      yield* observedBy(id, preparedBy(ready, wanted));
+      yield* observedBy(id, journal.advance(id, "staged", askedVendor));
+      yield* reached("connect:asked");
+      const replaces = fingerprintIn(seen) !== undefined && vendor.writer === "commands";
+      const { after, changed } = yield* observedBy(id, changedBy(vendor, planned.path, seen, [...(replaces ? [undefined] : []), wanted.launch]));
+      yield* reached("connect:changed");
+      if (after?._tag === "File" && after.fingerprint !== undefined && isServed(after.entry, wanted.launch)) {
+        yield* journal.finish(id, connectedBy({ ...planned, id, fingerprint: after.fingerprint }));
+        return { state: "applied", receipt: id, destination: planned.path, readiness: "unverified", next: client.after, ...affected(changed) };
+      }
+      if (after !== undefined && (fingerprintIn(after) === undefined || fingerprintIn(after) === fingerprintIn(seen))) return yield* byHand(client, planned.path, id, after, wanted, changed);
+      return yield* ended(id, planned.path, after, changed, addStep(client, wanted), { _tag: "NameInUse" });
+    });
 
   const publish = (client: LocalClient, planned: Planned, id: string, wanted: Intended, ready: Effect.Effect<void, CatalogError>): Effect.Effect<Connected, CatalogError> =>
     Effect.gen(function* () {
@@ -147,7 +249,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       const { generation } = written;
       yield* observedBy(id, Effect.tapError(journal.advance(id, "staged", generation), () => removeFile(staged)));
       yield* reached("connect:recorded");
-      yield* Effect.tapError(observedBy(id, ready), () => removeFile(staged));
+      yield* Effect.tapError(observedBy(id, preparedBy(ready, wanted)), () => removeFile(staged));
       const linked = yield* publishVacant(staged, planned.path);
       yield* reached("connect:linked");
       if (linked._tag !== "Linked") {
@@ -157,7 +259,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
         const kind = kindOf(winner, wanted.fingerprint);
         if (kind === "own_fingerprint") return yield* settle(id, "already_configured", Effect.succeed({ state: "already_configured" as const, destination: planned.path }));
         if (kind === "foreign_entry") return yield* occupied(client, planned.path, id, winner, wanted);
-        return yield* settle(id, "existing_file", Effect.succeed(managed(planned.path, "existing_file", addStep(client, wanted))));
+        return yield* settle(id, "existing_file", Effect.succeed(managed(planned.path, "existing_file", addStep(client, wanted, winner))));
       }
       yield* removeFile(staged);
       const { kind } = yield* lookOrForeign(client, planned.path, wanted.fingerprint);
@@ -174,7 +276,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     const file = destinationOf(client, system, settings.surroundings);
     if (file === undefined) return Effect.succeed(undefined);
     return Effect.map(Effect.flatMap(observe(file), (observed) => seenOf(client, observed, decodeLoosely)), (seen) => {
-      if (seen._tag !== "File" || settings.command === undefined || commandOf(seen.entry) !== settings.command) return undefined;
+      if (seen._tag !== "File" || settings.command === undefined || programIn(system, commandOf(seen.entry)) !== programIn(system, settings.command)) return undefined;
       const named = argumentAfter(seen.entry, "--client-profile") ?? defaultProfile;
       return isProfile(named) ? named : undefined;
     });
@@ -182,10 +284,11 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const connecting: Configurator["connect"] = ({ client, profile, ready = Effect.void }) =>
     Effect.gen(function* () {
-      const wanted = yield* intended(client, profile);
+      const intent = yield* intended(client, profile);
       if (destinationOf(client, system, settings.surroundings) === undefined) return yield* Effect.fail<CatalogError>({ _tag: "ConfigUnreadable" });
       const latest = yield* journal.latestReceipt(osUser, readersOf(system, client), alias);
       const receipt = latest?.state === "applied" ? latest : undefined;
+      const wanted = { ...intent, registered: receipt?.fingerprint };
       const target = yield* targetOf(client, latest);
       const planned: Planned = { ...target, kind: "connect", program: client.id, installation, fingerprint: wanted.fingerprint, target: command, receipt: receipt?.id };
       const id = yield* journal.claim(planned);
@@ -194,24 +297,30 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       if (unreported !== undefined) return yield* settle(id, "reported", Effect.succeed(unresolvedOf(unreported, addStep(client, wanted))));
       const seen = yield* observedBy(id, look(client, target.path));
       if (receipt !== undefined && seen._tag === "File" && seen.fingerprint !== undefined) {
-        if (seen.fingerprint !== receipt.fingerprint && seen.outdated) return yield* occupied(client, target.path, id, seen, wanted);
-        if (seen.fingerprint !== receipt.fingerprint) return yield* replaced(client, planned, id, seen, wanted, receipt);
-        if (receipt.fingerprint !== wanted.fingerprint) return yield* settle(id, "replacement", Effect.succeed(managed(target.path, "replacement", addStep(client, wanted))));
-        return yield* settle(id, "already_registered", Effect.succeed({ state: "already_registered" as const, receipt: receipt.id, destination: target.path, readiness: "unverified" as const, next: client.after }));
+        const registered = seen.fingerprint === receipt.fingerprint;
+        if (!registered && (isServed(seen.entry, wanted.launch) || !isOutdated(seen.entry))) return yield* replaced(client, planned, id, seen, wanted, receipt);
+        if (registered && isServed(seen.entry, wanted.launch)) return yield* settle(id, "already_registered", Effect.succeed({ state: "already_registered" as const, receipt: receipt.id, destination: target.path, readiness: "unverified" as const, next: client.after }));
+      } else {
+        if (receipt !== undefined) yield* observedBy(id, journal.retire(receipt.id));
+        if (seen._tag === "File" && seen.fingerprint !== undefined && (isServed(seen.entry, wanted.launch) || !isOutdated(seen.entry))) return yield* occupied(client, target.path, id, seen, wanted);
+        if (seen._tag === "Absent" && seen.directory && (yield* settings.qualifies(client, "creation", target.path))) return yield* publish(client, planned, id, wanted, ready);
       }
-      if (receipt !== undefined) yield* observedBy(id, journal.retire(receipt.id));
-      if (seen._tag === "File") {
-        if (seen.fingerprint === wanted.fingerprint) return yield* settle(id, "already_configured", Effect.succeed({ state: "already_configured" as const, destination: target.path }));
-        if (seen.fingerprint !== undefined) return yield* occupied(client, target.path, id, seen, wanted);
-        return yield* settle(id, "existing_file", Effect.succeed(managed(target.path, "existing_file", addStep(client, wanted))));
-      }
-      if (!seen.directory) return yield* settle(id, "missing_directory", Effect.succeed(managed(target.path, "missing_directory", addStep(client, wanted))));
-      if (!(yield* settings.qualifies(client, "creation", target.path))) return yield* settle(id, "no_qualified_operation", Effect.succeed(managed(target.path, "no_qualified_operation", addStep(client, wanted))));
-      return yield* publish(client, planned, id, wanted, ready);
+      const vendor = yield* vendorFor(client, target.path);
+      const present = seen._tag === "File" && seen.fingerprint !== undefined ? seen : undefined;
+      if (vendor === undefined || (present !== undefined && (isSwitchedOff(present.entry) || (vendor.writer === "commands" && !isWhole(client, wanted, present))))) return yield* byHand(client, target.path, id, seen, wanted);
+      return yield* throughVendor(client, vendor, planned, id, seen, wanted, ready);
     });
 
-  const connect: Configurator["connect"] = (request) =>
-    Effect.flatMap(settings.unsupported(request.client), (build) => (build === undefined ? Effect.tap(connecting(request), () => request.ready ?? Effect.void) : Effect.succeed({ state: "not_supported" as const, build })));
+  const connect: Configurator["connect"] = ({ ready = Effect.void, ...request }) =>
+    Effect.flatMap(settings.unsupported(request.client), (build) => {
+      if (build !== undefined) return Effect.succeed({ state: "not_supported" as const, build });
+      let asked = false;
+      const asking = Effect.suspend(() => {
+        asked = true;
+        return ready;
+      });
+      return Effect.tap(connecting({ ...request, ready: asking }), ({ state }) => (asked || state === "unresolved" ? Effect.void : ready));
+    });
 
   const verifyAside = (client: LocalClient, file: string, id: string, receipt: Receipt): Effect.Effect<Undone, CatalogError> =>
     Effect.gen(function* () {
@@ -251,26 +360,47 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const undo: Configurator["undo"] = ({ client }) =>
     Effect.gen(function* () {
       const latest = yield* journal.latestReceipt(osUser, readersOf(system, client), alias);
-      const receipt = latest === undefined || latest.state === "absent" ? undefined : latest;
+      const receipt = latest?.state === "absent" ? undefined : latest;
       const target = yield* targetOf(client, latest);
       const planned: Planned = { ...target, kind: "undo", program: client.id, installation, fingerprint: receipt?.fingerprint ?? "", target: command, receipt: receipt?.id };
       const id = yield* journal.claim(planned);
       yield* reached("undo:intent");
       const unreported = yield* observedBy(id, journal.unreported(target));
       if (unreported !== undefined) return yield* settle(id, "reported", Effect.succeed(unresolvedOf(unreported, removeStep(client))));
-      if (receipt?.state === "removed") return yield* settle(id, "removed", Effect.succeed({ state: "removed" as const, receipt: receipt.id, destination: target.path }));
       const seen = yield* observedBy(id, look(client, target.path));
       const owned = receipt === undefined ? {} : { receipt: receipt.id };
       if (seen._tag === "Absent" || seen.fingerprint === undefined) {
+        if (receipt?.state === "removed") return yield* settle(id, "removed", Effect.succeed({ state: "removed" as const, ...owned, destination: target.path }));
         if (receipt !== undefined) yield* observedBy(id, journal.retire(receipt.id));
         return yield* settle(id, "absent", Effect.succeed({ state: "already_absent" as const, destination: target.path, ...owned }));
       }
-      if (receipt === undefined) return yield* settle(id, "unowned", Effect.succeed(managed(target.path, "shared_file", removeStep(client))));
-      const bound = receipt.osUser === osUser && receipt.installation === installation && receipt.target === command && seen.fingerprint === receipt.fingerprint;
-      if (!bound && !isOwn(seen.entry)) return yield* settle(id, "changed", Effect.fail<CatalogError>({ _tag: "ClientRegistrationChanged", receipt: receipt.id }));
-      if (!bound || seen.generation !== receipt.generation) return yield* settle(id, "shared_file", Effect.succeed({ ...managed(target.path, "shared_file", removeStep(client)), ...owned }));
-      if (!(yield* settings.qualifies(client, "removal", target.path))) return yield* settle(id, "no_qualified_operation", Effect.succeed({ ...managed(target.path, "no_qualified_operation", removeStep(client)), ...owned }));
-      return yield* remove(client, target.path, id, receipt);
+      const foreign: CatalogError = { _tag: "ClientRegistrationChanged", ...owned };
+      const registered = seen.fingerprint === receipt?.fingerprint;
+      if (!registered && !isOwn(seen.entry) && !(receipt === undefined && isWritten(client, seen.entry))) return yield* settle(id, "changed", Effect.fail(foreign));
+      const whole = receipt?.state === "applied" && seen.generation === receipt.generation ? receipt : undefined;
+      if (whole !== undefined && (yield* mayWrite(target.path)) && (yield* settings.qualifies(client, "removal", target.path))) return yield* remove(client, target.path, id, whole);
+      const reason = whole === undefined ? "shared_file" : "no_qualified_operation";
+      const vendor = seen.noted || !isBare(client, seen.entry) ? undefined : yield* vendorFor(client, target.path);
+      if (vendor === undefined) return yield* settle(id, reason, Effect.succeed({ ...managed(target.path, reason, removeStep(client, seen)), ...owned }));
+      yield* observedBy(id, journal.advance(id, "staged", askedVendor));
+      yield* reached("undo:asked");
+      const { after, changed } = yield* observedBy(id, changedBy(vendor, target.path, seen, [undefined]));
+      yield* reached("undo:changed");
+      if (after !== undefined && fingerprintIn(after) === undefined) {
+        yield* journal.finish(id, removedBy(receipt?.id));
+        return { state: "removed", ...owned, destination: target.path, ...affected(changed) };
+      }
+      if (after !== undefined && fingerprintIn(after) === seen.fingerprint) return yield* settle(id, reason, Effect.succeed({ ...managed(target.path, reason, removeStep(client, after)), ...owned, ...affected(changed) }));
+      return yield* ended(id, target.path, after, changed, removeStep(client), foreign);
+    });
+
+  const reconcileVendor = (operation: Operation, client: LocalClient) =>
+    Effect.gen(function* () {
+      const seen = yield* Effect.exit(look(client, operation.path));
+      const fingerprint = seen._tag === "Success" ? fingerprintIn(seen.value) : null;
+      if (operation.kind === "connect" && fingerprint === operation.fingerprint) return yield* journal.finish(operation.id, connectedBy(operation));
+      if (operation.kind === "undo" && fingerprint === undefined) return yield* journal.finish(operation.id, removedBy(operation.receipt));
+      yield* journal.finish(operation.id, { phase: "settled", outcome: "interrupted" });
     });
 
   const reconcileConnect = (operation: Operation, client: LocalClient) =>
@@ -298,6 +428,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const reconcileOne = (operation: Operation) => {
     const client = localClients.find(({ id }) => id === operation.program);
     if (client === undefined) return journal.finish(operation.id, { phase: "unresolved", outcome: "foreign_entry" });
+    if (operation.generation === askedVendor) return reconcileVendor(operation, client);
     return operation.kind === "connect" ? reconcileConnect(operation, client) : reconcileUndo(operation, client);
   };
 

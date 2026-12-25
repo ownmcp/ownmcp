@@ -194,31 +194,38 @@ const handlers = {
     ),
   "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
   "client connect": ({ client, profile, others = false }) =>
-    Effect.flatMap(profile === undefined ? Profiles.use(({ chosenFor }) => chosenFor(programOf(client))) : Effect.succeed(profile), (id) =>
-      recorded(
+    Effect.gen(function* () {
+      const { chosenFor, trying } = yield* Profiles;
+      const id = profile ?? (yield* chosenFor(programOf(client)));
+      const trial = yield* trying(id, programOf(client));
+      return yield* recorded(
         configured((configurator) =>
           Effect.gen(function* () {
             const definition = yield* definitionOf(client);
             const profiles = yield* Profiles;
             const program = programOf(client);
-            const { entries, unread } = yield* entriesIn(configurator);
-            const back = yield* profiles.returningWith(id, program, entries, unread);
-            const { returning } = back;
-            if (returning.length + back.unread.length > 0 && !others) return yield* Effect.fail(returningTo(back));
-            const result = yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id, program) });
-            if (result.state === "unresolved" || result.state === "not_supported") return result;
-            return {
-              ...result,
-              ...(id === program ? {} : { profile: id }),
-              ...(returning.length === 0 ? {} : { alsoConnected: returning }),
-              ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}),
-            };
+            const connecting = (ready: Effect.Effect<void, CatalogError>) =>
+              Effect.gen(function* () {
+                const { entries, unread } = yield* entriesIn(configurator);
+                const back = yield* profiles.returningWith(id, program, entries, unread);
+                const { returning } = back;
+                if (returning.length + back.unread.length > 0 && !others) return yield* Effect.fail(returningTo(back));
+                const result = yield* configurator.connect({ client: definition, profile: id, ready });
+                if (result.state === "unresolved" || result.state === "not_supported") return result;
+                return {
+                  ...result,
+                  ...(id === program ? {} : { profile: id }),
+                  ...(returning.length === 0 ? {} : { alsoConnected: returning }),
+                  ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}),
+                };
+              });
+            return yield* trial(connecting, ({ state }) => state !== "unresolved" && state !== "not_supported");
           }),
         ),
         endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),
         (outcome) => ({ action: "client connect", target: client, profile: id, outcome }),
-      ),
-    ),
+      );
+    }),
   "client undo": ({ client, others = false }) =>
     recorded(
       Effect.gen(function* () {
@@ -226,8 +233,8 @@ const handlers = {
         const program = programOf(client);
         const { entries } = yield* Effect.catch(configured(entriesIn), (error) => (error._tag === "GrantDenied" ? Effect.fail(error) : Effect.succeed({ entries: {}, unread: [] })));
         const profiles = yield* Profiles;
-        const ended = yield* Effect.catchTag(profiles.disconnect({ program, entries, withOthers: others }), "ProfileShared", (shared) => Effect.fail(sharedWith(shared.others)));
-        const undone = yield* Effect.catch(configured(({ undo }) => undo({ client: definition })), (error) => Effect.succeed({ state: "entry_left" as const, reason: leftBecause(error) }));
+        const removing = Effect.catch(configured(({ undo }) => undo({ client: definition })), (error) => Effect.succeed({ state: "entry_left" as const, reason: leftBecause(error) }));
+        const { ended, left: undone } = yield* Effect.catchTag(profiles.disconnect({ program, entries, withOthers: others }, removing), "ProfileShared", (shared) => Effect.fail(sharedWith(shared.others)));
         return {
           ...undone,
           ...(ended.others.length === 0 ? {} : { alsoDisconnected: ended.others }),

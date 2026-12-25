@@ -60,6 +60,12 @@ await script(async () => {
     },
   );
 
+  await row("the connect opens the profile and leaves it unused", async () => {
+    const { profiles } = replyOf((await cli(["client", "list"], work)).stdout);
+    const seen = Array.isArray(profiles) ? profiles.filter(isReply).map(({ id, usedAt, label }) => [id, usedAt === undefined && label === undefined]) : [];
+    return verdict(JSON.stringify(seen) === JSON.stringify([["default", true], ["codex-cli", true]]), JSON.stringify(seen));
+  });
+
   await row("the entry holds the absolute path of the installed ownmcp-stdio with spaces, the client profile and the installation id the daemon generated in its data directory", async () => {
     const installations = [path.join(base["HOME"] ?? "", ".local", "share"), path.join(base["HOME"] ?? "", "Library", "Application Support"), data].map((root) => path.join(root, "dev.ownmcp.desktop", "installation"));
     const stored = installations.flatMap((file) => (fs.existsSync(file) ? [fs.readFileSync(file, "utf8").trim()] : []));
