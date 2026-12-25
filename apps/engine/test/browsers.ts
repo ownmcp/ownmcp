@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
-import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope, SubscriptionRef } from "effect";
+import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope, SubscriptionRef } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { NoAnswer, Refused } from "../../../packages/browser/errors.ts";
 import { locate } from "../../../packages/browser/locator.ts";
@@ -16,7 +16,7 @@ import { frontWindow, leavesScreen, onScreen } from "../../../packages/browser/t
 import { longRunning, withEnvironment } from "../../../packages/browser/test/support.ts";
 import type { Enrolled } from "../src/accounts.ts";
 import { SessionUnavailable } from "@ownmcp/core/executor";
-import { AccountLease } from "../src/dispatch.ts";
+import { AccountLease, noPause, SignInPaused } from "../src/dispatch.ts";
 import { type Endpoint } from "../src/endpoint.ts";
 import { EngineFenced } from "../src/errors.ts";
 import { besideTab, type Instrument, type SignIn } from "../src/lease.ts";
@@ -2307,6 +2307,32 @@ describe("an account that rests or leaves", () => {
       }),
     );
     expect(observed).toEqual({ prepared: 200, changes: [1, 1], during: { running: true, waits: true, starts: 1 }, sent: 200, next: [200, 200], starts: 2, b: true });
+  }, 120_000);
+
+  test("the question who is signed in waits for the renewal of a, and starts no Chrome when the site asked for a wait meanwhile", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, read, starts } = yield* leased(site);
+        const hold = yield* site.hold("held", "before");
+        const reading = yield* Effect.forkChild(read("a"));
+        yield* hold.reached;
+        yield* lease.renew(["a"]);
+        let waits = false;
+        const over = Effect.suspend(() => (waits ? Effect.fail(new SignInPaused({ error: { _tag: "Cooldown", until: DateTime.makeUnsafe(0), untilOrigin: "provider" } })) : Effect.void));
+        const question = yield* Effect.forkChild(Effect.exit(lease.identify("a", { ...noPause, over })));
+        yield* Effect.sleep("1 second");
+        const during = { waits: question.pollUnsafe() === undefined, starts: starts() };
+        waits = true;
+        yield* hold.release;
+        const answer = yield* Fiber.join(reading);
+        const paused = Exit.isFailure(yield* Fiber.join(question));
+        const startsWhilePaused = starts();
+        waits = false;
+        return { during, answer, paused, startsWhilePaused, later: (yield* lease.identify("a", { ...noPause, over })).size > 0, starts: starts() };
+      }),
+    );
+    expect(observed).toEqual({ during: { waits: true, starts: 1 }, answer: 200, paused: true, startsWhilePaused: 1, later: true, starts: 2 });
   }, 120_000);
 
   test("a renewal ends the Chrome of a at its limit under a read that does not end, a retirement ends it at once, and a change that fails leaves a as it was", async () => {

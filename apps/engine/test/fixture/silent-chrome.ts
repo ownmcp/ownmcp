@@ -13,6 +13,7 @@ import { actionOver, callAction, integration, passing, watching } from "../platf
 import { answerOf } from "../registered-accounts.ts";
 import { foldersIn } from "../saved-accounts.ts";
 import { silentChrome } from "../silent-chrome.ts";
+import { behindFront } from "./harness.ts";
 import { closeByPerson, evaluateIn, settles, signedInAs } from "./person.ts";
 
 const closers: Array<() => Promise<unknown>> = [];
@@ -24,10 +25,15 @@ afterEach(async () => {
 const everyChrome = 1_000;
 const stepOfStop = Duration.toMillis(stopSteps.close);
 
-const worldOf = async (label: string, clock?: Clock.Clock) => {
+const siteRunning = async () => {
   const runtime = ManagedRuntime.make(Layer.merge(layerWith({ ports: fixedPorts }), Logger.layer([])));
   closers.push(() => runtime.dispose());
-  const site = await runtime.runPromise(FixtureSite);
+  return runtime.runPromise(FixtureSite);
+};
+
+const worldOf = async (label: string, clock?: Clock.Clock) => worldAt(label, await siteRunning(), clock);
+
+const worldAt = async (label: string, site: Pick<FixtureSite["Service"], "origin" | "requestsOf">, clock?: Clock.Clock) => {
   const root = scratch(`silent-chrome-${label}`);
   const chrome = await silentChrome(path.join(scratch("silent-chrome-executable"), "bin"));
   closers.push(async () => chrome.restore());
@@ -64,7 +70,7 @@ const worldOf = async (label: string, clock?: Clock.Clock) => {
 
   const left = async (folder: string) => holdersOf(process.platform, await Effect.runPromise(processTable()), accountLayout(root, folder).profile).holders.length;
 
-  const call = (account: string) => answerOf(actionOver(engine.target, "tool call", { tool: "whoami", account, input: {} }));
+  const call = (account: string, tool = "whoami", input = {}) => answerOf(actionOver(engine.target, "tool call", { tool, account, input }));
 
   const resting = () => settles(async () => chrome.launches().every(({ pid }) => !alive(pid)), "The end of every Chrome");
 
@@ -242,5 +248,29 @@ describe.skipIf(process.platform === "darwin")("a Chrome that needs its time", (
     await resting();
     await engine.stop();
     expect({ end, begun: chrome.begun() - begun, started: chrome.launches().map(seenOf) }).toEqual({ end: expect.objectContaining({ state: "cancelled" }), begun: 0, started: [silent] });
+  }, 120_000);
+});
+
+describe.skipIf(process.platform === "darwin")("a wait of the site that counts for a new sign-in only since its Chrome starts silently", () => {
+  test.each(["before the window", "after the window"] as const)("%s, is the answer to the sign-in, and no second Chrome starts", async (place) => {
+    const time = passing();
+    const seen = await behindFront(async (front, site) => {
+      const { engine, chrome, connected, resting, closedAfterSignIn, call } = await worldAt(`wait-${place.replaceAll(" ", "-")}`, { origin: `http://127.0.0.1:${fixedPorts.origin}`, requestsOf: site.requestsOf }, time.clock);
+      const { account } = await connected();
+      const limited = { matches: (_: string, url: URL) => url.pathname === "/api/conversations/c-1", answer: () => new Response(null, { status: 429, headers: { "retry-after": "600" } }) };
+      const answer = await front.during(limited, () => call(account, "get_conversation", { id: "c-1" }));
+      await callAction(engine.target, "account disconnect", { account });
+      await resting();
+      if (place === "before the window") chrome.silence(1);
+      const before = chrome.launches().length;
+      const attempt = await engine.start({ integration });
+      const launches = place === "before the window" ? () => chrome.launches().slice(before) : (await closedAfterSignIn(attempt, 1)).checks;
+      await settles(async () => launches().length === 1, "The silent start of Chrome");
+      await callAction(engine.target, "account delete-data", { account, classes: ["mirror", "browser"] });
+      await time.pass(20_000);
+      const end = await engine.ends(attempt);
+      return { answer, end: "error" in end ? end.error : end.state, started: launches().map(seenOf) };
+    });
+    expect(seen).toEqual({ answer: "Cooldown", end: "Cooldown", started: [silent] });
   }, 120_000);
 });

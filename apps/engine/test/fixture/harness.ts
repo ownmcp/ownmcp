@@ -472,12 +472,13 @@ export const composedBehindFront = <A>(options: Options, use: (engine: Engine, f
     return use(engine, front);
   });
 
-export const behindFront = async <A>(use: (front: Front) => Promise<A>) => {
+export const behindFront = async <A>(use: (front: Front, site: Site) => Promise<A>) => {
   const runtime = ManagedRuntime.make(Layer.merge(layerWith({ ports: { ...fixedPorts, origin: 0 } }), Logger.layer([])));
   try {
-    const front = frontOver((await runtime.runPromise(FixtureSite)).origin);
+    const site = await runtime.runPromise(FixtureSite);
+    const front = frontOver(site.origin);
     try {
-      return await use(front);
+      return await use(front, site);
     } finally {
       await front.stop();
     }
