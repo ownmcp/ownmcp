@@ -2080,6 +2080,50 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
   }, 120_000);
 });
 
+describe("the size of a page that reads on a Mac", () => {
+  const Size = Schema.Array(Schema.Number);
+
+  const sizesWith = async (intercept?: Parameters<typeof watching>[0]) => {
+    const root = temporary("ownmcp-browsers-");
+    await seeded(root, ["a"]);
+    const watch = watching(intercept);
+    const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
+    return withSite(
+      Effect.promise(async () => {
+        const daemon = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceOf(["a"]), watch.instrument).enrolment);
+        await daemon.announced;
+        try {
+          const client = await served(target);
+          const answer = structured(await client.called("whoami", { account: "a" }));
+          client.close();
+          const [generation] = watch.watched();
+          if (generation === undefined) throw new Error("The lease started no Chrome for a.");
+          const pages = await evaluatedIn(generation, "({ inner: [innerWidth, innerHeight], outer: [outerWidth, outerHeight], screen: [screen.width, screen.height] })", Schema.Struct({ inner: Size, outer: Size, screen: Size }));
+          return { answer, pages };
+        } finally {
+          await daemon.stop();
+        }
+      }),
+    );
+  };
+
+  const isEvaluation = Schema.is(Schema.Struct({ expression: Schema.String }));
+
+  const withoutScreen: Parameters<typeof watching>[0] = (_, chrome) => (method, params, sessionId, within) =>
+    method === "Runtime.evaluate" && isEvaluation(params) && params.expression.includes("screen") ? chrome.call(method, { ...params, expression: `((screen) => ${params.expression})({ width: 0, height: 0 })` }, sessionId, within) : chrome.call(method, params, sessionId, within);
+
+  test.skipIf(process.platform !== "darwin")("is the size of the screen, inside and outside", async () => {
+    const { answer, pages } = await sizesWith();
+    expect({ answer, pages }).toEqual({ answer: { id: "a" }, pages: pages.map(({ screen }) => ({ inner: screen, outer: screen, screen })) });
+    expect(pages).toHaveLength(2);
+  }, 120_000);
+
+  test.skipIf(process.platform !== "darwin")("is 1280 x 720 when the page sees no screen", async () => {
+    const { answer, pages } = await sizesWith(withoutScreen);
+    expect({ answer, pages: pages.map(({ inner, outer }) => ({ inner, outer })) }).toEqual({ answer: { id: "a" }, pages: Array.from({ length: 2 }, () => ({ inner: [1280, 720], outer: [1280, 720] })) });
+  }, 120_000);
+});
+
 describe("an account that rests or leaves", () => {
   const leased = (site: FixtureSite["Service"], hold: (launch: number) => Effect.Effect<void> = () => Effect.void) =>
     Effect.gen(function* () {

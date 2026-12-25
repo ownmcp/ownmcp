@@ -52,6 +52,7 @@ const chromeThat = ({ standsStill: [from, until] = [0, 0], refusesTabs = false, 
         case "Runtime.evaluate": {
           const expression = String(Reflect.get(params, "expression"));
           if (expression.startsWith("document.readyState")) return Effect.succeed({ result: { value: shows ?? loads } });
+          if (expression.startsWith("[screen.width")) return Effect.succeed({ result: { value: [1920, 1080] } });
           if (!expression.includes(inPage.toString())) return Effect.succeed({ result: { value: true } });
           probes += 1;
           if (probe === "lost") return silent(method, within);

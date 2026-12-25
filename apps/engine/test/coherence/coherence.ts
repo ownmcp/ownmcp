@@ -58,6 +58,8 @@ let windowBaseline: ReadonlyArray<string> | undefined;
 const summary: Array<string> = [];
 const repeats = new Map<string, ReadonlyArray<string>>();
 
+const screenSize = () => reference.find(({ layer, name }) => layer === "L2" && name === "screen size")?.value ?? null;
+
 const openedWire = (): Opened => ({ layer: "L1", origin: wire.origin, open: site.open, arguments: wire.trust });
 
 const openedPage = (): Opened => ({ layer: "L2", origin: site.origin, open: site.open, arguments: [] });
@@ -145,7 +147,7 @@ describe("a read tab that the lease opened and the executor bound", () => {
       async () => {
         const rows = recorded(reader.replace(" ", "-"), await bothLayers(`read tab, ${reader}`, (tab) => readTab(reader, tab)));
         baselines.set(reader, differing(rows));
-        const known = knownInReadTab[process.platform] ?? [];
+        const known = knownInReadTab(screenSize())[process.platform] ?? [];
         table(`Read tab, account ${reader}`, rows, known);
         expect(deviations(rows, known)).toEqual(asListed);
       },
