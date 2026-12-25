@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { givenBy } from "./client-entry.ts";
-import { type Environment, fail, onFinish, row, run, scratch, script, verdict } from "./harness.ts";
+import { type Environment, fail, onFinish, pass, row, run, scratch, script, until, verdict, within } from "./harness.ts";
 import { endAll, shown, targets } from "./installed-targets.ts";
 import { plant } from "./planted-folders.ts";
 
@@ -9,8 +9,8 @@ const tool = "ownmcp_status_show";
 
 const lines = (...messages: readonly object[]) => messages.map((message) => `${JSON.stringify(message)}\n`).join("");
 
-const answered = async (command: readonly string[], env: Environment, input: string, id: number, cwd?: string) => {
-  const child = Bun.spawn([...command], { env, ...(cwd === undefined ? {} : { cwd }), stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+const answered = async (command: readonly string[], env: Environment, input: string, id: number) => {
+  const child = Bun.spawn([...command], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   const timer = setTimeout(() => child.kill("SIGKILL"), 90_000);
   void child.stdin.write(input);
   void child.stdin.flush();
@@ -120,8 +120,12 @@ await script(async () => {
   await row(`control: Codex starts the server from ${root} once a person trusts the folder`, async () => {
     planted.clear();
     fs.writeFileSync(path.join(found.CODEX_HOME, "config.toml"), `[projects.${JSON.stringify(root.toLowerCase())}]\ntrust_level = "trusted"\n`);
-    const answer = await answered([...programs["codex-cli"], "app-server"], found, lines(...initialize, { id: 2, method: "thread/start", params: { cwd: root } }, { id: 3, method: "mcpServerStatus/list", params: {} }), 3, root);
-    return verdict(planted.ran().includes("codex"), `${JSON.stringify(planted.ran())}, ${answer.slice(0, 300)}`);
+    const child = Bun.spawn([...programs["codex-cli"], "app-server"], { env: found, cwd: root, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+    void child.stdin.write(lines(...initialize, { id: 2, method: "thread/start", params: { cwd: root } }));
+    void child.stdin.flush();
+    await until(async () => planted.ran().includes("codex"), 30_000, "The start of the planted server").finally(() => child.stdin.end());
+    await within(child.exited, 30_000, "The end of Codex");
+    return pass(JSON.stringify(planted.ran()));
   });
 
   await row(`control: git runs the command from ${root} for a person who trusts the folder`, async () => {
