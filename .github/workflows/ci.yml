@@ -383,6 +383,7 @@ jobs:
         run: bun run test apps/desktop
       - &test-the-sidebar-in-webkit-and
         name: Test the sidebar in WebKit and Chromium
+        id: browser
         if: runner.os == 'Linux'
         timeout-minutes: 45
         working-directory: apps/desktop
@@ -633,6 +634,14 @@ jobs:
       - *build-the-interface
       - *test-the-interface
       - *test-the-sidebar-in-webkit-and
+      - name: Upload the trace of a red browser test
+        if: failure() && steps.browser.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-traces
+          path: apps/desktop/target/playwright
+          if-no-files-found: warn
+          retention-days: 7
       - &compiled
         name: Describe the inputs of the compiled debug dependencies
         id: compiled

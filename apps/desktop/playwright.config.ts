@@ -14,7 +14,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: process.env["CI"] !== undefined,
   reporter: "list",
-  use: { baseURL: "http://localhost:4173" },
+  use: { baseURL: "http://localhost:4173", trace: { mode: "retain-on-failure", screenshots: false } },
   projects: [
     { name: "webkit", testIgnore: macos, use: { ...devices["Desktop Safari"], viewport, userAgent: agents.other } },
     { name: "chromium", testIgnore: macos, use: { ...devices["Desktop Chrome"], viewport, userAgent: agents.other } },
