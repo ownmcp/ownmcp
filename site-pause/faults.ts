@@ -10,12 +10,14 @@ const arrival = "apps/engine/src/sign-in-arrival.ts";
 const journal = "packages/core/journal.ts";
 const dispatcher = "packages/core/dispatcher.ts";
 const tests = "apps/engine/src/site-pause.test.ts";
+const lease = "apps/engine/src/lease.ts";
+const chrome = "./apps/engine/test/fixture/connect.ts";
 
 const unstored: Fault["changes"][number] = [connect, "if (!asksToWait(reply)) return Effect.void;", "if (reply.status !== 0) return Effect.void;"];
 const notTaken: Fault["changes"][number] = [saved, "if (paused || deleted.length > 0) yield*", "if (deleted.length > 0) yield*"];
 
 const faults: Array<Fault> = [
-  { name: "a start does not read the wait", changes: [[connect, "return cooldown === undefined ? Effect.flatMap(begin(target), seen) : Effect.fail(cooldownError(cooldown));", "return Effect.flatMap(begin(target), seen);"]], test: tests, pattern: "a 429 with 600 seconds at the check after the window" },
+  { name: "a start does not read the wait", changes: [[connect, "if (cooldown !== undefined) return Effect.fail(cooldownError(cooldown));", ""]], test: tests, pattern: "a 429 with 600 seconds at the check after the window" },
   { name: "a 429 beside the window is not stored", changes: [unstored], test: tests, pattern: "a 429 with 600 seconds at the check beside the window" },
   { name: "a 999 loses its time", changes: [[identity, 'return failure.failure.cooldown === undefined ? { _tag: rejections[failure.failure.error] } : { _tag: "Throttled", ...failure.failure.cooldown };', "return { _tag: rejections[failure.failure.error] };"]], test: tests, pattern: "a 999 without a time at the check after the window" },
   { name: "a 999 is not stored", changes: [[dispatcher, "status === 429 || status === 999;", "status === 429;"]], test: tests, pattern: "a 999 without a time at the check beside the window" },
@@ -35,9 +37,9 @@ const faults: Array<Fault> = [
   { name: "the engine asks by itself after the wait", changes: [[arrival, "if (pause === undefined) return asked(check);", "if (pause !== null) return asked(check);"]], test: tests, pattern: "still stands in the answer after it is over" },
   { name: "the attempt keeps to a wait that is over", changes: [[connect, "state.cooldown.until > now ? cooldownError", "state.cooldown.until > 0 ? cooldownError"]], test: tests, pattern: "still stands in the answer after it is over" },
   { name: "the second wait is not stored", changes: [[journal, "DO UPDATE SET until = excluded.until, until_origin", "DO UPDATE SET until = cooldown.until, until_origin"]], test: tests, pattern: "and asks for again at the one check" },
-  { name: "an assistant learns of a wait without the right", changes: [[connect, "if (Result.isFailure(choice)) return Effect.fail(choice.failure);", "if (cooldown !== undefined) return Effect.fail(cooldownError(cooldown));\n          if (Result.isFailure(choice)) return Effect.fail(choice.failure);"]], test: tests, pattern: "GrantDenied comes first without the right" },
-  { name: "a failed attempt holds an assistant after its wait is over", changes: [[connect, ' && state.result.error._tag !== "Cooldown"', ""]], test: tests, pattern: "of two minutes holds its next start" },
-  { name: "the held result goes before the wait", changes: [[connect, '("begins" in choice.success || isOver(choice.success.held))', '"begins" in choice.success']], test: tests, pattern: "that was cancelled, is the answer before the result" },
+  { name: "the opening does not read the wait before it ends the Chrome that reads", changes: [[lease, "          yield* pause.over;\n          const ended = yield*", "          const ended = yield*"]], test: chrome, pattern: "and the Chrome that reads for the account stays", systems: ["linux", "win32"] },
+  { name: "the window opens in the Chrome that reads although a call just got a 429", changes: [[lease, "              yield* pause.over;\n              const shown", "              const shown"]], test: chrome, pattern: "when a running call gets a 429 after the check before the window", systems: ["darwin"] },
+  { name: "the window opens in a new Chrome although a call just got a 429", changes: [[lease, "            yield* pause.over;\n            const chrome = yield* launchedIn", "            const chrome = yield* launchedIn"]], test: chrome, pattern: "when a running call gets a 429 after the check before the window", systems: ["linux", "win32"] },
 ];
 
 const root = path.resolve(process.argv[2] ?? ".");
