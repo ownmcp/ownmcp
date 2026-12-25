@@ -1,5 +1,6 @@
 import { client, field, type Get, GitHubError, pages, type Post, workflowText } from "./github.ts";
-import { greenTrainRuns, trainRunOn } from "./tested-trees.ts";
+import { testedOnce } from "./mac-requests.ts";
+import { endedTrainRuns, trainRunOn } from "./tested-trees.ts";
 
 export const packageJobs = ["package macos-latest", "update drill macos-latest"] as const;
 export const untestedAfter = 3 * 60 * 60 * 1000;
@@ -100,7 +101,7 @@ const readRun = async ({ get, repo }: Source, run: unknown): Promise<Run> => {
   return {
     url: text(field(run, "html_url"), "run link"),
     event: text(field(run, "event"), "event of a run"),
-    jobsOfEveryAttempt: jobs.map((job): Job => {
+    jobsOfEveryAttempt: [...Map.groupBy(jobs, (job) => field(job, "run_attempt")).values()].flatMap(testedOnce).map((job): Job => {
       const conclusion = field(job, "conclusion") ?? null;
       return {
         name: text(field(job, "name"), "job name"),
@@ -158,7 +159,7 @@ export const readCommits = async (source: Source): Promise<OldestFirst<Commit>> 
   const first = await firstPushed(source);
   const newestFirst: Commit[] = [];
   if (first === undefined) return newestFirst;
-  const trains = greenTrainRuns({ ...source, ...source.watched });
+  const trains = endedTrainRuns({ ...source, ...source.watched });
   for (let next: string | undefined = `repos/${source.repo}/commits?sha=${source.branch}&per_page=100`; next !== undefined; ) {
     const page = await source.get(next);
     if (!Array.isArray(page.body)) throw new GitHubError(`GitHub returned no commits for ${source.branch}.`);
