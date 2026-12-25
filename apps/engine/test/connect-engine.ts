@@ -126,6 +126,7 @@ export const scriptedBrowser = (root: string, special: Special = () => undefined
               if (gone !== undefined) Deferred.doneUnsafe(gone, Effect.fail(new SessionUnavailable({ account: key })));
             }),
           ),
+        renew: (_, change) => Effect.sync(() => change?.()),
         fork: (_, work) => Effect.forkIn(work, lifetime),
       };
     }),
