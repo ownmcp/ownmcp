@@ -41,6 +41,7 @@ export type Profiles = {
   readonly trying: (id: string, program: string) => Effect.Effect<Trial>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
+  readonly answered: (id: string) => Effect.Effect<void>;
   readonly grant: (principal: GrantPrincipal) => Effect.Effect<Grant>;
   readonly grants: (principal: GrantPrincipal) => Stream.Stream<Grant>;
   readonly access: (principal: GrantPrincipal) => Effect.Effect<GrantAccess, CatalogError>;
@@ -144,11 +145,15 @@ const withKey = <A>(record: { readonly [key: string]: A } | undefined, key: stri
 
 const returnedTo = (before: Held, state: Held, id: string, program: string): Held => {
   if (state.connected?.[program]?.includes(id) !== true) return state;
-  const isNew = !hasProfile(before, id);
+  const former = before.profiles.find((profile) => profile.id === id);
   return {
     ...state,
-    profiles: isNew ? state.profiles.filter((profile) => profile.id !== id) : closedIn(state.profiles, (each) => each === id && isDisconnected(before, id)),
-    grants: isNew ? state.grants.filter((grant) => !holds(grant, stdio(id))) : state.grants,
+    profiles: state.profiles.flatMap((profile) => {
+      if (profile.id !== id) return [profile];
+      if (former === undefined) return [];
+      return [former.disconnected === true ? { ...former, desktopControl: profile.desktopControl } : profile];
+    }),
+    grants: former === undefined ? state.grants.filter((grant) => !holds(grant, stdio(id))) : state.grants,
     chosen: withKey(state.chosen, program, before.chosen?.[program]),
     connected: withKey(state.connected, program, before.connected?.[program]),
   };
@@ -466,6 +471,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
       ),
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
     used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, ...Option.match(label, { onNone: () => ({}), onSome: (named) => ({ label: named }) }), usedAt })))),
+    answered: (id) => Effect.flatMap(DateTime.now, (answeredAt) => Effect.ignore(change(id, (profile) => ({ ...profile, answeredAt })))),
     grant: (principal) => {
       const closed = closedGrant(principal);
       return Effect.map(SubscriptionRef.get(held), (state) => effective(state, principal, closed) ?? closed);

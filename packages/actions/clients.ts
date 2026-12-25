@@ -463,6 +463,27 @@ export const Step = Schema.Struct({
 
 export type Step = typeof Step.Type;
 
+export const Registration = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("valid"), profile: ProfileId }),
+  Schema.Struct({ state: Schema.Literal("other_installation"), profile: ProfileId, step: Step }),
+  Schema.Struct({ state: Schema.Literal("needs_version_after"), build: Schema.String, profile: ProfileId }),
+  Schema.Struct({ state: Schema.Literals(["changed", "absent", "unknown"]) }),
+]);
+
+export type Registration = typeof Registration.Type;
+
+export const AccountStore = Schema.Literals(["ready", "locked", "key_missing", "unreadable", "unknown"]);
+
+export const Setup = Schema.Struct({
+  clients: Schema.Array(Schema.Struct({ client: LocalClientId, registration: Registration })),
+  accounts: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ account: Schema.String, session: Schema.Literals(["signed_in", "signed_out", "unknown"]), store: AccountStore })),
+  ),
+  relay: Schema.Literal("not_configured"),
+});
+
+export type Setup = typeof Setup.Type;
+
 export const observedKinds = ["absent", "own_fingerprint", "foreign_entry", "unreadable"] as const;
 
 export type ObservedKind = (typeof observedKinds)[number];

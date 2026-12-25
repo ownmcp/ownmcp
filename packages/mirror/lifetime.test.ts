@@ -415,6 +415,51 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(result).toEqual({ unlocked: { a: "StoreRetired", b: "StoreRetired", status: ["closed", "closed"] }, connected: { row: true, hits: ["marker-a-g1"] } });
   });
 
+  test("opening names what the last opening of a store came to, and nothing before the first one, after a disconnect or for a new epoch", async () => {
+    const { result } = await scenario(ab, (handles, { vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          const seen: Array<readonly [string, string]> = [];
+          const see = (when: string) => Effect.sync(() => void seen.push([when, handles.opening("a")]));
+          const reading = (when: string) => Effect.andThen(read(handles, "a"), see(when));
+          const key = vault.keys.get("a/g1");
+          yield* see("before the first read");
+          vault.locked.add("a");
+          yield* reading("a locked key");
+          vault.locked.delete("a");
+          vault.keys.delete("a/g1");
+          yield* reading("a missing key");
+          if (key !== undefined) vault.keys.set("a/g1", key);
+          yield* reading("an opened store");
+          vault.locked.add("a");
+          yield* handles.retire("a", "Locked");
+          yield* see("a store closed by a lock");
+          vault.locked.delete("a");
+          yield* reading("an unlocked store");
+          yield* handles.retire("a", "Disconnected");
+          yield* see("a disconnect");
+          yield* handles.connect("a");
+          yield* see("a connect without a read");
+          return { seen, other: handles.opening("b"), stranger: handles.opening("c") };
+        }),
+      ),
+    );
+    expect(result).toEqual({
+      seen: [
+        ["before the first read", "unknown"],
+        ["a locked key", "locked"],
+        ["a missing key", "key_missing"],
+        ["an opened store", "ready"],
+        ["a store closed by a lock", "locked"],
+        ["an unlocked store", "ready"],
+        ["a disconnect", "unknown"],
+        ["a connect without a read", "unknown"],
+      ],
+      other: "unknown",
+      stranger: "unknown",
+    });
+  });
+
   for (const variant of ["disconnect", "erase"] as const) {
     test(`an unlock read whose credential lookup returns after a completed ${variant} stays refused, the fence stays fenced, and A gets no new open`, async () => {
       const { result, log } = await scenario(ab, (handles, { vault, fence, root }) =>

@@ -8,7 +8,7 @@ import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { type Grant, GrantAccess, type GrantSave, type Level } from "@ownmcp/contracts/grant";
 import { type CurrentTool, listed as listedFor } from "@ownmcp/core/grant";
 import { actionCommands } from "@ownmcp/actions/cli";
-import { actions, type ClientProfile } from "@ownmcp/actions/registry";
+import { actions, clientList, type ClientProfile } from "@ownmcp/actions/registry";
 import { BunServices } from "@effect/platform-bun";
 import { Command } from "effect/cli";
 import type { Executor } from "@ownmcp/core/executor";
@@ -17,7 +17,7 @@ import { Cause, Console, DateTime, Effect, Exit, Result, Schema, SubscriptionRef
 import { type Environment, isolatedEnvironment, requestLines, run, scratch } from "../test/harness.ts";
 import { forget, hear, heard, heardSoFar, within } from "../test/process-errors.ts";
 import { installationAt, stdioIn } from "../test/stdio-arguments.ts";
-import { actionOver, callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, integration, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../test/platform-engine.ts";
+import { actionOver, callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, integration, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../test/platform-engine.ts";
 import type { Enrolled } from "./accounts.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { type System, system } from "./system.ts";
@@ -28,6 +28,8 @@ import { freshGrant, stdio } from "./profiles.ts";
 import { currentUserSid } from "./windows/pipe.ts";
 
 const entry = path.join(import.meta.dir, "main.ts");
+
+const profilesIn = Schema.decodeUnknownSync(Schema.toType(clientList.successSchema));
 
 const children: Bun.Subprocess[] = [];
 const closers: (() => Promise<void>)[] = [];
@@ -413,10 +415,9 @@ describe("the platform tools of a client profile", () => {
       requests: [],
     });
   });
-  const servedWith = async (label: string, accounts: ReadonlyArray<Enrolled>) => {
+  const servedWith = async (label: string, accounts: ReadonlyArray<Enrolled>, site = fixtureSite()) => {
     const root = scratch(label);
     await seedAccounts(root);
-    const site = fixtureSite();
     const { lease } = scriptedLease(() => Effect.succeed(site.executor));
     const target = testEndpoint(scratch(`${label}-endpoint`));
     const source = sourceWith(accounts);
@@ -434,6 +435,55 @@ describe("the platform tools of a client profile", () => {
     const sees = async () => (await client.listed()).includes("send_message");
     return { root, site, source, target, client, grant, send, sees, outcome };
   };
+
+  test("the owner sees when an account last answered a profile: the first answer of every session moves the time, an empty one, one from the local store and a confirmed write too, and a connect, a list, an action of OwnMCP, a refused or failed read, a write without an answer and a second answer within a minute do not", async () => {
+    const site = fixtureSite((request) => {
+      if (request.operation === "sendMessage" && request.body?.includes("lost") === true) return json(202, { status: "accepted" });
+      if (request.operation !== "getConversation" || !request.url.endsWith("/empty")) return undefined;
+      return json(200, { account: request.account, conversation: { id: "empty", title: "Empty", messages: [] } });
+    });
+    const { target, client, outcome } = await servedWith("account-answers", [enrolled("a")], site);
+    const answeredAt = async () => {
+      const at = profilesIn(await callAction(target, "client list", {})).profiles[0]?.answeredAt;
+      return at === undefined ? undefined : DateTime.toEpochMillis(at);
+    };
+    const conversation = async (reader: typeof client, id: string, account = "a") => outcome(await reader.called("get_conversation", { account, id }));
+    const send = async (sender: typeof client, text: string) => outcome(await sender.called("send_message", { account: "a", conversation: "c-1", text, intentId: `i-${text}` }));
+    await client.listed();
+    const uncounted = { refused: await conversation(client, "c-1", "ghost"), failed: outcome(await client.called("list_conversations", { account: "a" })) === "success", lost: await send(client, "lost"), own: outcome(await client.called("ownmcp_client_list", {})), answeredAt: await answeredAt() };
+    const empty = await conversation(client, "empty");
+    const first = await answeredAt();
+    await Bun.sleep(5);
+    const second = await conversation(client, "c-1");
+    const sameSession = await answeredAt();
+    const requests = site.requests().length;
+    const next = await mcpAt(target, "default");
+    closers.push(async () => next.close());
+    await next.listed();
+    const listedAgain = await answeredAt();
+    const local = await conversation(next, "c-1");
+    const later = await answeredAt();
+    const live = site.requests().length - requests;
+    await Bun.sleep(5);
+    const writer = await mcpAt(target, "default");
+    closers.push(async () => writer.close());
+    const written = await send(writer, "hi");
+    const last = await answeredAt();
+    const shown = JSON.stringify((await next.called("ownmcp_client_list", {})).result?.["structuredContent"]);
+    expect({
+      uncounted,
+      answers: [empty, second, local, written],
+      live,
+      moved: [typeof first, sameSession === first, listedAgain === first, Number(later) > Number(first), Number(last) > Number(later)],
+      assistant: [shown.includes("usedAt"), shown.includes("answeredAt")],
+    }).toEqual({
+      uncounted: { refused: "GrantDenied", failed: false, lost: "OutcomeUnknown", own: "success", answeredAt: undefined },
+      answers: ["success", "success", "success", "success"],
+      live: 0,
+      moved: ["number", true, true, true, true],
+      assistant: [true, false],
+    });
+  });
 
   test("a listed tool that no account may use publishes an account property that admits no value and refuses the call without a request", async () => {
     const { site, client, grant, send } = await servedWith("closed-account", [enrolled("a")]);
