@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, settle, test } from "./fixture.ts";
+import { expect, resize, settle, test } from "./fixture.ts";
 
 const pages = [
   { path: "/inbox", name: "Inbox" },
@@ -89,7 +89,7 @@ test("a docked sidebar link focuses only the heading of the page it opens, and a
 });
 
 test("a page chosen in the floating sidebar closes it and takes focus on its heading", async ({ page }) => {
-  await page.setViewportSize({ width: 600, height: 720 });
+  await resize(page, { width: 600, height: 720 });
   await page.getByRole("button", { name: "Sidebar" }).click();
   await page.getByRole("link", { name: "Settings" }).click();
   await settle(page);
