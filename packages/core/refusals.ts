@@ -25,7 +25,7 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
     case "ConnectionReplaced":
       return { _tag: "SessionChanged" };
     case "SessionUnavailable":
-      return { _tag: "SessionUnavailable" };
+      return failure.reason === undefined ? { _tag: "SessionUnavailable" } : { _tag: "SessionUnavailable", reason: failure.reason };
     case "AccountPaused":
       return { _tag: "AccountPaused" };
     case "AccountMarked":

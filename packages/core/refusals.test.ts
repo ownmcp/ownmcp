@@ -92,6 +92,13 @@ describe("a journal or executor refusal as the caller sees it", () => {
     });
   });
 
+  test("a Chrome that did not answer lets the caller call again", () => {
+    expect(observed(catalogErrorOf(new SessionUnavailable({ account: "account-a", reason: "chromeSilent" })))).toEqual({
+      meta: { class: "SessionUnavailable", code: "session_unavailable", nextAction: { kind: "call_again" } },
+      headline: "SessionUnavailable (session_unavailable): No browser session of this account can be reached.",
+    });
+  });
+
   test("a failed session proof reaches the caller as the class the proof found, with the derived header and the cooldown deadline", () => {
     const proofs = [
       new Rejected({ operation: "session", error: "SignedOut" }),

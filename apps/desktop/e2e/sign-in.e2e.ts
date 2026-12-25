@@ -523,6 +523,7 @@ test.describe("the end of a sign-in", () => {
     [{ _tag: "AccountCheckpoint" }, 'LinkedIn still wants to confirm that it is you. Select "Try again" and finish that in the browser window.', true],
     [{ _tag: "NetworkUnavailable" }, "OwnMCP could not connect. Check your internet connection.", true],
     [{ _tag: "SessionUnavailable" }, 'The browser window did not open, or it ended before you were signed in. You can select "Try again".', true],
+    [{ _tag: "SessionUnavailable", signIn: true, reason: "chromeSilent" }, 'Google Chrome did not answer, so OwnMCP could not check your sign-in. You can select "Try again".', true],
     [{ _tag: "StoreLocked", keyringLocked: true }, 'Your device\'s keychain or keyring is locked, so unlock it first. You can select "Try again".', true],
     [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"], reason: "dataDeleting" }, 'OwnMCP is still deleting data of this account. You can select "Try again" in a minute.', true],
     [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"], reason: "accountDeleting" }, 'This account is being deleted. Select "Add account" to connect it as a new one.', false],

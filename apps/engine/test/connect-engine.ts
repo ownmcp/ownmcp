@@ -41,10 +41,10 @@ export const scriptedBrowser = (root: string, special: Special = () => undefined
   const retired: Array<string> = [];
   const rested: Array<string> = [];
   const open = new Map<string, Shown | undefined>();
-  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; report?: SignInReport | "no answer" | undefined; beside?: ((account: string) => Effect.Effect<CheckAnswer>) | undefined; refusing?: boolean } = {};
+  const script: { opening?: Gate | undefined; closing?: Gate | undefined; asking?: Gate | undefined; answered?: Gate | undefined; forgetting?: Gate | undefined; reading?: Gate | undefined; retiring?: Gate | undefined; report?: SignInReport | "no answer" | "silent Chrome" | undefined; beside?: ((account: string) => Effect.Effect<CheckAnswer>) | undefined; refusing?: boolean } = {};
   const leaving = new Map<string, Deferred.Deferred<void, SessionUnavailable>>();
   const reportOf = (folder: string): SignInReport | undefined => {
-    if (script.report !== undefined) return script.report === "no answer" ? undefined : script.report;
+    if (script.report !== undefined) return typeof script.report === "string" ? undefined : script.report;
     const subject = signedInAs(root, folder);
     return subject === undefined ? { _tag: "SignedOut" } : { _tag: "Subject", subject };
   };
@@ -90,7 +90,7 @@ export const scriptedBrowser = (root: string, special: Special = () => undefined
           leaving.set(key, gone);
           yield* Effect.raceFirst(through(script.asking), Deferred.await(gone));
           const report = reportOf(folder);
-          if (report === undefined) return yield* new SessionUnavailable({ account: key });
+          if (report === undefined) return yield* new SessionUnavailable({ account: key, ...(script.report === "silent Chrome" ? { reason: "chromeSilent" } : {}) });
           yield* through(script.answered);
           return new Map(origins.map((origin) => [origin, report]));
         });
