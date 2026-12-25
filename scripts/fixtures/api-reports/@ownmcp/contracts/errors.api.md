@@ -324,8 +324,14 @@ export const catalog: {
     readonly SessionUnavailable: {
         readonly code: "session_unavailable";
         readonly summary: "No browser session of this account can be reached.";
+        readonly details: (input: {
+            readonly _tag: "SessionUnavailable";
+            readonly reason?: "chromeSilent";
+            readonly signIn?: true;
+        }) => ReadonlyArray<Detail>;
         readonly next: (input: {
             readonly _tag: "SessionUnavailable";
+            readonly reason?: "chromeSilent";
             readonly signIn?: true;
         }) => NextAction;
     };
@@ -537,6 +543,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly SessionChanged: Schema.TaggedStruct<"SessionChanged", {}>;
     readonly SessionUnavailable: Schema.TaggedStruct<"SessionUnavailable", {
         readonly signIn: Schema.optionalKey<Schema.Literal<true>>;
+        readonly reason: Schema.optionalKey<Schema.Literal<"chromeSilent">>;
     }>;
     readonly UnicodeUnavailable: Schema.TaggedStruct<"UnicodeUnavailable", {}>;
     readonly CarrierUnavailable: Schema.TaggedStruct<"CarrierUnavailable", {}>;
@@ -717,6 +724,12 @@ export const pointerOf: (path: ReadonlyArray<PropertyKey | {
 
 // @public (undocumented)
 export const reasonsOf: (error: CatalogError) => ReadonlyArray<string>;
+
+// @public (undocumented)
+export const SessionUnavailableReason: Schema.Literal<"chromeSilent">;
+
+// @public (undocumented)
+export type SessionUnavailableReason = typeof SessionUnavailableReason.Type;
 
 // @public (undocumented)
 export const SettingsRead: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
