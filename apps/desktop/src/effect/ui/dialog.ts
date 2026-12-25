@@ -57,12 +57,13 @@ export const Dialog = <Msg>(
     readonly open: boolean
     readonly onOpen?: NoInfer<Msg> | undefined
     readonly onClose: NoInfer<Msg>
+    readonly returnsFocus?: boolean | undefined
     readonly view: (dialog: DialogParts) => View.Content<NoInfer<Msg>>
   }
 ) =>
   DialogPrimitive(h, {
     key: options.key,
-    props: { open: options.open, initialFocus: false },
+    props: { open: options.open, initialFocus: false, finalFocus: options.returnsFocus !== false },
     onEmit: { RequestedOpen: () => options.onOpen, RequestedClose: () => options.onClose, Settled: () => undefined },
     view: options.view
   })

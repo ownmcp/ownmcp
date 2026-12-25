@@ -680,7 +680,7 @@ fn a_background_start_stays_hidden_until_a_plain_launch_opens_it() {
     );
     assert_eq!(
         seen.iter().find(|line| line.starts_with("shown /")).map(String::as_str),
-        Some("shown /inbox"),
+        Some("shown /accounts"),
         "the window was visible at the first view report: {seen:?}"
     );
 
@@ -882,7 +882,7 @@ fn a_background_start_with_a_waiting_engine_stays_hidden_until_3_seconds_after_a
     let (_shell, lines) = engine.shell("--background");
     let mut seen = Vec::new();
     assert!(
-        gather(&lines, &mut seen, COLD_START, |seen| seen.iter().any(|line| line == "shown /inbox")),
+        gather(&lines, &mut seen, COLD_START, |seen| seen.iter().any(|line| line == "shown /accounts")),
         "the background shell reported no view: {seen:?}"
     );
     assert!(
@@ -901,5 +901,5 @@ fn a_background_start_with_a_waiting_engine_stays_hidden_until_3_seconds_after_a
         gather(&lines, &mut seen, WAIT, visible),
         "no window for a link to the hidden app while the engine waits: {seen:?}"
     );
-    assert_eq!(reports(&seen), ["shown /inbox"], "the link was reported before the engine ran");
+    assert_eq!(reports(&seen), ["shown /accounts"], "the link was reported before the engine ran");
 }

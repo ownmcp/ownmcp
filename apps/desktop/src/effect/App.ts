@@ -12,6 +12,7 @@ import { appById, installedApps } from "./apps.ts";
 import { signedOutCounts } from "./attention.ts";
 import { listCatalog, listedIn } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
+import { Target } from "./connecting.ts";
 import { AccountPageMenu, Entry as AccountEntry } from "./deletion.ts";
 import { AtSignIcon, HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
 import { Account } from "./pages/Account.ts";
@@ -29,6 +30,7 @@ import { menuStep, RemovalStep } from "./removal.ts";
 import { AppRoute, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
 import { save, SavedView } from "./saved.ts";
 import { Scrolled } from "./scrolled.ts";
+import { AddButton, AskSignIn, HideSignIn, openers, SignIn } from "./sign-in.ts";
 import { storageCopy } from "./storage.ts";
 import { Icon, type IconData } from "./ui/icon.ts";
 import { ChevronRightIcon, InboxIcon, LayoutGridIcon, SettingsIcon } from "./ui/icons.ts";
@@ -57,7 +59,8 @@ const AppMessage = UiSchema.TaggedEnum({
   ChangedSidebar: { open: Schema.Boolean },
   FollowedLink: { location: Schema.String, replace: Schema.Boolean },
   NamedAssistant: { label: Schema.NullOr(Schema.String) },
-  NamedAccount: { label: Schema.NullOr(Schema.String), offers: Schema.Array(AccountEntry) },
+  NamedAccount: { label: Schema.NullOr(Schema.String), offers: Schema.Array(AccountEntry), renews: Schema.NullOr(Target) },
+  PickedSignIn: { target: Target },
   ChangedMenu: { open: Schema.Boolean },
   PickedEntry: { entry: AccountEntry },
   AskedEntry: { entry: AccountEntry },
@@ -233,6 +236,7 @@ export const App = Html.component({
     offers: Schema.Array(AccountEntry),
     removal: RemovalStep,
     entry: AccountEntry,
+    renews: Schema.NullOr(Target),
     arrivals: Schema.Number,
     sidebar: Schema.Boolean,
     apps: SavedView.fields.apps,
@@ -253,6 +257,7 @@ export const App = Html.component({
       offers: [],
       removal: "closed" as const,
       entry: "remove" as const,
+      renews: null,
       arrivals: 0,
       sidebar: $.props.sidebar,
       apps: $.props.apps,
@@ -270,7 +275,7 @@ export const App = Html.component({
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, naming: named(route), offers: [], removal: "closed", arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next));
+        return $.evolve({ route, location, assistant: null, naming: named(route), offers: [], renews: null, removal: "closed", arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
       },
       ChangedSidebar: ({ open }) => {
         const next =
@@ -286,11 +291,12 @@ export const App = Html.component({
         return samePage ? visited.run(navigate, focus) : visited.run(navigate);
       },
       NamedAssistant: ({ label }) => $.evolve({ assistant: label, naming: false }),
-      NamedAccount: ({ label, offers }) => $.evolve({ assistant: label, naming: false, offers, removal: offers.length > 0 && ($.model.removal === "menu" || offers.includes($.model.entry)) ? $.model.removal : "closed" }),
+      NamedAccount: ({ label, offers, renews }) => $.evolve({ assistant: label, naming: false, offers, renews, removal: offers.length > 0 && ($.model.removal === "menu" || offers.includes($.model.entry)) ? $.model.removal : "closed" }),
       ChangedMenu: ({ open }) => $.evolve({ removal: menuStep($.model.removal, open) }),
       PickedEntry: ({ entry }) => $.evolve({ entry, removal: "dialog" }),
       AskedEntry: ({ entry }) => ($.model.removal === "closed" ? $.evolve({ entry, removal: "dialog" }) : $),
       DismissedDialog: () => $.evolve({ removal: "closed" }),
+      PickedSignIn: ({ target }) => $.evolve({ removal: "closed" }).run(AskSignIn.make({ target, opener: openers.more(target.account ?? "") }).pipe(Command.asNoop)),
       ChoseOpenLink: () => $.evolve({}).run(HtmlCommand.focus(Heading, () => AppMessage.Focused())),
       Focused: () => $.model,
       MovedEdge: ({ width, done }) => {
@@ -404,10 +410,13 @@ export const App = Html.component({
                         offers: model.offers,
                         step: model.removal,
                         onOpenChange: (open) => AppMessage.ChangedMenu({ open }),
+                        onSignIn: model.renews === null || waiting !== null ? null : AppMessage.PickedSignIn({ target: model.renews }),
                         onPick: (entry) => AppMessage.PickedEntry({ entry }),
                       }),
                     )
-                  : null,
+                  : model.route._tag === "Accounts"
+                    ? AddButton(h, { key: "add", props: { waiting: waiting !== null } })
+                    : null,
               ),
               Separator(h),
               Scrolled(h, { location, visit: model.visit, arrivals: model.arrivals })(
@@ -433,7 +442,7 @@ export const App = Html.component({
                   Account: ({ params }) => Account(h, {
                       key: location,
                       props: { selector: params.selector, waiting, asking: model.removal === "dialog", entry: model.entry },
-                      onEmit: { Named: ({ label, offers }) => AppMessage.NamedAccount({ label, offers }), Asked: ({ entry }) => AppMessage.AskedEntry({ entry }), Dismissed: () => AppMessage.DismissedDialog() },
+                      onEmit: { Named: ({ label, offers, renews }) => AppMessage.NamedAccount({ label, offers, renews }), Asked: ({ entry }) => AppMessage.AskedEntry({ entry }), Dismissed: () => AppMessage.DismissedDialog() },
                     }),
                   Assistants: () => Assistants(h, { key: "/assistants", props: { waiting } }),
                   Assistant: ({ params }) => Assistant(h, { key: location, props: { principal: stdio(params.id), waiting }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
@@ -453,6 +462,7 @@ export const App = Html.component({
               ),
             ),
           ),
+          SignIn(h, { key: "sign-in", props: { waiting: waiting !== null } }),
         );
       },
     });

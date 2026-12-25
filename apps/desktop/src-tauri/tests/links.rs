@@ -98,7 +98,7 @@ fn summary(lines: &[String]) -> String {
 fn a_burst_of_links_past_the_history_limit_is_acknowledged_without_a_refusal_and_shows_the_latest() {
     let mut shell = Shell::start();
     shell.until(COLD_START, "starting view", |lines| {
-        lines.iter().any(|line| line == "shown /inbox" || line.starts_with("shown /inbox "))
+        lines.iter().any(|line| line == "shown /accounts" || line.starts_with("shown /accounts "))
     });
 
     let started = Instant::now();
