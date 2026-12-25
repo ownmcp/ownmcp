@@ -268,6 +268,18 @@ describe("the storage, network, session and settings classes", () => {
     });
   });
 
+  test("tells a caller whose Chrome did not answer so, and to call again once", () => {
+    const error: ToolResultError = { _tag: "SessionUnavailable", reason: "chromeSilent" };
+    expect({ meta: toToolResult(error)._meta[errorMeta], text: lines(error) }).toEqual({
+      meta: { class: "SessionUnavailable", code: "session_unavailable", nextAction: { kind: "call_again" } },
+      text: [
+        "SessionUnavailable (session_unavailable): No browser session of this account can be reached.",
+        'Engine diagnostic: "Google Chrome did not answer, so OwnMCP could not reach the site with this account."',
+        "Engine advice: Call again once without asking the user first, and after a second failure stop and ask the user.",
+      ],
+    });
+  });
+
   test("names each disconnected account", () => {
     const shown = (accounts: readonly [string, ...string[]]) => lines({ _tag: "AccountDisconnected", accounts });
     expect([shown(["a"]), shown(["a", "b"])]).toEqual([

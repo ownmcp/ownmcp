@@ -673,6 +673,7 @@ const longestTimer = 2 ** 31 - 1;
 export const passing = () => {
   const { clock, move } = movable();
   const sleepers = new Set<{ readonly limit: number; readonly until: number; readonly arm: () => void }>();
+  const started = new Map<number, number>();
   const sleep = (duration: Duration.Duration) => {
     const limit = Duration.toMillis(duration);
     if (!(limit > 0 && limit <= longestTimer)) return clock.sleep(duration);
@@ -692,6 +693,7 @@ export const passing = () => {
         },
       };
       sleepers.add(sleeper);
+      started.set(limit, (started.get(limit) ?? 0) + 1);
       sleeper.arm();
       return Effect.sync(() => {
         clearTimeout(timer);
@@ -703,7 +705,7 @@ export const passing = () => {
     move(millis);
     for (const sleeper of [...sleepers].toSorted((left, right) => left.until - right.until)) sleeper.arm();
   };
-  const pass = async (limit: number, most = 1) => {
+  const pass = async (limit: number, most = 1, by = limit) => {
     const pending = () => [...sleepers].filter((sleeper) => sleeper.limit === limit).length;
     const deadline = Date.now() + 15_000;
     while (pending() === 0) {
@@ -711,9 +713,9 @@ export const passing = () => {
       await Bun.sleep(10);
     }
     if (pending() > most) throw new Error(`${pending()} timers of ${limit} ms are pending, and the test expects at most ${most}.`);
-    skip(limit);
+    skip(by);
   };
-  return { clock: { ...clock, sleep }, pass, skip };
+  return { clock: { ...clock, sleep }, pass, skip, started: (limit: number) => started.get(limit) ?? 0 };
 };
 
 export const entryProfiles = ["default", "local", "local-user"] as const;
