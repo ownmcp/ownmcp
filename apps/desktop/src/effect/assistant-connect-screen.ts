@@ -32,14 +32,19 @@ export const rowsIn = (seen: Seen): ReadonlyArray<Row> =>
 
 const asksFirst = ({ error }: Stopped) => error._tag === "InputInvalid" && error.paths?.includes("/others") === true;
 
-const profileNamed = (seen: Seen, id: LocalClientId) =>
-  registeredIn(seen, id).flatMap((registration) => ("profile" in registration ? [registration.profile] : []))[0] ?? seen.profiles.find(({ programs }) => programs?.includes(id))?.id ?? id;
+const profilesIn = (seen: Seen, id: LocalClientId) => registeredIn(seen, id).flatMap((registration) => ("profile" in registration ? [registration.profile] : []));
+
+const othersIn = (seen: Seen, id: LocalClientId, profile: string) => shownPrograms.flatMap((other) => (other.id !== id && profilesIn(seen, other.id).includes(profile) ? [other.name] : []));
+
+const endedWithOthers = (seen: Seen, id: LocalClientId) => {
+  const ended = seen.profiles.filter((profile) => profile.disconnected === true && othersIn(seen, id, profile.id).length > 0);
+  return ended.length === 1 && seen.setup.every(({ registration }) => registration.state !== "unknown") ? ended[0]?.id : undefined;
+};
 
 export const othersOn = (seen: Seen | null, { client, profile }: Pick<Stopped, "client" | "profile">): ReadonlyArray<string> => {
   if (seen === null) return [];
   const { id } = programOf(client);
-  const opened = profile ?? profileNamed(seen, id);
-  return shownPrograms.flatMap((other) => (other.id !== id && registeredIn(seen, other.id).some((registration) => "profile" in registration && registration.profile === opened) ? [other.name] : []));
+  return othersIn(seen, id, profile ?? profilesIn(seen, id)[0] ?? seen.profiles.find(({ programs }) => programs?.includes(id))?.id ?? endedWithOthers(seen, id) ?? id);
 };
 
 const waits = 10 * 60_000;

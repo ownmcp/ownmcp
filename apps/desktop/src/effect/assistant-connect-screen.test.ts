@@ -42,6 +42,14 @@ describe("the assistants that get their access back too", () => {
     expect(othersOn(seen({ profiles: [work], setup: shared }), asked)).toEqual(["Codex", "Grok Build"]);
   });
 
+  test("are named after a disconnect of both, when nothing but the profile that ended says which it was", () => {
+    const codex = { ...work, programs: ["codex-cli"] };
+    const ended = (change: Partial<Seen>) => othersOn(seen({ profiles: [codex], setup: setup({ "claude-code": { state: "absent" }, "codex-cli": valid("work") }), ...change }), asked);
+    expect(ended({})).toEqual(["Codex"]);
+    expect(ended({ setup: setup({ "claude-code": { state: "unknown" }, "codex-cli": valid("work") }) })).toEqual([]);
+    expect(ended({ profiles: [codex, { ...codex, id: "home" }], setup: setup({ "codex-cli": valid("work"), "grok-build": valid("home") }) })).toEqual([]);
+  });
+
   test("are none for a profile of its own, and follow the profile that the person chose", () => {
     const known = seen({ profiles: [work], setup: setup({ "claude-code": { state: "absent" }, "codex-cli": valid("codex-cli") }) });
     expect([othersOn(known, asked), othersOn(known, { ...asked, profile: "codex-cli" })]).toEqual([[], ["Codex"]]);
