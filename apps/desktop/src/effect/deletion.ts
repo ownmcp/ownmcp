@@ -12,7 +12,7 @@ import { failureText } from "./catalog.ts";
 import type { Deletion } from "./deletion-run.ts";
 import { CircleMinusIcon } from "./icons.ts";
 import { Logo } from "./logo.ts";
-import type { RemovalStep } from "./removal.ts";
+import { type RemovalStep, signInItem } from "./removal.ts";
 import { sizeText } from "./storage.ts";
 import { Button } from "./ui/button.ts";
 import { DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
@@ -85,16 +85,16 @@ const entries = {
 
 export const AccountPageMenu = <Msg>(
   h: Html.H<Msg>,
-  { offers, step, onOpenChange, onPick }: { readonly offers: ReadonlyArray<Entry>; readonly step: RemovalStep; readonly onOpenChange: (open: boolean) => NoInfer<Msg>; readonly onPick: (entry: Entry) => NoInfer<Msg> },
+  { offers, step, onOpenChange, onSignIn, onPick }: { readonly offers: ReadonlyArray<Entry>; readonly step: RemovalStep; readonly onOpenChange: (open: boolean) => NoInfer<Msg>; readonly onSignIn: NoInfer<Msg> | null; readonly onPick: (entry: Entry) => NoInfer<Msg> },
 ) =>
   DropdownMenu(h, {
     key: "account-menu",
-    props: { open: step === "menu", items: offers.map((entry) => entries[entry]) },
+    props: { open: step === "menu", items: [...(onSignIn === null ? [] : [signInItem]), ...offers.map((entry) => entries[entry])] },
     align: "end",
     class: "w-auto whitespace-nowrap",
     trigger: (element) => Button(h, { variant: "ghost", size: "icon-sm", element }).attr("aria-label", accountCopy.more).children(Icon(h, MoreHorizontalIcon)),
     onOpenChange,
-    onPick,
+    onPick: (value) => (value === "signIn" ? (onSignIn ?? undefined) : onPick(value)),
   });
 
 export const DeletionContent = <Msg>(

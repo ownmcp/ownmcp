@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { bundled } from "../fixture.ts";
 import { askEngine, type Assistant, connectAssistant } from "./connections.ts";
 import { type Shell, shellFor } from "./shell.ts";
-import type { Held, Listening, Order, Seeds, Start } from "./start.ts";
+import type { Held, Listening, Order, Person, Seeds, Start } from "./start.ts";
 
 const entry = fileURLToPath(new URL("./engine.mts", import.meta.url));
 
@@ -52,26 +52,30 @@ export type Engine = {
   readonly signIn: (subject: string, account?: string) => Promise<string>;
   readonly block: (account: string) => Promise<string>;
   readonly unblock: (account: string) => Promise<string>;
+  readonly signsIn: (person: Person) => Promise<string>;
+  readonly signsOut: () => Promise<string>;
+  readonly aMinuteLater: () => Promise<string>;
   readonly endpoint: () => string;
   readonly installation: () => string;
   readonly stop: () => Promise<void>;
   readonly start: () => Promise<void>;
 };
 
-type Fixtures = { readonly accounts: Seeds; readonly shell: Shell; readonly engine: Engine; readonly assistant: Assistant };
+type Fixtures = { readonly accounts: Seeds; readonly chrome: boolean; readonly shell: Shell; readonly engine: Engine; readonly assistant: Assistant };
 
 export const test = base.extend<Fixtures, { script: string }>({
   accounts: [{}, { option: true }],
+  chrome: [false, { option: true }],
   script: [async ({}, use) => use(await bundled(new URL("./page.ts", import.meta.url))), { scope: "worker" }],
   shell: async ({}, use) => {
     const shell = shellFor();
     await use(shell);
     shell.end();
   },
-  engine: async ({ accounts, shell }, use) => {
+  engine: async ({ accounts, chrome, shell }, use) => {
     const root = await mkdtemp(path.join(tmpdir(), "ownmcp-interface-"));
     const run = async (seeds: Seeds) => {
-      const engine = await started({ root, accounts: seeds });
+      const engine = await started({ root, accounts: seeds, chrome });
       shell.enter("running", engine.endpoint);
       return engine;
     };
@@ -98,6 +102,9 @@ export const test = base.extend<Fixtures, { script: string }>({
         signIn: (subject, account) => running.done({ do: "signIn", subject, ...(account === undefined ? {} : { account }) }),
         block: (account) => running.done({ do: "block", account }),
         unblock: (account) => running.done({ do: "unblock", account }),
+        signsIn: (person) => running.done({ do: "person", person }),
+        signsOut: () => running.done({ do: "signOut" }),
+        aMinuteLater: () => running.done({ do: "minuteLater" }),
         endpoint: () => running.endpoint,
         installation: () => running.installation,
         stop: async () => {
