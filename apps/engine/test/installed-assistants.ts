@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { givenBy } from "./client-entry.ts";
 import { type Environment, onFinish, row, run, scratch, script, verdict } from "./harness.ts";
@@ -42,27 +43,28 @@ await script(async () => {
   const installed = await target.install();
   if (installed.exitCode !== 0) throw new Error(`The install failed: ${shown(installed)}`);
   const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])));
-  const env: Environment = { ...inherited, CLAUDE_CONFIG_DIR: scratch("claude"), CODEX_HOME: scratch("codex"), DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
+  const codexHome = scratch("codex");
+  const env: Environment = { ...inherited, CLAUDE_CONFIG_DIR: scratch("claude"), CODEX_HOME: codexHome, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
   const programs = {
     "claude-code": ["node", path.resolve(modules, "@anthropic-ai", "claude-code", "cli-wrapper.cjs")],
     "codex-cli": ["node", path.resolve(modules, "@openai", "codex", "bin", "codex.js")],
   };
-  const added = async (client: keyof typeof programs) => {
+  const given = async (client: keyof typeof programs) => {
     const connected = await run([target.command, "client", "connect", "--client", client, "--json"], { env: inherited, cwd: unrelated, timeoutMs: 30_000 });
     if (connected.exitCode !== 0) throw new Error(`client connect failed: ${shown(connected)}`);
-    const [, ...args] = givenBy(connected.stdout).add;
-    const ran = await run([...programs[client], ...args], { env, timeoutMs: 60_000 });
-    if (args.length === 0 || ran.exitCode !== 0) throw new Error(`The printed command ${JSON.stringify(args)} failed: ${shown(ran)}`);
+    return givenBy(connected.stdout);
   };
 
   await row("the released Claude Code takes the printed command and connects to the installed package", async () => {
-    await added("claude-code");
+    const [, ...args] = (await given("claude-code")).add;
+    const ran = await run([...programs["claude-code"], ...args], { env, timeoutMs: 60_000 });
+    if (args.length === 0 || ran.exitCode !== 0) throw new Error(`The printed command ${JSON.stringify(args)} failed: ${shown(ran)}`);
     const listed = await run([...programs["claude-code"], "mcp", "list"], { env, timeoutMs: 90_000 });
     return verdict(listed.exitCode === 0 && /^ownmcp: .* Connected$/mu.test(listed.stdout), `${shown(listed)}, stdout ${JSON.stringify(listed.stdout)}`);
   });
 
-  await row("the released Codex takes the printed command and lists the tools of the installed package", async () => {
-    await added("codex-cli");
+  await row("the released Codex takes the printed entry and lists the tools of the installed package", async () => {
+    fs.writeFileSync(path.join(codexHome, "config.toml"), (await given("codex-cli")).entry);
     const input = lines({ id: 1, method: "initialize", params: { clientInfo: { name: "ownmcp-e2e", version: "1.0.0" } } }, { method: "initialized" }, { id: 2, method: "mcpServerStatus/list", params: {} });
     const answer = await answered([...programs["codex-cli"], "app-server"], env, input, 2);
     return verdict(answer.includes(`"${tool}"`), answer.slice(0, 600));
