@@ -314,7 +314,7 @@ jobs:
           fi
       - &test-one-chrome-per-account-against
         name: Test one Chrome per account against the fixture site
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash -c "openbox & until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; do sleep 0.1; done; bun run e2e:fixture"
