@@ -18,8 +18,6 @@ Check that OwnMCP answers. This command opens OwnMCP if it is closed and shows i
 
     ownmcp status show
 
-If it says DesktopAppNotRunning, the start took too long. Run the command again.
-
 ## 2. Add an account
 
 This command adds your LinkedIn account:
