@@ -18,21 +18,25 @@ Check that OwnMCP answers. This command opens OwnMCP if it is closed and shows i
 
     ownmcp status show
 
+If it says DesktopAppNotRunning, the start took too long. Run the command again.
+
 ## 2. Add an account
 
 This command adds your LinkedIn account:
 
     ownmcp account connect --integration linkedin
 
-Chrome opens a window of its own for the sign-in, separate from your normal Chrome. Sign in there. The window closes by itself once you are signed in. If it stays open, close it.
+After some seconds, Chrome opens a window of its own for the sign-in, separate from your normal Chrome. Sign in there. The window closes by itself once you are signed in. If it stays open, close it.
 
-List your accounts. The new account has the state active:
+List your accounts. A few seconds after the window has closed, the new account has the state active:
 
     ownmcp account list
 
 If the account is not in the list, ask OwnMCP for the reason. The first command printed a line with the word attempt and a long id. Put that id in place of ATTEMPT:
 
     ownmcp account connect --form follow --attempt ATTEMPT
+
+If the state is checking, wait a few seconds and run this command again. If it is cancelled, the window closed before you were signed in. Start again with the first command.
 
 OwnMCP keeps this answer for 10 minutes after the sign-in has ended.
 
@@ -57,12 +61,12 @@ Put the name of your assistant in place of claude-code and run this command:
 
 The answer is one of three: the assistant is connected, there is a command to run, or there is text to add to a file. Do what the answer says. It also says how to restart the assistant. The assistant sees OwnMCP only after that restart.
 
-A newly connected assistant can read and write in all your accounts. You can change that in OwnMCP under Assistants.
+A newly connected assistant can read and write in all your accounts. It can also change the settings of OwnMCP and remove an account. You can change all of this in OwnMCP under Assistants.
 
 ## 4. Check the first read
 
 Ask the assistant to show your LinkedIn profile through OwnMCP. Setup is finished when the answer has the data of your own account. Only that data proves that the assistant reaches your account.
 
-## Help
+## Help and removal
 
-If something does not work, read repair.txt. It has the first repair for OwnMCP on this system. In the installed copy it is one folder above this guide.
+If something does not work, read repair.txt. It has the first repair for OwnMCP on this system. In the installed copy it is one folder above this guide. To disconnect an assistant, read leave-client.txt next to this guide.
