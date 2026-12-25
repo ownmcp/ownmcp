@@ -43,6 +43,10 @@ export const affected = ({ changed = [], destination }: { readonly changed?: Rea
 
 export const accessBack = (others: ReadonlyArray<string> = []) => others.map((other) => `${nameOf(other)} uses the same profile, so it has its access back too.`);
 
+export const accessEnded = (others: ReadonlyArray<string> = []) => others.map((other) => `${nameOf(other)} used the same profile, so it is disconnected too.`);
+
+export const strayEnded = (client: string, profile: string | undefined) => (profile === undefined ? [] : [`The settings of ${nameOf(client)} named the ${profile} profile, so OwnMCP ended the access of that profile too.`]);
+
 const unfinished = ({ destination, observed }: Extract<Connected, { readonly state: "unresolved" }>) => observed === "unreadable" ? `OwnMCP cannot read ${destination} any more. Repair it in an editor, then run the same command again.` : paragraphs(`The last change of ${destination} did not finish. ${observations[observed]}`, "Run the same command again.");
 
 const connected = (result: Connected, { client }: typeof ConnectRequest.Type) => {
@@ -78,13 +82,14 @@ export const connectReport = (result: Connected, request: typeof ConnectRequest.
 };
 
 const entryLeft: { readonly [reason in LeftReason]: string } = {
-  changed: "The entry for OwnMCP in its settings was changed, so OwnMCP left it as it is.",
-  unreadable: "OwnMCP cannot read its settings, so the entry for OwnMCP may still be there.",
+  changed: "The entry for OwnMCP was changed, so OwnMCP left it as it is.",
+  unreadable: "OwnMCP cannot read them, so the entry for OwnMCP may still be there.",
   failed: "OwnMCP could not remove the entry from its settings. Run the same command again to remove it.",
 };
 
 const undoing = (result: Disconnected, name: string) => {
   const ended = `${name} is disconnected from OwnMCP.`;
+  const toCheck = (left: string, points = "names") => `OwnMCP ended every connection it set up for ${name}. Check the settings of ${name}. ${left} If it ${points} another profile, ${name} may still have access.`;
   switch (result.state) {
     case "removed":
       return `${ended} The entry for OwnMCP is gone from ${result.destination}.`;
@@ -93,19 +98,20 @@ const undoing = (result: Disconnected, name: string) => {
     case "client_managed":
       return paragraphs(`${ended} Its settings still have the entry for OwnMCP.`, removal(result.step, result.destination), result.step.after);
     case "unresolved":
-      return paragraphs(ended, unfinished(result));
+      if (result.observed === "foreign_entry") return paragraphs(toCheck(`The settings of ${name} have another entry with the name ownmcp. OwnMCP left it as it is.`, "starts OwnMCP with"), unfinished(result));
+      return paragraphs(result.observed === "unreadable" ? toCheck(entryLeft.unreadable) : ended, unfinished(result));
     case "entry_left":
-      return `${ended} ${entryLeft[result.reason]}`;
+      return result.reason === "failed" ? `${ended} ${entryLeft.failed}` : toCheck(entryLeft[result.reason]);
   }
 };
 
 export const undoReport = (result: Disconnected, { client }: typeof UndoRequest.Type) => {
-  const { alsoDisconnected = [], closedProfile, maybeByHand } = result;
+  const { alsoDisconnected, closedProfile, maybeByHand } = result;
   return paragraphs(
     undoing(result, nameOf(client)),
     ...(result.state === "entry_left" ? [] : affected(result)),
-    ...alsoDisconnected.map((other) => `${nameOf(other)} used the same profile, so it is disconnected too.`),
-    ...(closedProfile === undefined ? [] : [`The settings of ${nameOf(client)} named the ${closedProfile} profile, so OwnMCP ended the access of that profile too.`]),
+    ...accessEnded(alsoDisconnected),
+    ...strayEnded(client, closedProfile),
     ...(maybeByHand === undefined ? [] : [`A program that gives the same name used the ${maybeByHand} profile in the last 30 days. It may be a second setup that was made by hand, for example in a project folder, and it may still have access. To end that access, open OwnMCP, go to Assistants, and set its accounts and "New accounts" to "No access".`]),
   );
 };

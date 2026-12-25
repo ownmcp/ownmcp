@@ -43,6 +43,11 @@ describe("what the list says about an assistant", () => {
     expect({ seen, line: isListed(profile, seen) ? useLine(profile, seen, now, null) : null }).toEqual({ seen: standing, line });
   });
 
+  test("the page of a disconnected assistant whose entry is gone still says that it is disconnected", () => {
+    const profile = claude({ ...read, disconnected: true });
+    expect(useLine(profile, standingOf(profile, [{ client: "claude-code", registration: absent }]), now, "On this device")).toBe("On this device, disconnected");
+  });
+
   test("Codex counts as connected while one of its two programs has the entry", () => {
     const codex: ListedProfile = { id: "codex-cli", programs: ["codex-cli"], desktopControl: true };
     expect(standingOf(codex, [{ client: "codex-cli", registration: absent }, { client: "codex-desktop", registration: { state: "valid", profile: "codex-cli" } }])).toBe("waiting");

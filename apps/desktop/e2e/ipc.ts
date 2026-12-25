@@ -1,5 +1,5 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { Connected, ConnectRequest, Detected, Setup } from "@ownmcp/actions/clients";
+import type { Connected, ConnectRequest, Detected, Disconnected, Setup, UndoRequest } from "@ownmcp/actions/clients";
 import type { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
 import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp/contracts/connect";
 import type { CatalogError } from "@ownmcp/contracts/errors";
@@ -75,6 +75,7 @@ export type MockedShell = {
   found: readonly Detected[];
   setup: Setup["clients"];
   connects: Connected | Refused;
+  undoes: Disconnected | Refused;
   access: Access;
   grants: Readonly<Record<string, Grant>>;
   unreadableGrants: readonly string[];
@@ -110,6 +111,7 @@ export type MockedShell = {
   readonly cutConnections: () => void;
   readonly saves: unknown[];
   readonly connectRequests: (typeof ConnectRequest.Type)[];
+  readonly undoRequests: (typeof UndoRequest.Type)[];
   readonly resumes: string[];
   readonly pauses: string[];
   readonly disconnects: string[];
@@ -341,6 +343,12 @@ const connectedNow = (payload: unknown): unknown => {
   return window.ownmcpShell.connects;
 };
 
+const undoneNow = (payload: unknown): unknown => {
+  if (!isConnect(payload)) return undefined;
+  window.ownmcpShell.undoRequests.push(payload);
+  return window.ownmcpShell.undoes;
+};
+
 const isDeletion = (payload: unknown): payload is DataDeletionRequest => typeof payload === "object" && payload !== null && "account" in payload && "classes" in payload;
 
 const deletedData = (payload: unknown): unknown => {
@@ -459,6 +467,8 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return { clients: window.ownmcpShell.setup, relay: "not_configured" };
     case "client connect":
       return connectedNow(payload);
+    case "client undo":
+      return undoneNow(payload);
     case "account list":
       return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device", integrationInstalled: Object.hasOwn(access.integrations, held.integration) })), ...(runningSignIns().length === 0 ? {} : { attempts: runningSignIns() }) } : { refused: window.ownmcpShell.accountsFailing };
     case "account connect":
@@ -624,6 +634,7 @@ window.ownmcpShell = {
   found: [],
   setup: [],
   connects: { refused: { _tag: "NameInUse" } },
+  undoes: { state: "already_absent", destination: "/home/alex/.claude.json" },
   grants: {},
   unreadableGrants: [],
   interrupting: [],
@@ -674,6 +685,7 @@ window.ownmcpShell = {
   cutConnections,
   saves: [],
   connectRequests: [],
+  undoRequests: [],
   resumes: [],
   pauses: [],
   disconnects: [],

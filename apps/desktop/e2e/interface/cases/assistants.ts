@@ -24,6 +24,17 @@ const settingsOf = ({ home }: Engine) => {
   return { read, write, entry, change };
 };
 
+const askToDisconnect = async (page: Page) => {
+  const dialog = page.getByRole("dialog");
+  const press = (name: string) => dialog.locator("[data-slot=dialog-footer]").getByRole("button", { name, exact: true });
+  await page.goto("/assistant/claude-code");
+  await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await expect(dialog).toHaveAccessibleName("Disconnect Claude Code?");
+  return { dialog, press, listed: page.locator("[data-location]").getByRole("listitem") };
+};
+
+const filesOf = ({ home }: Engine) => Promise.all([".claude.json", ".codex/config.toml"].map((file) => readFile(path.join(home, file), "utf8")));
+
 const otherInstallation = "abcdefghijklmnopqrstuvwxyz";
 
 const reread = (page: Page) => page.evaluate(() => void window.dispatchEvent(new Event("focus")));
@@ -175,5 +186,99 @@ test.describe("with Claude Code and Codex on the device", () => {
     await page.mouse.click(...point);
     await expect(dialog).toHaveAccessibleName("Added to Codex", { timeout: 30_000 });
     expect(await endedOn(engine)).toEqual([]);
+  });
+
+  test("a person disconnects Claude Code, its running program loses the accounts, and only the entry for OwnMCP leaves its settings", async ({ page, engine }) => {
+    const settings = settingsOf(engine);
+    await settings.write({ theme: "dark", mcpServers: { other: { command: "theirs" } } });
+    await engine.ask("client connect", { client: "claude-code" });
+    const account = await engine.selectorOf("Ada");
+    const assistant = startAssistant(await settings.entry());
+    expect(await assistant.call("whoami", { account })).toMatchObject({ structuredContent: { id: "Ada" } });
+    const { dialog, press, listed } = await askToDisconnect(page);
+    expect(await endedOn(engine)).toEqual([]);
+    await press("Disconnect").click();
+    await expect(dialog).toHaveAccessibleName("Claude Code is disconnected", { timeout: 30_000 });
+    await expect(dialog).toHaveAccessibleDescription("Its settings have no entry for OwnMCP any more.");
+    const after = await settings.read();
+    expect(after).toMatchObject({ theme: "dark", mcpServers: { other: { command: "theirs" } } });
+    expect(after.mcpServers).not.toHaveProperty("ownmcp");
+    expect(await endedOn(engine)).toEqual(["claude-code"]);
+    expect(await assistant.call("whoami", { account }).then((answer) => JSON.stringify(answer), String)).not.toContain('"id":"Ada"');
+    assistant.close();
+    await press("Done").click();
+    await expect(listed).toHaveCount(0);
+  });
+
+  test("a disconnect with Codex on the same profile changes nothing until the second yes, also when the person closes the dialog there", async ({ page, engine }) => {
+    await engine.ask("client connect", { client: "claude-code" });
+    await engine.ask("client connect", { client: "codex-cli", profile: "claude-code" });
+    const before = await filesOf(engine);
+    const { dialog, press } = await askToDisconnect(page);
+    await press("Disconnect").click();
+    await expect(dialog).toHaveAccessibleName("Disconnect Claude Code and Codex?", { timeout: 30_000 });
+    await press("Cancel").click();
+    await expect(dialog).toHaveCount(0);
+    expect(await endedOn(engine)).toEqual([]);
+    expect(await filesOf(engine)).toEqual(before);
+  });
+
+  test("Try again after a removal that failed asks nothing about Codex and removes the entry", async ({ page, engine }) => {
+    await engine.ask("client connect", { client: "claude-code" });
+    await engine.ask("client connect", { client: "codex-cli", profile: "claude-code" });
+    const settings = settingsOf(engine);
+    const { dialog, press } = await askToDisconnect(page);
+    await press("Disconnect").click();
+    await expect(dialog).toHaveAccessibleName("Disconnect Claude Code and Codex?", { timeout: 30_000 });
+    await engine.claimEntry();
+    await press("Disconnect").click();
+    await expect(dialog).toHaveAccessibleName("Claude Code is disconnected", { timeout: 30_000 });
+    await expect(dialog).toContainText("OwnMCP could not remove its entry from the settings of Claude Code.");
+    expect(await endedOn(engine)).toEqual(["claude-code"]);
+    expect((await settings.read()).mcpServers).toHaveProperty("ownmcp");
+    await engine.releaseEntry();
+    await press("Try again").click();
+    await expect(dialog).toHaveAccessibleDescription("Its settings have no entry for OwnMCP any more.", { timeout: 30_000 });
+    expect((await settings.read()).mcpServers).not.toHaveProperty("ownmcp");
+  });
+
+  test("a disconnect after a connect that broke off promises nothing about the entry, and Try again looks at the file and removes it", async ({ page, engine }) => {
+    await engine.ask("client connect", { client: "claude-code" });
+    await engine.breakOffConnect();
+    const settings = settingsOf(engine);
+    const { dialog, press } = await askToDisconnect(page);
+    await press("Disconnect").click();
+    await expect(dialog).toContainText("The entry for OwnMCP may still be in the settings of Claude Code.", { timeout: 30_000 });
+    expect((await settings.read()).mcpServers).toHaveProperty("ownmcp");
+    await press("Try again").click();
+    await expect(dialog).toHaveAccessibleDescription("Its settings have no entry for OwnMCP any more.", { timeout: 30_000 });
+    expect((await settings.read()).mcpServers).not.toHaveProperty("ownmcp");
+  });
+
+  test("an assistant that joins the profile while the second question is open is named in the answer", async ({ page, engine }) => {
+    await engine.ask("client connect", { client: "claude-code" });
+    await engine.ask("client connect", { client: "codex-cli", profile: "claude-code" });
+    const { dialog, press } = await askToDisconnect(page);
+    await press("Disconnect").click();
+    await expect(dialog).toHaveAccessibleName("Disconnect Claude Code and Codex?", { timeout: 30_000 });
+    await engine.ask("client connect", { client: "grok-build", profile: "claude-code" });
+    await press("Disconnect").click();
+    await expect(dialog).toHaveAccessibleName("Claude Code is disconnected", { timeout: 30_000 });
+    await expect(dialog.getByRole("status")).toHaveText(["Codex used the same profile, so it is disconnected too.", "Grok Build used the same profile, so it is disconnected too."]);
+  });
+
+  test("an entry that a person changed stays byte for byte after the disconnect, and the list keeps the assistant", async ({ page, engine }) => {
+    await engine.ask("client connect", { client: "claude-code" });
+    const settings = settingsOf(engine);
+    await settings.change((entry) => ({ ...entry, command: "/opt/mine/ownmcp" }));
+    const before = await readFile(path.join(engine.home, ".claude.json"), "utf8");
+    const { dialog, press, listed } = await askToDisconnect(page);
+    await press("Disconnect").click();
+    await expect(dialog).toHaveAccessibleName("Check the settings of Claude Code", { timeout: 30_000 });
+    await expect(dialog).toContainText("It was changed, so OwnMCP left it as it is. If it names another profile, Claude Code may still have access.");
+    expect(await readFile(path.join(engine.home, ".claude.json"), "utf8")).toBe(before);
+    expect(await endedOn(engine)).toEqual(["claude-code"]);
+    await press("Done").click();
+    await expect(listed).toContainText("Disconnected");
   });
 });
