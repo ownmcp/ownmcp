@@ -1,7 +1,7 @@
 import { type Client, connect } from "@ownmcp/actions/client";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { Effect, Queue, Stream } from "effect";
+import { Data, Effect, Queue, Stream } from "effect";
 import { Socket } from "effect/socket";
 import type { Delivery } from "./links.ts";
 
@@ -52,13 +52,17 @@ const engineStreams = Effect.acquireRelease(
   ({ id }) => Effect.promise(() => invoke("rpc_close", { id }).catch(() => undefined)),
 );
 
+export class Unopened extends Data.TaggedError("Unopened") {}
+
 const unopened: CatalogError = { _tag: "OutcomeUnknown" };
 
 type Engine = Omit<Client, "tool call">;
 
 const withoutOwnerRun = ({ "tool call": _ownerRun, ...client }: Client): Engine => client;
 
-export const engine = Effect.flatMap(
-  Effect.mapError(engineStreams, () => unopened),
+export const openedEngine = Effect.flatMap(
+  Effect.mapError(engineStreams, () => new Unopened()),
   (streams) => Effect.flatMap(Socket.fromTransformStream(Effect.succeed(streams)), (socket) => Effect.map(connect(socket, { face: "interface" }), withoutOwnerRun)),
 );
+
+export const engine = Effect.mapError(openedEngine, () => unopened);

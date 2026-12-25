@@ -1,5 +1,6 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
+import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp/contracts/connect";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState, Grant, Principal } from "@ownmcp/contracts/grant";
 import type { LimitChange, LimitEdit, LimitRow, RuleShown, ScheduleChange, ScheduleReplacement, ScheduleShown } from "@ownmcp/contracts/settings";
@@ -17,7 +18,17 @@ type Listed = { readonly selector: string; readonly label: string; readonly inte
 
 type Offered = { readonly name: string; readonly effect: "read" | "write"; readonly origins: readonly string[]; readonly group?: string; readonly entities: readonly { readonly id: string; readonly label?: string }[] };
 
-type Offering = { readonly label: string; readonly logo: string; readonly actions: readonly Offered[] };
+type Refused = { readonly refused: { readonly _tag: CatalogError["_tag"]; readonly [field: string]: unknown } };
+
+type SignInTarget = { readonly integration: string; readonly account?: string };
+
+type SignInAnswer = AccountConnectState extends infer S ? (S extends { readonly attempt: string } ? Omit<S, "attempt"> : never) : never;
+
+type SignInMove = SignInAnswer | Refused;
+
+type SignInCalls = { readonly starts: SignInTarget[]; readonly presents: string[]; readonly cancels: string[] };
+
+type Offering = { readonly auth?: "browserSession" | "anonymous"; readonly label: string; readonly logo: string; readonly actions: readonly Offered[] };
 
 type Row = { readonly grant: Grant; readonly revision: string };
 
@@ -76,6 +87,17 @@ export type MockedShell = {
   schedule: Scheduled;
   deletion: Deleting;
   refusing: unknown;
+  signInRefusal: Refused | null;
+  signInOpens: SignInMove;
+  savingSignIn: boolean;
+  followsWithin: number;
+  readonly signIns: SignInCalls;
+  readonly order: string[];
+  readonly signInStartsElsewhere: (target: SignInTarget) => string;
+  readonly moveSignIn: (move: SignInMove, attempt?: string) => void;
+  readonly runningAttempts: () => readonly string[];
+  readonly restartEngine: () => void;
+  readonly cutConnections: () => void;
   readonly saves: unknown[];
   readonly resumes: string[];
   readonly pauses: string[];
@@ -316,6 +338,66 @@ const deletedData = (payload: unknown): unknown => {
   return { account, ...deletion };
 };
 
+type MockedSignIn = { readonly attempt: string; readonly target: SignInTarget; state: SignInMove; waiting: ReadonlyArray<() => void> };
+
+let mockedSignIns: ReadonlyArray<MockedSignIn> = [];
+
+const isOver = (state: SignInMove) => "refused" in state || state.state === "connected" || state.state === "cancelled";
+
+const signInAnswer = ({ attempt, state }: MockedSignIn) => ("refused" in state ? state : { ...state, attempt });
+
+const startSignIn = (target: SignInTarget): MockedSignIn => {
+  const running = mockedSignIns.find((held) => !isOver(held.state) && held.target.integration === target.integration && (held.target.account === target.account || held.target.account === undefined || target.account === undefined));
+  if (running !== undefined) return running;
+  const attempt = `0190f3a0-0000-7000-8000-${String(mockedSignIns.length + 1).padStart(12, "0")}`;
+  const started: MockedSignIn = { attempt, target, state: window.ownmcpShell.signInOpens, waiting: [] };
+  mockedSignIns = [...mockedSignIns, started];
+  return started;
+};
+
+const settleSignIn = (held: MockedSignIn, state: SignInMove) => {
+  held.state = state;
+  for (const answer of held.waiting) answer();
+};
+
+const runningSignIns = (): ReadonlyArray<RunningConnect> =>
+  mockedSignIns.flatMap(({ attempt, target, state }) => {
+    if ("refused" in state) return [];
+    const phase: ConnectPhase | undefined = state.state === "opening" || state.state === "waiting" || state.state === "checking" ? state.state : undefined;
+    return phase === undefined ? [] : [{ attempt, ...target, state: phase }];
+  });
+
+const connecting = (payload: unknown): unknown => {
+  const { access, signInRefusal, signIns, savingSignIn } = window.ownmcpShell;
+  const [form, attempt, known, integration, account] = ["form", "attempt", "state", "integration", "account"].map((key): unknown => channelOf(payload, key));
+  if (attempt === undefined) {
+    const target = typeof account === "string" ? { integration: access.accounts.find(({ selector }) => selector === account)?.integration ?? "", account } : { integration: String(integration) };
+    signIns.starts.push(target);
+    return signInRefusal ?? signInAnswer(startSignIn(target));
+  }
+  const held = mockedSignIns.find((one) => one.attempt === attempt);
+  if (held === undefined) return { refused: { _tag: "ReceiptUnavailable" } };
+  if (form === "present") signIns.presents.push(held.attempt);
+  if (form === "cancel") {
+    signIns.cancels.push(held.attempt);
+    if (!isOver(held.state) && !savingSignIn) settleSignIn(held, { state: "cancelled", by: "caller" });
+  }
+  if (form === "follow" && "state" in held.state && held.state.state === known) return { later: (answer: () => void) => {
+        const once = () => {
+          if (!held.waiting.includes(once)) return;
+          held.waiting = held.waiting.filter((other) => other !== once);
+          answer();
+        };
+        held.waiting = [...held.waiting, once];
+        setTimeout(once, window.ownmcpShell.followsWithin);
+      }, answer: () => signInAnswer(held) } satisfies Later;
+  return signInAnswer(held);
+};
+
+type Later = { readonly later: (answer: () => void) => void; readonly answer: () => unknown };
+
+const isLater = (value: unknown): value is Later => typeof value === "object" && value !== null && "later" in value;
+
 let revisions = 1;
 let attempts = 0;
 
@@ -339,7 +421,15 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "client list":
       return { profiles: window.ownmcpShell.profiles };
     case "account list":
-      return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device", integrationInstalled: Object.hasOwn(access.integrations, held.integration) })) } : { refused: window.ownmcpShell.accountsFailing };
+      return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device", integrationInstalled: Object.hasOwn(access.integrations, held.integration) })), ...(runningSignIns().length === 0 ? {} : { attempts: runningSignIns() }) } : { refused: window.ownmcpShell.accountsFailing };
+    case "account connect":
+      return connecting(payload);
+    case "integration list":
+      return {
+        integrations: Object.entries(access.integrations)
+          .filter(([integration]) => !window.ownmcpShell.unreadableSites.includes(integration))
+          .map(([integration, { label, logo, auth = "browserSession" }]) => ({ integration, label, logo, auth })),
+      };
     case "account resume":
       return switched(channelOf(payload, "account"), window.ownmcpShell.resume, window.ownmcpShell.resumes);
     case "account pause":
@@ -361,7 +451,7 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       const integration: unknown = channelOf(payload, "integration");
       if (typeof integration !== "string") return undefined;
       const offering = window.ownmcpShell.unreadableSites.includes(integration) ? undefined : access.integrations[integration];
-      return offering === undefined ? { refused: unknownIntegration(integration) } : { integration, ...offering };
+      return offering === undefined ? { refused: unknownIntegration(integration) } : { integration, label: offering.label, logo: offering.logo, actions: offering.actions };
     }
     case "client grant": {
       if (!isSave(payload)) return undefined;
@@ -392,6 +482,13 @@ const connections = new Map<number, Listener>();
 let opened = 0;
 let refused = 0;
 
+const cutConnections = () => {
+  for (const [id, listener] of connections) {
+    connections.delete(id);
+    listener.onmessage(new ArrayBuffer(0));
+  }
+};
+
 const reply = (body: unknown, connection: number) => {
   const engine = connections.get(connection);
   if (!(body instanceof Uint8Array) || engine === undefined) return;
@@ -404,11 +501,19 @@ const reply = (body: unknown, connection: number) => {
     if (request._tag !== "Request" || !("id" in request) || !("tag" in request)) continue;
     const tag = String(request.tag);
     window.ownmcpShell.requests.push(tag);
+    if (tag === "account connect") window.ownmcpShell.order.push(`${String(channelOf("payload" in request ? request.payload : undefined, "form") ?? "start")} on pipe ${connection}`);
     const value = answerOf(tag, "payload" in request ? request.payload : undefined);
     if (value === undefined) continue;
-    const answered = typeof value === "object" && value !== null && "refused" in value ? { _tag: "Failure", cause: [{ _tag: "Fail", error: value.refused }] } : { _tag: "Success", value };
-    const exit = window.ownmcpShell.interrupting.includes(tag) ? interrupt : answered;
-    const send = () => answer({ _tag: "Exit", requestId: request.id, exit });
+    const { id } = request;
+    const send = () => {
+      const settled = isLater(value) ? value.answer() : value;
+      const answered = typeof settled === "object" && settled !== null && "refused" in settled ? { _tag: "Failure", cause: [{ _tag: "Fail", error: settled.refused }] } : { _tag: "Success", value: settled };
+      answer({ _tag: "Exit", requestId: id, exit: window.ownmcpShell.interrupting.includes(tag) ? interrupt : answered });
+    };
+    if (isLater(value)) {
+      value.later(send);
+      continue;
+    }
     if (window.ownmcpShell.holding.includes(tag)) held = [...held, { tag, send }];
     else send();
   }
@@ -493,6 +598,26 @@ window.ownmcpShell = {
   schedule: { on: true, rules: [], closedDates: [], revision: "schedule.0", from: "2026-12-24T09:30:00.000Z", unread: null, refused: null },
   deletion: { state: "erased", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }] },
   refusing: null,
+  signInRefusal: null,
+  signInOpens: { state: "opening" },
+  savingSignIn: false,
+  followsWithin: 1_000,
+  signIns: { starts: [], presents: [], cancels: [] },
+  order: [],
+  signInStartsElsewhere: (target) => startSignIn(target).attempt,
+  moveSignIn: (move, attempt) => {
+    const held = mockedSignIns.findLast((one) => attempt === undefined || one.attempt === attempt);
+    if (held !== undefined) settleSignIn(held, move);
+  },
+  runningAttempts: () => runningSignIns().map(({ attempt }) => attempt),
+  restartEngine: () => {
+    window.ownmcpShell.answering = false;
+    mockedSignIns = [];
+    snapshot = { ...snapshot, phase: "restarting", episode: snapshot.episode + 1 };
+    for (const listener of phases.values()) listener.onmessage(snapshot);
+    cutConnections();
+  },
+  cutConnections,
   saves: [],
   resumes: [],
   pauses: [],
@@ -547,7 +672,9 @@ mockIPC((command, payload) => {
       return "MacBook Pro";
     case "shown":
     case "links_applied":
+      return null;
     case "engine_front":
+      window.ownmcpShell.order.push(`front with ${connections.size === 0 ? "no pipe" : `pipe ${Math.max(...connections.keys())}`}`);
       return null;
     case "rpc_close":
       connections.delete(Number(channelOf(payload, "id")));
