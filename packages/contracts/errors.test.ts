@@ -346,6 +346,12 @@ describe("the storage, network, session and settings classes", () => {
     expect(JSON.stringify(refused)).not.toMatch(/work|codex|grok/u);
   });
 
+  test("keeps the assistants that a disconnect would end too out of the tool result", () => {
+    const refused = toToolResult({ _tag: "InputInvalid", details: [{ origin: "core", text: "The same profile also belongs to another assistant." }], paths: ["/others"], alsoEnds: ["codex-cli"] });
+    expect(refused._meta[errorMeta]).toEqual({ class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: ["/others"] } });
+    expect(JSON.stringify(refused)).not.toMatch(/codex/u);
+  });
+
   test("names the missing file to a caller, and no command that a program with a shell could run", () => {
     const shown = (["journal", "settings", "accounts"] as const).map((store) => lines({ _tag: "StoreMissing", store }).join(" "));
     expect(shown.map((text) => /\S+\/\S+\.(?:sqlite|db)/u.exec(text)?.[0])).toEqual(["storage/dispatch.sqlite", "storage/settings.sqlite", "fence/fence.db"]);

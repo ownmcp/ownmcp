@@ -2,6 +2,8 @@
 
 This guide ends the access of one assistant to OwnMCP on this computer.
 
+You can do this in the app: open OwnMCP, select "Assistants", select the assistant and then "Disconnect". The steps below do the same with a command.
+
 ## 1. Open a terminal
 
 On Linux, any terminal works as it is. On macOS, open Terminal and run this line first:
@@ -25,7 +27,9 @@ Put the name of your assistant in place of claude-code and run this command:
 - codex-cli: Codex in the terminal
 - codex-desktop: Codex in the ChatGPT desktop app
 
-When the answer says that the assistant is disconnected, its access has ended. If the entry for OwnMCP is still in the settings of the assistant, the answer says so. Follow the step it gives to remove the entry. OwnMCP removes only its own entry and leaves the rest of that file as it is.
+When the answer says that the assistant is disconnected, its access has ended. If the answer also names a setup made by hand, that setup may still have access. If the entry for OwnMCP is still in the settings of the assistant, the answer says so. Follow the step it gives to remove the entry. OwnMCP removes only its own entry and leaves the rest of that file as it is.
+
+When the answer asks you to check the settings of the assistant, OwnMCP cannot tell which profile the entry names. The assistant may still have access until you remove that entry yourself.
 
 If another assistant uses the same profile in OwnMCP, nothing is changed at first. The answer names that assistant. To disconnect both, run the command again with --others true at the end.
 
