@@ -74,6 +74,7 @@
       sessionStorage.setItem("ownmcp-probe", "pending");
       void report("received").then(() => location.reload());
     });
+    await linked;
     await invoke("links", { listener: `__CHANNEL__:${listener}` });
     await report("listening");
   };
@@ -95,6 +96,8 @@
     inputs.push({ kind: event.type, target: named(event.target), x: event.clientX, y: event.clientY, button: event.button, detail: event.detail, trusted: event.isTrusted, focused: document.hasFocus() });
   for (const kind of ["pointerdown", "pointerup", "click"]) window.addEventListener(kind, record, true);
   let drags = 0;
+  let link;
+  const linked = new Promise((resolve) => (link = resolve));
   const fetched = window.fetch.bind(window);
   window.fetch = (resource, options) => {
     const answer = fetched(resource, options);
@@ -102,6 +105,7 @@
       answer.then((response) => {
         if (response.headers.get("Tauri-Response") === "ok") drags += 1;
       }, () => undefined);
+    if (resource === internals()?.convertFileSrc("links", "ipc")) answer.then(() => link(), () => undefined);
     return answer;
   };
   window.__OWNMCP_PROBE__ = {

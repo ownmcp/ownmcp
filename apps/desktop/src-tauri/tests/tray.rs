@@ -487,7 +487,7 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
     assert!(!watcher, "a status notifier watcher runs on the test bus");
     let tray = Tray::find(connection, desk.pid());
     until(COLD_START, "running engine", || (tray.state() == "Engine running").then_some(()));
-    desk.line(COLD_START, 0, |line| line == "shown /inbox" || line.starts_with("shown /inbox "));
+    desk.line(COLD_START, 0, |line| line == "shown /accounts" || line.starts_with("shown /accounts "));
 
     let rows: Vec<Row> = tray.rows().into_iter().map(|(_, row)| row).collect();
     assert_eq!(rows, menu("Engine running"), "the menu has other entries");

@@ -1,9 +1,13 @@
 import type { Html } from "effect/ui/html";
+import { failureText, type Place } from "../catalog.ts";
+import type { Known } from "../connecting.ts";
 import { AppRoute } from "../routes.ts";
 
 const [before, link, after] = ["This page cannot load while the engine is stopped. Open ", "Settings", " to restart it."] as const;
 
 export const stoppedText = `${before}${link}${after}`;
+
+export const unreadText = (unread: NonNullable<Known["unread"]>, place: Place) => (unread === "stopped" ? stoppedText : failureText(unread, place));
 
 export const quietLine = <Msg>(h: Html.H<Msg>, text: string) => h.p.class("text-muted-foreground text-sm").children(text);
 
