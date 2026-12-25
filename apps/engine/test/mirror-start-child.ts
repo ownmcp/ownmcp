@@ -19,7 +19,7 @@ import { AccountRegistry, unreadRegistry } from "../src/accounts.ts";
 import { openFence, reclaimSecret, storesFor } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { DeviceStores, journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
-import { joined, marker, markerIn, migrationCopy, nativeCarrier, placeAt, servicesAt, systemServices } from "./mirror-start.ts";
+import { fileCredentials, joined, journalServicesAt, marker, markerIn, migrationCopy, nativeCarrier, placeAt, servicesAt, systemServices } from "./mirror-start.ts";
 
 const [root, step, named, halt = "none", chosen] = Bun.argv.slice(2);
 const account = named ?? "a";
@@ -126,7 +126,11 @@ const halting = (): Carrier["Service"] => {
   };
 };
 
-const storesOver = (registry: AccountRegistry) => Effect.map(Layer.build(layerPlatform({ ...placeAt(root, { carrier: halting() }), stores: storesFor("linux") }).pipe(Layer.provide(Layer.succeed(AccountRegistry)(registry)))), (context) => Context.get(context, DeviceStores));
+const keyless = Credentials.of({ ...fileCredentials(root), create: (ref, key) => Effect.andThen(halt === "journal-key" ? killed : Effect.void, fileCredentials(root).create(ref, key)) });
+
+const haltingServices = Layer.merge(journalServicesAt(root, halting()), Layer.succeed(Credentials)(keyless));
+
+const storesOver = (registry: AccountRegistry) => Effect.map(Layer.build(layerPlatform({ ...placeAt(root), journalServices: haltingServices, stores: storesFor("linux") }).pipe(Layer.provide(Layer.succeed(AccountRegistry)(registry)))), (context) => Context.get(context, DeviceStores));
 
 const renewed = Effect.flatMap(storesOver(unreadRegistry), ({ renew }) => renew("journal"));
 

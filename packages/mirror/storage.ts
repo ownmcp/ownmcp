@@ -19,10 +19,10 @@ export const isKnown = (bytes: Bytes): bytes is number => typeof bytes === "numb
 
 export const summed = (values: ReadonlyArray<Bytes>): Bytes => values.reduce<Bytes>((total, value) => (isKnown(total) ? (isKnown(value) ? total + value : value) : total), 0);
 
-export type Category = "database" | "wal" | "shm" | "journal" | "migrationCopy" | "stagedGeneration" | "selector" | "temporary" | "tombstone" | "unattributed" | "profile" | "staging" | "media";
+export type Category = "database" | "wal" | "shm" | "journal" | "migrationCopy" | "stagedGeneration" | "selector" | "temporary" | "tombstone" | "unattributed" | "profile" | "staging" | "media" | "kept";
 
 export type MirrorRoot = { readonly kind: "mirror"; readonly path: string; readonly storeName: string };
-export type PlainRoot = { readonly kind: "profile" | "staging" | "media"; readonly path: string; readonly accounts?: ReadonlyMap<string, string> };
+export type PlainRoot = { readonly kind: "profile" | "staging" | "media" | "kept"; readonly path: string; readonly accounts?: ReadonlyMap<string, string>; readonly holds?: (name: string) => boolean };
 export type Root = MirrorRoot | PlainRoot;
 
 export interface Host {
@@ -351,7 +351,7 @@ export const inventory = (options: InventoryOptions) =>
       const place = (file: string): Placed => ({ root: root.kind, category: root.kind, account: root.accounts?.get(path.relative(root.path, file).split(path.sep)[0] ?? "") });
       const { real, names } = rootOf(root, place(root.path));
       if (names === undefined && root.accounts !== undefined) accountsListed = false;
-      walked(root.path, real, names ?? [], place, root.kind !== "profile");
+      walked(root.path, real, (names ?? []).filter(root.holds ?? (() => true)), place, root.kind !== "profile");
     };
 
     for (const root of options.roots) {

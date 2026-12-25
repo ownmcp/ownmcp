@@ -94,6 +94,7 @@ const engine = Effect.gen(function* () {
     "activity list": () => Effect.succeed({ changes: [], cursor: null }),
     "activity device": () => Effect.succeed({ attempts: [] }),
     "storage show": () => Effect.succeed({ destinations: [], selections: [], accounts: [], other: { apparent: 0, allocated: 0 } }),
+    "storage check": () => Effect.succeed({ stores: [] }),
     "storage reclaim": ({ selections }) => Effect.succeed({ completed: selections, remaining: [], skipped: [], capacity: { destination: null, available: 0 } }),
     "storage renew": () => Effect.succeed({ renewed: null, missing: [], usedLimits: [] }),
   });
