@@ -11,7 +11,7 @@ const refused = (failure: ExecutorFailure): SignInReport | undefined => {
   if (failure._tag !== "ProofFailed") return undefined;
   switch (failure.failure._tag) {
     case "Throttled":
-      return { _tag: "Throttled", until: failure.failure.until };
+      return { _tag: "Throttled", until: failure.failure.until, untilOrigin: failure.failure.untilOrigin };
     case "Rejected":
       return { _tag: rejections[failure.failure.error] };
     case "Redirected":
