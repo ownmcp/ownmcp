@@ -29,7 +29,7 @@ type Focused = typeof Focused.Type;
 const AccountsMessage = UiSchema.TaggedEnum({
   Changed: { known: Known, focused: Focused },
   ClickedResume: { account: Schema.String, label: Schema.String },
-  Resumed: { account: Schema.String, known: Known, focused: Focused },
+  Resumed: { account: Schema.String, known: Known },
   FailedResume: { account: Schema.String, failure: Schema.String },
   ClickedAdd: {},
   ClickedSignIn: { target: Target, opener: Schema.String },
@@ -70,7 +70,7 @@ class ResumeAccount extends Command.Service<ResumeAccount>()("ownmcp/ResumeAccou
       const done = yield* inTurn(changeAccount("resume", account), resuming(label));
       if ("failure" in done) return AccountsMessage.FailedResume({ account, failure: done.failure });
       yield* note(account, done.answer.state);
-      return AccountsMessage.Resumed({ account, known: now(), focused: focusedPart() });
+      return AccountsMessage.Resumed({ account, known: now() });
     }),
   );
 }
@@ -184,7 +184,7 @@ export const AccountsNoDeps = Html.component({
     return AccountsMessage.match(message, {
       Changed: ({ known, focused }) => listed(known, focused, {}),
       ClickedResume: ({ account, label }) => (pending.includes(account) ? $ : $.evolve({ pending: [...pending, account], refusal: null }).run(ResumeAccount.make({ account, label }))),
-      Resumed: ({ account, known, focused }) => listed(known, focused, { pending: pending.filter((selector) => selector !== account) }),
+      Resumed: ({ account, known }) => listed(known, null, { pending: pending.filter((selector) => selector !== account) }),
       FailedResume: ({ account, failure }) => $.evolve({ refusal: { account, change: "resume", text: failure }, pending: pending.filter((selector) => selector !== account) }),
       ClickedAdd: () => $.evolve({}).run(AddAccount.make({ opener: openers.page }).pipe(Command.asNoop)),
       ClickedSignIn: (aim) => $.evolve({ step: "closed" }).run(AskSignIn.make(aim).pipe(Command.asNoop)),
