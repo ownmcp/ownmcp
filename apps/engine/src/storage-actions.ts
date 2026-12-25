@@ -1,8 +1,8 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { MissingStore, ReclaimReceipt, StorageReclaim, StorageRenew, StorageRenewal, StorageShown } from "@ownmcp/contracts/storage";
+import { LostState, type MissingStore, type ReclaimReceipt, type StorageChecked, type StorageReclaim, type StorageRenew, type StorageRenewal, type StorageShown } from "@ownmcp/contracts/storage";
 import { grantDenied, managesAccount } from "@ownmcp/core/grant";
 import { type Admit, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
-import { Clock, Effect, Option } from "effect";
+import { Clock, DateTime, Effect, Option, Schema } from "effect";
 import { Installed } from "./accounts.ts";
 import { Accounts } from "./admission.ts";
 import { listAccounts } from "./catalog-actions.ts";
@@ -61,6 +61,7 @@ const lostWith: { readonly [S in MissingStore["store"]]: MissingStore["lost"] } 
   journal: ["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers"],
   settings: ["own_limits", "working_times", "earlier_settings"],
   accounts: ["sign_ins"],
+  account_list: ["account_states"],
 };
 
 const usedLimits = Effect.gen(function* () {
@@ -72,15 +73,26 @@ const usedLimits = Effect.gen(function* () {
   );
 });
 
+const isLost = Schema.is(LostState);
+
+const storesOfOwner = Effect.gen(function* () {
+  if ((yield* Principal)._tag !== "Owner") return yield* Effect.fail(grantDenied);
+  return yield* Effect.serviceOption(DeviceStores);
+});
+
+export const checkStorage = Effect.gen(function* () {
+  const stores = yield* storesOfOwner;
+  const seen = Option.isNone(stores) ? [] : yield* stores.value.look;
+  return { stores: seen.map(({ file: _file, renewedAt, ...store }) => ({ ...store, renewedAt: renewedAt === undefined ? null : DateTime.makeUnsafe(renewedAt) })) } satisfies StorageChecked;
+});
+
 export const renewStorage = ({ store }: StorageRenew) =>
   Effect.gen(function* () {
-    if ((yield* Principal)._tag !== "Owner") return yield* Effect.fail(grantDenied);
-    const stores = yield* Effect.serviceOption(DeviceStores);
+    const stores = yield* storesOfOwner;
     if (Option.isNone(stores)) return yield* Effect.fail(storeLockedBy(undefined));
-    const { resume, missing, renew } = stores.value;
-    yield* resume;
+    const { look, renew } = stores.value;
     if (store !== undefined) yield* renew(store);
-    const left = yield* missing;
+    const left = (yield* look).flatMap(({ renewedAt: _renewedAt, reason: _reason, state, ...held }) => (isLost(state) ? [{ ...held, state, lost: lostWith[held.store] }] : []));
     const ofJournal = store === "journal" || left.some((held) => held.store === "journal");
-    return { renewed: store ?? null, missing: left.map((held) => ({ ...held, lost: lostWith[held.store] })), usedLimits: ofJournal ? yield* usedLimits : [] } satisfies StorageRenewal;
+    return { renewed: store ?? null, missing: left, usedLimits: ofJournal ? yield* usedLimits : [] } satisfies StorageRenewal;
   });

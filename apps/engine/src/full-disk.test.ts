@@ -652,7 +652,7 @@ test("a list of accounts that is gone after a start on a full disk is not create
         return { refused, gone, back: yield* known };
       }),
     );
-    expect(seen).toEqual({ refused: "StorageFull", gone: ["StoreRefused", { _tag: "Unclear" }, "StoreRefused", false], back: "1 accounts" });
+    expect(seen).toEqual({ refused: "StorageFull", gone: ["StoreMissing", { _tag: "Unclear" }, "StoreMissing", false], back: "1 accounts" });
   }));
 
 test("a registry that failed at the start answers at once while another process holds it, and answers its accounts once it is gone", () =>
