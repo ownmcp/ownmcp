@@ -50,16 +50,12 @@ const worldOf = async (label: string, clock?: Clock.Clock) => {
     return { checks: () => chrome.launches().slice(before), requests: async () => (await Effect.runPromise(site.requestsOf("a"))) - requests };
   };
 
-  const signsIn = async (silent = 0) => {
-    const attempt = await engine.start({ integration });
-    const { checks, requests } = await closedAfterSignIn(attempt, silent);
-    return { end: await engine.ends(attempt, 60_000), checks: checks(), requests: await requests() };
-  };
-
   const connected = async () => {
-    const { end, requests } = await signsIn();
+    const attempt = await engine.start({ integration });
+    const { requests } = await closedAfterSignIn(attempt, 0);
+    const end = await engine.ends(attempt, 60_000);
     if (!("account" in end)) throw new Error(`The account did not connect: ${JSON.stringify(end)}.`);
-    return { account: end.account, requests };
+    return { account: end.account, requests: await requests() };
   };
 
   const left = async (folder: string) => holdersOf(process.platform, await Effect.runPromise(processTable()), accountLayout(root, folder).profile).holders.length;
@@ -70,7 +66,7 @@ const worldOf = async (label: string, clock?: Clock.Clock) => {
 
   const requestsOf = async () => Effect.runPromise(site.requestsOf("a"));
 
-  return { root, engine, chrome, resting, requestsOf, closedAfterSignIn, signsIn, connected, left, call };
+  return { root, engine, chrome, resting, requestsOf, closedAfterSignIn, connected, left, call };
 };
 
 const seenOf = ({ silent, beside }: { readonly silent: boolean; readonly beside: number }) => ({ silent, beside });
@@ -84,32 +80,44 @@ describe.skipIf(process.platform === "darwin")("a Chrome that starts without a w
   test("is replaced once after a sign-in, and the account connects with the requests of an ordinary check", async () => {
     const ordinary = await (await worldOf("ordinary")).connected();
     for (const close of closers.splice(0).reverse()) await close();
-    const { signsIn } = await worldOf("replaced");
-    const { end, checks, requests } = await signsIn(1);
-    expect({ end, checks: checks.map(seenOf), requests }).toEqual({ end: expect.objectContaining({ state: "connected" }), checks: [silent, answering], requests: ordinary.requests });
+    const time = passing();
+    const { engine, closedAfterSignIn } = await worldOf("replaced", time.clock);
+    const attempt = await engine.start({ integration });
+    const { checks, requests } = await closedAfterSignIn(attempt, 1);
+    await time.pass(20_000);
+    const end = await engine.ends(attempt);
+    expect({ end, checks: checks().map(seenOf), requests: await requests() }).toEqual({ end: expect.objectContaining({ state: "connected" }), checks: [silent, answering], requests: ordinary.requests });
   }, 120_000);
 
   test("twice after a sign-in ends the attempt with that reason and leaves no process and no folder, and a new sign-in connects", async () => {
-    const { root, engine, chrome, closedAfterSignIn, connected, left } = await worldOf("twice");
+    const time = passing();
+    const { root, engine, chrome, closedAfterSignIn, connected, left } = await worldOf("twice", time.clock);
     const attempt = await engine.start({ integration });
     const { checks } = await closedAfterSignIn(attempt, everyChrome);
     const [folder] = foldersIn(root);
     if (folder === undefined) throw new Error("The sign-in has no folder.");
-    const end = await engine.ends(attempt, 75_000);
+    const seconds = time.started(30_000);
+    await time.pass(20_000);
+    await settles(async () => checks().length === 2 && time.started(30_000) > seconds, "The second start of Chrome");
+    time.skip(30_000);
+    const end = await engine.ends(attempt);
     await settles(async () => !foldersIn(root).includes(folder), "The removal of the folder");
     const observed = { end, checks: checks().map(seenOf), left: await left(folder) };
     chrome.silence(0);
     const again = await connected();
     expect<unknown>({ ...observed, again }).toEqual({ end: { error: "SessionUnavailable", reason: "chromeSilent" }, checks: [silent, silent], left: 0, again: { account: expect.any(String), requests: expect.any(Number) } });
-  }, 150_000);
+  }, 120_000);
 
   test("is replaced once for the calls of an assistant that wait for it, and each gets its answer", async () => {
-    const { chrome, connected, resting, call } = await worldOf("calls");
+    const time = passing();
+    const { chrome, connected, resting, call } = await worldOf("calls", time.clock);
     const { account } = await connected();
     await resting();
     const before = chrome.launches().length;
     chrome.silence(1);
-    const answers = await Promise.all([call(account), call(account)]);
+    const waiting = Promise.all([call(account), call(account)]);
+    await time.pass(20_000);
+    const answers = await waiting;
     const answer = expect.objectContaining({ result: { id: "a" } });
     expect({ answers, started: chrome.launches().slice(before).map(seenOf) }).toEqual({ answers: [answer, answer], started: [silent, answering] });
   }, 120_000);
