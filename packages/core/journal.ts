@@ -128,6 +128,11 @@ export const journalMigrations = {
     yield* sql`ALTER TABLE counter ADD COLUMN taken INTEGER NOT NULL DEFAULT 0 CHECK (taken >= 0)`;
   }),
   "9_renewal": renewalTable,
+  "10_open_calls": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE INDEX claim_running ON claim (account) WHERE state = 'dispatched' AND outcome IS NULL`;
+    yield* sql`CREATE INDEX claim_waiting ON claim (created_at) WHERE state = 'claimed'`;
+  }),
 };
 
 export const renewedAtIn = (sql: SqlClient.SqlClient) => Effect.map(sql<{ readonly at: number }>`SELECT at FROM renewal`, ([renewal]) => renewal?.at);
@@ -653,14 +658,14 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const recover = sql.withTransaction(
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const unknown = yield* sql<{ readonly id: string; readonly account: string; readonly attempt: string }>`SELECT id, account, attempt FROM claim WHERE state = 'dispatched' AND outcome IS NULL`;
+      const unknown = yield* sql<{ readonly id: string; readonly account: string; readonly attempt: string }>`SELECT id, account, attempt FROM claim INDEXED BY claim_running WHERE state = 'dispatched' AND outcome IS NULL`;
       for (const { id, account, attempt } of unknown) {
         yield* accounted(id, "outcomeUnknown", now);
         yield* sql`UPDATE claim SET outcome = 'maybe_committed', settled_at = COALESCE(settled_at, ${now}), attempt = ${encodeAttempt(decodeAttempt(attempt).state === "incomplete" ? incomplete : checkFirst)} WHERE id = ${id}`;
         yield* freed(id);
         yield* bumpFences(id, account);
       }
-      const eligible = yield* sql<{ readonly id: string; readonly attempt: string }>`SELECT id, attempt FROM claim WHERE state = 'claimed' ORDER BY created_at`;
+      const eligible = yield* sql<{ readonly id: string; readonly attempt: string }>`SELECT id, attempt FROM claim INDEXED BY claim_waiting WHERE state = 'claimed' ORDER BY created_at`;
       for (const { id, attempt } of eligible) {
         yield* accounted(id, "outcomeUnknown", now);
         yield* freed(id);
@@ -705,7 +710,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const storable = (account: string, entity: string, epoch: number) =>
     Effect.gen(function* () {
       if ((yield* fenceOf(account, entity)) !== epoch) return false;
-      const open = yield* sql<{ readonly id: string }>`SELECT claim.id FROM claim JOIN invalidation ON invalidation.claim = claim.id
+      const open = yield* sql<{ readonly id: string }>`SELECT claim.id FROM claim INDEXED BY claim_running JOIN invalidation ON invalidation.claim = claim.id
         WHERE claim.account = ${account} AND invalidation.entity = ${entity} AND claim.state = 'dispatched' AND claim.outcome IS NULL LIMIT 1`;
       return open.length === 0;
     });
@@ -759,7 +764,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
           SELECT CAST(key AS INTEGER) AS ordinal, json_extract(value, '$.account') AS account, json_extract(value, '$.entity') AS entity FROM json_each(${JSON.stringify(keys)})
         )
         SELECT requested.account, requested.entity, COALESCE(fence.epoch, (SELECT at FROM renewal), 0) AS epoch,
-          EXISTS (SELECT 1 FROM claim JOIN invalidation ON invalidation.claim = claim.id
+          EXISTS (SELECT 1 FROM claim INDEXED BY claim_running JOIN invalidation ON invalidation.claim = claim.id
             WHERE claim.account = requested.account AND invalidation.entity = requested.entity AND claim.state = 'dispatched' AND claim.outcome IS NULL) AS open
         FROM requested LEFT JOIN fence ON fence.account = requested.account AND fence.entity = requested.entity
         ORDER BY requested.ordinal`,
