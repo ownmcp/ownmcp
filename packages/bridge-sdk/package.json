@@ -1,0 +1,23 @@
+{
+  "name": "@ownmcp/bridge-sdk",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./attempt": "./attempt.ts",
+    "./capabilities": "./capabilities.ts",
+    "./connect": "./connect.ts",
+    "./history": "./history.ts",
+    "./identity": "./identity.ts",
+    "./media": "./media.ts",
+    "./message": "./message.ts",
+    "./post": "./post.ts",
+    "./session-store": "./session-store.ts",
+    "./state-format": "./state-format.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.0"
+  }
+}
