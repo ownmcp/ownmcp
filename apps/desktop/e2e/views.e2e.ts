@@ -110,14 +110,26 @@ test("a tool draft survives an edit, a section visit and a return", async ({ pag
   await expect(page.getByRole("textbox", { name: "to" })).toHaveValue("a@b.example");
 });
 
+const useSettings = async (page: Page) => {
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("ownmcp.view") ?? "{}").location)).toBe("/settings");
+};
+
 for (const path of ["/nowhere", "/tool/mail/send?to=%GG"]) {
-  test(`${path} opens Inbox in place of the unknown page`, async ({ page }) => {
-    await page.goto("/settings");
+  test(`${path} opens the last page in place of the unknown page`, async ({ page }) => {
+    await useSettings(page);
     const entries = await page.evaluate(() => history.length);
     await page.goto(path);
-    await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Inbox");
+    await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
     expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+  });
+
+  test(`${path} opens Accounts while no page is remembered`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.clear());
+    await page.goto(path);
+    await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accounts");
   });
 }
 
@@ -129,15 +141,15 @@ test("the saved place of a tool page keeps no input value", async ({ page }) => 
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("ownmcp.view") ?? "{}").location)).toBe("/tool/mail/send");
 });
 
-test("a history entry with a malformed path opens Inbox in its place", async ({ page }) => {
-  await page.goto("/settings");
+test("a history entry with a malformed path opens the last page in its place", async ({ page }) => {
+  await useSettings(page);
   await page.evaluate(() => {
     history.pushState(null, "", "/integration/%GG");
     history.pushState(null, "", "/settings");
   });
   await page.goBack();
-  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Inbox");
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
 });
 
 test("an assistant page opened while the engine runs reads its profile once", async ({ page }) => {
