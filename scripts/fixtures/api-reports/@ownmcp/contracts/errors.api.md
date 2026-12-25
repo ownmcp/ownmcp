@@ -263,8 +263,8 @@ export const catalog: {
         readonly code: "storage_full";
         readonly summary: "A store could not grow to hold this change.";
         readonly details: (error: {
-            readonly _tag: "StorageFull";
             readonly limit: "volume" | "quota" | "pageCeiling" | "cannotGrow";
+            readonly _tag: "StorageFull";
             readonly store: string;
             readonly accountRuns?: true;
         }) => {

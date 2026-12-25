@@ -690,6 +690,7 @@ const actions: ReadonlyArray<readonly [string, (named: string) => object, unknow
   ["limit show", (named) => ({ account: named }), expect.objectContaining({ limits: expect.any(Array) })],
   ["attempt list", (named) => ({ tool: "send_message", account: named }), { attempts: [] }],
   ["attempt show", (named) => ({ tool: "send_message", account: named, intentId: "i-1" }), { state: "absent" }],
+  ["activity writes", (named) => ({ account: named }), { writes: [], cursor: null }],
   ["catalog list", () => ({}), { tools: expect.any(Array) }],
   ["storage show", () => ({}), expect.objectContaining({ accounts: [expect.anything()] })],
 ];

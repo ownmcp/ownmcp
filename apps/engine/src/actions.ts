@@ -3,7 +3,7 @@ import type { AccountConnectRequest, AccountConnectState } from "@ownmcp/contrac
 import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
@@ -29,6 +29,7 @@ import { checkStorage, reclaimStorage, renewStorage, showStorage } from "./stora
 import { ShellControl } from "./supervised.ts";
 import { system } from "./system.ts";
 import { type EngineTool, engineTool } from "./tools.ts";
+import { listWrites } from "./written.ts";
 
 const describe = (name: string) => {
   const rpc = actions.requests.get(name);
@@ -293,6 +294,7 @@ const handlers = {
       const activity = yield* DeviceActivity;
       return { attempts: yield* activity.attempts };
     }),
+  "activity writes": listWrites,
   "storage show": () => showStorage,
   "storage check": () => checkStorage,
   "storage reclaim": (request) =>
@@ -384,6 +386,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "settings import": toolOf(settingsImport, (request) => Effect.provideContext(handlers["settings import"](request), services)),
   "activity list": toolOf(activityList, (request) => Effect.provideContext(handlers["activity list"](request), services)),
   "activity device": toolOf(activityDevice, handlers["activity device"]),
+  "activity writes": toolOf(activityWrites, (request) => Effect.provideContext(handlers["activity writes"](request), services)),
   "storage show": toolOf(storageShow, () => Effect.provideContext(handlers["storage show"](), services)),
   "storage check": toolOf(storageCheck, handlers["storage check"]),
   "storage reclaim": toolOf(storageReclaim, (request) => Effect.provideContext(handlers["storage reclaim"](request), services)),

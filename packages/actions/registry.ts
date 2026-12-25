@@ -1,5 +1,5 @@
 import { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
-import { AttemptId, AttemptRequest, AttemptState, IntentId, JournalStart } from "@ownmcp/contracts/attempt";
+import { AttemptId, AttemptRequest, AttemptState, IntentId, JournalStart, WriteList, WritePage, WriteState } from "@ownmcp/contracts/attempt";
 import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp/contracts/connect";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
@@ -425,7 +425,7 @@ export const attemptList = action("attempt list", {
   audience: "client",
   mcp: "client",
   payload: Schema.Struct({ tool: Schema.String, account: Schema.String, limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))) }),
-  success: Schema.Struct({ attempts: Schema.Array(Schema.Struct({ attemptId: AttemptId, state: Schema.Literals(["pending", "not_sent", "maybe_committed", "committed", "rejected"]) })), ...JournalStart.fields }),
+  success: Schema.Struct({ attempts: Schema.Array(Schema.Struct({ attemptId: AttemptId, state: WriteState })), ...JournalStart.fields }),
   error: CatalogError,
 });
 
@@ -569,6 +569,17 @@ export const activityDevice = action("activity device", {
   error: CatalogError,
 });
 
+export const activityWrites = action("activity writes", {
+  description:
+    "Lists the writes of the owner, of the desktop app and of every assistant to the connected sites, newest first, for the owner, at most limit of them (20 when limit is absent), and the cursor of the next page, which is null on the last one. With account it lists the writes on that account alone, also after its data was deleted. Each write has its attempt id, tool, account, integration, caller, time, end and state. The time is that of the send, or of the call while nothing was sent. The end is null while it runs. The tool is null for a write from before OwnMCP kept it, and the integration is null when this device no longer knows the account. The input and the result of a write are not in the list. A write that a restart held back can still go out later under the same attempt id, and it then has the state and the time of that send. A repeat of any other unsent write is a new entry. journalSince says that OwnMCP started a new journal at that time, and the writes from before it are unknown here.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  payload: WriteList,
+  success: WritePage,
+  error: CatalogError,
+});
+
 export const storageShow = action("storage show", {
   description: "Returns the bytes of local storage per destination and category, each temporary copy that storage reclaim can remove under an opaque selection id, the bytes of each account of account list without those copies, and the bytes of all other files.",
   effect: "read",
@@ -612,7 +623,7 @@ export const storageRenew = action("storage renew", {
   report: renewalReport,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, storageShow, storageCheck, storageReclaim, storageRenew);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 
