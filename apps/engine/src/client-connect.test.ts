@@ -16,7 +16,7 @@ import { layerActionsFor } from "./actions.ts";
 import { ClientConfigurator, type Configurator, type Point } from "./clients/configurator.ts";
 import { unsupportedBy } from "./clients/layer.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
-import { closedGrant, type Entries, freshGrant, layerProfiles, owner, Profiles, stdio } from "./profiles.ts";
+import { type ActionCaller, actingAs, closedGrant, type Entries, freshGrant, layerProfiles, owner, Profiles, stdio } from "./profiles.ts";
 
 const connected = Effect.gen(function* () {
   const onRequest = yield* wholeWrite(actions);
@@ -29,13 +29,13 @@ type Client = Effect.Success<typeof connected>;
 
 const store = () => path.join(scratch("client-connect"), "profiles.json");
 
-const answered = <A, E>(file: string, configurator: Configurator, program: (client: Client) => Effect.Effect<A, E>) =>
+const answered = <A, E>(file: string, configurator: Configurator, program: (client: Client) => Effect.Effect<A, E>, caller: ActionCaller = owner) =>
   Effect.scoped(Effect.flatMap(connected, program)).pipe(
-    Effect.provide(layerActionsFor(owner).pipe(Layer.provideMerge(Layer.mergeAll(layerProfiles(file).pipe(Layer.provide(layerNoPlatform)), layerNoPlatform, layerDeviceActivity(`${file}.activity`))))),
+    Effect.provide(layerActionsFor(caller).pipe(Layer.provideMerge(Layer.mergeAll(layerProfiles(file).pipe(Layer.provide(layerNoPlatform)), layerNoPlatform, layerDeviceActivity(`${file}.activity`))))),
     Effect.provideService(ClientConfigurator, Effect.succeed(configurator)),
   );
 
-const served = async <A, E>(file: string, program: (client: Client) => Effect.Effect<A, E>, entries: Entries = {}) => {
+const served = async <A, E>(file: string, program: (client: Client) => Effect.Effect<A, E>, entries: Entries = {}, caller: ActionCaller = owner) => {
   const launched: [string, string][] = [];
   const configurator: Configurator = {
     profileIn: ({ id }) => Effect.succeed(entries[id]),
@@ -44,7 +44,7 @@ const served = async <A, E>(file: string, program: (client: Client) => Effect.Ef
     undo: () => Effect.succeed({ state: "already_absent", destination: "" }),
     reconcile: Effect.void,
   };
-  return { answer: await Effect.runPromise(answered(file, configurator, program)), launched };
+  return { answer: await Effect.runPromise(answered(file, configurator, program, caller)), launched };
 };
 
 const onDevice = <A, E>(where: Root, program: (client: Client) => Effect.Effect<A, E>, profiles = path.join(where.data, "profiles.json"), options: Options = {}) =>
@@ -254,25 +254,35 @@ describe("client connect", () => {
     );
     expect(answer).toEqual({
       shared: "already_configured",
-      refused: expect.objectContaining({ _tag: "InputInvalid", paths: ["/others"], details: [{ origin: "core", text: expect.stringContaining("Claude Code (claude-code)") }] }),
+      refused: { _tag: "InputInvalid", paths: ["/others"], profile: { id: "work", returning: ["claude-code"], unread: [] }, details: [{ origin: "core", text: expect.stringContaining("Claude Code (claude-code)") }] },
       before: ["work"],
       again: expect.objectContaining({ state: "already_configured", alsoConnected: ["claude-code"] }),
       after: [],
     });
   });
 
+  test("an assistant that asks for a closed profile learns nothing about it and changes nothing, also when it says yes", async () => {
+    const file = store();
+    await served(file, (client) =>
+      Effect.andThen(connectsAs(client, "claude-code", "work"), Effect.andThen(connectsAs(client, "codex-cli", "work"), client["client undo"]({ client: "claude-code", others: true }))),
+    );
+    const { answer } = await served(file, (client) => Effect.forEach([false, true], (others) => Effect.flip(client["client connect"]({ client: "codex-cli", profile: "work", others }))), {}, actingAs("home"));
+    const { answer: ended } = await served(file, endedIn);
+    expect({ answer, ended }).toEqual({ answer: [{ _tag: "GrantDenied" }, { _tag: "GrantDenied" }], ended: ["work"] });
+  });
+
   const grokOn = (where: Root, profile: string, command = where.command) => `"mcpServers": { "ownmcp": ${JSON.stringify({ command, args: ["--client-profile", profile, "--installation", installationOf(where)] })} }`;
 
   test.each([
-    ["names an assistant whose settings cannot be read", () => "{ not json", "OwnMCP cannot read the settings of Grok Build (grok-build). If Grok Build still uses this profile, it gets its access back too."],
-    ["names an assistant whose settings have comments and name the profile", (where: Root) => `{ // mine\n ${grokOn(where, "work")}, }`, "it also belongs to Grok Build (grok-build), which would get its access back too."],
-    ["names an assistant whose settings name the command without its folder", (where: Root) => `{ ${grokOn(where, "work", process.platform === "win32" ? "OwnMCP-Stdio" : "ownmcp-stdio")} }`, "it also belongs to Grok Build (grok-build), which would get its access back too."],
-    ["names an assistant whose settings name the command in another folder", (where: Root) => `{ ${grokOn(where, "work", path.join(where.root, "older", path.basename(where.command)))} }`, "it also belongs to Grok Build (grok-build), which would get its access back too."],
+    ["names an assistant whose settings cannot be read", () => "{ not json", { question: "OwnMCP cannot read the settings of Grok Build (grok-build). If Grok Build still uses this profile, it gets its access back too.", returning: [], unread: ["grok-build"] }],
+    ["names an assistant whose settings have comments and name the profile", (where: Root) => `{ // mine\n ${grokOn(where, "work")}, }`, { question: "it also belongs to Grok Build (grok-build), which would get its access back too.", returning: ["grok-build"], unread: [] }],
+    ["names an assistant whose settings name the command without its folder", (where: Root) => `{ ${grokOn(where, "work", process.platform === "win32" ? "OwnMCP-Stdio" : "ownmcp-stdio")} }`, { question: "it also belongs to Grok Build (grok-build), which would get its access back too.", returning: ["grok-build"], unread: [] }],
+    ["names an assistant whose settings name the command in another folder", (where: Root) => `{ ${grokOn(where, "work", path.join(where.root, "older", path.basename(where.command)))} }`, { question: "it also belongs to Grok Build (grok-build), which would get its access back too.", returning: ["grok-build"], unread: [] }],
     ["asks nothing when the settings name another command", (where: Root) => `{ ${grokOn(where, "work", "theirs-stdio")} }`, undefined],
     ["asks nothing when settings with comments name another profile", (where: Root) => `{ // mine\n ${grokOn(where, "grok-build")}, }`, undefined],
     ["asks nothing when settings with comments have no entry", () => "{ // mine\n }", undefined],
     ["asks nothing when a settings file is empty", () => "", undefined],
-  ])("a connect to a closed profile %s, and asks nothing once the profile is open", async (_, settings, question) => {
+  ])("a connect to a closed profile %s, and asks nothing once the profile is open", async (_, settings, asks) => {
     const where = rootIn("client-connect-others");
     const file = destinationIn(where, definition("grok-build"));
     for (const id of ["grok-build", "claude-code"] as const) prepareDirectory(where, definition(id));
@@ -291,8 +301,8 @@ describe("client connect", () => {
       }),
     );
     expect(seen).toEqual({
-      refusal: question === undefined ? undefined : expect.objectContaining({ _tag: "InputInvalid", paths: ["/others"], details: [{ origin: "core", text: expect.stringContaining(`${question} Nothing was changed.`) }] }),
-      whileAsked: question === undefined ? [] : ["work"],
+      refusal: asks === undefined ? undefined : { _tag: "InputInvalid", paths: ["/others"], profile: { id: "work", returning: asks.returning, unread: asks.unread }, details: [{ origin: "core", text: expect.stringContaining(`${asks.question} Nothing was changed.`) }] },
+      whileAsked: asks === undefined ? [] : ["work"],
       after: [],
     });
   });

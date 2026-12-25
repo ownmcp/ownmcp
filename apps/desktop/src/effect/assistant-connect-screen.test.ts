@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { Detected, Registration } from "@ownmcp/actions/clients";
-import { othersOn, rowsIn, type Seen } from "./assistant-connect-screen.ts";
+import { DateTime } from "effect";
+import type { Connection } from "./assistant-connect-run.ts";
+import { rowsIn, screenOf, type Seen } from "./assistant-connect-screen.ts";
 
 const step = { kind: "add", key: "mcpServers.ownmcp", after: "" } as const;
 
@@ -32,40 +34,59 @@ describe("the rows of the dialog", () => {
   });
 });
 
-describe("the assistants that get their access back too", () => {
-  const work = { id: "work", programs: ["claude-code"], desktopControl: true, disconnected: true } as const;
+describe("the answer in the dialog", () => {
+  const at = 1_000_000;
 
-  const asked = { client: "claude-code", profile: null } as const;
+  const minutes = (count: number) => DateTime.makeUnsafe(at + count * 60_000);
 
-  test("are the ones whose settings name the profile that opens, also for another installation", () => {
-    const shared = setup({ "claude-code": { state: "absent" }, "codex-cli": valid("work"), "codex-desktop": valid("work"), "grok-build": { state: "other_installation", profile: "work", step } });
-    expect(othersOn(seen({ profiles: [work], setup: shared }), asked)).toEqual({ names: ["Codex", "Grok Build"], more: false });
+  const added = { state: "applied", receipt: "1", destination: "", readiness: "unverified", next: "" } as const;
+
+  const byHand = { state: "client_managed", destination: "", reason: "existing_file", step } as const;
+
+  const connect = (change: Partial<Extract<Connection, { readonly step: "answered" }>> = {}): Connection => ({
+    step: "answered",
+    client: "claude-code",
+    confirmed: null,
+    at,
+    profile: "work",
+    before: { usedAt: -1, answeredAt: -1 },
+    result: added,
+    ...change,
   });
 
-  test("are named after a disconnect of both, when nothing but the profile that ended says which it was", () => {
-    const codex = { ...work, programs: ["codex-cli"] };
-    const ended = (change: Partial<Seen>) => othersOn(seen({ profiles: [codex], setup: setup({ "claude-code": { state: "absent" }, "codex-cli": valid("work") }), ...change }), asked);
-    expect(ended({})).toEqual({ names: ["Codex"], more: false });
-    expect(ended({ setup: setup({ "claude-code": { state: "unknown" }, "codex-cli": valid("work") }) })).toEqual({ names: [], more: true });
-    expect(ended({ profiles: [codex, { ...codex, id: "home" }], setup: setup({ "codex-cli": valid("work"), "grok-build": valid("home") }) })).toEqual({ names: [], more: true });
+  const work = (change: Partial<Seen["profiles"][number]> = {}): Seen["profiles"][number] => ({ id: "work", programs: ["claude-code"], desktopControl: true, ...change });
+
+  const read = { usedAt: minutes(1), answeredAt: minutes(1) };
+
+  const kind = (connection: Connection, change: Partial<Seen>, after = 1) => {
+    const screen = screenOf(connection, seen(change), DateTime.toEpochMillis(minutes(after)));
+    return "silent" in screen ? [screen.kind, screen.silent] : [screen.kind];
+  };
+
+  test("is the first call and the first read of the assistant that has the profile alone", () => {
+    const mine = setup({ "claude-code": valid("work"), "codex-cli": valid("codex-cli") });
+    expect([work(), work({ usedAt: minutes(1) }), work(read)].map((profile) => kind(connect(), { profiles: [profile], setup: mine }))).toEqual([["added", false], ["opened", false], ["read", false]]);
   });
 
-  test("are also the ones that the engine counts, and may be more while some settings cannot be read or were changed by hand", () => {
-    const counted = { ...work, programs: ["claude-code", "codex-cli"] };
-    const named = setup({ "claude-code": valid("work") });
-    expect(othersOn(seen({ profiles: [counted], setup: named }), asked)).toEqual({ names: ["Codex"], more: false });
-    expect(othersOn(seen({ profiles: [counted], setup: [...named, ...setup({ "codex-desktop": { state: "unknown" } })] }), asked)).toEqual({ names: ["Codex"], more: false });
-    for (const state of ["unknown", "changed"] as const) expect(othersOn(seen({ profiles: [counted], setup: [...named, ...setup({ "grok-build": { state } })] }), asked)).toEqual({ names: ["Codex"], more: true });
+  test("stays the step until the settings of this assistant name this profile, whoever uses the profile", () => {
+    const given = (claude: Registration) => kind(connect({ result: byHand }), { profiles: [work(read), work({ id: "claude-code" })], setup: setup({ "claude-code": claude, "codex-cli": valid("work") }) });
+    expect([{ state: "absent" } as const, valid("claude-code"), valid("work")].map(given)).toEqual([["step"], ["step"], ["added", false]]);
+    expect(screenOf(connect({ result: byHand }), null, at).kind).toBe("step");
   });
 
-  test("are the ones of the profile that ended, not of the one that a person wrote into the settings", () => {
-    const own = { ...work, id: "claude-code", programs: [] };
-    const home = { id: "home", programs: ["grok-build"], desktopControl: true };
-    expect(othersOn(seen({ profiles: [home, own], setup: setup({ "claude-code": valid("home"), "codex-cli": valid("claude-code"), "grok-build": valid("home") }) }), asked)).toEqual({ names: ["Codex"], more: false });
+  test("says nothing about a call or a read once another assistant shares the profile or may share it", () => {
+    const mine = setup({ "claude-code": valid("work") });
+    const shared: ReadonlyArray<readonly [Connection, Partial<Seen>]> = [
+      [connect(), { profiles: [work({ ...read, programs: ["claude-code", "codex-cli"] })], setup: mine }],
+      [connect(), { profiles: [work(read)], setup: setup({ "claude-code": valid("work"), "codex-desktop": valid("work") }) }],
+      [connect({ confirmed: { id: "work", returning: [], unread: ["grok-build"] } }), { profiles: [work(read)], setup: mine }],
+    ];
+    expect(shared.map(([connection, change]) => kind(connection, change, 11))).toEqual(shared.map(() => ["added", false]));
+    expect(kind(connect(), { profiles: [work({ programs: ["claude-code", "codex-cli"] })], setup: mine }, 11)).toEqual(["added", true]);
   });
 
-  test("are none for a profile of its own, and follow the profile that the person chose", () => {
-    const known = seen({ profiles: [work], setup: setup({ "claude-code": { state: "absent" }, "codex-cli": valid("codex-cli") }) });
-    expect([othersOn(known, asked), othersOn(known, { ...asked, profile: "codex-cli" })]).toEqual([{ names: [], more: true }, { names: ["Codex"], more: false }]);
+  test("counts both halves of Codex as one assistant", () => {
+    const both = { profiles: [work({ ...read, programs: ["codex-cli"] })], setup: setup({ "codex-cli": valid("work"), "codex-desktop": valid("work") }) };
+    expect(kind(connect({ client: "codex-desktop" }), both)).toEqual(["read", false]);
   });
 });

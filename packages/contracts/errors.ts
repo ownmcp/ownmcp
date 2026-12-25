@@ -1,4 +1,5 @@
 import { DateTime, Option, Record, Schema, SchemaIssue } from "effect";
+import { ClosedProfile } from "./profile.ts";
 
 const roundTrips = (text: string) => Option.exists(DateTime.make(text), (at) => DateTime.formatIso(at) === text);
 
@@ -58,7 +59,7 @@ export const CatalogError = Schema.Union([
   Schema.TaggedStruct("OutsideSchedule", { reason: Schema.Literals(["noRule", "noJointOpening"]) }),
   Schema.TaggedUnion({
     SignedOut: {},
-    InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)), read: Schema.optionalKey(SettingsRead), reason: Schema.optionalKey(InputInvalidReason) },
+    InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)), profile: Schema.optionalKey(ClosedProfile), read: Schema.optionalKey(SettingsRead), reason: Schema.optionalKey(InputInvalidReason) },
     Cooldown: { ...Deadline, attempted: Schema.optionalKey(Schema.Literal(true)) },
     OriginDenied: {},
     UpstreamChanged: { derived: Schema.optionalKey(Schema.String) },

@@ -28,6 +28,8 @@ const otherInstallation = "abcdefghijklmnopqrstuvwxyz";
 
 const reread = (page: Page) => page.evaluate(() => void window.dispatchEvent(new Event("focus")));
 
+const endedOn = async (engine: Engine) => (await engine.ask("client list", {})).profiles.filter(({ disconnected }) => disconnected === true).map(({ id }) => id);
+
 const open = async (page: Page) => {
   const dialog = page.getByRole("dialog");
   await page.goto("/assistants");
@@ -115,14 +117,63 @@ test.describe("with Claude Code and Codex on the device", () => {
     await engine.ask("client connect", { client: "claude-code", profile: "work" });
     await engine.ask("client connect", { client: "codex-cli", profile: "work" });
     await engine.ask("client undo", { client: "claude-code", others: true });
-    const ended = async () => (await engine.ask("client list", {})).profiles.filter(({ disconnected }) => disconnected === true).map(({ id }) => id);
     const { dialog, connect, press } = await open(page);
     await connect("Claude Code").click();
     await expect(dialog).toHaveAccessibleName("Connect Claude Code and Codex?");
-    expect(await ended()).toEqual(["work"]);
+    expect(await endedOn(engine)).toEqual(["work"]);
     await press("Connect").click();
     await expect(dialog).toHaveAccessibleName("Added to Claude Code", { timeout: 30_000 });
     await expect(dialog.getByRole("status")).toHaveText("Codex uses the same profile, so it has its access back too.");
-    expect(await ended()).toEqual([]);
+    expect(await endedOn(engine)).toEqual([]);
+  });
+
+  test("the question names the assistant of the profile that opens, not the one of another closed profile, and the yes opens that one alone", async ({ page, engine }) => {
+    await engine.ask("client connect", { client: "claude-code" });
+    await engine.ask("client connect", { client: "grok-build", profile: "claude-code" });
+    await engine.ask("client connect", { client: "claude-code", profile: "work" });
+    await engine.ask("client connect", { client: "codex-cli", profile: "work" });
+    await engine.ask("client undo", { client: "claude-code", others: true });
+    expect(await endedOn(engine)).toEqual(["claude-code", "work"]);
+    const { dialog, connect, press } = await open(page);
+    await connect("Claude Code").click();
+    await expect(dialog).toHaveAccessibleName("Connect Claude Code and Codex?");
+    await press("Connect").click();
+    await expect(dialog).toHaveAccessibleName("Added to Claude Code", { timeout: 30_000 });
+    expect(await endedOn(engine)).toEqual(["claude-code"]);
+  });
+
+  test("two more presses at the point of the first one, 80 and 450 ms after the question, leave the profile closed", async ({ page, engine }) => {
+    await engine.ask("client connect", { client: "claude-code", profile: "work" });
+    await engine.ask("client connect", { client: "codex-cli", profile: "work" });
+    await engine.ask("client undo", { client: "codex-cli", others: true });
+    await page.clock.install();
+    const { dialog, connect, press } = await open(page);
+    await expect(connect("Codex")).toBeVisible();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+    const box = await connect("Codex").boundingBox();
+    if (box === null) throw new Error("The button is not on the screen.");
+    const point = [box.x + box.width / 2, box.y + box.height / 2] as const;
+    await page.mouse.click(...point);
+    await expect
+      .poll(
+        async () => {
+          await page.clock.runFor(10);
+          return press("Connect").isVisible();
+        },
+        { intervals: [20], timeout: 20_000 },
+      )
+      .toBe(true);
+    for (const gap of [80, 370]) {
+      await page.clock.runFor(gap);
+      await page.mouse.click(...point);
+    }
+    await expect(dialog).toHaveAccessibleName("Connect Codex and Claude Code?");
+    await expect(press("Connect")).toBeDisabled();
+    await page.clock.resume();
+    await expect(press("Connect")).toBeEnabled();
+    expect(await endedOn(engine)).toEqual(["work"]);
+    await page.mouse.click(...point);
+    await expect(dialog).toHaveAccessibleName("Added to Codex", { timeout: 30_000 });
+    expect(await endedOn(engine)).toEqual([]);
   });
 });

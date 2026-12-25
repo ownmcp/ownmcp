@@ -1,4 +1,5 @@
-import type { Page } from "@playwright/test";
+import type { ClosedProfile } from "@ownmcp/contracts/profile";
+import type { Locator, Page } from "@playwright/test";
 import { enter, heldReplies, release, reread } from "./accounts.ts";
 import { added, allowed, assistant, change, type Client, closeSlowly, elsewhere, foundHere, inSettings, openAssistants, openDialog, requests } from "./assistants.ts";
 import { expect, running, settle, test } from "./fixture.ts";
@@ -14,9 +15,32 @@ const byHand = { state: "client_managed", destination: "/home/alex/.claude.json"
 
 const { command: _command, ...entryOnly } = byHand.step;
 
-const refusedFor = (path: string) => ({ refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "This profile is disconnected." }], paths: [path] } }) as const;
+const refusedFor = (path: string, profile?: ClosedProfile) => ({ refused: { _tag: "InputInvalid", details: [{ origin: "core", text: "This profile is disconnected." }], paths: [path], ...(profile === undefined ? {} : { profile }) } }) as const;
+
+const askedAbout = (returning: ReadonlyArray<string>, unread: ReadonlyArray<string> = [], id = "claude-code") => refusedFor("/others", { id, returning, unread });
+
+const runUntil = (page: Page, shown: Locator) =>
+  expect
+    .poll(
+      async () => {
+        await page.clock.runFor(10);
+        return shown.isVisible();
+      },
+      { intervals: [20] },
+    )
+    .toBe(true);
+
+const pauseClock = async (page: Page) => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+
+const centreOf = async (place: Locator) => {
+  const box = await place.boundingBox();
+  if (box === null) throw new Error("The button is not on the screen.");
+  return [box.x + box.width / 2, box.y + box.height / 2] as const;
+};
 
 const connected = (...ids: ReadonlyArray<Client>) => ({ profiles: ids.map((id) => assistant(id)), setup: ids.map((id) => inSettings(id)) });
+
+const withWork: MockedShell["grants"] = { ...allowed("claude-code"), work: { principal: { entry: "stdio", profile: "work" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] } };
 
 const answered = async (page: Page, connects: MockedShell["connects"], name = "Claude Code") => {
   const shown = await openDialog(page, { connects });
@@ -169,6 +193,17 @@ test.describe("a connect", () => {
     await change(page, { profiles: [assistant("claude-code", { ...before, usedAt: minutesAgo(0) })] });
     await expect(dialog).toHaveAccessibleName("Claude Code has opened OwnMCP");
     await change(page, { profiles: [assistant("claude-code", { usedAt: minutesAgo(0), answeredAt: minutesAgo(0) })] });
+    await expect(dialog).toHaveAccessibleName("Claude Code is connected");
+  });
+
+  test("follows the profile that the engine chose, which is not always the one with the name of the assistant", async ({ page }) => {
+    const before = { usedAt: minutesAgo(60), answeredAt: minutesAgo(60) };
+    const work = (change: Partial<MockedShell["profiles"][number]>) => [assistant("claude-code"), { ...assistant("claude-code", change), id: "work" }];
+    const { dialog, connect } = await openDialog(page, { connects: { ...added, profile: "work" }, profiles: work(before), grants: withWork });
+    await connect("Claude Code").click();
+    await expect(dialog).toHaveAccessibleName("Added to Claude Code");
+    await expect(dialog.getByRole("link", { name: "Change" })).toHaveAttribute("href", "/assistant/work");
+    await change(page, { profiles: work({ usedAt: minutesAgo(0), answeredAt: minutesAgo(0) }) });
     await expect(dialog).toHaveAccessibleName("Claude Code is connected");
   });
 
@@ -355,18 +390,16 @@ test.describe("a connect that the person finishes", () => {
 });
 
 test.describe("a connect that gives another assistant its access back", () => {
-  const ended = { profiles: [assistant("claude-code", { disconnected: true })], connects: refusedFor("/others") } as const;
+  const ended = { profiles: [assistant("claude-code", { disconnected: true })], setup: [inSettings("claude-code"), inSettings("grok-build", "claude-code")], connects: askedAbout(["codex-cli"]) } as const;
 
-  const shared = [inSettings("claude-code"), inSettings("codex-cli", "claude-code")];
-
-  for (const [name, programs, setup, title, text] of [
-    ["names it", ["claude-code"], shared, "Connect Claude Code and Codex?", "Codex uses the same profile. It gets its access back too."],
-    ["names it from the list of the engine alone", ["claude-code", "codex-cli"], [inSettings("claude-code")], "Connect Claude Code and Codex?", "Codex uses the same profile. It gets its access back too."],
-    ["names it beside one whose settings nobody can read", ["claude-code"], [...shared, { client: "grok-build", registration: { state: "unknown" } }], "Connect Claude Code and Codex?", "Codex uses the same profile. It gets its access back too. Another assistant may use it as well. It then gets its access back too."],
-    ["says so without a name when it cannot tell which", ["claude-code"], [inSettings("claude-code")], "Connect Claude Code?", "Another assistant may use the same profile. It then gets its access back too."],
+  for (const [name, refusal, title, text] of [
+    ["names the one that the engine names", askedAbout(["codex-cli"]), "Connect Claude Code and Codex?", "Codex uses the same profile. It gets its access back too."],
+    ["names two", askedAbout(["codex-cli", "grok-build"]), "Connect Claude Code, Codex and Grok Build?", "Codex and Grok Build use the same profile. They get their access back too."],
+    ["names it beside one whose settings nobody can read", askedAbout(["codex-cli"], ["grok-build"]), "Connect Claude Code and Codex?", "Codex uses the same profile. It gets its access back too. Another assistant may use it as well. It then gets its access back too."],
+    ["says so without a name when it cannot tell which", askedAbout([], ["codex-cli"]), "Connect Claude Code?", "Another assistant may use the same profile. It then gets its access back too."],
   ] as const) {
     test(`${name} and asks first`, async ({ page }) => {
-      const { dialog, connect, press } = await openDialog(page, { ...ended, profiles: [assistant("claude-code", { programs, disconnected: true })], setup });
+      const { dialog, connect, press } = await openDialog(page, { ...ended, connects: refusal });
       await connect("Claude Code").click();
       await expect(dialog).toHaveAccessibleName(title);
       await expect(dialog).toHaveAccessibleDescription(text);
@@ -375,15 +408,87 @@ test.describe("a connect that gives another assistant its access back", () => {
       await press("Connect").click();
       await expect(press("Connecting")).toBeDisabled();
       await expect(dialog).toHaveAccessibleName(title);
-      await expect.poll(() => requests(page)).toEqual([{ client: "claude-code", others: false }, { client: "claude-code", others: true }]);
+      await expect.poll(() => requests(page)).toEqual([{ client: "claude-code", others: false }, { client: "claude-code", others: true, profile: "claude-code" }]);
       await release(page);
       await expect(dialog).toHaveAccessibleName("Added to Claude Code");
       await expect(dialog.getByRole("status")).toHaveText("Codex uses the same profile, so it has its access back too.");
     });
   }
 
+  test("takes no answer in the first second, neither from a second press at the same point nor from the keyboard", async ({ page }) => {
+    await page.clock.install();
+    const { dialog, connect, press } = await openDialog(page, { ...ended, connects: askedAbout(["claude-code"], [], "codex-cli") });
+    await expect(connect("Codex")).toBeVisible();
+    await pauseClock(page);
+    const [x, y] = await centreOf(connect("Codex"));
+    await page.mouse.click(x, y);
+    await runUntil(page, press("Connect"));
+    await expect(dialog).toHaveAccessibleName("Connect Codex and Claude Code?");
+    await expect(press("Connect")).toBeDisabled();
+    const button = await press("Connect").boundingBox();
+    expect(button !== null && x > button.x && x < button.x + button.width && y > button.y && y < button.y + button.height).toBe(true);
+    for (const gap of [80, 370, 450]) {
+      await page.clock.runFor(gap);
+      await page.mouse.click(x, y);
+      await press("Connect").focus();
+      await page.keyboard.press("Enter");
+    }
+    await page.clock.runFor(60);
+    await expect(press("Connect")).toBeFocused();
+    expect(await requests(page)).toEqual([{ client: "codex-cli", others: false }]);
+    await page.clock.runFor(200);
+    await expect(press("Connect")).toBeEnabled();
+    await page.evaluate((connects) => void Object.assign(window.ownmcpShell, { connects }), askedAbout(["claude-code", "grok-build"], [], "codex-cli"));
+    await page.mouse.click(x, y);
+    await runUntil(page, page.getByRole("dialog", { name: "Connect Codex, Claude Code and Grok Build?", exact: true }));
+    await expect(press("Connect")).toBeDisabled();
+    expect(await requests(page)).toEqual([{ client: "codex-cli", others: false }, { client: "codex-cli", others: true, profile: "codex-cli" }]);
+  });
+
+  test("takes no answer in the first second after the person opens the dialog on it", async ({ page }) => {
+    await page.clock.install();
+    const { dialog, opener, connect, press } = await openDialog(page, { ...ended, holding: ["client connect"] });
+    await connect("Claude Code").click();
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await release(page);
+    await page.clock.runFor(2_000);
+    await pauseClock(page);
+    await opener.click();
+    await runUntil(page, press("Connect"));
+    await expect(press("Connect")).toBeDisabled();
+    await page.clock.runFor(1_100);
+    await expect(press("Connect")).toBeEnabled();
+  });
+
+  test("on the page of an assistant asks about its profile and opens that one, not the one the assistant had last", async ({ page }) => {
+    const work = { ...assistant("claude-code", { disconnected: true }), id: "work" };
+    const { dialog, press } = await openAssistants(page, { profiles: [assistant("claude-code", { disconnected: true }), work], setup: [inSettings("claude-code", "work")], grants: withWork, connects: askedAbout(["codex-cli"], [], "work"), path: "/assistant/work" });
+    await page.getByRole("button", { name: "Connect again" }).click();
+    await expect(dialog).toHaveAccessibleName("Connect Claude Code and Codex?");
+    await page.evaluate((connects) => void Object.assign(window.ownmcpShell, { connects }), { ...added, profile: "work", alsoConnected: ["codex-cli"] });
+    await press("Connect").click();
+    await expect(dialog).toHaveAccessibleName("Added to Claude Code");
+    await expect(dialog.getByRole("link", { name: "Change" })).toHaveAttribute("href", "/assistant/work");
+    expect(await requests(page)).toEqual([{ client: "claude-code", others: false, profile: "work" }, { client: "claude-code", others: true, profile: "work" }]);
+  });
+
+  test("never says that this one opened OwnMCP or read an account, because the other one may have done it", async ({ page }) => {
+    const { dialog, connect, press, listed } = await openDialog(page, ended);
+    await connect("Claude Code").click();
+    await expect(dialog).toHaveAccessibleName("Connect Claude Code and Codex?");
+    await page.evaluate((connects) => void Object.assign(window.ownmcpShell, { connects }), { ...added, alsoConnected: ["codex-cli"] });
+    await press("Connect").click();
+    await expect(dialog).toHaveAccessibleName("Added to Claude Code");
+    await change(page, { profiles: [assistant("claude-code", { programs: ["claude-code", "codex-cli"], usedAt: minutesAgo(0), answeredAt: minutesAgo(0) })] });
+    await expect(listed).toContainText("Used this minute");
+    await settle(page);
+    await expect(dialog).toHaveAccessibleName("Added to Claude Code");
+  });
+
   test("changes nothing when the person cancels", async ({ page }) => {
-    const { dialog, connect, press } = await openDialog(page, { ...ended, setup: shared });
+    const { dialog, connect, press } = await openDialog(page, ended);
     await connect("Claude Code").click();
     await press("Cancel").click();
     await expect(dialog).toHaveCount(0);
