@@ -155,19 +155,19 @@ describe.skipIf(process.platform === "darwin")("a Chrome that needs its time", (
     const { checks } = await closedAfterSignIn(attempt, 0, 2);
     await time.pass(20_000);
     await settles(async () => checks().length === 2, "The second start of Chrome");
-    time.skip(22_000);
+    time.skip(28_000);
     chrome.release();
     const end = await engine.ends(attempt);
     return { end, started: checks().length };
   };
 
-  test("of 22 s at each start still connects a new account, because the second one may take 30 s", async () => {
+  test("of 28 s at each start still connects a new account, because the second one may take 30 s", async () => {
     const time = passing();
     const world = await worldOf("slow", time.clock);
     expect(await slowlyChecked(world, time, await world.engine.start({ integration }))).toEqual({ end: expect.objectContaining({ state: "connected" }), started: 2 });
   }, 120_000);
 
-  test("of 22 s at each start still repairs a paused account", async () => {
+  test("of 28 s at each start still repairs a paused account", async () => {
     const time = passing();
     const world = await worldOf("repaired", time.clock);
     const { account } = await world.connected();
@@ -178,16 +178,69 @@ describe.skipIf(process.platform === "darwin")("a Chrome that needs its time", (
     expect(await slowlyChecked(world, time, await world.engine.start({ account }))).toEqual({ end: expect.objectContaining({ state: "connected" }), started: 2 });
   }, 120_000);
 
-  test("is given up after 20 s before a sign-in, and has 45 s for the window of the sign-in", async () => {
+  test.each([
+    ["of 28 s at each start", 0, 2],
+    ["that is silent once", 1, 0],
+  ] as const)("%s before the window opens still keeps a sign-in whose cookie has no end", async (way, silences, slow) => {
     const time = passing();
-    const { engine, chrome } = await worldOf("window", time.clock);
-    chrome.silence(1);
-    chrome.hold(1);
+    const { engine, chrome, closedAfterSignIn } = await worldOf(`before-${way.replaceAll(" ", "-")}`, time.clock);
+    chrome.silence(silences);
+    chrome.hold(slow);
     const attempt = await engine.start({ integration });
     await time.pass(20_000);
-    await settles(async () => chrome.launches().length === 2, "The start of the window");
-    await time.pass(60_000, 1, 45_000);
+    await settles(async () => chrome.launches().length === 2, "The second start of Chrome");
+    if (slow > 0) time.skip(28_000);
     chrome.release();
-    expect({ reply: await engine.waits(attempt), started: chrome.launches().map(seenOf) }).toEqual({ reply: expect.objectContaining({ state: "waiting" }), started: [silent, answering] });
+    const { checks } = await closedAfterSignIn(attempt, 0);
+    const end = await engine.ends(attempt);
+    expect({ end, before: chrome.launches().length - checks().length, checks: checks().map(seenOf) }).toEqual({ end: expect.objectContaining({ state: "connected" }), before: 3, checks: [answering] });
+  }, 120_000);
+
+  test("opens the window after both starts before it stayed silent, and gives that window more than 20 s", async () => {
+    const time = passing();
+    const { engine, chrome } = await worldOf("window", time.clock);
+    chrome.silence(2);
+    chrome.hold(1);
+    const attempt = await engine.start({ integration });
+    const seconds = time.started(30_000);
+    await time.pass(20_000);
+    await settles(async () => time.started(30_000) > seconds, "The second start of Chrome");
+    time.skip(30_000);
+    await settles(async () => chrome.launches().length === 3, "The start of the window");
+    await time.pass(60_000, 1, 25_000);
+    chrome.release();
+    expect({ reply: await engine.waits(attempt), started: chrome.launches().map(seenOf) }).toEqual({ reply: expect.objectContaining({ state: "waiting" }), started: [silent, silent, answering] });
+  }, 120_000);
+
+  test("opens the window of a repair in time although three starts before it stayed silent", async () => {
+    const time = passing();
+    const { engine, chrome, connected, resting } = await worldOf("silent-repair", time.clock);
+    const { account } = await connected();
+    await resting();
+    const before = chrome.launches().length;
+    chrome.silence(3);
+    const attempt = await engine.start({ account });
+    const seconds = time.started(30_000);
+    await time.pass(20_000);
+    await settles(async () => chrome.launches().length === before + 2, "The start of Chrome before the window");
+    await time.pass(20_000);
+    await settles(async () => time.started(30_000) > seconds, "The second start of Chrome before the window");
+    time.skip(30_000);
+    expect({ reply: await engine.waits(attempt), started: chrome.launches().slice(before).map(seenOf) }).toEqual({ reply: expect.objectContaining({ state: "waiting" }), started: [silent, silent, silent, answering] });
+  }, 120_000);
+
+  test("is not replaced once the person cancels the sign-in before its window opened, and no window opens", async () => {
+    const time = passing();
+    const { engine, chrome, resting } = await worldOf("cancelled", time.clock);
+    chrome.silence(1);
+    const attempt = await engine.start({ integration });
+    await settles(async () => chrome.launches().length === 1, "The start of Chrome");
+    const [begun, steps] = [chrome.begun(), time.started(stepOfStop)];
+    const end = await engine.cancel(attempt);
+    await settles(async () => time.started(stepOfStop) > steps, "The stop of the first Chrome");
+    time.skip(20_000);
+    await resting();
+    await engine.stop();
+    expect({ end, begun: chrome.begun() - begun, started: chrome.launches().map(seenOf) }).toEqual({ end: expect.objectContaining({ state: "cancelled" }), begun: 0, started: [silent] });
   }, 120_000);
 });
