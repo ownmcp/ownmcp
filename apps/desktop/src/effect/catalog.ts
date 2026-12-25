@@ -123,6 +123,12 @@ export const connecting = (name: string): Place => ({
   look: `${name} may already be connected. This list shows its real state in a few seconds.`,
 });
 
+export const disconnecting = (names: string, several: boolean): Place => ({
+  failed: `Disconnecting ${names} did not finish.`,
+  again: 'You can select "Disconnect" to try again.',
+  look: `${names} may already be disconnected. ${several ? "The list of assistants shows their" : "This page shows its"} real state within a minute.`,
+});
+
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 
 export const timeOf = (until: DateTime.Utc) => {

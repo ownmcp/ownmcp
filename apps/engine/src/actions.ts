@@ -72,16 +72,16 @@ const nameOf = (program: string) => localClients.find(({ id }) => id === program
 
 const namesOf = (programs: ReadonlyArray<string>) => programs.map((program) => `${nameOf(program)} (${program})`).join(" and ");
 
-const askedFirst = (text: string, profile?: ClosedProfile): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/others"], ...(profile === undefined ? {} : { profile }) });
+const askedFirst = (text: string, asked: { readonly profile: ClosedProfile } | { readonly alsoEnds: ReadonlyArray<string> }): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/others"], ...asked });
 
-const sharedWith = (others: ReadonlyArray<string>) => askedFirst(`The same profile also belongs to ${namesOf(others)}, which would be disconnected too. Nothing was changed. Set others to true to disconnect all of them.`);
+const sharedWith = (others: ReadonlyArray<string>) => askedFirst(`The same profile also belongs to ${namesOf(others)}, which would be disconnected too. Nothing was changed. Set others to true to disconnect all of them.`, { alsoEnds: others });
 
 const returningTo = (profile: ClosedProfile) => {
   const { returning, unread } = profile;
   const unsure = unread.length === 0 ? [] : [`OwnMCP cannot read the settings of ${namesOf(unread)}. If ${unread.map(nameOf).join(" or ")} still uses this profile, it gets its access back too.`];
   return returning.length === 0
-    ? askedFirst(`This profile is disconnected, and ${unsure.join("")} Nothing was changed. Set others to true to connect anyway, or choose another profile.`, profile)
-    : askedFirst([`This profile is disconnected, and it also belongs to ${namesOf(returning)}, which would get its access back too.`, ...unsure, "Nothing was changed. Set others to true to connect all of them, or choose another profile."].join(" "), profile);
+    ? askedFirst(`This profile is disconnected, and ${unsure.join("")} Nothing was changed. Set others to true to connect anyway, or choose another profile.`, { profile })
+    : askedFirst([`This profile is disconnected, and it also belongs to ${namesOf(returning)}, which would get its access back too.`, ...unsure, "Nothing was changed. Set others to true to connect all of them, or choose another profile."].join(" "), { profile });
 };
 
 const leftBecause = (error: CatalogError): LeftReason => {

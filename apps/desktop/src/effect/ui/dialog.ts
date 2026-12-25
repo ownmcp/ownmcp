@@ -27,14 +27,14 @@ export type DialogParts = Component.Headless.Parts<typeof DialogPrimitive>
 
 const presses = ["mousedown", "click"] as const
 
-const HoldSecondClick = Mount.make("ownmcp/HoldSecondClick", {}, (popup: HTMLElement) =>
+const HoldRepeatedPress = Mount.make("ownmcp/HoldRepeatedPress", {}, (popup: HTMLElement) =>
   Effect.sync(() => {
     const dialog = popup.parentElement ?? popup
     let pressed = false
     const hold = (event: MouseEvent) => {
       if (event.detail < 2) {
         for (const press of presses) window.removeEventListener(press, hold, true)
-      } else if (!pressed || !(event.target instanceof Node && dialog.contains(event.target))) {
+      } else if (!pressed || !(event.target instanceof Node && popup.contains(event.target))) {
         event.preventDefault()
         event.stopImmediatePropagation()
       }
@@ -47,6 +47,11 @@ const HoldSecondClick = Mount.make("ownmcp/HoldSecondClick", {}, (popup: HTMLEle
       pressed = true
       watch()
     })
+    popup.addEventListener("keydown", (event) => {
+      if (!event.repeat || event.key !== "Enter" || !(event.target instanceof Element) || event.target.closest("button, a") === null) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }, true)
     return Component.noop
   }))
 
@@ -79,7 +84,7 @@ export const DialogContent = <Msg>(
     dialog.backdrop(h.div.class(cn(dialogOverlayClass, "supports-backdrop-filter:backdrop-blur-none")))?.attr("data-slot", "dialog-overlay"),
     dialog
       .popup(h.div.class(cn(dialogContentClass, "flex max-h-[calc(100%-2rem)] flex-col", options.class)))
-      .onMount(HoldSecondClick())
+      .onMount(HoldRepeatedPress())
       .attr("data-slot", "dialog-content")
       .children(
         ...children,

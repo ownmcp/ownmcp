@@ -52,6 +52,8 @@ const standingLine = (profile: ListedProfile, standing: Standing, now: number) =
   switch (standing) {
     case "disconnected":
       return wordOf("disconnected");
+    case "gone":
+      return profile.disconnected === true ? wordOf("disconnected") : lastUse(profile, now);
     case "tooOld":
       return tooOld;
     case "waiting":
@@ -59,7 +61,6 @@ const standingLine = (profile: ListedProfile, standing: Standing, now: number) =
     case "needsSetup":
     case "used":
     case "unused":
-    case "gone":
       return lastUse(profile, now);
   }
 };

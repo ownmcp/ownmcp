@@ -5,6 +5,7 @@ import { ReplyLost } from "@ownmcp/core/executor";
 import { ready, unavailable } from "../../../../packages/mirror/credential.ts";
 import { Effect, Layer } from "effect";
 import { registryFile } from "../../../engine/src/account-registry.ts";
+import { journalIn } from "../../../engine/src/clients/layer.ts";
 import { AccountLease } from "../../../engine/src/dispatch.ts";
 import { connectEngineAt, scriptedBrowser } from "../../../engine/test/connect-engine.ts";
 import { mirrorLayout } from "../../../engine/src/mirror-layout.ts";
@@ -129,6 +130,14 @@ const blockersOf = (account: string) => {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [path.join(directory, entry.name, "mirror.db-journal")] : []));
 };
 
+const inJournal = (statement: string) => {
+  const journal = new Database(journalIn(root));
+  journal.run("PRAGMA busy_timeout = 10000");
+  const { changes } = journal.run(statement);
+  journal.close();
+  if (changes !== 1) throw new Error(`The journal of the assistants changed ${changes} rows.`);
+};
+
 device.reaches(engine.target.path);
 console.log(JSON.stringify({ endpoint: engine.target.path, installation: installationAt(root) } satisfies Listening));
 for await (const line of console) {
@@ -167,6 +176,18 @@ for await (const line of console) {
     case "signOut":
       await site?.signsOut();
       console.log("done");
+      break;
+    case "claimEntry":
+      inJournal("INSERT INTO claim (os_user, scope, path, alias, operation, program) SELECT os_user, scope, path, alias, id, program FROM operation WHERE program = 'claude-code' ORDER BY at DESC LIMIT 1");
+      console.log("claimed");
+      break;
+    case "releaseEntry":
+      inJournal("DELETE FROM claim");
+      console.log("released");
+      break;
+    case "breakOffConnect":
+      inJournal("UPDATE operation SET phase = 'unresolved', outcome = 'absent', reported = 0 WHERE id = (SELECT id FROM operation WHERE program = 'claude-code' AND kind = 'connect' ORDER BY at DESC LIMIT 1)");
+      console.log("broken off");
       break;
     case "minuteLater":
       site?.pass(61);

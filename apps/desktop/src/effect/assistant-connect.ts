@@ -1,5 +1,5 @@
 import { type Connected, ConnectRequest } from "@ownmcp/actions/clients";
-import { accessBack, affected, commandLine, observations } from "@ownmcp/actions/reports";
+import { accessBack, affected, observations } from "@ownmcp/actions/reports";
 import { ClosedProfile } from "@ownmcp/contracts/profile";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
@@ -12,18 +12,17 @@ import { SiteLogo, Use, useOf } from "./assistant-sites.ts";
 import { connecting, failureText, places } from "./catalog.ts";
 import { ConnectAssistant, Connection, connectionChanges, ForgetConnection } from "./assistant-connect-run.ts";
 import { questionIn, type Row, rowsIn, type Screen, screenOf, Seen } from "./assistant-connect-screen.ts";
+import { allOf, card, copyLine, CopyTextButton, header, link, linkBox, statusLine, TextBox, textOf, untilArmed } from "./assistant-dialog.ts";
 import { CopyText } from "./copy.ts";
 import { ProgramLogo } from "./logo.ts";
 import { failureLine, waitingOrFailure } from "./pages/lines.ts";
 import { rereading } from "./pages/reads.ts";
 import { AppRoute } from "./routes.ts";
-import { Button, buttonVariants } from "./ui/button.ts";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
+import { Button } from "./ui/button.ts";
+import { Dialog, DialogBody, DialogContent, DialogFooter, type DialogParts } from "./ui/dialog.ts";
 import { Icon } from "./ui/icon.ts";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, CopyIcon } from "./ui/icons.ts";
+import { ChevronRightIcon } from "./ui/icons.ts";
 import { cn } from "./ui/utils.ts";
-
-const allOf = (names: ReadonlyArray<string>) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 const copy = {
   title: "Connect an assistant",
@@ -45,11 +44,6 @@ const copy = {
   replace: (key: string, file: string) => `Copy the text and put it in place of ${key} in ${file}.`,
   add: (file: string) => `Copy the text and add it to ${file}. Leave everything else in the file as it is. If there is no such file yet, create it.`,
   notices: "OwnMCP notices when you are done.",
-  show: "Show the text",
-  hide: "Hide the text",
-  copy: "Copy",
-  copied: "Copied",
-  uncopied: "Copying did not work. Select the text and copy it yourself.",
   added: (name: string) => `Added to ${name}`,
   reopen: (name: string) => `Quit ${name} and open it again.`,
   thenAsk: (site: string) => `Then ask it something about your ${site} account.`,
@@ -73,8 +67,6 @@ const copy = {
 };
 
 export const often = 5_000;
-
-const untilArmed = "1 second";
 
 const ConnectMessage = UiSchema.TaggedEnum({
   Looked: { seen: Seen, use: Schema.NullOr(Use), at: Schema.Number },
@@ -107,8 +99,6 @@ const look = (profile: string | null) =>
     return { seen, use };
   });
 
-const card = "bg-background divide-y overflow-hidden rounded-[10px] border";
-
 const refusalIn = (connection: Connection | null): string | null => {
   if (connection === null || connection.step === "connecting") return null;
   const { name } = programOf(connection.client);
@@ -122,8 +112,6 @@ const refusalIn = (connection: Connection | null): string | null => {
 const sideEffects = (result: Connected) => [...("changed" in result ? affected(result) : []), ...("alsoConnected" in result ? accessBack(result.alsoConnected) : [])];
 
 type Step = Extract<Screen, { readonly kind: "step" }>["answer"]["result"];
-
-const textOf = ({ step: { commandBefore, command, entry = "" } }: Step) => (command === undefined ? entry.trimEnd() : [...(commandBefore === undefined ? [] : [commandBefore]), command].map(commandLine).join("\n"));
 
 const wayOf = ({ step: { command, key }, reason, destination }: Step) => {
   if (command !== undefined) return copy.paste;
@@ -140,10 +128,8 @@ const canAsk = (use: Use | null) => use === null || use.sites.length > 0;
 
 const shownSites = 4;
 
-const link = <Msg>(h: Html.H<Msg>, href: string, label: string) => h.a.class(cn(buttonVariants({ variant: "outline", size: "sm" }), "shrink-0")).attr("href", href).children(label);
-
 const useBox = <Msg>(h: Html.H<Msg>, name: string, profile: string, use: Use | null) => {
-  const box = h.div.key("use").class("flex min-h-12 items-center gap-3 rounded-[10px] border py-1.5 pr-2 pl-3");
+  const box = linkBox(h).key("use");
   const line = (text: string) => h.p.class("min-w-0 grow text-sm leading-5").children(text);
   const page = AppRoute.Assistant.href({ params: { id: profile } });
   if (use === null) return null;
@@ -161,16 +147,6 @@ const useBox = <Msg>(h: Html.H<Msg>, name: string, profile: string, use: Use | n
     link(h, page, copy.change),
   );
 };
-
-const statusLine = <Msg>(h: Html.H<Msg>, text: string) => h.p.key(text).attr("role", "status").class("text-muted-foreground text-sm leading-5 text-pretty wrap-anywhere").children(text);
-
-const header = <Msg>(h: Html.H<Msg>, dialog: DialogParts, title: string, about: string | null, options: { readonly class?: string } = {}) =>
-  DialogHeader(h)
-    .attr("aria-live", "polite")
-    .children(
-      DialogTitle(h, dialog).class(cn(options.class)).children(title),
-      about === null ? null : DialogDescription(h, dialog).class("text-pretty wrap-anywhere").children(about),
-    );
 
 export const ConnectDialogNoDeps = Html.component({
   name: "ConnectDialog",
@@ -272,32 +248,16 @@ export const ConnectDialogNoDeps = Html.component({
       ];
     };
     const step = (dialog: DialogParts, { answer: { client, result } }: Extract<Screen, { readonly kind: "step" }>) => {
-      const text = textOf(result);
+      const text = textOf(result.step);
       return [
         program(h, client),
         header(h, dialog, copy.step(programOf(client).name), `${wayOf(result)} ${copy.notices}`),
-        DialogBody(
-          h,
-          { key: "text", label: copy.step(programOf(client).name) },
-          h.div.class(card).children(
-            h.button
-              .class("flex h-10 w-full items-center justify-between px-3 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset")
-              .attrs({ type: "button", "aria-expanded": unfolded ? "true" : "false" })
-              .on("click", ConnectMessage.ToggledText())
-              .children(unfolded ? copy.hide : copy.show, Icon(h, unfolded ? ChevronUpIcon : ChevronDownIcon, { class: "text-muted-foreground size-4" })),
-            unfolded
-              ? h.p
-                  .key("text")
-                  .class("selectable text-muted-foreground px-3 py-2.5 font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere")
-                  .children(...text.split(/(?<=[/\\])/u).flatMap((part) => [part, h.wbr]))
-              : null,
-          ),
-        ),
+        TextBox(h, { label: copy.step(programOf(client).name), text, unfolded, onToggle: ConnectMessage.ToggledText() }),
         ...sideEffects(result).map((line) => statusLine(h, line)),
-        h.p.attr("role", "status").class(copied === false ? "text-muted-foreground text-sm leading-5" : "sr-only").children(copied === null ? null : copied ? copy.copied : copy.uncopied),
+        copyLine(h, copied),
         DialogFooter(h).children(
           Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(copy.cancel),
-          Button(h, { size: "sm", onPress: ConnectMessage.ClickedCopy({ text }) }).children(Icon(h, copied === true ? CheckIcon : CopyIcon), copy.copy),
+          CopyTextButton(h, { copied, onCopy: ConnectMessage.ClickedCopy({ text }) }),
         ),
       ];
     };

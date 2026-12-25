@@ -129,7 +129,9 @@ test.describe("the way into the dialog and out of it", () => {
 
   for (const close of ["Escape", "the button Close"] as const) {
     test(`ends with ${close} without a change, and the focus returns to the button`, async ({ page }) => {
-      const { opener, dialog } = await openDialog(page, connected("claude-code"));
+      const { opener, dialog } = await openAssistants(page, connected("claude-code"));
+      await opener.press("Enter");
+      await expect(dialog).toHaveAccessibleName("Connect an assistant");
       if (close === "Escape") await page.keyboard.press("Escape");
       else await dialog.getByRole("button", { name: "Close", exact: true }).click();
       await expect(dialog).toHaveCount(0);
