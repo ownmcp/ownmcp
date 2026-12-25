@@ -11,23 +11,24 @@ export type Known = {
 
 type PerSystem<A> = { readonly [system in NodeJS.Platform]?: ReadonlyArray<A> };
 
-export const knownInReadTab: PerSystem<Known> = {
+export const knownInReadTab = (screen: Schema.Json): PerSystem<Known> => ({
   darwin: [
     {
       id: "K2",
-      reason: "A hidden target has no window frame",
-      decision: "accepted by the coordinator on 2026-12-23",
+      reason: "A hidden target has no window frame. Its page has the size of the screen, as in a Chrome in full screen",
+      decision: "accepted by the coordinator on 2026-12-24",
       signals: ["L2 inner size", "L2 outer size"],
-      values: { "L2 inner size": [1280, 720], "L2 outer size": [1280, 720] },
+      values: { "L2 inner size": screen, "L2 outer size": screen },
     },
     {
       id: "K3",
-      reason: "A hidden target does not receive the page settings of the profile, neither its languages nor Do Not Track",
-      decision: "accepted by the coordinator on 2026-12-23",
+      reason:
+        "A hidden target does not receive the page settings of the profile, neither its languages nor Do Not Track. Two ways out are measured and worse. The acceptLanguage override of the debugging protocol, set on the page, its frames and its workers, moves accept-language in the header order of each request (stickerdaniel/probes-tmp run 51661736551). A real window in a hidden Chrome shows itself to the person as soon as it opens (run 51663260272)",
+      decision: "accepted by the coordinator on 2026-12-24",
       signals: ["L2 cross-origin iframe languages", "L2 dedicated worker languages", "L2 languages equal accept-language", "L2 page languages"],
     },
   ],
-};
+});
 
 export const deviations = (rows: ReadonlyArray<Row>, known: ReadonlyArray<Known>) => {
   const found = new Map(rows.flatMap((row) => nameOf(row).map((name) => [name, row] as const)));
