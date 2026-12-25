@@ -31,6 +31,11 @@ export const settle = async (page: Page) => {
   await page.waitForFunction(() => document.getAnimations().length === 0);
 };
 
+export const resize = async (page: Page, size: { width: number; height: number }) => {
+  await page.setViewportSize(size);
+  await settle(page);
+};
+
 export const running = (page: Page, phase = "running") =>
   page.evaluate((next) => {
     window.ownmcpShell.answering = true;
