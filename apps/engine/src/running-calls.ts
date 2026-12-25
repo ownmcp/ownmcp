@@ -1,0 +1,76 @@
+import { ceilings } from "@ownmcp/core/dispatcher";
+import type { Executor, SessionUnavailable } from "@ownmcp/core/executor";
+import { Duration, Effect, Latch, Option, type Scope } from "effect";
+
+export const leaveWithin = Duration.millis(ceilings.timeMs);
+
+const nextWithin = Duration.sum(leaveWithin, Duration.seconds(15));
+
+export type Call = { sends: boolean };
+
+export const runningCalls = () => {
+  const calls = new Set<Call>();
+  let [late, over] = [false, false];
+  let changed = Latch.makeUnsafe();
+
+  const changing = (change: () => void) =>
+    Effect.sync(() => {
+      change();
+      const former = changed;
+      changed = Latch.makeUnsafe();
+      former.openUnsafe();
+    });
+
+  const until = (holds: () => boolean): Effect.Effect<void> => Effect.suspend(() => (over || holds() ? Effect.void : Effect.andThen(changed.await, until(holds))));
+
+  return {
+    entered: (admits: () => boolean): Effect.Effect<Call | undefined, never, Scope.Scope> =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          if (!admits()) return undefined;
+          const call: Call = { sends: false };
+          calls.add(call);
+          return call;
+        }),
+        (call) => (call === undefined ? Effect.void : changing(() => calls.delete(call))),
+      ),
+    lent: (call: Call, { prepare, read, write }: Executor, refused: SessionUnavailable): Executor => ({
+      prepare: (request) =>
+        Effect.suspend(() => {
+          if (late && !call.sends) return Effect.fail(refused);
+          call.sends = true;
+          return prepare(request);
+        }),
+      read,
+      write: (request) => Effect.ensuring(write(request), changing(() => (call.sends = false))),
+    }),
+    over: changing(() => (over = true)),
+    left: (within: Duration.Duration) =>
+      Effect.andThen(
+        Effect.timeoutOption(until(() => calls.size === 0), within),
+        Effect.andThen(Effect.sync(() => (late = true)), until(() => [...calls].every(({ sends }) => !sends))),
+      ),
+  };
+};
+
+export type RunningCalls = ReturnType<typeof runningCalls>;
+
+export const departures = () => {
+  const leaving = new Map<string, Latch.Latch>();
+  return {
+    has: (account: string) => leaving.has(account),
+    begun: (account: string) => {
+      const over = Latch.makeUnsafe();
+      leaving.set(account, over);
+      return Effect.sync(() => {
+        leaving.delete(account);
+        over.openUnsafe();
+      });
+    },
+    over: (account: string) =>
+      Effect.suspend(() => {
+        const over = leaving.get(account);
+        return over === undefined ? Effect.succeed(true) : Effect.map(Effect.timeoutOption(over.await, nextWithin), Option.isSome);
+      }),
+  };
+};

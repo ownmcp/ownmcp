@@ -390,6 +390,7 @@ export const scriptedLease = (acquire: (account: string) => ReturnType<ExecutorL
     forget: (account) => Effect.fail(new SessionUnavailable({ account })),
     rest: () => Effect.void,
     retire: () => Effect.void,
+    renew: (_, change) => Effect.sync(() => change?.()),
     fork: (_, work) => Effect.forkDetach(work),
   };
   return { lease, acquired: () => [...acquired] };
@@ -520,7 +521,7 @@ const composedOr = <Id, Service>(service: Context.Service<Id, Service>, alone: L
 
 const layerComposed = Layer.merge(composedOr(FenceStore, layerFenceOpen), composedOr(Candidates, layerCandidates));
 
-export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes, hook?: SignIn, table?: ProcessTable) => {
+export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes, hook?: SignIn, table?: ProcessTable, every?: Duration.Duration) => {
   const acquired: Array<string> = [];
   const signedIn: Array<SignedIn> = [];
   const leased = Promise.withResolvers<AccountLease["Service"]>();
@@ -536,7 +537,7 @@ export const chromeEnrolment = (root: string, accounts: Source, instrument?: Ins
       return { ...inner, leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
     }),
   );
-  const enrolment: Satisfied = counted.pipe(Layer.provide(layerChromeLease(root, hook ?? sessionSignIn, table, instrument)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(Layer.merge(BunServices.layer, layerComposed)));
+  const enrolment: Satisfied = counted.pipe(Layer.provide(layerChromeLease(root, hook ?? sessionSignIn, table, instrument, every)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(Layer.merge(BunServices.layer, layerComposed)));
   return { enrolment, acquired: () => [...acquired], signedIn: () => [...signedIn], lease: leased.promise };
 };
 
