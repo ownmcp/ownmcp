@@ -4,7 +4,7 @@ import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp/
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState, Grant, Principal } from "@ownmcp/contracts/grant";
 import type { LimitChange, LimitEdit, LimitRow, RuleShown, ScheduleChange, ScheduleReplacement, ScheduleShown } from "@ownmcp/contracts/settings";
-import type { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
+import type { CheckedStore, ReclaimReceipt, StorageReclaim, StorageRenewal, StorageShown, UsedLimit } from "@ownmcp/contracts/storage";
 import { checkGrant, listed } from "@ownmcp/core/grant";
 import { Result } from "effect";
 import type { Link } from "../src/lib/links.ts";
@@ -48,7 +48,9 @@ type Kept = "remaining" | ReclaimReceipt["skipped"][number]["reason"];
 
 type Stored = { readonly shown: StorageShown | null; readonly unread: CatalogError | null; readonly keeps: Readonly<Record<string, Kept>>; readonly refusals: Readonly<Record<string, CatalogError>> };
 
-type Limit = Pick<LimitRow, "key" | "name" | "label" | "window" | "configured" | "maximum">;
+type Limit = Pick<LimitRow, "key" | "name" | "label" | "window" | "configured" | "maximum" | "spentReason"> & { readonly resetAt?: string };
+
+type Store = typeof CheckedStore.Encoded;
 
 type LimitSetting = typeof LimitEdit.Type;
 
@@ -86,6 +88,10 @@ export type MockedShell = {
   limits: Limited;
   schedule: Scheduled;
   deletion: Deleting;
+  stores: readonly Store[];
+  renewal: CatalogError | null;
+  usedLimits: readonly (typeof UsedLimit.Encoded)[];
+  startFresh: string | null;
   refusing: unknown;
   signInRefusal: Refused | null;
   signInOpens: SignInMove;
@@ -103,6 +109,7 @@ export type MockedShell = {
   readonly pauses: string[];
   readonly disconnects: string[];
   readonly deletions: DataDeletionRequest[];
+  readonly renewals: string[];
   readonly requests: string[];
   readonly calls: CatalogCall[];
   readonly writes: CatalogCall[];
@@ -141,7 +148,6 @@ const episodeOf = (payload: unknown) => {
 
 const answers: Readonly<Record<string, unknown>> = {
   "settings show": { autostart: true },
-  "status show": { version: "0.1.0" },
   "client group": { id: "claude-desktop", label: "Claude Desktop", desktopControl: true },
 };
 
@@ -277,7 +283,7 @@ const shownLimits = (account: unknown): unknown => {
   const held = limitedOf(account);
   if (!("rows" in held)) return held;
   if (held.unread !== null) return { refused: held.unread };
-  return { account, limits: held.rows.map((row) => ({ ...row, effective: row.configured.limit, shared: false, spent: 0, remaining: row.configured.limit, scope: "install", resetAt: null })) };
+  return { account, limits: held.rows.map((row) => ({ ...row, effective: row.configured.limit, shared: false, spent: 0, remaining: row.configured.limit, scope: "install", resetAt: row.resetAt ?? null })) };
 };
 
 const isLimitSetting = (payload: unknown): payload is LimitSetting => typeof payload === "object" && payload !== null && "key" in payload && "limit" in payload && "expectedRevision" in payload;
@@ -398,6 +404,20 @@ type Later = { readonly later: (answer: () => void) => void; readonly answer: ()
 
 const isLater = (value: unknown): value is Later => typeof value === "object" && value !== null && "later" in value;
 
+const isLost = (store: Store): store is Store & { readonly state: "missing" | "key_missing" | "key_malformed" | "unreadable" } => store.state !== "ready" && store.state !== "locked" && store.state !== "unknown";
+
+const renewedStores = (payload: unknown): unknown => {
+  const { renewal, renewals, usedLimits } = window.ownmcpShell;
+  const chosen: unknown = channelOf(payload, "store");
+  if (typeof chosen === "string") {
+    renewals.push(chosen);
+    if (renewal !== null) return { refused: renewal };
+    window.ownmcpShell.stores = window.ownmcpShell.stores.map((held) => (held.store === chosen ? { ...held, state: "ready", canRenew: false, renewedAt: new Date(Date.now()).toISOString() } : held));
+  }
+  const missing = window.ownmcpShell.stores.filter(isLost).map(({ store, state, restartFirst, canRenew }) => ({ store, state, restartFirst, canRenew, file: `/data/${store}`, lost: [] }));
+  return { renewed: window.ownmcpShell.stores.find(({ store }) => store === chosen)?.store ?? null, missing, usedLimits } satisfies typeof StorageRenewal.Encoded;
+};
+
 let revisions = 1;
 let attempts = 0;
 
@@ -445,6 +465,14 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "schedule set":
     case "schedule off":
       return isScheduleChange(payload) ? changeSchedule({ action: tag, ...payload }) : undefined;
+    case "status show": {
+      const { startFresh } = window.ownmcpShell;
+      return { version: "0.1.0", ...(startFresh === null ? {} : { guides: { startFresh } }) };
+    }
+    case "storage check":
+      return { stores: window.ownmcpShell.stores };
+    case "storage renew":
+      return renewedStores(payload);
     case "account delete-data":
       return deletedData(payload);
     case "integration actions": {
@@ -597,6 +625,10 @@ window.ownmcpShell = {
   },
   schedule: { on: true, rules: [], closedDates: [], revision: "schedule.0", from: "2026-12-24T09:30:00.000Z", unread: null, refused: null },
   deletion: { state: "erased", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }] },
+  stores: (["journal", "settings", "accounts", "account_list"] as const).map((store) => ({ store, state: "ready", restartFirst: false, canRenew: false, reason: null, renewedAt: null })),
+  renewal: null,
+  usedLimits: [],
+  startFresh: null,
   refusing: null,
   signInRefusal: null,
   signInOpens: { state: "opening" },
@@ -623,6 +655,7 @@ window.ownmcpShell = {
   pauses: [],
   disconnects: [],
   deletions: [],
+  renewals: [],
   requests: [],
   calls: [],
   writes: [],

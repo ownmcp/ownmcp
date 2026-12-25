@@ -2,6 +2,7 @@ import type { ActionName, Input, Output } from "@ownmcp/actions/registry";
 import { expect, test as base } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { copyFileSync, existsSync, renameSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,7 +11,18 @@ import { fileURLToPath } from "node:url";
 import { bundled } from "../fixture.ts";
 import { askEngine, type Assistant, connectAssistant } from "./connections.ts";
 import { type Shell, shellFor } from "./shell.ts";
-import type { Held, Listening, Order, Person, Seeds, Start } from "./start.ts";
+import type { Held, Listening, Order, Person, Seeds, Start, Trouble } from "./start.ts";
+
+const files = { journal: "storage/dispatch.sqlite", settings: "storage/settings.sqlite", accounts: "fence/fence.db", account_list: "accounts.sqlite" };
+
+type StoreFile = keyof typeof files;
+
+const moved = (root: string, store: StoreFile, from: string, to: string, move = renameSync) => {
+  for (const side of ["", "-wal", "-shm"]) {
+    const file = path.join(root, files[store] + side);
+    if (existsSync(file + from)) move(file + from, file + to);
+  }
+};
 
 const entry = fileURLToPath(new URL("./engine.mts", import.meta.url));
 
@@ -40,6 +52,7 @@ const started = async (start: Start) => {
     stop: async () => {
       child.stdin.end();
       await exited;
+      if (child.exitCode !== 0) throw new Error(`The engine ended with ${child.exitCode}.`);
     },
   };
 };
@@ -55,10 +68,14 @@ export type Engine = {
   readonly signsIn: (person: Person) => Promise<string>;
   readonly signsOut: () => Promise<string>;
   readonly aMinuteLater: () => Promise<string>;
+  readonly mend: () => Promise<string>;
+  readonly keep: (store: StoreFile) => void;
+  readonly lose: (store: StoreFile) => void;
+  readonly putBack: (store: StoreFile) => void;
   readonly endpoint: () => string;
   readonly installation: () => string;
   readonly stop: () => Promise<void>;
-  readonly start: () => Promise<void>;
+  readonly start: (trouble?: Trouble) => Promise<void>;
 };
 
 type Fixtures = { readonly accounts: Seeds; readonly chrome: boolean; readonly shell: Shell; readonly engine: Engine; readonly assistant: Assistant };
@@ -74,8 +91,8 @@ export const test = base.extend<Fixtures, { script: string }>({
   },
   engine: async ({ accounts, chrome, shell }, use) => {
     const root = await mkdtemp(path.join(tmpdir(), "ownmcp-interface-"));
-    const run = async (seeds: Seeds) => {
-      const engine = await started({ root, accounts: seeds, chrome });
+    const run = async (seeds: Seeds, trouble: Trouble | null = null) => {
+      const engine = await started({ root, accounts: seeds, chrome, trouble });
       shell.enter("running", engine.endpoint);
       return engine;
     };
@@ -105,14 +122,18 @@ export const test = base.extend<Fixtures, { script: string }>({
         signsIn: (person) => running.done({ do: "person", person }),
         signsOut: () => running.done({ do: "signOut" }),
         aMinuteLater: () => running.done({ do: "minuteLater" }),
+        mend: () => running.done({ do: "mend" }),
+        keep: (store) => moved(root, store, "", ".away", copyFileSync),
+        lose: (store) => moved(root, store, "", ".away"),
+        putBack: (store) => moved(root, store, ".away", ""),
         endpoint: () => running.endpoint,
         installation: () => running.installation,
         stop: async () => {
           await running.stop();
           shell.enter("stopped");
         },
-        start: async () => {
-          running = await run({});
+        start: async (trouble) => {
+          running = await run({}, trouble);
         },
       });
       await running.stop();
