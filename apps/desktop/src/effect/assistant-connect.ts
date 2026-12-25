@@ -325,7 +325,7 @@ export const ConnectDialogNoDeps = Html.component({
       open: h.props.open,
       onClose: ConnectMessage.RequestedClose(),
       onClosed: ConnectMessage.Closed(),
-      view: (dialog) => DialogContent(h, dialog, { closeLabel: copy.close, class: screen.kind === "choose" ? "max-w-[min(28rem,calc(100%-2rem))]" : undefined }, ...content(dialog)),
+      view: (dialog) => h.div.class("contents").children(DialogContent(h, dialog, { closeLabel: copy.close, class: screen.kind === "choose" ? "max-w-[min(28rem,calc(100%-2rem))]" : undefined }, ...content(dialog))),
     });
   },
 });

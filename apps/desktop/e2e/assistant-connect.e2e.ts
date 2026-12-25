@@ -169,6 +169,30 @@ test.describe("a connect", () => {
     await expect(dialog).toHaveAccessibleName("Claude Code is connected");
   });
 
+  test("starts once for two presses in the same moment", async ({ page }) => {
+    const { dialog, connect } = await openDialog(page, { connects: added });
+    await connect("Claude Code").evaluate((button: HTMLElement) => [button.click(), button.click()]);
+    await expect(dialog).toHaveAccessibleName("Added to Claude Code");
+    expect(await requests(page)).toHaveLength(1);
+  });
+
+  test("shows in the list within seconds, while the dialog is open and after it is closed in the middle", async ({ page }) => {
+    await page.clock.install();
+    const { dialog, connect, listed } = await openDialog(page, { holding: ["client connect"], connects: added });
+    const reads = async (state: ReturnType<typeof connected>) => {
+      await page.evaluate((state) => void Object.assign(window.ownmcpShell, state), state);
+      await page.clock.runFor("00:06");
+    };
+    await connect("Claude Code").click();
+    await reads(connected("codex-cli"));
+    await expect(listed).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await page.clock.runFor(1_000);
+    await expect(dialog).toHaveCount(0);
+    await reads(connected("codex-cli", "claude-code"));
+    await expect(listed).toHaveCount(2);
+  });
+
   test("goes on when the person closes the dialog, and the list and the next dialog show what became of it", async ({ page }) => {
     const { dialog, connect, listed, opener, press } = await openDialog(page, { holding: ["client connect"], connects: added });
     await connect("Claude Code").click();
