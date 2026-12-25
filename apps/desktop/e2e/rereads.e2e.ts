@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { enter } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 
 const heading = (page: Page) => page.getByRole("heading", { level: 2, name: "LinkedIn" });
@@ -50,6 +51,23 @@ test("a page reads once when the focus follows the start of the engine", async (
   await expect.poll(() => page.evaluate(() => window.ownmcpShell.requests.length)).toBeGreaterThan(5);
   await settle(page);
   expect(await page.evaluate(() => [...window.ownmcpShell.requests].sort())).toEqual(["account list", "account list", "client access", "client list", "integration actions", "integration list"]);
+});
+
+test("a page shows no old failure when the engine starts and runs in the same moment", async ({ page }) => {
+  await page.goto(path);
+  await enter(page, "stopped");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.evaluate(() => {
+    const shell = window.ownmcpShell;
+    shell.holding = ["client list", "client access"];
+    shell.answering = true;
+    for (const phase of ["starting", "running"]) shell.phase({ phase, since: Date.now(), episode: 1, version: "0.1.0" });
+  });
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBeGreaterThan(0);
+  await settle(page);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.evaluate(() => window.ownmcpShell.release());
+  await expect(heading(page)).toBeVisible();
 });
 
 test("Storage leads to Settings when the engine stops before the first read, whichever part of the page hears it first", async ({ page }) => {

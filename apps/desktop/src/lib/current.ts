@@ -36,12 +36,10 @@ export const rereads = events.pipe(
   Stream.mapAccum(
     (): Seen => ({ phase: "starting", read: false }),
     (seen, waiting) => {
-      const told = waiting.findLast((event) => event !== null);
-      const phase = told ?? seen.phase;
-      const waits = waitingText(phase) !== null;
-      const due = !waits && (waiting.includes(null) || phase === "running" || phase === "stopped" || !seen.read);
-      const outdated = waits && told !== undefined && seen.read;
-      return [{ phase, read: seen.read || due }, due || outdated ? [phase] : []] as const;
+      const phase = waiting.findLast((event) => event !== null) ?? seen.phase;
+      const due = waitingText(phase) === null && (waiting.includes(null) || phase === "running" || phase === "stopped" || !seen.read);
+      const waited = waiting.findLast((event) => event !== null && waitingText(event) !== null);
+      return [{ phase, read: seen.read || due }, [...(seen.read && typeof waited === "string" ? [waited] : []), ...(due ? [phase] : [])]] as const;
     },
   ),
 );
