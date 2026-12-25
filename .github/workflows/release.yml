@@ -416,14 +416,12 @@ jobs:
       - name: Download the released Claude Code and Codex
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          mkdir -p "$RUNNER_TEMP/assistants"
-          cd "$RUNNER_TEMP/assistants"
-          echo '{"private":true}' > package.json
-          npm install --ignore-scripts --no-audit --no-fund @anthropic-ai/claude-code@2.1.333 @openai/codex@0.179.0
+          npm install --global --prefix "$RUNNER_TEMP/assistants" --ignore-scripts --no-audit --no-fund @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0
+          node "$(npm root --global --prefix "$RUNNER_TEMP/assistants")/@anthropic-ai/claude-code/install.cjs"
       - name: Connect the released Claude Code and Codex to the installed package
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         timeout-minutes: 10
-        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun apps/engine/test/installed-assistants.ts apps/desktop/target/release/bundle "$RUNNER_TEMP/assistants/node_modules"
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun apps/engine/test/installed-assistants.ts apps/desktop/target/release/bundle "$RUNNER_TEMP/assistants"
       - name: Remove the positive package before the checks of the negative one
         if: runner.os == 'macOS'
         run: |
