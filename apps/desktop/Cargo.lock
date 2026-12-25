@@ -3003,6 +3003,7 @@ name = "ownmcp"
 version = "0.1.0"
 dependencies = [
  "atk",
+ "aws-lc-rs",
  "block2",
  "libc",
  "log",
@@ -3016,6 +3017,7 @@ dependencies = [
  "ownmcp-supervisor",
  "ownmcp-trust",
  "png",
+ "reqwest",
  "rfd",
  "semver",
  "serde",
@@ -3027,6 +3029,7 @@ dependencies = [
  "tauri-plugin-deep-link",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tempfile",
  "tokio",
  "tough",
  "url",

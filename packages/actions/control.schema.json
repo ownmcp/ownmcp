@@ -1,6 +1,62 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
+    "RegistryState": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "checkedAt": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "failure": {
+          "type": "string",
+          "enum": [
+            "offline",
+            "gone",
+            "expired",
+            "refused",
+            "clock",
+            "storage"
+          ]
+        },
+        "file": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "length": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "path",
+            "sha256",
+            "length"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "line",
+        "running"
+      ],
+      "additionalProperties": false
+    },
     "AutostartShowParams": {
       "type": "object",
       "additionalProperties": false
@@ -163,6 +219,166 @@
                       "reason"
                     ],
                     "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "error"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Die"
+                ]
+              },
+              "defect": {}
+            },
+            "required": [
+              "_tag",
+              "defect"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Interrupt"
+                ]
+              },
+              "fiberId": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "fiberId"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "RegistryShowParams": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "RegistryShowResult": {
+      "$ref": "#/definitions/RegistryState"
+    },
+    "RegistryShowCause": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Fail"
+                ]
+              },
+              "error": {
+                "anyOf": [
+                  {
+                    "not": {}
+                  }
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "error"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Die"
+                ]
+              },
+              "defect": {}
+            },
+            "required": [
+              "_tag",
+              "defect"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Interrupt"
+                ]
+              },
+              "fiberId": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "fiberId"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "RegistryRefreshParams": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "RegistryRefreshResult": {
+      "$ref": "#/definitions/RegistryState"
+    },
+    "RegistryRefreshCause": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Fail"
+                ]
+              },
+              "error": {
+                "anyOf": [
+                  {
+                    "not": {}
                   }
                 ]
               }

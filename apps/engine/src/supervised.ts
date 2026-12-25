@@ -1,4 +1,4 @@
-import { control } from "@ownmcp/actions/control";
+import { control, type RegistryState } from "@ownmcp/actions/control";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { lines } from "@ownmcp/front/lines";
 import { Context, Deferred, Duration, Effect, Layer, Schedule, Stream } from "effect";
@@ -18,24 +18,33 @@ export type ShellControl = {
   readonly present: boolean;
   readonly autostart: Effect.Effect<boolean, CatalogError>;
   readonly setAutostart: (enabled: boolean) => Effect.Effect<boolean, CatalogError>;
+  readonly registry: Effect.Effect<RegistryState, CatalogError>;
+  readonly refreshRegistry: Effect.Effect<RegistryState, CatalogError>;
 };
 
 const noShell: CatalogError = { _tag: "DesktopAppNotRunning" };
 
 export const ShellControl = Context.Reference<ShellControl>("ownmcp/engine/ShellControl", {
-  defaultValue: () => ({ present: false, autostart: Effect.fail(noShell), setAutostart: () => Effect.fail(noShell) }),
+  defaultValue: () => ({
+    present: false,
+    autostart: Effect.fail(noShell),
+    setAutostart: () => Effect.fail(noShell),
+    registry: Effect.fail(noShell),
+    refreshRegistry: Effect.fail(noShell),
+  }),
 });
 
 const refused: CatalogError = { _tag: "SettingRefused", setting: "autostart" };
 
 const lost: CatalogError = { _tag: "OutcomeUnknown" };
 
-const answered = <E extends { readonly _tag: string }>(call: Effect.Effect<{ readonly enabled: boolean }, E>) =>
+const answered = <A, E extends { readonly _tag: string }>(call: Effect.Effect<A, E>) =>
   call.pipe(
-    Effect.map(({ enabled }) => enabled),
     Effect.mapError((error): CatalogError => (error._tag === "SettingRefused" ? refused : lost)),
     Effect.catchDefect(() => Effect.fail(lost)),
   );
+
+const setting = <E extends { readonly _tag: string }>(call: Effect.Effect<{ readonly enabled: boolean }, E>) => Effect.map(answered(call), ({ enabled }) => enabled);
 
 export const supervisorRecordBytes = 65_536;
 
@@ -73,8 +82,10 @@ export const supervisorChannelOver = ({ input, output }: SupervisorPipes) =>
     const client = yield* Effect.provide(RpcClient.make(control, { flatten: true }), yield* Layer.build(protocol));
     const shell: ShellControl = {
       present: true,
-      autostart: answered(client("autostart.show", {})),
-      setAutostart: (enabled) => answered(client("autostart.set", { enabled })),
+      autostart: setting(client("autostart.show", {})),
+      setAutostart: (enabled) => setting(client("autostart.set", { enabled })),
+      registry: answered(client("registry.show", {})),
+      refreshRegistry: answered(client("registry.refresh", {})),
     };
     return { channel: { announce: (endpoint) => say(`ready ${endpoint}`), ended: Deferred.await(ended) } satisfies SupervisorChannel, shell };
   });

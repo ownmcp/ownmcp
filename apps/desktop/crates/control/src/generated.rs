@@ -102,3 +102,278 @@ pub struct AutostartShowParams {}
 pub struct AutostartShowResult {
     pub enabled: bool,
 }
+///`RegistryRefreshCause`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct RegistryRefreshCause(pub ::std::vec::Vec<RegistryRefreshCauseItem>);
+impl ::std::ops::Deref for RegistryRefreshCause {
+    type Target = ::std::vec::Vec<RegistryRefreshCauseItem>;
+    fn deref(&self) -> &::std::vec::Vec<RegistryRefreshCauseItem> {
+        &self.0
+    }
+}
+impl ::std::convert::From<RegistryRefreshCause>
+for ::std::vec::Vec<RegistryRefreshCauseItem> {
+    fn from(value: RegistryRefreshCause) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<RegistryRefreshCauseItem>>
+for RegistryRefreshCause {
+    fn from(value: ::std::vec::Vec<RegistryRefreshCauseItem>) -> Self {
+        Self(value)
+    }
+}
+///`RegistryRefreshCauseItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(tag = "_tag", deny_unknown_fields)]
+pub enum RegistryRefreshCauseItem {
+    Fail { error: RegistryRefreshCauseItemError },
+    Die { defect: ::serde_json::Value },
+    Interrupt {
+        #[serde(
+            rename = "fiberId",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        fiber_id: ::std::option::Option<f64>,
+    },
+}
+///`RegistryRefreshCauseItemError`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(deny_unknown_fields)]
+pub enum RegistryRefreshCauseItemError {}
+///`RegistryRefreshParams`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryRefreshParams {}
+///`RegistryRefreshResult`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct RegistryRefreshResult(pub RegistryState);
+impl ::std::ops::Deref for RegistryRefreshResult {
+    type Target = RegistryState;
+    fn deref(&self) -> &RegistryState {
+        &self.0
+    }
+}
+impl ::std::convert::From<RegistryRefreshResult> for RegistryState {
+    fn from(value: RegistryRefreshResult) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<RegistryState> for RegistryRefreshResult {
+    fn from(value: RegistryState) -> Self {
+        Self(value)
+    }
+}
+///`RegistryShowCause`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct RegistryShowCause(pub ::std::vec::Vec<RegistryShowCauseItem>);
+impl ::std::ops::Deref for RegistryShowCause {
+    type Target = ::std::vec::Vec<RegistryShowCauseItem>;
+    fn deref(&self) -> &::std::vec::Vec<RegistryShowCauseItem> {
+        &self.0
+    }
+}
+impl ::std::convert::From<RegistryShowCause> for ::std::vec::Vec<RegistryShowCauseItem> {
+    fn from(value: RegistryShowCause) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<RegistryShowCauseItem>> for RegistryShowCause {
+    fn from(value: ::std::vec::Vec<RegistryShowCauseItem>) -> Self {
+        Self(value)
+    }
+}
+///`RegistryShowCauseItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(tag = "_tag", deny_unknown_fields)]
+pub enum RegistryShowCauseItem {
+    Fail { error: RegistryShowCauseItemError },
+    Die { defect: ::serde_json::Value },
+    Interrupt {
+        #[serde(
+            rename = "fiberId",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        fiber_id: ::std::option::Option<f64>,
+    },
+}
+///`RegistryShowCauseItemError`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(deny_unknown_fields)]
+pub enum RegistryShowCauseItemError {}
+///`RegistryShowParams`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryShowParams {}
+///`RegistryShowResult`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct RegistryShowResult(pub RegistryState);
+impl ::std::ops::Deref for RegistryShowResult {
+    type Target = RegistryState;
+    fn deref(&self) -> &RegistryState {
+        &self.0
+    }
+}
+impl ::std::convert::From<RegistryShowResult> for RegistryState {
+    fn from(value: RegistryShowResult) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<RegistryState> for RegistryShowResult {
+    fn from(value: RegistryState) -> Self {
+        Self(value)
+    }
+}
+///`RegistryState`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryState {
+    #[serde(
+        rename = "checkedAt",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub checked_at: ::std::option::Option<i64>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub failure: ::std::option::Option<RegistryStateFailure>,
+    #[serde(skip_serializing_if = "::std::option::Option::is_none")]
+    pub file: ::std::option::Option<RegistryStateFile>,
+    pub line: i64,
+    pub running: bool,
+}
+///`RegistryStateFailure`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum RegistryStateFailure {
+    #[serde(rename = "offline")]
+    Offline,
+    #[serde(rename = "gone")]
+    Gone,
+    #[serde(rename = "expired")]
+    Expired,
+    #[serde(rename = "refused")]
+    Refused,
+    #[serde(rename = "clock")]
+    Clock,
+    #[serde(rename = "storage")]
+    Storage,
+}
+impl ::std::fmt::Display for RegistryStateFailure {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Offline => f.write_str("offline"),
+            Self::Gone => f.write_str("gone"),
+            Self::Expired => f.write_str("expired"),
+            Self::Refused => f.write_str("refused"),
+            Self::Clock => f.write_str("clock"),
+            Self::Storage => f.write_str("storage"),
+        }
+    }
+}
+impl ::std::str::FromStr for RegistryStateFailure {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "offline" => Ok(Self::Offline),
+            "gone" => Ok(Self::Gone),
+            "expired" => Ok(Self::Expired),
+            "refused" => Ok(Self::Refused),
+            "clock" => Ok(Self::Clock),
+            "storage" => Ok(Self::Storage),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for RegistryStateFailure {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RegistryStateFailure {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///`RegistryStateFile`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryStateFile {
+    pub length: i64,
+    pub path: ::std::string::String,
+    pub sha256: ::std::string::String,
+}
+/// Error types.
+pub mod error {
+    /// Error from a `TryFrom` or `FromStr` implementation.
+    pub struct ConversionError(::std::borrow::Cow<'static, str>);
+    impl ::std::error::Error for ConversionError {}
+    impl ::std::fmt::Display for ConversionError {
+        fn fmt(
+            &self,
+            f: &mut ::std::fmt::Formatter<'_>,
+        ) -> Result<(), ::std::fmt::Error> {
+            ::std::fmt::Display::fmt(&self.0, f)
+        }
+    }
+    impl ::std::fmt::Debug for ConversionError {
+        fn fmt(
+            &self,
+            f: &mut ::std::fmt::Formatter<'_>,
+        ) -> Result<(), ::std::fmt::Error> {
+            ::std::fmt::Debug::fmt(&self.0, f)
+        }
+    }
+    impl From<&'static str> for ConversionError {
+        fn from(value: &'static str) -> Self {
+            Self(value.into())
+        }
+    }
+    impl From<String> for ConversionError {
+        fn from(value: String) -> Self {
+            Self(value.into())
+        }
+    }
+}

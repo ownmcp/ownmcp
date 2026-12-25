@@ -37,6 +37,14 @@ impl Autostart for Entry {
     }
 }
 
+impl ownmcp_control::Registry for Entry {
+    fn state(&self) -> ownmcp_control::generated::RegistryState {
+        unreachable!()
+    }
+
+    fn refresh(&self) {}
+}
+
 static ONE_ENGINE: Mutex<()> = Mutex::new(());
 
 struct Desktop {
