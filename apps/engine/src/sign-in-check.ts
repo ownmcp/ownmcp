@@ -1,7 +1,7 @@
 import type { Refused } from "@ownmcp/browser/errors";
 import { type Binding, bindAppChromeTab } from "@ownmcp/browser/executor";
 import type { Generation } from "@ownmcp/browser/supervisor";
-import { SessionUnavailable } from "@ownmcp/core/executor";
+import { type ReplyLost, SessionUnavailable } from "@ownmcp/core/executor";
 import { Duration, Effect } from "effect";
 import { reported } from "./identity.ts";
 import type { CheckAnswer } from "./sign-in-arrival.ts";
@@ -15,7 +15,7 @@ const answersAtAll = (chrome: Generation) =>
 
 type Beside = Pick<Binding, "generation" | "account" | "targetType">;
 
-export type HiddenTab = { readonly open: Effect.Effect<{ readonly targetId: string }, SessionUnavailable | Refused>; readonly close: Effect.Effect<void> };
+export type HiddenTab = { readonly open: Effect.Effect<{ readonly targetId: string }, SessionUnavailable | ReplyLost | Refused>; readonly close: Effect.Effect<void> };
 
 export const askedBeside = (binding: Pick<Binding, "origin" | "proof">, beside: Beside, { open, close }: HiddenTab): Effect.Effect<CheckAnswer> => {
   const { origin, proof } = binding;

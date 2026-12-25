@@ -122,6 +122,7 @@ const classOf = (failure: ExecutorFailure | undefined) => {
     case "UpstreamChanged":
       return wrapped.derived === undefined ? { proof: wrapped._tag } : { proof: wrapped._tag, derived: wrapped.derived };
     case "Redirected":
+    case "ReplyLost":
       return { proof: wrapped._tag };
   }
 };
@@ -177,10 +178,10 @@ describe("the proof exchange behind a simulated page", () => {
       header: { result: { proof: "UpstreamChanged", derived: "x-unsettable" }, fetches: 0 },
       otherSubject: { result: { failure: "SessionChanged" }, fetches: 1 },
       noSubject: { result: { failure: "SessionChanged" }, fetches: 1 },
-      failed: { result: { failure: "SessionChanged" }, fetches: 1 },
+      failed: { result: { proof: "ReplyLost" }, fetches: 1 },
       ceiling: { result: { failure: "SessionChanged" }, fetches: 1 },
       originDenied: { result: { failure: "SessionChanged" }, fetches: 0 },
-      timeout: { result: { failure: "SessionChanged" }, fetches: 1 },
+      timeout: { result: { proof: "ReplyLost" }, fetches: 1 },
     });
   });
 
@@ -220,8 +221,8 @@ describe("the proof exchange behind a simulated page", () => {
       signedOut: { result: { proof: "Rejected", error: "SignedOut" }, fetches: 3 },
       throttled: { result: { proof: "Throttled", until: 120_000 }, fetches: 3 },
       redirected: { result: { proof: "Redirected" }, fetches: 3 },
-      timeout: { result: { failure: "SessionChanged" }, fetches: 3 },
-      offline: { result: { failure: "SessionChanged" }, fetches: 3 },
+      timeout: { result: { proof: "ReplyLost" }, fetches: 3 },
+      offline: { result: { proof: "ReplyLost" }, fetches: 3 },
       lostDocument: { result: { failure: "SessionChanged" }, fetches: 2 },
       lostTab: { result: { failure: "SessionUnavailable" }, fetches: 2 },
       replacedDocument: { result: { failure: "SessionChanged" }, fetches: 2 },
@@ -583,6 +584,29 @@ describe("the dispatcher over the proof exchange", () => {
       redirected: await outcomeOf({ kind: "redirected" }),
       pipeLost: await outcomeOf("pipeLost"),
     }).toEqual({ signedOut: once({ _tag: "SignedOut" }), redirected: once({ _tag: "Redirected" }), pipeLost: once({ _tag: "SessionUnavailable" }) });
+  });
+
+  const lostKinds: ReadonlyArray<PageOutcome> = [{ kind: "failed", message: "Failed to fetch" }, { kind: "timeout" }];
+
+  const wholeSend: ReadonlyArray<Answer> = [...beforeWrite, signedInA, reply(201, {})];
+
+  test.each(lostKinds.flatMap((lost) => [{ lost, form: "watches no redirect", proof: probeAt(origin) }, { lost, form: "watches its redirects", proof: probeAt(origin, located) }]))(
+    "a write whose last proof ends as $lost.kind and $form sends nothing, and the same intent id sends once",
+    async ({ lost, proof }) => {
+      const alone = await written(lost, proof);
+      const resumed = await written(lost, proof, false, Number.POSITIVE_INFINITY, { intents: ["intent-1", "intent-1"], answers: wholeSend });
+      const away: ToolResultError = { _tag: "NetworkUnavailable" };
+      expect({ alone, resumed: { first: resumed.first, later: resumed.later, claims: resumed.claims, mutations: resumed.mutations } }).toEqual({
+        alone: { first: away, again: undefined, sentAgain: 0, later: [], claims: [["settled", "rejected"]], attempts: [{ state: "rejected", retry: "as_is" }], history: ["outcomeUnknown"], mutations: 0 },
+        resumed: { first: away, later: [{ status: 201 }, { duplicateOf: expect.any(String), outcome: "committed" }], claims: [["settled", "rejected"], ["settled", "committed"]], mutations: 1 },
+      });
+    },
+  );
+
+  test.each(lostKinds)("a write that has left and ends as $kind stays unknown, and the same intent id sends nothing more", async (lost) => {
+    const { first, later, claims, attempts, mutations } = await written(signedInA, probeAt(origin), false, Number.POSITIVE_INFINITY, { intents: ["intent-1", "intent-1"], answers: [lost] });
+    const unknown: ToolResultError = { _tag: "OutcomeUnknown" };
+    expect({ first, later, claims, attempts, mutations }).toEqual({ first: unknown, later: [unknown, unknown], claims: [["dispatched", "maybe_committed"]], attempts: [{ state: "maybe_committed", retry: "check_first" }], mutations: 1 });
   });
 
   test("a proof that outlasts the time ceiling inside the write leaves the outcome unknown with no mutation", async () => {
