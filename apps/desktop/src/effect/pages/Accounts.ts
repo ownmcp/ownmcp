@@ -40,7 +40,7 @@ const AccountsMessage = UiSchema.TaggedEnum({
   PickedRemove: {},
   Dismissed: {},
   ClickedRemove: { account: Schema.String, label: Schema.String },
-  Removed: { account: Schema.String, failure: Schema.NullOr(Schema.String), known: Known, focused: Focused },
+  Removed: { account: Schema.String, failure: Schema.NullOr(Schema.String), known: Known },
   FocusedRow: {},
 });
 
@@ -84,7 +84,7 @@ class RemoveAccount extends Command.Service<RemoveAccount>()("ownmcp/RemoveAccou
       const done = yield* Effect.result(changeAccount("disconnect", account));
       if (Result.isSuccess(done)) yield* note(account, done.success.state);
       yield* Effect.ignore(readAccounts);
-      return AccountsMessage.Removed({ account, failure: Result.isSuccess(done) ? null : failureText(done.failure, changing.disconnect(label)), known: now(), focused: focusedPart() });
+      return AccountsMessage.Removed({ account, failure: Result.isSuccess(done) ? null : failureText(done.failure, changing.disconnect(label)), known: now() });
     }),
   );
 }
@@ -196,8 +196,8 @@ export const AccountsNoDeps = Html.component({
       Dismissed: () => $.evolve({ step: "closed" }),
       ClickedRemove: ({ account, label }) =>
         step !== "dialog" || removing.includes(account) ? $ : $.evolve({ step: "closed", removing: [...removing, account], refusal: null }).run(RemoveAccount.make({ account, label })),
-      Removed: ({ account, failure, known, focused }) =>
-        listed(known, focused, {
+      Removed: ({ account, failure, known }) =>
+        listed(known, null, {
           refusal: failure === null ? refusal : { account, change: "disconnect", text: failure },
           removing: removing.filter((selector) => selector !== account),
         }),
