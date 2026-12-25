@@ -12,6 +12,7 @@ export const ci: Check = {
   workflow: ".github/workflows/ci.yml",
   shapes: [
     ["check ubuntu-latest", "desktop ubuntu-latest", macos, "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"],
+    ["check ubuntu-latest", "browser ubuntu-latest", "desktop ubuntu-latest", macos, "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"],
   ],
 };
 const inPlatform = `platform / ${macos}`;
