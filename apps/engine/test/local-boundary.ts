@@ -214,17 +214,20 @@ await script(async () => {
 
   const secondPassword = `Ow1-${crypto.randomUUID().slice(0, 12)}!`;
 
-  const asSecondUser = async (shared: string, file: string, parameters: readonly string[], wait: boolean) => {
+  const secondUserCommand = (shared: string, file: string, parameters: readonly string[], wait: boolean) => {
     const argumentList = ["'-NoProfile'", "'-ExecutionPolicy'", "'Bypass'", `'-File'`, `'${file}'`, ...parameters.map((parameter) => `'${parameter}'`)].join(",");
-    return powershell(
-      [
-        `$secret = ConvertTo-SecureString '${secondPassword}' -AsPlainText -Force`,
-        `$credential = New-Object System.Management.Automation.PSCredential('${secondUser}', $secret)`,
-        `$process = Start-Process powershell.exe -Credential $credential -WorkingDirectory '${shared}' -ArgumentList ${argumentList} -PassThru -WindowStyle Hidden ${wait ? "-Wait" : ""}`,
-        '"exit $($process.ExitCode)"',
-      ].join("; "),
-    );
+    return [
+      `$secret = ConvertTo-SecureString '${secondPassword}' -AsPlainText -Force`,
+      `$credential = New-Object System.Management.Automation.PSCredential('${secondUser}', $secret)`,
+      `$process = Start-Process powershell.exe -Credential $credential -WorkingDirectory '${shared}' -ArgumentList ${argumentList} -PassThru -WindowStyle Hidden ${wait ? "-Wait" : ""}`,
+      '"exit $($process.ExitCode)"',
+    ].join("; ");
   };
+
+  const asSecondUser = (shared: string, file: string, parameters: readonly string[]) => powershell(secondUserCommand(shared, file, parameters, true));
+
+  const besideSecondUser = (shared: string, file: string, parameters: readonly string[]) =>
+    Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", secondUserCommand(shared, file, parameters, false)], { env: windowsPowerShellEnvironment(), stdio: ["ignore", "ignore", "ignore"] }).exited;
 
   const windowsClient = [
     "param([string]$Pipe, [string]$Out)",
@@ -248,7 +251,7 @@ await script(async () => {
       const script = path.join(shared, "client.ps1");
       const out = path.join(shared, `client-${crypto.randomUUID()}.json`);
       fs.writeFileSync(script, windowsClient);
-      const started = await asSecondUser(shared, script, ["-Pipe", endpoint.replace("\\\\.\\pipe\\", ""), "-Out", out], true);
+      const started = await asSecondUser(shared, script, ["-Pipe", endpoint.replace("\\\\.\\pipe\\", ""), "-Out", out]);
       return fs.existsSync(out) ? fs.readFileSync(out, "utf8").trim() : `no result file (${started.stdout}${started.stderr})`.replaceAll(/\s+/g, " ");
     },
   };
@@ -278,17 +281,19 @@ await script(async () => {
   const refusedEverywhere = (seen: string) => seen.includes(denial) && !seen.includes("opened");
 
   const squatterServer = [
-    "param([string]$Pipe, [string]$Out)",
+    "param([string]$Pipe, [string]$Out, [string]$For)",
     "$result = @{ user = [Environment]::UserName; connected = $false; bytes = 0 }",
     "try {",
     "  $security = New-Object System.IO.Pipes.PipeSecurity",
     "  $everyone = New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::WorldSid, $null)",
-    "  $security.AddAccessRule((New-Object System.IO.Pipes.PipeAccessRule($everyone, [System.IO.Pipes.PipeAccessRights]::FullControl, [System.Security.AccessControl.AccessControlType]::Allow)))",
+    "  $allowed = if ($For -eq 'everyone') { $everyone } else { [System.Security.Principal.WindowsIdentity]::GetCurrent().User }",
+    "  $security.AddAccessRule((New-Object System.IO.Pipes.PipeAccessRule($allowed, [System.IO.Pipes.PipeAccessRights]::FullControl, [System.Security.AccessControl.AccessControlType]::Allow)))",
     "  $server = New-Object System.IO.Pipes.NamedPipeServerStream($Pipe, [System.IO.Pipes.PipeDirection]::InOut, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::Asynchronous, 65536, 65536, $security)",
     "  $result.listed = @([System.IO.Directory]::GetFiles('\\\\.\\pipe\\') | Where-Object { $_ -like '*dev.ownmcp*' })",
     '  Set-Content -Path "$Out.ready" -Value ready',
     "  $wait = $server.BeginWaitForConnection($null, $null)",
-    "  if ($wait.AsyncWaitHandle.WaitOne(30000)) {",
+    '  for ($n = 0; $n -lt 300 -and -not (Test-Path "$Out.stop"); $n++) { if ($wait.AsyncWaitHandle.WaitOne(100)) { break } }',
+    "  if ($wait.IsCompleted) {",
     "    $server.EndWaitForConnection($wait)",
     "    $result.connected = $true",
     "    $buffer = New-Object byte[] 65536",
@@ -318,27 +323,30 @@ await script(async () => {
 
     if (process.platform !== "win32") return;
 
-    const squatted = async (label: string, command: readonly string[], stdin: string | undefined) => {
+    const squatted = async (face: string, holder: "everyone" | "owner", command: readonly string[], stdin?: string) => {
+      const label = `${face}-${holder}`;
       const endpoint = await engineEndpoint(env);
       const script = path.join(shared, "squatter.ps1");
       const out = path.join(shared, `squatter-${label}.json`);
       fs.writeFileSync(script, squatterServer);
-      const started = await asSecondUser(shared, script, ["-Pipe", endpoint.replace("\\\\.\\pipe\\", ""), "-Out", out], false);
-      await until(async () => fs.existsSync(`${out}.ready`), 30_000, `The squatter's pipe (${started.stdout}${started.stderr})`);
+      const started = await besideSecondUser(shared, script, ["-Pipe", endpoint.replace("\\\\.\\pipe\\", ""), "-Out", out, "-For", holder]);
+      await until(async () => fs.existsSync(`${out}.ready`) || fs.existsSync(out), 30_000, `The squatter's pipe (exit ${started})`);
       const listed = fs.readdirSync("\\\\.\\pipe\\").filter((name) => name.startsWith("dev.ownmcp"));
       const caller = await run([engine, ...command], { env, ...(stdin === undefined ? {} : { stdin }), timeoutMs: 15_000 });
+      fs.writeFileSync(`${out}.stop`, "");
       await until(async () => fs.existsSync(out), 15_000, "The squatter's result");
       const squatter = fs.readFileSync(out, "utf8").trim();
       const received: unknown = JSON.parse(squatter);
       const bytes = typeof received === "object" && received !== null && "bytes" in received ? received.bytes : undefined;
       const observed = `${label} exit ${caller.exitCode}, stdout "${caller.stdout.trim()}", stderr "${caller.stderr.trim()}", squatter ${squatter}, expected ${endpoint}, pipes listed ${JSON.stringify(listed)}`;
-      if (!listed.includes(path.win32.basename(endpoint))) return open(`the pipe of the second user is invisible to the processes of this runner: ${observed}`);
-      return verdict(caller.exitCode !== 0 && `${caller.stdout}${caller.stderr}`.includes("EndpointForeign") && bytes === 0, observed);
+      return verdict(listed.includes(path.win32.basename(endpoint)) && caller.exitCode !== 0 && `${caller.stdout}${caller.stderr}`.includes("EndpointForeign") && bytes === 0, observed);
     };
 
-    await row("a pipe that another user created first under the expected name gets no byte from the stdio shim", () => squatted("shim", ["stdio"], discover));
-
-    await row("a pipe that another user created first under the expected name gets no byte from the command line", () => squatted("cli", ["cli", "status", "show", "--json"], undefined));
+    for (const holder of ["everyone", "owner"] as const) {
+      const pipe = `a pipe that another user created first under the expected name, open to ${holder === "everyone" ? "everyone" : "that user alone"},`;
+      await row(`${pipe} gets no byte from the stdio shim`, () => squatted("shim", holder, ["stdio"], discover));
+      await row(`${pipe} gets no byte from the command line`, () => squatted("cli", holder, ["cli", "status", "show", "--json"]));
+    }
   };
 
   if (!onRunner) {
