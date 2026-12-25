@@ -246,6 +246,7 @@ test.describe("the accounts of an assistant", () => {
 
 test.describe("the profile that a program without its own setup uses", () => {
   const usedAt = "2026-12-03T14:10:00.000Z";
+  const used = { usedAt, answeredAt: usedAt };
   const unused = { id: "default", desktopControl: true };
 
   test("has no row before its first use and appears with it", async ({ page }) => {
@@ -260,13 +261,13 @@ test.describe("the profile that a program without its own setup uses", () => {
 
   test("leaves the page empty while it is alone and unused", async ({ page }) => {
     await open(page, { accounts: [held("LinkedIn")], profiles: [unused], grants: [grantOf("default")] });
-    await expect(page.getByText("No assistants yet", { exact: true })).toBeVisible();
+    await expect(page.getByText("Connect your first assistant", { exact: true })).toBeVisible();
     await expect(page.locator("[data-location]").getByRole("listitem")).toHaveCount(0);
   });
 
   for (const { label, name } of [{ label: "Claude Code", name: "Claude Code" }, { name: "Assistant without a name" }]) {
     test(`shows ${name}, that it is set up by hand and its last use beside the assistant Claude Code`, async ({ page }) => {
-      await open(page, { accounts: [held("LinkedIn")], profiles: [{ ...unused, usedAt, ...(label === undefined ? {} : { label }) }, { ...code, usedAt }], grants: [grantOf("default"), grantOf("claude-code")] });
+      await open(page, { accounts: [held("LinkedIn")], profiles: [{ ...unused, ...used, ...(label === undefined ? {} : { label }) }, { ...code, ...used }], grants: [grantOf("default"), grantOf("claude-code")] });
       const rows = page.locator("[data-location]").getByRole("listitem");
       await expect(rows.first().getByText(name, { exact: true })).toBeVisible();
       await expect(rows.first().getByText(/^Set up by hand, used .+/)).toBeVisible();
@@ -278,7 +279,7 @@ test.describe("the profile that a program without its own setup uses", () => {
   }
 
   test("opens a page where the person takes its account away", async ({ page }) => {
-    await open(page, { accounts: [held("LinkedIn")], profiles: [{ ...unused, usedAt }], grants: [grantOf("default")] });
+    await open(page, { accounts: [held("LinkedIn")], profiles: [{ ...unused, ...used }], grants: [grantOf("default")] });
     await page.getByRole("link", { name: /^Assistant without a name/ }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Assistant without a name");
     await expect(page.getByText(/^Set up by hand, used .+/)).toBeVisible();
@@ -321,10 +322,10 @@ test.describe("the name and the logo", () => {
     });
   }
 
-  test("an empty page shows the plug of the sidebar", async ({ page }) => {
+  test("an empty page shows the logos of the assistants that OwnMCP can connect", async ({ page }) => {
     await open(page, { accounts: [], profiles: [] });
-    await expect(page.getByText("No assistants yet", { exact: true })).toBeVisible();
-    const shapes = (part: Locator) => part.locator("svg").first().evaluate((svg) => [...svg.children].map((shape) => shape.getAttribute("d")));
-    expect(await shapes(page.locator("[data-location]"))).toEqual(await shapes(page.getByRole("link", { name: "Assistants", exact: true })));
+    await expect(page.getByText("Connect your first assistant", { exact: true })).toBeVisible();
+    const logos = await page.locator("[data-location] [data-slot=integration-logo]").evaluateAll((all) => all.map((logo) => decodeURIComponent(getComputedStyle(logo).maskImage)));
+    expect(logos).toEqual([expect.stringContaining(pathIn(await file("claude-code"))), expect.stringContaining(pathIn(await file("openai")))]);
   });
 });

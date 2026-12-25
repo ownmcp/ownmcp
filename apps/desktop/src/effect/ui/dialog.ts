@@ -73,7 +73,7 @@ export const DialogContent = <Msg>(
   h: Html.H<Msg>,
   dialog: DialogParts,
   options: { readonly closeLabel: string; readonly class?: string | undefined },
-  ...children: ReadonlyArray<View.Content<NoInfer<Msg>>>
+  ...children: ReadonlyArray<View.Input<NoInfer<Msg>>>
 ) =>
   dialog.portal(h.div)?.children(
     dialog.backdrop(h.div.class(cn(dialogOverlayClass, "supports-backdrop-filter:backdrop-blur-none")))?.attr("data-slot", "dialog-overlay"),

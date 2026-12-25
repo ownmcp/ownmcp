@@ -78,7 +78,7 @@ In place of steps 2 to 5, you can run this line in a terminal:
 
 1. Under Accounts, choose "Add account" and sign in. Do this for each account.
 2. Set your limits and active times again.
-3. Connect each assistant again, as in part 3 of local.txt next to this guide.
+3. Under Assistants, choose "Connect assistant" and connect each assistant again. If you cannot connect one there, use part 3 of local.txt next to this guide.
 4. Restart the assistant.
 5. Under Assistants, check what each assistant may do. The page is empty until an assistant is connected again.
 

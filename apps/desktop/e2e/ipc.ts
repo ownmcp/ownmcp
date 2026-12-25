@@ -1,4 +1,5 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
+import type { Connected, ConnectRequest, Detected, Setup } from "@ownmcp/actions/clients";
 import type { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
 import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp/contracts/connect";
 import type { CatalogError } from "@ownmcp/contracts/errors";
@@ -68,7 +69,10 @@ export type MockedShell = {
   answering: boolean;
   holding: readonly string[];
   links: readonly Link[];
-  profiles: ReadonlyArray<{ readonly id: string; readonly label?: string; readonly usedAt?: string; readonly desktopControl: boolean; readonly disconnected?: true }>;
+  profiles: ReadonlyArray<{ readonly id: string; readonly label?: string; readonly usedAt?: string; readonly answeredAt?: string; readonly programs?: readonly string[]; readonly desktopControl: boolean; readonly disconnected?: true }>;
+  found: readonly Detected[];
+  setup: Setup["clients"];
+  connects: Connected | Refused;
   access: Access;
   grants: Readonly<Record<string, Grant>>;
   unreadableGrants: readonly string[];
@@ -99,6 +103,7 @@ export type MockedShell = {
   readonly restartEngine: () => void;
   readonly cutConnections: () => void;
   readonly saves: unknown[];
+  readonly connectRequests: (typeof ConnectRequest.Type)[];
   readonly resumes: string[];
   readonly pauses: string[];
   readonly disconnects: string[];
@@ -322,6 +327,14 @@ const changeSchedule = (setting: ScheduleSetting): (typeof ScheduleChange.Encode
 
 const isScheduleChange = (payload: unknown): payload is Omit<ScheduleSetting, "action"> => typeof payload === "object" && payload !== null && "account" in payload && "expectedRevision" in payload;
 
+const isConnect = (payload: unknown): payload is typeof ConnectRequest.Type => typeof payload === "object" && payload !== null && "client" in payload;
+
+const connectedNow = (payload: unknown): unknown => {
+  if (!isConnect(payload)) return undefined;
+  window.ownmcpShell.connectRequests.push(payload);
+  return window.ownmcpShell.connects;
+};
+
 const isDeletion = (payload: unknown): payload is DataDeletionRequest => typeof payload === "object" && payload !== null && "account" in payload && "classes" in payload;
 
 const deletedData = (payload: unknown): unknown => {
@@ -420,6 +433,12 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return reclaimed(payload);
     case "client list":
       return { profiles: window.ownmcpShell.profiles };
+    case "client detect":
+      return { clients: window.ownmcpShell.found };
+    case "client setup":
+      return { clients: window.ownmcpShell.setup, relay: "not_configured" };
+    case "client connect":
+      return connectedNow(payload);
     case "account list":
       return window.ownmcpShell.accountsFailing === null ? { accounts: access.accounts.map((held) => ({ ...held, executionPlacement: "device", integrationInstalled: Object.hasOwn(access.integrations, held.integration) })), ...(runningSignIns().length === 0 ? {} : { attempts: runningSignIns() }) } : { refused: window.ownmcpShell.accountsFailing };
     case "account connect":
@@ -574,6 +593,9 @@ window.ownmcpShell = {
     send_message: { id: "c-1-m2" },
   },
   profiles: [{ id: "claude-desktop", label: "Claude Desktop", desktopControl: false }],
+  found: [],
+  setup: [],
+  connects: { refused: { _tag: "NameInUse" } },
   grants: {},
   unreadableGrants: [],
   interrupting: [],
@@ -619,6 +641,7 @@ window.ownmcpShell = {
   },
   cutConnections,
   saves: [],
+  connectRequests: [],
   resumes: [],
   pauses: [],
   disconnects: [],
