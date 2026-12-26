@@ -22,6 +22,22 @@ describe("what the command line says about a connect", () => {
     );
   });
 
+  test("says that the code editor of Grok Build cannot use OwnMCP yet, above the entry, for an older entry and for a finished one", () => {
+    const refusal = "OwnMCP does not work with its code editor yet.";
+    const file = "/home/ada/.cursor/mcp.json";
+    const managed = { state: "client_managed", destination: file, step } as const;
+    const shown = '  {\n    "mcpServers": {\n      "ownmcp": {}\n    }\n  }\n\nStart again.';
+    expect([
+      connectReport({ ...managed, reason: "missing_directory" }, { client: "grok-build" }),
+      connectReport({ ...managed, reason: "replacement" }, { client: "grok-build" }),
+      connectReport({ state: "already_configured", destination: file }, { client: "grok-build" }),
+    ]).toEqual([
+      `Grok Build is not connected yet. ${refusal}\n\nAdd this entry to ${file} and keep any existing entries. If the file does not exist yet, create it with this content:\n\n${shown}`,
+      `Grok Build still has an older entry for OwnMCP. ${refusal}\n\nReplace mcpServers.ownmcp in ${file} with this:\n\n${shown}`,
+      `Grok Build is already connected through ${file}. ${refusal}`,
+    ]);
+  });
+
   test("names the file for the Claude app, the way without a double click, and what comes next", () => {
     const file = "/home/ada/OwnMCP.mcpb";
     expect(connectReport({ state: "client_managed", destination: file, reason: "extension", step: { kind: "add", key: "OwnMCP", after: "Then start a new chat in Claude." } }, { client: "claude-desktop" })).toBe(
