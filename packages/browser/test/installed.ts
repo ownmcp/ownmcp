@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { dlopen, FFIType } from "bun:ffi";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { Duration, Effect, Exit, Result, Scope } from "effect";
@@ -11,6 +11,7 @@ import type { Layout } from "../profile.ts";
 import { generation, stopSteps } from "../supervisor.ts";
 import { foreground } from "./foreground.ts";
 import { suspend, suspended } from "./hold.ts";
+import { removeOnceReleased } from "./removal.ts";
 import { alive, holders, run, withData } from "./support.ts";
 
 const userDumps =
@@ -233,7 +234,7 @@ const withUnrelatedChrome = async <A>(use: () => Promise<A>) => {
   } finally {
     await other.close();
     await Bun.sleep(1000);
-    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    await removeOnceReleased(directory);
   }
 };
 

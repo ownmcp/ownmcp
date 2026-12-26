@@ -1,7 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, Scope } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import { holdersOf, processTable } from "../../../../packages/browser/processes.ts";
@@ -20,23 +18,12 @@ import { platformOf } from "../../src/engine.ts";
 import type { Instrument, SignIn } from "../../src/lease.ts";
 import { isConnected } from "../../src/publication-rule.ts";
 import { chromeBrowser, connectEngineAt, enrolmentWith, savedWithoutChrome } from "../connect-engine.ts";
+import { scratch } from "../harness.ts";
 import { actionOver, chromeEnrolment, enrolled, enrolledOpen, errorClassOf, type FixtureOptions, fixtureRecipe, grantOver, integration, mcpAt, passing, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching } from "../platform-engine.ts";
 import { inRegistry } from "../registered-accounts.ts";
 import { foldersIn, inFenceFile, keysIn, storesIn } from "../saved-accounts.ts";
 import { siteRecipeWith } from "../edited-recipe.ts";
 import { closeByPerson, evaluateIn, settles, signedInAs } from "./person.ts";
-
-const roots: Array<string> = [];
-
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
-});
-
-const temporary = () => {
-  const root = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-stop-"));
-  roots.push(root);
-  return root;
-};
 
 const onSite = <A, E>(effect: Effect.Effect<A, E, FixtureSite | Scope.Scope>) => Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(Layer.merge(layerWith({ ports: fixedPorts }), Logger.layer([])))));
 
@@ -70,7 +57,7 @@ const stepsOf = (chromes: ReadonlyArray<{ readonly chrome: Generation }>) =>
 
 describe("the stop of an engine with several accounts", () => {
   test("two accounts end while the Chrome of a third hangs and its stop waits, and no Chrome is left", async () => {
-    const root = temporary();
+    const root = scratch("stop");
     const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
         const site = yield* FixtureSite;
@@ -93,7 +80,7 @@ describe("the stop of an engine with several accounts", () => {
   }, 240_000);
 
   test("a failure in the stop of one account leaves no Chrome of the others", async () => {
-    const root = temporary();
+    const root = scratch("stop");
     const observed = await onSite(
       Effect.gen(function* () {
         const site = yield* FixtureSite;
@@ -120,7 +107,7 @@ describe("the stop of an engine that forgets an account", () => {
     );
 
   test("while forget waits for a read leaves no Chrome, and the next forget removes the folder", async () => {
-    const root = temporary();
+    const root = scratch("stop");
     const observed = await onSite(
       Effect.gen(function* () {
         const site = yield* FixtureSite;
@@ -143,7 +130,7 @@ describe("the stop of an engine that forgets an account", () => {
   }, 120_000);
 
   test("while forget ends a Chrome that hangs leaves no Chrome, and the folder is gone after the next forget", async () => {
-    const root = temporary();
+    const root = scratch("stop");
     const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
         const site = yield* FixtureSite;
@@ -187,11 +174,11 @@ describe("the stop of an engine while a sign-in window opens", () => {
     );
 
   test("after its page opened leaves no window and no Chrome", async () => {
-    expect(await opening(temporary(), (method, params) => method === "Target.createTarget" && Reflect.get(params, "background") !== true)).toEqual({ window: true, startedSince: 0, resolved: true, left: [] });
+    expect(await opening(scratch("stop"), (method, params) => method === "Target.createTarget" && Reflect.get(params, "background") !== true)).toEqual({ window: true, startedSince: 0, resolved: true, left: [] });
   }, 120_000);
 
   test("after it opened asks a Chrome that hangs for nothing before it ends that Chrome, and leaves none", async () => {
-    const root = temporary();
+    const root = scratch("stop");
     const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
         const site = yield* FixtureSite;
@@ -221,7 +208,7 @@ describe("the stop of an engine while a sign-in window opens", () => {
   }, 120_000);
 
   test.skipIf(process.platform === "darwin")("while the Chrome that writes the startup setting runs starts no Chrome for the window and leaves none", async () => {
-    expect(await opening(temporary(), (method, params) => method === "Target.createTarget" && Reflect.get(params, "url") === "chrome://settings/")).toEqual({ window: true, startedSince: 0, resolved: true, left: [] });
+    expect(await opening(scratch("stop"), (method, params) => method === "Target.createTarget" && Reflect.get(params, "url") === "chrome://settings/")).toEqual({ window: true, startedSince: 0, resolved: true, left: [] });
   }, 120_000);
 });
 
@@ -252,7 +239,7 @@ describe("a write that lies in the pipe of a Chrome that hangs when the engine s
   const carriesWrite = (method: string, params: object = {}) => method === "Runtime.evaluate" && ['"send":true', text].every((part) => String(Reflect.get(params, "expression")).includes(part));
 
   const servedOn = async (root: string, instrument?: Instrument, clock?: Clock.Clock) => {
-    const directory = temporary();
+    const directory = scratch("stop");
     const target = testEndpoint(directory);
     const daemon = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceWith([enrolled("a")]), instrument).enrolment, clock);
     await daemon.announced;
@@ -266,7 +253,7 @@ describe("a write that lies in the pipe of a Chrome that hangs when the engine s
     { caller: "the owner", chrome: "never goes on", answer: "OutcomeUnknown", arrived: [0] },
     { caller: "an assistant", chrome: "goes on before the engine ends it", answer: "OutcomeUnknown", arrived: [1] },
   ] as const)("of $caller may have arrived in the answer and after the next start, when Chrome $chrome", async ({ caller, chrome: when, answer: expected, arrived: possible }) => {
-    const root = temporary();
+    const root = scratch("stop");
     await seedAccounts(root, ["a"]);
     const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
@@ -424,7 +411,7 @@ describe("the stop of an engine while a person signs in", () => {
   const closesUntil = (closes: () => Promise<void>, reached: Effect.Effect<unknown>) => Effect.raceFirst(reached, Effect.forever(Effect.andThen(Effect.promise(() => closes().catch(() => undefined)), Effect.sleep(Duration.seconds(1)))));
 
   test("after the person cancelled it waits for the Chrome that hangs, and leaves no Chrome and no file of the attempt", async () => {
-    const root = temporary();
+    const root = scratch("stop");
     const seen = timed();
     const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
@@ -444,7 +431,7 @@ describe("the stop of an engine while a person signs in", () => {
   }, 240_000);
 
   test.each(["an account is added", "an account is repaired"] as const)("with an open window while %s answers follow before a Chrome that hangs has ended, asks that Chrome for nothing and leaves only what was saved", async (purpose) => {
-    const root = temporary();
+    const root = scratch("stop");
     const repaired = purpose === "an account is repaired" ? await savedWithoutChrome(root, "a", recipes) : undefined;
     const before = repaired === undefined ? undefined : await savedOf(root);
     const seen = timed();
@@ -470,7 +457,7 @@ describe("the stop of an engine while a person signs in", () => {
   }, 240_000);
 
   test.each([["at the start page of the site", false], ["during a check beside the window", true]] as const)("ends its Chrome %s in less than 18 seconds beside the Chromes of two other accounts that hang, although a write is still open", async (where, checks) => {
-    const root = temporary();
+    const root = scratch("stop");
     const a = await savedWithoutChrome(root, "a", recipes, others.a);
     const b = await savedWithoutChrome(root, "b", recipes, others.b);
     const seen = timed();
@@ -511,7 +498,7 @@ describe("the stop of an engine while a person signs in", () => {
   }, 240_000);
 
   test("during the check of a Chrome that hangs leaves nothing of the attempt, and removes its files after that Chrome has ended", async () => {
-    const root = temporary();
+    const root = scratch("stop");
     const seen = timed();
     const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
@@ -534,7 +521,7 @@ describe("the stop of an engine while a person signs in", () => {
   }, 240_000);
 
   test("during the publication waits for it although the Chrome ended before, and the account is complete after the next start", async () => {
-    const root = temporary();
+    const root = scratch("stop");
     const seen = timed();
     const observed = await onSite(
       Effect.gen(function* () {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { type Clock, Duration, Effect, Layer, Logger, ManagedRuntime, Result, Schema } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
@@ -12,6 +12,7 @@ import { onScreen } from "../../../../packages/browser/test/on-screen.ts";
 import type { Instrument } from "../../src/lease.ts";
 import { chromeBrowser, type ConnectEngine, connectEngineAt, type ConnectOptions, decodeState } from "../connect-engine.ts";
 import { siteRecipeWith } from "../edited-recipe.ts";
+import { removeOnceReleased } from "../../../../packages/browser/test/removal.ts";
 import { scratch } from "../harness.ts";
 import { actionOver, callAction, integration, pagesIn, passing, testEndpoint, watching } from "../platform-engine.ts";
 import { answerOf, gate, until } from "../registered-accounts.ts";
@@ -292,7 +293,7 @@ describe("account connect with Chrome", () => {
     const noChrome = () => until(async () => (await holdersIn(root, folder)) === 0);
     await callAction(engine.target, "account disconnect", { account });
     const before = await noChrome();
-    rmSync(accountLayout(root, folder).root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await removeOnceReleased(accountLayout(root, folder).root);
     const starts = watch.watched().length;
     const attempt = await engine.start({ account });
     const ways = {
@@ -314,7 +315,7 @@ describe("account connect with Chrome", () => {
     const noChrome = () => until(async () => (await holdersIn(root, folder)) === 0);
     await callAction(engine.target, "account disconnect", { account });
     const before = await noChrome();
-    rmSync(accountLayout(root, folder).root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await removeOnceReleased(accountLayout(root, folder).root);
     const attempt = await engine.start({ account });
     await evaluateIn(await windowOf(attempt), signedInAs("a"));
     const deleted = await callAction(engine.target, "account delete-data", { account, classes: ["mirror", "browser"] });
