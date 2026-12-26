@@ -124,6 +124,8 @@ const codexPrograms = ["node_modules/@openai/codex/node_modules/@openai", "node_
 
 const grokInstall = "https://docs.grok.com/build/overview";
 
+export const editorRefusal = "OwnMCP does not work with its code editor yet";
+
 export const clients = [
   {
     id: "claude-desktop",
