@@ -23,7 +23,7 @@ type Refused = { readonly refused: { readonly _tag: CatalogError["_tag"]; readon
 
 type SignInTarget = { readonly integration: string; readonly account?: string };
 
-type SignInAnswer = AccountConnectState extends infer S ? (S extends { readonly attempt: string } ? Omit<S, "attempt"> : never) : never;
+type SignInAnswer = typeof AccountConnectState.Encoded extends infer S ? (S extends { readonly attempt: string } ? Omit<S, "attempt"> : never) : never;
 
 type SignInMove = SignInAnswer | Refused;
 

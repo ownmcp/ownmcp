@@ -3,9 +3,9 @@ import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { StateBadge } from "./account-state.ts";
-import { cancel, catchUp, change, coolDown, follow, known as knowns, present, reading, start } from "./accounts.ts";
-import { connectCopy, endText, endTitle } from "./connect-copy.ts";
-import { adding, asked, canAdd, canTryAgain, connectable, coolsUntil, dismissed, hidden, holderOf, isRunning, Known, nothingKnown, phaseOf, shown, shownSignIn, type SignIn as Held, Target, targetOf } from "./connecting.ts";
+import { cancel, catchUp, change, coolDown, follow, known as knowns, present, reading, rest, start } from "./accounts.ts";
+import { connectCopy, endText, endTitle, pauseWords } from "./connect-copy.ts";
+import { adding, asked, canAdd, canTryAgain, connectable, coolsUntil, dismissed, hidden, holderOf, isRunning, Known, nothingKnown, pausesUntil, phaseOf, shown, shownSignIn, type SignIn as Held, Target, targetOf } from "./connecting.ts";
 import { Logo } from "./logo.ts";
 import { Button } from "./ui/button.ts";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
@@ -133,6 +133,7 @@ const unsentText = { cancel: connectCopy.cancelUnsent, present: connectCopy.show
 const runningWords = ({ step }: Held, { site }: Named): Words => {
   switch (step._tag) {
     case "Waiting":
+      if (step.pause !== null) return pauseWords(step.pause, site);
       return { title: connectCopy.waitingTitle(site), text: step.closesItself ? connectCopy.closesText(site) : connectCopy.closeText(site) };
     case "Checking":
       return { title: connectCopy.checkingTitle, text: connectCopy.checkingText };
@@ -165,6 +166,7 @@ export const SignIn = Html.component({
     Subscription.make("reading", Stream.drain(reading)),
     ...(known.behind ? [Subscription.make("behind", Stream.drain(Stream.fromEffect(catchUp)))] : []),
     ...known.signIns.flatMap((held) => (held.attempt === null || phaseOf(held) === undefined ? [] : [Subscription.make("follow", held.attempt, (attempt) => Stream.drain(Stream.fromEffect(follow(attempt))))])),
+    ...[...new Set(known.signIns.flatMap((held) => pausesUntil(held) ?? []))].map((until) => Subscription.make("pausing", until, (until) => Stream.drain(Stream.fromEffect(rest(until))))),
     ...known.signIns.flatMap((held) => (coolsUntil(held) === null ? [] : [Subscription.make("cooling", [held.integration, held.account ?? ""], ([integration, account]) => Stream.drain(Stream.fromEffect(coolDown({ integration, account: account === "" ? null : account }))))])),
   ],
   view: (h, { known, drawn }) => {

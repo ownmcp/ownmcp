@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ConnectPhase } from "@ownmcp/contracts/connect";
 import type { AccountState } from "@ownmcp/contracts/grant";
 import { DateTime } from "effect";
-import { answered, asked, begun, cancelling, cooled, dismissed, followed, hidden, type Known, noted, nothingKnown, read, refused, shownSignIn, signInFor, startedBetween, type Target, unstarted } from "./connecting.ts";
+import { answered, asked, begun, cancelling, cooled, dismissed, followed, hidden, type Known, noted, nothingKnown, pausesUntil, read, refused, rested, shownSignIn, signInFor, startedBetween, type Target, unstarted } from "./connecting.ts";
 
 const first = "0190f3a0-0000-7000-8000-000000000001";
 
@@ -103,6 +103,15 @@ describe("the sign-ins that the app knows", () => {
     const cooling = followed(running, first, { _tag: "Failure", error: { _tag: "Cooldown", until, untilOrigin: "provider" } });
     for (const later of [begun(cooling, ann, "row"), hidden(asked(cooling, ann, "row"), false), begun(dismissed(cooling, ann), ann, "row")]) expect(seen(later)).toEqual([["ann", first, "Failed"]]);
     expect(signInFor(dismissed(cooling, ann), ann)).toBeNull();
+  });
+
+  test("a pause beside the open window stays over when the engine repeats it, and a longer one begins again", () => {
+    const paused = (known: Known, until: string) => answer(known, { state: "waiting", attempt: first, finish: "close_window", cooldown: { until: DateTime.makeUnsafe(until), untilOrigin: "provider" } });
+    const waitsFor = (known: Known) => known.signIns.map(pausesUntil);
+    const [short, long] = ["2099-12-24T14:05:00.000Z", "2099-12-24T14:30:00.000Z"];
+    const running = paused(listed(nothingKnown, { ann: "signedOut" }, runs(first, "waiting", "ann")), short);
+    const over = rested(running, Date.parse(short));
+    expect([running, over, paused(over, short), paused(over, long)].map(waitsFor)).toEqual([[Date.parse(short)], [null], [null], [Date.parse(long)]]);
   });
 
   test("a dismissed sentence of a site that had to rest offers Try again in its reopened dialog once the time is over", () => {
