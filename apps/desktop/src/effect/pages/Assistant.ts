@@ -2,6 +2,7 @@ import { ConnectRequest } from "@ownmcp/actions/clients";
 import { ClientProfile } from "@ownmcp/actions/registry";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { GrantAccess, GrantSave, Level, Principal } from "@ownmcp/contracts/grant";
+import { defaultProfile } from "@ownmcp/contracts/profile";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -27,6 +28,10 @@ const Shown = Schema.Struct({ profile: ListedProfile, standing: Standing, client
 
 type Shown = typeof Shown.Type;
 
+export const Leaves = Schema.Struct({ client: ConnectRequest.fields.client, ended: Schema.Boolean });
+
+const leavesOf = ({ profile, client }: Shown) => (client === null || profile.id === defaultProfile ? null : { client, ended: profile.disconnected === true });
+
 const AssistantMessage = UiSchema.TaggedEnum({
   Read: { shown: Shown, at: Schema.Number },
   Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
@@ -44,9 +49,11 @@ const AssistantMessage = UiSchema.TaggedEnum({
 });
 
 const AssistantEvents = UiSchema.TaggedEnum({
-  Named: { label: Schema.NullOr(Schema.String) },
+  Named: { label: Schema.NullOr(Schema.String), leaves: Schema.NullOr(Leaves) },
   AskedConnect: { client: ConnectRequest.fields.client, profile: Schema.String },
 });
+
+const namedIn = (shown: Shown | null) => (shown === null ? { label: null, leaves: null } : { label: nameOf(shown.profile), leaves: leavesOf(shown) });
 
 const profileIn = (profiles: ReadonlyArray<ListedProfile>, id: string) => {
   const found = profiles.find((held) => held.id === id);
@@ -92,7 +99,11 @@ const actionsOff = (count: number) => (count === 1 ? "1 action off" : `${count} 
 
 const AccessView = Schema.Struct({ draft: DraftModel, accounts: Snapshot.fields.accounts, offered: Snapshot.fields.offered, changed: Changed });
 
-const lost = (name: string): { readonly [standing in Standing]?: string } => ({ needsSetup: `${name} still looks for an earlier OwnMCP on this device`, disconnected: `${name} is disconnected` });
+const lost = ({ profile, standing }: Shown) => {
+  const name = nameOf(profile);
+  if (profile.disconnected === true) return `${name} is disconnected`;
+  return standing === "needsSetup" ? `${name} still looks for an earlier OwnMCP on this device` : undefined;
+};
 
 export const AssistantNoDeps = Html.component({
   name: "Assistant",
@@ -116,13 +127,13 @@ export const AssistantNoDeps = Html.component({
   update: ($, message) => {
     const { access, shown: held } = $.model;
     return AssistantMessage.match(message, {
-      Read: ({ shown, at }) => $.evolve({ shown, failure: null, unread: null, now: at }).emit(AssistantEvents.Named({ label: nameOf(shown.profile) })),
-      Failed: ({ failure, at }) => $.evolve({ unread: failure, now: at }).emit(AssistantEvents.Named({ label: held === null ? null : nameOf(held.profile) })),
+      Read: ({ shown, at }) => $.evolve({ shown, failure: null, unread: null, now: at }).emit(AssistantEvents.Named(namedIn(shown))),
+      Failed: ({ failure, at }) => $.evolve({ unread: failure, now: at }).emit(AssistantEvents.Named(namedIn(held))),
       Toggled: ({ desktopControl }) => ($.props.principal.entry === "stdio" ? $.evolve({ pending: true }).run(GroupClient.make({ id: $.props.principal.profile, desktopControl })) : $),
       Grouped: ({ profile, failure, at }) =>
         profile === null || held === null
           ? $.evolve({ failure, unread: null, pending: false, now: at })
-          : $.evolve({ shown: { ...held, profile: { ...held.profile, ...profile } }, failure: null, unread: null, pending: false, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
+          : $.evolve({ shown: { ...held, profile: { ...held.profile, ...profile } }, failure: null, unread: null, pending: false, now: at }).emit(AssistantEvents.Named(namedIn({ ...held, profile: { ...held.profile, ...profile } }))),
       AccessRead: ({ snapshot }) => $.evolve({ access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered }, accessFailure: null, accessUnread: null }),
       AccessFailed: ({ failure }) => $.evolve({ accessUnread: failure }),
       ChangedMenu: ({ open }) => $.evolve({ menuOpen: open }),
@@ -176,7 +187,7 @@ export const AssistantNoDeps = Html.component({
           Button(h, { props: { disabled: model.saving }, onPress: AssistantMessage.SaveRequested() }).children("Save"),
         )
       : null;
-    const reason = shown === null ? undefined : lost(nameOf(shown.profile))[shown.standing];
+    const reason = shown === null ? undefined : lost(shown);
     const notice =
       shown === null || reason === undefined
         ? null
