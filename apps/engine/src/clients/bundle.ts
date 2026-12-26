@@ -5,7 +5,7 @@ import type { StorageFull } from "@ownmcp/mirror/storage-authority";
 import { Effect, Option, Schema } from "effect";
 import { version } from "../version.ts";
 import { failureAt, stage } from "./files.ts";
-import icon from "./icon.png" with { type: "file" };
+import icon from "./icon.json" with { type: "json" };
 
 export const extensionId = "local.mcpb.ownmcp.ownmcp";
 
@@ -66,7 +66,7 @@ const archiveOf = (members: ReadonlyArray<Member>) => {
 export const bundleOf = (launch: Launch, system: System) =>
   archiveOf([
     { name: "manifest.json", content: Buffer.from(JSON.stringify(manifestOf(launch, system), null, 2)) },
-    { name: iconName, content: fs.readFileSync(icon) },
+    { name: iconName, content: Buffer.from(icon.png, "base64") },
   ]);
 
 const Manifest = Schema.fromJsonString(Schema.Struct({ server: Schema.Struct({ mcp_config: Schema.Struct({ command: Schema.String, args: Schema.optionalKey(Schema.Array(Schema.String)) }) }) }));
