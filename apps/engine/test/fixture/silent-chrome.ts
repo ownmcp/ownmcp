@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
 import path from "node:path";
 import { type Clock, Duration, Effect, Layer, Logger, ManagedRuntime } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import { holdersOf, processTable } from "../../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../../packages/browser/profile.ts";
 import { stopSteps } from "../../../../packages/browser/supervisor.ts";
+import { removeOnceReleased } from "../../../../packages/browser/test/removal.ts";
 import { alive } from "../../../../packages/browser/test/support.ts";
 import { chromeBrowser, connectEngineAt } from "../connect-engine.ts";
 import { scratch } from "../harness.ts";
@@ -188,7 +188,7 @@ describe.skipIf(process.platform === "darwin")("a Chrome that needs its time", (
     const [folder = ""] = foldersIn(world.root);
     await callAction(world.engine.target, "account pause", { account });
     await world.resting();
-    rmSync(accountLayout(world.root, folder).root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await removeOnceReleased(accountLayout(world.root, folder).root);
     expect(await slowlyChecked(world, time, await world.engine.start({ account }))).toEqual({ end: expect.objectContaining({ state: "connected" }), started: 2 });
   }, 120_000);
 
