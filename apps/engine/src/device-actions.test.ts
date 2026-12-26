@@ -2,12 +2,11 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { Connected, Undone } from "@ownmcp/actions/clients";
-import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Result } from "effect";
-import { RpcClient, RpcServer } from "effect/rpc";
+import { type Client, connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { noEdit } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
@@ -16,15 +15,6 @@ import { ClientConfigurator, type Configurator } from "./clients/configurator.ts
 import { DeviceActivity, layerDeviceActivity } from "./device-activity.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner, stdio } from "./profiles.ts";
 import { ShellControl } from "./supervised.ts";
-
-const connected = Effect.gen(function* () {
-  const onRequest = yield* wholeWrite(actions);
-  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
-  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
-  return client;
-});
-
-type Client = Effect.Success<typeof connected>;
 
 const step = { kind: "add" as const, key: "mcp_servers.ownmcp", entry: "secret-entry-text", after: "Restart the program." };
 

@@ -2,13 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { accountLayout } from "@ownmcp/browser/profile";
-import { accountConnect, accountList, actions, wholeWrite } from "@ownmcp/actions/registry";
+import { accountConnect, accountList } from "@ownmcp/actions/registry";
 import type { AccountConnectRequest, ConnectPhase } from "@ownmcp/contracts/connect";
 import { LimitShown } from "@ownmcp/contracts/settings";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { ready, unavailable } from "@ownmcp/mirror/credential";
 import { Context, Effect, Exit, Layer, Logger, Result, Schema, Scope } from "effect";
-import { RpcClient, RpcServer } from "effect/rpc";
+import { connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { type ConnectEngine, connectedAs, connectEngineAt, type ConnectOptions, enrolmentWith, heldClock, type Reply, scriptedBrowser, type ScriptedBrowser, stableChrome } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
@@ -1170,13 +1170,6 @@ describe("a disk that is full", () => {
 });
 
 const everyForm: ReadonlyArray<AccountConnectRequest> = [{ integration }, { form: "start", account: "a" }, ...(["follow", "present", "cancel"] as const).map((form) => ({ form, attempt: Bun.randomUUIDv7() }))];
-
-const connected = Effect.gen(function* () {
-  const onRequest = yield* wholeWrite(actions);
-  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
-  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
-  return client;
-});
 
 describe("an assistant", () => {
   test("gets GrantDenied for every form of account connect, and neither account list nor its tools show it a running attempt", async () => {

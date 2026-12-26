@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import { errorMeta } from "@ownmcp/contracts/errors";
 import { Observation } from "@ownmcp/contracts/result";
 import type { Grant } from "@ownmcp/contracts/grant";
@@ -12,7 +11,7 @@ import { continuationOf } from "@ownmcp/format/replay";
 import { search, type SearchRequest } from "@ownmcp/mirror/search";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { Clock, Context, Deferred, Effect, Fiber, Layer, Result, Schema, type Scope } from "effect";
-import { RpcClient, RpcServer } from "effect/rpc";
+import { connected } from "../test/actions-client.ts";
 import { layerNoPlatform, mirrorIn } from "../test/admission-seams.ts";
 import { regranted } from "../test/grants.ts";
 import { type Enrolled, layerAccounts } from "./accounts.ts";
@@ -97,13 +96,6 @@ const decodeObservation = Schema.decodeUnknownSync(Observation);
 
 const decodeError = Schema.decodeUnknownSync(Schema.Struct({ class: Schema.String, details: Schema.optionalKey(Schema.Struct({ paths: Schema.Array(Schema.String) })) }));
 
-const rpcClient = Effect.gen(function* () {
-  const onRequest = yield* wholeWrite(actions);
-  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
-  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
-  return client;
-});
-
 const legacySite = (reads: Array<string>) =>
   fixtureSite((request) => {
     if (request.operation !== "getConversation") return undefined;
@@ -165,7 +157,7 @@ const composedWith = ({ accounts = ["a"], seeded = false, platform = (root) => p
   const toolbox = yield* makeToolbox({ tools: [...tools.values()] });
   const front: Front = { identity: { name: "test", version: "1.0.0" }, catalog: toolbox.catalog, dispatcher: { dispatch: (call) => Effect.provideService(toolbox.dispatcher.dispatch(call), Principal, profile) } };
   const mcp = (name: string, args: Schema.JsonObject) => Effect.promise(() => mcpCall(front, name, args));
-  const client = yield* Effect.provide(rpcClient, layerActionsFor(owner).pipe(Layer.provide(Layer.merge(layerNoPlatform, Layer.succeedContext(services)))));
+  const client = yield* Effect.provide(connected, layerActionsFor(owner).pipe(Layer.provide(Layer.merge(layerNoPlatform, Layer.succeedContext(services)))));
   const toolCall = (payload: Parameters<typeof client["tool call"]>[0]) =>
     Effect.map(Effect.result(client["tool call"](payload)), (result): Reply =>
       Result.isSuccess(result) ? { observation: result.success.observation } : { error: result.failure._tag, paths: "paths" in result.failure ? result.failure.paths : undefined },

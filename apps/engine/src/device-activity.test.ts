@@ -3,9 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AttemptedBy } from "@ownmcp/contracts/device-activity";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import { Clock, Deferred, Effect, Fiber, Layer, Logger, Result } from "effect";
-import { RpcClient, RpcServer } from "effect/rpc";
+import { type Client, connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { heldClock } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
@@ -124,14 +123,7 @@ describe("the record of device changes", () => {
   });
 });
 
-const connected = Effect.gen(function* () {
-  const onRequest = yield* wholeWrite(actions);
-  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
-  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
-  return client;
-});
-
-const answeredAs = <A>(principal: ActionCaller, ask: (client: Effect.Success<typeof connected>) => Effect.Effect<A>) =>
+const answeredAs = <A>(principal: ActionCaller, ask: (client: Client) => Effect.Effect<A>) =>
   Effect.runPromise(
     Effect.scoped(Effect.flatMap(connected, ask)).pipe(Effect.provide(layerActionsFor(principal).pipe(Layer.provide(Layer.merge(layerNoPlatform, layerDeviceActivity(fresh())))))),
   );
