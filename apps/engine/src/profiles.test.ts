@@ -127,7 +127,7 @@ describe("grant storage", () => {
       const profiles = yield* Profiles;
       return { checked: yield* grantsOf(profiles), saved: (yield* profiles.access(stdio("work"))).grant };
     });
-    const ended = await opened(file, Effect.andThen(Effect.flatMap(Profiles, ({ disconnect }) => disconnect({ program: "claude-code", entries: { "claude-code": "work" }, withOthers: false }, gone)), rights));
+    const ended = await opened(file, Effect.andThen(Effect.flatMap(Profiles, ({ disconnect }) => disconnect({ program: "claude-code", entries: { "claude-code": ["work"] }, withOthers: false }, gone)), rights));
     const restarted = await opened(file, rights);
     const again = await opened(file, Effect.andThen(Effect.flatMap(Profiles, ({ open }) => open("work", "claude-code")), rights));
     const without = { checked: { default: closedGrant(stdio("default")), work: closedGrant(stdio("work")) }, saved: granted("work") };
@@ -417,7 +417,7 @@ describe("grant storage", () => {
       Effect.gen(function* () {
         const profiles = yield* Profiles;
         const trial = yield* profiles.trying("work", "claude-code");
-        yield* profiles.disconnect({ program: "codex-cli", entries: { "codex-cli": "work" }, withOthers: true }, gone);
+        yield* profiles.disconnect({ program: "codex-cli", entries: { "codex-cli": ["work"] }, withOthers: true }, gone);
         return { outcome: tagOf(yield* Effect.result(trial((ready) => ready, () => true))), profiles: (yield* stateIn).profiles };
       }),
     );

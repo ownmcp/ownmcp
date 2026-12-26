@@ -972,7 +972,7 @@ describe.each([["TOML", "codex-cli"], ["JSON", "claude-desktop"]] as const)("a %
       undone: [byHand, byHand],
       kept: text,
       absent: "already_absent",
-      beside: ["client_managed", "existing_file"],
+      beside: ["client_managed", "extensions" in client.systems[system] ? "extension" : "existing_file"],
       connected: "applied",
       again: "removed",
       leftovers: [],

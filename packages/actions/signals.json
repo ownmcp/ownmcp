@@ -30,6 +30,11 @@
     "signal": "%LOCALAPPDATA%\\AnthropicClaude\\claude.exe"
   },
   {
+    "client": "claude-desktop",
+    "system": "win32",
+    "signal": "%LOCALAPPDATA%\\Packages\\Claude_pzs8sxrjxfjjc"
+  },
+  {
     "client": "claude-code",
     "system": "darwin",
     "signal": "/opt/homebrew/bin/claude"

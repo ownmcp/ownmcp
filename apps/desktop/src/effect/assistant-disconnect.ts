@@ -35,6 +35,7 @@ const copy = {
   left: "Left over",
   leftText: {
     there: (name: string) => `The entry for OwnMCP in the settings of ${name}.`,
+    extension: (name: string) => `The extension OwnMCP in ${name}.`,
     maybe: (name: string) => `The entry for OwnMCP may still be in the settings of ${name}.`,
     other: (name: string) => `The settings of ${name} have another entry with the name ownmcp. OwnMCP left it as it is. If it starts OwnMCP with another profile, ${name} may still have access.`,
     changed: (name: string) => `The entry for OwnMCP in the settings of ${name}. It was changed, so OwnMCP left it as it is. If it names another profile, ${name} may still have access.`,
@@ -43,6 +44,7 @@ const copy = {
   } satisfies { readonly [entry in Left["entry"]]: (name: string) => string },
   step: "Your step",
   paste: `To remove the entry, copy the text, paste it into ${mac ? "the Terminal app and press Return" : "a terminal and press Enter"}.`,
+  uninstall: (name: string) => `In ${name}, open Settings, then Extensions, and uninstall OwnMCP.`,
   remove: (key: string, file: string) => `Remove ${key} from ${file}.`,
   byHand: "A program with the same name used OwnMCP through a setup by hand in the last 30 days. It may still have access.",
   show: "Show it",
@@ -78,7 +80,7 @@ const facts = <Msg>(h: Html.H<Msg>, label: string, rows: ReadonlyArray<readonly 
 
 const leftRows = (name: string, { entry, step }: Left): ReadonlyArray<readonly [string, string]> => [
   [copy.left, copy.leftText[entry](name)],
-  ...(step === null ? [] : [[copy.step, step.step.command === undefined ? copy.remove(step.step.key, step.destination) : copy.paste] as const]),
+  ...(step === null ? [] : [[copy.step, entry === "extension" ? copy.uninstall(name) : step.step.command === undefined ? copy.remove(step.step.key, step.destination) : copy.paste] as const]),
 ];
 
 const sideEffects = (client: LocalClientId, result: Disconnected) => [...("destination" in result ? affected(result) : []), ...accessEnded(result.alsoDisconnected), ...strayEnded(client, result.closedProfile)];

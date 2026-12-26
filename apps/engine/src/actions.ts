@@ -56,15 +56,15 @@ const programOf = (client: LocalDefinition["id"]) => {
   return definition === undefined ? client : programFor(system, definition);
 };
 
-const entriesIn = ({ profileIn }: Configurator) =>
+const entriesIn = ({ profilesIn }: Configurator) =>
   Effect.map(
     Effect.forEach(
       localClients.filter(({ id }) => programOf(id) === id),
-      (definition) => Effect.map(Effect.result(profileIn(definition)), (named) => [definition.id, named] as const),
+      (definition) => Effect.map(profilesIn(definition), (found) => [definition.id, found] as const),
     ),
     (read) => ({
-      entries: Object.fromEntries(read.map(([program, named]) => [program, Result.getOrUndefined(named)])) satisfies Entries,
-      unread: read.flatMap(([program, named]) => (Result.isFailure(named) ? [program] : [])),
+      entries: Object.fromEntries(read.map(([program, { named }]) => [program, named])) satisfies Entries,
+      unread: read.flatMap(([program, { unread }]) => (unread ? [program] : [])),
     }),
   );
 

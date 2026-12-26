@@ -1,6 +1,7 @@
 import type { Step } from "@ownmcp/actions/clients";
 import { commandLine } from "@ownmcp/actions/reports";
 import type { Html } from "effect/ui/html";
+import type * as View from "effect/ui/View";
 import { Button, buttonVariants } from "./ui/button.ts";
 import { DialogBody, DialogDescription, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
 import { Icon } from "./ui/icon.ts";
@@ -40,7 +41,9 @@ export const header = <Msg>(h: Html.H<Msg>, dialog: DialogParts, title: string, 
       about === null ? null : DialogDescription(h, dialog).class("text-pretty wrap-anywhere").children(about),
     );
 
-export const TextBox = <Msg>(h: Html.H<Msg>, { label, text, unfolded, onToggle }: { readonly label: string; readonly text: string; readonly unfolded: boolean; readonly onToggle: NoInfer<Msg> }) =>
+type Fold<Msg> = { readonly label: string; readonly name: string; readonly unfolded: boolean; readonly onToggle: NoInfer<Msg> };
+
+export const FoldBox = <Msg>(h: Html.H<Msg>, { label, name, unfolded, onToggle }: Fold<Msg>, content: View.Content<NoInfer<Msg>>) =>
   DialogBody(
     h,
     { key: "text", label },
@@ -49,14 +52,19 @@ export const TextBox = <Msg>(h: Html.H<Msg>, { label, text, unfolded, onToggle }
         .class("flex h-10 w-full items-center justify-between px-3 text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset")
         .attrs({ type: "button", "aria-expanded": unfolded ? "true" : "false" })
         .on("click", onToggle)
-        .children(unfolded ? copy.hide : copy.show, Icon(h, unfolded ? ChevronUpIcon : ChevronDownIcon, { class: "text-muted-foreground size-4" })),
-      unfolded
-        ? h.p
-            .key("text")
-            .class("selectable text-muted-foreground px-3 py-2.5 font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere")
-            .children(...text.split(/(?<=[/\\])/u).flatMap((part) => [part, h.wbr]))
-        : null,
+        .children(name, Icon(h, unfolded ? ChevronUpIcon : ChevronDownIcon, { class: "text-muted-foreground size-4" })),
+      unfolded ? content : null,
     ),
+  );
+
+export const TextBox = <Msg>(h: Html.H<Msg>, { text, ...fold }: Omit<Fold<Msg>, "name"> & { readonly text: string }) =>
+  FoldBox(
+    h,
+    { ...fold, name: fold.unfolded ? copy.hide : copy.show },
+    h.p
+      .key("text")
+      .class("selectable text-muted-foreground px-3 py-2.5 font-mono text-xs leading-5 whitespace-pre-wrap wrap-anywhere")
+      .children(...text.split(/(?<=[/\\])/u).flatMap((part) => [part, h.wbr])),
   );
 
 export const copyLine = <Msg>(h: Html.H<Msg>, copied: boolean | null) =>
