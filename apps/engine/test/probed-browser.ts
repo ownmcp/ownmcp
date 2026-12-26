@@ -15,7 +15,7 @@ import { watchingAt } from "../src/witness.ts";
 import { scriptedBrowser } from "./connect-engine.ts";
 import { signedInAs } from "./saved-accounts.ts";
 
-export type PageAnswer = { readonly status: number; readonly body?: string; readonly headers?: Readonly<Record<string, string>> } | { readonly redirect: string } | { readonly cookie: string; readonly header: string };
+export type PageAnswer = { readonly status: number; readonly body?: string; readonly headers?: Readonly<Record<string, string>> } | { readonly redirect: string } | { readonly lost: string } | { readonly cookie: string; readonly header: string };
 
 type Running = { readonly tabs: ReadonlyMap<string, AppChromeTab>; readonly subjects: ReadonlyMap<string, string | undefined> };
 
@@ -37,6 +37,7 @@ export const probedBrowser = (root: string, recipe: CompiledRecipe) => {
         if ("cookie" in answer) return Effect.succeed({ kind: "cookie", name: answer.cookie, header: answer.header, url: request.url });
         requests.push(`${request.method} ${origin === probed ? "" : origin}${new URL(request.url).pathname}`);
         if ("status" in answer) return Effect.succeed({ kind: "reply", status: answer.status, headers: answer.headers ?? {}, body: answer.body ?? "{}" });
+        if ("lost" in answer) return Effect.succeed({ kind: "failed", message: answer.lost });
         const to = new URL(answer.redirect, origin).href;
         return Effect.as(PubSub.publish(events, { method: "Network.requestWillBeSent", sessionId: "s", params: { request: { url: to }, redirectResponse: { url: request.url, status: 302 } } }), { kind: "redirected" });
       };
