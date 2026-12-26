@@ -28,19 +28,20 @@ const scopeIn = (recipe: CompiledRecipe): Person["scope"] => {
   return { recipe: recipe.document.id, origin, selector: parts?.subject ?? "", probe: signInDigest(recipe) };
 };
 
-const personIn = (recipe: CompiledRecipe, reports: Reports, subject: string): Person => ({
+const personIn = (recipe: CompiledRecipe, sameId: ReadonlyArray<string>, reports: Reports, subject: string): Person => ({
   scope: scopeIn(recipe),
+  sameId,
   subject,
   bindings: [...reports].flatMap(([origin, report]) => (report._tag === "Subject" ? [{ origin, subject: report.subject }] : [])),
 });
 
 export const refusedWith = (refusal: SignInRefusal): CatalogError => (refusal._tag === "Denied" ? { _tag: "RequestDenied" } : { _tag: "Cooldown", until: DateTime.makeUnsafe(refusal.until), untilOrigin: refusal.untilOrigin });
 
-export const foundIn = (recipe: CompiledRecipe, reports: Reports): SignInFinding => {
+export const foundIn = (recipe: CompiledRecipe, sameId: ReadonlyArray<string>, reports: Reports): SignInFinding => {
   const report = reports.get(signInOrigin(recipe));
   switch (report?._tag) {
     case "Subject":
-      return { _tag: "Expected", person: personIn(recipe, reports, report.subject) };
+      return { _tag: "Expected", person: personIn(recipe, sameId, reports, report.subject) };
     case "SignedOut":
       return { _tag: "Nobody" };
     case "Checkpoint":

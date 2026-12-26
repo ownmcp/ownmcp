@@ -12,7 +12,7 @@ type Erased = { readonly _tag: "Erased"; readonly connection: number };
 
 export type Account = Connected | Disconnected | Deleting | Erased;
 
-export type AccountEvent = { readonly _tag: "Pause" | "Resume" | "Disconnect" | "Delete" | "Forget" | "Erase" } | { readonly _tag: "Connect" | "SignedOutSeen" | "CheckpointSeen" | "SignedInSeen"; readonly connection: number } | { readonly _tag: "UnauthorizedSeen"; readonly connection: number; readonly at: number };
+export type AccountEvent = { readonly _tag: "Pause" | "Resume" | "Disconnect" | "Delete" | "Forget" | "Erase" | "RecipeReplaced" } | { readonly _tag: "Connect" | "SignedOutSeen" | "CheckpointSeen" | "SignedInSeen"; readonly connection: number } | { readonly _tag: "UnauthorizedSeen"; readonly connection: number; readonly at: number };
 
 export type Step = { readonly _tag: "Moved"; readonly account: Account } | { readonly _tag: "Unchanged"; readonly account: Account } | { readonly _tag: "Refused"; readonly reason: "connected" | "disconnected" | "deleting" | "erased" } | { readonly _tag: "Stale" };
 
@@ -60,6 +60,8 @@ const whileConnected = (account: Connected, event: AccountEvent): Step => {
       return account.checkpoint ? unchanged(account) : moved({ ...account, checkpoint: true });
     case "SignedInSeen":
       return account.unauthorizedAt === undefined ? unchanged(account) : moved({ ...account, unauthorizedAt: undefined });
+    case "RecipeReplaced":
+      return account.signedOut || account.checkpoint || account.unauthorizedAt !== undefined ? moved({ ...account, ...noSigns }) : unchanged(account);
   }
 };
 
@@ -78,6 +80,8 @@ const whileDisconnected = (account: Disconnected, event: AccountEvent): Step => 
       return moved({ ...account, _tag: "Erased" });
     case "Connect":
       return moved({ _tag: "Active", connection: account.connection + 1, ...noSigns });
+    case "RecipeReplaced":
+      return unchanged(account);
     case "SignedOutSeen":
     case "UnauthorizedSeen":
     case "CheckpointSeen":
@@ -94,6 +98,7 @@ const whileDeleting = (account: Deleting, event: AccountEvent): Step => {
       return refused("deleting");
     case "Delete":
     case "Forget":
+    case "RecipeReplaced":
       return unchanged(account);
     case "Erase":
       return moved({ ...account, _tag: "Erased" });

@@ -16,6 +16,7 @@ import { checkStyleSheet, compileTemplate, ViewRejected } from "./view.ts";
 export const formatName = "ownmcp.recipe";
 export const formatVersion = 1;
 export const reservedInputNames: ReadonlyArray<string> = ["intentId", "repeatOf", "fresh"];
+const reservedToolPrefix = "ownmcp_";
 
 const Name = Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_]{0,63}$/u));
 const ToolName = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,63}$/u));
@@ -772,6 +773,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
 
   const cachedReads = new Map<string, { readonly tool: string; readonly template: string }>();
   for (const [tool, { task, inputDependent = [], aliases = {} }] of Object.entries(document.tools)) {
+    if (tool.startsWith(reservedToolPrefix)) refuse(["tools", tool], `${tool} starts with ${reservedToolPrefix}, which is reserved for the actions of OwnMCP itself`);
     const roles = rolesOf(task);
     const fields = new Set(roles.flatMap(([, id]) => Object.keys(propertiesOf(own(document.operations, id)?.input))));
     for (const [alias, field] of Object.entries(aliases)) {

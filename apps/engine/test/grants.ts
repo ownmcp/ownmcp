@@ -1,8 +1,16 @@
-import type { Grant, GrantEdit } from "@ownmcp/contracts/grant";
-import { Effect } from "effect";
-import { Profiles } from "../src/profiles.ts";
+import { type Grant, GrantAccess, type GrantEdit } from "@ownmcp/contracts/grant";
+import { Effect, Schema } from "effect";
+import { Profiles, stdio } from "../src/profiles.ts";
+import { callAction } from "./platform-engine.ts";
 
 export const noEdit: GrantEdit = { accepted: [], removed: [] };
+
+const decodeAccess = Schema.decodeUnknownSync(GrantAccess);
+
+export const savedNewTools = async (target: Parameters<typeof callAction>[0], newTools: Grant["newTools"]) => {
+  const { grant, revision } = decodeAccess(await callAction(target, "client access", { principal: stdio("default") }));
+  return decodeAccess(await callAction(target, "client grant", { grant: { ...grant, newTools }, expectedRevision: revision, edit: noEdit })).grant.newTools;
+};
 
 export const regranted = (grant: Grant) =>
   Effect.flatMap(Profiles, (profiles) =>

@@ -27,7 +27,7 @@ const probe = {
 const fixed = { "operations.session": probe, "auth.derived": { csrf: { cookie: "csrf", transform: "unquote" }, trace: { cookie: "trace", transform: "raw" } } };
 
 const scopeIn = (recipe: CompiledRecipe) => {
-  const finding = foundIn(recipe, new Map([[signInOrigin(recipe), { _tag: "Subject", subject: "ann" }]]));
+  const finding = foundIn(recipe, [], new Map([[signInOrigin(recipe), { _tag: "Subject", subject: "ann" }]]));
   if (finding._tag !== "Expected") throw new Error(`The finding is ${finding._tag}.`);
   return finding.person.scope;
 };
@@ -37,7 +37,7 @@ const digestWith = (edits: Parameters<typeof siteRecipeWith>[0]) => scopeIn(site
 test("the wait after a 429 names the site as the source of its time only if the site gave the time", () => {
   const recipe = siteRecipeWith(fixed);
   const until = Date.parse("2026-12-24T12:00:00.000Z");
-  const errors = (["provider", "core"] as const).map((untilOrigin) => foundIn(recipe, new Map([[signInOrigin(recipe), { _tag: "Throttled", until, untilOrigin }]])));
+  const errors = (["provider", "core"] as const).map((untilOrigin) => foundIn(recipe, [], new Map([[signInOrigin(recipe), { _tag: "Throttled", until, untilOrigin }]])));
   expect(errors).toEqual((["provider", "core"] as const).map((untilOrigin) => ({ _tag: "Unknown", error: { _tag: "Cooldown", until: DateTime.makeUnsafe(until), untilOrigin } })));
 });
 

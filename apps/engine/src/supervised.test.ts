@@ -38,8 +38,14 @@ test("a supervised daemon reports its endpoint, answers each ping and stops when
 });
 
 const exchange = async (child: Bun.Subprocess<"pipe", "pipe", "ignore">, env: Record<string, string>) => {
-  const next = lines(child.stdout);
-  const ready = await within(next(), 30_000, "The ready line");
+  const read = lines(child.stdout);
+  const next = async () => {
+    for (;;) {
+      const line = await read();
+      if (line?.startsWith("{") !== true) return line;
+    }
+  };
+  const ready = await within(read(), 30_000, "The ready line");
   expect(ready).toStartWith("ready ");
   if (process.platform === "darwin") expect(ready?.slice("ready ".length)).toStartWith(env.HOME ?? "");
   for (const _ of [1, 2]) {

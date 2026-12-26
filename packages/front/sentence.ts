@@ -51,6 +51,7 @@ const viewSentences: Sentences = {
   AccountIdentityUnverified: assistantKnows,
   AccountLimitReached: assistantKnows,
   BrowserMissing: assistantKnows,
+  IntegrationUnavailable: assistantKnows,
   ReceiptUnavailable: assistantKnows,
 };
 

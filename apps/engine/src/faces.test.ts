@@ -133,12 +133,13 @@ const errorClass = (result: { readonly _meta?: unknown }) => (result._meta as { 
 const reads = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true };
 
 describe("one action on every face", () => {
-  test("status show returns the same value through the RPC client, the command line and the MCP tool", async () => {
+  test("status show returns the same value through the RPC client and the command line, and leaves the registry out of the MCP tool", async () => {
     const shell = await desktop();
     const viaRpc = await within(Effect.runPromise(shell.client["status show"]({})));
     const viaCli = await cli(shell.env, ["status", "show", "--json"]);
     const viaMcp = await within((await mcp(shell.env)).callTool({ name: "ownmcp_status_show", arguments: {} }));
-    expect({ viaRpc, viaCli: JSON.parse(viaCli.stdout), exitCode: viaCli.exitCode, viaMcp: viaMcp.structuredContent }).toEqual({ viaRpc: { version }, viaCli: { version }, exitCode: 0, viaMcp: { version } });
+    const status = { version, registry: { integrations: [] } };
+    expect({ viaRpc, viaCli: JSON.parse(viaCli.stdout), exitCode: viaCli.exitCode, viaMcp: viaMcp.structuredContent }).toEqual({ viaRpc: status, viaCli: status, exitCode: 0, viaMcp: { version } });
   });
 
   test("settings set takes its input from flags, from a file and from standard input, and each write reaches the shell", async () => {
@@ -238,7 +239,7 @@ describe("one action on every face", () => {
     const described = JSON.parse((await cli(shell.env, ["schema", "--action", "settings set", "--json"])).stdout);
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => [tool.name, tool.annotations]);
     expect({ names, described: [described.name, described.effect, described.input.required, described.input.additionalProperties], listed }).toEqual({
-      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "client detect", "client setup", "client connect", "client undo", "account list", "account pause", "account resume", "account disconnect", "account connect", "account delete-data", "integration list", "integration actions", "attempt show", "attempt list", "tool call", "catalog list", "catalog call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "settings export", "settings import", "activity list", "activity device", "activity writes", "storage show", "storage check", "storage reclaim", "storage renew"] },
+      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "client detect", "client setup", "client connect", "client undo", "account list", "account pause", "account resume", "account disconnect", "account connect", "account delete-data", "integration list", "integration refresh", "integration actions", "attempt show", "attempt list", "tool call", "catalog list", "catalog call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "settings export", "settings import", "activity list", "activity device", "activity writes", "storage show", "storage check", "storage reclaim", "storage renew"] },
       described: ["settings set", "write", ["autostart"], false],
       listed: [
         ["ownmcp_schema", reads],
