@@ -143,6 +143,59 @@ describe("account connect with Chrome", () => {
     expect({ ended, starts: watch.watched().length - starts, answer: await call("whoami", account) }).toEqual({ ended: "connected", starts: 0, answer: expect.objectContaining({ result: { id: "a" } }) });
   }, 120_000);
 
+  test("keeps a new sign-in of an added account and of a repaired one when Chrome is killed right after it is connected", async () => {
+    const { added, call, engine, signsIn, watch } = await worldOf("killed");
+    const running = () => watch.watched().filter(({ stopped }) => !stopped);
+    const killed = () => {
+      for (const { pid } of running()) process.kill(pid, "SIGKILL");
+    };
+    const { account } = await added();
+    killed();
+    const afterAdding = await call("whoami", account);
+    const reading = running().at(-1);
+    const page = reading?.made[0];
+    if (reading === undefined || page === undefined) throw new Error("No Chrome reads for the account.");
+    const signedOut = await evaluateIn({ generation: reading, page }, `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`);
+    const { end } = await signsIn(await engine.start({ account }), "a");
+    killed();
+    const answer = { result: { id: "a" }, observation: expect.anything() };
+    expect({ afterAdding, signedOut, ended: stateOf(end), afterRepair: await call("whoami", account) }).toEqual({ afterAdding: answer, signedOut: 204, ended: "connected", afterRepair: answer });
+  }, 120_000);
+
+  test.skipIf(process.platform !== "darwin")("does not connect when Chrome is killed at its end after the window, and connects at the next try, for a new account and for a repaired one", async () => {
+    const site = await siteRunning();
+    let kills = false;
+    const around: Instrument = (_, chrome) =>
+      Effect.as(
+        Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (kills) process.kill(chrome.pid, "SIGKILL");
+            kills = false;
+          }),
+        ),
+        chrome,
+      );
+    const { call, closes, engine, signsIn, watch, windowOf } = await worldAt("killed-end", site.origin, undefined, { around });
+    const twice = async (target: Parameters<ConnectEngine["start"]>[0]) => {
+      const attempt = await engine.start(target);
+      const at = await windowOf(attempt);
+      await evaluateIn(at, signedInAs("a"));
+      kills = true;
+      const first = stateOf(await closes(attempt, at));
+      return { first, second: (await signsIn(await engine.start(target), "a")).end };
+    };
+    const adding = await twice({ integration });
+    if (!("account" in adding.second)) throw new Error(`The account did not connect: ${JSON.stringify(adding.second)}.`);
+    const { account } = adding.second;
+    await call("whoami", account);
+    const reading = watch.watched().at(-1);
+    const page = reading?.made[0];
+    if (reading === undefined || page === undefined) throw new Error("No Chrome reads for the account.");
+    await evaluateIn({ generation: reading, page }, `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`);
+    const repairing = await twice({ account });
+    expect({ adding: [adding.first, stateOf(adding.second)], repairing: [repairing.first, stateOf(repairing.second)], answer: await call("whoami", account) }).toEqual({ adding: ["cancelled", "connected"], repairing: ["cancelled", "connected"], answer: { result: { id: "a" }, observation: expect.anything() } });
+  }, 120_000);
+
   test("knows the person again in a new session with another cookie value, although the probe sends that value", async () => {
     const recipe = siteRecipeWith({ "operations.session.request": { headers: { "x-csrf-token": "{csrf}" }, slots: { csrf: { from: "auth", value: "csrf" } } } });
     const { root, added, call, engine, watch } = await worldOf("session", new Map([[integration, recipe]]));
@@ -553,6 +606,29 @@ describe("a sign-in that the engine notices", () => {
     });
     expect(seen).toEqual({ loads: 1, asked: true, kept: true, reply: expect.objectContaining({ state: "waiting", finish: "automatic" }) });
   }, 300_000);
+
+  test.skipIf(process.platform !== "darwin")("waits after its window for a call of the account that still runs: the call gets its answer, and the account connects", async () => {
+    const seen = await behindFront(async (front) => {
+      const world = await worldAt("running-call", frontOrigin);
+      const { account } = await world.added();
+      await signedOutIn(world, account);
+      const attempt = await world.engine.start({ account });
+      const at = await world.windowOf(attempt);
+      await evaluateIn(at, signedInAs("a"));
+      const { rule, reachedBy, release } = heldOnce((method, url) => method === "GET" && url.pathname === "/api/conversations/c-1");
+      return front.during(rule, async () => {
+        const answer = world.call("get_conversation", account, { id: "c-1" });
+        await reachedBy(answer);
+        const ending = world.closes(attempt, at);
+        await settles(async () => stateOf(await world.engine.follow(attempt)) === "checking", "The check after the window");
+        await Bun.sleep(2_000);
+        const during = stateOf(await world.engine.follow(attempt));
+        release();
+        return { during, answer: await answer, end: stateOf(await ending) };
+      });
+    });
+    expect(seen).toEqual({ during: "checking", answer: { result: expect.objectContaining({ id: "c-1" }), observation: expect.anything() }, end: "connected" });
+  }, 120_000);
 
   test("is still there after a stop of the engine during the check, and the next call answers without a new sign-in", async () => {
     const seen = await behindFront(async (front) => {
