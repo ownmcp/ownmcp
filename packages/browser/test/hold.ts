@@ -26,23 +26,23 @@ const control = process.platform === "win32" ? native() : posix();
 export const { suspend, resume } = control;
 
 const listed = async () => {
-  if (process.platform !== "darwin") return (await Effect.runPromise(processTable())).map(({ pid, parent, args = [] }) => ({ pid, parent, line: args.join(" ") }));
+  if (process.platform !== "darwin") return (await Effect.runPromise(processTable())).map(({ pid, parent, created, args = [] }) => ({ pid, parent, since: process.platform === "win32" ? Number(created) : 0, line: args.join(" ") }));
   const listing = await new Response(Bun.spawn(["ps", "-axww", "-o", "pid=,ppid=,command="], { stdout: "pipe" }).stdout).text();
   return listing.split("\n").flatMap((row) => {
     const [, pid, parent, line = ""] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(row) ?? [];
-    return pid === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), line }];
+    return pid === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), since: 0, line }];
   });
 };
 
 export const processesOf = async (chrome: number) => {
   const rows = await listed();
-  const family = new Set([chrome]);
+  const family = new Map(rows.flatMap(({ pid, since }) => (pid === chrome ? [[pid, since] as const] : [])));
   for (let size = 0; size !== family.size; ) {
     size = family.size;
-    for (const { pid, parent } of rows) if (parent !== undefined && family.has(parent)) family.add(pid);
+    for (const { pid, parent = -1, since } of rows) if (since >= (family.get(parent) ?? Infinity)) family.set(pid, since);
   }
   const having = (...parts: ReadonlyArray<string>) => rows.filter(({ pid, line }) => family.has(pid) && parts.every((part) => line.includes(part))).map(({ pid }) => pid);
-  return { all: [...family], network: having("network.mojom.NetworkService"), pages: having("--type=renderer").filter((pid) => !having("--extension-process").includes(pid)) };
+  return { all: [...family.keys()], network: having("network.mojom.NetworkService"), pages: having("--type=renderer").filter((pid) => !having("--extension-process").includes(pid)) };
 };
 
 export const suspended = (pid: number) =>
