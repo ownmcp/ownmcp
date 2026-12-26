@@ -466,7 +466,7 @@ fn offer(update: &Update) -> (&str, &str, &str) {
     (&update.version, update.download_url.as_str(), &update.signature)
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

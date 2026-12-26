@@ -15,14 +15,31 @@
     { "method": "autostart.set", "params": { "enabled": 1 }, "admitted": false },
     { "method": "autostart.set", "params": { "enabled": true, "extra": 1 }, "admitted": false },
     { "method": "autostart.set", "params": [true], "admitted": false },
-    { "method": "autostart.set", "params": null, "admitted": false }
+    { "method": "autostart.set", "params": null, "admitted": false },
+    { "method": "registry.show", "params": {}, "admitted": true },
+    { "method": "registry.show", "params": null, "admitted": false },
+    { "method": "registry.show", "params": [], "admitted": false },
+    { "method": "registry.show", "params": { "line": 1 }, "admitted": false },
+    { "method": "registry.refresh", "params": {}, "admitted": true },
+    { "method": "registry.refresh", "params": null, "admitted": false },
+    { "method": "registry.refresh", "params": [], "admitted": false },
+    { "method": "registry.refresh", "params": { "line": 1 }, "admitted": false }
   ],
   "replies": [
     { "method": "autostart.show", "params": {}, "shell": { "enabled": true }, "result": { "enabled": true } },
     { "method": "autostart.show", "params": {}, "shell": { "refused": "locked" }, "cause": [{ "_tag": "Fail", "error": { "_tag": "SettingRefused", "reason": "locked" } }] },
     { "method": "autostart.set", "params": { "enabled": true }, "shell": { "enabled": false }, "result": { "enabled": true } },
     { "method": "autostart.set", "params": { "enabled": true }, "shell": { "refused": "locked" }, "cause": [{ "_tag": "Fail", "error": { "_tag": "SettingRefused", "reason": "locked" } }] },
-    { "method": "autostart.set", "params": { "enabled": true }, "shell": { "unreadable": "unreadable" }, "cause": [{ "_tag": "Die", "defect": "unreadable" }] }
+    { "method": "autostart.set", "params": { "enabled": true }, "shell": { "unreadable": "unreadable" }, "cause": [{ "_tag": "Die", "defect": "unreadable" }] },
+    { "method": "registry.show", "params": {}, "shell": { "registry": { "line": 1, "running": false } }, "result": { "line": 1, "running": false } },
+    { "method": "registry.show", "params": {}, "shell": { "registry": { "line": 1, "running": false, "checkedAt": 1798070400000, "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } }, "result": { "line": 1, "running": false, "checkedAt": 1798070400000, "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } },
+    { "method": "registry.show", "params": {}, "shell": { "registry": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "offline", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } }, "result": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "offline", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } },
+    { "method": "registry.show", "params": {}, "shell": { "registry": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "gone", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } }, "result": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "gone", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } },
+    { "method": "registry.show", "params": {}, "shell": { "registry": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "expired", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } }, "result": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "expired", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } },
+    { "method": "registry.show", "params": {}, "shell": { "registry": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "refused", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } }, "result": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "refused", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } },
+    { "method": "registry.show", "params": {}, "shell": { "registry": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "clock", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } }, "result": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "clock", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } },
+    { "method": "registry.show", "params": {}, "shell": { "registry": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "storage", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } }, "result": { "line": 1, "running": false, "checkedAt": 1798070400000, "failure": "storage", "file": { "path": "/data/registry/1/1da3.json", "sha256": "1da3", "length": 41 } } },
+    { "method": "registry.refresh", "params": {}, "shell": { "registry": { "line": 1, "running": false, "failure": "offline" } }, "result": { "line": 1, "running": true, "failure": "offline" } }
   ],
   "malformed": {
     "result": [
@@ -32,7 +49,16 @@
       {},
       { "enabled": true, "extra": 1 },
       null,
-      [true]
+      [true],
+      { "line": 1 },
+      { "running": false },
+      { "line": 1.5, "running": false },
+      { "line": "1", "running": false },
+      { "line": 1, "running": false, "extra": 1 },
+      { "line": 1, "running": false, "checkedAt": 0.5 },
+      { "line": 1, "running": false, "failure": "lost" },
+      { "line": 1, "running": false, "file": { "path": "/data", "sha256": "1da3" } },
+      { "line": 1, "running": false, "file": { "path": "/data", "sha256": "1da3", "length": 41, "content": "" } }
     ],
     "cause": [
       {},

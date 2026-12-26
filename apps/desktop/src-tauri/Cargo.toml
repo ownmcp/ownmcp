@@ -14,6 +14,7 @@ tauri-build.workspace = true
 ownmcp-control.workspace = true
 ownmcp-supervisor.workspace = true
 ownmcp-trust.workspace = true
+reqwest.workspace = true
 rfd = { workspace = true, features = ["common-controls-v6", "gtk3"] }
 semver.workspace = true
 serde.workspace = true
@@ -25,7 +26,7 @@ tauri-plugin-deep-link.workspace = true
 tauri-plugin-single-instance.workspace = true
 tauri-plugin-updater.workspace = true
 log = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["io-util", "net", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
 tough = { workspace = true, features = ["http"] }
 url.workspace = true
 
@@ -51,7 +52,9 @@ png = "=0.18.1"
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+aws-lc-rs.workspace = true
 tauri = { workspace = true, features = ["test"] }
+tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-core-graphics = { workspace = true, features = ["std", "CGEvent", "CGEventTypes"] }
@@ -102,6 +105,11 @@ required-features = ["custom-protocol", "webview-probe"]
 
 [[test]]
 name = "sidebar"
+required-features = ["custom-protocol", "webview-probe"]
+
+[[test]]
+name = "registry"
+harness = false
 required-features = ["custom-protocol", "webview-probe"]
 
 [[test]]

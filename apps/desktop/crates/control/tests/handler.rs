@@ -1,5 +1,8 @@
 use ownmcp_control::generated::{AutostartSetCause, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowParams, AutostartShowResult};
-use ownmcp_control::{Autostart, answer};
+use ownmcp_control::generated::{
+    RegistryRefreshCause, RegistryRefreshParams, RegistryRefreshResult, RegistryShowCause, RegistryShowParams, RegistryShowResult, RegistryState,
+};
+use ownmcp_control::{Autostart, Registry, answer};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -13,6 +16,9 @@ struct Entry {
     unreadable: Option<String>,
     reads: Cell<usize>,
     writes: RefCell<Vec<bool>>,
+    registry: Option<RegistryState>,
+    shows: Cell<usize>,
+    refreshes: Cell<usize>,
 }
 
 impl Autostart for Entry {
@@ -34,9 +40,30 @@ impl Autostart for Entry {
     }
 }
 
+impl Registry for Entry {
+    fn state(&self) -> RegistryState {
+        self.shows.set(self.shows.get() + 1);
+        let state = self.registry.clone().unwrap_or(RegistryState {
+            line: 1,
+            running: false,
+            checked_at: None,
+            failure: None,
+            file: None,
+        });
+        RegistryState {
+            running: state.running || self.refreshes.get() > 0,
+            ..state
+        }
+    }
+
+    fn refresh(&self) {
+        self.refreshes.set(self.refreshes.get() + 1);
+    }
+}
+
 impl Entry {
     fn dispatches(&self) -> usize {
-        self.reads.get() + self.writes.borrow().len()
+        self.reads.get() + self.writes.borrow().len() + self.shows.get() + self.refreshes.get()
     }
 }
 
@@ -45,6 +72,7 @@ struct Shell {
     enabled: Option<bool>,
     refused: Option<String>,
     unreadable: Option<String>,
+    registry: Option<RegistryState>,
 }
 
 #[derive(Deserialize)]
@@ -119,9 +147,15 @@ fn the_shell_dispatches_exactly_the_parameters_that_its_draft_7_roots_admit() {
             answered == refusal(json!(7), -32602)
         };
         assert!(answered_as_recorded, "{} {}: {answered}", case.method, case.params);
+        let admitted = |methods: &[&str]| usize::from(case.admitted && methods.contains(&case.method.as_str()));
         assert_eq!(
-            (entry.reads.get(), entry.writes.borrow().clone()),
-            (usize::from(case.admitted), written),
+            (entry.reads.get(), entry.writes.borrow().clone(), entry.shows.get(), entry.refreshes.get()),
+            (
+                admitted(&["autostart.show", "autostart.set"]),
+                written,
+                admitted(&["registry.show", "registry.refresh"]),
+                admitted(&["registry.refresh"])
+            ),
             "{} {}",
             case.method,
             case.params
@@ -136,6 +170,7 @@ fn the_shell_emits_the_recorded_result_or_cause_under_the_request_id() {
             enabled: Cell::new(case.shell.enabled.unwrap_or_default()),
             refusal: case.shell.refused,
             unreadable: case.shell.unreadable,
+            registry: case.shell.registry,
             ..Entry::default()
         };
         let expected = match (case.result, case.cause) {
@@ -284,6 +319,7 @@ fn the_generated_module_reports_where_its_raw_decode_differs_from_the_draft_7_ro
         accepted,
     } = cases();
     let (show, set) = ("autostart.show", "autostart.set");
+    let (state, refresh) = ("registry.show", "registry.refresh");
     let differences = [
         differs::<AutostartShowParams>("AutostartShowParams", inputs(&admission, show)),
         differs::<AutostartSetParams>("AutostartSetParams", inputs(&admission, set)),
@@ -297,6 +333,12 @@ fn the_generated_module_reports_where_its_raw_decode_differs_from_the_draft_7_ro
             "AutostartSetCause",
             causes(&replies, set).chain(each(&malformed.cause, false)).chain(each(&accepted.cause, true)),
         ),
+        differs::<RegistryShowParams>("RegistryShowParams", inputs(&admission, state)),
+        differs::<RegistryRefreshParams>("RegistryRefreshParams", inputs(&admission, refresh)),
+        differs::<RegistryShowResult>("RegistryShowResult", results(&replies, state).chain(each(&malformed.result, false))),
+        differs::<RegistryRefreshResult>("RegistryRefreshResult", results(&replies, refresh).chain(each(&malformed.result, false))),
+        differs::<RegistryShowCause>("RegistryShowCause", each(&malformed.cause, false).chain(each(&accepted.cause, true))),
+        differs::<RegistryRefreshCause>("RegistryRefreshCause", each(&malformed.cause, false).chain(each(&accepted.cause, true))),
     ]
     .concat();
     let mut diagnostic = std::io::stderr().lock();

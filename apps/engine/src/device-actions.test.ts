@@ -48,7 +48,7 @@ const installation = () => {
   return { profiles, record: path.join(root, "record", "activity.json") };
 };
 
-const shell: ShellControl = { present: true, autostart: Effect.succeed(false), setAutostart: Effect.succeed };
+const shell: ShellControl = { present: true, autostart: Effect.succeed(false), setAutostart: Effect.succeed, registry: Effect.never, refreshRegistry: Effect.never };
 
 const served = <A, E>(place: ReturnType<typeof installation>, program: (client: Client) => Effect.Effect<A, E>, { caller = owner, setup = working }: { readonly caller?: ActionCaller; readonly setup?: Configurator } = {}) =>
   Effect.runPromise(

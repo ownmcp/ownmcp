@@ -20,6 +20,14 @@ impl Autostart for Off {
     }
 }
 
+impl ownmcp_control::Registry for Off {
+    fn state(&self) -> ownmcp_control::generated::RegistryState {
+        unreachable!()
+    }
+
+    fn refresh(&self) {}
+}
+
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {

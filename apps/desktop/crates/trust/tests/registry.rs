@@ -5,7 +5,7 @@ use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, Ed25519
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::stream;
-use ownmcp_trust::{Document, Error, Repository, Store, Wanted, document};
+use ownmcp_trust::{Document, Error, Repository, Store, Wanted, document, key as updater_key};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -589,4 +589,33 @@ fn a_state_without_room_leaves_the_old_one_whole_and_the_next_refresh_passes() {
         assert_eq!(fs::read(device.state()).expect("the old state"), before, "{limit} bytes");
     }
     assert_eq!(device.refresh("registry-news").expect("there is room again"), new(NEWS));
+}
+
+fn update_feed(online: &Signer, version: u64, depth: u64) -> Feed {
+    let minisign = fs::read(fixtures().join("current/targets/updater/minisign.pub")).expect("the updater key of the fixtures");
+    let digest = sha256(&minisign);
+    let updater = json!({ "length": minisign.len(), "hashes": { "sha256": digest }, "custom": { "keyId": "0807060504030201" } });
+    let feed = online.feed_with(1, &json!({ "targets": { "updater/minisign.pub": updater } }));
+    let mut files = HashMap::clone(&feed.0);
+    files.insert("minisign.pub".into(), minisign);
+    let timestamp: Value = serde_json::from_slice(&files["timestamp.json"]).expect("JSON");
+    let mut body = timestamp["signed"].clone();
+    body["version"] = version.into();
+    body["note"] = (0..depth).fold(json!(1), |inner, _| Value::Array(vec![inner]));
+    files.insert("timestamp.json".into(), online.signed::<Timestamp>(&body));
+    Feed(Arc::new(files))
+}
+
+#[test]
+fn an_update_refuses_a_timestamp_that_it_could_not_read_back_and_takes_the_next_one() {
+    let online = Signer::new(Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).expect("a key").as_ref());
+    let (root, device) = (online.root(1), Device::new());
+    let check = |version, depth| block_on(updater_key(&device.store(), &root, update_feed(&online, version, depth), &memory()));
+    let (refused, error) = (1..)
+        .find_map(|depth| Some((depth, check(depth, depth).err()?)))
+        .expect("some depth is too deep");
+    assert!(matches!(error, Error::Unreadable(_)), "{refused} levels: {error}");
+    assert_eq!(versions(&device.state()), [1, refused - 1, 1]);
+    check(refused + 1, 1).expect("the next timestamp verifies");
+    assert_eq!(versions(&device.state()), [1, refused + 1, 1]);
 }

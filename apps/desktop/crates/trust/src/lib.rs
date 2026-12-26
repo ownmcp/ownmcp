@@ -85,6 +85,7 @@ pub enum Error {
     Busy,
     Store(std::io::Error),
     Corrupt(serde_json::Error),
+    Unreadable(serde_json::Error),
     Tough(Box<tough::error::Error>),
     DuplicateKey {
         role: String,
@@ -129,6 +130,7 @@ impl fmt::Display for Error {
             Self::Busy => write!(f, "another process holds the desktop trust store"),
             Self::Store(error) => write!(f, "the desktop trust store cannot be used: {error}"),
             Self::Corrupt(error) => write!(f, "the desktop trust state is not valid JSON: {error}"),
+            Self::Unreadable(error) => write!(f, "the release metadata does not verify: its state cannot be read back: {error}"),
             Self::Tough(error) => write!(f, "the release metadata does not verify: {error}"),
             Self::DuplicateKey { role } => write!(f, "the {role} role lists one public key under two key IDs"),
             Self::KeyForm { keyid } => write!(f, "the public key {keyid} is no plain Ed25519 or P-256 key"),
