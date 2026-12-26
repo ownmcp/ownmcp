@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, settle, test } from "./fixture.ts";
+import { expect, resize, settle, test } from "./fixture.ts";
 import { closing, signOut } from "./shell.ts";
 
 const wide = { width: 1120, height: 720 };
@@ -25,11 +25,6 @@ const shell = (page: Page) => ({
   backdrop: page.locator('[data-slot="sidebar-backdrop"]'),
   dot: page.locator('[data-slot="sidebar-attention"]'),
 });
-
-const resize = async (page: Page, size: { width: number; height: number }) => {
-  await page.setViewportSize(size);
-  await settle(page);
-};
 
 const toggle = async (page: Page) => {
   await shell(page).opener.click();
@@ -498,6 +493,9 @@ test.describe("the edge", () => {
           queueMicrotask(() => callback(performance.now()));
           return 0;
         };
+        draw(function next() {
+          draw(next);
+        });
       });
       await close(page);
       await expect(opener).toHaveAttribute("aria-expanded", "false");

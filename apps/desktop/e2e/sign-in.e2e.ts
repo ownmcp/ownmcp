@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp/contracts/grant";
 import { account, enroll, enter, heldReplies, lists, release, reread, set, sites } from "./accounts.ts";
-import { expect, running, settle, test } from "./fixture.ts";
+import { expect, resize, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
 const alex = (state: AccountState) => account("linkedin-1", "alex-morgan", "linkedin", state);
@@ -1162,7 +1162,7 @@ test.describe("the button of a row", () => {
     };
     const [one, other] = await edges();
     expect(one).toEqual(other);
-    await page.setViewportSize({ width: 390, height: 720 });
+    await resize(page, { width: 390, height: 720 });
     await expect(step("cem-gone")).toBeInViewport({ ratio: 1 });
     expect(await page.locator("[data-location]").evaluate((panel) => panel.scrollWidth - panel.clientWidth)).toBe(0);
   });

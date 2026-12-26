@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { AccountState } from "@ownmcp/contracts/grant";
 import type { CheckedStore } from "@ownmcp/contracts/storage";
 import { account, closeSlowly, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
-import { expect, running, settle, test } from "./fixture.ts";
+import { expect, resize, running, settle, test } from "./fixture.ts";
 import { schedules } from "./schedules.ts";
 
 type Store = CheckedStore["store"];
@@ -428,7 +428,7 @@ test.describe("Start without it", () => {
     await expect(confirm).toBeInViewport({ ratio: 1 });
     const bar = dialog.locator("[data-slot=scroll-area-thumb]");
     await expect(bar).toBeInViewport();
-    await page.setViewportSize({ width: 1120, height: 900 });
+    await resize(page, { width: 1120, height: 900 });
     await expect(bar).toBeHidden();
   });
 });
