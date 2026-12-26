@@ -66,7 +66,7 @@ export const rewritten = (change: (body: Schema.JsonObject) => Schema.JsonObject
   return Response.json(change(body), { status: reply.status });
 };
 
-const frontOver = (origin: string) => {
+export const frontOver = (origin: string) => {
   let rules: ReadonlyArray<Rule> = [];
   const seen: Array<string> = [];
   const server = Bun.serve({

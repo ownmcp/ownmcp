@@ -544,6 +544,7 @@ const transportRoute = (state: State, csrf: CsrfOptions, request: IncomingMessag
     const target = /^\/transport\/([^/]+)$/u.exec(path)?.[1];
     const receipt = /^\/api\/receipts\/([^/]+)$/u.exec(path)?.[1];
     const cookies = cookiesOf(request);
+    if (request.method === "GET" && path === "/") return kept(startPage);
     if (request.method === "GET" && path === "/transport") {
       yield* state.request("page", "transport");
       return kept(document("Transport", "<h1>Transport</h1>"));
