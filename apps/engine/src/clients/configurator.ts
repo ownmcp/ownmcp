@@ -522,12 +522,10 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       const others = [here, ...held.filter(({ entry }) => !startsThis(entry)).map(({ entry }) => (entry === undefined ? "unreadable" : "changed"))];
       const left = (["unreadable", "changed"] as const).find((reason) => others.includes(reason));
       const beside = left === undefined ? {} : { alsoLeft: left };
-      const kept = ours === undefined ? undefined : { ...managed(ours.file, ours.reason, ours.step), ...beside };
-      if (Result.isFailure(undone)) return kept ?? (yield* Effect.fail(undone.failure));
-      const { success } = undone;
-      if (success.state !== "removed" && success.state !== "already_absent") return { ...success, ...beside };
-      if (kept !== undefined) return { ...kept, ...(success.receipt === undefined ? {} : { receipt: success.receipt }) };
-      return left === undefined ? success : yield* Effect.fail(uncertain[left]);
+      const success = Result.getOrUndefined(undone);
+      if (success !== undefined && success.state !== "removed" && success.state !== "already_absent") return { ...success, ...beside };
+      if (ours !== undefined) return { ...managed(ours.file, ours.reason, ours.step), ...(success?.receipt === undefined ? {} : { receipt: success.receipt }), ...beside };
+      return left === undefined || left === here ? yield* Effect.fromResult(undone) : yield* Effect.fail(uncertain[left]);
     });
 
   const reconcileVendor = (operation: Operation, client: LocalClient) =>

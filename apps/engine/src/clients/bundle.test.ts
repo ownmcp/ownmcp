@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { Effect, Option } from "effect";
-import { claudeOn as on, connectIn, definition, destinationIn, extensionPlaces, installationOf, installExtension as install, type Options, outcomeOf, prepareDirectory, type Root, rootIn, undoIn, using } from "../../test/configurator-fixture.ts";
+import { claudeOn as on, connectIn, definition, destinationIn, extensionPlaces, installationOf, installExtension as install, type Options, outcomeOf, prepareDirectory, reconcileIn, type Root, rootIn, undoIn, using } from "../../test/configurator-fixture.ts";
 import { system } from "../system.ts";
 import { bundleIn } from "./bundle.ts";
+import type { Point } from "./configurator.ts";
 import { freshInstallation } from "./installation.ts";
 
 const claude = definition("claude-desktop");
@@ -186,6 +187,26 @@ describe("the extension of OwnMCP in the Claude app", () => {
     const extension = install(where, inExtension);
     const left = ours === "settings" ? { reason: "shared_file", destination: settings } : { reason: "extension", destination: extension };
     expect(await undo(where)).toEqual({ ok: { state: "client_managed", ...left, step: expect.objectContaining({ kind: "remove" }), alsoLeft } });
+  });
+
+  test("that OwnMCP cannot read counts more than a changed entry in the settings file", async () => {
+    const where = rootIn("two-unsure-places");
+    prepareDirectory(where, claude, on);
+    fs.writeFileSync(destinationIn(where, claude, on), JSON.stringify({ mcpServers: { ownmcp: { command: "other" } } }));
+    install(where, "{");
+    expect(await undo(where)).toEqual({ error: { _tag: "ConfigUnreadable" } });
+  });
+
+  test.each([
+    ["changed", JSON.stringify({ server: { mcp_config: { command: "other" } } })],
+    ["unreadable", "{"],
+  ])("that is %s is in the first answer after a disconnect that a crash stopped", async (alsoLeft, manifest) => {
+    const where = rootIn("crash-beside");
+    install(where, manifest);
+    const crash = (point: Point) => (point === "undo:intent" ? Effect.die(new Error("crash")) : Effect.void);
+    await expect(undoIn(where, "claude-desktop", { ...options, reached: crash })).rejects.toThrow("crash");
+    await reconcileIn(where, options);
+    expect(await undo(where)).toEqual({ ok: expect.objectContaining({ state: "unresolved", observed: "absent", alsoLeft }) });
   });
 
   test.skipIf(places.length < 2).each([
