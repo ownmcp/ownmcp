@@ -14,12 +14,12 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: process.env["CI"] !== undefined,
   reporter: "list",
-  use: { baseURL: "http://localhost:4173", trace: { mode: "retain-on-failure", screenshots: false } },
+  use: { baseURL: `http://localhost:${process.env["PREVIEW_PORT"]}`, trace: { mode: "retain-on-failure", screenshots: false } },
   projects: [
     { name: "webkit", testIgnore: macos, use: { ...devices["Desktop Safari"], viewport, userAgent: agents.other } },
     { name: "chromium", testIgnore: macos, use: { ...devices["Desktop Chrome"], viewport, userAgent: agents.other } },
     { name: "webkit-macos", testMatch: macos, use: { ...devices["Desktop Safari"], viewport, userAgent: agents.macos } },
     { name: "chromium-macos", testMatch: macos, use: { ...devices["Desktop Chrome"], viewport, userAgent: agents.macos } },
   ],
-  webServer: { command: "bun run build:gate && bun run preview:gate", url: "http://localhost:4173", reuseExistingServer: false },
+  webServer: { command: "bun run build:gate && bun run preview:gate", wait: { stdout: /localhost:(?<preview_port>\d+)\// } },
 });
