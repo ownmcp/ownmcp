@@ -98,9 +98,9 @@ test("active times come back from Activity, and the other rule keeps its new hou
   await change(0, mondays("09:00", "11:00"));
   const [source] = (await engine.ask("activity list", { account: ada })).changes;
   if (source === undefined) throw new Error("The engine has no change.");
+  await change(1, mondays("14:00", "18:00"));
   await page.goto("/activity");
   const button = page.locator(`[data-entry="settings ${ada} ${source.change}"]`).getByRole("button", { name: "Restore: Changed the active times of Fixture site" });
-  await change(1, mondays("14:00", "18:00"));
   await button.click();
   await expect(page.locator("[data-entry]").first()).toContainText("Restored the active times of Fixture site");
   await expect(button).toHaveCount(0);
