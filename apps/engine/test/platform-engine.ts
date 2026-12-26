@@ -6,6 +6,7 @@ import { BunServices } from "@effect/platform-bun";
 import { type ActionName, actions, type Input } from "@ownmcp/actions/registry";
 import { type Grant, GrantAccess } from "@ownmcp/contracts/grant";
 import { firstConnection } from "@ownmcp/core/account";
+import { ceilings } from "@ownmcp/core/dispatcher";
 import { type Executor, type ExecutorLease, type SessionReply, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
 import { type Journal, makeJournal } from "@ownmcp/core/journal";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
@@ -26,7 +27,7 @@ import { type Enrolment, fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
 import type { ProcessTable } from "../../../packages/browser/profile.ts";
-import type { Generation } from "../../../packages/browser/supervisor.ts";
+import { type Generation, stopSteps } from "../../../packages/browser/supervisor.ts";
 import { FenceStore, journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
 import { boundsIn, type Stores as SettingStores } from "../src/settings.ts";
 import { makeLimitStore } from "@ownmcp/core/limit-store";
@@ -37,6 +38,7 @@ import { SessionTransport } from "../src/session.ts";
 import { ShellControl, SupervisorChannel, supervisorChannelOver } from "../src/supervised.ts";
 import { productToolbox } from "../src/product.ts";
 import { connect, Transport } from "../src/transport.ts";
+import { recipeSource } from "../../../fixtures/site/ports.ts";
 import { type AccountId, makeState, pageSizes } from "../../../fixtures/site/state.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
 import { fileCredentials, keyFile, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
@@ -265,13 +267,13 @@ export const callAction = <Name extends ActionName>(target: Endpoint, name: Name
     ),
   );
 
-export const fixtureRecipe = Result.getOrThrow(validateRecipe(readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"))));
+export const fixtureRecipe = Result.getOrThrow(validateRecipe(new TextEncoder().encode(recipeSource("recipe"))));
 
 export const fixtureLogo = readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "recipe", "icon.svg"), "utf8");
 
 export const integration = "site";
 
-const openText = readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "open", "recipe.json"), "utf8");
+const openText = recipeSource("open");
 
 export const openRecipe = Result.getOrThrow(validateRecipe(new TextEncoder().encode(openText)));
 
@@ -670,9 +672,17 @@ export const shifted = () => {
 
 const longestTimer = 2 ** 31 - 1;
 
+export const pageQuestion = ceilings.timeMs + 5_000;
+
+export const pollOfStop = 50;
+
+const pingEvery = 5_000;
+
+const realTimeOf = (limit: number) => Math.min(500, limit / 30);
+
 export const passing = () => {
   const { clock, move } = movable();
-  const sleepers = new Set<{ readonly limit: number; readonly until: number; readonly arm: () => void }>();
+  const sleepers = new Set<{ readonly limit: number; readonly until: number; readonly since: number; readonly arm: () => void }>();
   const started = new Map<number, number>();
   const sleep = (duration: Duration.Duration) => {
     const limit = Duration.toMillis(duration);
@@ -687,6 +697,7 @@ export const passing = () => {
       const sleeper = {
         limit,
         until,
+        since: performance.now(),
         arm: () => {
           clearTimeout(timer);
           timer = setTimeout(end, Math.max(0, until - clock.currentTimeMillisUnsafe()));
@@ -701,21 +712,48 @@ export const passing = () => {
       });
     });
   };
+  const pending = (limit: number) => [...sleepers].filter((sleeper) => sleeper.limit === limit);
+  const waits = async (limit: number, least = 1, age = 0) => {
+    const deadline = Date.now() + 15_000;
+    while (pending(limit).filter(({ since }) => performance.now() - since >= age).length < least) {
+      if (Date.now() > deadline) throw new Error(`No timer of ${limit} ms was pending for ${Math.round(age)} ms within 15 s.`);
+      await Bun.sleep(10);
+    }
+  };
   const skip = (millis: number) => {
+    const until = clock.currentTimeMillisUnsafe() + millis;
+    if (pending(pageQuestion).some((question) => question.until <= until)) throw new Error("The clock of a page does not skip: this skip would end a question to a page before the page can end its own request.");
     move(millis);
     for (const sleeper of [...sleepers].toSorted((left, right) => left.until - right.until)) sleeper.arm();
   };
-  const pass = async (limit: number, most = 1, by = limit) => {
-    const pending = () => [...sleepers].filter((sleeper) => sleeper.limit === limit).length;
-    const deadline = Date.now() + 15_000;
-    while (pending() === 0) {
-      if (Date.now() > deadline) throw new Error(`No timer of ${limit} ms was pending within 15 s.`);
-      await Bun.sleep(10);
-    }
-    if (pending() > most) throw new Error(`${pending()} timers of ${limit} ms are pending, and the test expects at most ${most}.`);
+  const fired = async (limit: number, by: number) => {
+    const passed = pending(limit).filter(({ until }) => until <= clock.currentTimeMillisUnsafe() + by);
     skip(by);
+    while (passed.some((sleeper) => sleepers.has(sleeper))) await Bun.sleep(1);
   };
-  return { clock: { ...clock, sleep }, pass, skip, started: (limit: number) => started.get(limit) ?? 0 };
+  const pass = async (limit: number, most = 1, by = limit) => {
+    await waits(limit, 1, realTimeOf(limit));
+    const { length } = pending(limit);
+    if (length > most) throw new Error(`${length} timers of ${limit} ms are pending, and the test expects at most ${most}.`);
+    await fired(limit, by);
+  };
+  const passBesidePing = async (limit: typeof pingEvery) => {
+    await waits(limit, 2, realTimeOf(limit));
+    await fired(limit, limit);
+  };
+  const passStopOfHanging = async (chromes = 1) => {
+    for (const step of [stopSteps.close, stopSteps.terminate]) {
+      await waits(pollOfStop, chromes);
+      await fired(pollOfStop, Duration.toMillis(step));
+    }
+  };
+  const passSeconds = async (seconds: number) => {
+    for (let second = 0; second < seconds; second += 1) {
+      skip(1_000);
+      await Bun.sleep(100);
+    }
+  };
+  return { clock: { ...clock, sleep }, pass, passBesidePing, passSeconds, passStopOfHanging, skip, waits, idle: (limit: number) => pending(limit).length === 0, now: () => clock.currentTimeMillisUnsafe(), started: (limit: number) => started.get(limit) ?? 0 };
 };
 
 export const entryProfiles = ["default", "local", "local-user"] as const;

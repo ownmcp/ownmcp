@@ -5,6 +5,7 @@ import { text } from "node:stream/consumers";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import { Clock, Context, Data, Duration, Effect, Exit, FiberSet, Layer, Option, Schema, Scope, Stream } from "effect";
 import { Cookies, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
+import type { Ports } from "./ports.ts";
 import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
 import {
   type AccountId,
@@ -40,12 +41,7 @@ export const streamChunk = 65_536;
 export const streamChunks = 128;
 const listEpoch = 1;
 
-export interface Ports {
-  readonly origin: number;
-  readonly transport: number;
-}
-
-export const fixedPorts: Ports = { origin: 8787, transport: 8788 };
+export { fixedPorts } from "./ports.ts";
 
 export interface CsrfOptions {
   readonly quoted?: boolean;

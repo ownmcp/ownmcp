@@ -1,11 +1,10 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Result } from "effect";
+import { recipeSource } from "../../../fixtures/site/ports.ts";
 
 type Edits = Readonly<Record<string, unknown>>;
 
-const source = readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8");
+const source = recipeSource("recipe");
 
 const isEdits = (value: unknown): value is Edits => typeof value === "object" && value !== null && !Array.isArray(value);
 

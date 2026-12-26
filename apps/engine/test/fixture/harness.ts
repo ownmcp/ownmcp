@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Cause, type Clock, Effect, Exit, Layer, Logger, ManagedRuntime, Result, Schema, SubscriptionRef } from "effect";
+import { recipeSource } from "../../../../fixtures/site/ports.ts";
 import { type CsrfOptions, FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { Operation } from "../../../../fixtures/site/state.ts";
 import { callAction, childEnvironment, childTarget, chromeEnrolment, cliChild, type CommitFailure, enrolled, entryProfiles, errorClassOf, evaluatedIn, type FixtureOptions, fixtureRecipes, grantOver, integration, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, servesFrom, shifted, sourceWith, stdioChild, testEndpoint, watching, withJournal } from "../platform-engine.ts";
@@ -246,7 +247,7 @@ const engineProcessAt = async (root: string, accounts: ReadonlyArray<string>, cl
   }
 };
 
-const recipeText = readFileSync(path.join(import.meta.dir, "..", "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8");
+const recipeText = recipeSource("recipe");
 
 const recipeWith = (part: "auth" | "operations" | "tools", change: (held: Schema.JsonObject) => Schema.JsonObject): CompiledRecipe => {
   const document: unknown = JSON.parse(recipeText);
