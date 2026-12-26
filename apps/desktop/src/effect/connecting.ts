@@ -10,7 +10,7 @@ const Step = Schema.TaggedUnion({
   Starting: {},
   NotStarted: {},
   Opening: { busy: Schema.Boolean },
-  Waiting: { closesItself: Schema.Boolean },
+  Waiting: { closesItself: Schema.Boolean, pause: Schema.NullOr(Schema.Struct({ until: Schema.Number, fromSite: Schema.Boolean, over: Schema.Boolean })) },
   Checking: {},
   Closed: { by: Schema.Literals(["window", "engine"]) },
   Failed: { error: CatalogError, again: Schema.Boolean },
@@ -101,6 +101,16 @@ export const canTryAgain = ({ step }: SignIn) => (step._tag === "Failed" ? step.
 
 export const coolsUntil = ({ step }: SignIn) => (step._tag === "Failed" && step.error._tag === "Cooldown" && !step.again ? DateTime.toEpochMillis(step.error.until) : null);
 
+export const pausesUntil = ({ step }: SignIn) => (step._tag === "Waiting" && step.pause !== null && !step.pause.over ? step.pause.until : null);
+
+export const rested = (known: Known, until: number): Known => ({
+  ...known,
+  signIns: known.signIns.map((held) => {
+    const { step } = held;
+    return step._tag === "Waiting" && step.pause !== null && step.pause.until === until ? { ...held, step: { ...step, pause: { ...step.pause, over: true } } } : held;
+  }),
+});
+
 const closed = (known: Known, account: string | null): Known => (known.screen === null ? known : { ...known, screen: null, left: { opener: known.screen.opener, account } });
 
 const without = (known: Known, held: SignIn, account = held.account): Known => {
@@ -126,7 +136,7 @@ const gone = (known: Known, held: SignIn, account: string | null) => without(ove
 
 const ended = (known: Known, held: SignIn, step: Step) => settled(changed(over(known, held), held, { step, cancelling: false, unsent: null }));
 
-const stepAt = (phase: ConnectPhase): Step => (phase === "opening" ? { _tag: "Opening", busy: false } : phase === "waiting" ? { _tag: "Waiting", closesItself: false } : { _tag: "Checking" });
+const stepAt = (phase: ConnectPhase): Step => (phase === "opening" ? { _tag: "Opening", busy: false } : phase === "waiting" ? { _tag: "Waiting", closesItself: false, pause: null } : { _tag: "Checking" });
 
 const order: { readonly [S in Step["_tag"]]?: number } = { Starting: 0, Opening: 1, Waiting: 2, Checking: 3 };
 
@@ -226,6 +236,12 @@ const connectedIn = (known: Known, account: string): Known => {
   return known.accounts?.length === 0 ? { ...known, accounts: null, behind: true } : { ...noted(known, account, "active"), behind: true };
 };
 
+const pauseOf = ({ cooldown }: Extract<AccountConnectState, { readonly state: "waiting" }>, before: Step) => {
+  if (cooldown === undefined) return null;
+  const until = DateTime.toEpochMillis(cooldown.until);
+  return { until, fromSite: cooldown.untilOrigin === "provider", over: before._tag === "Waiting" && before.pause?.until === until && before.pause.over };
+};
+
 export const followed = (known: Known, attempt: string, end: FollowEnd): Known => {
   const held = known.signIns.find((one) => one.attempt === attempt);
   if (held === undefined || !isRunning(held)) return known;
@@ -238,7 +254,7 @@ export const followed = (known: Known, attempt: string, end: FollowEnd): Known =
     case "opening":
       return moved(known, held, { _tag: "Opening", busy: answer.wait === "running_action" });
     case "waiting":
-      return moved(known, held, { _tag: "Waiting", closesItself: answer.finish === "automatic" });
+      return moved(known, held, { _tag: "Waiting", closesItself: answer.finish === "automatic", pause: pauseOf(answer, held.step) });
     case "checking":
       return moved(known, held, { _tag: "Checking" });
     case "connected": {

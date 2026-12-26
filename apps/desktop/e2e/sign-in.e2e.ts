@@ -247,6 +247,92 @@ test.describe("the dialog of a sign-in", () => {
   });
 });
 
+test.describe("a site that asks for a pause while its window is open", () => {
+  test.use({ timezoneId: "UTC" });
+
+  const pausedUntil = (until: string, untilOrigin: "provider" | "core" = "provider") => ({ ...waitingToClose, cooldown: { until, untilOrigin } });
+
+  const signingInAt = async (page: Page, time: string) => {
+    await page.clock.install({ time: new Date(time) });
+    const { dialog } = await connecting(page);
+    await set(page, { followsWithin: 25_000 });
+    return dialog;
+  };
+
+  const keepsOpen = async (dialog: Locator, text: string) => {
+    await expect(dialog).toHaveAccessibleDescription(text);
+    await expect(dialog).toHaveAccessibleName("Keep the browser window open");
+  };
+
+  const canClose = async (dialog: Locator) => {
+    await expect(dialog).toHaveAccessibleDescription("You can close the browser window now if you are signed in to LinkedIn there. OwnMCP then checks your sign-in.");
+    await expect(dialog).toHaveAccessibleName("Finish signing in to LinkedIn");
+  };
+
+  const until = (time: string) => `LinkedIn asked OwnMCP to slow down until ${time}. Leave the browser window open until then. If you close it earlier, this sign-in ends.`;
+
+  test("has the time of its end in the dialog, which asks the person to keep the window open", async ({ page }) => {
+    const dialog = await signingInAt(page, "2026-12-03T14:00:00.000Z");
+    await move(page, closesItself);
+    await expect(dialog).toContainText("It closes by itself");
+    await move(page, pausedUntil("2026-12-03T14:09:20.000Z"));
+    await keepsOpen(dialog, until("14:10"));
+    await expect(dialog.getByRole("button")).toHaveText(["Cancel", "Show the window", ""]);
+  });
+
+  test("has the day beside the time when the pause ends after midnight", async ({ page }) => {
+    const dialog = await signingInAt(page, "2026-12-03T23:50:00.000Z");
+    await move(page, pausedUntil("2026-12-04T00:20:00.000Z"));
+    await keepsOpen(dialog, until("00:20 on 4 Dec"));
+  });
+
+  test("lets the person close the window once the time is over, before the engine answers again and after it", async ({ page }) => {
+    const dialog = await signingInAt(page, "2026-12-03T14:00:00.000Z");
+    await set(page, { followsWithin: 3_600_000 });
+    const paused = pausedUntil("2026-12-03T14:09:20.000Z");
+    await move(page, paused);
+    await keepsOpen(dialog, until("14:10"));
+    await page.clock.runFor("09:00");
+    await keepsOpen(dialog, until("14:10"));
+    await page.clock.runFor("01:00");
+    await canClose(dialog);
+    const follows = () => page.evaluate(() => window.ownmcpShell.requests.filter((tag) => tag === "account connect").length);
+    const before = await follows();
+    await move(page, paused);
+    await expect.poll(follows).toBeGreaterThan(before);
+    await settle(page);
+    await canClose(dialog);
+  });
+
+  test("lets the person close the window as soon as a computer wakes up after the end of the pause", async ({ page }) => {
+    const dialog = await signingInAt(page, "2026-12-03T14:00:00.000Z");
+    await set(page, { followsWithin: 36_000_000 });
+    await move(page, pausedUntil("2026-12-03T15:00:00.000Z"));
+    await keepsOpen(dialog, until("15:00"));
+    await page.clock.setSystemTime(new Date("2026-12-03T16:00:00.000Z"));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await canClose(dialog);
+  });
+
+  test("has a new time in the dialog when a later answer has a longer pause", async ({ page }) => {
+    const dialog = await signingInAt(page, "2026-12-03T14:00:00.000Z");
+    await move(page, pausedUntil("2026-12-03T14:10:00.000Z"));
+    await keepsOpen(dialog, until("14:10"));
+    await move(page, pausedUntil("2026-12-03T14:30:00.000Z"));
+    await keepsOpen(dialog, until("14:30"));
+    await page.clock.runFor("15:00");
+    await keepsOpen(dialog, until("14:30"));
+    await page.clock.runFor("16:00");
+    await canClose(dialog);
+  });
+
+  test("is not said to have named a time that OwnMCP chose", async ({ page }) => {
+    const dialog = await signingInAt(page, "2026-12-03T14:00:00.000Z");
+    await move(page, pausedUntil("2026-12-03T15:00:00.000Z", "core"));
+    await keepsOpen(dialog, "LinkedIn asked OwnMCP to slow down. Leave the browser window open until 15:00. If you close it earlier, this sign-in ends.");
+  });
+});
+
 test.describe("a hidden sign-in", () => {
   for (const [name, leave] of [
     ["Escape", (page: Page) => page.keyboard.press("Escape")],
