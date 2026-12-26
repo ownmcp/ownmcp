@@ -83,3 +83,26 @@ test("a limit that changed elsewhere stays when the open page restores an older 
   await expect(button).toHaveCount(0);
   expect((await limitsIn(engine, ada))["message"]?.limit).toBe(8);
 });
+
+test("active times come back from Activity, and the other rule keeps its new hours", async ({ page, engine }) => {
+  const ada = await engine.selectorOf("Ada");
+  const mondays = (start: string, end: string) => ({ weekdays: ["monday"], start, end, zone: "Europe/Berlin", interval: 1, anchor: "2026-01-05" }) as const;
+  const hoursIn = async () => (await engine.ask("schedule show", { account: ada })).rules.map(({ rule }) => `${rule.start} to ${rule.end}`);
+  const change = async (index: number, to: ReturnType<typeof mondays>) => {
+    const held = (await engine.ask("schedule show", { account: ada })).rules[index];
+    if (held === undefined) throw new Error(`The engine has no rule ${index}.`);
+    await engine.ask("schedule set", { account: ada, ruleId: held.id, rule: to, expectedRevision: held.revision });
+  };
+  const { revision } = await engine.ask("schedule show", { account: ada });
+  await engine.ask("schedule set", { account: ada, rules: [{ rule: mondays("08:00", "12:00") }, { rule: mondays("13:00", "17:00") }], on: true, expectedRevision: revision });
+  await change(0, mondays("09:00", "11:00"));
+  const [source] = (await engine.ask("activity list", { account: ada })).changes;
+  if (source === undefined) throw new Error("The engine has no change.");
+  await page.goto("/activity");
+  const button = page.locator(`[data-entry="settings ${ada} ${source.change}"]`).getByRole("button", { name: "Restore: Changed the active times of Fixture site" });
+  await change(1, mondays("14:00", "18:00"));
+  await button.click();
+  await expect(page.locator("[data-entry]").first()).toContainText("Restored the active times of Fixture site");
+  await expect(button).toHaveCount(0);
+  expect(await hoursIn()).toEqual(["08:00 to 12:00", "14:00 to 18:00"]);
+});
