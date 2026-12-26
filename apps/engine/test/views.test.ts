@@ -196,6 +196,19 @@ describe("the views of a recipe through the engine", () => {
     expect(["getConversation", "findConversation", "readConversation"].map((operation) => requests.filter((sent) => sent === operation).length)).toEqual([1, 1, 1]);
   });
 
+  test("a refused read carries a sentence for a person beside the same text and error as without a view, and a refused write carries none", async () => {
+    const refusals = async (recipe: CompiledRecipe) => {
+      const client = await (await engineWith(recipe)).connected("default");
+      const replies = [await client.called("get_conversation", { account: "a" }), await client.called("list_messages", { account: "a" }), await client.called("send_message", { account: "a" })];
+      return replies.map(({ result }) => ({ content: at(result, "content"), error: at(result, "_meta", "ownmcp/error"), sentence: at(result, "_meta", "ownmcp/sentence") }));
+    };
+    const plain = await refusals(viewless);
+    const [read, ...others] = plain;
+    const sentence = "OwnMCP has no result to show here. Your assistant has the reason, so ask it what to do next.";
+    expect(await refusals(titled)).toEqual([{ content: read?.content, error: read?.error, sentence }, ...others]);
+    expect(plain.map(({ error, sentence }) => [at(error, "class"), sentence])).toEqual(Array.from({ length: 3 }, () => ["InputInvalid", undefined]));
+  });
+
   test("a repaired and a changed view reach the tool in the running engine, and a broken one takes the link away", async () => {
     const engine = await engineWith(broken);
     const client = await engine.connected("default");

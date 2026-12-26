@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { controlProperties } from "@ownmcp/contracts/controls";
-import { errorMeta, type ToolResultError } from "@ownmcp/contracts/errors";
+import { errorMeta, type ToolResultError, toToolResult } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import { writeControls } from "@ownmcp/core/describe";
 import { type Dispatcher, makeDispatcher, settingsOf, type ToolCall } from "@ownmcp/core/dispatcher";
@@ -46,6 +46,7 @@ const viewOf = (uri: string, text = viewHtml): View => ({
   name: "view",
   read: { contents: [{ uri, mimeType: viewMime, text, _meta: { ui: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [] } } } }] },
   meta: (output) => ({ "fixture/card": output }),
+  refusal: (sentence) => ({ "fixture/sentence": sentence }),
 });
 
 const readTool = (name: string, view?: View): ToolDefinition => ({
@@ -499,6 +500,16 @@ describe("the view of a tool", () => {
   test("adds its card to the result, beside the whole output as structured content and as text", async () => {
     const connected = await (await host()).open();
     expect(await connected.callTool("view", {})).toMatchObject({ structuredContent: { tool: "view" }, content: [{ type: "text", text: '{"tool":"view"}' }], _meta: { "fixture/card": { tool: "view" } } });
+  });
+
+  test("adds a sentence for a person to a refused read, and leaves a read without a view and each write with the text and the error alone", async () => {
+    const connected = await (await host([...fixtureTools, localTool])).open();
+    const { _meta, ...rest } = toToolResult(denied);
+    const alone = { ...rest, _meta: { ..._meta, "io.modelcontextprotocol/serverInfo": identity } };
+    const results: Array<CallResult> = [];
+    for (const name of ["view", "read", "write", "local"]) results.push(await connected.callTool(name, { value: "denied" }));
+    const sentence = 'OwnMCP refused this. Either this assistant is not allowed to do it, or the account is no longer on this device. Check the pages "Assistants" and "Accounts" in OwnMCP.';
+    expect(results).toEqual([{ ...alone, _meta: { ...alone._meta, "fixture/sentence": sentence } }, alone, alone, alone]);
   });
 
   test("refuses the read of a view as if no view had the address when its tool is invisible, and the read never reaches the handler", async () => {

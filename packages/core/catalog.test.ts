@@ -179,6 +179,7 @@ describe("the catalog", () => {
       name: "view",
       read: { contents: [{ uri, mimeType: "text/html;profile=mcp-app", text: "<p>View</p>", _meta: { ui: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [] } } } }] },
       meta: () => ({}),
+      refusal: () => ({}),
     };
     const named: ToolDefinition = { ...tool("named"), annotations: { readOnlyHint: true }, meta: { ui: { resourceUri: "ui://a/other" } }, view };
     const { tools } = await published({ tools: [named] });
