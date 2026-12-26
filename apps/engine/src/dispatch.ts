@@ -3,7 +3,7 @@ import { type Controls, readControlProperties } from "@ownmcp/contracts/controls
 import { CatalogError, type ToolResultError } from "@ownmcp/contracts/errors";
 import { markOf } from "@ownmcp/core/account";
 import { type Binding, type Dispatched, type DispatcherOf, layerDispatch, makeSession, type Settings, SettingsUnavailable, type WhileOpen } from "@ownmcp/core/dispatcher";
-import { AccountMarked, AccountPaused, ConnectionReplaced, type Cooldown, ExecutorLease, type SessionRequest, type SessionUnavailable } from "@ownmcp/core/executor";
+import { AccountMarked, AccountPaused, ConnectionReplaced, type Cooldown, ExecutorLease, RecipeWithdrawn, type SessionRequest, type SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, idOf, resourceLevel, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { said } from "@ownmcp/core/log";
@@ -14,7 +14,7 @@ import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Context, Deferred, type Duration, Effect, Exit, Fiber, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope, Semaphore } from "effect";
 import { AccountTurns } from "./account-turns.ts";
-import { AccountRegistry, AccountSource, type Enrolled, Installed } from "./accounts.ts";
+import { AccountRegistry, AccountSource, type Enrolled, Installed, Recipes } from "./accounts.ts";
 import { type Offer, Offered } from "./offered.ts";
 import { DispatchJournal } from "./platform.ts";
 import { connectionFor, fencedFor, fencedOverKnown, principalFor } from "./policy.ts";
@@ -132,6 +132,8 @@ const callsAtOnce = Number.MAX_SAFE_INTEGER;
 
 const CallConnection = Context.Reference<Connection>("ownmcp/engine/CallConnection", { defaultValue: () => ({ open: () => false, during: (refused) => () => Effect.fail(refused) }) });
 
+const CallRecipe = Context.Reference<CompiledRecipe | undefined>("ownmcp/engine/CallRecipe", { defaultValue: () => undefined });
+
 const inItsOwnFiber = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.flatMap(Effect.forkDetach(work), Fiber.join);
 
 export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
@@ -140,6 +142,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
     const { known } = yield* AccountRegistry;
     const offered = yield* Offered;
     const installed = yield* Installed;
+    const recipes = yield* Recipes;
     const leases = yield* AccountLease;
     const journals = yield* DispatchJournal;
     const answers = yield* MirrorAnswers;
@@ -157,6 +160,10 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         return held.connection === connection ? Effect.void : Effect.fail(new ConnectionReplaced({ account }));
       });
 
+    const called = Effect.flatMap(CallRecipe, (recipe) => (recipe === undefined ? Effect.die(new Error("No recipe is set for this call.")) : Effect.succeed(recipe)));
+
+    const installedFor = (account: string) => Effect.flatMap(called, (recipe) => (recipes.isWithdrawn(recipe) ? Effect.fail(new RecipeWithdrawn({ account })) : Effect.void));
+
     const unmarked = (account: string) =>
       Effect.flatMap(Effect.orElseSucceed(known, () => []), (rows) => {
         const mark = markOf(rows.find((row) => row.account === account)?.held);
@@ -165,10 +172,10 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
 
     const opened = (enrolled: Enrolled, scope: CallerScope, rights: { readonly authorities: Fenced; readonly afterSend: Fenced }, journal: Journal) => {
       const { account } = enrolled;
-      const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(stores.snapshot(account), (error) => new SettingsUnavailable(error._tag === "SqlError" || error._tag === "StorageFull" ? {} : { told: error })), use));
+      const settings: Settings = (use) => stores.permitted(account, Effect.flatMap(Effect.mapError(Effect.flatMap(called, ({ document }) => stores.snapshot(account, document.limits)), (error) => new SettingsUnavailable(error._tag === "SqlError" || error._tag === "StorageFull" ? {} : { told: error })), use));
       const whileOpen = turns.whileOpen(account, open(enrolled));
       const inConnection: WhileOpen = (work) => Effect.flatMap(CallConnection, ({ during }) => during(new AccountPaused({ account }))(whileOpen(work)));
-      return makeSession(journal, settings, { account, scope, ...rights, whileOpen: inConnection, unmarked: unmarked(account) }).pipe(
+      return makeSession(journal, settings, { account, scope, ...rights, whileOpen: inConnection, unmarked: Effect.andThen(installedFor(account), unmarked(account)) }).pipe(
         Effect.provideService(ExecutorLease, { acquire: (origin) => inItsOwnFiber(inConnection(leases.leaseOf(account).acquire(origin))) }),
         Effect.provideService(MirrorAnswers, answers),
         Effect.provideService(MirrorPages, pages),
@@ -235,21 +242,21 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         return yield* selected(choices, attempted);
       });
 
-    const refusalOver = (tool: string, account: string | undefined, everKnown: Fenced) =>
+    const refusalOver = (tool: string, account: string | undefined, everKnown: Fenced, ran?: CompiledRecipe) =>
       Effect.gen(function* () {
         const known = yield* source.known;
         const { usable, shown } = yield* everKnown((current) => Effect.succeed({ usable: choicesOf(current, tool), shown: known.filter((row) => row.account === account && knows(current, row.account)) }));
         const left = known.flatMap(({ state, account }) => (state === "disconnected" || state === "deleting" ? [account] : []));
         const [first, ...others] = left.filter((each) => usable.includes(each) && (account === undefined || each === account));
         if (first !== undefined) return { _tag: "AccountDisconnected", accounts: [first, ...others] } satisfies ToolResultError;
-        const removed = shown.some(({ state, integration }) => state !== "deleting" && state !== "erased" && Option.isNone(installed.integrationOf(integration)));
+        const removed = shown.some(({ state, integration }) => state !== "deleting" && state !== "erased" && (Option.isNone(installed.integrationOf(integration)) || (ran !== undefined && recipes.isWithdrawn(ran))));
         return removed ? recipeRemoved : grantDenied;
       }).pipe(Effect.orElseSucceed((): ToolResultError => grantDenied));
 
     const explained =
-      (tool: string, account: string | undefined, everKnown: Fenced) =>
+      (tool: string, account: string | undefined, everKnown: Fenced, ran?: CompiledRecipe) =>
       <A, R>(work: Effect.Effect<A, ToolResultError, R>) =>
-        Effect.catchTag(work, "GrantDenied", () => Effect.flatMap(refusalOver(tool, account, everKnown), (refusal) => Effect.fail(refusal)));
+        Effect.catchTag(work, "GrantDenied", () => Effect.flatMap(refusalOver(tool, account, everKnown, ran), (refusal) => Effect.fail(refusal)));
 
     const refusalOf: Platform["refusalOf"] = ({ tool, account }, caller) => Effect.flatMap(Effect.provideContext(fencedOverKnown(caller), policy), (everKnown) => refusalOver(tool, account, everKnown));
 
@@ -269,7 +276,17 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
               Effect.gen(function* () {
                 const { enrolled, recipe } = yield* enrolledFor(chosen, tool);
                 const session = yield* sessionOf(key, enrolled.connection, opened(enrolled, scope, { authorities: fenced, afterSend }, journal));
-                return yield* session.dispatch(enrolled, recipe, { tool, input: { ...input, ...controls } }).pipe(Effect.provideService(CallConnection, connection), Effect.catchTag("SessionClosed", sent));
+                const reads = recipe.document.tools[tool]?.task.kind !== "tokenThenWrite";
+                return yield* session.dispatch(enrolled, recipe, { tool, input: { ...input, ...controls } }).pipe(
+                  Effect.provideService(CallConnection, connection),
+                  Effect.provideService(CallRecipe, recipe),
+                  Effect.catchTag("SessionClosed", sent),
+                  Effect.filterOrFail(
+                    () => !reads || !recipes.isWithdrawn(recipe),
+                    () => recipeRemoved,
+                  ),
+                  explained(tool, chosen, afterSend, recipe),
+                );
               });
             return yield* sent();
           }),

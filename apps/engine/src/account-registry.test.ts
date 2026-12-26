@@ -4,15 +4,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { GrantAccess } from "@ownmcp/contracts/grant";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Logger, Option, Result, Schema, Scope, Stream } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Logger, Result, Schema, Scope, Stream } from "effect";
 import { onDisk } from "../test/full-disk.ts";
 import { noEdit } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { callAction, fixtureLogo, fixtureRecipes, fixtureSite, integration, layerFenceOpen, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../test/platform-engine.ts";
+import { callAction, fixtureRecipes, fixtureSite, integration, layerFenceOpen, platformAt, recipesFrom, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../test/platform-engine.ts";
 import { whileHeld } from "../test/registered-accounts.ts";
 import { freshSelector, layerAccountRegistry, layerRegistered, registryFile } from "./account-registry.ts";
-import { AccountRegistry, AccountSource, layerAccounts, Recipes, type Registered } from "./accounts.ts";
+import { AccountRegistry, AccountSource, layerAccounts, type Registered } from "./accounts.ts";
 import { PlatformTools } from "./admission.ts";
 import { listAccounts } from "./catalog-actions.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
@@ -548,14 +548,13 @@ describe("an engine over the registry", () => {
     await seedAccounts(root, [account]);
     const site = fixtureSite();
     const { lease, acquired } = scriptedLease(() => Effect.succeed(site.executor));
-    const recipes = Layer.succeed(Recipes)({ ids: () => [...fixtureRecipes.keys()], of: (named) => Option.fromUndefinedOr(fixtureRecipes.get(named)), logoOf: () => Option.some(fixtureLogo) });
     const seen = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const services = yield* Layer.build(
             layerPlatformDispatcher.pipe(
               Layer.provideMerge(Layer.merge(layerAccounts, layerSettings)),
-              Layer.provideMerge(Layer.mergeAll(layerRegistered, recipes, Layer.succeed(AccountLease)(lease)).pipe(Layer.provideMerge(platformAt(root, { unavailable: () => true }).platform), Layer.provide(layerAccountRegistry(root)))),
+              Layer.provideMerge(Layer.mergeAll(layerRegistered, recipesFrom(fixtureRecipes), Layer.succeed(AccountLease)(lease)).pipe(Layer.provideMerge(platformAt(root, { unavailable: () => true }).platform), Layer.provide(layerAccountRegistry(root)))),
               Layer.provide(Layer.succeed(Unicode)(unicode)),
             ),
           );

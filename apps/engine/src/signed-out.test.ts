@@ -46,13 +46,15 @@ const worldOf = async (label: string, recipe: CompiledRecipe = guarded, disk?: D
   const time = shifted();
   const at = (seconds: number) => time.at(new Date(start + seconds * 1_000).toISOString());
   at(0);
+  const installed = new Map([[integration, recipe]]);
   const started = async () => {
-    const engine = await connectEngineAt(root, browser, { clock: time.clock, recipes: new Map([[integration, recipe]]), ...(disk === undefined ? {} : { fixture: { carrier: disk.carrier } }) });
+    const engine = await connectEngineAt(root, browser, { clock: time.clock, recipes: installed, ...(disk === undefined ? {} : { fixture: { carrier: disk.carrier } }) });
     engines.push(engine);
     await grantOver(engine.target, everyAccount);
     return engine;
   };
   let engine = await started();
+  const install = (next: CompiledRecipe) => void installed.set(integration, next);
   const account = await connectedAs(engine, browser.scripted, "ann", "Work");
   const call = (tool: string, input: Schema.JsonObject = {}, intentId?: string) => answerOf(actionOver(engine.target, "tool call", { tool, account, input, ...(intentId === undefined ? {} : { intentId }) }));
   await call("whoami");
@@ -80,6 +82,7 @@ const worldOf = async (label: string, recipe: CompiledRecipe = guarded, disk?: D
     probed,
     during,
     showing,
+    install,
     engine: () => engine,
     assistant: async () => (await assistantAt(engine.target)).outcome,
     stateOf: async () => (await engine.list()).accounts.find(({ selector }) => selector === account)?.state,
@@ -388,6 +391,27 @@ describe("calls that run while an account gets its mark", () => {
     const state = await stateOf();
     held.open();
     expect({ later, state, old: await old }).toEqual({ later: "SignedOut", state: "signedOut", old: "SessionChanged" });
+  });
+});
+
+test("a check or a login page that the Chrome of a replaced recipe sees after the change marks nothing, and one that differs in a text alone still marks", async () => {
+  const other = { checkpoint: siteRecipeWith({ ...guards, "auth.checkpoint": [{ location: "/checkpoint/other" }] }), signedOut: siteRecipeWith({ ...guards, "auth.signedOut": [{ location: "/sign-in" }] }), errors: siteRecipeWith({ ...guards, "auth.errors": [{ status: 403, error: "RequestDenied" }] }), text: siteRecipeWith({ ...guards, name: "Another name" }) };
+  const states: Record<string, unknown> = {};
+  for (const [part, next] of Object.entries(other))
+    for (const [mark, answer] of Object.entries(signs)) {
+      const { browser, call, install, stateOf } = await worldOf(`replaced-${part}-${mark}`);
+      const held = gated(browser, [answer]);
+      const calling = call("whoami");
+      await held.reached;
+      install(next);
+      held.open();
+      await calling;
+      states[`${part} ${mark}`] = await stateOf();
+    }
+  expect(states).toEqual({
+    ...Object.fromEntries(["checkpoint", "signedOut", "errors"].flatMap((part) => Object.keys(signs).map((mark) => [`${part} ${mark}`, "active"]))),
+    "text AccountCheckpoint": "checkpoint",
+    "text SignedOut": "signedOut",
   });
 });
 
