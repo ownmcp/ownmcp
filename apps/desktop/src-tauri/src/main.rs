@@ -11,6 +11,8 @@ mod activity;
 mod bridge;
 #[cfg(feature = "update-drill")]
 mod drill;
+#[cfg(windows)]
+mod explorer;
 mod links;
 #[cfg(windows)]
 mod pipe;
@@ -945,6 +947,10 @@ fn or_refuse(set_up: impl FnOnce(&mut App) -> SetUp + Send + 'static) -> impl Fn
 }
 
 fn main() {
+    #[cfg(windows)]
+    if explorer::starts_the_app() {
+        return;
+    }
     #[cfg(target_os = "linux")]
     keep_webkit_from_realtimekit();
     #[cfg(target_os = "linux")]

@@ -14,7 +14,7 @@ export class DesktopApp extends Context.Service<DesktopApp, { readonly start: (w
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const shell = desktopApp(process.execPath);
-      const args = ["--background"];
+      const args = system === "win32" ? ["--background", "--through-explorer"] : ["--background"];
       const started: Effect.Effect<unknown, unknown, Scope.Scope> =
         system === "win32"
           ? Effect.tryPromise(async () => (await import("@ownmcp/browser/windows")).startWithoutHandles(shell, args, homedir()))
