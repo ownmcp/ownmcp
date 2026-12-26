@@ -626,8 +626,8 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
     desk.yield_focus();
     let before = desk.seen().len();
     tray.click(0);
-    desk.line(FOCUS, before, |line| line == "shown /inbox" || line.starts_with("shown /inbox "));
-    desk.forward("window in front on Inbox");
+    desk.line(FOCUS, before, |line| line == "shown /settings" || line.starts_with("shown /settings "));
+    desk.forward("window in front on the page it had");
 
     let last = generations(desk.pid());
     tray.click(4);
