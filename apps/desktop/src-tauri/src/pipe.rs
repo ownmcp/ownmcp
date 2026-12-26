@@ -45,19 +45,21 @@ pub fn current_user() -> Option<String> {
     user_of(unsafe { GetCurrentProcess() })
 }
 
+fn process_with(pid: u32) -> Option<OwnedHandle> {
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    (!process.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(process) })
+}
+
+pub fn user_with(pid: u32) -> Option<String> {
+    user_of(process_with(pid)?.as_raw_handle())
+}
+
 fn server_of(pipe: HANDLE) -> Option<Engine> {
     let mut pid = 0;
     if unsafe { GetNamedPipeServerProcessId(pipe, &mut pid) } == 0 {
         return None;
     }
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if process.is_null() {
-        return None;
-    }
-    Some(Engine {
-        pid,
-        process: unsafe { OwnedHandle::from_raw_handle(process) },
-    })
+    process_with(pid).map(|process| Engine { pid, process })
 }
 
 fn owner_of(pipe: HANDLE) -> Option<String> {

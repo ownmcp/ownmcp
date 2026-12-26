@@ -107,7 +107,8 @@ await script(async () => {
     const shim = await run([bundledEngine, ...stdioIn(env)], { env, stdin: requestLines(["server/discover"]), closesInputAfter: '"id":1', timeoutMs: 15_000 });
     const seen = listed(shellRecords).map((record) => fs.readFileSync(path.join(shellRecords, record), "utf8"));
     await stopStartedDaemons(env);
-    const expectedStart = JSON.stringify({ args: ["--background"], cwd: fs.realpathSync.native(process.platform === "win32" ? os.homedir() : (env["HOME"] ?? "")) });
+    const args = process.platform === "win32" ? ["--background", "--through-explorer"] : ["--background"];
+    const expectedStart = JSON.stringify({ args, cwd: fs.realpathSync.native(process.platform === "win32" ? os.homedir() : (env["HOME"] ?? "")) });
     return verdict(shim.exitCode === 0 && seen.length === 1 && seen[0] === expectedStart, `shim exit ${shim.exitCode}, started ${JSON.stringify(seen)}, expected ${expectedStart}`);
   });
 
