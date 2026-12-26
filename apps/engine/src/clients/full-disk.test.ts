@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { alias } from "@ownmcp/actions/clients";
+import { alias, launchOf } from "@ownmcp/actions/clients";
 import { Context, Effect, Layer, References, Result } from "effect";
-import { claudeOn, configuratorIn, definition, destinationIn, prepareDirectory, privateOnWindows, type Root, rootAt } from "../../test/configurator-fixture.ts";
+import { claudeOn, configuratorIn, definition, destinationIn, installationOf, installExtension, prepareDirectory, privateOnWindows, type Root, rootAt } from "../../test/configurator-fixture.ts";
 import { type Disk, onDisk, onVolume } from "../../test/full-disk.ts";
 import { scratch } from "../../test/harness.ts";
 import { system } from "../system.ts";
@@ -160,6 +160,25 @@ describe("a disk that gets full in the middle of", () => {
         }),
       );
       expect(await Effect.runPromise(configured)).toEqual({ refused: { ...full, store }, left: [], after: "client_managed" });
+    }));
+
+  test("an undo for the Claude app answers StorageFull and names no other entry, and the next undo names the extension that is left", () =>
+    onDisk("full-beside", async (disk) => {
+      const where = rootAt(privateRoot(disk), {});
+      const client = definition("claude-desktop");
+      prepareDirectory(where, client, claudeOn);
+      installExtension(where, JSON.stringify({ server: { mcp_config: launchOf(where.command, "work", installationOf(where)) } }));
+      const configured = Effect.scoped(
+        Effect.gen(function* () {
+          const configurator = yield* configuratorIn(where, { on: claudeOn });
+          const before = stateOf(yield* answerOf(configurator.connect({ client, profile: "default" })));
+          yield* Effect.sync(() => disk.fill());
+          const refused = yield* answerOf(configurator.undo({ client }));
+          yield* Effect.sync(disk.free);
+          return { before, refused, after: yield* answerOf(configurator.undo({ client })) };
+        }),
+      );
+      expect(await Effect.runPromise(configured)).toEqual({ before: "applied", refused: full, after: expect.objectContaining({ state: "client_managed", reason: "extension" }) });
     }));
 
   test.each(["files", "entries"] as const)("the folder of an assistant, with no room for %s, names that folder, and the next connect works", (refusal) =>

@@ -286,6 +286,15 @@ test.describe("a disconnect that leaves something over", () => {
     });
   }
 
+  test("promises no end of all access when the change did not finish and another entry was changed", async ({ page }) => {
+    const { dialog, press } = await disconnected(page, { state: "unresolved", operation: "1", destination, observed: "absent", step, alsoLeft: "changed" }, toCheck);
+    await expect(dialog.locator("dd")).toHaveText([
+      "The entry for OwnMCP may still be in the settings of Claude Code.",
+      "The entry for OwnMCP in the settings of Claude Code. It was changed, so OwnMCP left it as it is. If it names another profile, Claude Code may still have access.",
+    ]);
+    await expect(press("Try again")).toBeVisible();
+  });
+
   test("offers it again when the removal failed, keeps the answer on the screen and asks nothing about the others", async ({ page }) => {
     const { dialog, press } = await ask(page, { undoes: sharedWith("codex-cli") });
     await press("Disconnect").click();
