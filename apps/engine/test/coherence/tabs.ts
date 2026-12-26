@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { privateDisplay } from "@ownmcp/browser/display";
@@ -16,6 +15,7 @@ import { AccountLease } from "../../src/dispatch.ts";
 import { type Instrument, layerChromeLease } from "../../src/lease.ts";
 import { FenceStore } from "../../src/platform.ts";
 import { makeRecipes } from "../../src/recipes.ts";
+import { scratch } from "../harness.ts";
 import type { Browser, Layer as Reading } from "./compare.ts";
 import { probePath, probeSubject, reported, type Visit } from "./servers.ts";
 
@@ -95,7 +95,7 @@ type Leased = {
 const ordinaryDisplay = (root: string) => (process.platform === "linux" ? privateDisplay(accountLayout(root, "reference")) : Effect.succeed({}));
 
 const leased = async (name: string, reader: Reader, tab: Opened, fault: Fault, visible: boolean, use: (leased: Leased) => Promise<unknown>): Promise<Read> => {
-  const root = mkdtempSync("/tmp/ownmcp-coherence-");
+  const root = scratch("coherence");
   const account = reader === "anonymous" ? "open" : "session";
   const recipe = recipeOf(tab.origin, reader);
   const enrolled: Enrolled = { account, integration, connection: 1, paused: false, folder: account, bindings: reader === "anonymous" ? [] : [{ origin: tab.origin, subject: probeSubject }] };
@@ -125,26 +125,22 @@ const leased = async (name: string, reader: Reader, tab: Opened, fault: Fault, v
       ),
     ),
   );
-  try {
-    const report = await use({
-      account,
-      bound,
-      bind: (leases) => Effect.flatMap(leases.leaseOf(account).acquire(tab.origin), (executor) => executor.read(request)),
-      run: (body) =>
-        Effect.runPromise(
-          Effect.scoped(
-            Effect.gen(function* () {
-              const display = visible ? yield* ordinaryDisplay(path.join(root, "desktop")) : undefined;
-              return yield* body(Context.get(yield* Layer.build(leaseOn(display)), AccountLease));
-            }),
-          ).pipe(Effect.provide(BunServices.layer)),
-        ),
-    });
-    if (browser === undefined) throw new Error("The lease started no Chrome.");
-    return { report, browser };
-  } finally {
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  }
+  const report = await use({
+    account,
+    bound,
+    bind: (leases) => Effect.flatMap(leases.leaseOf(account).acquire(tab.origin), (executor) => executor.read(request)),
+    run: (body) =>
+      Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const display = visible ? yield* ordinaryDisplay(path.join(root, "desktop")) : undefined;
+            return yield* body(Context.get(yield* Layer.build(leaseOn(display)), AccountLease));
+          }),
+        ).pipe(Effect.provide(BunServices.layer)),
+      ),
+  });
+  if (browser === undefined) throw new Error("The lease started no Chrome.");
+  return { report, browser };
 };
 
 export const readTab = (reader: Reader, tab: Opened, fault: Fault = {}) =>
@@ -191,30 +187,26 @@ const ended = async (child: ReturnType<typeof spawn>, exited: Promise<unknown>) 
 };
 
 export const ordinaryChrome = async (tab: Opened): Promise<Read> => {
-  const root = mkdtempSync("/tmp/ownmcp-coherence-");
+  const root = scratch("coherence");
   const visit = tab.open();
-  try {
-    return await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const { executable } = yield* locate;
-          const display = yield* ordinaryDisplay(root);
-          const args = [`--user-data-dir=${path.join(root, "profile")}`, "--no-first-run", "--no-default-browser-check", ...tab.arguments, `${tab.origin}/`];
-          yield* Effect.acquireRelease(
-            Effect.sync(() => {
-              const child = spawn(executable, args, { detached: true, stdio: "ignore", env: onDisplay(display) });
-              const exited = new Promise((resolve) => child.once("exit", resolve));
-              return { child, exited };
-            }),
-            ({ child, exited }) => Effect.promise(() => ended(child, exited)),
-          );
-          visit.release();
-          const report = yield* Effect.promise(() => reported(visit));
-          return { report, browser: { name: "reference", layer: tab.layer, executable, arguments: args } };
-        }),
-      ).pipe(Effect.provide(BunServices.layer)),
-    );
-  } finally {
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  }
+  return await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { executable } = yield* locate;
+        const display = yield* ordinaryDisplay(root);
+        const args = [`--user-data-dir=${path.join(root, "profile")}`, "--no-first-run", "--no-default-browser-check", ...tab.arguments, `${tab.origin}/`];
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const child = spawn(executable, args, { detached: true, stdio: "ignore", env: onDisplay(display) });
+            const exited = new Promise((resolve) => child.once("exit", resolve));
+            return { child, exited };
+          }),
+          ({ child, exited }) => Effect.promise(() => ended(child, exited)),
+        );
+        visit.release();
+        const report = yield* Effect.promise(() => reported(visit));
+        return { report, browser: { name: "reference", layer: tab.layer, executable, arguments: args } };
+      }),
+    ).pipe(Effect.provide(BunServices.layer)),
+  );
 };
