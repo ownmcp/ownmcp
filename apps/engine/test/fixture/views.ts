@@ -6,6 +6,7 @@ import { validateRecipe } from "@ownmcp/format/document";
 import { type StyleTable, styleTable } from "@ownmcp/views/style";
 import { viewMime } from "@ownmcp/views/view";
 import { Duration, Effect, Result as Outcome, Schema } from "effect";
+import { recipeSource } from "../../../../fixtures/site/ports.ts";
 import { data, printSamplesAtTheEnd, started, tabOpened } from "../../../../packages/browser/test/chrome.ts";
 import type { Generation } from "../../../../packages/browser/supervisor.ts";
 import { composed, composedBehindFront, type Engine, field, type Front, listIn, rewritten } from "./harness.ts";
@@ -269,7 +270,7 @@ const hosting = <A>(engine: Engine, use: (host: Host) => Promise<A>, { capabilit
 
 const read = "get_conversation";
 
-const fixtureRecipe = JSON.parse(readFileSync(new URL("../../../../fixtures/site/recipe/recipe.json", import.meta.url), "utf8"));
+const fixtureRecipe = JSON.parse(recipeSource("recipe"));
 
 const tokensCss = readFileSync(new URL("../../../desktop/src/effect/tokens.css", import.meta.url), "utf8");
 

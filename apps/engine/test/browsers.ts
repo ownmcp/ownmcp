@@ -13,6 +13,7 @@ import { accountLayout, type ProcessTable } from "../../../packages/browser/prof
 import type { Generation } from "../../../packages/browser/supervisor.ts";
 import { processesOf, resume, suspend } from "../../../packages/browser/test/hold.ts";
 import { frontWindow, leavesScreen, onScreen } from "../../../packages/browser/test/on-screen.ts";
+import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
 import { longRunning, withEnvironment } from "../../../packages/browser/test/support.ts";
 import { AccountRegistry, type Enrolled, unreadRegistry } from "../src/accounts.ts";
 import { SessionUnavailable } from "@ownmcp/core/executor";
@@ -32,6 +33,7 @@ import {
   grantOver,
   fixtureRecipes,
   mcpAt,
+  pageQuestion,
   pagesIn,
   passing,
   platformAt,
@@ -65,7 +67,7 @@ afterEach(async () => {
     child.kill("SIGKILL");
     await child.exited;
   }
-  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+  for (const directory of directories.splice(0)) await removeOnceReleased(directory);
 });
 
 const temporary = (prefix: string) => {
@@ -818,6 +820,10 @@ describe("a signed-in account whose site cannot be reached", () => {
         const early = await within(answer, 1_000);
         if (standsStill) suspend(lastOf(watch.watched()).pid);
         await time.pass(10_000);
+        if (standsStill) {
+          await time.passBesidePing(5_000);
+          await time.passStopOfHanging();
+        }
         const ended = await within(answer, standsStill ? 30_000 : 4_500);
         return { early, ended, answer: await answer, starts: watch.watched().length };
       } finally {
@@ -889,11 +895,15 @@ describe("a signed-in account whose site cannot be reached", () => {
     ["redirects forever", () => `HTTP/1.1 302 Found\r\nlocation: /\r\n${closing}`],
     ["sends a to another origin that cannot be reached", (site: FixtureSite["Service"]) => `HTTP/1.1 302 Found\r\nlocation: ${site.transportOrigin}/\r\n${closing}`],
   ])("a site whose start page %s was reached, so the first call of a gives SessionUnavailable", async (_, textAt) => {
-    const observed = await withEngine([enrolled("a")], async ({ whoami }, site) => {
+    const observed = await withEngine([enrolled("a")], async ({ time, whoami }, site) => {
       await goes(site.stop);
       const answering = await standInAt(site.origin, { text: textAt(site), ends: true });
       try {
-        return await whoami();
+        const answer = whoami();
+        await answering.asked;
+        await Bun.sleep(2_000);
+        await time.pass(10_000);
+        return await answer;
       } finally {
         await answering.stop();
       }
@@ -2576,8 +2586,19 @@ describe("a Chrome that stands still", () => {
 
   const networkOf = async ({ pid }: Pick<Watched, "pid">) => (await processesOf(pid)).network;
 
-  const withQuestionsEvery = <A>(every: Duration.Input, use: (engine: AccountEngine, site: FixtureSite["Service"]) => Promise<A>, intercept?: Parameters<typeof watching>[0]) =>
-    withEngine([enrolled("a")], use, undefined, intercept, undefined, Duration.fromInputUnsafe(every));
+  const every = 3_000;
+
+  const withQuestions = <A>(use: (engine: AccountEngine, site: FixtureSite["Service"]) => Promise<A>, intercept?: Parameters<typeof watching>[0]) =>
+    withEngine([enrolled("a")], use, undefined, intercept, undefined, Duration.millis(every));
+
+  const silentFor = async ({ pass }: AccountEngine["time"], rounds = 12) => {
+    for (let round = 0; round < rounds; round += 1) await pass(every);
+  };
+
+  const meetsSilence = async ({ pass, passBesidePing }: AccountEngine["time"]) => {
+    await passBesidePing(5_000);
+    await pass(15_000);
+  };
 
   const delivered = async (site: FixtureSite["Service"]) => (await run(site.messages("a", "c-1"))).filter(({ text }) => text === "Hello").length;
 
@@ -2607,24 +2628,33 @@ describe("a Chrome that stands still", () => {
   };
 
   test("that goes on after 30 seconds keeps its place, and the next whoami of a comes from it", async () => {
-    const observed = await withQuestionsEvery("3 seconds", async ({ watch, whoami }) => {
+    const observed = await withQuestions(async ({ time, watch, whoami }) => {
       await whoami();
       const { pid, stopped } = chromeOf(watch);
-      const during = await standing([pid], async () => (await Promise.all([whoami(), Bun.sleep(30_000)]))[0]);
+      const during = await standing([pid], async () => {
+        const reading = whoami();
+        await meetsSilence(time);
+        await silentFor(time, 10);
+        return reading;
+      });
       const after = await whoami();
-      await Bun.sleep(12_000);
+      await until(() => time.idle(every), 15_000);
+      await Bun.sleep(1_000);
       return { during, after, stopped: stopped(), starts: watch.watched().length };
     });
     expect(observed).toEqual({ during: unavailable, after: { id: "a" }, stopped: false, starts: 1 });
   }, 120_000);
 
   test("for longer is killed without a person, leaves no process, and the next whoami of a comes from a new one", async () => {
-    const observed = await withQuestionsEvery("500 millis", async ({ watch, whoami }) => {
+    const observed = await withQuestions(async ({ time, watch, whoami }) => {
       await whoami();
       const { pid, step } = chromeOf(watch);
       const { all } = await processesOf(pid);
       return await standing([pid], async () => {
-        const during = await whoami();
+        const reading = whoami();
+        await meetsSilence(time);
+        const during = await reading;
+        await silentFor(time);
         const stoppedAt = await step;
         return { during, stoppedAt, left: all.filter(alive), next: await whoami(), starts: watch.watched().length };
       });
@@ -2633,14 +2663,15 @@ describe("a Chrome that stands still", () => {
   }, 120_000);
 
   test("in its network process alone costs the read that meets it, and the reads after its end come from a new one", async () => {
-    const observed = await withQuestionsEvery("500 millis", async ({ time, watch, whoami }) => {
+    const observed = await withQuestions(async ({ time, watch, whoami }) => {
       await whoami();
       const { pid, step } = chromeOf(watch);
       return await standing(await networkOf({ pid }), async () => {
         const reading = whoami();
-        await Bun.sleep(1_000);
+        await time.waits(pageQuestion);
         time.skip(60_001);
         const during = await reading;
+        await silentFor(time);
         await step;
         return { during, next: await whoami(), starts: watch.watched().length };
       });
@@ -2650,18 +2681,23 @@ describe("a Chrome that stands still", () => {
 
   test("in its network process at the send of a message ends before the OutcomeUnknown of that message, which comes within 65 seconds, and the message never reaches the site", async () => {
     const { held, intercept } = stoodAtSend("network");
-    const observed = await withQuestionsEvery(
-      "5 seconds",
-      async ({ watch, whoami, send }, site) => {
+    const observed = await withQuestions(
+      async ({ time, watch, whoami, send }, site) => {
         await whoami();
         const { pid } = chromeOf(watch);
         const { all } = await processesOf(pid);
-        const begun = Date.now();
-        const answer = await send();
-        const took = Date.now() - begun;
+        const begun = time.now();
+        const sent = send();
+        await until(() => held.length > 0, 30_000);
+        await time.waits(pageQuestion);
+        time.skip(45_000);
+        await Bun.sleep(500);
+        time.skip(14_000);
+        const answer = await sent;
+        const took = time.now() - begun;
         const left = all.filter(alive);
         goesOn(held);
-        await Bun.sleep(3_000);
+        await Bun.sleep(1_000);
         return { answer, inTime: took >= 60_000 && took <= 65_000, left, held: held.length > 0, delivered: await delivered(site), next: await whoami(), starts: watch.watched().length };
       },
       intercept,
@@ -2671,20 +2707,19 @@ describe("a Chrome that stands still", () => {
 
   test("in its network process at the send of a message, and is killed then, leaves no process at the OutcomeUnknown of that message, and the message never reaches the site", async () => {
     const { held, intercept } = stoodAtSend("network");
-    const observed = await withQuestionsEvery(
-      "5 seconds",
-      async ({ watch, whoami, send }, site) => {
+    const observed = await withQuestions(
+      async ({ time, watch, whoami, send }, site) => {
         await whoami();
         const { pid } = chromeOf(watch);
         const { all } = await processesOf(pid);
         const sent = send();
         await until(() => held.length > 0, 30_000);
-        await Bun.sleep(1_000);
+        await time.waits(pageQuestion);
         process.kill(pid, "SIGKILL");
         const answer = await sent;
         const left = await running(all);
         goesOn(held);
-        await Bun.sleep(3_000);
+        await Bun.sleep(1_000);
         return { answer, left, delivered: await delivered(site), next: await whoami(), starts: watch.watched().length };
       },
       intercept,
@@ -2694,20 +2729,20 @@ describe("a Chrome that stands still", () => {
 
   test("in its pages at the send of a message ends without another call, and the message never reaches the site", async () => {
     const { held, intercept } = stoodAtSend("pages");
-    const observed = await withQuestionsEvery(
-      "250 millis",
+    const observed = await withQuestions(
       async ({ time, watch, whoami, send }, site) => {
         await whoami();
         const { stopped } = chromeOf(watch);
         const sent = send();
         await until(() => held.length > 0, 30_000);
-        await Bun.sleep(1_000);
+        await time.waits(pageQuestion);
         time.skip(60_001);
         const answer = await sent;
+        await silentFor(time);
         await until(stopped, 30_000);
         const ended = stopped();
         goesOn(held);
-        await Bun.sleep(3_000);
+        await Bun.sleep(1_000);
         return { answer, ended, delivered: await delivered(site), next: await whoami(), starts: watch.watched().length };
       },
       intercept,
@@ -2716,7 +2751,7 @@ describe("a Chrome that stands still", () => {
   }, 120_000);
 
   test("in one page alone lets a read of another origin of a end, and then a new one answers for that page", async () => {
-    const observed = await withQuestionsEvery("250 millis", async ({ lease, watch, whoami }, site) => {
+    const observed = await withQuestions(async ({ lease, time, watch, whoami }, site) => {
       await whoami();
       const { stopped } = chromeOf(watch);
       const { chrome, pid, made } = lastOf(watch.watched());
@@ -2737,13 +2772,17 @@ describe("a Chrome that stands still", () => {
         const other = await answers(made[0]);
         const read = async (origin: string, url: string) => {
           const request = { account: "a", operation: "held", method: "GET", url, subject: { reply: ["account", "id"] } } as const;
-          return outcomeOf(await Effect.runPromiseExit(Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(origin), (executor) => executor.read(request)))));
+          const answer = Effect.scoped(Effect.flatMap(lease.leaseOf("a").acquire(origin), (executor) => executor.read(request)));
+          return outcomeOf(await Effect.runPromiseExit(Effect.provideService(answer, Clock.Clock, time.clock)));
         };
         const hold = await run(site.hold("held", "before"));
         const reading = read(site.origin, "/api/held");
         await run(hold.reached);
-        const during = await read(site.transportOrigin, "/session");
-        await Bun.sleep(6_000);
+        const meeting = read(site.transportOrigin, "/session");
+        await time.pass(15_000);
+        const during = await meeting;
+        await silentFor(time);
+        await Bun.sleep(1_000);
         const waits = !stopped();
         await run(hold.release);
         const beside = await reading;
@@ -2755,7 +2794,7 @@ describe("a Chrome that stands still", () => {
   }, 120_000);
 
   test("is not what a silent site looks like: a message without an answer leaves a second one of a alone, and both used the same Chrome", async () => {
-    const observed = await withQuestionsEvery("250 millis", async ({ time, watch, whoami, send }, site) => {
+    const observed = await withQuestions(async ({ time, watch, whoami, send }, site) => {
       await whoami();
       const { stopped } = chromeOf(watch);
       const first = await run(site.hold("send", "before"));
@@ -2769,7 +2808,8 @@ describe("a Chrome that stands still", () => {
       await Bun.sleep(1_000);
       time.skip(15_000);
       const unknown = await silent;
-      await Bun.sleep(4_000);
+      await until(() => time.started(every) > 0 && time.idle(every), 15_000);
+      await Bun.sleep(1_000);
       const kept = !stopped();
       await run(second.release);
       const sent = await beside;
@@ -2809,7 +2849,7 @@ describe("a Chrome that stands still", () => {
   }, 240_000);
 
   test.skipIf(process.platform !== "darwin")("stays while the sign-in window of a is open in it, and a new one answers once the window is closed", async () => {
-    const observed = await withQuestionsEvery("250 millis", async ({ lease, time, watch, whoami }, site) => {
+    const observed = await withQuestions(async ({ lease, time, watch, whoami }, site) => {
       await whoami();
       const { pid, stopped } = chromeOf(watch);
       const scope = await run(Scope.make());
@@ -2817,10 +2857,11 @@ describe("a Chrome that stands still", () => {
       await Bun.sleep(2_000);
       return await standing(await networkOf({ pid }), async () => {
         const reading = whoami();
-        await Bun.sleep(1_000);
+        await time.waits(pageQuestion);
         time.skip(60_001);
         const during = await reading;
-        await Bun.sleep(6_000);
+        await silentFor(time);
+        await time.passSeconds(20);
         const open = !stopped();
         await run(Scope.close(scope, Exit.void));
         await until(stopped, 30_000);
@@ -2832,8 +2873,7 @@ describe("a Chrome that stands still", () => {
 
   test.skipIf(process.platform !== "darwin")("in its network process at the send of a message beside the sign-in window of a answers no call after the OutcomeUnknown, and once the window is closed only a new one reaches the site", async () => {
     const { held, intercept } = stoodAtSend("network");
-    const observed = await withQuestionsEvery(
-      "5 seconds",
+    const observed = await withQuestions(
       async ({ lease, time, watch, whoami, send }, site) => {
         await whoami();
         const { stopped } = chromeOf(watch);
@@ -2842,7 +2882,7 @@ describe("a Chrome that stands still", () => {
         await Bun.sleep(2_000);
         const sent = send();
         await until(() => held.length > 0, 30_000);
-        await Bun.sleep(1_000);
+        await time.waits(pageQuestion);
         time.skip(60_001);
         const answer = await sent;
         const before = await run(site.requestsOf("a"));
@@ -2851,7 +2891,7 @@ describe("a Chrome that stands still", () => {
         await run(Scope.close(scope, Exit.void));
         const next = await whoami();
         goesOn(held);
-        await Bun.sleep(3_000);
+        await Bun.sleep(1_000);
         return { answer, refused, beside, next, delivered: await delivered(site), starts: watch.watched().length };
       },
       intercept,
@@ -2862,8 +2902,7 @@ describe("a Chrome that stands still", () => {
   test.skipIf(process.platform !== "darwin")("in its network process beside the sign-in window of a, and then goes on, still gets the time to save a sign-in when the window is closed", async () => {
     let closing = false;
     let held = false;
-    const observed = await withQuestionsEvery(
-      "250 millis",
+    const observed = await withQuestions(
       async ({ lease, time, watch, whoami }, site) => {
         await whoami();
         const { pid, step, stopped } = chromeOf(watch);
@@ -2873,10 +2912,11 @@ describe("a Chrome that stands still", () => {
         await Bun.sleep(2_000);
         await standing(await networkOf({ pid }), async () => {
           const reading = whoami();
-          await Bun.sleep(1_000);
+          await time.waits(pageQuestion);
           time.skip(60_001);
           await reading;
-          await Bun.sleep(6_000);
+          await silentFor(time);
+          await time.passSeconds(20);
         });
         const open = !stopped();
         await evaluateIn(inWindow, inWindow.made.at(-1) ?? "", `void (document.cookie = "fresh=1; max-age=86400")`);
@@ -2902,12 +2942,12 @@ describe("a Chrome that stands still", () => {
 
   test("in its network process at its first tab fails that whoami of a, and the next one comes from a new one", async () => {
     let held: ReadonlyArray<number> = [];
-    const observed = await withQuestionsEvery(
-      "5 seconds",
+    const observed = await withQuestions(
       async ({ time, watch, whoami }) => {
         const first = whoami();
         await until(() => held.length > 0, 30_000);
         await time.pass(10_000);
+        await time.passStopOfHanging();
         const during = await first;
         const next = await whoami();
         goesOn(held);
