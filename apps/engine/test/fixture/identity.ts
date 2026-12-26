@@ -197,17 +197,17 @@ describe("who is signed in to an account", () => {
     const seen = await composed({}, async ({ hold, signInThrough, identify, cancelIdentify, enrol, call, starts }) => {
       const release = await hold("new");
       await signInThrough("new", "a");
-      const withWindow = starts();
+      const before = starts();
       await identify("new");
-      const readsInTheChromeOfTheWindow = starts() === withWindow;
+      const asksInANewChrome = starts() > before;
       await cancelIdentify("new");
       await enrol(enrolledAs("new", "a"));
       await release();
       let answer: unknown;
       await settles(async () => Reflect.get(Object((answer = await call("whoami", "new"))), "id") === "a", "The first answer of the account").catch(() => undefined);
-      return { readsInTheChromeOfTheWindow, answer };
+      return { asksInANewChrome, answer };
     });
-    expect(seen).toEqual({ readsInTheChromeOfTheWindow: process.platform === "darwin", answer: { id: "a" } });
+    expect(seen).toEqual({ asksInANewChrome: true, answer: { id: "a" } });
   }, 120_000);
 
   const states: Readonly<Record<string, { readonly probe: string; readonly operation: Operation; readonly report: string }>> = {
