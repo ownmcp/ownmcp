@@ -59,6 +59,8 @@ export const retryFallback = 60_000;
 
 const denialFallback = 3_600_000;
 
+const longestWait = 86_400_000;
+
 type Json = Schema.Json;
 
 export type Allowance = { readonly invocation: number; readonly roles: { readonly [operation: string]: number } };
@@ -257,9 +259,11 @@ export const cooldownUntil = (reply: SessionReply) =>
     const told = header === undefined ? Option.none() : Result.getSuccess(retryAfter(header, receipt));
     return Option.match(told, {
       onNone: () => ({ until: receipt + (reply.status === 999 ? denialFallback : retryFallback), untilOrigin: "core" }),
-      onSome: (wait) => ({ until: receipt + Duration.toMillis(wait), untilOrigin: "provider" }),
+      onSome: (wait) => ({ until: receipt + Math.min(Duration.toMillis(wait), longestWait), untilOrigin: "provider" }),
     });
   });
+
+export const asksToWait = ({ status }: SessionReply) => status === 429 || status === 999;
 
 const screened = (request: SessionRequest, reply: SessionReply, mutation: boolean) =>
   Effect.gen(function* () {
@@ -486,7 +490,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
 
     const holdOf = (binding: Binding): Hold => ({
       over: Effect.andThen(unmarked, Effect.catchTag(journal.cooled(session.account, binding.origin), "SqlError", Effect.die)),
-      heard: (reply) => (reply.status === 429 || reply.status === 999 ? Effect.flatMap(cooldownUntil(reply), (cooldown) => coolDown(binding, cooldown)) : Effect.void),
+      heard: (reply) => (asksToWait(reply) ? Effect.flatMap(cooldownUntil(reply), (cooldown) => coolDown(binding, cooldown)) : Effect.void),
     });
 
     const cooledDown = (binding: Binding, failure: Failure) => {

@@ -1,4 +1,5 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
+import { DateTime } from "effect";
 import { mac } from "$lib/platform.ts";
 import type { NextStep } from "./account-state.ts";
 import { failureText, places, timeOf } from "./catalog.ts";
@@ -29,6 +30,10 @@ export const connectCopy = {
   waitingTitle: (site: string) => `Finish signing in to ${site}`,
   closeText: (site: string) => `Sign in to ${site} in the browser window. Close that window once you are signed in.`,
   closesText: (site: string) => `Sign in to ${site} in the browser window. It closes by itself once you are signed in. If it stays open, close it.`,
+  pauseTitle: "Keep the browser window open",
+  pauseText: (site: string, time: string) => `${site} asked OwnMCP to slow down until ${time}. Leave the browser window open until then. If you close it earlier, this sign-in ends.`,
+  ownPauseText: (site: string, time: string) => `${site} asked OwnMCP to slow down. Leave the browser window open until ${time}. If you close it earlier, this sign-in ends.`,
+  pausedText: (site: string) => `You can close the browser window now if you are signed in to ${site} there. OwnMCP then checks your sign-in.`,
   checkingTitle: "Checking your sign-in",
   checkingText: "This can take up to a minute.",
   steps: "Steps",
@@ -55,6 +60,14 @@ export const connectCopy = {
   show: "Show the window",
   forget: "Remove this row",
   dismiss: "Dismiss",
+};
+
+const minute = 60_000;
+
+export const pauseWords = ({ until, fromSite, over }: { readonly until: number; readonly fromSite: boolean; readonly over: boolean }, site: string) => {
+  if (over) return { title: connectCopy.waitingTitle(site), text: connectCopy.pausedText(site) };
+  const time = timeOf(DateTime.makeUnsafe(Math.ceil(until / minute) * minute));
+  return { title: connectCopy.pauseTitle, text: fromSite ? connectCopy.pauseText(site, time) : connectCopy.ownPauseText(site, time) };
 };
 
 const stepWords: Readonly<Record<NextStep, (site: string) => string>> = {

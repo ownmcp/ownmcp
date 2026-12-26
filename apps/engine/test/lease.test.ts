@@ -65,7 +65,7 @@ describe("the sign-in window of an account", () => {
 
   test("tells an account without a sign-in apart from an account it does not know and an origin the account does not have", async () => {
     const refusals = [await refusal("open-1", "http://127.0.0.1:8787"), await refusal("unknown", "http://127.0.0.1:8787"), await refusal("a", "https://elsewhere.example")];
-    expect(refusals.map(({ _tag, account }) => ({ _tag, account }))).toEqual([
+    expect(refusals.map((refused) => ({ _tag: refused._tag, account: "account" in refused ? refused.account : undefined }))).toEqual([
       { _tag: "NoSignIn", account: "open-1" },
       { _tag: "SessionUnavailable", account: "unknown" },
       { _tag: "SessionUnavailable", account: "a" },
