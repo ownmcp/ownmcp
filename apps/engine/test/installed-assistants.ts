@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { givenBy } from "./client-entry.ts";
 import { type Environment, fail, onFinish, pass, row, run, scratch, script, until, verdict, within } from "./harness.ts";
-import { endAll, shown, targets } from "./installed-targets.ts";
+import { endAll, processCount, shown, targets } from "./installed-targets.ts";
 import { plant } from "./planted-folders.ts";
 
 const tool = "ownmcp_status_show";
@@ -91,6 +91,10 @@ await script(async () => {
   const planted = windows ? await plant(root) : undefined;
   const searched = Object.keys(inherited).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
   const found = { ...homes(), [searched]: [path.resolve(prefix, ...(windows ? [] : ["bin"])), inherited[searched]].join(path.delimiter) };
+  if (windows) {
+    Bun.spawn([target.shell, "--background"], { env: found, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    await until(async () => (await processCount(target.engine)) === 1, 60_000, "The start of the engine");
+  }
 
   await row("the installed package adds itself through the released Claude Code, which then connects", async () => {
     const answer = await connect("claude-code", found);
