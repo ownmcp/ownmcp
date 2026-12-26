@@ -1,4 +1,4 @@
-import { client, field, type Get, GitHubError, pages, type Post, workflowText } from "./github.ts";
+import { client, field, type Get, GitHubError, keepIssue, pages, type Post, workflowText } from "./github.ts";
 import { testedOnce } from "./mac-requests.ts";
 import { endedTrainRuns, trainRunOn } from "./tested-trees.ts";
 
@@ -205,15 +205,7 @@ export const report = async ({ patch, post, countedFrom, ...source }: Source & {
   const decided = decide(commits, source.now, source.watched);
   const state: State = decided.name === "clear" && commits.length > 0 && source.now - Math.max(whole?.ended ?? 0, countedFrom) > wholeAfter ? { name: "overdue", tested: decided.tested, whole } : decided;
   const { get, repo, watched } = source;
-  const open = (await pages(get, `repos/${repo}/issues?state=open&creator=${encodeURIComponent("github-actions[bot]")}&per_page=100`)).find((issue) => field(issue, "title") === watched.title && field(issue, "pull_request") === undefined);
-  const url = open === undefined ? undefined : `repos/${repo}/issues/${id(field(open, "number"), "issue number")}`;
-  if (state.name === "clear") {
-    if (url !== undefined) await patch(url, { state: "closed", state_reason: "completed" });
-    return state;
-  }
-  const body = issueBody(state, repo, watched);
-  if (url === undefined) await post(`repos/${repo}/issues`, { title: watched.title, body });
-  else if (field(open, "body") !== body) await patch(url, { body });
+  await keepIssue({ get, post, patch, repo, title: watched.title, body: state.name === "clear" ? undefined : issueBody(state, repo, watched) });
   return state;
 };
 
