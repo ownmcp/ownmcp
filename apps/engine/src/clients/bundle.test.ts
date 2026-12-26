@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { Effect, Option } from "effect";
+import { manifestIn } from "../../test/client-entry.ts";
 import { claudeOn as on, connectIn, definition, destinationIn, extensionPlaces, installationOf, installExtension as install, type Options, outcomeOf, prepareDirectory, reconcileIn, type Root, rootIn, undoIn, using } from "../../test/configurator-fixture.ts";
 import { system } from "../system.ts";
 import { bundleIn } from "./bundle.ts";
@@ -13,14 +14,6 @@ const claude = definition("claude-desktop");
 const options: Options = { on, qualified: false };
 
 const places = extensionPlaces.map((_, index) => index);
-
-const readBy = system === "linux" ? ["unzip", "-p"] : [system === "win32" ? path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "tar.exe") : "tar", "-xOf"];
-
-const manifestIn = (file: string) => {
-  const { exitCode, stdout, stderr } = Bun.spawnSync([...readBy, file, "manifest.json"]);
-  if (exitCode !== 0) throw new Error(`The file does not open: ${stderr.toString()}`);
-  return stdout.toString();
-};
 
 const connect = (where: Root, more: Options = {}) => connectIn(where, "claude-desktop", { ...options, ...more });
 
