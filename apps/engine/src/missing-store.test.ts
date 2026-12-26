@@ -75,8 +75,11 @@ type State = keyof typeof states;
 
 const worlds = new Map<State, Promise<{ readonly root: string; readonly account: string }>>();
 
+const templates = scratch("missing-templates");
+
 const madeWorld = async (state: State) => {
-  const root = scratch("missing-template");
+  const root = path.join(templates, state);
+  fs.mkdirSync(root, { mode: 0o700 });
   const engine = await signInEngine(root);
   const account = await connectedAs(engine, engine.browser, "ann");
   await engine.ask("tool call", send(account, "i-1"));

@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { describe, expect, onTestFinished, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fallbackDirectory, pinned, readToolchain, type Toolchain, toolchainProblems } from "./nsis.ts";
@@ -30,6 +30,7 @@ describe("the makensis record", () => {
 
   test("reads a missing compiler and the bundler's fallback directory from disk", () => {
     const root = mkdtempSync(path.join(tmpdir(), "ownmcp-nsis-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
     const nsisPath = path.join(root, "nsis-3.13");
     const tools = path.join(root, "tauri");
     mkdirSync(nsisPath);

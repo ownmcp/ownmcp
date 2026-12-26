@@ -1074,6 +1074,7 @@ mod tests {
     use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
     use tauri::webview::InvokeRequest;
     use tauri::{App, Manager, WebviewWindow, WebviewWindowBuilder, Wry};
+    use tempfile::TempDir;
 
     const LOCAL: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
 
@@ -1085,6 +1086,10 @@ mod tests {
 
     const COMMANDS: &[&str] = with_commands!(names);
     const DRAG: &str = "plugin:window|start_dragging";
+
+    fn folder(name: &str) -> TempDir {
+        tempfile::Builder::new().prefix(&format!("ownmcp-{name}-")).tempdir().expect("a folder")
+    }
 
     fn webview(app: &App<MockRuntime>, label: &str) -> WebviewWindow<MockRuntime> {
         app.get_webview_window(label)
@@ -1105,11 +1110,11 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn engine() -> (String, std::os::unix::net::UnixListener) {
-        let path = std::env::temp_dir().join(format!("ownmcp-front-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+    fn engine() -> (String, (std::os::unix::net::UnixListener, TempDir)) {
+        let folder = folder("front");
+        let path = folder.path().join("engine.sock");
         let listener = std::os::unix::net::UnixListener::bind(&path).expect("a listener");
-        (path.to_string_lossy().into_owned(), listener)
+        (path.to_string_lossy().into_owned(), (listener, folder))
     }
 
     #[cfg(windows)]
@@ -1153,8 +1158,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_rpc_open_admission_before_a_page_load_leaves_no_connection() {
-        let path = std::env::temp_dir().join(format!("ownmcp-admission-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let folder = folder("admission");
+        let path = folder.path().join("engine.sock");
         let _listener = std::os::unix::net::UnixListener::bind(&path).expect("a listener");
         let app = mock_builder()
             .manage(crate::Bridge::default())
@@ -1199,16 +1204,14 @@ mod tests {
     #[test]
     fn the_log_directory_and_each_directory_created_for_it_are_private() {
         use std::os::unix::fs::PermissionsExt;
-        let base = std::env::temp_dir().join(format!("ownmcp-private-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).expect("a base directory");
+        let folder = folder("private");
+        let base = folder.path();
         let logs = base.join("data/dev.ownmcp.desktop/logs");
         crate::private(&logs).expect("the log directory");
         let modes: Vec<u32> = [base.join("data"), base.join("data/dev.ownmcp.desktop"), logs]
             .iter()
             .map(|directory| std::fs::metadata(directory).expect("a directory").permissions().mode() & 0o777)
             .collect();
-        let _ = std::fs::remove_dir_all(&base);
         assert_eq!(modes, [0o700, 0o700, 0o700]);
     }
 
@@ -1219,16 +1222,14 @@ mod tests {
         const HOME: &str = "OWNMCP_TEST_LOGIN_HOME";
         let name = "tests::a_login_item_that_a_full_disk_refuses_leaves_the_setting_off_and_no_file";
         let Some(home) = std::env::var_os(HOME).map(std::path::PathBuf::from) else {
-            let home = std::env::temp_dir().join(format!("ownmcp-login-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&home);
-            std::fs::create_dir_all(home.join(".config/autostart")).expect("a home directory");
+            let home = folder("login");
+            std::fs::create_dir_all(home.path().join(".config/autostart")).expect("a home directory");
             let run = std::process::Command::new(std::env::current_exe().expect("this test program"))
                 .args(["--exact", name])
-                .env("HOME", &home)
-                .env(HOME, &home)
+                .env("HOME", home.path())
+                .env(HOME, home.path())
                 .output()
                 .expect("a run with its own home");
-            let _ = std::fs::remove_dir_all(&home);
             assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
             return;
         };
@@ -1267,13 +1268,12 @@ mod tests {
 
     #[test]
     fn a_second_claim_is_held_until_the_owner_lets_go() {
-        let directory = std::env::temp_dir().join(format!("ownmcp-owner-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
+        let folder = folder("owner");
+        let directory = folder.path().join("data");
         let owner = crate::claim(&directory).expect("the first claim");
         let second = crate::claim(&directory).map(|_| ());
         drop(owner);
         let third = crate::claim(&directory).map(|_| ());
-        let _ = std::fs::remove_dir_all(&directory);
         assert!(matches!(second, Err(crate::Claim::Held)), "the second claim was {second:?}");
         assert!(third.is_ok(), "the claim after the owner was {third:?}");
     }
@@ -1281,8 +1281,8 @@ mod tests {
     #[test]
     fn the_owner_lets_go_only_of_a_retired_engine_and_claims_nothing_after() {
         use ownmcp_supervisor::Retirement;
-        let directory = std::env::temp_dir().join(format!("ownmcp-lease-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&directory);
+        let folder = folder("lease");
+        let directory = folder.path().join("data");
         let lock = crate::claim(&directory).expect("the first claim");
         let owner = crate::Owner(std::sync::Mutex::new(crate::Lease::Held { _lock: lock }));
         owner.retire(&Retirement::Unanswered);
@@ -1297,7 +1297,6 @@ mod tests {
             .expect("the app builds");
         let owned = crate::own(app.handle()).map_err(|error| error.kind());
         let released = matches!(*app.state::<crate::Owner>().lease(), crate::Lease::Released);
-        let _ = std::fs::remove_dir_all(&directory);
         assert!(matches!(kept, Err(crate::Claim::Held)), "the claim before the engine retired was {kept:?}");
         assert!(freed.is_ok(), "the claim after a retired engine was {freed:?}");
         assert_eq!((owned, released), (Ok(()), true));
