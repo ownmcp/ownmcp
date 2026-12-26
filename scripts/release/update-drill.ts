@@ -12,14 +12,19 @@ const bundle = path.join(os.homedir(), "Applications", "OwnMCP.app");
 const binary = path.join(bundle, "Contents", "MacOS", "ownmcp-desktop");
 const drill = path.join(os.homedir(), "ownmcp-update-drill");
 const log = path.join(drill, "log");
+const engine = path.join(bundle, "Contents", "MacOS", "ownmcp-engine");
+const store = path.join(drill, "kept.db");
 
-const sh = (command: readonly string[]): Read => {
-  const ran = Bun.spawnSync([...command], { stdout: "pipe", stderr: "pipe" });
+const sh = (command: readonly string[], options: { readonly env?: Record<string, string | undefined>; readonly timeout?: number } = {}): Read => {
+  const ran = Bun.spawnSync([...command], { ...options, stdout: "pipe", stderr: "pipe" });
   return { exitCode: ran.exitCode, text: `${ran.stdout.toString()}${ran.stderr.toString()}`.trim() };
 };
 
 const version = () => sh(["plutil", "-extract", "CFBundleShortVersionString", "raw", path.join(bundle, "Contents", "Info.plist")]);
-const requirement = () => sh(["codesign", "-d", "-r-", bundle]);
+const requirement = (code = bundle) => sh(["codesign", "-d", "-r-", code]);
+const stored = (mode: "create" | "read" | "remove") => sh([engine, "probe", "store", "system", store, mode], { env: { ...process.env, OWNMCP_PROBE: "1" }, timeout: 60_000 });
+const holds = (read: Read, mode: "create" | "read", build: string, creator: string) =>
+  read.exitCode === 0 && read.text.split("\n").includes(JSON.stringify({ name: "system", mode, build: `drill-${build}`, kept: [`kept by drill-${creator}`] }));
 const verified = () => sh(["codesign", "--verify", "--strict", "--deep", bundle]);
 const attributes = () => sh(["xattr", "-l", bundle]);
 const helpers = () => {
@@ -137,6 +142,8 @@ const run = async (installed: string, packageFile: string, trusted: string, fore
   await stop(refused.pid);
 
   signature = readFileSync(trusted, "utf8").trim();
+  const created = stored("create");
+  const engineBefore = requirement(engine);
   const requirementBefore = requirement();
   const stopWatching = watching();
   const updating = launch("drill-trusted");
@@ -149,6 +156,9 @@ const run = async (installed: string, packageFile: string, trusted: string, fore
   const after = lines();
   const replaced = version();
   const running = successor !== undefined && alive(successor);
+  const opened = stored("read");
+  const engineAfter = requirement(engine);
+  stored("remove");
   const requirementAfter = requirement();
   const verification = verified();
   const attributesAfter = attributes();
@@ -171,6 +181,15 @@ const run = async (installed: string, packageFile: string, trusted: string, fore
         attributesAfter.exitCode === 0 &&
         !attributesAfter.text.includes("com.apple.quarantine"),
       observed: `before ${JSON.stringify(requirementBefore)}, after ${JSON.stringify(requirementAfter)}, verify ${JSON.stringify(verification)}, xattr ${JSON.stringify(attributesAfter)}`,
+    },
+    {
+      name: `the engine of ${next} opens the store of the engine of ${installedVersion} with the key from the login Keychain`,
+      passed:
+        holds(created, "create", installedVersion, installedVersion) &&
+        holds(opened, "read", next, installedVersion) &&
+        [engineBefore, engineAfter].every((read) => read.exitCode === 0 && read.text.includes("cdhash")) &&
+        engineBefore.text !== engineAfter.text,
+      observed: `created ${JSON.stringify(created)}, opened ${JSON.stringify(opened)}, engine before ${JSON.stringify(engineBefore)}, after ${JSON.stringify(engineAfter)}`,
     },
     {
       name: "the updater takes no authorization path and no authorization helper starts during the update",

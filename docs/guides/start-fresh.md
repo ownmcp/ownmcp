@@ -109,6 +109,14 @@ This is the entry to remove, depending on what OwnMCP cannot open:
 - the record of sent messages and used limits: ownmcp/journal/6469737061746368/30
 - your limits and active times: ownmcp/journal/73657474696e6773/30
 
+### macOS
+
+Remove nothing and ask us first: https://github.com/ownmcp/ownmcp/issues
+
+Strangers can answer there too, and some post harmful commands. Run a command or open a download only when the answer is from the account stickerdaniel.
+
+Never send anyone the password that an entry shows, and do not put it in a picture.
+
 ### Windows
 
 1. Quit OwnMCP.

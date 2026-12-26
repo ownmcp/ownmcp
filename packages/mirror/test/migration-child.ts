@@ -49,7 +49,7 @@ await runLifetime(
     const fence = yield* openFence(root, "retained");
     yield* Effect.scoped(
       Effect.gen(function* () {
-        const handles = yield* handlesAt(root, fence, refs, log, { acquire: mirrorAcquire((account, generation) => storeFile(root, account, generation), "linux", migrations) });
+        const handles = yield* handlesAt(root, fence, refs, log, { acquire: mirrorAcquire((account, generation) => storeFile(root, account, generation), migrations) });
         const migrator = makeMigrator({ handles, migrations, fileOf: (account, generation) => storeFile(root, account, generation), growth: yield* volumeGrowth([root]), at: (point) => (point === "committed" && step === "kill-after" ? kill("after") : point === "partial" && step === "kill-partial" ? kill("partial") : Effect.void) });
         yield* migrator.migrate("a", "g1");
         const read = yield* handles.borrow("a", ({ mirror, sql }) =>

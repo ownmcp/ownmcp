@@ -173,7 +173,7 @@ export const provided = (log: Log, vault: Vault) =>
 export const runLifetime = <A, E>(log: Log, vault: Vault, effect: Effect.Effect<A, E, Provided | Scope.Scope>) => Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(provided(log, vault))));
 
 export const handlesAt = (root: string, fence: Fence, accounts: ReadonlyArray<readonly [string, string]>, log: Log, overrides: Partial<HandlesOptions<unknown, Provided>> = {}) =>
-  makeHandles<unknown, Provided>({ fence, accounts, acquire: mirrorAcquire((account, generation) => storeFile(root, account, generation), "linux"), onEvent: (event, account, detail) => log.push(event, account, detail), ...overrides });
+  makeHandles<unknown, Provided>({ fence, accounts, acquire: mirrorAcquire((account, generation) => storeFile(root, account, generation)), onEvent: (event, account, detail) => log.push(event, account, detail), ...overrides });
 
 export const outcome = (exit: Exit.Exit<unknown, unknown>) => {
   if (Exit.isSuccess(exit)) return "success";

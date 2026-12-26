@@ -43,7 +43,7 @@ const opened = <A, E>(file: string, ref: CredentialRef, generation: "fresh" | "r
   const counting = countingCarrier();
   const { key: _, ...options } = optionsOf(file, { generation });
   return Effect.runPromise(
-    protectedOpen(options, keyFor(ref, generation), "linux", counting.layer).pipe(
+    protectedOpen(options, keyFor(ref, generation), counting.layer).pipe(
       Effect.flatMap((client) => Effect.provideService(use, SqlClient.SqlClient, client)),
       Effect.exit,
       Effect.scoped,
@@ -208,23 +208,20 @@ describe("credential ids", () => {
 });
 
 describe("the layer per system", () => {
-  test("darwin refuses every lookup and creation with BLOCKED-MAC-CARRIER and loads no native layer, and linux loads its layer once", async () => {
-    const loads = { linux: 0, win32: 0 };
+  test.each(["darwin", "linux", "win32"] as const)("%s loads its own layer once and no other", async (platform) => {
+    const loads = { darwin: 0, linux: 0, win32: 0 };
     const loaders = {
+      darwin: async () => ((loads.darwin += 1), scripted([]).layer),
       linux: async () => ((loads.linux += 1), scripted([]).layer),
       win32: async () => ((loads.win32 += 1), scripted([]).layer),
     };
-    const ask = (platform: string) =>
-      Effect.runPromise(Effect.flatMap(Credentials, (credentials) => Effect.all([credentials.lookup(refOf("a")), credentials.create(refOf("a"), keyOf(1))])).pipe(Effect.provide(layerFor(platform, loaders))));
-    expect(await ask("darwin")).toEqual([unavailable("BLOCKED-MAC-CARRIER"), unavailable("BLOCKED-MAC-CARRIER")]);
-    expect(loads).toEqual({ linux: 0, win32: 0 });
-    expect((await ask("linux"))[0]).toEqual(missing);
-    expect(loads).toEqual({ linux: 1, win32: 0 });
+    expect(await Effect.runPromise(Effect.flatMap(Credentials, (credentials) => credentials.lookup(refOf("a"))).pipe(Effect.provide(layerFor(platform, loaders))))).toEqual(missing);
+    expect(loads).toEqual({ darwin: 0, linux: 0, win32: 0, [platform]: 1 });
   });
 
-  test("darwin removes no key and reports BLOCKED-MAC-CARRIER, and a removal through it fails locked instead of reading removed", async () => {
-    const removed = await Effect.runPromise(Effect.flatMap(Credentials, (credentials) => credentials.remove(refOf("a"))).pipe(Effect.provide(layerFor("darwin"))));
-    const through = await Effect.runPromise(Effect.flip(Effect.flatMap(Credentials, (credentials) => removedWith(credentials)(refOf("a")))).pipe(Effect.provide(layerFor("darwin"))));
-    expect({ removed, through: through.cause }).toEqual({ removed: unavailable("BLOCKED-MAC-CARRIER"), through: "BLOCKED-MAC-CARRIER" });
+  test("a system without a credential service removes no key and reports ServiceAbsent, and a removal through it fails locked instead of reading removed", async () => {
+    const removed = await Effect.runPromise(Effect.flatMap(Credentials, (credentials) => credentials.remove(refOf("a"))).pipe(Effect.provide(layerFor("freebsd"))));
+    const through = await Effect.runPromise(Effect.flip(Effect.flatMap(Credentials, (credentials) => removedWith(credentials)(refOf("a")))).pipe(Effect.provide(layerFor("freebsd"))));
+    expect({ removed, through: through.cause }).toEqual({ removed: unavailable("ServiceAbsent"), through: "ServiceAbsent" });
   });
 });

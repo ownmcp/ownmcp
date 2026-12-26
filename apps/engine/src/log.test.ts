@@ -10,7 +10,8 @@ import { Clock, Deferred, Effect, Fiber, Logger } from "effect";
 import { TestClock } from "effect/testing";
 import { secrets } from "../test/log-engine.ts";
 import { servicesAt } from "../test/mirror-start.ts";
-import { actionOver, callAction, childEnvironment, childTarget, cliChild, fixtureStores, grantOver, installationServedAt, integration, mcpAt, seedAccounts, servesFrom, testEndpoint } from "../test/platform-engine.ts";
+import { actionOver, callAction, childEnvironment, childTarget, cliChild, grantOver, installationServedAt, integration, mcpAt, seedAccounts, servesFrom, testEndpoint } from "../test/platform-engine.ts";
+import { stores } from "./daemon.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { connectionErrorBurst, engineErrorBurst, errorWindow, limitedConnection, limitedEngine, lineLength, lineOf } from "./log.ts";
 import { settingsFile } from "./platform.ts";
@@ -323,7 +324,7 @@ const planted = async (root: string) => {
   const value = JSON.stringify({ [secrets.field]: secrets.message });
   await Effect.runPromise(
     Effect.gen(function* () {
-      const sql = yield* fixtureStores.settings(file, "retained");
+      const sql = yield* stores.settings(file, "retained");
       yield* sql`INSERT INTO schedule_rule (account, id, position, value, revision) VALUES ('a', 'r-1', 0, ${value}, 1)`;
     }).pipe(Effect.scoped, Effect.provide(servicesAt(root))),
   );

@@ -17,7 +17,7 @@ import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { layerAccountRegistry } from "../src/account-registry.ts";
 import { AccountRegistry, unreadRegistry } from "../src/accounts.ts";
-import { openFence, reclaimSecret, storesFor } from "../src/daemon.ts";
+import { openFence, reclaimSecret, stores } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { DeviceStores, journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
 import { fileCredentials, joined, journalServicesAt, marker, markerIn, migrationCopy, nativeCarrier, placeAt, servicesAt, systemServices } from "./mirror-start.ts";
@@ -101,9 +101,8 @@ const seed = Effect.gen(function* () {
   }
   mkdirSync(path.dirname(layout.fence), { recursive: true });
   const fence = yield* openFence(root, "fresh");
-  const { created } = storesFor("linux");
-  yield* created.journal(journalFile(root));
-  yield* created.settings(settingsFile(root));
+  yield* stores.created.journal(journalFile(root));
+  yield* stores.created.settings(settingsFile(root));
   for (const name of accounts) yield* joined(fence, name);
 });
 
@@ -149,14 +148,14 @@ const keyless = Credentials.of({ ...fileCredentials(root), create: (ref, key) =>
 
 const haltingServices = Layer.merge(journalServicesAt(root, halting()), Layer.succeed(Credentials)(keyless));
 
-const storesOver = (registry: AccountRegistry) => Effect.map(Layer.build(layerPlatform({ ...placeAt(root), journalServices: haltingServices, stores: storesFor("linux") }).pipe(Layer.provide(Layer.succeed(AccountRegistry)(registry)))), (context) => Context.get(context, DeviceStores));
+const storesOver = (registry: AccountRegistry) => Effect.map(Layer.build(layerPlatform({ ...placeAt(root), journalServices: haltingServices }).pipe(Layer.provide(Layer.succeed(AccountRegistry)(registry)))), (context) => Context.get(context, DeviceStores));
 
 const renewed = Effect.flatMap(storesOver(unreadRegistry), ({ renew }) => renew("journal"));
 
 const connected = Effect.gen(function* () {
-  const stores = yield* storesOver({ ...unreadRegistry, known: Effect.succeed([]) });
-  yield* stores.create(account, "g1");
-  yield* stores.admit(account, "g1");
+  const deviceStores = yield* storesOver({ ...unreadRegistry, known: Effect.succeed([]) });
+  yield* deviceStores.create(account, "g1");
+  yield* deviceStores.admit(account, "g1");
 });
 
 const interrupted = Effect.gen(function* () {

@@ -2,7 +2,7 @@ import { Deferred, Effect, Exit, Fiber, FiberSet, RcMap, Schema, Scope, Semaphor
 import { SqlClient } from "effect/sql";
 import { Credentials, keyFor, type Purpose, type StoreOpening, type StoreState, storeStateOf } from "./credential.ts";
 import type { Fence } from "./fence.ts";
-import { lockOf, StoreLocked } from "./gate.ts";
+import { StoreLocked } from "./gate.ts";
 import { type FenceCheck, makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
 import type { Growth } from "./storage-authority.ts";
 import { diagnosed } from "./storage-limit.ts";
@@ -320,11 +320,9 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
 export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;
 
 export const mirrorAcquire =
-  (pathOf: (account: string, generation: string) => string, platform: string = process.platform, migrations: Migrations = mirrorMigrations, growth?: Growth, fence?: FenceCheck) =>
+  (pathOf: (account: string, generation: string) => string, migrations: Migrations = mirrorMigrations, growth?: Growth, fence?: FenceCheck) =>
   (key: HandleKey) =>
     Effect.gen(function* () {
-      const locked = lockOf(platform);
-      if (locked !== undefined) return yield* locked;
       const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
       const file = pathOf(key.account, key.generation);
       const sql = yield* open({ path: file, key: value, identity: key.account, generation: "retained", migrations });
