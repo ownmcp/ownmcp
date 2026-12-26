@@ -74,13 +74,14 @@ const facts = <Msg>(h: Html.H<Msg>, label: string, rows: ReadonlyArray<readonly 
     h,
     { key: "facts", label },
     h.dl.class("grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 leading-5").children(
-      rows.flatMap(([term, text]) => [h.dt.key(term).class("font-medium").children(term), h.dd.key(`${term} text`).class("text-muted-foreground text-pretty wrap-anywhere").children(text)]),
+      rows.flatMap(([term, text], at) => [h.dt.key(`${at} ${term}`).class("font-medium").children(term), h.dd.key(`${at} ${term} text`).class("text-muted-foreground text-pretty wrap-anywhere").children(text)]),
     ),
   );
 
-const leftRows = (name: string, { entry, step }: Left): ReadonlyArray<readonly [string, string]> => [
+const leftRows = (name: string, { entry, step, beside }: Left): ReadonlyArray<readonly [string, string]> => [
   [copy.left, copy.leftText[entry](name)],
   ...(step === null ? [] : [[copy.step, entry === "extension" ? copy.uninstall(name) : step.step.command === undefined ? copy.remove(step.step.key, step.destination) : copy.paste] as const]),
+  ...(beside === null ? [] : [[copy.left, copy.leftText[beside](name)] as const]),
 ];
 
 const sideEffects = (client: LocalClientId, result: Disconnected) => [...("destination" in result ? affected(result) : []), ...accessEnded(result.alsoDisconnected), ...strayEnded(client, result.closedProfile)];

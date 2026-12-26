@@ -1990,6 +1990,13 @@
               "receipt": {
                 "type": "string"
               },
+              "alsoLeft": {
+                "type": "string",
+                "enum": [
+                  "changed",
+                  "unreadable"
+                ]
+              },
               "alsoDisconnected": {
                 "type": "array",
                 "items": {
@@ -2081,6 +2088,13 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "alsoLeft": {
+                "type": "string",
+                "enum": [
+                  "changed",
+                  "unreadable"
+                ]
               },
               "alsoDisconnected": {
                 "type": "array",

@@ -18,7 +18,6 @@ const opened = Effect.gen(function* () {
 const registrations = Effect.gen(function* () {
   const configurator = yield* opened;
   const profiles = yield* Profiles;
-  const admits = (profile: string) => Effect.map(profiles.find(profile), Option.isSome);
   const proven = ({ unsupported }: LocalClient, found: Registration): Effect.Effect<Registration> =>
     found.state !== "valid" || unsupported === undefined
       ? Effect.succeed(found)
@@ -28,7 +27,7 @@ const registrations = Effect.gen(function* () {
     (client) =>
       Option.match(configurator, {
         onNone: () => Effect.succeed(unknownRegistration),
-        onSome: ({ registration }) => Effect.flatMap(profiles.chosenFor(programFor(system, client)), (chosen) => registration(client, { chosen, admits })),
+        onSome: ({ registration }) => Effect.flatMap(profiles.chosenFor(programFor(system, client)), (chosen) => registration(client, { chosen, find: profiles.find })),
       }).pipe(
         Effect.flatMap((found) => proven(client, found)),
         Effect.map((registration) => ({ client: client.id, registration })),

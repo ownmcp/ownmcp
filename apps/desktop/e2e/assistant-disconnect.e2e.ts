@@ -251,6 +251,23 @@ test.describe("a disconnect that leaves something over", () => {
     await expect(press("Done")).toBeVisible();
   });
 
+  for (const [alsoLeft, text] of [
+    ["changed", "The entry for OwnMCP in the settings of Claude. It was changed, so OwnMCP left it as it is. If it names another profile, Claude may still have access."],
+    ["unreadable", "OwnMCP cannot read the settings of Claude. The entry for OwnMCP may still be there. If it names another profile, Claude may still have access."],
+  ] as const) {
+    test(`keeps the step for the extension, and promises no end of all access when another entry is ${alsoLeft}`, async ({ page }) => {
+      const undoes = { state: "client_managed", destination, reason: "extension", step: { kind: "remove", key: "OwnMCP", after: "" }, alsoLeft } as const;
+      const { dialog, opener, press } = await openPage(page, { ...connected("claude-desktop"), grants: allowed("claude-desktop"), path: "/assistant/claude-desktop", undoes });
+      await opener.click();
+      await press("Disconnect").click();
+      await expect(dialog).toHaveAccessibleName("Check the settings of Claude");
+      await expect(dialog).toHaveAccessibleDescription("OwnMCP ended every connection it set up for Claude.");
+      await expect(dialog.locator("dt")).toHaveText(["Left over", "Your step", "Left over"]);
+      await expect(dialog.locator("dd")).toHaveText(["The extension OwnMCP in Claude.", "In Claude, open Settings, then Extensions, and uninstall OwnMCP.", text]);
+      await expect(press("Done")).toBeVisible();
+    });
+  }
+
   for (const [observed, text] of [
     ["foreign_entry", "The settings of Claude Code have another entry with the name ownmcp. OwnMCP left it as it is. If it starts OwnMCP with another profile, Claude Code may still have access."],
     ["unreadable", "OwnMCP cannot read the settings of Claude Code. The entry for OwnMCP may still be there. If it names another profile, Claude Code may still have access."],

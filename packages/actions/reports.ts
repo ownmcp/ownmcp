@@ -89,8 +89,8 @@ const entryLeft: { readonly [reason in LeftReason]: string } = {
 };
 
 const undoing = (result: Disconnected, name: string) => {
-  const ended = `${name} is disconnected from OwnMCP.`;
   const toCheck = (left: string, points = "names") => `OwnMCP ended every connection it set up for ${name}. Check the settings of ${name}. ${left} If it ${points} another profile, ${name} may still have access.`;
+  const ended = "alsoLeft" in result && result.alsoLeft !== undefined ? toCheck(entryLeft[result.alsoLeft]) : `${name} is disconnected from OwnMCP.`;
   switch (result.state) {
     case "removed":
       return `${ended} The entry for OwnMCP is gone from ${result.destination}.`;

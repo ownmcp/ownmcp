@@ -1,8 +1,9 @@
 import path from "node:path";
-import { alias, type Connected, type Launch, launchOf, type LocalClient, localClients, type ManagedReason, type ObservedKind, type Operation as ClientOperation, type Place, type Registration, type Step, type System, type Undone } from "@ownmcp/actions/clients";
+import { alias, type Connected, type Launch, launchOf, type LeftReason, type LocalClient, localClients, type ManagedReason, type ObservedKind, type Operation as ClientOperation, type Place, type Registration, type Step, type System, type UncertainReason, type Undone } from "@ownmcp/actions/clients";
+import type { ClientProfile } from "@ownmcp/actions/registry";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile, ProfileId } from "@ownmcp/contracts/profile";
-import { Context, Duration, Effect, Option, Schema } from "effect";
+import { Context, Duration, Effect, Option, Result, Schema } from "effect";
 import { bundleOf, dropBundle, extensionId, launchIn, writeBundle } from "./bundle.ts";
 import { argumentAfter, argumentsOf, argumentsText, commandOf, decodeDocument, decodeLoosely, digestOf, entryText, fingerprintOf, type Fingerprints, type Form, isSwitchedOff } from "./document.ts";
 import { asideOf, type Contents, generationAt, identityOf, inodeOf, isRefusal, mayWrite, moveAside, type Observed, observe, publishVacant, removeFile, sharedContents, stage, stageOf } from "./files.ts";
@@ -33,7 +34,7 @@ export type Named = { readonly named: ReadonlyArray<string>; readonly unread: bo
 
 export type Configurator = {
   readonly profilesIn: (client: LocalClient) => Effect.Effect<Named>;
-  readonly registration: (client: LocalClient, profiles: { readonly chosen: string; readonly admits: (profile: string) => Effect.Effect<boolean> }) => Effect.Effect<Registration>;
+  readonly registration: (client: LocalClient, profiles: { readonly chosen: string; readonly find: (profile: string) => Effect.Effect<Option.Option<Pick<ClientProfile, "disconnected">>> }) => Effect.Effect<Registration>;
   readonly connect: (request: { readonly client: LocalClient; readonly profile: string; readonly ready?: Effect.Effect<void, CatalogError> }) => Effect.Effect<Connected, CatalogError>;
   readonly undo: (request: { readonly client: LocalClient }) => Effect.Effect<Undone, CatalogError>;
   readonly reconcile: Effect.Effect<void, CatalogError>;
@@ -105,6 +106,13 @@ const addExtension: Step = { kind: "add", key: "OwnMCP", after: "Then start a ne
 const removeExtension: Step = { kind: "remove", key: "OwnMCP", after: "Claude then no longer starts OwnMCP." };
 
 const managed = (destination: string, reason: ManagedReason, step: Step) => ({ state: "client_managed" as const, destination, reason, step });
+
+export const leftBecause = (error: CatalogError): LeftReason => {
+  if (error._tag === "ClientRegistrationChanged") return "changed";
+  return error._tag === "ConfigUnreadable" || error._tag === "InvalidConfig" ? "unreadable" : "failed";
+};
+
+const uncertain: { readonly [reason in UncertainReason]: CatalogError } = { unreadable: { _tag: "ConfigUnreadable" }, changed: { _tag: "ClientRegistrationChanged" } };
 
 export const makeConfigurator = (settings: Settings): Configurator => {
   const { journal, system, osUser, installation } = settings;
@@ -321,10 +329,12 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     );
   };
 
-  const heldElsewhere = (client: LocalClient, isOurs: (entry: Schema.Json | undefined) => boolean) =>
-    Effect.flatMap(elsewhereIn(client), (held) => {
-      const ours = held.find(({ entry }) => isOurs(entry));
-      return ours === undefined && held.some(({ entry }) => entry === undefined) ? Effect.fail<CatalogError>({ _tag: "ConfigUnreadable" }) : Effect.succeed(ours ?? held[0]);
+  const entryElsewhere = (client: LocalClient, isOpen: (entry: Schema.Json | undefined) => Effect.Effect<boolean>) =>
+    Effect.gen(function* () {
+      const entries = (yield* elsewhereIn(client)).map(({ entry }) => entry);
+      const ours = entries.filter(isOwn);
+      const [found = ours[0]] = yield* Effect.filter(ours, isOpen);
+      return found === undefined && entries.includes(undefined) ? yield* Effect.fail(uncertain.unreadable) : (found ?? entries[0]);
     });
 
   const profileOf = (entry: Schema.Json | undefined) => {
@@ -365,7 +375,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       return yield* settle(id, "extension", Effect.succeed(managed(settings.bundle, "extension", addExtension)));
     });
 
-  const registration: Configurator["registration"] = (client, { chosen, admits }) =>
+  const registration: Configurator["registration"] = (client, { chosen, find }) =>
     Effect.gen(function* () {
       if (settings.command === undefined) return unknownRegistration;
       const target = yield* targetOf(client, yield* journal.latestReceipt(osUser, readersOf(system, client), alias));
@@ -373,10 +383,14 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       if (contents._tag === "Unreadable") return unknownRegistration;
       const decoded = contents._tag === "Absent" ? undefined : decodeDocument(client.format, contents.text);
       if (decoded?._tag === "Invalid") return unknownRegistration;
-      const entry = decoded?.entry ?? (yield* heldElsewhere(client, isOwn))?.entry;
+      const profileFor = (entry: Schema.Json | undefined) => {
+        const named = argumentAfter(entry, "--client-profile");
+        return isProfile(named) ? find(named) : Effect.succeedNone;
+      };
+      const entry = decoded?.entry ?? (yield* entryElsewhere(client, (held) => Effect.map(profileFor(held), Option.exists(({ disconnected }) => disconnected !== true))));
       if (entry === undefined) return { state: "absent" as const };
       const named = argumentAfter(entry, "--client-profile");
-      if (isOwn(entry)) return isProfile(named) && (yield* admits(named)) ? { state: "valid" as const, profile: named } : { state: "changed" as const };
+      if (isOwn(entry)) return isProfile(named) && Option.isSome(yield* find(named)) ? { state: "valid" as const, profile: named } : { state: "changed" as const };
       return decoded?.entry !== undefined && isOutdated(entry) ? { state: "other_installation" as const, profile: chosen, step: argumentsStep(client, yield* intended(client, chosen)) } : { state: "changed" as const };
     }).pipe(
       Effect.timeoutOption(registrationWithin),
@@ -500,12 +514,20 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const undo: Configurator["undo"] = (request) =>
     Effect.gen(function* () {
-      const undone = yield* undoing(request);
-      if (undone.state !== "removed" && undone.state !== "already_absent") return undone;
-      const held = yield* heldElsewhere(request.client, startsThis);
-      if (held === undefined) return undone;
-      if (!startsThis(held.entry)) return yield* Effect.fail<CatalogError>({ _tag: "ClientRegistrationChanged" });
-      return { ...managed(held.file, held.reason, held.step), ...(undone.receipt === undefined ? {} : { receipt: undone.receipt }) };
+      const undone = yield* Effect.result(undoing(request));
+      const here = Result.isFailure(undone) ? leftBecause(undone.failure) : undefined;
+      if (Result.isFailure(undone) && here === "failed") return yield* Effect.fail(undone.failure);
+      const held = yield* elsewhereIn(request.client);
+      const ours = held.find(({ entry }) => startsThis(entry));
+      const others = [here, ...held.filter(({ entry }) => !startsThis(entry)).map(({ entry }) => (entry === undefined ? "unreadable" : "changed"))];
+      const left = (["unreadable", "changed"] as const).find((reason) => others.includes(reason));
+      const beside = left === undefined ? {} : { alsoLeft: left };
+      const kept = ours === undefined ? undefined : { ...managed(ours.file, ours.reason, ours.step), ...beside };
+      if (Result.isFailure(undone)) return kept ?? (yield* Effect.fail(undone.failure));
+      const { success } = undone;
+      if (success.state !== "removed" && success.state !== "already_absent") return { ...success, ...beside };
+      if (kept !== undefined) return { ...kept, ...(success.receipt === undefined ? {} : { receipt: success.receipt }) };
+      return left === undefined ? success : yield* Effect.fail(uncertain[left]);
     });
 
   const reconcileVendor = (operation: Operation, client: LocalClient) =>

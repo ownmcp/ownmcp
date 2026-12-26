@@ -104,6 +104,20 @@ describe("what the command line says about an undo", () => {
     );
   });
 
+  test("gives the step for our entry, and promises no end of all access when another entry stands beside it", () => {
+    const step = { kind: "remove", key: "mcpServers.ownmcp", after: "Start again." } as const;
+    const unsure = (left: string) => `OwnMCP ended every connection it set up for Claude. Check the settings of Claude. ${left} If it names another profile, Claude may still have access.`;
+    expect([
+      undoReport({ state: "client_managed", destination, reason: "extension", step: { ...step, key: "OwnMCP" }, alsoLeft: "changed" }, { client: "claude-desktop" }),
+      undoReport({ state: "client_managed", destination, reason: "shared_file", step, alsoLeft: "unreadable" }, { client: "claude-desktop" }),
+      undoReport({ state: "unresolved", operation: "o", destination, observed: "own_fingerprint", step, alsoLeft: "changed" }, { client: "claude-desktop" }),
+    ]).toEqual([
+      `${unsure("The entry for OwnMCP was changed, so OwnMCP left it as it is.")} It still has the extension OwnMCP.\n\nTo remove it, open Settings in Claude, then Extensions, and uninstall OwnMCP.`,
+      `${unsure("OwnMCP cannot read them, so the entry for OwnMCP may still be there.")} Its settings still have the entry for OwnMCP.\n\nRemove mcpServers.ownmcp from ${destination}.\n\nStart again.`,
+      `${unsure("The entry for OwnMCP was changed, so OwnMCP left it as it is.")}\n\nThe last change of ${destination} did not finish. The file has the entry for OwnMCP.\n\nRun the same command again.`,
+    ]);
+  });
+
   test("promises no end of all access when nobody can tell which profile the entry names", () => {
     const step = { kind: "remove", key: "mcpServers.ownmcp", after: "Start again." } as const;
     const unread = "OwnMCP ended every connection it set up for Claude Code. Check the settings of Claude Code. OwnMCP cannot read them, so the entry for OwnMCP may still be there. If it names another profile, Claude Code may still have access.";

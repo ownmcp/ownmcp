@@ -7,7 +7,7 @@ import { accountConnect, accountDeleteData, accountDisconnect, accountList, acco
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp/contracts/profile";
-import { type Connected, type Disconnected, type LeftReason, type LocalDefinition, localClients } from "@ownmcp/actions/clients";
+import { type Connected, type Disconnected, type LocalDefinition, localClients } from "@ownmcp/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
 import { accountEffective, connectAccount, deleteAccountData, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
@@ -16,7 +16,7 @@ import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from ".
 import { listAccounts, listIntegrations, showIntegrationActions } from "./catalog-actions.ts";
 import { showSetup } from "./client-setup.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
-import { ClientConfigurator, type Configurator, programFor } from "./clients/configurator.ts";
+import { ClientConfigurator, type Configurator, leftBecause, programFor } from "./clients/configurator.ts";
 import { installedClients } from "./clients/detect.ts";
 import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
@@ -82,11 +82,6 @@ const returningTo = (profile: ClosedProfile) => {
   return returning.length === 0
     ? askedFirst(`This profile is disconnected, and ${unsure.join("")} Nothing was changed. Set others to true to connect anyway, or choose another profile.`, { profile })
     : askedFirst([`This profile is disconnected, and it also belongs to ${namesOf(returning)}, which would get its access back too.`, ...unsure, "Nothing was changed. Set others to true to connect all of them, or choose another profile."].join(" "), { profile });
-};
-
-const leftBecause = (error: CatalogError): LeftReason => {
-  if (error._tag === "ClientRegistrationChanged") return "changed";
-  return error._tag === "ConfigUnreadable" || error._tag === "InvalidConfig" ? "unreadable" : "failed";
 };
 
 const hintedFor = Duration.days(30);

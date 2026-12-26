@@ -310,6 +310,31 @@ describe("client connect", () => {
       expect({ ...seen, ...untouched() }).toEqual({ answer: expect.objectContaining({ state: "entry_left", reason }), ended: [own], ...kept });
     });
 
+    const twice = (where: Root) => {
+      const launch = (profile: string) => JSON.stringify({ command: where.command, args: ["--client-profile", profile, "--installation", installationOf(where)] });
+      return `{"mcpServers":{"ownmcp":${launch(own)},"ownmcp":${launch("work")}}}`;
+    };
+
+    const throughCmd = (where: Root) => JSON.stringify({ mcpServers: { ownmcp: { command: "cmd", args: ["/c", where.command, "--client-profile", "work"] } } });
+
+    test.each([
+      ["our extension stands beside an entry by hand that is there twice", "extension", twice, "unreadable"],
+      ["our extension stands beside an entry by hand that starts OwnMCP through cmd", "extension", throughCmd, "changed"],
+      ["our entry in the other file stands beside an entry by hand that is there twice", "shared_file", twice, "unreadable"],
+    ] as const)("an undo keeps its step and says that access may be left when %s", async (_, reason, textIn, alsoLeft) => {
+      const { where, read, written, untouched } = prepared("msix-beside", { msix: { text: "" }, ...(reason === "shared_file" ? { exe: { profile: own } } : {}) });
+      fs.writeFileSync(read, textIn(where));
+      const before = fs.readFileSync(read);
+      const destination = reason === "extension" ? installExtension(where, JSON.stringify({ server: { mcp_config: { command: where.command, args: ["--client-profile", own, "--installation", installationOf(where)] } } })) : written;
+      const { answer, ended } = await onDevice(where, undoOf, undefined, options);
+      expect({ answer, ended, same: fs.readFileSync(read).equals(before), recorded: untouched().recorded }).toEqual({
+        answer: expect.objectContaining({ state: "client_managed", reason, destination, step: expect.objectContaining({ kind: "remove" }), alsoLeft }),
+        ended: [own],
+        same: true,
+        recorded: ["roaming"],
+      });
+    });
+
     test("a connect asks before it gives the closed profile of an entry by hand back, names a file it cannot read, and touches neither", async () => {
       const { where, read, untouched } = prepared("msix-connect", { msix: { profile: "work" } });
       const connects = (client: Client, others: boolean) => client["client connect"]({ client: "codex-cli", profile: "work", others });
