@@ -279,7 +279,7 @@ export const makeWatch = (recipe: CompiledRecipe, print: Print, opensWithin = 60
             const loading = !("contextId" in params) && (!onSite || (status === 0 && !complete));
             if (!loading && !isGood(status)) stop(`the page of the site answered ${status === 0 ? "without a status" : status}`);
           });
-          const asked = isSigningIn && "expression" in params ? check.asked(String(params.expression), passed) : passed;
+          const asked = isSigningIn && "expression" in params ? check.asked(sessionId ?? "", String(params.expression), passed) : passed;
           return Effect.andThen(open, Effect.andThen(checked, Effect.andThen(open, asked)));
         },
       };

@@ -259,8 +259,8 @@ describe("the watch over the commands to Chrome", () => {
     const page = { url: `${origin}/` };
     const probe = { expression: `(request) => request)(${JSON.stringify({ origin, method: "GET", url: `${origin}/session` })})`, contextId: 7, awaitPromise: true, returnByValue: true };
     const reply = (status: number, body = "{}") => answered({ kind: "reply", status, headers: {}, body });
-    const moved = (to: string): Event => ({ method: "Network.requestWillBeSent", params: { request: { url: `${origin}${to}` }, redirectResponse: { url: `${origin}/session`, status: 302 } } });
-    const checked = async (answer: unknown, { by = recipe, reads = false, asks = true, times = 2, event }: { readonly by?: typeof recipe; readonly reads?: boolean; readonly asks?: boolean; readonly times?: number; readonly event?: Event } = {}) => {
+    const moved = (to: string, sessionId = "s-1"): Event => ({ sessionId, method: "Network.requestWillBeSent", params: { request: { url: `${origin}${to}` }, redirectResponse: { url: `${origin}/session`, status: 302 } } });
+    const checked = async (answer: unknown, { by = recipe, reads = false, asks = true, times = 2, before, event }: { readonly by?: typeof recipe; readonly reads?: boolean; readonly asks?: boolean; readonly times?: number; readonly before?: Event; readonly event?: Event } = {}) => {
       const { value, stopped, reached } = await over(
         (_, expression) => (expression === probe.expression ? answer : answered([true, true, 200])),
         (call, happens, watch) =>
@@ -268,8 +268,8 @@ describe("the watch over the commands to Chrome", () => {
             if (reads) watch.begin([404], new Set());
             const once = Effect.gen(function* () {
               yield* Effect.result(call("Page.navigate", page, "s-1"));
-              if (event !== undefined) yield* happens(event);
-              if (asks) yield* Effect.result(call("Runtime.evaluate", probe, "s-1", Duration.seconds(1)));
+              if (before !== undefined) yield* happens(before);
+              if (asks) yield* Effect.all([Effect.result(call("Runtime.evaluate", probe, "s-1", Duration.seconds(1))), event === undefined ? Effect.void : happens(event)], { concurrency: "unbounded" });
             });
             for (let time = 0; time < times; time += 1) yield* once;
           }),
@@ -287,7 +287,7 @@ describe("the watch over the commands to Chrome", () => {
       toSignIn: await checked(answered({ kind: "redirected" }), { event: moved("/login?next=1") }),
       unknown: await Promise.all([200, 404, 429, 500, 999].map((status) => checked(reply(status)))),
       other: await checked(reply(403), { by: fixtureRecipe }),
-      redirects: await Promise.all([checked(answered({ kind: "redirected" }), { event: moved("/challenge") }), checked(answered({ kind: "redirected" }), { event: moved("/elsewhere") }), checked(answered({ kind: "redirected" }))]),
+      redirects: await Promise.all([checked(answered({ kind: "redirected" }), { event: moved("/challenge") }), checked(answered({ kind: "redirected" }), { event: moved("/elsewhere") }), checked(answered({ kind: "redirected" })), checked(answered({ kind: "redirected" }), { before: moved("/login"), event: moved("/challenge") }), checked(answered({ kind: "redirected" }), { event: moved("/login", "s-2") })]),
       none: await Promise.all([answered({ kind: "timeout" }), answered({ kind: "failed", message: "" }), "silent"].map((answer) => checked(answer, { times: 1 }))),
       page: await checked(undefined, { asks: false }),
       left: await Promise.all([answered(undefined), "closed", "ended"].map(async (answer) => [await checked(answer, { times: 1 }), await checked(answer)])),
@@ -297,7 +297,7 @@ describe("the watch over the commands to Chrome", () => {
       toSignIn: goesOn,
       unknown: [200, 404, 429, 500, 999].map((status) => ends(`answered ${status}`)),
       other: ends("answered 403"),
-      redirects: [ends("answered 302"), ends("answered 302"), ends("gave no answer")],
+      redirects: [ends("answered 302"), ends("answered 302"), ends("gave no answer"), ends("answered 302"), ends("gave no answer")],
       none: [ends("gave no answer"), ends("gave no answer"), ends("gave no answer")],
       page: ends("gave no answer", 1),
       left: new Array(3).fill([[undefined, undefined, 2], ends("gave no answer")]),

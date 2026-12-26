@@ -29,12 +29,10 @@ export const makeAccountCheck = (recipe: CompiledRecipe, stop: (reason: string) 
   const probes = Object.entries(Result.getOrThrow(compileRecipe(recipe, { account: "", device: "", generation: 0, subject: undefined })).probes).map(([origin, probe]) => ({ origin, probe, url: probe.request().url }));
   const unfinished = new Set<string>();
   const redirects = new Map<string, SessionReply>();
-  const redirectOf = (address: string) =>
+  const redirectOf = (tab: string) =>
     Effect.gen(function* () {
-      for (let look = 0; look < 20 && !redirects.has(address); look += 1) yield* Effect.sleep("50 millis");
-      const reply = redirects.get(address);
-      redirects.delete(address);
-      return reply;
+      for (let look = 0; look < 20 && !redirects.has(tab); look += 1) yield* Effect.sleep("50 millis");
+      return redirects.get(tab);
     });
   return {
     sees: (event: Event) => {
@@ -42,17 +40,17 @@ export const makeAccountCheck = (recipe: CompiledRecipe, stop: (reason: string) 
       if (Option.isNone(redirect)) return;
       const { request, redirectResponse } = redirect.value.params;
       const target = URL.parse(request.url);
-      if (target !== null && probes.some(({ origin, url }) => new URL(url, origin).href === redirectResponse.url)) redirects.set(redirectResponse.url, { status: redirectResponse.status, headers: {}, body: "", redirect: `${target.origin}${target.pathname}` });
+      if (target !== null && event.sessionId !== undefined && probes.some(({ origin, url }) => new URL(url, origin).href === redirectResponse.url)) redirects.set(event.sessionId, { status: redirectResponse.status, headers: {}, body: "", redirect: `${target.origin}${target.pathname}` });
     },
     loads: (page: string) => {
       const { origin } = new URL(page);
       if (unfinished.has(origin)) stop(`the site gave no answer ${place}`);
       unfinished.add(origin);
     },
-    asked: <A>(expression: string, asking: Effect.Effect<A, BrowserFailure>) => {
+    asked: <A>(tab: string, expression: string, asking: Effect.Effect<A, BrowserFailure>) => {
       const found = probes.find(({ origin, url }) => expression.includes(`"origin":${JSON.stringify(origin)}`) && expression.includes(`"url":${JSON.stringify(url)}`));
       if (found === undefined) return asking;
-      const { origin, probe, url } = found;
+      const { origin, probe } = found;
       const none = () => stop(`the site gave no answer ${place}`);
       const judged = (answer: A) =>
         Effect.gen(function* () {
@@ -61,12 +59,13 @@ export const makeAccountCheck = (recipe: CompiledRecipe, stop: (reason: string) 
           const { kind, status, headers = {}, body = "" } = outcome.value.result.value;
           if (kind === "cookie") return void unfinished.delete(origin);
           if (kind === "header" || kind === "originDenied") return;
-          const reply = kind === "reply" && status !== undefined ? { status, headers, body } : kind === "redirected" ? yield* redirectOf(new URL(url, origin).href) : undefined;
+          const reply = kind === "reply" && status !== undefined ? { status, headers, body } : kind === "redirected" ? yield* redirectOf(tab) : undefined;
           if (reply === undefined) return none();
           if (yield* isKnown(probe, reply)) return void unfinished.delete(origin);
           stop(`the site answered ${reply.status} ${place}`);
         });
-      return Effect.tapError(Effect.tap(asking, judged), ({ _tag }) => Effect.sync(() => (_tag === "NoAnswer" ? none() : undefined)));
+      const asks = Effect.andThen(Effect.sync(() => redirects.delete(tab)), asking);
+      return Effect.tapError(Effect.tap(asks, judged), ({ _tag }) => Effect.sync(() => (_tag === "NoAnswer" ? none() : undefined)));
     },
   };
 };
