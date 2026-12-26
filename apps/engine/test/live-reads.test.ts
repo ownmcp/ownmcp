@@ -211,11 +211,11 @@ describe("the watch over the commands to Chrome", () => {
                   const targetId = `t-${(made += 1)}`;
                   return Effect.andThen(PubSub.publish(events, opened({ targetId })), Effect.as(Effect.sleep("300 millis"), { targetId }));
                 }
-                const page = method === "Runtime.evaluate" ? pageOf(sessionId?.replace("in ", "") ?? "", params === undefined ? undefined : Reflect.get(params, "expression")) : method === "Target.getTargetInfo" ? pageOf(targetIn(params), undefined) : undefined;
+                const page = method === "Runtime.evaluate" || method === "Page.getNavigationHistory" ? pageOf(sessionId?.replace("in ", "") ?? "", params === undefined ? undefined : Reflect.get(params, "expression")) : method === "Target.getTargetInfo" ? pageOf(targetIn(params), undefined) : undefined;
                 if (page === "ended") return Effect.fail(new PipeEnded({ detail: "Chrome is gone" }));
                 if (page === "silent") return within === undefined ? Effect.never : Effect.fail(new NoAnswer({ method }));
                 if (page === "closed" || (page === "gone" && method === "Runtime.evaluate")) return Effect.fail(new ChromeRefuses({ method, detail: "the page is gone" }));
-                return Effect.succeed((method === "Runtime.evaluate" ? page : undefined) ?? replies[method]?.(params) ?? {});
+                return Effect.succeed((method === "Runtime.evaluate" || method === "Page.getNavigationHistory" ? page : undefined) ?? replies[method]?.(params) ?? {});
               }),
           };
           const { call } = yield* watch.instrument("a", chrome);
@@ -308,12 +308,12 @@ describe("the watch over the commands to Chrome", () => {
     });
   }, 30_000);
 
-  test("a page that Chrome could not load ends the run at once, in the window and beside it, and one that did not open in time ends the sign-in", async () => {
+  test("a page that Chrome could not load ends the run at once, in the window and beside it, and one that did not open in time ends the sign-in, unless it is a page of Chrome or stands on another site", async () => {
     const lost = answered([false, true, -1]);
     const evaluates = (contextId?: number) => sent(lost, ["Runtime.evaluate", contextId === undefined ? poll : { ...poll, contextId }], ["Runtime.evaluate", request]);
-    const waits = (reads: boolean, asks = true) =>
+    const waits = (reads: boolean, asks = true, ...urls: ReadonlyArray<string>) =>
       over(
-        () => answered([true, true, 200]),
+        () => ({ currentIndex: urls.length - 1, entries: urls.map((url) => ({ url })) }),
         (call, _, watch) => {
           if (reads) watch.begin([], new Set());
           const history = call("Page.getNavigationHistory", {}, "s-1");
@@ -322,10 +322,11 @@ describe("the watch over the commands to Chrome", () => {
       );
     const window = await over(() => lost, (call) => Effect.andThen(Effect.orDie(call("Target.createTarget", { url: site, newWindow: true })), Effect.sleep("250 millis")));
     const stopped = "a page of the site did not load";
-    expect({ beside: [await evaluates(), await evaluates(7)], window: window.stopped, slow: [(await waits(false)).stopped, (await waits(true)).stopped, (await waits(false, false)).stopped] }).toEqual({
+    expect({ beside: [await evaluates(), await evaluates(7)], window: window.stopped, slow: [(await waits(false)).stopped, (await waits(true)).stopped, (await waits(false, false)).stopped], at: (await Promise.all(["about:blank", "http://127.0.0.1:8787/", "chrome://settings/", "https://elsewhere.example/"].map((url) => waits(false, true, site, url)))).map((held) => held.stopped) }).toEqual({
       beside: [{ reached: [], stopped }, { reached: [], stopped }],
       window: stopped,
       slow: ["a page of the site did not open in time", undefined, undefined],
+      at: ["a page of the site did not open in time", "a page of the site did not open in time", undefined, undefined],
     });
   });
 

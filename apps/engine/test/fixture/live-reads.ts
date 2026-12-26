@@ -103,7 +103,7 @@ const worldOf = async () => {
       acted.at = performance.now();
       if (at !== undefined) await evaluateIn(at, `setTimeout(() => { ${script}; }, 0); 1`);
     });
-  return { home, folder: path.join(home, "live"), keyring, front, watch, lines, waits, time, seams, signedIn, runs, acted, heard, windowOf };
+  return { home, folder: path.join(home, "live"), keyring, front, watch, lines, waits, time, seams, signedIn, runs, acted, heard, windowOf, beside, opened };
 };
 
 const get: Read = { tool: "get_conversation", input: { id: "c-1" } };
@@ -494,6 +494,35 @@ describe("live reads through Chrome", () => {
     const good = { ended: "true", checks: expect.any(Number), pages: expect.any(Number), later: 0, open: 0 };
     expect({ refused, before, challenged, unloaded, out, moves, closes }).toEqual({ refused: [403, 429, 500, 999].map(ends), before: ends(403), challenged: ends(302), unloaded: { ...ends(0), ended: "The sign-in ended without an account: a page of the site did not load.", checks: 0 }, out: [good, good], moves: good, closes: good });
   }, 300_000);
+
+  test("a person who goes back to a sent form, which Chrome shows as its own error page, still signs in", async () => {
+    const { folder, front, seams, beside, opened } = await worldOf();
+    const at = (path: string) => `http://127.0.0.1:${fixedPorts.origin}${path}`;
+    const pages: Readonly<Record<string, string>> = { "/form": '<form method="post" action="/posted"><input name="step" value="1"></form>', "/posted": "sent", "/next": "next" };
+    const rule = {
+      matches: (_: string, { pathname }: URL) => pathname in pages,
+      answer: async (_: unknown, { pathname }: URL) => new Response(pages[pathname], { headers: { "content-type": "text/html", "cache-control": "no-store" } }),
+    };
+    const shown: Array<string> = [];
+    const person = async (over: () => boolean) => {
+      const window = await opened(over);
+      if (window === undefined) return;
+      const goes = async (script: string, to: string) => {
+        await evaluateIn(window, `setTimeout(() => { ${script}; }, 0); 1`);
+        await settles(async () => over() || (await evaluateIn(window, "document.readyState + location.href")) === `complete${to}`, to);
+        shown.push(to);
+      };
+      await goes('location.href = "/form"', at("/form"));
+      await goes("document.forms[0].submit()", at("/posted"));
+      await goes('location.href = "/next"', at("/next"));
+      await goes("history.back()", "chrome-error://chromewebdata/");
+      await Bun.sleep(500);
+      await goes(`location.href = "${at("/next")}"`, at("/next"));
+      await evaluateIn(window, `${signedInAs("a")}.then(() => { location.href = "/home"; }); 1`);
+    };
+    const ended = await front.during(rule, () => beside(run(fixtureRecipe, folder, [get], "recipes/site", seams), person).then(String, (error: unknown) => (error instanceof Error ? error.message : "no error")));
+    expect({ ended, shown: shown.length }).toEqual({ ended: "true", shown: 5 });
+  }, 120_000);
 
   test("a status that the file expects does not end the run, and an error of the tool does, on its own and when the expected status never came, and so does a value that an earlier read did not give and a refusal between two reads", async () => {
     const { folder, front, lines, seams, signedIn } = await worldOf();

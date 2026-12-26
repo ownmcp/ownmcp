@@ -116,7 +116,11 @@ const bodyShape = ({ body }: SessionReply, names: ReadonlySet<string>) => {
 
 const notLoaded = -1;
 
-const pageState = `[/^https?:$/u.test(location.protocol), document.readyState === "complete", location.protocol === "chrome-error:" ? ${notLoaded} : performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0]`;
+const failedLoad = `(document.querySelector(".error-code")?.textContent ?? "").replace("ERR_CACHE_MISS", "") === "" ? 0 : ${notLoaded}`;
+
+const pageState = `[/^https?:$/u.test(location.protocol), document.readyState === "complete", location.protocol === "chrome-error:" ? ${failedLoad} : performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0]`;
+
+const decodeVisited = Schema.decodeUnknownOption(Schema.Struct({ currentIndex: Schema.Number, entries: Schema.Array(Schema.Struct({ url: Schema.String })) }));
 
 const PageState = Schema.Struct({ result: Schema.Struct({ value: Schema.Tuple([Schema.Boolean, Schema.Boolean, Schema.Number]) }) });
 
@@ -254,7 +258,14 @@ export const makeWatch = (recipe: CompiledRecipe, print: Print, opensWithin = 60
         ...chrome,
         call: (method, params = {}, sessionId, within) => {
           const passed = chrome.call(method, params, sessionId, within);
-          if (method === "Page.getNavigationHistory" && isSigningIn) return Effect.andThen(Effect.sync(() => stop("a page of the site did not open in time")), passed);
+          if (method === "Page.getNavigationHistory" && isSigningIn) {
+            const late = () => stop("a page of the site did not open in time");
+            const visited = (reply: unknown) => {
+              const at = Option.flatMapNullishOr(decodeVisited(reply), ({ currentIndex, entries }) => URL.parse(entries[currentIndex]?.url ?? ""));
+              if (!Option.exists(at, ({ protocol, origin }) => protocol === "chrome:" || (protocol.startsWith("http") && !recipe.origins.has(origin)))) late();
+            };
+            return Effect.tapError(Effect.tap(passed, (reply) => Effect.sync(() => visited(reply))), () => Effect.sync(late));
+          }
           if (runsNoScript.has(method)) return passed;
           const open = Effect.suspend(() => (stopped === undefined ? Effect.void : Effect.fail(new PipeEnded({ detail: "the run has ended" }))));
           if (method === "Target.createTarget") {
