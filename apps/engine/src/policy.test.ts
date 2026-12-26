@@ -583,6 +583,7 @@ const validInputs: { readonly [tool: string]: Schema.Json } = {
   ownmcp_account_pause: { account: session.account },
   ownmcp_account_resume: { account: session.account },
   ownmcp_account_disconnect: { account: session.account },
+  ownmcp_account_connect: { account: session.account },
   ownmcp_attempt_show: { attemptId: "h1" },
   ownmcp_attempt_list: { tool: send.name, account: session.account },
   ownmcp_schedule_show: { account: session.account },

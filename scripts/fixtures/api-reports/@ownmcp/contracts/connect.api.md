@@ -57,7 +57,7 @@ export const AccountConnectState: Schema.Union<readonly [Schema.Struct<{
     readonly attempt: Schema.String;
     readonly state: Schema.Literal<"checking">;
 }>, Schema.Struct<{
-    readonly account: Schema.String;
+    readonly account: Schema.optionalKey<Schema.String>;
     readonly attempt: Schema.String;
     readonly state: Schema.Literal<"connected">;
 }>, Schema.Struct<{

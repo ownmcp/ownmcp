@@ -79,7 +79,7 @@ const showsInList = (end: FollowEnd) => (end._tag === "Answer" ? end.answer.stat
 
 const arrived = (attempt: string, end: FollowEnd) =>
   Effect.gen(function* () {
-    if (end._tag === "Answer" && end.answer.state === "connected") yield* forgetEnded(end.answer.account);
+    if (end._tag === "Answer" && end.answer.state === "connected" && end.answer.account !== undefined) yield* forgetEnded(end.answer.account);
     if (showsInList(end)) yield* Effect.ignore(readAccounts);
     yield* change((held) => followed(held, attempt, end));
   });

@@ -1,16 +1,17 @@
+import type { ClientProfile } from "@ownmcp/actions/registry";
 import type { AccountConnectRequest } from "@ownmcp/contracts/connect";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
 import type { AccountChange, AccountState } from "@ownmcp/contracts/grant";
 import type { Step } from "@ownmcp/core/account";
-import { grantDenied } from "@ownmcp/core/grant";
-import { Effect, Option } from "effect";
+import { grantDenied, managesAccount, resourceLevel } from "@ownmcp/core/grant";
+import { Effect, Option, Stream } from "effect";
 import { AccountData } from "./account-data.ts";
 import { AccountTurns } from "./account-turns.ts";
-import { type Absent, Installed, stateOf, type Unsaved } from "./accounts.ts";
+import { type Absent, Installed, type Known, stateOf, type Unsaved } from "./accounts.ts";
 import { visibleTo } from "./catalog-actions.ts";
-import { Connects } from "./connect.ts";
-import { Principal } from "./profiles.ts";
+import { Connects, type Guest, type View } from "./connect.ts";
+import { Principal, Profiles, stdio, Stopping } from "./profiles.ts";
 import { authorizedAmong, unknownAccount } from "./settings-actions.ts";
 
 const refusedAt = (text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/account"] });
@@ -47,13 +48,33 @@ const resuming = (account: string) => Effect.flatMap(AccountTurns, ({ resume }) 
 
 const disconnecting = (account: string) => Effect.flatMap(AccountTurns, ({ disconnect }) => disconnect(account));
 
-const managed = (account: string) =>
-  Effect.flatMap(Installed, ({ known }) =>
-    authorizedAmong(
-      Effect.map(known, (rows) => rows.map(({ account, integration }) => ({ kind: "account" as const, account, integration }))),
-      account,
-    ),
-  );
+const resourcesOf = (rows: ReadonlyArray<Known>) => rows.map(({ account, integration }) => ({ kind: "account" as const, account, integration }));
+
+const managed = (account: string) => Effect.flatMap(Installed, ({ known }) => authorizedAmong(Effect.map(known, resourcesOf), account));
+
+const mayConnect = ({ desktopControl, disconnected }: ClientProfile) => desktopControl && disconnected !== true;
+
+const guestOf = (profile: string) =>
+  Effect.gen(function* () {
+    const profiles = yield* Profiles;
+    const { known } = yield* Installed;
+    const view = Effect.gen(function* () {
+      if (!Option.exists(yield* profiles.find(profile), mayConnect)) return undefined;
+      const resources = resourcesOf(yield* known);
+      const grant = yield* profiles.grant(stdio(profile));
+      return {
+        sees: (account) => resources.some((held) => held.account === account && resourceLevel(grant, held) !== "none"),
+        manages: (account) => managesAccount(grant, resources, account),
+      } satisfies View;
+    });
+    const withdrawn = Stream.runHead(Stream.filter(profiles.changes(profile), (current) => !mayConnect(current)));
+    return { profile, view, leaves: Effect.raceFirst(yield* Stopping, Effect.asVoid(withdrawn)) } satisfies Guest;
+  });
+
+const givingUp = <A, E, R>(account: string, change: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    return yield* (yield* Principal)._tag === "Owner" ? change : (yield* Connects).givingUp(account)(change);
+  });
 
 const changed = <R>(account: string, change: Effect.Effect<Step | Absent, CatalogError, R>) =>
   Effect.gen(function* () {
@@ -65,15 +86,17 @@ export const pauseAccount = (account: string) => changed(account, pausing(accoun
 
 export const resumeAccount = (account: string) => changed(account, resuming(account));
 
-export const disconnectAccount = (account: string) => changed(account, disconnecting(account));
+export const disconnectAccount = (account: string) => Effect.andThen(managed(account), givingUp(account, Effect.flatMap(disconnecting(account), (step) => answerOf(account, step))));
 
 export const connectAccount = (request: AccountConnectRequest) =>
   Effect.gen(function* () {
-    if ((yield* Principal)._tag !== "Owner") return yield* Effect.fail(grantDenied);
     const connects = yield* Connects;
-    if (request.form === "follow") return yield* connects.follow(request.attempt, request.state);
-    if (request.attempt !== undefined) return yield* connects[request.form](request.attempt);
-    return yield* connects.start(request.account === undefined ? { integration: request.integration, label: request.label } : { account: request.account });
+    const principal = yield* Principal;
+    const guest = principal._tag === "Owner" ? undefined : yield* guestOf(principal.profile);
+    if (request.form === "follow") return yield* (guest === undefined ? connects.follow(request.attempt, request.state) : connects.followFor(guest, request.attempt, request.state));
+    if (request.attempt !== undefined) return yield* (guest === undefined ? connects[request.form](request.attempt) : Effect.fail(grantDenied));
+    const target = request.account === undefined ? { integration: request.integration, label: request.label } : { account: request.account };
+    return yield* (guest === undefined ? connects.start(target) : connects.startFor(guest, target));
   });
 
 export const deleteAccountData = ({ account, classes }: DataDeletionRequest) =>

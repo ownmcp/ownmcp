@@ -6,7 +6,7 @@ import type { CurrentTool } from "@ownmcp/core/grant";
 import { checkRecipe } from "@ownmcp/core/recipe-check";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { type Registry, type RegistryEntry, registryLine, type SavedSignIn, validateRegistry, withdrawnBy } from "@ownmcp/format/registry";
-import { Context, Duration, Effect, Fiber, FiberMap, Layer, Option, Queue, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Clock, Context, Duration, Effect, Fiber, FiberMap, Layer, Option, Queue, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
 import { AccountRegistry, type Integration, Recipes, toolsOf } from "./accounts.ts";
 import { sharesChrome } from "./chrome-parts.ts";
 import { DeviceStores, FenceStore } from "./platform.ts";
@@ -30,6 +30,8 @@ type Held = {
   readonly compiled: (entry: RegistryEntry) => Result.Result<Integration, string>;
   copy: RecipeCopy;
   started: number;
+  wanted: number;
+  endedAt: number;
 };
 
 type Unavailable = Extract<CatalogError, { readonly _tag: "IntegrationUnavailable" }>["reason"];
@@ -80,7 +82,7 @@ export const RegistryLine = Context.Reference<number>("ownmcp/engine/RegistryLin
 export class RecipeRegistry extends Context.Reference<{
   readonly round: Effect.Effect<Option.Option<RegistryRound>>;
   readonly refreshed: Effect.Effect<RegistryRound, CatalogError>;
-  readonly loaded: (integration: string) => Effect.Effect<void, CatalogError>;
+  readonly loaded: (integration: string, by: "person" | "assistant") => Effect.Effect<void, CatalogError>;
   readonly held: Held | undefined;
 }>("ownmcp/engine/RecipeRegistry", {
   defaultValue: () => ({ round: Effect.succeedNone, refreshed: Effect.fail({ _tag: "DesktopAppNotRunning" }), loaded: () => Effect.void, held: undefined }),
@@ -132,20 +134,26 @@ export const layerRegistryRecipes = (installation: string) =>
       }
       const asks = yield* Queue.sliding<void>(1);
       const round = yield* SubscriptionRef.make<RegistryRound>({ count: 0, sites: sitesIn(copy, recipes), stopped: new Map() });
-      const held: Held = { installation, line, asks, round, compiled, copy, started: 0 };
+      const held: Held = { installation, line, asks, round, compiled, copy, started: 0, wanted: 1, endedAt: 0 };
       const { present } = yield* ShellControl;
-      const refreshed = Effect.gen(function* () {
-        if (!present) return yield* Effect.fail<CatalogError>({ _tag: "DesktopAppNotRunning" });
-        const wanted = held.started + 1;
-        yield* Queue.offer(asks, undefined);
-        const next = yield* Stream.runHead(Stream.filter(SubscriptionRef.changes(round), ({ count }) => count >= wanted));
-        return yield* Option.match(next, { onNone: () => Effect.interrupt, onSome: Effect.succeed });
+      const roundAt = (wanted: number) =>
+        Effect.flatMap(Stream.runHead(Stream.filter(SubscriptionRef.changes(round), ({ count }) => count >= wanted)), Option.match({ onNone: () => Effect.interrupt, onSome: Effect.succeed }));
+      const asked = Effect.suspend(() => {
+        held.wanted = held.started + 1;
+        return Effect.andThen(Queue.offer(asks, undefined), roundAt(held.wanted));
       });
-      const loaded = (integration: string) =>
+      const refreshed = present ? asked : Effect.fail<CatalogError>({ _tag: "DesktopAppNotRunning" });
+      const recent = Effect.flatMap(Clock.currentTimeMillis, (now) => {
+        const { count } = SubscriptionRef.getUnsafe(round);
+        const coming = [held.started, held.wanted].find((wanted) => wanted > count);
+        const isRecent = now >= held.endedAt && now - held.endedAt < Duration.toMillis(failedEvery);
+        return coming === undefined && !isRecent ? asked : roundAt(coming ?? count);
+      });
+      const loaded = (integration: string, by: "person" | "assistant") =>
         Effect.gen(function* () {
           if (!present || Option.isSome(recipes.known(integration))) return;
           const arrived = Stream.runHead(Stream.filter(recipes.changes, () => Option.isSome(recipes.known(integration))));
-          const seen = yield* Effect.timeoutOption(Effect.raceFirst(refreshed, Effect.andThen(arrived, SubscriptionRef.get(round))), loadWithin);
+          const seen = yield* Effect.timeoutOption(Effect.raceFirst(by === "person" ? refreshed : recent, Effect.andThen(arrived, SubscriptionRef.get(round))), loadWithin);
           if (Option.isSome(recipes.known(integration))) return;
           const error = Option.match(seen, { onNone: () => notLoaded, onSome: (ended) => errorIn(integration, ended) });
           if (error !== undefined) return yield* Effect.fail(error);
@@ -347,6 +355,7 @@ export const followRegistry: RecipeFollower = (changes) =>
       }
       lastFailure = failure;
       const checkedAt = Option.isSome(state) ? state.value.checkedAt : undefined;
+      held.endedAt = yield* Clock.currentTimeMillis;
       yield* SubscriptionRef.update(round, ({ count }) => roundOf(count + 1, checkedAt));
       return failure;
     });

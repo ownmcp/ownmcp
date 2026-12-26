@@ -258,6 +258,7 @@ export const followed = (known: Known, attempt: string, end: FollowEnd): Known =
     case "checking":
       return moved(known, held, { _tag: "Checking" });
     case "connected": {
+      if (answer.account === undefined) return gone({ ...known, behind: true }, held, held.account);
       const listed = connectedIn(known, answer.account);
       if (held.account !== null && held.account !== answer.account && isShown(known, held)) return ended(listed, held, { _tag: "Other", account: answer.account });
       return gone(listed, held, answer.account);
