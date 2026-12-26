@@ -65,7 +65,8 @@ export const makeAccountCheck = (recipe: CompiledRecipe, stop: (reason: string) 
           stop(`the site answered ${reply.status} ${place}`);
         });
       const asks = Effect.andThen(Effect.sync(() => redirects.delete(tab)), asking);
-      return Effect.tapError(Effect.tap(asks, judged), ({ _tag }) => Effect.sync(() => (_tag === "NoAnswer" ? none() : undefined)));
+      const answered = Effect.uninterruptibleMask((restore) => Effect.tap(restore(asks), judged));
+      return Effect.tapError(answered, ({ _tag }) => Effect.sync(() => (_tag === "NoAnswer" ? none() : undefined)));
     },
   };
 };

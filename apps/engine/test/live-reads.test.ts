@@ -6,7 +6,7 @@ import { Refused as ChromeRefuses, NoAnswer, PipeEnded } from "@ownmcp/browser/e
 import type { Event, Generation } from "@ownmcp/browser/supervisor";
 import { AccountPaused, type Executor, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
 import { Admitted } from "@ownmcp/core/journal";
-import { Duration, Effect, Layer, PubSub, Result } from "effect";
+import { Duration, Effect, Layer, Option, PubSub, Result } from "effect";
 import { AccountLease, noPause, type SignInPause } from "../src/dispatch.ts";
 import { siteRecipeWith } from "./edited-recipe.ts";
 import { openFolder, ownKeys, removeFolder } from "./live-folder.ts";
@@ -265,6 +265,7 @@ describe("the watch over the commands to Chrome", () => {
         (_, expression) => (expression === probe.expression ? answer : answered([true, true, 200])),
         (call, happens, watch) =>
           Effect.gen(function* () {
+            yield* Effect.result(call("Target.createTarget", { url: "about:blank", background: true }));
             yield* Effect.result(call("Page.navigate", { ...page }, "s-1"));
             yield* Effect.result(call("Target.createTarget", { ...page, newWindow: true }));
             if (reads) watch.begin([404], new Set());
@@ -307,9 +308,40 @@ describe("the watch over the commands to Chrome", () => {
     });
   }, 30_000);
 
+  test("a page that Chrome could not load ends the run at once, in the window and beside it, and one that did not open in time ends the sign-in", async () => {
+    const lost = answered([false, true, -1]);
+    const evaluates = (contextId?: number) => sent(lost, ["Runtime.evaluate", contextId === undefined ? poll : { ...poll, contextId }], ["Runtime.evaluate", request]);
+    const waits = (reads: boolean) =>
+      over(
+        () => answered([true, true, 200]),
+        (call, _, watch) => {
+          if (reads) watch.begin([], new Set());
+          return Effect.result(call("Page.getNavigationHistory", {}, "s-1"));
+        },
+      );
+    const window = await over(() => lost, (call) => Effect.andThen(Effect.orDie(call("Target.createTarget", { url: site, newWindow: true })), Effect.sleep("250 millis")));
+    const stopped = "a page of the site did not load";
+    expect({ beside: [await evaluates(), await evaluates(7)], window: window.stopped, slow: [(await waits(false)).stopped, (await waits(true)).stopped] }).toEqual({
+      beside: [{ reached: [], stopped }, { reached: [], stopped }],
+      window: stopped,
+      slow: ["a page of the site did not open in time", undefined],
+    });
+  });
+
+  test("a redirect of the check ends the run also when the engine gives the check up while the program waits for its address", async () => {
+    const { value, stopped } = await over(
+      (_, expression) => (typeof expression === "string" && expression.includes("/session") ? answered({ kind: "redirected" }) : answered([true, true, 200])),
+      (call) => {
+        const expression = JSON.stringify({ origin: "http://127.0.0.1:8787", method: "GET", url: "http://127.0.0.1:8787/session" });
+        return Effect.timeoutOption(call("Runtime.evaluate", { expression, contextId: 7 }, "s-1").pipe(Effect.result), "200 millis");
+      },
+    );
+    expect({ given: Option.isNone(value), stopped }).toEqual({ given: true, stopped: "the site gave no answer at the check of the sign-in" });
+  });
+
   test("a command that the program does not know ends the run before Chrome gets it", async () => {
-    expect(await sent(answered([true, true, 200]), ["Page.getFrameTree", {}], ["Page.getNavigationHistory", {}], ["Runtime.callFunctionOn", { functionDeclaration: "a request of the engine" }], ["Runtime.evaluate", request])).toEqual({
-      reached: ["Page.getFrameTree", "Page.getNavigationHistory"],
+    expect(await sent(answered([true, true, 200]), ["Page.getFrameTree", {}], ["Runtime.callFunctionOn", { functionDeclaration: "a request of the engine" }], ["Runtime.evaluate", request])).toEqual({
+      reached: ["Page.getFrameTree"],
       stopped: "the engine sent Chrome the command Runtime.callFunctionOn, which this program does not know",
     });
   });

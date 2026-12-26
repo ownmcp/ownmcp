@@ -443,7 +443,7 @@ describe("live reads through Chrome", () => {
     const leaves = 'location.href = "/home"';
     const arrives = `${signedInAs("a")}.then(() => { ${leaves}; })`;
     let cases = 0;
-    const during = async (first: (forward: () => Promise<Response>, seen: { readonly moved: Promise<void>; readonly again: Promise<void> }) => Response | Promise<Response>, script = arrives) => {
+    const during = async (first: (forward: () => Promise<Response>, seen: { readonly moved: Promise<void>; readonly again: Promise<void> }) => Response | Promise<Response>, script = arrives, at = "/session") => {
       const own = path.join(home, `case-${(cases += 1)}`);
       let [left, checks, pages, later, over] = [false, 0, 0, 0, false];
       const [moved, again] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
@@ -453,10 +453,9 @@ describe("live reads through Chrome", () => {
           left ||= url.pathname === "/home";
           if (url.pathname === "/other") moved.resolve();
           if (left && url.pathname === "/") pages += 1;
-          if (method !== "GET" || !fromEngine(url)) return false;
-          checks += 1;
+          if (method === "GET" && fromEngine(url)) checks += 1;
           if (checks === 2) again.resolve();
-          return checks === 1;
+          return method === "GET" && url.pathname === at && (at === "/" ? left && pages === 1 : checks === 1);
         },
         answer: (forward: () => Promise<Response>) => first(forward, { moved: moved.promise, again: again.promise }),
       };
@@ -474,6 +473,10 @@ describe("live reads through Chrome", () => {
     const before = await during(answers(403), leaves);
     const leads = (location: string) => () => new Response(null, { status: 302, headers: { location } });
     const challenged = await during(leads("/challenge"));
+    const nowhere = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
+    const closed = `http://127.0.0.1:${nowhere.port}/`;
+    nowhere.stop(true);
+    const unloaded = await during(leads(closed), arrives, "/");
     const out = [await during(answers(401)), await during(leads("/login"))];
     const moves = await during(async (forward, { moved }) => {
       const at = windowOf();
@@ -489,7 +492,7 @@ describe("live reads through Chrome", () => {
     });
     const ends = (status: number) => ({ ended: `The sign-in ended without an account: the site answered ${status} at the check of the sign-in.`, checks: 1, pages: 1, later: 0, open: 0 });
     const good = { ended: "true", checks: expect.any(Number), pages: expect.any(Number), later: 0, open: 0 };
-    expect({ refused, before, challenged, out, moves, closes }).toEqual({ refused: [403, 429, 500, 999].map(ends), before: ends(403), challenged: ends(302), out: [good, good], moves: good, closes: good });
+    expect({ refused, before, challenged, unloaded, out, moves, closes }).toEqual({ refused: [403, 429, 500, 999].map(ends), before: ends(403), challenged: ends(302), unloaded: { ...ends(0), ended: "The sign-in ended without an account: a page of the site did not load.", checks: 0 }, out: [good, good], moves: good, closes: good });
   }, 300_000);
 
   test("a status that the file expects does not end the run, and an error of the tool does, on its own and when the expected status never came, and so does a value that an earlier read did not give and a refusal between two reads", async () => {

@@ -114,7 +114,9 @@ const bodyShape = ({ body }: SessionReply, names: ReadonlySet<string>) => {
   }
 };
 
-const pageState = `[/^https?:$/u.test(location.protocol), document.readyState === "complete", performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0]`;
+const notLoaded = -1;
+
+const pageState = `[/^https?:$/u.test(location.protocol), document.readyState === "complete", location.protocol === "chrome-error:" ? ${notLoaded} : performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0]`;
 
 const PageState = Schema.Struct({ result: Schema.Struct({ value: Schema.Tuple([Schema.Boolean, Schema.Boolean, Schema.Number]) }) });
 
@@ -177,6 +179,7 @@ export const makeWatch = (recipe: CompiledRecipe, print: Print, opensWithin = 60
     ending.resolve();
   };
   const refuse = (status: number | undefined) => {
+    if (status === notLoaded) stop("a page of the site did not load");
     if (status !== undefined && neverExpected.includes(status)) stop(`the page of the site answered ${status}`);
   };
   const heard = (reply: SessionReply) => {
@@ -251,6 +254,7 @@ export const makeWatch = (recipe: CompiledRecipe, print: Print, opensWithin = 60
         ...chrome,
         call: (method, params = {}, sessionId, within) => {
           const passed = chrome.call(method, params, sessionId, within);
+          if (method === "Page.getNavigationHistory" && isSigningIn) stop("a page of the site did not open in time");
           if (runsNoScript.has(method)) return passed;
           const open = Effect.suspend(() => (stopped === undefined ? Effect.void : Effect.fail(new PipeEnded({ detail: "the run has ended" }))));
           if (method === "Target.createTarget") {
@@ -276,6 +280,7 @@ export const makeWatch = (recipe: CompiledRecipe, print: Print, opensWithin = 60
           const page = Effect.map(chrome.call(method, { ...params, expression: pageState, returnByValue: true }, sessionId), Schema.decodeUnknownOption(PageState));
           const checked = Effect.map(page, (answer) => {
             const [onSite, complete, status] = Option.match(answer, { onNone: () => [true, true, 0] as const, onSome: ({ result }) => result.value });
+            refuse(status);
             const loading = !("contextId" in params) && (!onSite || (status === 0 && !complete));
             if (!loading && !isGood(status)) stop(`the page of the site answered ${status === 0 ? "without a status" : status}`);
           });
