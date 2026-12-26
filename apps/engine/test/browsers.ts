@@ -14,7 +14,7 @@ import type { Generation } from "../../../packages/browser/supervisor.ts";
 import { processesOf, resume, suspend } from "../../../packages/browser/test/hold.ts";
 import { frontWindow, leavesScreen, onScreen } from "../../../packages/browser/test/on-screen.ts";
 import { longRunning, withEnvironment } from "../../../packages/browser/test/support.ts";
-import type { Enrolled } from "../src/accounts.ts";
+import { AccountRegistry, type Enrolled, unreadRegistry } from "../src/accounts.ts";
 import { SessionUnavailable } from "@ownmcp/core/executor";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Endpoint } from "../src/endpoint.ts";
@@ -983,7 +983,7 @@ describe("the sign-in window of an account", () => {
     await Bun.sleep(1_000);
   };
 
-  const windowsOver = ({ lease, time, watch }: AccountEngine) => ({
+  const windowsOver = ({ lease, time, watch }: Pick<AccountEngine, "lease" | "time" | "watch">) => ({
     window: async (account: string, origin: string) => {
       const scope = Scope.makeUnsafe();
       const exit = await Effect.runPromiseExit(Effect.provideService(Scope.provide(lease.window(account, origin), scope), Clock.Clock, time.clock));
@@ -1770,13 +1770,17 @@ describe("the sign-in window of an account", () => {
     expect(observed).toEqual({ before: { error: "SessionUnavailable" }, during: { error: "SessionUnavailable" }, after: { id: "a" }, alone: true });
   }, 120_000);
 
-  test.skipIf(!readsBeside)("a call of a, a second one right after its failed start and the window of a at the same time never run two Chromes on the profile, and the window opens after the Chrome of the second call has stopped", async () => {
+  test.skipIf(!readsBeside)("a call of a, a second one right after its failed start and the window of a during that second start never run two Chromes on the profile, and the window opens after the Chrome of the second call has stopped", async () => {
     const observed = await using([enrolled("a")], async ({ root, lease, time, watch, window, whoami }, site) => {
       await Effect.runPromise(site.sendSignedOutAway);
       const listed = mainProcessesOf(root);
       const call = Effect.scoped(lease.leaseOf("a").acquire(site.origin));
       const calls = Effect.runPromiseExit(Effect.provideService(Effect.catch(call, () => call), Clock.Clock, time.clock));
-      const { refused, close } = await sentAway({ time, watch }, site, () => window("a", site.origin), 2);
+      const duringSecond = async () => {
+        await settles(async () => watch.watched().length === 2, "The second start of Chrome");
+        return window("a", site.origin);
+      };
+      const { refused, close } = await sentAway({ time, watch }, site, duringSecond, 2);
       await Bun.sleep(1_000);
       const lists = await listed();
       const ended = Option.getOrUndefined(Option.map(Exit.findErrorOption(await calls), ({ _tag }) => _tag));
@@ -1785,6 +1789,45 @@ describe("the sign-in window of an account", () => {
       return { refused, ended, answer, alone: watch.watched().map(({ alone }) => alone), most: Math.max(...lists.map(({ length }) => length)) };
     });
     expect(observed).toEqual({ refused: undefined, ended: "SessionUnavailable", answer: { error: "SessionUnavailable" }, alone: [true, true, true], most: 1 });
+  }, 120_000);
+
+  test.skipIf(!readsBeside)("the window of a that comes before the Chrome of a second call opens, and that call ends with SessionUnavailable and starts no Chrome", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        yield* site.sendSignedOutAway;
+        const root = temporary("ownmcp-browsers-");
+        yield* Effect.promise(() => seeded(root, ["a"]));
+        const [watch, time, released] = [watching(), passing(), yield* Deferred.make<void>()];
+        let asked = 0;
+        const known = Effect.suspend(() => {
+          asked += 1;
+          return asked === 1 ? unreadRegistry.known : Effect.andThen(Deferred.await(released), unreadRegistry.known);
+        });
+        const { enrolment } = chromeEnrolment(root, sourceOf(["a"]), watch.instrument, undefined, signedInExceptA);
+        const lease = Context.get(yield* Layer.build(Layer.provide(enrolment, Layer.succeed(AccountRegistry)({ ...unreadRegistry, known }))), AccountLease);
+        const { window } = windowsOver({ lease, time, watch });
+        const call = Effect.scoped(lease.leaseOf("a").acquire(site.origin));
+        const refusal = Effect.map(Effect.flip(call), ({ _tag }) => _tag);
+        return yield* Effect.promise(async () => {
+          const listed = mainProcessesOf(root);
+          const { second, opening } = await sentAway({ time, watch }, site, async () => ({
+            second: Effect.runPromise(Effect.provideService(Effect.catch(call, () => refusal), Clock.Clock, time.clock)),
+            opening: window("a", site.origin),
+          }));
+          await settles(async () => asked > 1, "The second call");
+          await settles(async () => Option.isSome(await Effect.runPromise(Effect.timeoutOption(refusal, 50))), "The refusal of a call beside the window");
+          await Effect.runPromise(Deferred.succeed(released, undefined));
+          const { refused, close } = await opening;
+          const ended = await second;
+          await Bun.sleep(1_000);
+          const lists = await listed();
+          await close();
+          return { refused, ended, alone: watch.watched().map(({ alone }) => alone), most: Math.max(...lists.map(({ length }) => length)) };
+        });
+      }),
+    );
+    expect(observed).toEqual({ refused: undefined, ended: "SessionUnavailable", alone: [true, true], most: 1 });
   }, 120_000);
 
   const closedWhileOpening = async ({ lease }: AccountEngine, site: FixtureSite["Service"], { reached, release, meanwhile }: { readonly reached: Promise<void>; readonly release: () => void; readonly meanwhile: () => Promise<unknown> }) => {

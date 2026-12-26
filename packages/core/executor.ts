@@ -1,4 +1,4 @@
-import { Origin } from "@ownmcp/contracts/errors";
+import { Origin, SessionUnavailableReason } from "@ownmcp/contracts/errors";
 import { Context, Effect, Schema, type Scope } from "effect";
 import type { Mark } from "./account.ts";
 import type { Admitted, CoolingDown } from "./journal.ts";
@@ -34,7 +34,8 @@ export interface SessionReply {
 }
 
 export class SessionChanged extends Schema.TaggedError<SessionChanged>()("SessionChanged", { account: Schema.String }) {}
-export class SessionUnavailable extends Schema.TaggedError<SessionUnavailable>()("SessionUnavailable", { account: Schema.String }) {}
+export class SessionUnavailable extends Schema.TaggedError<SessionUnavailable>()("SessionUnavailable", { account: Schema.String, reason: Schema.optionalKey(SessionUnavailableReason) }) {}
+export const isSilent = (failure: { readonly _tag: string }) => failure instanceof SessionUnavailable && failure.reason === "chromeSilent";
 export class ReplyLost extends Schema.TaggedError<ReplyLost>()("ReplyLost", { operation: Schema.String }) {}
 export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("UpstreamChanged", { operation: Schema.String, derived: Schema.optionalKey(Schema.String) }) {}
 export class OriginDenied extends Schema.TaggedError<OriginDenied>()("OriginDenied", { operation: Schema.String }) {}
