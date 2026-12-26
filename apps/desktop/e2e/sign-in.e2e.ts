@@ -426,7 +426,7 @@ test.describe("a hidden sign-in", () => {
     await expect(row("New account")).toContainText(early);
     await reread(page);
     await settle(page);
-    await row("New account").getByRole("button", { name: "Remove this row" }).click();
+    await row("New account").getByRole("button", { name: "Remove this row" }).press("Enter");
     await expect(first).toBeVisible();
     await expect(dialog).toHaveCount(0);
     await expect(first).toBeFocused();
