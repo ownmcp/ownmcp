@@ -1,22 +1,20 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { type Grant, GrantAccess } from "@ownmcp/contracts/grant";
+import fs from "node:fs";
 import { LimitShown } from "@ownmcp/contracts/settings";
 import { type Executor, ReplyLost } from "@ownmcp/core/executor";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Effect, Schema } from "effect";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
-import { noEdit } from "../test/grants.ts";
+import { savedNewTools } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, fixtureRecipe, fixtureSite, integration, mcpAt, scriptedLease } from "../test/platform-engine.ts";
 import { changesOf, described, renamed, withTool } from "../test/recipe-changes.ts";
 import { answerOf, assistantAt, closeAll, enrolmentWith, gate, grantedIn, joinedIn, startedOn, until } from "../test/registered-accounts.ts";
-import { stdio } from "./profiles.ts";
+import { registryFile } from "./account-registry.ts";
 
 afterEach(closeAll);
 
 const decodeLimits = Schema.decodeUnknownSync(Schema.toType(LimitShown));
-
-const decodeAccess = Schema.decodeUnknownSync(GrantAccess);
 
 const unknownTool = -32602;
 
@@ -245,13 +243,36 @@ test("a new recipe renews the Chrome of its account when it changes the sign-in 
   expect(seen).toEqual({ description: [], limits: [], request: [world.account], checkpoint: [world.account], signedOut: [world.account], errors: [world.account] });
 });
 
+test("a new recipe that is withdrawn before it takes its place never answers, the installed one stays, and a later change brings it", async () => {
+  const world = await worldOf("withdrawn-first");
+  const engine = await engineOn(world, fixtureSite().executor);
+  const next = withTool("who_else");
+  await engine.replace(next, Effect.promise(() => engine.withdraw(next)));
+  const early = [resultOf(await engine.byOwner("who_else")), resultOf(await engine.byOwner("whoami"))];
+  await engine.replace(next);
+  expect({ early, later: resultOf(await engine.byOwner("who_else")) }).toEqual({ early: [expect.not.objectContaining({ id: world.account }), { id: world.account }], later: { id: world.account } });
+});
+
+test("a new recipe with another sign-in leaves the installed one while the accounts cannot be read, and renews the Chrome of the account when they can", async () => {
+  const world = await worldOf("unread");
+  const next = siteRecipeWith({ "operations.session.path": "/session/urn", "tools.who_else": { ...fixtureRecipe.document.tools["whoami"], description: "Reads the account." } });
+  const file = registryFile(world.root);
+  const accounts = fs.readFileSync(file);
+  fs.writeFileSync(file, "no registry, ".repeat(400));
+  const engine = await engineOn(world, fixtureSite().executor);
+  const change = await engine.replace(next).then(
+    () => "replaced",
+    () => "refused",
+  );
+  fs.writeFileSync(file, accounts);
+  const answers = async (tool: string) => JSON.stringify(await engine.byOwner(tool)).includes(world.account);
+  const during = { whoami: await until(() => answers("whoami")), who_else: await answers("who_else"), renewals: engine.renewals.flat() };
+  await engine.replace(next);
+  expect({ change, during, who_else: await answers("who_else"), renewals: engine.renewals.flat() }).toEqual({ change: "refused", during: { whoami: true, who_else: false, renewals: [] }, who_else: true, renewals: [world.account] });
+});
+
 describe("the new tools of an assistant that has them off", () => {
   const newTool = "who_else";
-
-  const accessAt = (target: Awaited<ReturnType<typeof engineOn>>["target"]) => async (newTools: Grant["newTools"]) => {
-    const { grant, revision } = decodeAccess(await callAction(target, "client access", { principal: stdio("default") }));
-    return decodeAccess(await callAction(target, "client grant", { grant: { ...grant, newTools }, expectedRevision: revision, edit: noEdit })).grant.newTools;
-  };
 
   test.each([
     ["an older recipe without the tool took its place", fixtureRecipe, false],
@@ -260,16 +281,15 @@ describe("the new tools of an assistant that has them off", () => {
     const world = await worldOf(leaves ? "new-tools-left" : "new-tools-older");
     const site = fixtureSite();
     const engine = await engineOn(world, site.executor);
-    const saves = accessAt(engine.target);
     await engine.byAssistant("send_message", message("hello"), "i-1");
-    await saves("off");
+    await savedNewTools(engine.target, "off");
     const bad = withTool(newTool);
     await engine.replace(bad);
     const closed = (await engine.listed()).includes(newTool);
     await engine.withdraw(bad);
     if (leaves) await callAction(engine.target, "account disconnect", { account: world.account });
     if (meanwhile !== undefined) await engine.replace(meanwhile);
-    const saved = await saves("level");
+    const saved = await savedNewTools(engine.target, "level");
     const attempt = await engine.byAssistant("ownmcp_attempt_show", { tool: "send_message", intentId: "i-1" });
     await engine.replace(withTool(newTool, "Reads the account again."));
     const called = await engine.byOwner(newTool);

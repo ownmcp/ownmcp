@@ -1,0 +1,359 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
+import type { RegistryState } from "@ownmcp/actions/control";
+import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
+import type { CurrentTool } from "@ownmcp/core/grant";
+import { checkRecipe } from "@ownmcp/core/recipe-check";
+import type { CompiledRecipe } from "@ownmcp/format/document";
+import { type Registry, type RegistryEntry, registryLine, type SavedSignIn, validateRegistry, withdrawnBy } from "@ownmcp/format/registry";
+import { Context, Duration, Effect, Fiber, FiberMap, Layer, Option, Queue, Result, Schedule, Semaphore, Stream, SubscriptionRef } from "effect";
+import { AccountRegistry, type Integration, Recipes, toolsOf } from "./accounts.ts";
+import { sharesChrome } from "./chrome-parts.ts";
+import { DeviceStores, FenceStore } from "./platform.ts";
+import type { RecipeFollower } from "./recipe-changes.ts";
+import { readCopy, type RecipeCopy, type Site, writeCopy } from "./recipe-file.ts";
+import { makeRecipes, named } from "./recipes.ts";
+import { decide } from "./registry-decision.ts";
+import { ShellControl } from "./supervised.ts";
+
+export type RegistryFailure = NonNullable<RegistryState["failure"]> | "unanswered" | "invalid" | "newerRegistry";
+
+export type RegistrySite = { readonly integration: string; readonly name: string; readonly version?: string; readonly needsNewerApp: boolean };
+
+export type RegistryRound = { readonly count: number; readonly checkedAt?: number; readonly failure?: RegistryFailure; readonly sites: ReadonlyArray<RegistrySite>; readonly stopped: ReadonlyMap<string, CatalogError> };
+
+type Held = {
+  readonly installation: string;
+  readonly line: number;
+  readonly asks: Queue.Queue<void>;
+  readonly round: SubscriptionRef.SubscriptionRef<RegistryRound>;
+  readonly compiled: (entry: RegistryEntry) => Result.Result<Integration, string>;
+  copy: RecipeCopy;
+  started: number;
+};
+
+type Unavailable = Extract<CatalogError, { readonly _tag: "IntegrationUnavailable" }>["reason"];
+
+type Decided = { readonly next: Option.Option<Integration>; readonly renewed: ReadonlyArray<{ readonly account: string }> };
+
+const nothing: Decided = { next: Option.none(), renewed: [] };
+
+const loadWithin = Duration.seconds(30);
+
+const pollEvery = Duration.millis(500);
+
+const runWithin = Duration.minutes(5);
+
+const checkEvery = Duration.hours(6);
+
+const failedEvery = Duration.minutes(15);
+
+const storeEvery = Schedule.spaced(Duration.seconds(30));
+
+const settleWithin = Duration.seconds(5);
+
+const encoder = new TextEncoder();
+
+const makeCompiled = () => {
+  const known = new Map<string, Result.Result<Integration, string>>();
+  return (entry: RegistryEntry): Result.Result<Integration, string> => {
+    const key = JSON.stringify(entry);
+    const made =
+      known.get(key) ??
+      Result.match(checkRecipe({ recipe: encoder.encode(entry.recipe), logo: encoder.encode(entry.logo) }), {
+        onFailure: (refusals): Result.Result<Integration, string> => Result.fail(named(refusals)),
+        onSuccess: (recipe) => (recipe.document.id === entry.id ? Result.succeed({ recipe, logo: entry.logo, sameId: entry.sameId }) : Result.fail(`Its recipe names itself ${recipe.document.id}.`)),
+      });
+    known.set(key, made);
+    return made;
+  };
+};
+
+const siteOf = (copy: RecipeCopy, integration: string) => copy.sites.find(({ id }) => id === integration);
+
+const withSite = (copy: RecipeCopy, line: number, site: Site): RecipeCopy => ({ ...copy, line: Math.max(copy.line, line), sites: [...copy.sites.filter(({ id }) => id !== site.id), site] });
+
+const isOn = (copy: RecipeCopy, line: number, { held }: Site) => !held.withdrawn && held.line >= Math.max(copy.line, line);
+
+export const RegistryLine = Context.Reference<number>("ownmcp/engine/RegistryLine", { defaultValue: () => registryLine });
+
+export class RecipeRegistry extends Context.Reference<{
+  readonly round: Effect.Effect<Option.Option<RegistryRound>>;
+  readonly refreshed: Effect.Effect<RegistryRound, CatalogError>;
+  readonly loaded: (integration: string) => Effect.Effect<void, CatalogError>;
+  readonly held: Held | undefined;
+}>("ownmcp/engine/RecipeRegistry", {
+  defaultValue: () => ({ round: Effect.succeedNone, refreshed: Effect.fail({ _tag: "DesktopAppNotRunning" }), loaded: () => Effect.void, held: undefined }),
+}) {}
+
+const removed = { _tag: "RecipeRemoved" } as const;
+
+const unavailable = (reason: Unavailable) => ({ _tag: "IntegrationUnavailable", reason }) as const;
+
+const outdated = unavailable("app_outdated");
+
+const notLoaded = unavailable("not_loaded");
+
+const isUnwritten = ({ _tag }: CatalogError) => _tag === "NotSaved" || _tag === "StorageFull";
+
+const errorIn = (integration: string, { count, failure, sites, stopped }: RegistryRound): ToolResultError | undefined => {
+  if (sites.some((site) => site.integration === integration && site.needsNewerApp)) return outdated;
+  const error = stopped.get(integration);
+  if (error !== undefined && !isUnwritten(error)) return isToolResultError(error) ? error : notLoaded;
+  if (failure === "storage") return unavailable("not_saved");
+  return failure !== undefined || count === 0 ? notLoaded : undefined;
+};
+
+const sitesIn = (copy: RecipeCopy, { of }: Pick<Recipes["Service"], "of">): ReadonlyArray<RegistrySite> => copy.sites.map(({ id, name, held }) => ({ integration: id, name, ...(Option.isSome(of(id)) ? { version: held.entry.version } : {}), needsNewerApp: false }));
+
+export const layerRegistryRecipes = (installation: string) =>
+  Layer.effectContext(
+    Effect.gen(function* () {
+      const copy = yield* readCopy(installation);
+      const compiled = makeCompiled();
+      const line = yield* RegistryLine;
+      const needsNewer = (integration: string) => {
+        const site = siteOf(held.copy, integration);
+        return site !== undefined && isOn(held.copy, line, site) && Result.isFailure(compiled(site.held.entry));
+      };
+      const missing: Recipes["Service"]["missing"] = (integration) => {
+        if (Option.isSome(recipes.of(integration))) return removed;
+        const error = needsNewer(integration) ? outdated : errorIn(integration, SubscriptionRef.getUnsafe(round));
+        const wasThere = !present || Option.isSome(recipes.known(integration));
+        return error === undefined || (wasThere && error !== outdated) ? removed : error;
+      };
+      const recipes = Recipes.of({ ...(yield* makeRecipes), missing });
+      for (const site of copy.sites) {
+        recipes.remember(site.id, { name: site.name, tools: Object.entries(site.tools).map(([name, effect]): CurrentTool => ({ name, effect, integration: site.id })) });
+        if (!isOn(copy, line, site)) continue;
+        const integration = compiled(site.held.entry);
+        if (Result.isSuccess(integration)) recipes.install(site.id, integration.success);
+        else yield* Effect.logWarning(`The recipe of ${site.id} is refused, so its tools stay off. ${integration.failure}`);
+      }
+      const asks = yield* Queue.sliding<void>(1);
+      const round = yield* SubscriptionRef.make<RegistryRound>({ count: 0, sites: sitesIn(copy, recipes), stopped: new Map() });
+      const held: Held = { installation, line, asks, round, compiled, copy, started: 0 };
+      const { present } = yield* ShellControl;
+      const refreshed = Effect.gen(function* () {
+        if (!present) return yield* Effect.fail<CatalogError>({ _tag: "DesktopAppNotRunning" });
+        const wanted = held.started + 1;
+        yield* Queue.offer(asks, undefined);
+        const next = yield* Stream.runHead(Stream.filter(SubscriptionRef.changes(round), ({ count }) => count >= wanted));
+        return yield* Option.match(next, { onNone: () => Effect.interrupt, onSome: Effect.succeed });
+      });
+      const loaded = (integration: string) =>
+        Effect.gen(function* () {
+          if (!present || Option.isSome(recipes.known(integration))) return;
+          const arrived = Stream.runHead(Stream.filter(recipes.changes, () => Option.isSome(recipes.known(integration))));
+          const seen = yield* Effect.timeoutOption(Effect.raceFirst(refreshed, Effect.andThen(arrived, SubscriptionRef.get(round))), loadWithin);
+          if (Option.isSome(recipes.known(integration))) return;
+          const error = Option.match(seen, { onNone: () => notLoaded, onSome: (ended) => errorIn(integration, ended) });
+          if (error !== undefined) return yield* Effect.fail(error);
+        });
+      return Context.make(Recipes, recipes).pipe(Context.add(RecipeRegistry, { round: Effect.map(SubscriptionRef.get(round), Option.liftPredicate(({ sites }) => present || sites.length > 0)), refreshed, loaded, held }));
+    }),
+  );
+
+const decodedFile = ({ path, sha256, length }: NonNullable<RegistryState["file"]>) =>
+  Effect.map(
+    Effect.option(Effect.tryPromise(() => fs.readFile(path))),
+    Option.filter((bytes) => bytes.byteLength === length && createHash("sha256").update(bytes).digest("hex") === sha256),
+  );
+
+export const followRegistry: RecipeFollower = (changes) =>
+  Effect.gen(function* () {
+    const { held } = yield* RecipeRegistry;
+    const shell = yield* ShellControl;
+    if (held === undefined || !shell.present) return;
+    const recipes = yield* Recipes;
+    const registry = yield* AccountRegistry;
+    const fence = yield* FenceStore;
+    const stores = yield* DeviceStores;
+    const { installation, line, asks, round, compiled } = held;
+    const storing = yield* Semaphore.make(1);
+    const settling = yield* FiberMap.make<string>();
+    const ran = new Map<CompiledRecipe, RegistryEntry>();
+    const waiting = new Set<string>();
+    const reported = new Set<string>();
+    const stopped = new Map<string, CatalogError>();
+    let current: Registry | undefined;
+    let isStored = true;
+    let lastFailure: RegistryFailure | undefined;
+
+    for (const site of held.copy.sites) {
+      const integration = compiled(site.held.entry);
+      if (Result.isSuccess(integration) && Option.contains(recipes.of(site.id), integration.success.recipe)) ran.set(integration.success.recipe, site.held.entry);
+    }
+
+    const isOff = (entry: RegistryEntry) => current !== undefined && withdrawnBy(current, entry) !== undefined;
+
+    const once = (text: string) => Effect.suspend(() => (reported.has(text) ? Effect.void : Effect.andThen(Effect.sync(() => reported.add(text)), Effect.logWarning(text))));
+
+    const stored = (change: (copy: RecipeCopy) => RecipeCopy) =>
+      storing.withPermit(
+        Effect.suspend(() => {
+          const next = change(held.copy);
+          if (next === held.copy && isStored) return Effect.void;
+          isStored = false;
+          return Effect.uninterruptible(
+            Effect.andThen(
+              writeCopy(installation, next),
+              Effect.sync(() => {
+                held.copy = next;
+                isStored = true;
+              }),
+            ),
+          );
+        }),
+      );
+
+    const roundOf = (count: number, checkedAt: number | undefined): RegistryRound => {
+      const names = new Map((current?.recipes ?? []).map(({ id, name }) => [id, name]));
+      const sites = sitesIn(held.copy, recipes).map((site) => ({ ...site, needsNewerApp: waiting.has(site.integration) || held.copy.line > line }));
+      const absent = [...waiting].flatMap((integration) => (sites.some((site) => site.integration === integration) ? [] : [{ integration, name: names.get(integration) ?? integration, needsNewerApp: true }]));
+      const failure = lastFailure ?? ([...stopped.values()].some(isUnwritten) ? "storage" : undefined);
+      return { count, ...(checkedAt === undefined ? {} : { checkedAt }), ...(failure === undefined ? {} : { failure }), sites: [...sites, ...absent], stopped: new Map(stopped) };
+    };
+
+    const untilStored = (part: string, work: Effect.Effect<void, CatalogError>) =>
+      work.pipe(
+        Effect.tap(() => Effect.sync(() => stopped.delete(part))),
+        Effect.tapError((error) => Effect.sync(() => stopped.set(part, error))),
+        Effect.ensuring(SubscriptionRef.update(round, ({ count, checkedAt }) => roundOf(count, checkedAt))),
+        Effect.retry(storeEvery),
+        Effect.ignore,
+      );
+
+    const signInsOf = (integration: string) =>
+      Effect.gen(function* () {
+        const rows = (yield* registry.known).filter((row) => row.integration === integration && row.held?._tag !== "Erased");
+        const identities = rows.length === 0 ? [] : yield* Effect.andThen(stores.resume, fence.use((store) => store.identities));
+        return rows.map(({ account }): SavedSignIn & { readonly account: string } => {
+          const identity = identities.find((saved) => saved.account === account);
+          return { account, origins: identity?.bindings.map(({ origin }) => origin) ?? [], digests: identity?.probes ?? [] };
+        });
+      });
+
+    const unmarked = (accounts: ReadonlyArray<{ readonly account: string }>) => Effect.forEach(accounts, ({ account }) => registry.apply(account, { _tag: "RecipeReplaced" }), { discard: true });
+
+    const deciding = (integration: string) =>
+      Effect.gen(function* () {
+        if (current === undefined) return nothing;
+        const { withdrawn } = current;
+        const site = siteOf(held.copy, integration);
+        const entry = current.recipes.find(({ id }) => id === integration);
+        const [former, next] = [site && compiled(site.held.entry), entry && compiled(entry)];
+        const recipeIn = (made: typeof next) => (made !== undefined && Result.isSuccess(made) ? made.success.recipe : undefined);
+        const accounts = yield* signInsOf(integration);
+        const decision = decide({ line, installed: site && { ...site.held, recipe: recipeIn(former) }, offered: entry && { entry, recipe: recipeIn(next) }, withdrawn, accounts });
+        if (next !== undefined && Result.isFailure(next)) yield* once(`The recipe of ${integration} in the registry is refused. ${next.failure}`);
+        if (decision.ignored !== undefined) yield* once(`The registry names version ${entry?.version} of ${integration} with ${decision.ignored === "older" ? "a lower number" : "other bytes"} than the installed one, which stays.`);
+        yield* Effect.sync(() => (decision.needsNewerApp ? waiting.add(integration) : waiting.delete(integration)));
+        const isMissing = site !== undefined && isOn(held.copy, line, site) && !isOff(site.held.entry) && former !== undefined && Result.isSuccess(former) && !Option.contains(recipes.of(integration), former.success.recipe);
+        if (decision.installs === undefined && isMissing) {
+          ran.set(former.success.recipe, site.held.entry);
+          return { next: Option.some(former.success), renewed: accounts } satisfies Decided;
+        }
+        const [chosen, bytes] = decision.installs === "offered" ? [next, entry] : decision.installs === "installed" ? [former, site?.held.entry] : [];
+        if (chosen === undefined || bytes === undefined || Result.isFailure(chosen)) return nothing;
+        const { recipe } = chosen.success;
+        const before = recipeIn(former);
+        const renews = before === undefined || !sharesChrome(before, recipe);
+        if (renews) yield* unmarked(accounts);
+        const tools = { ...site?.tools, ...Object.fromEntries(toolsOf(integration, recipe).map(({ name, effect }) => [name, effect])) };
+        yield* stored((copy) => withSite(copy, line, { id: integration, name: recipe.document.name, tools, held: { line, withdrawn: isOff(bytes), entry: bytes } }));
+        ran.set(recipe, bytes);
+        return { next: Option.some(chosen.success), renewed: renews ? accounts : [] } satisfies Decided;
+      });
+
+    const off = Effect.suspend(() => {
+      const withdrawn = [...ran].flatMap(([recipe, entry]) => (isOff(entry) && !recipes.isWithdrawn(recipe) ? [recipe] : []));
+      return withdrawn.length === 0 ? Effect.void : changes.withdraw(withdrawn);
+    });
+
+    const settled = (integration: string) => {
+      const decided = Effect.gen(function* () {
+        let renewed: Decided["renewed"] = [];
+        yield* Effect.ensuring(
+          changes.replace(
+            integration,
+            Effect.map(deciding(integration), (decision) => {
+              renewed = decision.renewed;
+              return Option.filter(decision.next, ({ recipe }) => {
+                const entry = ran.get(recipe);
+                return entry === undefined || !isOff(entry);
+              });
+            }),
+          ),
+          off,
+        );
+        yield* unmarked(renewed);
+      });
+      return untilStored(integration, Effect.tapError(decided, (error) => once(`The integration ${integration} could not be updated: ${error._tag}. OwnMCP tries it again.`)));
+    };
+
+    const settle = (integration: string, onlyIfMissing = false) => FiberMap.run(settling, integration, settled(integration), { onlyIfMissing });
+
+    const switchedOff = (next: Registry) =>
+      Effect.gen(function* () {
+        const flagged = (copy: RecipeCopy): RecipeCopy => {
+          const sites = copy.sites.map((site) => (site.held.withdrawn || withdrawnBy(next, site.held.entry) === undefined ? site : { ...site, held: { ...site.held, withdrawn: true } }));
+          return copy.line >= line && sites.every((site, at) => site === copy.sites[at]) ? copy : { ...copy, line: Math.max(copy.line, line), sites };
+        };
+        const storage = yield* FiberMap.run(settling, "", untilStored("", stored(flagged)));
+        yield* off;
+        return storage;
+      });
+
+    const applied = (next: Registry) =>
+      Effect.gen(function* () {
+        current = next;
+        const storage = yield* switchedOff(next);
+        const fibers = yield* Effect.forEach([...new Set([...held.copy.sites.map(({ id }) => id), ...next.recipes.map(({ id }) => id), ...waiting])], (integration) => settle(integration));
+        yield* Effect.timeoutOption(Fiber.awaitAll([storage, ...fibers]), settleWithin);
+      });
+
+    const read = (state: RegistryState): Effect.Effect<RegistryFailure | undefined> =>
+      Effect.gen(function* () {
+        if (state.line !== line || held.copy.line > line) return "newerRegistry";
+        if (state.file === undefined) return state.failure;
+        const bytes = yield* decodedFile(state.file);
+        if (Option.isNone(bytes)) return "unanswered";
+        const decoded = validateRegistry(bytes.value);
+        if (Result.isFailure(decoded)) {
+          yield* once(`The registry cannot be read: ${decoded.failure.map(({ pointer, reason }) => `${pointer} ${reason}`).join(", ")}.`);
+          return "invalid";
+        }
+        yield* applied(decoded.success);
+        return state.failure;
+      });
+
+    const ended = Effect.gen(function* () {
+      let state = yield* shell.refreshRegistry;
+      while (state.running) {
+        yield* Effect.sleep(pollEvery);
+        state = yield* shell.registry;
+      }
+      return state;
+    }).pipe(Effect.timeoutOption(runWithin), Effect.orElseSucceed(() => Option.none<RegistryState>()));
+
+    const refreshed = Effect.gen(function* () {
+      held.started += 1;
+      let state = yield* ended;
+      let failure: RegistryFailure | undefined = Option.isNone(state) ? "unanswered" : yield* read(state.value);
+      if (Option.isSome(state) && failure === "unanswered") {
+        state = yield* Effect.option(shell.registry);
+        failure = Option.isNone(state) ? "unanswered" : yield* read(state.value);
+      }
+      lastFailure = failure;
+      const checkedAt = Option.isSome(state) ? state.value.checkedAt : undefined;
+      yield* SubscriptionRef.update(round, ({ count }) => roundOf(count + 1, checkedAt));
+      return failure;
+    });
+
+    yield* Effect.forkScoped(Stream.runForEach(registry.changes, () => Effect.suspend(() => Effect.forEach([...waiting], (integration) => settle(integration, true), { discard: true }))));
+
+    return yield* Effect.forever(
+      Effect.flatMap(refreshed, (failure) => Effect.raceFirst(Effect.sleep(failure === undefined ? checkEvery : failedEvery), Effect.orDie(Queue.take(asks)))),
+    );
+  }).pipe(Effect.asVoid);

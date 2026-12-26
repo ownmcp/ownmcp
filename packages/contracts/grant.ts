@@ -90,6 +90,14 @@ export const IntegrationList = Schema.Struct({ integrations: Schema.Array(Schema
 
 export type IntegrationList = typeof IntegrationList.Type;
 
+export const RegistryShown = Schema.Struct({
+  checkedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
+  failure: Schema.optionalKey(Schema.Literals(["offline", "gone", "expired", "refused", "clock", "storage", "unanswered", "invalid", "newerRegistry"])),
+  integrations: Schema.Array(Schema.Struct({ integration: Schema.String, label: Schema.String, version: Schema.optionalKey(Schema.String), needsNewerApp: Schema.Boolean })),
+});
+
+export type RegistryShown = typeof RegistryShown.Type;
+
 export const IntegrationActions = Schema.Struct({ ...site, actions: Schema.Array(IntegrationAction) });
 
 export type IntegrationActions = typeof IntegrationActions.Type;

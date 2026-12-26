@@ -86,6 +86,16 @@ const serve = async (socket: string, peer: Peer | "end") => {
 const support = (engine: string, engineVersion: string | null) =>
   `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: engineVersion, managed_registration: "unknown", provider_session: "unknown", store: "unknown", relay_link: "unknown" })}\n`;
 
+test.skipIf(process.platform === "win32")("doctor prints the name of an integration on one line, without the characters that steer a terminal", async () => {
+  const home = fs.mkdtempSync(path.join("/tmp", "ownmcp-label-"));
+  cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }));
+  const env = { PATH: process.env.PATH ?? "", HOME: home };
+  const label = "Site\u001b[2J\nengine: refused";
+  await serve(await engineEndpoint(env), answer((id) => exitFrame(id, { version, registry: { integrations: [{ integration: "site", label, version: "1.0.0", needsNewerApp: false }] } })));
+  const { stdout } = await run([process.execPath, entry, "doctor"], { env });
+  expect(stdout.split("\n").slice(1, 3)).toEqual([`engine: answering, ${version}`, "integration: Site\\u001b[2J\\u000aengine: refused, 1.0.0"]);
+});
+
 describe.skipIf(process.platform === "win32")("doctor --json against a private endpoint", () => {
   test("connects and reports answering only for a valid reply, also when nothing answers the setup, and not answering for silence, an end of input, a corrupt reply, a wrong correlation and an invalid release", async () => {
     const home = fs.mkdtempSync(path.join("/tmp", "ownmcp-route-"));

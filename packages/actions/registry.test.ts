@@ -99,6 +99,7 @@ describe("the audience of each action", () => {
       "account connect": owner,
       "account delete-data": owner,
       "integration list": owner,
+      "integration refresh": owner,
       "integration actions": owner,
       "attempt show": client,
       "attempt list": client,

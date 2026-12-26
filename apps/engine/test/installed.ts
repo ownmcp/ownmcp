@@ -7,29 +7,10 @@ import { guides } from "./guides.ts";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { version } from "../src/version.ts";
 import { stdioIn } from "./stdio-arguments.ts";
-import { long, type Removal, read, shown, type Startup, type Target, targets } from "./installed-targets.ts";
+import { launch, long, type Removal, read, type Shell, shown, type Startup, type Target, targets } from "./installed-targets.ts";
 
 const link = "ownmcp://integration/github";
 const pair = ["ownmcp://integration/notion", "ownmcp://integration/linear"] as const;
-
-type Shell = { readonly lines: readonly string[]; readonly stop: () => Promise<void> };
-
-const launch = async (target: Target): Promise<Shell> => {
-  const child = Bun.spawn([target.shell], { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
-  tracked(child.pid);
-  const lines: string[] = [];
-  void (async () => {
-    let rest = "";
-    for await (const chunk of child.stderr.pipeThrough(new TextDecoderStream())) {
-      const parts = (rest + chunk).split(/\r?\n/);
-      rest = parts.pop() ?? "";
-      lines.push(...parts);
-    }
-  })();
-  await until(async () => lines.includes("started"), 120_000, `The started line of the installed shell (stderr ${JSON.stringify(lines)})`);
-  await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 10_000 })).exitCode === 0, 60_000, "The answer of the installed engine");
-  return { lines, stop: () => stopPid(child.pid) };
-};
 
 type Seeded = { readonly files: readonly (readonly [string, Buffer])[] };
 
