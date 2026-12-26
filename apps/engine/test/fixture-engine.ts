@@ -6,7 +6,7 @@ import { viewRead } from "@ownmcp/views/view";
 import type { View } from "@ownmcp/core/tool";
 import { fixtureGrace } from "./grace.ts";
 
-const view: View = { name: "view", read: viewRead("ui://fixture/view", "<p>Fixture</p>"), meta: (output) => ({ "fixture/card": output }) };
+const view: View = { name: "view", read: viewRead("ui://fixture/view", "<p>Fixture</p>"), meta: (output) => ({ "fixture/card": output }), refusal: (sentence) => ({ "fixture/sentence": sentence }) };
 
 const Answer = Schema.Struct({ tool: Schema.String });
 
