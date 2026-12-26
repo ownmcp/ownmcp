@@ -91,8 +91,6 @@ const beforeWindow: Asking = { again: 0, within: Duration.seconds(15) };
 
 const afterWindow: Asking = { again: 2, within: Duration.seconds(60) };
 
-const callsEndWithin = Duration.seconds(20);
-
 const betweenAsks = Schedule.spaced(Duration.seconds(1));
 
 const openWithin = Duration.seconds(90);
@@ -345,7 +343,7 @@ const make = Effect.gen(function* () {
       case "Checking":
         return Effect.flatMap(Clock.currentTimeMillis, (now) => {
           const refusal = state.cooldown !== undefined && state.cooldown.until > now ? cooldownError(state.cooldown) : state.refusal;
-          return refusal === undefined ? restore(Effect.andThen(leases.renew([way.key], undefined, callsEndWithin), found(way, pause, afterWindow))) : Effect.succeed<Event>({ _tag: "Found", finding: { _tag: "Unknown", error: refusal } });
+          return refusal === undefined ? restore(found(way, pause, afterWindow)) : Effect.succeed<Event>({ _tag: "Found", finding: { _tag: "Unknown", error: refusal } });
         });
       case "Publishing":
         return way.publish(state.person);
