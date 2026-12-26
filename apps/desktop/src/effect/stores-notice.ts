@@ -69,18 +69,29 @@ const steps = {
   uncopied: "Copying did not work. Select the path and copy it yourself.",
 };
 
-const remove = {
+const openGuide: Step = { text: `Open the guide. ${steps.open}`, after: 'Go to the part "If an entry is not a key".' };
+
+const damaged = {
   button: "Show how",
-  title: (count: number) => (count > 1 ? "Remove the damaged entries" : "Remove the damaged entry"),
   about: `${YourKeyStore} has more entries of OwnMCP, and they look alike. Each of them opens a part of your data.`,
-  only: (count: number) => (count > 1 ? "Remove only these entries." : "Remove only this one entry."),
-  exactly: (count: number) => `Remove exactly ${count > 1 ? "these entries" : "this entry"}, as the guide shows.`,
-  steps: (count: number, data: string): ReadonlyArray<Step> => [
-    { text: `Open the guide. ${steps.open}`, after: 'Go to the part "If an entry is not a key".' },
-    { text: steps.quit },
-    { text: `Remove the ${count > 1 ? "entries" : "entry"} for ${data}, as the guide shows.` },
-    { text: "Open OwnMCP again. It then shows you how to go on." },
-  ],
+  ...(mac
+    ? {
+        title: (count: number) => (count > 1 ? "Ask us about the damaged entries" : "Ask us about the damaged entry"),
+        only: () => "Remove nothing.",
+        exactly: () => "Remove nothing and ask us first, as the guide shows.",
+        steps: (count: number, data: string): ReadonlyArray<Step> => [openGuide, { text: `Ask us about the ${count > 1 ? "entries" : "entry"} for ${data}, as the guide shows.` }],
+      }
+    : {
+        title: (count: number) => (count > 1 ? "Remove the damaged entries" : "Remove the damaged entry"),
+        only: (count: number) => (count > 1 ? "Remove only these entries." : "Remove only this one entry."),
+        exactly: (count: number) => `Remove exactly ${count > 1 ? "these entries" : "this entry"}, as the guide shows.`,
+        steps: (count: number, data: string): ReadonlyArray<Step> => [
+          openGuide,
+          { text: steps.quit },
+          { text: `Remove the ${count > 1 ? "entries" : "entry"} for ${data}, as the guide shows.` },
+          { text: "Open OwnMCP again. It then shows you how to go on." },
+        ],
+      }),
 };
 
 const fresh = {
@@ -188,13 +199,13 @@ const GuidedContent = <Msg>(
   { asking: { way, lost }, sites, guide, copied, onCopy }: { readonly asking: Asking; readonly sites: ReadonlyArray<string>; readonly guide: string | null; readonly copied: boolean | null; readonly onCopy: (path: string) => NoInfer<Msg> },
 ) => {
   const removes = way === "remove";
-  const title = removes ? remove.title(lost.length) : fresh.title;
-  const listed = removes ? remove.steps(lost.length, dataOf(lost)) : fresh.steps(guide !== null);
+  const title = removes ? damaged.title(lost.length) : fresh.title;
+  const listed = removes ? damaged.steps(lost.length, dataOf(lost)) : fresh.steps(guide !== null);
   return DialogContent(
     h,
     dialog,
     { closeLabel: copy.close },
-    DialogHeader(h).class("pr-6").children(DialogTitle(h, dialog).class("leading-5").children(title), DialogDescription(h, dialog).class("leading-5 text-pretty").children(removes ? remove.about : fresh.about)),
+    DialogHeader(h).class("pr-6").children(DialogTitle(h, dialog).class("leading-5").children(title), DialogDescription(h, dialog).class("leading-5 text-pretty").children(removes ? damaged.about : fresh.about)),
     DialogBody(
       h,
       { key: "facts", label: title },
@@ -205,7 +216,7 @@ const GuidedContent = <Msg>(
               [copy.lost, fresh.lost],
               [copy.stays, fresh.stays(sites)],
             ]),
-        bold(h, removes ? remove.only(lost.length) : copy.second),
+        bold(h, removes ? damaged.only(lost.length) : copy.second),
         h.ol.attr("role", "list").class("flex flex-col gap-2.5 leading-5").children(
           listed.map(({ text, after }, at) =>
             h.li.key(text).class("grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-2").children(
@@ -294,7 +305,7 @@ export const StoresNoticeNoDeps = Html.component({
         const told = (notice?.way === asking?.way ? place : dialog.finalFocus(place)).children(
           notice === null
             ? null
-            : LockedNotice(h, { text: notice.way === "remove" && guide !== null ? `${notice.text} ${remove.exactly(notice.lost.length)}` : notice.text })(
+            : LockedNotice(h, { text: notice.way === "remove" && guide !== null ? `${notice.text} ${damaged.exactly(notice.lost.length)}` : notice.text })(
                 notice.way === null || (notice.way === "remove" && guide === null)
                   ? null
                   : Button(h, {
@@ -302,7 +313,7 @@ export const StoresNoticeNoDeps = Html.component({
                       size: "sm",
                       props: { disabled, focusableWhenDisabled: true },
                       onPress: StoresMessage.ClickedWay({ asking: { way: notice.way, lost: notice.lost } }),
-                    }).key(notice.way).children(notice.way === "without" ? copy.start(notice.lost.length) : notice.way === "fresh" ? fresh.button : remove.button),
+                    }).key(notice.way).children(notice.way === "without" ? copy.start(notice.lost.length) : notice.way === "fresh" ? fresh.button : damaged.button),
                 notice.again ? TryAgain(h, { trying: disabled, onPress: StoresMessage.ClickedAgain() }).key("again") : null,
               ).key("notice"),
           started === null
