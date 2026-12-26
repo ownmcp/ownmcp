@@ -302,7 +302,8 @@ await script(async () => {
     "  }",
     "  $server.Dispose()",
     "} catch { $result.error = $_.Exception.Message }",
-    "$result | ConvertTo-Json -Compress | Set-Content -Path $Out",
+    '$result | ConvertTo-Json -Compress | Set-Content -Path "$Out.partial"',
+    'Move-Item -Path "$Out.partial" -Destination $Out',
   ].join("\r\n");
 
   const secondUserRows = async () => {
