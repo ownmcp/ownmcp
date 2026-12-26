@@ -107,6 +107,7 @@ describe("the record of device changes", () => {
         const during = [...asked];
         yield* Effect.promise(() => fs.promises.readFile(staged));
         yield* Fiber.join(calls);
+        yield* set(true);
         return during;
       }),
       Clock.Clock.defaultValue(),

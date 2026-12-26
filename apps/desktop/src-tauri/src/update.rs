@@ -536,6 +536,7 @@ mod tests {
     use tauri::App;
     use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
     use tauri_plugin_updater::{Update, UpdaterExt};
+    use tempfile::TempDir;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -676,7 +677,7 @@ mod tests {
 
     struct Mirror {
         feed: Arc<Feed>,
-        dir: PathBuf,
+        dir: TempDir,
         key_id: Mutex<&'static str>,
         pubkey: Mutex<String>,
         withheld: Mutex<Option<Authorized>>,
@@ -702,7 +703,7 @@ mod tests {
             let Some(("200 OK", bytes)) = self.feed.answer(&format!("/{file}")) else {
                 return Err(Refusal::Unreachable);
             };
-            let path = self.dir.join(file);
+            let path = self.dir.path().join(file);
             std::fs::write(&path, bytes).unwrap();
             let signed = self.signed.lock().unwrap().clone();
             Ok(StagedTarget {
@@ -714,11 +715,8 @@ mod tests {
         }
     }
 
-    fn scratch() -> PathBuf {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!("ownmcp-update-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch() -> TempDir {
+        tempfile::Builder::new().prefix("ownmcp-update-").tempdir().unwrap()
     }
 
     struct Resumed(Arc<AtomicU32>);
@@ -786,6 +784,7 @@ mod tests {
         feed: Arc<Feed>,
         dir: PathBuf,
         updates: Arc<Updates<Engine, Native, Mirror>>,
+        _folder: TempDir,
     }
 
     impl Rig {
@@ -819,7 +818,8 @@ mod tests {
     async fn rig(host: Host, engine: Engine, native: Native) -> Rig {
         let app = app();
         let feed = feed().await;
-        let dir = scratch();
+        let folder = scratch();
+        let dir = folder.path().to_path_buf();
         let engine = Engine { dir: dir.clone(), ..engine };
         let shipped: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let trust = Mirror {
@@ -832,7 +832,13 @@ mod tests {
             listed: AtomicBool::new(true),
         };
         let updates = Arc::new(Updates::new(dir.clone(), host, built(&app, &feed), trust, engine, native));
-        Rig { _app: app, feed, dir, updates }
+        Rig {
+            _app: app,
+            feed,
+            dir,
+            updates,
+            _folder: folder,
+        }
     }
 
     async fn ready(host: Host, engine: Engine, native: Native) -> Rig {
@@ -1262,13 +1268,13 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         tauri::async_runtime::block_on(async {
             let folder = scratch();
-            let bundle = folder.join("OwnMCP.app");
+            let bundle = folder.path().join("OwnMCP.app");
             std::fs::create_dir_all(&bundle).unwrap();
-            std::fs::set_permissions(&folder, Permissions::from_mode(0o555)).unwrap();
             let rig = ready(Host::Bundle(bundle), Engine::default(), Native::default()).await;
+            std::fs::set_permissions(&folder, Permissions::from_mode(0o555)).unwrap();
             let locked = rig.updates.apply(id("locked"), "0.1.1").await;
             std::fs::set_permissions(&folder, Permissions::from_mode(0o755)).unwrap();
-            let locking = folder.clone();
+            let locking = folder.path().to_path_buf();
             *rig.feed.hook.lock().unwrap() = Some(Box::new(move || std::fs::set_permissions(&locking, Permissions::from_mode(0o555)).unwrap()));
             let late = rig.updates.apply(id("late"), "0.1.1").await;
             let stops = rig.stops();

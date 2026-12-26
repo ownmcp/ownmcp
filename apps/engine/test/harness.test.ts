@@ -32,13 +32,10 @@ test("removes a directory right after the harness stops a process whose executab
   expect(outcomes).toEqual(["removed", "removed", "removed"]);
 });
 
-test("the scratch directories of two test files in one bun test run are gone once the run exits", async () => {
-  const child = Bun.spawn([process.execPath, "test", "./apps/engine/test/scratch-exit-a.fixture.ts", "./apps/engine/test/scratch-exit-b.fixture.ts"], {
-    cwd: path.join(import.meta.dir, "..", "..", ".."),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  const directories = [...(stdout + stderr).matchAll(/^scratch: (.+?)\r?$/gm)].map((match) => match[1] ?? "");
-  expect({ exitCode, printed: directories.length, left: directories.filter((directory) => fs.existsSync(directory)) }).toEqual({ exitCode: 0, printed: 2, left: [] });
+test("a passed and a failed test leave no scratch directory to the next test, and one for the whole file is gone after its last test", async () => {
+  const child = Bun.spawn([process.execPath, "test", "./scratch.fixture.ts"], { cwd: import.meta.dir, stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  const left: string[] = JSON.parse(/^left: (.+?)\r?$/m.exec(stdout + stderr)?.[1] ?? "[]");
+  expect(left.map((directory) => path.basename(directory).replace(/-[^-]+$/, ""))).toEqual(["ownmcp-whole-file"]);
+  expect(left.filter((directory) => fs.existsSync(directory))).toEqual([]);
 });

@@ -178,12 +178,16 @@ mod admission {
     use super::{Bridge, Connection, Engine};
     use std::os::unix::net::UnixListener;
     use tauri::ipc::Channel;
+    use tempfile::TempDir;
 
-    fn engine(name: &str) -> (String, UnixListener) {
-        let path = std::env::temp_dir().join(format!("ownmcp-bridge-{}-{name}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+    fn engine() -> (String, (UnixListener, TempDir)) {
+        let folder = tempfile::Builder::new()
+            .prefix("ownmcp-bridge-")
+            .tempdir()
+            .unwrap_or_else(|error| panic!("the test cannot create a folder: {error}"));
+        let path = folder.path().join("engine.sock");
         let listener = UnixListener::bind(&path).unwrap_or_else(|error| panic!("the test cannot listen: {error}"));
-        (path.to_string_lossy().into_owned(), listener)
+        (path.to_string_lossy().into_owned(), (listener, folder))
     }
 
     fn opened(bridge: &Bridge, admitted: bool, retired: bool, endpoint: Option<String>) -> Result<u32, String> {
@@ -199,7 +203,7 @@ mod admission {
 
     #[test]
     fn an_open_admitted_before_a_page_load_gets_no_connection() {
-        let (endpoint, _listener) = engine("retired");
+        let (endpoint, _engine) = engine();
         let bridge = Bridge::default();
         let refused = [
             opened(&bridge, true, true, Some(endpoint.clone())),
@@ -211,7 +215,7 @@ mod admission {
 
     #[test]
     fn an_open_admitted_on_the_current_page_connects() {
-        let (endpoint, _listener) = engine("current");
+        let (endpoint, _engine) = engine();
         let bridge = Bridge::default();
         let opened = opened(&bridge, true, false, Some(endpoint)).unwrap_or_else(|error| panic!("the open failed: {error}"));
         assert!(bridge.send(opened, vec![1]));
@@ -220,7 +224,7 @@ mod admission {
 
     #[test]
     fn a_second_admission_of_a_pending_channel_keeps_the_first_page() {
-        let (endpoint, _listener) = engine("duplicate");
+        let (endpoint, _engine) = engine();
         let bridge = Bridge::default();
         let incoming = Channel::new(|_| Ok(()));
         let first = bridge.admit(incoming.id());

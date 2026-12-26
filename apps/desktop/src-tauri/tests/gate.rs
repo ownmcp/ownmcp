@@ -2,10 +2,14 @@
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+mod home;
+
+use home::{Home, home};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
@@ -111,19 +115,13 @@ fn report_line(name: &str, value: &Value) {
 }
 
 struct Shell {
-    child: Child,
+    running: home::Shell,
     input: ChildStdin,
     lines: Arc<Mutex<Vec<String>>>,
 }
 
-impl Drop for Shell {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn launch(home: &Path, args: &[&str], driver: bool) -> Child {
+fn launch(home: &Home, args: &[&str], driver: bool) -> Child {
+    let home = home.path();
     let mut command = Command::new(SHELL);
     command
         .args(args)
@@ -143,7 +141,7 @@ fn launch(home: &Path, args: &[&str], driver: bool) -> Child {
 }
 
 impl Shell {
-    fn start(home: &Path, args: &[&str]) -> Shell {
+    fn start(home: &Home, args: &[&str]) -> Shell {
         let mut child = launch(home, args, true);
         let input = child.stdin.take().unwrap_or_else(|| panic!("the shell has no stdin"));
         let stderr = child.stderr.take().unwrap_or_else(|| panic!("the shell has no stderr"));
@@ -154,11 +152,15 @@ impl Shell {
                 written.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(line);
             }
         });
-        Shell { child, input, lines }
+        Shell {
+            running: home.shell(child),
+            input,
+            lines,
+        }
     }
 
     fn pid(&self) -> u32 {
-        self.child.id()
+        self.running.child.id()
     }
 
     fn seen(&self) -> Vec<String> {
@@ -270,7 +272,7 @@ impl NetworkProcess {
 }
 
 #[cfg(target_os = "linux")]
-fn reopen(shell: Shell, home: &Path, location: &str) -> Shell {
+fn reopen(shell: Shell, home: &Home, location: &str) -> Shell {
     let network = NetworkProcess::of(&shell);
     drop(shell);
     network.ended();
@@ -281,7 +283,7 @@ fn reopen(shell: Shell, home: &Path, location: &str) -> Shell {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn reopen(shell: Shell, home: &Path, location: &str) -> Shell {
+fn reopen(shell: Shell, home: &Home, location: &str) -> Shell {
     drop(shell);
     let shell = Shell::start(home, &[]);
     shell.shown(0, location);
@@ -340,15 +342,7 @@ fn kill(pid: u64) {
     }
 }
 
-fn home() -> PathBuf {
-    let scratch = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
-    let home = scratch.join(format!("ownmcp-gate-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
-    home
-}
-
-fn forward(home: &Path, link: &str) {
+fn forward(home: &Home, link: &str) {
     let mut second = launch(home, &[link], false);
     let deadline = Instant::now() + WITHIN;
     while second.try_wait().ok().flatten().is_none() {
@@ -374,7 +368,7 @@ fn check(name: &str, passed: bool, detail: &Value, failures: &mut Vec<String>) {
 fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
     let ci = std::env::var_os("CI").is_some();
     let _motion = Motion::on(ci);
-    let home = home();
+    let home = home("gate");
     let mut failures = Vec::new();
     let mut shell = Shell::start(&home, &["ownmcp://inbox/m0007"]);
     shell.shown(0, "/inbox/m0007");
@@ -570,7 +564,6 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
     );
 
     drop(shell);
-    let _ = std::fs::remove_dir_all(&home);
     assert!(failures.is_empty(), "failed gate criteria: {failures:#?}");
 }
 

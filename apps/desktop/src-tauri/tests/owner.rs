@@ -7,6 +7,10 @@ use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+mod home;
+
+use home::{Home, home};
+
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
 const WAIT: Duration = Duration::from_secs(90);
@@ -24,15 +28,8 @@ impl Drop for Running {
     }
 }
 
-fn home(name: &str) -> PathBuf {
-    let home = PathBuf::from("/tmp").join(format!("ownmcp-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
-    home
-}
-
-fn shell(home: &Path) -> Command {
-    shell_at(Path::new(SHELL), home)
+fn shell(home: &Home) -> Command {
+    shell_at(Path::new(SHELL), home.path())
 }
 
 fn shell_at(program: &Path, home: &Path) -> Command {
@@ -122,7 +119,7 @@ fn a_second_shell_that_misses_the_session_bus_leaves_without_starting_an_engine(
     let home = home("owner");
     let mut first = shell(&home).spawn().unwrap_or_else(|error| panic!("the shell does not start: {error}"));
     let started = first.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
-    let first = Running(first);
+    let first = home.shell(first);
     wait_for(&started, COLD_START, |line| line == "started", "the first shell's started line");
 
     let second = shell(&home)
@@ -140,17 +137,18 @@ fn a_second_shell_that_misses_the_session_bus_leaves_without_starting_an_engine(
     drop(first);
 }
 
-fn read_only_home(name: &str) -> PathBuf {
+fn read_only_home(name: &str) -> Home {
     use std::os::unix::fs::PermissionsExt;
     let home = home(name);
-    std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o555)).unwrap_or_else(|error| panic!("the test cannot close {}: {error}", home.display()));
+    std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o555))
+        .unwrap_or_else(|error| panic!("the test cannot close {}: {error}", home.path().display()));
     home
 }
 
-fn cannot_save(home: &Path) -> String {
+fn cannot_save(home: &Home) -> String {
     format!(
         "OwnMCP cannot start: OwnMCP cannot save files in {}. Allow writing to the folder or make space on your device, then open OwnMCP again.",
-        home.join("data/dev.ownmcp.desktop").display()
+        home.path().join("data/dev.ownmcp.desktop").display()
     )
 }
 
@@ -205,9 +203,10 @@ fn a_start_by_hand_in_a_read_only_home_shows_a_message_box_frees_the_bus_name_an
 fn a_start_whose_tray_icon_cannot_be_saved_leaves_one_line_and_exit_code_1() {
     let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let home = home("tray-refused");
+    let closed = read_only_home("tray-closed");
     let refused = shell(&home)
         .arg("--background")
-        .env("XDG_RUNTIME_DIR", read_only_home("tray-closed"))
+        .env("XDG_RUNTIME_DIR", closed.path())
         .spawn()
         .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
     let (status, stderr) = leave(refused);
@@ -328,8 +327,8 @@ fn a_link_whose_bus_owner_never_answers_fails_within_the_start_window() {
     forwarded(&stderr);
 }
 
-fn engines(home: &Path) -> Vec<(u32, u32)> {
-    let data = format!("XDG_DATA_HOME={}", home.join("data").display());
+fn engines(home: &Home) -> Vec<(u32, u32)> {
+    let data = format!("XDG_DATA_HOME={}", home.path().join("data").display());
     let fields = |path: PathBuf| std::fs::read(path).map(|bytes| bytes.split(|byte| *byte == 0).map(<[u8]>::to_vec).collect::<Vec<_>>());
     std::fs::read_dir("/proc")
         .unwrap_or_else(|error| panic!("/proc is unreadable: {error}"))
@@ -372,7 +371,8 @@ fn serves(engine: u32) -> bool {
     listening_endpoints().iter().filter(|inode| sockets.contains(inode)).count() == 1
 }
 
-fn answering(home: &Path) -> bool {
+fn answering(home: &Home) -> bool {
+    let home = home.path();
     Command::new(ENGINE)
         .arg("doctor")
         .env("HOME", home)
@@ -393,7 +393,7 @@ enum Overlap {
     Retiring,
 }
 
-fn owner_of(home: &Path, owner: &Child, rivals: &[u32], overlap: Overlap) -> u32 {
+fn owner_of(home: &Home, owner: &Child, rivals: &[u32], overlap: Overlap) -> u32 {
     let deadline = Instant::now() + WAIT;
     loop {
         let found = engines(home);
@@ -520,11 +520,21 @@ fn a_launch_after_the_owner_was_killed_owns_one_answering_engine() {
     first.0.kill().unwrap_or_else(|error| panic!("the first shell cannot be killed: {error}"));
     first.0.wait().unwrap_or_else(|error| panic!("the first shell cannot be awaited: {error}"));
 
-    let (successor, lines_of_successor) = launched(shell(&home));
+    let (mut successor, lines_of_successor) = launched(shell(&home));
     assert!(started(&lines_of_successor, COLD_START), "the next shell wrote no started line");
+    let mut seen = Vec::new();
+    assert!(
+        gather(&lines_of_successor, &mut seen, WAIT, |seen| seen.iter().any(|line| line.starts_with("shown /"))),
+        "the next shell showed no page: {seen:?}"
+    );
     let after = owner_of(&home, &successor.0, &[], Overlap::Retiring);
 
     assert_ne!(after, before, "the engine of the killed shell still answers");
+    let ended = successor
+        .0
+        .try_wait()
+        .unwrap_or_else(|error| panic!("the next shell cannot be awaited: {error}"));
+    assert_eq!(ended, None, "the next shell ended");
 }
 
 fn private_bus() -> (Running, String) {
@@ -665,13 +675,13 @@ fn gather(lines: &Receiver<String>, seen: &mut Vec<String>, within: Duration, fo
 fn a_background_start_stays_hidden_until_a_plain_launch_opens_it() {
     let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let home = home("background");
-    let mut first = Running(
+    let mut first = home.shell(
         shell(&home)
             .arg("--background")
             .spawn()
             .unwrap_or_else(|error| panic!("the shell does not start: {error}")),
     );
-    let lines_of_first = first.0.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
+    let lines_of_first = first.child.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
     let mut seen = Vec::new();
     let shown = |seen: &[String]| seen.iter().any(|line| line.starts_with("shown /"));
     assert!(
@@ -709,12 +719,11 @@ fn a_background_start_stays_hidden_until_a_plain_launch_opens_it() {
     );
 }
 
-struct WaitingEngine(PathBuf);
+struct WaitingEngine(Home);
 
 impl Drop for WaitingEngine {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(self.0.join("ownmcp"));
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_file(self.0.path().join("ownmcp"));
     }
 }
 
@@ -722,23 +731,23 @@ impl WaitingEngine {
     fn beside_a_shell(name: &str) -> WaitingEngine {
         use std::os::unix::fs::PermissionsExt;
         let waiting = WaitingEngine(home(name));
-        let engine = waiting.0.join("ownmcp-engine");
+        let engine = waiting.0.path().join("ownmcp-engine");
         let script = format!("#!/bin/sh\nwhile [ ! -e \"$HOME/ready\" ]; do [ -e \"$HOME/ownmcp\" ] || exit 1; sleep 0.1; done\nexec '{ENGINE}' \"$@\"\n");
-        std::fs::copy(SHELL, waiting.0.join("ownmcp"))
+        std::fs::copy(SHELL, waiting.0.path().join("ownmcp"))
             .and_then(|_| std::fs::write(&engine, script))
             .and_then(|()| std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)))
-            .unwrap_or_else(|error| panic!("the test cannot place a shell in {}: {error}", waiting.0.display()));
+            .unwrap_or_else(|error| panic!("the test cannot place a shell in {}: {error}", waiting.0.path().display()));
         waiting
     }
 
     fn shell(&self, argument: &str) -> (Running, Receiver<String>) {
-        let mut launch = shell_at(&self.0.join("ownmcp"), &self.0);
+        let mut launch = shell_at(&self.0.path().join("ownmcp"), self.0.path());
         launch.arg(argument);
         launched(launch)
     }
 
     fn release(&self) {
-        std::fs::write(self.0.join("ready"), "").unwrap_or_else(|error| panic!("the test cannot release the engine: {error}"));
+        std::fs::write(self.0.path().join("ready"), "").unwrap_or_else(|error| panic!("the test cannot release the engine: {error}"));
     }
 }
 
