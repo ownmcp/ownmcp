@@ -3,10 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { alias } from "@ownmcp/actions/clients";
 import { Context, Effect, Layer, References, Result } from "effect";
-import { configuratorIn, definition, destinationIn, prepareDirectory, privateOnWindows, type Root, rootAt } from "../../test/configurator-fixture.ts";
+import { claudeOn, configuratorIn, definition, destinationIn, prepareDirectory, privateOnWindows, type Root, rootAt } from "../../test/configurator-fixture.ts";
 import { type Disk, onDisk, onVolume } from "../../test/full-disk.ts";
 import { scratch } from "../../test/harness.ts";
 import { system } from "../system.ts";
+import { bundleIn } from "./bundle.ts";
 import { ClientConfigurator, type Point } from "./configurator.ts";
 import { installationIn } from "./installation.ts";
 import { openJournal } from "./journal.ts";
@@ -143,6 +144,23 @@ describe("a disk that gets full in the middle of", () => {
       expect(await twice(disk, operation, at, prepared, "entries")).toEqual({ refused: { ...full, store }, left: [], after, again, entry: operation === "connect" });
     }),
   );
+
+  test.skipIf(onVolume)("a connect of the Claude app answers StorageFull for the folder of its file and leaves no half file, and the next connect works", () =>
+    onDisk("full-bundle", async (disk) => {
+      const where = rootAt(privateRoot(disk), {});
+      const store = path.dirname(bundleIn(where.data));
+      const configured = Effect.scoped(
+        Effect.gen(function* () {
+          const configurator = yield* configuratorIn(where, { on: claudeOn, qualified: false });
+          const connect = answerOf(configurator.connect({ client: definition("claude-desktop"), profile: "default" }));
+          yield* Effect.sync(() => disk.fill("files"));
+          const refused = yield* connect;
+          yield* Effect.sync(disk.free);
+          return { refused, left: fs.readdirSync(store), after: stateOf(yield* connect) };
+        }),
+      );
+      expect(await Effect.runPromise(configured)).toEqual({ refused: { ...full, store }, left: [], after: "client_managed" });
+    }));
 
   test.each(["files", "entries"] as const)("the folder of an assistant, with no room for %s, names that folder, and the next connect works", (refusal) =>
     onDisk("full-folder", async (disk) => {

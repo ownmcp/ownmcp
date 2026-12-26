@@ -1,4 +1,4 @@
-import type { Disconnected, ObservedKind, Step } from "@ownmcp/actions/clients";
+import type { Disconnected, ObservedKind, Step, UncertainReason } from "@ownmcp/actions/clients";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { type Disconnection, othersIn } from "./assistant-disconnect-run.ts";
 
@@ -22,13 +22,13 @@ export const screenOf = (disconnection: Disconnection | null): Screen => {
 
 type Entry = "there" | "extension" | "maybe" | "other" | "changed" | "unreadable" | "failed";
 
-export type Left = { readonly entry: Entry; readonly step: { readonly step: Step; readonly destination: string } | null; readonly again: boolean };
+export type Left = { readonly entry: Entry; readonly beside: UncertainReason | null; readonly step: { readonly step: Step; readonly destination: string } | null; readonly again: boolean };
 
 const seenAs = { absent: "maybe", own_fingerprint: "there", foreign_entry: "other", unreadable: "unreadable" } as const satisfies { readonly [kind in ObservedKind]: Entry };
 
 const unsure: ReadonlySet<Entry> = new Set<Entry>(["changed", "other", "unreadable"]);
 
-export const mayHaveAccess = (left: Left | null) => left !== null && unsure.has(left.entry);
+export const mayHaveAccess = (left: Left | null) => left !== null && (left.beside !== null || unsure.has(left.entry));
 
 export const leftIn = (result: Disconnected): Left | null => {
   switch (result.state) {
@@ -36,10 +36,10 @@ export const leftIn = (result: Disconnected): Left | null => {
     case "already_absent":
       return null;
     case "client_managed":
-      return { entry: result.reason === "extension" ? "extension" : "there", step: { step: result.step, destination: result.destination }, again: false };
+      return { entry: result.reason === "extension" ? "extension" : "there", beside: result.alsoLeft ?? null, step: { step: result.step, destination: result.destination }, again: false };
     case "unresolved":
-      return { entry: seenAs[result.observed], step: null, again: true };
+      return { entry: seenAs[result.observed], beside: result.alsoLeft ?? null, step: null, again: true };
     case "entry_left":
-      return { entry: result.reason, step: null, again: result.reason === "failed" };
+      return { entry: result.reason, beside: null, step: null, again: result.reason === "failed" };
   }
 };

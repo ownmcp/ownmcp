@@ -55,9 +55,11 @@ export const launchIn = (text: string) => Option.getOrUndefined(Option.map(decod
 
 export type Written = { readonly _tag: "Written" } | { readonly _tag: "Failed" } | StorageFull;
 
+const nextOf = (file: string) => `${file}.new`;
+
 export const writeBundle = (file: string, bytes: Uint8Array) =>
   Effect.gen(function* () {
-    const next = `${file}.new`;
+    const next = nextOf(file);
     const prepared = yield* Effect.sync((): Written => {
       try {
         fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -83,4 +85,4 @@ export const writeBundle = (file: string, bytes: Uint8Array) =>
     });
   });
 
-export const dropBundle = (file: string) => Effect.ignore(Effect.try(() => fs.rmSync(file, { force: true })));
+export const dropBundle = (file: string) => Effect.forEach([file, nextOf(file)], (each) => Effect.ignore(Effect.try(() => fs.rmSync(each, { force: true }))), { discard: true });

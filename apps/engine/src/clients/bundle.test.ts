@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { claudeOn as on, connectIn, definition, destinationIn, extensionPlaces, installationOf, installExtension as install, type Options, outcomeOf, prepareDirectory, type Root, rootIn, undoIn, using } from "../../test/configurator-fixture.ts";
 import { system } from "../system.ts";
 import { bundleIn } from "./bundle.ts";
@@ -25,7 +25,12 @@ const connect = (where: Root, more: Options = {}) => connectIn(where, "claude-de
 
 const undo = (where: Root) => undoIn(where, "claude-desktop", options);
 
-const registration = async (where: Root) => outcomeOf(await using(where, (configurator) => configurator.registration(claude, { chosen: "default", admits: (profile) => Effect.succeed(profile === "default") }), options));
+const known = new Map<string, { readonly disconnected?: true }>([
+  ["default", {}],
+  ["closed", { disconnected: true }],
+]);
+
+const registration = async (where: Root) => outcomeOf(await using(where, (configurator) => configurator.registration(claude, { chosen: "default", find: (profile) => Effect.succeed(Option.fromUndefinedOr(known.get(profile))) }), options));
 
 const profiles = async (where: Root) => outcomeOf(await using(where, (configurator) => configurator.profilesIn(claude), options));
 
@@ -62,10 +67,30 @@ describe("the file that installs OwnMCP in the Claude app", () => {
     expect({ same: fs.readFileSync(file).equals(first), names: fs.readdirSync(path.dirname(file)) }).toEqual({ same: true, names: ["OwnMCP.mcpb"] });
   });
 
-  test("is not written when the installed program does not answer", async () => {
+  test("is not written when the installed program does not answer, and the next connect works", async () => {
     const where = rootIn("bundle-silent");
+    const file = bundleIn(where.data);
     expect(await connect(where, { answers: () => Effect.succeed(false) })).toEqual({ error: { _tag: "InstalledCommandFailed" } });
-    expect(fs.existsSync(bundleIn(where.data))).toBe(false);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(await connect(where)).toEqual(step(file));
+  });
+
+  test("is not promised when OwnMCP cannot write it, and the next connect works", async () => {
+    const where = rootIn("bundle-refused");
+    const file = bundleIn(where.data);
+    fs.mkdirSync(path.join(file, "in the way"), { recursive: true });
+    expect(await connect(where)).toEqual({ error: { _tag: "NotSaved" } });
+    fs.rmSync(file, { recursive: true });
+    expect(await connect(where)).toEqual(step(file));
+  });
+
+  test("is gone after a disconnect, with the half file that a crash left", async () => {
+    const where = rootIn("bundle-half");
+    const file = bundleIn(where.data);
+    await connect(where);
+    fs.writeFileSync(`${file}.new`, "left by a crash");
+    await undo(where);
+    expect(fs.readdirSync(path.dirname(file))).toEqual([]);
   });
 });
 
@@ -144,6 +169,35 @@ describe("the extension of OwnMCP in the Claude app", () => {
     expect(fs.existsSync(destinationIn(where, claude, on))).toBe(false);
   });
 
+  test.each([
+    ["settings", "changed"],
+    ["settings", "unreadable"],
+    ["extension", "changed"],
+    ["extension", "unreadable"],
+  ] as const)("a disconnect keeps the step for our entry in the %s, and says that the entry in the other place is %s", async (ours, alsoLeft) => {
+    const where = rootIn("two-places");
+    const byHand = { command: "cmd", args: ["/c", where.command, "--client-profile", "work"] };
+    const textOf = (place: typeof ours, wrap: (launch: object) => object) => (place !== ours && alsoLeft === "unreadable" ? "{" : JSON.stringify(wrap(place === ours ? launchAs(where, "default") : byHand)));
+    prepareDirectory(where, claude, on);
+    const settings = destinationIn(where, claude, on);
+    const inSettings = textOf("settings", (ownmcp) => ({ mcpServers: { ownmcp } }));
+    fs.writeFileSync(settings, inSettings);
+    const inExtension = textOf("extension", (mcp_config) => ({ server: { mcp_config } }));
+    const extension = install(where, inExtension);
+    const left = ours === "settings" ? { reason: "shared_file", destination: settings } : { reason: "extension", destination: extension };
+    expect(await undo(where)).toEqual({ ok: { state: "client_managed", ...left, step: expect.objectContaining({ kind: "remove" }), alsoLeft } });
+  });
+
+  test.skipIf(places.length < 2).each([
+    ["closed", "default"],
+    ["default", "closed"],
+  ])("reads as connected through the open profile when one place names %s and the other %s", async (first, second) => {
+    const where = rootIn("extension-open");
+    install(where, manifestAs(where, first), 0);
+    install(where, manifestAs(where, second), 1);
+    expect(await registration(where)).toEqual({ ok: { state: "valid", profile: "default" } });
+  });
+
   test.skipIf(places.length < 2)("counts in both places when Claude is installed twice, also when OwnMCP cannot read one of them", async () => {
     const where = rootIn("extension-twice");
     const first = install(where, manifestAs(where, "work"), 0);
@@ -151,7 +205,11 @@ describe("the extension of OwnMCP in the Claude app", () => {
     expect(await profiles(where)).toEqual({ ok: { named: ["work", "default"], unread: false } });
     expect(await undo(where)).toEqual({ ok: expect.objectContaining({ reason: "extension", destination: first }) });
     fs.writeFileSync(first, "{");
-    expect({ profiles: await profiles(where), undo: await undo(where) }).toEqual({ profiles: { ok: { named: ["default"], unread: true } }, undo: { ok: expect.objectContaining({ reason: "extension", destination: second }) } });
+    expect({ profiles: await profiles(where), registration: await registration(where), undo: await undo(where) }).toEqual({
+      profiles: { ok: { named: ["default"], unread: true } },
+      registration: { ok: { state: "valid", profile: "default" } },
+      undo: { ok: expect.objectContaining({ reason: "extension", destination: second, alsoLeft: "unreadable" }) },
+    });
     fs.rmSync(second);
     expect(await undo(where)).toEqual({ error: { _tag: "ConfigUnreadable" } });
   });

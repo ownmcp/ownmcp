@@ -525,13 +525,21 @@ const removed = { state: Schema.Literal("removed"), receipt: Schema.optionalKey(
 
 const alreadyAbsent = { state: Schema.Literal("already_absent"), destination: Schema.String, receipt: Schema.optionalKey(Schema.String) };
 
-const stillThere = { ...Managed, receipt: Schema.optionalKey(Schema.String) };
+const uncertainReasons = ["changed", "unreadable"] as const;
 
-export const Undone = Schema.Union([Schema.Struct(removed), Schema.Struct(alreadyAbsent), Schema.Struct(stillThere), Unresolved]);
+export type UncertainReason = (typeof uncertainReasons)[number];
+
+const Beside = { alsoLeft: Schema.optionalKey(Schema.Literals(uncertainReasons)) };
+
+const stillThere = { ...Managed, receipt: Schema.optionalKey(Schema.String), ...Beside };
+
+const unfinished = { ...Unresolved.fields, ...Beside };
+
+export const Undone = Schema.Union([Schema.Struct(removed), Schema.Struct(alreadyAbsent), Schema.Struct(stillThere), Schema.Struct(unfinished)]);
 
 export type Undone = typeof Undone.Type;
 
-const leftReasons = ["changed", "unreadable", "failed"] as const;
+const leftReasons = [...uncertainReasons, "failed"] as const;
 
 export type LeftReason = (typeof leftReasons)[number];
 
@@ -541,7 +549,7 @@ export const Disconnected = Schema.Union([
   Schema.Struct({ ...removed, ...endedToo }),
   Schema.Struct({ ...alreadyAbsent, ...endedToo }),
   Schema.Struct({ ...stillThere, ...endedToo }),
-  Schema.Struct({ ...Unresolved.fields, ...endedToo }),
+  Schema.Struct({ ...unfinished, ...endedToo }),
   Schema.Struct({ state: Schema.Literal("entry_left"), reason: Schema.Literals(leftReasons), ...endedToo }),
 ]);
 
