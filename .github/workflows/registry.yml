@@ -1,0 +1,66 @@
+name: registry
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/registry.yml
+      - apps/desktop/Cargo.lock
+      - apps/desktop/crates/trust/**
+      - release/registry/**
+      - release/tuf/metadata.ts
+      - scripts/release/registry-drill.ts
+  workflow_dispatch:
+    inputs:
+      address:
+        description: The public address of a registry line, with / at its end
+        required: true
+        default: https://registry.ownmcp.dev/1/
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  drill:
+    name: registry drill
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - &toolchain
+        name: Install the pinned Rust toolchain
+        run: bun scripts/rust-toolchain.ts
+      - &reader
+        name: Build the reader of the desktop app
+        working-directory: apps/desktop
+        run: cargo build --locked -p ownmcp-trust --example check
+      - name: Publish with test keys and read each state as a device
+        run: bun --no-install scripts/release/registry-drill.ts apps/desktop/target/debug/examples/check
+
+  verify:
+    name: registry verify
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ADDRESS: ${{ inputs.address }}
+    steps:
+      - *checkout
+      - *bun
+      - *toolchain
+      - *reader
+      - name: Read the registry from its public address as a new device
+        run: apps/desktop/target/debug/examples/check "$RUNNER_TEMP/device" release/registry/root.json "$ADDRESS" recipes.json 4000000
+      - name: Fail when timestamp.json is older than three days
+        run: bun --no-install release/registry/site.ts age "$ADDRESS" 3
