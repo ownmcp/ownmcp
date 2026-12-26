@@ -1,15 +1,16 @@
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Effect, Option } from "effect";
+import { Clock, Effect, Option } from "effect";
 import type { RecipeChanges, RecipeFollower } from "../src/recipe-changes.ts";
 import { siteRecipeWith } from "./edited-recipe.ts";
 import { fixtureLogo, fixtureRecipe, integration } from "./platform-engine.ts";
 
-export const changesOf = () => {
+export const changesOf = (clock?: Clock.Clock) => {
+  const run = <A>(work: Effect.Effect<A>) => Effect.runPromise(clock === undefined ? work : Effect.provideService(work, Clock.Clock, clock));
   const captured = Promise.withResolvers<RecipeChanges["Service"]>();
   const follow: RecipeFollower = (changes) => Effect.sync(() => captured.resolve(changes));
   const replace = async (recipe: CompiledRecipe, before: Effect.Effect<void> = Effect.void) =>
-    Effect.runPromise((await captured.promise).replace(integration, Effect.as(before, Option.some({ recipe, logo: fixtureLogo }))));
-  const withdraw = async (...recipes: ReadonlyArray<CompiledRecipe>) => Effect.runPromise((await captured.promise).withdraw(recipes));
+    run((await captured.promise).replace(integration, Effect.as(before, Option.some({ recipe, logo: fixtureLogo }))));
+  const withdraw = async (...recipes: ReadonlyArray<CompiledRecipe>) => run((await captured.promise).withdraw(recipes));
   return { follow, replace, withdraw };
 };
 

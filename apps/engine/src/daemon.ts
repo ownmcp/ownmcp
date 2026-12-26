@@ -31,7 +31,7 @@ import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { limitedConnection, limitedEngine } from "./log.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
-import { actingAs, type Connection, Principal, Profiles, stdio } from "./profiles.ts";
+import { actingAs, type Connection, Principal, Profiles, stdio, Stopping } from "./profiles.ts";
 import { settledAtOpening } from "./publication-rule.ts";
 import { RpcSurface } from "./rpc.ts";
 import { makeStorage, type Storage } from "./storage.ts";
@@ -278,7 +278,7 @@ const terminated = Effect.callback<string>((resume) => {
 });
 
 const instructions =
-  "OwnMCP gives you the user's own accounts on this device. Only the user can change what you see, in the OwnMCP app: the Accounts page adds an account, and your page under Assistants allows accounts for you and lets you change OwnMCP settings, such as limits. When something is missing or refused, tell the user which page to open.";
+  "OwnMCP gives you the user's own accounts on this device. Only the user can change what you see, in the OwnMCP app: the Accounts page adds an account, and your page under Assistants allows accounts for you and lets you change OwnMCP settings, such as limits. If you may change OwnMCP settings, you can also start the sign-in for a new or a signed-out account yourself. When something else is missing or refused, tell the user which page to open.";
 
 type Serve = (duplex: Duplex) => Effect.Effect<void>;
 
@@ -354,7 +354,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         catalog: { ...catalog, tools: visibleTo(profile) },
         dispatcher: {
           dispatch: (call) => {
-            const work = Effect.tap(Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile)), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
+            const work = Effect.tap(dispatcher.dispatch(call).pipe(Effect.provideService(Principal, actingAs(profile)), Effect.provideService(Stopping, Deferred.await(stopping))), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
             return untilCut(call.tool, provider(call.tool) ? work : Effect.flatMap(Effect.forkDetach(connection.during(grantDenied)(work)), Fiber.join));
           },
         },

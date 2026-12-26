@@ -34,6 +34,8 @@ const signedOut: PageAnswer = { redirect: "/login" };
 
 const unauthorized: PageAnswer = { status: 401 };
 
+const needsCookie: PageAnswer = { cookie: "csrf", header: "x-csrf-token" };
+
 const signs = { AccountCheckpoint: checked, SignedOut: signedOut } as const;
 
 const decodeLimits = Schema.decodeUnknownSync(Schema.toType(LimitShown));
@@ -228,6 +230,18 @@ describe("a 401 at the probe", () => {
     });
   });
 
+  test("counts the same when the cookie of the probe is missing, which sends nothing", async () => {
+    const { probed, during, stateOf } = await worldOf("cookie-twice");
+    const states: Array<unknown> = [];
+    const answers = [];
+    for (const [seconds, answer] of [[0, needsCookie], [30, undefined], [70, needsCookie], [129, needsCookie], [131, needsCookie]] as const) {
+      answers.push(await during(() => probed(answer, seconds)));
+      states.push(await stateOf());
+    }
+    const missing = { value: "SignedOut", requests: [], starts: 0 };
+    expect({ answers, states }).toEqual({ answers: [missing, { value: ann, requests: ["GET /session"], starts: 0 }, missing, missing, missing], states: ["active", "active", "active", "active", "signedOut"] });
+  });
+
   test("before a restart and one after it mark the account", async () => {
     const { probed, restart, stateOf } = await worldOf("across");
     await probed(unauthorized, 0);
@@ -280,13 +294,10 @@ describe("an answer that proves no sign-out", () => {
     expect({ answers, state: await stateOf(), next: await call("get_conversation", { id: "c-1" }) }).toEqual({ answers: ["SignedOut", "SignedOut", "SessionChanged"], state: "active", next: expect.objectContaining({ result: expect.objectContaining({ id: "c-1" }) }) });
   });
 
-  test("a probe whose cookie is missing sends nothing and marks nothing, and one that scripts cannot read is a changed site", async () => {
+  test("a probe whose cookie scripts cannot read is a changed site", async () => {
     const { browser, probed, during, stateOf } = await worldOf("cookie");
-    const needed: PageAnswer = { cookie: "csrf", header: "x-csrf-token" };
-    const missing = await during(async () => [await probed(needed, 0), await probed(needed, 90)]);
     browser.script.cookies.push({ name: "csrf", httpOnly: true });
-    const unreadable = await during(() => probed(needed));
-    expect({ missing, unreadable, state: await stateOf() }).toEqual({ missing: { value: ["SignedOut", "SignedOut"], requests: [], starts: 0 }, unreadable: { value: "UpstreamChanged", requests: [], starts: 0 }, state: "active" });
+    expect({ unreadable: await during(() => probed(needsCookie)), state: await stateOf() }).toEqual({ unreadable: { value: "UpstreamChanged", requests: [], starts: 0 }, state: "active" });
   });
 });
 
@@ -447,8 +458,6 @@ describe("a repair of an account at a security check", () => {
 });
 
 describe("a check beside the sign-in window", () => {
-  const needsCookie: PageAnswer = { cookie: "csrf", header: "x-csrf-token" };
-
   const repairing = async (label: string, recipe?: CompiledRecipe) => {
     const world = await worldOf(label, recipe);
     const { account, engine, showing } = world;
@@ -486,8 +495,10 @@ describe("a check beside the sign-in window", () => {
     });
   });
 
-  test("that gets a 401 three times within two minutes marks nothing and leaves no first 401", async () => {
+  test("that gets a 401 three times within two minutes marks nothing, and the 401 before the window stays the first", async () => {
     const { root, browser, account, engine, attempt, at, during, showing, stateOf } = await repairing("beside-unauthorized", siteRecipeWith({}));
+    const firstOf = async () => Reflect.get(Object((await inRegistry(root, (registry) => registry.known)).find((row) => row.account === account)?.held), "unauthorizedAt");
+    const before = await firstOf();
     const { requests } = await during(() =>
       showing(unauthorized, async () => {
         for (const [index, seconds] of [0, 61, 122].entries()) {
@@ -499,8 +510,7 @@ describe("a check beside the sign-in window", () => {
         await engine().cancel(attempt);
       }),
     );
-    const held = (await inRegistry(root, (registry) => registry.known)).find((row) => row.account === account)?.held;
-    expect({ requests, state: await stateOf(), first: Reflect.get(Object(held), "unauthorizedAt") }).toEqual({ requests: ["GET /session", "GET /session", "GET /session"], state: "active", first: undefined });
+    expect({ requests, state: await stateOf(), first: [before, await firstOf()] }).toEqual({ requests: ["GET /session", "GET /session", "GET /session"], state: "active", first: [expect.any(Number), before] });
   });
 
   test.each([
