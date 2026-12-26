@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { Effect, Option } from "effect";
-import { manifestIn } from "../../test/client-entry.ts";
+import { manifestIn, memberIn } from "../../test/client-entry.ts";
 import { claudeOn as on, connectIn, definition, destinationIn, extensionPlaces, installationOf, installExtension as install, type Options, outcomeOf, prepareDirectory, reconcileIn, type Root, rootIn, undoIn, using } from "../../test/configurator-fixture.ts";
 import { system } from "../system.ts";
 import { bundleIn } from "./bundle.ts";
@@ -41,13 +41,22 @@ describe("the file that installs OwnMCP in the Claude app", () => {
       display_name: "OwnMCP",
       version: expect.any(String),
       description: expect.any(String),
+      long_description: expect.any(String),
       author: { name: "OwnMCP" },
+      icon: "icon.png",
       server: { type: "binary", entry_point: where.command, mcp_config: { command: where.command, args: ["--client-profile", "default", "--installation", installationOf(where)] } },
       tools_generated: true,
       compatibility: { platforms: [on] },
     });
     expect(fs.existsSync(destinationIn(where, claude, on))).toBe(false);
     if (system !== "win32") expect([file, path.dirname(file)].map((place) => fs.statSync(place).mode & 0o777)).toEqual([0o600, 0o700]);
+  });
+
+  test("shows the icon of the app", async () => {
+    const where = rootIn("bundle-icon");
+    await connect(where);
+    const app = fs.readFileSync(new URL("../../../desktop/src-tauri/icons/icon.png", import.meta.url));
+    expect(memberIn(bundleIn(where.data), "icon.png").equals(app)).toBe(true);
   });
 
   test("is written new on each connect, with nothing beside it", async () => {

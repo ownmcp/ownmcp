@@ -44,7 +44,7 @@ const copy = {
   } satisfies { readonly [entry in Left["entry"]]: (name: string) => string },
   step: "Your step",
   paste: `To remove the entry, copy the text, paste it into ${mac ? "the Terminal app and press Return" : "a terminal and press Enter"}.`,
-  uninstall: (name: string) => `In ${name}, open Settings, then Extensions, and uninstall OwnMCP.`,
+  uninstall: (name: string) => `In ${name}, open Settings, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`,
   remove: (key: string, file: string) => `Remove ${key} from ${file}.`,
   byHand: "A program with the same name used OwnMCP through a setup by hand in the last 30 days. It may still have access.",
   show: "Show it",

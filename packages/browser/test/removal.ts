@@ -6,7 +6,8 @@ const heldCodes = new Set(["EBUSY", "EPERM"]);
 const isHeld = (error: unknown): error is Error => process.platform === "win32" && error instanceof Error && "code" in error && heldCodes.has(String(error.code));
 
 const processesIn = async (directory: string) => {
-  const listing = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", `Get-Process | Where-Object { $_.Path -like '*\\${path.basename(directory)}\\*' } | ForEach-Object { "$($_.Id) $($_.Path)" }`], {
+  const listing = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", 'Get-Process | Where-Object { $_.Path -and $_.Path.IndexOf($env:HELD_FOLDER, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { "$($_.Id) $($_.Path)" }'], {
+    env: { ...process.env, HELD_FOLDER: `\\${path.basename(directory)}\\` },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",

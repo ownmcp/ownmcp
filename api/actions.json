@@ -93,6 +93,58 @@
               }
             },
             "additionalProperties": false
+          },
+          "registry": {
+            "type": "object",
+            "properties": {
+              "checkedAt": {
+                "type": "string"
+              },
+              "failure": {
+                "type": "string",
+                "enum": [
+                  "offline",
+                  "gone",
+                  "expired",
+                  "refused",
+                  "clock",
+                  "storage",
+                  "unanswered",
+                  "invalid",
+                  "newerRegistry"
+                ]
+              },
+              "integrations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "integration": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "needsNewerApp": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "integration",
+                    "label",
+                    "needsNewerApp"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "integrations"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -2880,6 +2932,68 @@
                 "label",
                 "logo",
                 "auth"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "integrations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "integration refresh": {
+      "effect": "write",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "checkedAt": {
+            "type": "string"
+          },
+          "failure": {
+            "type": "string",
+            "enum": [
+              "offline",
+              "gone",
+              "expired",
+              "refused",
+              "clock",
+              "storage",
+              "unanswered",
+              "invalid",
+              "newerRegistry"
+            ]
+          },
+          "integrations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "integration": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "needsNewerApp": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "integration",
+                "label",
+                "needsNewerApp"
               ],
               "additionalProperties": false
             }

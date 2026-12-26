@@ -1,0 +1,49 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import type { RegistryState } from "@ownmcp/actions/control";
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import { Effect } from "effect";
+import type { ShellControl } from "../src/supervised.ts";
+import { siteTextWith } from "./edited-recipe.ts";
+import { fixtureLogo, integration } from "./platform-engine.ts";
+
+export type PublishedEntry = { readonly id: string; readonly version: string; readonly sameId: ReadonlyArray<string>; readonly name: string; readonly logo: string; readonly recipe: string };
+
+export type PublishedWithdrawal = { readonly id: string; readonly from: string; readonly through: string; readonly reason: string };
+
+export const entryOf = (version: string, edits: Parameters<typeof siteTextWith>[0] = {}, sameId: ReadonlyArray<string> = []): PublishedEntry => ({ id: integration, version, sameId, name: "Fixture site", logo: fixtureLogo, recipe: siteTextWith({ id: integration, ...edits }) });
+
+export const withdrawal = (from: string, through = from): PublishedWithdrawal => ({ id: integration, from, through, reason: "The test withdraws it." });
+
+const refused = Effect.fail<CatalogError>({ _tag: "SettingRefused", setting: "autostart" });
+
+export const standInRegistry = (folder: string, line = 1) => {
+  mkdirSync(folder, { recursive: true });
+  let asked = 0;
+  let state: RegistryState = { line, running: false, failure: "offline" };
+  const bytesOf = (recipes: ReadonlyArray<PublishedEntry>, withdrawn: ReadonlyArray<PublishedWithdrawal>, more: object = {}) => new TextEncoder().encode(JSON.stringify({ format: 1, recipes, withdrawn, ...more }));
+  const names = (bytes: Uint8Array, sha256 = createHash("sha256").update(bytes).digest("hex")) => {
+    const file = path.join(folder, `${sha256}.json`);
+    writeFileSync(file, bytes);
+    state = { line, running: false, checkedAt: Date.now(), file: { path: file, sha256, length: bytes.byteLength } };
+  };
+  const shell: ShellControl = {
+    present: true,
+    autostart: refused,
+    setAutostart: () => refused,
+    registry: Effect.sync(() => state),
+    refreshRegistry: Effect.sync(() => {
+      asked += 1;
+      return state;
+    }),
+  };
+  return {
+    shell,
+    asked: () => asked,
+    publish: (recipes: ReadonlyArray<PublishedEntry>, withdrawn: ReadonlyArray<PublishedWithdrawal> = [], more?: object) => names(bytesOf(recipes, withdrawn, more)),
+    damage: (recipes: ReadonlyArray<PublishedEntry>) => names(bytesOf(recipes, []), "0".repeat(64)),
+  };
+};
+
+export const absentShell: ShellControl = { present: false, autostart: refused, setAutostart: () => refused, registry: refused, refreshRegistry: refused };

@@ -1,13 +1,15 @@
 import { AccountStore, Setup } from "@ownmcp/actions/clients";
 import { actions } from "@ownmcp/actions/registry";
+import { RegistryShown } from "@ownmcp/contracts/grant";
 import { accountLayouts, legacyLayout, resetProfiles } from "@ownmcp/browser/profile";
 import { plainReport, storageReport } from "@ownmcp/mirror/storage-doctor";
-import { Clock, Console, Duration, Effect, Option, Schema } from "effect";
+import { Clock, Console, DateTime, Duration, Effect, Option, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { dataDirectory, type Endpoint, endpoint } from "./endpoint.ts";
 import { engineFence } from "./fence-file.ts";
 import { EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineNotAnswering, ResetPending } from "./errors.ts";
 import { callerOver } from "./rpc.ts";
+import { oneLine } from "./terminal.ts";
 import { dial } from "./transport.ts";
 import { guide, repair, type State } from "./repair.ts";
 import { build, version } from "./version.ts";
@@ -43,13 +45,13 @@ export const decodeSupport = Schema.decodeUnknownEffect(Support, { onExcessPrope
 
 const encodeSupport = Schema.encodeEffect(Schema.fromJsonString(Support));
 
-export type Observation = { readonly engine: "answering"; readonly release: string } | { readonly engine: Exclude<State, "answering">; readonly cause?: string };
+export type Observation = { readonly engine: "answering"; readonly release: string; readonly registry?: RegistryShown } | { readonly engine: Exclude<State, "answering">; readonly cause?: string };
 
 const deadline = Duration.seconds(5);
 
 const isRefusal = Schema.is(Schema.Union([EndpointUnsafe, EndpointForeign]));
 
-const Reply = Schema.Struct({ version: Release });
+const Reply = Schema.Struct({ version: Release, registry: Schema.optionalKey(Schema.toType(RegistryShown)) });
 
 const silent: Observation = { engine: "not_answering" };
 
@@ -67,7 +69,7 @@ export const observe = <E extends { readonly _tag: string }, R, F, Q>(resolved: 
         const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(bound);
         const observed = yield* read(found.success).pipe(
           Effect.flatMap(Schema.decodeUnknownEffect(Reply)),
-          Effect.map((reply): Observation => ({ engine: "answering", release: reply.version })),
+          Effect.map(({ version: release, registry }): Observation => ({ engine: "answering", release, ...(registry === undefined ? {} : { registry }) })),
           Effect.catchIf(isRefusal, (error) => Effect.succeed<Observation>({ engine: "refused", cause: error._tag })),
           Effect.orElseSucceed(() => silent),
         );
@@ -114,10 +116,18 @@ const plainState = (observation: Observation) => {
   return observation.cause === undefined ? state : `${state}, ${observation.cause}`;
 };
 
+const labelLength = 80;
+
+const registryLines = ({ checkedAt, failure, integrations }: RegistryShown) => [
+  ...integrations.map(({ label, version, needsNewerApp }) => `integration: ${oneLine(label, labelLength)}, ${version ?? "off"}${needsNewerApp ? ", a newer version needs an update of OwnMCP" : ""}`),
+  `integrations checked: ${checkedAt === undefined ? "never" : DateTime.formatIso(checkedAt)}${failure === undefined ? "" : `, the last check failed: ${failure}`}`,
+];
+
 const plain = (observation: Observation) =>
   Effect.gen(function* () {
     yield* Console.log(`version: ${version}`);
     yield* Console.log(`engine: ${plainState(observation)}`);
+    if (observation.engine === "answering" && observation.registry !== undefined) for (const line of registryLines(observation.registry)) yield* Console.log(line);
     yield* Console.log(`next: ${repair[observation.engine]}`);
     if (observation.engine !== "answering") yield* Console.error("Run ownmcp-engine doctor --help for the first repair of each state.");
   });

@@ -249,8 +249,8 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         const left = known.flatMap(({ state, account }) => (state === "disconnected" || state === "deleting" ? [account] : []));
         const [first, ...others] = left.filter((each) => usable.includes(each) && (account === undefined || each === account));
         if (first !== undefined) return { _tag: "AccountDisconnected", accounts: [first, ...others] } satisfies ToolResultError;
-        const removed = shown.some(({ state, integration }) => state !== "deleting" && state !== "erased" && (Option.isNone(installed.integrationOf(integration)) || (ran !== undefined && recipes.isWithdrawn(ran))));
-        return removed ? recipeRemoved : grantDenied;
+        const removed = shown.find(({ state, integration }) => state !== "deleting" && state !== "erased" && (Option.isNone(installed.integrationOf(integration)) || (ran !== undefined && recipes.isWithdrawn(ran))));
+        return removed === undefined ? grantDenied : recipes.missing(removed.integration);
       }).pipe(Effect.orElseSucceed((): ToolResultError => grantDenied));
 
     const explained =
