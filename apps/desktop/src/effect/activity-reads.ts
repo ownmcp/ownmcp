@@ -1,13 +1,14 @@
 import type { WritePage } from "@ownmcp/contracts/attempt";
-import { clients } from "@ownmcp/actions/clients";
 import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountList } from "@ownmcp/contracts/grant";
 import type { ActivityChange, ActivityPage, LimitRow } from "@ownmcp/contracts/settings";
 import { DateTime, Effect, Result, Schema } from "effect";
 import { engine } from "$lib/shell.ts";
-import { listKnownAccounts, readSite, Site } from "./access/contract.ts";
+import { listKnownAccounts, Site } from "./access/contract.ts";
+import { removable } from "./account-state.ts";
 import { activityCopy, changeTold, deviceTold, type Names, writeTold } from "./activity-copy.ts";
+import { nameOf } from "./assistant-programs.ts";
 import { failureText, places } from "./catalog.ts";
 import { readLimits } from "./limits.ts";
 
@@ -41,11 +42,10 @@ export type Depth = typeof Depth.Type;
 
 export const Known = Schema.Struct({
   sources: Schema.Record(Schema.String, Loaded),
-  accounts: Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, integration: Schema.String })),
+  accounts: Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, integration: Schema.String, connected: Schema.Boolean })),
   sites: Schema.Record(Schema.String, Site),
-  callers: Schema.Record(Schema.String, Schema.String),
-  unread: Schema.Array(Schema.String),
-  locked: Schema.Boolean,
+  callers: Schema.Record(Schema.String, Schema.Struct({ id: Schema.String, name: Schema.String })),
+  unread: Schema.Array(Schema.Struct({ text: Schema.String, closed: Schema.Boolean })),
   stuck: Schema.Boolean,
   since: Schema.NullOr(Schema.Number),
 });
@@ -87,7 +87,7 @@ const asked = <A>(ask: (client: Effect.Success<typeof engine>) => Effect.Effect<
 
 const timeOf = (at: DateTime.Utc) => DateTime.toEpochMillis(at);
 
-export const you = "you";
+const you = "you";
 
 const profileKey = (profile: string) => `profile ${profile}`;
 
@@ -129,6 +129,7 @@ const deviceKinds: { readonly [A in DeviceAttempt["action"]]: Kind } = {
   "account connect": "account",
   "account delete-data": "account",
   "storage reclaim": "device",
+  "storage renew": "device",
 };
 
 const accountIn = (attempt: DeviceAttempt) => {
@@ -187,12 +188,11 @@ const limitWords = (accounts: ReadonlyArray<string>) =>
     },
   );
 
-const sitesOf = (integrations: ReadonlyArray<string>) =>
-  Effect.map(Effect.forEach(integrations, (integration) => Effect.map(readSite(integration), (site) => (site === null ? [] : [[integration, site] as const]))), (sites): Known["sites"] => Object.fromEntries(sites.flat()));
+const listSites = Effect.map(asked((client) => client["integration list"]({})), ({ integrations }) => integrations);
 
-const keyringLocked = (error: CatalogError) => error._tag === "StoreLocked" && error.keyringLocked === true;
+const closing: ReadonlySet<CatalogError["_tag"]> = new Set(["StoreLocked", "StoreMissing", "StoreRefused"]);
 
-const shownFailure = (error: CatalogError, failed: string) => failureText(error, { ...places.account, failed });
+const unreadOf = (error: CatalogError, failed: string) => ({ text: failureText(error, { ...places.account, failed }), closed: closing.has(error._tag) });
 
 export const readActivity = ({ depths, further }: Reach): Effect.Effect<Known> =>
   Effect.gen(function* () {
@@ -201,20 +201,28 @@ export const readActivity = ({ depths, further }: Reach): Effect.Effect<Known> =
       yield* Effect.result(anew(listWrites(journal), depths["writes"], further === "writes")),
       yield* Effect.result(listDevice),
       yield* Effect.result(listKnownAccounts),
-      yield* orNone(listProfiles),
+      yield* Effect.result(listProfiles),
     ];
     const known: AccountList["accounts"] = Result.getOrElse(accounts, () => []);
     const settings = yield* Effect.forEach(known, ({ selector }) => Effect.map(Effect.result(anew(listChanges(selector), depths[settingsOf(selector)], further === settingsOf(selector))), (read) => ({ account: selector, read })));
     const written = Result.isSuccess(writes) ? writes.success.entries : [];
-    const sites = yield* sitesOf([...new Set([...known.map(({ integration }) => integration), ...written.flatMap(({ integration }) => (integration === null ? [] : [integration]))])]);
+    const sites: Known["sites"] = Object.fromEntries((yield* orNone(listSites)).map(({ integration, label, logo }) => [integration, { label, logo }]));
     const limited = settings.flatMap(({ account, read }) => (Result.isSuccess(read) && read.success.entries.some(({ setting }) => setting === "limit") ? [account] : []));
     const siteOf = (integration: string | null) => (integration === null ? null : (sites[integration]?.label ?? null));
-    const callers = Object.fromEntries(profiles.map(({ id, label }) => [profileKey(id), label ?? id]));
+    const assistant = (id: string) => {
+      const name = nameOf(Result.getOrElse(profiles, () => []).find((profile) => profile.id === id) ?? { id });
+      return name === id && Result.isSuccess(profiles) && !profiles.success.some((profile) => profile.id === id) ? activityCopy.goneAssistant : name;
+    };
+    const assistants = [
+      ...written.flatMap(({ by }) => (by.entry === "stdio" ? [by.profile] : [])),
+      ...settings.flatMap(({ read }) => (Result.isSuccess(read) ? read.success.entries : [])).flatMap(({ by }) => (by.kind === "assistant" ? [by.profile] : [])),
+      ...Result.getOrElse(device, () => []).flatMap(({ by }) => (by.kind === "assistant" ? [by.profile] : [])),
+    ];
     const names: Names = {
       site: siteOf,
       siteOf: (account) => siteOf(known.find(({ selector }) => selector === account)?.integration ?? written.find((write) => write.account === account)?.integration ?? null),
-      assistant: (profile) => callers[profileKey(profile)] ?? activityCopy.goneAssistant,
-      program: (client) => clients.find(({ id }) => id === client)?.name ?? client,
+      assistant,
+      program: (id) => nameOf({ id }),
       limit: yield* limitWords(limited),
     };
     const sources: Record<string, Loaded> = {};
@@ -229,14 +237,11 @@ export const readActivity = ({ depths, further }: Reach): Effect.Effect<Known> =
     ];
     return {
       sources,
-      accounts: Object.fromEntries(known.map(({ selector, label, integration }) => [selector, { label, integration }])),
+      accounts: Object.fromEntries(known.map(({ selector, label, integration, state }) => [selector, { label, integration, connected: removable(state) }])),
       sites,
-      callers,
-      unread: failures.filter(({ error }) => !keyringLocked(error)).map(({ error, failed }) => shownFailure(error, failed)),
-      locked: failures.some(({ error }) => keyringLocked(error)),
+      callers: Object.fromEntries(assistants.map((id) => [profileKey(id), { id, name: assistant(id) }])),
+      unread: failures.map(({ error, failed }) => unreadOf(error, failed)),
       stuck: (Result.isSuccess(writes) && writes.success.stuck) || settings.some(({ read }) => Result.isSuccess(read) && read.success.stuck),
       since: journal.since,
     };
   });
-
-export const openStores = Effect.ignore(asked((client) => client["storage show"]({})));

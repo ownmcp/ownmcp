@@ -1,7 +1,7 @@
 import type { ListedWrite } from "@ownmcp/contracts/attempt";
 import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
+import type { StoreName } from "@ownmcp/contracts/errors";
 import type { ActivityChange, LimitRow } from "@ownmcp/contracts/settings";
-import { keyStore } from "$lib/platform.ts";
 import { actionTitle } from "./access/actions.ts";
 import { amountText } from "./limits.ts";
 
@@ -31,7 +31,6 @@ export const activityCopy = {
   earlier: "Show earlier",
   unreadEarlier: "Earlier entries did not load.",
   unread: { writes: "Sent messages and other actions did not load.", settings: "Changes of limits and active times did not load.", device: "Changes on this device did not load." },
-  locked: `Your ${keyStore} is locked. Unlock it, then try again to see sent messages and changed settings.`,
   since: (day: string) => `OwnMCP started this list anew on ${day}. Earlier messages are not in it.`,
   details: (sentence: string) => `Details: ${sentence}`,
   facts: { account: "Account", action: "Action", result: "Result", ended: "Ended" },
@@ -99,6 +98,13 @@ const deed = (done: string, plain: string, rest: string): Deed => ({ done: `${do
 
 const switched = (on: boolean, label: string) => (on ? deed("Turned on", "turn on", label) : deed("Turned off", "turn off", label));
 
+const renewals: { readonly [S in StoreName]: string } = {
+  journal: "a new record of sent messages and used limits",
+  settings: "with new limits and active times",
+  accounts: "with a new list of accounts",
+  account_list: "with a new list of accounts",
+};
+
 const byHand = ({ outcome }: { readonly outcome: { readonly kind: string } }) => "state" in outcome && outcome.state === "client_managed";
 
 const signIn = ({ target, outcome }: Extract<DeviceAttempt, { readonly action: "account connect" }>, names: Names): Deed => {
@@ -120,7 +126,7 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
     case "client connect":
       return byHand(attempt) ? deed("Showed", "show", `how to connect ${names.program(attempt.target)}`) : deed("Connected", "connect", names.program(attempt.target));
     case "client undo":
-      return byHand(attempt) ? deed("Showed", "show", `how to remove OwnMCP from ${names.program(attempt.target)}`) : deed("Removed", "remove", `OwnMCP from ${names.program(attempt.target)}`);
+      return deed("Disconnected", "disconnect", names.program(attempt.target));
     case "account pause":
       return deed("Paused", "pause", accountOn(names.siteOf(attempt.target)));
     case "account resume":
@@ -133,11 +139,13 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
       return deed("Deleted", "delete", `the data of ${accountOn(names.siteOf(attempt.target))}`);
     case "storage reclaim":
       return deed("Cleared", "clear", "temporary files");
+    case "storage renew":
+      return deed("Started", "start", renewals[attempt.target]);
   }
 };
 
-const endOf = ({ outcome }: DeviceAttempt): string | null => {
-  if (outcome.kind === "unknown" || ("state" in outcome && outcome.state === "unresolved")) return activityCopy.unclear;
+const endOf = ({ action, outcome }: DeviceAttempt): string | null => {
+  if (outcome.kind === "unknown" || (action === "client connect" && "state" in outcome && outcome.state === "unresolved")) return activityCopy.unclear;
   if (outcome.kind === "failed" || outcome.kind === "refused") return activityCopy.unfinished;
   return ("held" in outcome && outcome.held.length > 0) || ("remaining" in outcome && outcome.remaining > 0) ? activityCopy.unfinished : null;
 };

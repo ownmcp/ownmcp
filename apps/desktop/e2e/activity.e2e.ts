@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { account, enroll, reread } from "./accounts.ts";
+import { account, enroll, reread, set } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 
@@ -138,24 +138,41 @@ test("earlier entries that do not load say so, and the button tries again", asyn
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+const storesIn = (state: "ready" | "locked") => (["journal", "settings", "accounts", "account_list"] as const).map((store) => ({ store, state: store === "account_list" ? "ready" : state, restartFirst: false, canRenew: false, reason: null, renewedAt: null }) as const);
+
 test("a locked keyring leaves the actions of this device, and trying again after the unlock brings the rest", async ({ page }) => {
   const locked = { _tag: "StoreLocked", keyringLocked: true } as const;
   await open(page, { writes: [write("w-1", at(14, 12))], device: [pause], refused: { "activity writes": locked, "activity list": locked } });
+  await set(page, { stores: storesIn("locked") });
+  await reread(page);
   const notice = page.locator("[data-part=locked]");
-  await expect(notice).toContainText("Your keyring is locked. Unlock it, then try again to see sent messages and changed settings.");
+  await expect(notice).toContainText("Your keyring is locked. Unlock it, then try again.");
+  await expect(page.locator("[data-location]").getByRole("alert")).toHaveCount(1);
   await expect(rows(page)).toHaveText([/Paused the LinkedIn account$/u]);
+  await expect(page.getByText("Nothing yet")).toHaveCount(0);
   await change(page, { refused: {} });
+  await set(page, { stores: storesIn("ready") });
   await notice.getByRole("button", { name: "Try again" }).click();
   await expect(notice).toHaveCount(0);
   await expect(rows(page)).toHaveCount(2);
-  expect(await page.evaluate(() => window.ownmcpShell.requests.includes("storage show"))).toBe(true);
 });
 
-test("one part that does not load has its line, and the others stay", async ({ page }) => {
-  await open(page, { writes: [write("w-1", at(14, 12))], device: [pause], refused: { "activity writes": { _tag: "OutcomeUnknown" } } });
-  await expect(page.getByRole("alert")).toHaveText(/^Sent messages and other actions did not load\./u);
-  await expect(rows(page)).toHaveText([/Paused the LinkedIn account$/u]);
-  await expect(page.getByText("Nothing yet")).toHaveCount(0);
+for (const refusal of [{ _tag: "OutcomeUnknown" }, { _tag: "StoreRefused" }] as const) {
+  test(`one part that does not load has its line, and the others stay (${refusal._tag})`, async ({ page }) => {
+    await open(page, { writes: [write("w-1", at(14, 12))], device: [pause], refused: { "activity writes": refusal } });
+    await expect(page.getByRole("alert")).toHaveText(/^Sent messages and other actions did not load\./u);
+    await expect(rows(page)).toHaveText([/Paused the LinkedIn account$/u]);
+    await expect(page.getByText("Nothing yet")).toHaveCount(0);
+  });
+}
+
+test("an assistant has the name and the logo of its program, and one that is gone has no identifier", async ({ page }) => {
+  const by = (profile: string) => ({ by: { entry: "stdio", profile } }) as const;
+  await open(page, { writes: [write("w-4", at(14, 12), "committed", by("claude-code")), write("w-3", at(14, 0), "committed", by("codex-cli")), write("w-2", at(13, 0), "committed", by("chatgpt")), write("w-1", at(12, 0), "committed", by("k3v9x2"))] });
+  await expect(headings(page)).toHaveText(["Claude Code, today", "Codex, today", "ChatGPT, today", "An assistant that is no longer on this device, today"]);
+  const logos = await headings(page).locator("[data-slot=integration-logo]").evaluateAll((held) => held.map((logo) => getComputedStyle(logo).getPropertyValue("--logo")));
+  expect(new Set(logos).size).toBe(3);
+  expect(logos[2]).toBe(logos[3]);
 });
 
 test("today turns into yesterday at midnight on the open page", async ({ page }) => {

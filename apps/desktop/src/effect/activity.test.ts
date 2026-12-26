@@ -62,15 +62,22 @@ describe("the groups", () => {
 describe("the day and the time of an entry", () => {
   const at = (year: number, month: number, day: number, hour = 12, minutes = 0) => new Date(year, month - 1, day, hour, minutes).getTime();
 
+  const latin = { numberingSystem: "latn" };
+
   test("a day turns from today into yesterday at midnight, and an older one has its date", () => {
     const evening = at(2027, 1, 1, 23, 59);
-    expect([dayText(evening, at(2027, 1, 1, 23, 59)), dayText(evening, at(2027, 1, 2, 0, 0)), dayText(evening, at(2027, 1, 3)), dayText(at(2026, 12, 31), at(2027, 1, 3)), dayText(at(2027, 1, 4), at(2027, 1, 3))]).toEqual([
+    const days = [[evening, at(2027, 1, 1, 23, 59)], [evening, at(2027, 1, 2, 0, 0)], [evening, at(2027, 1, 3)], [at(2026, 12, 31), at(2027, 1, 3)], [at(2027, 1, 4), at(2027, 1, 3)]] as const;
+    expect(days.map(([then, now]) => dayText(then, now, latin))).toEqual([
       "today",
       "yesterday",
       "1 January",
       "31 December 2026",
       "4 January",
     ]);
+  });
+
+  test("a date has the digits of the device", () => {
+    expect(dayText(at(2026, 11, 30), at(2026, 12, 10), { numberingSystem: "arab" })).toBe("٣٠ November");
   });
 
   test("a time has the hour cycle and the digits of the device, in English", () => {

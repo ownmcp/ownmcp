@@ -662,7 +662,7 @@ for (const { name, path, tags, content } of pages) {
       await running(page);
       await expect(content(page)).toBeVisible();
       await expect.poll(() => reads(page, tags)).toEqual(once);
-      await expect.poll(() => reads(page, ["integration list"])).toEqual({ refused: 0, read: [name === "Assistants" ? 2 : 1] });
+      await expect.poll(() => reads(page, ["integration list"])).toEqual({ refused: 0, read: [name === "Assistants" || name === "Activity" ? 2 : 1] });
       await enter(page, phase);
       await waited(page);
       await expect(content(page)).toBeVisible();

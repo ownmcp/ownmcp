@@ -61,18 +61,14 @@ export const groupsOf = <E extends Entry>(entries: ReadonlyArray<Placed<E>>, edg
 
 const dayLength = 86_400_000;
 
-const dated = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" });
-
-const datedWithYear = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
-
 const dayNumber = (at: Date) => Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) / dayLength;
 
-export const dayText = (at: number, now: number) => {
+export const dayText = (at: number, now: number, { numberingSystem }: Pick<ClockStyle, "numberingSystem">) => {
   const [then, today] = [new Date(at), new Date(now)];
   const behind = dayNumber(today) - dayNumber(then);
   if (behind === 0) return "today";
   if (behind === 1) return "yesterday";
-  return (then.getFullYear() === today.getFullYear() ? dated : datedWithYear).format(then);
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: then.getFullYear() === today.getFullYear() ? undefined : "numeric", numberingSystem }).format(then);
 };
 
 export const deviceClock = (): ClockStyle => new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions();

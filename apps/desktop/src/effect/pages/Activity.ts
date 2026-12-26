@@ -1,17 +1,20 @@
+import { CheckedStore } from "@ownmcp/contracts/storage";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { type ClockStyle, dayText, deviceClock, edgeBelow, groupsOf, isBelow, orderOf, type Place, timeText } from "../activity.ts";
 import { activityCopy } from "../activity-copy.ts";
-import { Depth, Known, openStores, readActivity, type Row, you } from "../activity-reads.ts";
+import { Depth, Known, readActivity, type Row } from "../activity-reads.ts";
 import { places } from "../catalog.ts";
 import { AtSignIcon, CirclePauseIcon, CirclePlayIcon, ClockIcon, HistoryIcon, LimitIcon, PlugIcon, RestoreIcon } from "../icons.ts";
-import { LockedNotice, TryAgain } from "../locked.ts";
-import { Logo } from "../logo.ts";
+import { Logo, ProgramLogo } from "../logo.ts";
+import { StoresNotice } from "../stores-notice.ts";
+import { sharedStores } from "../stores-run.ts";
+import { allOpen, statesOf } from "../stores.ts";
 import { Button } from "../ui/button.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon, type IconData } from "../ui/icon.ts";
-import { BotIcon, ChevronDownIcon, ChevronUpIcon, SettingsIcon, UserIcon } from "../ui/icons.ts";
+import { ChevronDownIcon, ChevronUpIcon, SettingsIcon, UserIcon } from "../ui/icons.ts";
 import { failureLine, waitingOrFailure } from "./lines.ts";
 import { rereading, takingTurn } from "./reads.ts";
 
@@ -22,7 +25,7 @@ const ActivityMessage = UiSchema.TaggedEnum({
   Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
   Read: { known: Known, at: Schema.Number },
   ClickedEarlier: {},
-  ClickedRetry: {},
+  SawStores: { stores: Schema.NullOr(Schema.Array(CheckedStore)), at: Schema.Number },
   ClickedDetails: { key: Schema.String },
   Focused: {},
 });
@@ -36,18 +39,16 @@ const Model = Schema.Struct({
   reading: Schema.Boolean,
   again: Schema.Boolean,
   earlier: Schema.Boolean,
-  trying: Schema.Boolean,
+  stores: Schema.NullOr(Schema.Array(CheckedStore)),
 });
 
 type Model = typeof Model.Type;
 
 class ReadActivity extends Command.Service<ReadActivity>()("ownmcp/ReadActivity", {
-  args: { depths: Schema.Record(Schema.String, Depth), further: Schema.NullOr(Schema.String), opens: Schema.Boolean },
+  args: { depths: Schema.Record(Schema.String, Depth), further: Schema.NullOr(Schema.String) },
   success: ActivityMessage,
 }) {
-  static readonly layer = this.toLayer(({ depths, further, opens }) =>
-    takingTurn(Effect.map(Effect.andThen(opens ? openStores : Effect.void, readActivity({ depths, further })), (known) => ActivityMessage.Read({ known, at: Date.now() }))),
-  );
+  static readonly layer = this.toLayer((reach) => takingTurn(Effect.map(readActivity(reach), (known) => ActivityMessage.Read({ known, at: Date.now() }))));
 }
 
 const sourcesIn = (known: Known | null) => Object.entries(known?.sources ?? {}).map(([name, { entries, cursor }]) => ({ name, entries, more: cursor !== null }));
@@ -61,7 +62,7 @@ const depthsIn = (known: Known | null): Readonly<Record<string, Depth>> =>
   );
 
 const joined = (before: Known | null, known: Known): Known => {
-  if (before === null || (known.unread.length === 0 && !known.locked)) return known;
+  if (before === null || known.unread.length === 0) return known;
   return { ...known, sources: { ...before.sources, ...known.sources }, accounts: { ...before.accounts, ...known.accounts }, sites: { ...before.sites, ...known.sites }, callers: { ...before.callers, ...known.callers } };
 };
 
@@ -86,8 +87,8 @@ const severalOf = ({ accounts }: Known, { account }: Row) => {
 
 const factsOf = (row: Row, known: Known, clock: ClockStyle, now: number) => {
   const { facts } = activityCopy;
-  const moment = (at: number) => `${dayText(at, now)}, ${timeText(at, clock)}`;
-  const ended = row.ended !== null && dayText(row.ended, now) !== dayText(row.at, now) ? moment(row.ended) : null;
+  const moment = (at: number) => `${dayText(at, now, clock)}, ${timeText(at, clock)}`;
+  const ended = row.ended !== null && dayText(row.ended, now, clock) !== dayText(row.at, now, clock) ? moment(row.ended) : null;
   return ([[facts.account, accountText(row, known)], [facts.action, row.action === "" ? null : row.action], [facts.result, row.result], [facts.ended, ended]] as const).flatMap(([term, text]) => (text === null ? [] : [{ term, text }]));
 };
 
@@ -102,17 +103,18 @@ export const ActivityNoDeps = Html.component({
   model: Model,
   message: ActivityMessage,
 }).make({
-  init: () => ({ known: null, failure: null, edges: [], open: [], now: Date.now(), reading: false, again: false, earlier: false, trying: false }),
+  init: () => ({ known: null, failure: null, edges: [], open: [], now: Date.now(), reading: false, again: false, earlier: false, stores: null }),
   update: ($, message) => {
     const { model } = $;
-    const read = (change: Partial<Model>, further: string | null = null, opens = false) => $.evolve({ ...change, reading: true, again: false }).run(ReadActivity.make({ depths: depthsIn(model.known), further, opens }));
+    const read = (change: Partial<Model>, further: string | null = null) => $.evolve({ ...change, reading: true, again: false }).run(ReadActivity.make({ depths: depthsIn(model.known), further }));
+    const due = (at: number, change: Partial<Model> = {}) => (model.reading ? $.evolve({ ...change, now: at, again: true }) : read({ ...change, now: at, failure: null }));
     return ActivityMessage.match(message, {
-      Due: ({ at }) => (model.reading ? $.evolve({ now: at, again: true }) : read({ now: at, failure: null })),
+      Due: ({ at }) => due(at),
       Failed: ({ failure, at }) => $.evolve({ failure, now: at }),
       Read: ({ known, at }) => {
         const kept = joined(model.known, known);
-        const evolved = $.evolve({ known: kept, now: at, reading: model.again, again: false, earlier: false, trying: false, failure: null });
-        const settled = model.again ? evolved.run(ReadActivity.make({ depths: depthsIn(kept), further: null, opens: false })) : evolved;
+        const evolved = $.evolve({ known: kept, now: at, reading: model.again, again: false, earlier: false, failure: null });
+        const settled = model.again ? evolved.run(ReadActivity.make({ depths: depthsIn(kept), further: null })) : evolved;
         const order = orderOf(sourcesIn(kept));
         const edge = model.edges.at(-1);
         const first = !model.earlier || order.next !== null || edge === undefined ? undefined : order.entries.find(({ place }) => isBelow(place, edge));
@@ -124,37 +126,43 @@ export const ActivityNoDeps = Html.component({
         if (next === null || edge === null || model.reading) return $;
         return read({ edges: model.known?.stuck === true ? model.edges : [...model.edges, edge], earlier: true }, next);
       },
-      ClickedRetry: () => (model.reading ? $ : read({ trying: true }, null, true)),
+      SawStores: ({ stores, at }) => (stores === null || model.stores === null || statesOf(stores) === statesOf(model.stores) ? $.evolve({ stores }) : due(at, { stores })),
       ClickedDetails: ({ key }) => $.evolve({ open: model.open.includes(key) ? model.open.filter((held) => held !== key) : [...model.open, key] }),
       Focused: () => $,
     });
   },
   subscriptions: () => [
+    Subscription.make("stores", Stream.map(sharedStores, ({ stores }) => ActivityMessage.SawStores({ stores, at: Date.now() }))),
     Subscription.make(
       "activity",
       rereading(Effect.void, places.account).pipe(Stream.map((due) => ("failure" in due ? ActivityMessage.Failed({ failure: due.failure, at: due.at }) : ActivityMessage.Due({ at: due.at })))),
     ),
   ],
-  view: (h, { known, failure, edges, open, now, earlier, trying }) => {
+  view: (h, { known, failure, edges, open, now, earlier, stores }) => {
     const { waiting } = h.props;
-    if (known === null) return h.div.class("contents").children(waitingOrFailure(h, waiting, failure));
+    const connected = Object.entries(known?.accounts ?? {}).flatMap(([selector, account]) => (account.connected ? [{ selector, site: known?.sites[account.integration]?.label ?? null }] : []));
+    const notice = StoresNotice(h, {
+      key: "stores",
+      props: { waits: waiting !== null, accounts: connected.map(({ selector }) => selector), sites: [...new Set(connected.flatMap(({ site }) => (site === null ? [] : [site])))], onAccount: false },
+    });
+    if (known === null) return h.div.class("contents").children(notice, waitingOrFailure(h, waiting, failure));
     const clock = deviceClock();
     const columns = clock.hourCycle === "h11" || clock.hourCycle === "h12" ? "grid-cols-[68px_16px_minmax(0,1fr)_24px]" : "grid-cols-[40px_16px_minmax(0,1fr)_24px]";
     const { entries, next } = orderOf(sourcesIn(known));
-    const groups = groupsOf(entries, edges, (at) => dayText(at, now));
+    const groups = groupsOf(entries, edges, (at) => dayText(at, now, clock));
     const keys = new Map(entries.map(({ entry, place }) => [entry, keyOf(place, entry)]));
-    const whole = known.unread.length === 0 && !known.locked;
-    const since = known.since === null || next !== null ? null : activityCopy.since(dayText(known.since, now));
-    const lines = failure === null ? known.unread : [failure];
+    const since = known.since === null || next !== null ? null : activityCopy.since(dayText(known.since, now, clock));
+    const lines = failure === null ? known.unread.filter(({ closed }) => !closed || allOpen(stores)).map(({ text }) => text) : [failure];
     return h.div.class("contents").children(
-      known.locked ? LockedNotice(h, { text: activityCopy.locked })(TryAgain(h, { trying, onPress: ActivityMessage.ClickedRetry() })) : null,
+      notice,
       ...lines.map((text) => failureLine(h, text)),
-      entries.length === 0 && whole && since === null ? none(h) : null,
-      ...groups.map(({ caller, day, entries: rows }) =>
-        h.section.key(rows.map((row) => keys.get(row)).at(-1) ?? caller).attr("data-part", "group").class("flex flex-col gap-2").children(
+      entries.length === 0 && known.unread.length === 0 && since === null ? none(h) : null,
+      ...groups.map(({ caller, day, entries: rows }) => {
+        const assistant = known.callers[caller];
+        return h.section.key(rows.map((row) => keys.get(row)).at(-1) ?? caller).attr("data-part", "group").class("flex flex-col gap-2").children(
           h.h2.class("text-muted-foreground flex items-center gap-2 text-xs leading-4 font-medium").children(
-            Icon(h, caller === you ? UserIcon : BotIcon, { class: "size-3.5" }),
-            `${caller === you ? activityCopy.you : (known.callers[caller] ?? activityCopy.goneAssistant)}, ${day}`,
+            assistant === undefined ? Icon(h, UserIcon, { class: "size-3.5" }) : ProgramLogo(h, assistant, { tile: "size-3.5 rounded-none bg-transparent", logo: "size-3.5 bg-muted-foreground" }),
+            `${assistant?.name ?? activityCopy.you}, ${day}`,
           ),
           h.ul.attr("role", "list").class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
             rows.map((row) => {
@@ -186,8 +194,8 @@ export const ActivityNoDeps = Html.component({
               );
             }),
           ),
-        ),
-      ),
+        );
+      }),
       known.stuck ? failureLine(h, activityCopy.unreadEarlier) : null,
       next === null
         ? null
