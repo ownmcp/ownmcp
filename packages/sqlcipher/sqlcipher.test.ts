@@ -55,7 +55,7 @@ const settled = async () => {
 const linkedLibraries: Readonly<Record<string, RegExp>> = {
   linux: /^(lib(c|m|pthread)\.so\.\d+|ld-linux-[\w-]+\.so\.\d+)$/u,
   darwin: /^\/usr\/lib\/libSystem\.B\.dylib$/u,
-  win32: /^(api-ms-win-crt-[a-z-]+-l1-1-0|kernel32|bcrypt|vcruntime140|node)\.(dll|exe)$/iu,
+  win32: /^(api-ms-win-crt-[a-z-]+-l1-1-0|kernel32|bcrypt|node)\.(dll|exe)$/iu,
 };
 
 const hasRichHeader = (bytes: Uint8Array) => {
