@@ -63,6 +63,10 @@ const claudeApp: LocalClient = definition("claude-desktop");
 
 export const extensionPlaces: ReadonlyArray<Place> = claudeApp.systems[claudeOn].extensions ?? [];
 
+const readOnlyPlaces: ReadonlyArray<Place> = claudeApp.systems[claudeOn].readOnly ?? [];
+
+export const readOnlySettingsIn = (where: Root) => readOnlyPlaces.flatMap((place) => resolve(claudeOn, where.surroundings, place) ?? []);
+
 export const installExtension = (where: Root, manifest: string, index = 0) => {
   const file = path.join(resolve(claudeOn, where.surroundings, extensionPlaces[index] ?? ["home"]) ?? "", extensionId, "manifest.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
