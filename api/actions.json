@@ -2473,7 +2473,7 @@
     },
     "account connect": {
       "effect": "write",
-      "mcp": "none",
+      "mcp": "desktopControl",
       "audience": "owner",
       "input": {
         "anyOf": [
@@ -2736,8 +2736,7 @@
             },
             "required": [
               "state",
-              "attempt",
-              "account"
+              "attempt"
             ],
             "additionalProperties": false
           },
@@ -2895,7 +2894,7 @@
     },
     "integration list": {
       "effect": "read",
-      "mcp": "none",
+      "mcp": "desktopControl",
       "audience": "owner",
       "input": {
         "not": {

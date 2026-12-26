@@ -5,7 +5,7 @@ import type { AccountSource, Recipes } from "./accounts.ts";
 
 export type Offer = { readonly integration: string; readonly recipe: CompiledRecipe; readonly tools: Result.Result<CompiledTools, string> };
 
-export class Offered extends Context.Service<Offered, { readonly current: Effect.Effect<ReadonlyArray<Offer>>; readonly holderOf: (tool: string) => string | undefined; readonly isUsable: (integration: string, recipe: CompiledRecipe) => boolean }>()("ownmcp/engine/Offered") {}
+export class Offered extends Context.Service<Offered, { readonly current: Effect.Effect<ReadonlyArray<Offer>>; readonly holderOf: (tool: string) => string | undefined; readonly isUsable: (integration: string, recipe: CompiledRecipe) => boolean; readonly compiles: (recipe: CompiledRecipe) => boolean }>()("ownmcp/engine/Offered") {}
 
 export const makeOffered = (source: AccountSource["Service"], recipes: Recipes["Service"]): Offered["Service"] => {
   const holders = new Map<string, string>();
@@ -33,5 +33,6 @@ export const makeOffered = (source: AccountSource["Service"], recipes: Recipes["
     ),
     holderOf: (tool) => holders.get(tool),
     isUsable: (integration, recipe) => Result.isSuccess(checked(integration, recipe).tools),
+    compiles: (recipe) => Result.isSuccess(compiledOf(recipe)),
   };
 };

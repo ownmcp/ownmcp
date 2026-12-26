@@ -7,8 +7,10 @@ import type { IntegrationList } from "@ownmcp/contracts/grant";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Effect, Result, Schema } from "effect";
 import type { Enrolled } from "../src/accounts.ts";
+import { connectedAs, connectEngineAt, scriptedBrowser } from "./connect-engine.ts";
 import { siteRecipeWith } from "./edited-recipe.ts";
 import { actionOver, callAction, enrolled, enrolledOpen, enrolmentOf, entryEngine, fixtureLogo, fixtureRecipe, fixtureSite, mcpAt, openRecipe, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "./platform-engine.ts";
+import { changesOf } from "./recipe-changes.ts";
 
 const directories: Array<string> = [];
 
@@ -116,12 +118,52 @@ describe("integration list", () => {
     ]);
   });
 
-  test.each([["default", "without"], ["work", "with"]])("is no tool of the assistant profile %s, %s desktop control, and a call by name is refused", async (profile, control) => {
-    const { target } = await daemonWith(new Map([["site", fixtureRecipe]]), [enrolled("a")]);
+  const assistantOf = async (target: Parameters<typeof mcpAt>[0], profile: string) => {
     const client = await mcpAt(target, profile);
     stops.unshift(async () => client.close());
-    const listed = await client.listed();
+    const named = (await client.listed()).filter((name) => name.includes("integration"));
     const { error, result } = await client.called("ownmcp_integration_list", {});
-    expect({ controls: listed.includes("ownmcp_account_list"), named: listed.filter((name) => name.includes("integration")), code: error?.code, result }).toEqual({ controls: control === "with", named: [], code: -32602, result: undefined });
+    return { named, code: error?.code, reply: result?.["structuredContent"] };
+  };
+
+  test("is no tool of an assistant without desktop control, and a call by name is refused", async () => {
+    const { target } = await daemonWith(new Map([["site", fixtureRecipe]]), [enrolled("a")]);
+    expect(await assistantOf(target, "default")).toEqual({ named: [], code: -32602, reply: undefined });
+  });
+
+  test("gives an assistant with desktop control the same sites on a device without an account, with a connected one and with a disconnected one", async () => {
+    const recipes = new Map([["taking", siteNamed("taking", "Taking", "whoami")], ["site", fixtureRecipe]]);
+    const root = made();
+    const browser = scriptedBrowser(root);
+    writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "work", desktopControl: true }] }));
+    const engine = await connectEngineAt(root, browser, { recipes });
+    stops.push(engine.stop);
+    const none = await assistantOf(engine.target, "work");
+    const account = await connectedAs(engine, browser, "ann");
+    await callAction(engine.target, "tool call", { tool: "whoami", account, input: {} });
+    const connected = await assistantOf(engine.target, "work");
+    await callAction(engine.target, "account disconnect", { account });
+    const disconnected = await assistantOf(engine.target, "work");
+    const sites = { named: ["ownmcp_integration_list"], code: undefined, reply: { integrations: [shownAs("site", "Fixture site", "browserSession"), shownAs("taking", "Taking")] } };
+    expect({ none, connected, disconnected }).toEqual({ none: sites, connected: sites, disconnected: sites });
+  });
+
+  test("gives such an assistant the same sites with and without an account when the recipe of a site is replaced and when it is withdrawn", async () => {
+    const renamed = siteRecipeWith({ name: "Renamed site" });
+    const seenOn = async (connects: boolean) => {
+      const { follow, replace, withdraw } = changesOf();
+      const root = made();
+      const browser = scriptedBrowser(root);
+      writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "work", desktopControl: true }] }));
+      const engine = await connectEngineAt(root, browser, { follow, recipes: new Map([["taking", siteNamed("taking", "Taking", "whoami")], ["site", fixtureRecipe]]) });
+      stops.push(engine.stop);
+      if (connects) await callAction(engine.target, "tool call", { tool: "whoami", account: await connectedAs(engine, browser, "ann"), input: {} });
+      await replace(renamed);
+      const replaced = (await assistantOf(engine.target, "work")).reply;
+      await withdraw(renamed);
+      return { replaced, withdrawn: (await assistantOf(engine.target, "work")).reply };
+    };
+    const seen = { replaced: { integrations: [shownAs("site", "Renamed site", "browserSession"), shownAs("taking", "Taking")] }, withdrawn: { integrations: [shownAs("taking", "Taking")] } };
+    expect({ without: await seenOn(false), with: await seenOn(true) }).toEqual({ without: seen, with: seen });
   });
 });

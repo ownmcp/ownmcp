@@ -42,7 +42,7 @@ export const AccountConnectState = Schema.Union([
   Schema.Struct({ state: Schema.Literal("opening"), ...attempt, wait: Schema.optionalKey(Schema.Literal("running_action")) }),
   Schema.Struct({ state: Schema.Literal("waiting"), ...attempt, finish: ConnectFinish, cooldown: Schema.optionalKey(Schema.Struct({ until: Schema.DateTimeUtcFromString, untilOrigin: Origin })) }),
   Schema.Struct({ state: Schema.Literal("checking"), ...attempt }),
-  Schema.Struct({ state: Schema.Literal("connected"), ...attempt, account: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("connected"), ...attempt, account: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ state: Schema.Literal("cancelled"), ...attempt, by: CancelledBy }),
 ]);
 
