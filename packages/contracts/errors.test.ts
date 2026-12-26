@@ -30,6 +30,7 @@ describe("the error catalog", () => {
       Redirected: "redirected",
       GrantDenied: "grant_denied",
       RecipeRemoved: "recipe_removed",
+      IntegrationUnavailable: "integration_unavailable",
       ResultTooLarge: "result_too_large",
       DesktopAppNotRunning: "desktop_app_not_running",
       InstallationUnavailable: "installation_unavailable",
@@ -86,6 +87,9 @@ describe("the mapping to tool results", () => {
     [{ _tag: "EngineStopped" }, { kind: "call_again" }],
     [{ _tag: "NotSaved" }, { kind: "call_again" }],
     [{ _tag: "AccountPaused" }, { kind: "ask_the_user" }],
+    [{ _tag: "IntegrationUnavailable", reason: "not_loaded" }, { kind: "call_again" }],
+    [{ _tag: "IntegrationUnavailable", reason: "app_outdated" }, { kind: "ask_the_user" }],
+    [{ _tag: "IntegrationUnavailable", reason: "not_saved" }, { kind: "ask_the_user" }],
   ])("maps %o to its code and next action", (error, nextAction) => {
     expect(toToolResult(error)).toMatchObject({
       isError: true,
@@ -210,7 +214,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(51 * 51);
+    expect(pairs).toHaveLength(52 * 52);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning" && errorClass !== "InstallationUnavailable" && errorClass !== "AssistantDisconnected")

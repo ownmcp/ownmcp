@@ -16,6 +16,7 @@ import { described, storeLockedBy } from "./daemon.ts";
 import { AccountLease, type SignInPause, SignInPaused, type WindowEnd, type WindowFailure } from "./dispatch.ts";
 import { DeviceJournal, DeviceStores, FenceStore } from "./platform.ts";
 import { isConnected } from "./publication-rule.ts";
+import { RecipeRegistry } from "./registry.ts";
 import { type Confirmed, forgottenOn, pauseNameOf, type Prepared, type Published, SavedAccounts } from "./saved-accounts.ts";
 import { unknownAccount } from "./settings-actions.ts";
 import { besideSaved, foundIn, refusedWith, type Reports, type SignInEvidence, type SignInFinding, signInOrigin, strangerRemoved } from "./sign-in-finding.ts";
@@ -165,6 +166,7 @@ const make = Effect.gen(function* () {
   const journal = yield* DeviceJournal;
   const recipes = yield* Recipes;
   const saved = yield* SavedAccounts;
+  const registered = yield* RecipeRegistry;
   const chromes = yield* InstalledChromes;
   const attempts = new Map<string, Held>();
   const changing = new Map<string, Latch.Latch>();
@@ -241,7 +243,7 @@ const make = Effect.gen(function* () {
           }),
         ),
       ),
-      found: (reports) => Effect.succeed(foundIn(recipe, reports)),
+      found: (reports) => Effect.succeed(foundIn(recipe, recipes.sameIdOf(recipe), reports)),
       publish: (person) => (prepared === undefined ? Effect.die(new Error("No account is prepared for this sign-in.")) : Effect.map(saved.publish(prepared, person, "one", label), publicationOf)),
       event: Effect.succeed,
     };
@@ -271,7 +273,7 @@ const make = Effect.gen(function* () {
         return { look: markOf((yield* rowOf)?.held) !== "AccountCheckpoint" };
       }),
       found: (reports) => {
-        const finding = foundIn(recipe, reports);
+        const finding = foundIn(recipe, recipes.sameIdOf(recipe), reports);
         return finding._tag === "Expected" ? Effect.map(fence.use((held) => held.compared(account, finding.person)), (comparison) => besideSaved(account, finding, comparison)) : Effect.succeed(finding);
       },
       publish: (person) => Effect.map(saved.confirm(account, connection, "one", person), publicationOf),
@@ -427,7 +429,7 @@ const make = Effect.gen(function* () {
 
   const signedInWith = (integration: string, path: string, missing: CatalogError) => {
     const recipe = recipes.of(integration);
-    if (Option.isNone(recipe)) return Effect.fail(Option.isSome(recipes.known(integration)) ? recipeRemoved : missing);
+    if (Option.isNone(recipe)) return Effect.fail(Option.isSome(recipes.known(integration)) ? recipes.missing(integration) : missing);
     return recipe.value.document.auth.kind === "anonymous" ? Effect.fail(refusedAt(path, "This site needs no sign-in.")) : Effect.succeed(recipe.value);
   };
 
@@ -436,6 +438,7 @@ const make = Effect.gen(function* () {
   const startAdd = (integration: string, label: string | undefined): Effect.Effect<AccountConnectState, CatalogError> =>
     Effect.gen(function* () {
       yield* unchanging(integration);
+      if (Option.isNone(recipes.of(integration))) yield* registered.loaded(integration);
       const recipe = yield* signedInWith(integration, "/integration", unknownIntegration(integration));
       yield* placeFree(yield* registry.known, integration);
       return yield* started({ kind: "add", integration, recipe, label }, startAdd(integration, label));
@@ -450,6 +453,7 @@ const make = Effect.gen(function* () {
       yield* remaining(row);
       const { integration } = row;
       yield* unchanging(integration);
+      if (Option.isNone(recipes.of(integration))) yield* registered.loaded(integration);
       const recipe = yield* signedInWith(integration, "/account", recipeRemoved);
       if (!isConnected(row)) yield* placeFree(rows, integration);
       return yield* started({ kind: "repair", account, integration, recipe, connection: row.held.connection, connected: isConnected(row) }, startRepair(account));

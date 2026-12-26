@@ -8,6 +8,7 @@ import { sameJson } from "./request.ts";
 
 export const registryFile = "recipes.json";
 export const registryFormat = 1;
+export const registryLine = 1;
 export const registrySizeLimit = 4_000_000;
 
 const isRelease = (text: string) => Result.match(SemVer.parse(text), { onFailure: () => false, onSuccess: (version) => !SemVer.isPrerelease(version) && !SemVer.hasBuild(version) });
@@ -18,7 +19,7 @@ export type RecipeVersion = typeof RecipeVersion.Type;
 const { id: RecipeId } = RecipeDocument.fields;
 const SignInDigest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u));
 
-const RegistryEntry = Schema.Struct({
+export const RegistryEntry = Schema.Struct({
   id: RecipeId,
   version: RecipeVersion,
   sameId: Schema.Array(SignInDigest),

@@ -3,7 +3,7 @@ import type { AccountConnectRequest, AccountConnectState } from "@ownmcp/contrac
 import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp/contracts/profile";
@@ -24,7 +24,7 @@ import { readingWrites } from "./policy.ts";
 import { exportSettings, importSettings } from "./portable-settings.ts";
 import { type ActionCaller, actionCaller, desktop, type Entries, opensNothing, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
-import { showStatus } from "./status.ts";
+import { refreshRegistry, showStatus } from "./status.ts";
 import { checkStorage, reclaimStorage, renewStorage, showStorage } from "./storage-actions.ts";
 import { ShellControl } from "./supervised.ts";
 import { system } from "./system.ts";
@@ -259,6 +259,7 @@ const handlers = {
       (outcome) => ({ action: "account delete-data", target: request.account, asked: request.classes, outcome }),
     ),
   "integration list": () => listIntegrations,
+  "integration refresh": () => refreshRegistry,
   "integration actions": showIntegrationActions,
   "attempt show": (request) =>
     Effect.gen(function* () {
@@ -367,6 +368,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "account connect": toolOf(accountConnect, handlers["account connect"]),
   "account delete-data": toolOf(accountDeleteData, handlers["account delete-data"]),
   "integration list": toolOf(integrationList, handlers["integration list"]),
+  "integration refresh": toolOf(integrationRefresh, handlers["integration refresh"]),
   "integration actions": toolOf(integrationActions, handlers["integration actions"]),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
   "attempt list": toolOf(attemptList, (request) => Effect.provideContext(handlers["attempt list"](request), services)),

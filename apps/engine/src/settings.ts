@@ -192,12 +192,11 @@ export const layerSettings = Layer.effect(SettingsStores)(
     const source = yield* AccountSource;
     const recipes = yield* Recipes;
     const limitsOf = (account: string) =>
-      Effect.map(source.known, (known) =>
-        Option.map(
-          Option.flatMap(Option.fromUndefinedOr(known.find((held) => held.account === account)), (held) => recipes.of(held.integration)),
-          (recipe) => recipe.document.limits,
-        ),
-      );
+      Effect.flatMap(source.known, (known) => {
+        const integration = known.find((held) => held.account === account)?.integration;
+        if (integration === undefined) return Effect.succeedNone;
+        return Option.match(recipes.of(integration), { onNone: () => Effect.fail(recipes.missing(integration)), onSome: ({ document }) => Effect.succeedSome(document.limits) });
+      });
     return yield* makeSettings(file, limitsOf, hostZone(), (account, budget, names, at) => journals.use((journal) => journal.balances(account, budget, names, at)));
   }),
 );

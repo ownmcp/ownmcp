@@ -28,7 +28,13 @@ impl Autostart for Entry {
 
 impl ownmcp_control::Registry for Entry {
     fn state(&self) -> ownmcp_control::generated::RegistryState {
-        unreachable!()
+        ownmcp_control::generated::RegistryState {
+            line: 1,
+            running: false,
+            checked_at: None,
+            failure: None,
+            file: None,
+        }
     }
 
     fn refresh(&self) {}
@@ -106,7 +112,7 @@ reading: for await (const chunk of Bun.stdin.stream()) {
   for (let end = rest.indexOf("\n"); end >= 0; end = rest.indexOf("\n")) {
     const line = rest.slice(0, end);
     rest = rest.slice(end + 1);
-    const reply = line.startsWith("{") && /"(result|error)":/.test(line);
+    const reply = line.startsWith("{") && JSON.parse(line).result?.enabled === true;
     engine.stdin.write(reply ? line : `${line}\n`);
     await engine.stdin.flush();
     if (reply) {

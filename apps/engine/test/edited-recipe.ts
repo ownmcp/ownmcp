@@ -10,12 +10,12 @@ const isEdits = (value: unknown): value is Edits => typeof value === "object" &&
 
 const edited = (value: unknown, [head, ...rest]: ReadonlyArray<string>, replacement: unknown): unknown => (head === undefined ? replacement : { ...(isEdits(value) ? value : {}), [head]: edited(isEdits(value) ? value[head] : undefined, rest, replacement) });
 
-export const siteRecipeWith = (edits: Edits): CompiledRecipe => {
-  const document = Object.entries(edits).reduce((held, [at, value]) => edited(held, at.split("."), value), JSON.parse(source));
-  return Result.match(validateRecipe(new TextEncoder().encode(JSON.stringify(document))), {
+export const siteTextWith = (edits: Edits): string => JSON.stringify(Object.entries(edits).reduce((held, [at, value]) => edited(held, at.split("."), value), JSON.parse(source)));
+
+export const siteRecipeWith = (edits: Edits): CompiledRecipe =>
+  Result.match(validateRecipe(new TextEncoder().encode(siteTextWith(edits))), {
     onSuccess: (recipe) => recipe,
     onFailure: (refusals) => {
       throw new Error(refusals.map(({ pointer, reason }) => `${pointer} ${reason}`).join(", "));
     },
   });
-};

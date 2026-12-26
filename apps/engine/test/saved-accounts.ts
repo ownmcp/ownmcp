@@ -32,7 +32,7 @@ export type Seams = {
 
 export const siteScope = { recipe: integration, origin: "https://site.example", selector: "/account/id", probe: "the probe of the site" };
 
-export const personOf = (subject: string): Person => ({ scope: siteScope, subject, bindings: [{ origin: siteScope.origin, subject }] });
+export const personOf = (subject: string): Person => ({ scope: siteScope, sameId: [], subject, bindings: [{ origin: siteScope.origin, subject }] });
 
 const noProcesses: ProcessTable = Effect.succeed([]);
 

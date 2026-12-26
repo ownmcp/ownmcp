@@ -1,8 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Output } from "@ownmcp/actions/registry";
-import { Effect } from "effect";
+import type { RegistryShown } from "@ownmcp/contracts/grant";
+import { DateTime, Effect, Option } from "effect";
 import { guidesBeside } from "./guides.ts";
+import { Principal } from "./profiles.ts";
+import { RecipeRegistry, type RegistryRound } from "./registry.ts";
 import { version } from "./version.ts";
 
 const named = (program: string) => (process.platform === "win32" ? `${program}.exe` : program);
@@ -32,4 +35,17 @@ const guidesOf = (executable: string) => {
   return Object.keys(guides).length === 0 ? {} : { guides };
 };
 
-export const showStatus = (): Effect.Effect<Output<"status show">> => Effect.sync(() => ({ version, ...commandBeside(process.execPath), ...guidesOf(process.execPath) }));
+const registryShown = ({ checkedAt, failure, sites }: RegistryRound): RegistryShown => ({
+  ...(checkedAt === undefined ? {} : { checkedAt: DateTime.makeUnsafe(checkedAt) }),
+  ...(failure === undefined ? {} : { failure }),
+  integrations: sites.map(({ integration, name, version, needsNewerApp }) => ({ integration, label: name, ...(version === undefined ? {} : { version }), needsNewerApp })),
+});
+
+export const refreshRegistry = Effect.flatMap(RecipeRegistry, ({ refreshed }) => Effect.map(refreshed, registryShown));
+
+export const showStatus = (): Effect.Effect<Output<"status show">, never, Principal> =>
+  Effect.gen(function* () {
+    const { round: current } = yield* RecipeRegistry;
+    const round = (yield* Principal)._tag === "Owner" ? yield* current : Option.none();
+    return { version, ...commandBeside(process.execPath), ...guidesOf(process.execPath), ...(Option.isSome(round) ? { registry: registryShown(round.value) } : {}) };
+  });

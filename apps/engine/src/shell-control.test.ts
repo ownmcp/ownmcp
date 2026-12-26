@@ -85,6 +85,7 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
   };
   const answer = async (request: Request) => {
     if (request.method === "@effect/rpc/Ping") return reply({ jsonrpc: "2.0", method: "@effect/rpc/Pong" });
+    if (request.method.startsWith("registry.")) return reply({ jsonrpc: "2.0", id: request.id, result: { line: 1, running: false, failure: "offline" } });
     received.push(request.method);
     if (shell.onSet === "reverse") {
       held.push(request);

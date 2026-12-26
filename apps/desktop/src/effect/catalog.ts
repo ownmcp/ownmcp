@@ -152,6 +152,12 @@ const browserTexts: { readonly [R in Member<"BrowserMissing">["reason"]]: string
   channel: 'OwnMCP found a Beta, Dev, or Canary version of Google Chrome, but no normal version it can use. Install the normal version, then select "Try again": you can keep both on your device.',
 };
 
+const integrationTexts: { readonly [R in Member<"IntegrationUnavailable">["reason"]]: string } = {
+  not_loaded: "OwnMCP could not load this integration. Check your internet connection, then try again.",
+  app_outdated: "This integration needs a newer version of OwnMCP. Update the app, then try again.",
+  not_saved: "OwnMCP could not save this integration on this device. Check that the disk has free space, then try again.",
+};
+
 const texts: Texts = {
   ...sentences,
   OutcomeUnknown: (_, { again, look }) => (look === undefined ? `OwnMCP got no answer. ${again} Quit and reopen OwnMCP if this keeps happening.` : `OwnMCP did not get an answer. ${look}`),
@@ -180,6 +186,7 @@ const texts: Texts = {
   InstallationUnavailable: () => "This assistant is set up for another installation of OwnMCP. Connect the assistant to OwnMCP again.",
   AssistantDisconnected: () => "This assistant is disconnected from OwnMCP. Connect it again to use it.",
   RecipeRemoved: () => "The integration for this tool was removed. You can use another tool instead.",
+  IntegrationUnavailable: ({ reason }) => integrationTexts[reason],
   CursorExpired: () => "This list is out of date, so start from the beginning.",
   AccountRequired: (_, { again }) => `More than one of your accounts fits, so choose one first. ${again}`,
   NameInUse: () => "Your assistant's settings file already has another entry named ownmcp. Rename or remove that entry in the file.",

@@ -117,6 +117,16 @@ describe("validateRecipe", () => {
     expect(pointersOf(edited([["operations", "sendMessage", "path"], "/api/conversations/{csrf}/messages"]))).toEqual(["/operations/sendMessage/path", "/operations/sendMessage/request/slots/conversation"]);
   });
 
+  test("refuses a tool name that starts like the actions of OwnMCP, and accepts one that only holds the word", () => {
+    const { whoami } = (JSON.parse(source.toString()) as { tools: Node }).tools;
+    const refusals = (name: string) => Result.match(validateRecipe(edited([["tools", name], whoami])), { onSuccess: () => [], onFailure: (found) => found.map(({ pointer, reason }) => ({ pointer, reason })) });
+    expect([refusals("ownmcp_client_grant"), refusals("my_ownmcp_tool"), refusals("ownmcp")]).toEqual([
+      [{ pointer: "/tools/ownmcp_client_grant", reason: "ownmcp_client_grant starts with ownmcp_, which is reserved for the actions of OwnMCP itself" }],
+      [],
+      [],
+    ]);
+  });
+
   test("refuses the reserved write controls as declared input names", () => {
     const input = { type: "object", properties: { conversation: { type: "string" }, text: { type: "string" }, intentId: { type: "string" }, repeatOf: { type: "string" } }, required: ["conversation", "text"] };
     expect(refusalsOf(edited([["operations", "sendMessage", "input"], input]))).toEqual([

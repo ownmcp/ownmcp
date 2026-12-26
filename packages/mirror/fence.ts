@@ -19,6 +19,12 @@ export const fenceMigrations = {
     yield* sql`CREATE TABLE candidate (attempt TEXT PRIMARY KEY, folder TEXT NOT NULL UNIQUE, generation TEXT NOT NULL, account TEXT UNIQUE, number INTEGER, former TEXT, CHECK ((account IS NULL) = (number IS NULL)), CHECK (former IS NULL OR account IS NOT NULL))`;
     yield* sql`CREATE TABLE removal (folder TEXT PRIMARY KEY, account TEXT, store TEXT, generation TEXT, CHECK ((store IS NULL) = (generation IS NULL)))`;
   }),
+  "0004_proofs": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE proof (account TEXT NOT NULL, probe TEXT NOT NULL, PRIMARY KEY (account, probe))`;
+    for (const { account, scope } of yield* sql<{ readonly account: string; readonly scope: string }>`SELECT account, scope FROM identity`)
+      yield* Option.match(decodeScope(scope), { onNone: () => Effect.void, onSome: ([, , , probe]) => Effect.asVoid(sql`INSERT INTO proof (account, probe) VALUES (${account}, ${probe})`) });
+  }),
 } satisfies Migrations;
 
 const Selection = Schema.fromJsonString(Schema.Array(Schema.String));
@@ -55,14 +61,18 @@ export interface IdentityScope {
 
 export interface Person {
   readonly scope: IdentityScope;
+  readonly sameId: ReadonlyArray<string>;
   readonly subject: string;
   readonly bindings: typeof Bindings.Type;
 }
+
+type Named = Pick<Person, "scope" | "sameId" | "subject">;
 
 export interface AccountIdentity extends Pick<Person, "bindings"> {
   readonly account: string;
   readonly label: string;
   readonly folder: string;
+  readonly probes: ReadonlyArray<string>;
 }
 
 export type Comparison = "same" | "other" | "incomparable";
@@ -93,8 +103,8 @@ const encodeScope = Schema.encodeSync(Scope);
 
 const scopeText = ({ recipe, origin, selector, probe }: IdentityScope) => encodeScope([recipe, origin, selector, probe]);
 
-const probeUnder = (saved: string, { recipe, origin, selector }: IdentityScope) =>
-  Option.flatMap(decodeScope(saved), ([savedRecipe, savedOrigin, savedSelector, probe]) => (savedRecipe === recipe && savedOrigin === origin && savedSelector === selector ? Option.some(probe) : Option.none()));
+const namesAlike = (saved: string, proven: ReadonlyArray<string>, { scope: { recipe, origin, selector, probe }, sameId }: Named) =>
+  Option.exists(decodeScope(saved), ([savedRecipe, savedOrigin, savedSelector]) => savedRecipe === recipe && savedOrigin === origin && (savedSelector === selector || proven.some((held) => held === probe || sameId.includes(held))));
 
 export const makeFence = (sql: SqlClient.SqlClient) => {
   const lifetimes = Effect.map(sql<object>`SELECT account, generation, epoch, state FROM lifetime ORDER BY account`, (rows) => rows.map((row) => decodeLifetime(row)));
@@ -160,8 +170,13 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const rotated = (account: string) => Effect.asVoid(sql`DELETE FROM rotation WHERE account = ${account}`);
 
-  const identities = Effect.map(sql<{ readonly account: string; readonly bindings: string; readonly folder: string; readonly label: string }>`SELECT account, bindings, folder, label FROM identity ORDER BY account`, (rows) =>
-    rows.map((row): AccountIdentity => ({ ...row, bindings: decodeBindings(row.bindings) })),
+  const proofs = Effect.map(sql<{ readonly account: string; readonly probe: string }>`SELECT account, probe FROM proof ORDER BY account, probe`, (rows) => (account: string) => rows.flatMap((row) => (row.account === account ? [row.probe] : [])));
+
+  const proven = (account: string, probe: string) => Effect.asVoid(sql`INSERT INTO proof (account, probe) VALUES (${account}, ${probe}) ON CONFLICT (account, probe) DO NOTHING`);
+
+  const identities = Effect.map(
+    Effect.all([sql<{ readonly account: string; readonly bindings: string; readonly folder: string; readonly label: string }>`SELECT account, bindings, folder, label FROM identity ORDER BY account`, proofs]),
+    ([rows, probesOf]) => rows.map((row): AccountIdentity => ({ ...row, bindings: decodeBindings(row.bindings), probes: probesOf(row.account) })),
   );
 
   const forgotten = (account: string) =>
@@ -169,26 +184,31 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
       sql.withTransaction(
         Effect.andThen(
           sql`INSERT INTO removal (folder, account, store, generation) SELECT folder, account, NULL, NULL FROM identity WHERE account = ${account} ON CONFLICT (folder) DO NOTHING`,
-          sql`DELETE FROM identity WHERE account = ${account}`,
+          Effect.andThen(sql`DELETE FROM identity WHERE account = ${account}`, sql`DELETE FROM proof WHERE account = ${account}`),
         ),
       ),
     );
 
-  const accountsOf = ({ scope, subject }: Pick<Person, "scope" | "subject">) =>
-    Effect.map(sql<{ readonly account: string; readonly scope: string }>`SELECT account, scope FROM identity WHERE subject = ${subject} ORDER BY account`, (rows) =>
-      rows.flatMap((row) => (Option.isSome(probeUnder(row.scope, scope)) ? [row.account] : [])),
+  const accountsOf = (person: Named) =>
+    Effect.map(Effect.all([sql<{ readonly account: string; readonly scope: string }>`SELECT account, scope FROM identity WHERE subject = ${person.subject} ORDER BY account`, proofs]), ([rows, probesOf]) =>
+      rows.flatMap((row) => (namesAlike(row.scope, probesOf(row.account), person) ? [row.account] : [])),
     );
 
-  const compared = (account: string, { scope, subject }: Pick<Person, "scope" | "subject">) =>
-    Effect.map(sql<{ readonly scope: string; readonly subject: string }>`SELECT scope, subject FROM identity WHERE account = ${account}`, ([saved]): Comparison => {
-      const probe = saved === undefined ? Option.none() : probeUnder(saved.scope, scope);
-      if (saved === undefined || Option.isNone(probe)) return "incomparable";
-      if (saved.subject === subject) return "same";
-      return probe.value === scope.probe ? "other" : "incomparable";
+  const compared = (account: string, person: Named) =>
+    Effect.map(Effect.all([sql<{ readonly scope: string; readonly subject: string }>`SELECT scope, subject FROM identity WHERE account = ${account}`, proofs]), ([[saved], probesOf]): Comparison => {
+      const probes = probesOf(account);
+      if (saved === undefined || !namesAlike(saved.scope, probes, person)) return "incomparable";
+      if (saved.subject === person.subject) return "same";
+      return probes.includes(person.scope.probe) ? "other" : "incomparable";
     });
 
   const reproven = (account: string, { scope, subject }: Pick<Person, "scope" | "subject">) =>
-    Effect.asVoid(sql`UPDATE identity SET scope = ${scopeText(scope)} WHERE account = ${account} AND subject = ${subject} AND scope <> ${scopeText(scope)}`);
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const [saved] = yield* sql`UPDATE identity SET scope = ${scopeText(scope)} WHERE account = ${account} AND subject = ${subject} RETURNING account`;
+        if (saved !== undefined) yield* proven(account, scope.probe);
+      }),
+    );
 
   const candidates = sql<CandidateRow>`SELECT attempt, folder, generation, account, number, former FROM candidate ORDER BY attempt`;
 
@@ -205,6 +225,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
         if (row === undefined || row.account !== null) return "ended" as const;
         if ((yield* accountsOf(person)).some((account) => !beside.includes(account))) return "taken" as const;
         yield* sql`INSERT INTO identity (account, scope, subject, bindings, label, folder) VALUES (${row.folder}, ${scopeText(person.scope)}, ${person.subject}, ${encodeBindings(person.bindings)}, ${label}, ${row.folder})`;
+        yield* proven(row.folder, person.scope.probe);
         yield* sql`INSERT INTO lifetime (account, generation, epoch, state) VALUES (${row.folder}, ${row.generation}, 1, 'open')`;
         yield* sql`UPDATE candidate SET account = ${row.folder}, number = 0 WHERE attempt = ${attempt}`;
         return "written" as const;
@@ -218,6 +239,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
         const [former] = yield* sql<{ readonly folder: string }>`SELECT folder FROM identity WHERE account = ${account}`;
         if (row === undefined || row.account !== null || former === undefined) return "ended" as const;
         yield* sql`UPDATE identity SET folder = ${row.folder}, scope = ${scopeText(scope)} WHERE account = ${account}`;
+        yield* proven(account, scope.probe);
         yield* sql`UPDATE candidate SET account = ${account}, number = ${number}, former = ${former.folder} WHERE attempt = ${attempt}`;
         return "written" as const;
       }),
@@ -251,6 +273,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
         if (row.former !== null) yield* sql`UPDATE identity SET folder = ${row.former} WHERE account = ${row.account}`;
         else if (row.account !== null) {
           yield* sql`DELETE FROM identity WHERE account = ${row.account}`;
+          yield* sql`DELETE FROM proof WHERE account = ${row.account}`;
           yield* sql`DELETE FROM lifetime WHERE account = ${row.account}`;
         }
         return yield* handedOver(row, { ...ownFiles(row), account: row.former === null ? null : row.account });

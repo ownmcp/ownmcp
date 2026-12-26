@@ -94,13 +94,26 @@ export const Registry: Schema.Struct<{
 export type Registry = typeof Registry.Type;
 
 // @public (undocumented)
-export type RegistryEntry = typeof RegistryEntry_2.Type;
+export const RegistryEntry: Schema.Struct<{
+    readonly id: Schema.String;
+    readonly version: Schema.brand<Schema.String, "RecipeVersion">;
+    readonly sameId: Schema.$Array<Schema.String>;
+    readonly name: Schema.NonEmptyString;
+    readonly logo: Schema.String;
+    readonly recipe: Schema.String;
+}>;
+
+// @public (undocumented)
+export type RegistryEntry = typeof RegistryEntry.Type;
 
 // @public (undocumented)
 export const registryFile = "recipes.json";
 
 // @public (undocumented)
 export const registryFormat = 1;
+
+// @public (undocumented)
+export const registryLine = 1;
 
 // @public (undocumented)
 export const registrySizeLimit = 4000000;

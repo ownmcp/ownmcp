@@ -16,6 +16,8 @@ import type { Enrolment } from "../src/engine.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
 import type { FenceStore } from "../src/platform.ts";
 import type { RecipeFollower } from "../src/recipe-changes.ts";
+import { layerRegistryRecipes, RegistryLine } from "../src/registry.ts";
+import { ShellControl } from "../src/supervised.ts";
 import { type CheckAnswer, signInArrivals, windowEndOf } from "../src/sign-in-arrival.ts";
 import { scratch } from "./harness.ts";
 import { evaluateIn } from "./fixture/person.ts";
@@ -36,7 +38,7 @@ type Shown = { readonly key: string; readonly folder: string; raised: number; re
 const origins = [...fixtureRecipe.origins.keys()];
 
 export const scriptedBrowser = (root: string, special: Special = () => undefined) => {
-  const site = fixtureSite((request) => (request.operation === "stations" ? json(200, { viewer: "nobody", stations: [] }) : special(request)));
+  const site = fixtureSite((request) => (request.operation === "stations" ? json(200, { viewer: "nobody", stations: [] }) : (special(request) ?? (request.operation === "session" ? json(200, { account: { id: request.account, name: request.account, urn: request.account } }) : undefined))));
   const windows: Array<Shown> = [];
   const asked: Array<string> = [];
   const retired: Array<string> = [];
@@ -196,21 +198,22 @@ type Lease = { readonly lease: Layer.Layer<AccountLease, never, AccountSource | 
 
 export const chromeBrowser = (root: string, instrument?: Instrument, signsIn?: SignIn): Lease => ({ lease: layerChromeLease(root, signsIn, undefined, instrument).pipe(Layer.provide(BunServices.layer)) });
 
-export type ConnectOptions = { readonly chromes?: ReadonlyArray<InstalledChrome> | "installed"; readonly clock?: Clock.Clock; readonly endpointIn?: string; readonly fixture?: FixtureOptions; readonly recipes?: ReadonlyMap<string, CompiledRecipe>; readonly follow?: RecipeFollower };
+export type ConnectOptions = { readonly chromes?: ReadonlyArray<InstalledChrome> | "installed"; readonly clock?: Clock.Clock; readonly endpointIn?: string; readonly fixture?: FixtureOptions; readonly recipes?: ReadonlyMap<string, CompiledRecipe>; readonly follow?: RecipeFollower; readonly shell?: ShellControl; readonly line?: number };
 
 const phaseIn = (reply: Reply) => ("state" in reply && (reply.state === "opening" || reply.state === "waiting" || reply.state === "checking") ? reply.state : undefined);
 
 const isRunning = (reply: Reply) => phaseIn(reply) !== undefined;
 
-export const enrolmentWith = ({ lease }: Lease, chromes: NonNullable<ConnectOptions["chromes"]>, recipes = fixtureRecipes): Enrolment => {
-  const registered = Layer.merge(layerRegistered, recipesFrom(recipes));
+export const enrolmentWith = ({ lease }: Lease, chromes: NonNullable<ConnectOptions["chromes"]>, recipes = fixtureRecipes, installed: Layer.Layer<Recipes> = recipesFrom(recipes)): Enrolment => {
+  const registered = Layer.merge(layerRegistered, installed);
   return lease.pipe(Layer.provideMerge(chromes === "installed" ? registered : Layer.merge(registered, Layer.succeed(InstalledChromes)(Effect.succeed(chromes)))));
 };
 
-export const connectEngineAt = async (root: string, browser: Lease, { chromes = [stableChrome], clock, endpointIn = scratch("connect-endpoint"), fixture, recipes, follow: follower }: ConnectOptions = {}) => {
+export const connectEngineAt = async (root: string, browser: Lease, { chromes = [stableChrome], clock, endpointIn = scratch("connect-endpoint"), fixture, recipes, follow: follower, shell, line }: ConnectOptions = {}) => {
   const target = testEndpoint(endpointIn);
-  const enrolment = enrolmentWith(browser, chromes, recipes);
-  const daemon = runDaemon(platformAt(root, fixture).place, target, undefined, enrolment, clock, follower);
+  const fromRegistry = layerRegistryRecipes(root).pipe(Layer.provide(Layer.mergeAll(line === undefined ? Layer.empty : Layer.succeed(RegistryLine)(line), shell === undefined ? Layer.empty : Layer.succeed(ShellControl)(shell))));
+  const enrolment = enrolmentWith(browser, chromes, recipes, shell === undefined ? undefined : fromRegistry);
+  const daemon = runDaemon(platformAt(root, fixture).place, target, undefined, enrolment, clock, follower, shell);
   await daemon.announced;
   let stopping: Promise<unknown> | undefined;
   const replies: Array<string> = [];

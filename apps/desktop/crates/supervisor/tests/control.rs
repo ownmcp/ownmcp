@@ -39,7 +39,13 @@ impl Autostart for Entry {
 
 impl ownmcp_control::Registry for Entry {
     fn state(&self) -> ownmcp_control::generated::RegistryState {
-        unreachable!()
+        ownmcp_control::generated::RegistryState {
+            line: 1,
+            running: false,
+            checked_at: None,
+            failure: None,
+            file: None,
+        }
     }
 
     fn refresh(&self) {}
