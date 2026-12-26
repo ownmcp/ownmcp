@@ -976,8 +976,9 @@ describe("the Chrome of an account at a security check", () => {
       const chromes = watch.watched().length;
       held.open();
       const at = await windowOf(attempt);
+      const started = watch.watched().length - chromes;
       await evaluateIn(at, signedInAs("a"));
-      return { answer, end: stateOf(await closes(attempt, at)), started: watch.watched().length - chromes, next: await call("whoami", account) };
+      return { answer, end: stateOf(await closes(attempt, at)), started, next: await call("whoami", account) };
     });
     expect(seen).toEqual({ answer: "SignedOut", end: "connected", started: 1, next: expect.objectContaining({ result: { id: "a" } }) });
   }, 120_000);
