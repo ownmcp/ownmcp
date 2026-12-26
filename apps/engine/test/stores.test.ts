@@ -1178,7 +1178,7 @@ describe("a running engine creates the stores of its first account", () => {
         const known = Effect.succeed([{ account: "a", integration: "site", number: 1, placement: "device", state: "active" as const }]);
         const look = showSetup.pipe(
           Effect.map(({ accounts }) => accounts?.map(({ store }) => store)),
-          Effect.provideService(Installed, { known, ever: known, integrationOf: () => Option.none(), usable: () => [] }),
+          Effect.provideService(Installed, { known, ever: known, integrationOf: () => Option.none(), formerly: () => Option.none(), usable: () => [] }),
           Effect.provide(layerProfiles(path.join(installation(), "profiles.json")).pipe(Layer.provide(layerNoAccounts))),
           Effect.provideContext(context),
         );

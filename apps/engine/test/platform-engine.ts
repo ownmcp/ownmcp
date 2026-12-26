@@ -18,7 +18,7 @@ import { Unicode } from "@ownmcp/mirror/unicode";
 import { preface } from "@ownmcp/protocol/interface";
 import { Clock, Context, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
 import { Reactivity } from "effect/reactivity";
-import { AccountRegistry, AccountSource, type Enrolled, type Known, Recipes, unreadRegistry } from "../src/accounts.ts";
+import { AccountRegistry, AccountSource, type Enrolled, type Integration, type Known, Recipes, unreadRegistry } from "../src/accounts.ts";
 import { Candidates, layerCandidates } from "../src/candidates.ts";
 import { type MirrorPlace, type Stores, storesFor } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
@@ -29,6 +29,8 @@ import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts"
 import type { ProcessTable } from "../../../packages/browser/profile.ts";
 import { type Generation, stopSteps } from "../../../packages/browser/supervisor.ts";
 import { FenceStore, journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
+import type { RecipeFollower } from "../src/recipe-changes.ts";
+import { makeRecipes } from "../src/recipes.ts";
 import { boundsIn, type Stores as SettingStores } from "../src/settings.ts";
 import { makeLimitStore } from "@ownmcp/core/limit-store";
 import { Rule, Schedule } from "@ownmcp/core/schedule";
@@ -228,7 +230,7 @@ export const withSettings = <A, E>(root: string, use: (stores: SettingStores) =>
 
 export const testEndpoint = (directory: string): Endpoint => (process.platform === "win32" ? pipeOf(`ownmcp-test-${crypto.randomUUID()}`, currentUserSid()) : socketIn(directory));
 
-export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment, clock?: Clock.Clock) => {
+export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment, clock?: Clock.Clock, follow?: RecipeFollower) => {
   servesFrom(target, place.installation);
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const logs: Array<string> = [];
@@ -238,7 +240,7 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
     Effect.scoped(
       Effect.gen(function* () {
         const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => announced.resolve() });
-        const served = fencedDaemon(productToolbox, place, { target, ...(wait === undefined ? {} : { wait }), ...(enrolment === undefined ? {} : { enrolment }) }).pipe(
+        const served = fencedDaemon(productToolbox, place, { target, ...(wait === undefined ? {} : { wait }), ...(enrolment === undefined ? {} : { enrolment }), ...(follow === undefined ? {} : { follow }) }).pipe(
           Effect.provideService(SupervisorChannel, channel),
           Effect.provideService(ShellControl, shell),
           Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), logger)),
@@ -409,10 +411,33 @@ export const fixtureRecipes: ReadonlyMap<string, CompiledRecipe> = new Map([
 
 const knownOf = ({ account, integration, paused }: Enrolled, at: number): Known => ({ account, integration, number: at + 1, placement: "device", state: paused ? "paused" : "active" });
 
+export const recipesFrom = (held: ReadonlyMap<string, CompiledRecipe>) =>
+  Layer.effect(Recipes)(
+    Effect.map(makeRecipes, (recipes) => {
+      const changed = new Map<string, CompiledRecipe | undefined>();
+      const heldBy = (named: string) => (changed.has(named) ? changed.get(named) : held.get(named));
+      for (const [named, recipe] of held) recipes.install(named, { recipe, logo: fixtureLogo });
+      return {
+        ...recipes,
+        ids: () => [...new Set([...held.keys(), ...changed.keys()])].filter((named) => heldBy(named) !== undefined),
+        of: (named: string) => Option.fromUndefinedOr(heldBy(named)),
+        logoOf: (named: string) => (heldBy(named) === undefined ? Option.none() : Option.some(fixtureLogo)),
+        install: (named: string, next: Integration) => {
+          recipes.install(named, next);
+          changed.set(named, next.recipe);
+        },
+        withdraw: (withdrawn: ReadonlyArray<CompiledRecipe>) => {
+          recipes.withdraw(withdrawn);
+          for (const [named, recipe] of [...held, ...changed]) if (recipe !== undefined && heldBy(named) === recipe && withdrawn.includes(recipe)) changed.set(named, undefined);
+        },
+      };
+    }),
+  );
+
 const sourceOf = (accounts: Source, recipes = fixtureRecipes) =>
   Layer.mergeAll(
     Layer.succeed(AccountSource)({ device: "device-1", known: Effect.map(SubscriptionRef.get(accounts), (held) => held.map(knownOf)), current: SubscriptionRef.get(accounts), changes: SubscriptionRef.changes(accounts) }),
-    Layer.succeed(Recipes)({ ids: () => [...recipes.keys()], of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: (named) => (recipes.has(named) ? Option.some(fixtureLogo) : Option.none()) }),
+    recipesFrom(recipes),
   );
 
 type Satisfied = Layer.Layer<Layer.Success<Enrolment>>;
