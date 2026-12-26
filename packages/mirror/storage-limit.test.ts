@@ -151,7 +151,7 @@ describe("storage limit diagnosis", () => {
         vaultOf([["a", "g1"]]),
         Effect.gen(function* () {
           yield* seeded(root, [["a", "g1"]]);
-          const { sql, mirror } = yield* mirrorAcquire((account, generation) => storeFile(root, account, generation), "linux")({ account: "a", generation: "g1", epoch: 1 });
+          const { sql, mirror } = yield* mirrorAcquire((account, generation) => storeFile(root, account, generation))({ account: "a", generation: "g1", epoch: 1 });
           const [count] = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`;
           yield* sql.unsafe(`PRAGMA max_page_count = ${(count?.page_count ?? 0) + 4}`);
           const full = yield* Effect.flip(Effect.forEach(Array.from({ length: 64 }, (_, index) => index), (index) => mirror.put(observation(`big-${index}`, "q".repeat(32 * 1024))), { discard: true }));

@@ -136,22 +136,6 @@ describe("the ownmcp-support@1 codec", () => {
   });
 });
 
-describe("the store state of the support document", () => {
-  test("reads locked on darwin for an answering engine and stays unknown on linux, win32 and for an engine that does not answer", async () => {
-    const answered: Observation = { engine: "answering", release: "0.1.0" };
-    const silent: Observation = { engine: "not_answering" };
-    const stores = await Promise.all(
-      [
-        { observation: answered, platform: "darwin" },
-        { observation: answered, platform: "linux" },
-        { observation: answered, platform: "win32" },
-        { observation: silent, platform: "darwin" },
-      ].map(({ observation, platform }) => Effect.runPromise(Effect.map(supportOf(observation, Option.none(), platform), ({ store }) => store))),
-    );
-    expect(stores).toEqual(["locked", "unknown", "unknown", "unknown"]);
-  });
-});
-
 describe("the setup in the support document", () => {
   const step = { kind: "add" as const, key: "mcp_servers.ownmcp.args", entry: "secret-entry", after: "Start again." };
   const valid: Registration = { state: "valid", profile: "work" };
@@ -159,7 +143,7 @@ describe("the setup in the support document", () => {
   const clientsWith = (...registrations: ReadonlyArray<Registration>): Setup["clients"] => registrations.map((registration, index) => ({ client: localClients[index]?.id ?? "codex-cli", registration }));
   const account = (session: "signed_in" | "signed_out" | "unknown", store: typeof AccountStore.Type) => ({ account: "secret-account", session, store });
   const wordsWith = async (setup: Setup) => {
-    const document = await Effect.runPromise(supportOf({ engine: "answering", release: "0.1.0" }, Option.some(setup), "linux"));
+    const document = await Effect.runPromise(supportOf({ engine: "answering", release: "0.1.0" }, Option.some(setup)));
     expect(JSON.stringify(document)).not.toContain("secret");
     return [document.managed_registration, document.provider_session, document.store, document.relay_link];
   };

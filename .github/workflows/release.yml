@@ -520,11 +520,11 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
       - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Build the engine and place it as the shell's sidecar
+      - name: Build the SQLCipher addon and stage it for both versions
         run: |
-          bun run build:engine
-          mkdir -p apps/desktop/src-tauri/binaries
-          cp apps/engine/dist/ownmcp-engine apps/desktop/src-tauri/binaries/ownmcp-engine-aarch64-apple-darwin
+          bun packages/sqlcipher/build.ts build
+          mkdir -p apps/desktop/src-tauri/native apps/desktop/src-tauri/binaries
+          cp packages/sqlcipher/build/*/sqlcipher.node apps/desktop/src-tauri/native/ownmcp-sqlcipher.node
       - name: Turn the macOS app icon into icon.icns
         working-directory: apps/desktop
         run: |
@@ -545,8 +545,10 @@ jobs:
           export OWNMCP_DRILL_METADATA="http://127.0.0.1:$DRILL_PORT/tuf/metadata/"
           export OWNMCP_DRILL_TARGETS="http://127.0.0.1:$DRILL_PORT/tuf/targets/"
           for version in 0.1.0 "$DRILL_NEXT"; do
+            OWNMCP_BUILD_ID="drill-$version" bun run --cwd ../.. build:engine
+            cp ../engine/dist/ownmcp-engine src-tauri/binaries/ownmcp-engine-aarch64-apple-darwin
             jq -n --arg version "$version" --arg pubkey "$(cat "$RUNNER_TEMP/trusted.key.pub")" --arg endpoint "http://127.0.0.1:$DRILL_PORT/feed" \
-              '{version: $version, bundle: {createUpdaterArtifacts: true, macOS: {signingIdentity: "-"}}, plugins: {updater: {pubkey: $pubkey, endpoints: [$endpoint], dangerousInsecureTransportProtocol: true}}}' \
+              '{version: $version, bundle: {createUpdaterArtifacts: true, macOS: {signingIdentity: "-", files: {"Frameworks/ownmcp-sqlcipher.node": "native/ownmcp-sqlcipher.node"}}}, plugins: {updater: {pubkey: $pubkey, endpoints: [$endpoint], dangerousInsecureTransportProtocol: true}}}' \
               > "$RUNNER_TEMP/drill-$version.json"
             bun run tauri build --ci --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/drill-$version.json" --bundles app --features update-drill,fixture-root -- --locked
             mkdir -p "$RUNNER_TEMP/$version"

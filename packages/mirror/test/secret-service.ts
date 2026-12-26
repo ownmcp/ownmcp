@@ -112,7 +112,7 @@ const gated = async <A, E>(file: string, generation: "fresh" | "retained", optio
   const { opens, layer } = counting();
   const { key: _, ...store } = optionsOf(file, { generation });
   const exit = await Effect.runPromise(
-    protectedOpen(store, keyFor(ref, generation), "linux", layer).pipe(
+    protectedOpen(store, keyFor(ref, generation), layer).pipe(
       Effect.flatMap((client) => Effect.provideService(use, SqlClient.SqlClient, client)),
       Effect.exit,
       Effect.scoped,

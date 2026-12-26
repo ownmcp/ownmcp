@@ -32,7 +32,7 @@ const migrating = <A>(root: string, migrations: Migrations, body: Body<A>, extra
       const log = makeLog();
       return yield* Effect.scoped(
         Effect.gen(function* () {
-          const handles = yield* handlesAt(root, fence, refs, log, { acquire: mirrorAcquire((account, generation) => storeFile(root, account, generation), "linux", migrations) });
+          const handles = yield* handlesAt(root, fence, refs, log, { acquire: mirrorAcquire((account, generation) => storeFile(root, account, generation), migrations) });
           return yield* body(handles, makeMigrator({ handles, migrations, fileOf: (account, generation) => storeFile(root, account, generation), growth: yield* (capacity === undefined ? volumeGrowth([root]) : fixedGrowth([root], capacity)), ...extra }));
         }),
       );

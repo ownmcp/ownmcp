@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Schema } from "effect";
-import { type Environment, onFinish, open, row, run, scratch, script, startDaemon, verdict } from "./harness.ts";
-import { deletionRows } from "./installed-deletion.ts";
+import { lock, privateKeychain, unlock } from "../../../packages/mirror/test/keychain.ts";
+import { type Environment, onFinish, row, run, scratch, script, startDaemon, verdict } from "./harness.ts";
+import { deletionRows, type KeyLock } from "./installed-deletion.ts";
 import { identifier, type Ran, shown, type Target, targets } from "./installed-targets.ts";
 import { keyringLock, unlockedKeyring } from "./login-keyring.ts";
 
@@ -259,13 +260,16 @@ await script(async () => {
   );
 
   const startRow = "the installed daemon answers after it recovers a rotation killed after the selector rename and an open reclaim intent, and after the stop the selected pair opens, the old key is gone and the intent is settled";
-  if (process.platform === "darwin") {
-    await row(startRow, async () => open("BLOCKED-MAC-CARRIER: the macOS credential layer holds no key"));
-    return;
-  }
   const keyringHome = path.join(work, "keyring-home");
   if (process.platform === "linux") await unlockedKeyring(env, keyringHome);
   const startHome = dataHome(work, "start-home");
+  const deletionHome = dataHome(work, "deletion-home");
+  if (process.platform === "darwin") {
+    for (const [name, { data }] of [["start-home", startHome], ["deletion-home", deletionHome]] as const) {
+      fs.mkdirSync(data, { recursive: true, mode: 0o700 });
+      onFinish(await privateKeychain(path.join(work, name)));
+    }
+  }
   const childEnv: Environment = { ...env, ...startHome.env, OWNMCP_START_CREDENTIALS: "system", OWNMCP_TEST_ADDON: target.addon };
   const child = (...args: ReadonlyArray<string>) => run([process.execPath, startChild, startHome.data, ...args], { env: childEnv, cwd: work, timeoutMs: 120_000 });
   const checkedState = async () => {
@@ -293,6 +297,10 @@ await script(async () => {
     ),
   );
 
-  const deletionHome = dataHome(work, "deletion-home");
-  await deletionRows({ target, env: { ...env, ...deletionHome.env }, data: deletionHome.data, work, ...(process.platform === "linux" ? { keyLock: keyringLock(env, keyringHome) } : {}) });
+  const locks: Partial<Record<NodeJS.Platform, () => KeyLock>> = {
+    darwin: () => ({ lock: () => lock(path.join(work, "deletion-home")), unlock: () => unlock(path.join(work, "deletion-home")) }),
+    linux: () => keyringLock(env, keyringHome),
+  };
+  const keyLock = locks[process.platform]?.();
+  await deletionRows({ target, env: { ...env, ...deletionHome.env }, data: deletionHome.data, work, ...(keyLock === undefined ? {} : { keyLock }) });
 });

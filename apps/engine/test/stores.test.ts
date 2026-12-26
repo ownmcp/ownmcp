@@ -12,7 +12,7 @@ import { traceOf } from "@ownmcp/core/log";
 import { filled, MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { compileRecipe } from "@ownmcp/core/recipe";
-import { type CredentialRef, Credentials, layerHeld, ready, storeStateOf, unavailable } from "@ownmcp/mirror/credential";
+import { type CredentialRef, ready, storeStateOf, unavailable } from "@ownmcp/mirror/credential";
 import { StoreLocked } from "@ownmcp/mirror/gate";
 import { search } from "@ownmcp/mirror/search";
 import { StoreRefused } from "@ownmcp/mirror/store";
@@ -26,7 +26,7 @@ import { type Enrolled, Installed, layerAccounts } from "../src/accounts.ts";
 import { actionTools, platformToolOf } from "../src/actions.ts";
 import { Accounts, PlatformTools, WriteJournal } from "../src/admission.ts";
 import { showSetup } from "../src/client-setup.ts";
-import { Mirror, type MirrorState, openFence } from "../src/daemon.ts";
+import { Mirror, type MirrorState, openFence, stores } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { type AccountLease, type PlatformCall, PlatformDispatcher, layerPlatformDispatcher } from "../src/dispatch.ts";
 import { layerSettings } from "../src/settings.ts";
@@ -47,7 +47,6 @@ import {
   enrolmentOf,
   fixtureRecipe,
   fixtureSite,
-  fixtureStores,
   platformAt,
   registryOf,
   runDaemon,
@@ -189,8 +188,6 @@ const withFence = (root: string) =>
       }),
     ).pipe(Effect.provide(servicesAt(root))),
   );
-
-const held = Effect.runSync(Effect.scoped(Effect.map(Layer.build(layerHeld), (context) => Context.get(context, Credentials))));
 
 const dispatcherOver = (context: Platform, accounts: ReadonlyArray<Enrolled>, lease: AccountLease["Service"]) =>
   Effect.map(Layer.build(layerPlatformDispatcher.pipe(Layer.provide(Layer.merge(layerAccounts, layerSettings)), Layer.provide(Layer.merge(Layer.succeedContext(context), enrolmentOf(sourceWith(accounts), lease))))), (built) =>
@@ -488,30 +485,6 @@ describe("the engine opens its stores behind the fence", () => {
     expect(Result.isFailure(found) ? found.failure._tag : "found").toBe("OutcomeUnknown");
   });
 
-  test("S9a: darwin with its production credentials opens no store and writes no key", async () => {
-    const root = installation();
-    await seedAccounts(root);
-    await seedClaim(root, true);
-    const fixture = platformAt(root, { platform: "darwin", credentials: held });
-    const seen = await built(fixture, (context) => Effect.map(statusOf(context), ({ readiness }) => ({ mirror: mirrorIn(context)._tag, journal: readiness })));
-    expect({ ...seen, opens: fixture.opens(), keyCreations: fixture.keyCreations() }).toEqual({ mirror: "Unavailable", journal: "locked", opens: 0, keyCreations: 0 });
-  });
-
-  test("S9b: darwin with file credentials refuses the journal and every mirror store", async () => {
-    const root = installation();
-    await seedAccounts(root);
-    await seedClaim(root, true);
-    const fixture = platformAt(root, { platform: "darwin" });
-    const seen = await built(fixture, (context) =>
-      Effect.gen(function* () {
-        const { handles } = started(mirrorIn(context));
-        return { journal: (yield* statusOf(context)).readiness, a: refusalOf(yield* Effect.exit(handles.borrow("a", () => Effect.void))) };
-      }),
-    );
-    const stores = [journalFile(root), mirrorLayout(root).fileOf("a", "g1"), mirrorLayout(root).fileOf("b", "g1")].map((file) => fixture.opens(file));
-    expect({ ...seen, stores, keyCreations: fixture.keyCreations() }).toEqual({ journal: "locked", a: "StoreLocked", stores: [0, 0, 0], keyCreations: 0 });
-  });
-
   test("S10: a recovery that fills the journal and a broken journal stay distinct", async () => {
     const root = installation();
     await withJournal(root, "fresh", (journal) =>
@@ -537,7 +510,7 @@ test("the log text of a full journal and of a journal without a table tells whic
       Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
-            const sql = yield* fixtureStores.journal(journalFile(root), "retained");
+            const sql = yield* stores.journal(journalFile(root), "retained");
             yield* sql.unsafe(statement);
             const journal = makeJournal(sql);
             const failed = yield* Effect.exit(Effect.forEach(Array.from({ length: 200 }, (_, index) => `i-${index}`), (intent) => Effect.flatMap(claimed(journal, intent), (id) => journal.handoff(id, Effect.void))));
@@ -937,9 +910,9 @@ describe("a running engine creates the stores of its first account", () => {
     expect({ ...seen, keys: fixture.createdKeys() }).toEqual({ both: ["done", "done"], answer: { id: "a" }, keys: everyKey });
   });
 
-  test("S18: a system whose stores are held creates no file and no key", async () => {
+  test("S18: a first account under a locked key service creates no file and no key", async () => {
     const root = installation();
-    const fixture = platformAt(root, { platform: "darwin" });
+    const fixture = platformAt(root, { unavailable: () => true });
     const seen = await built(beforeAnyAccount(fixture), (context) => refusedTag(added(context, "a")));
     expect({ seen, opens: fixture.opens(), keys: fixture.createdKeys(), files: readdirSync(root) }).toEqual({ seen: "StoreLocked", opens: 0, keys: [], files: [] });
   });
