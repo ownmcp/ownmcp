@@ -16,7 +16,7 @@ use std::{env, fs, thread};
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const IDENTIFIER: &str = "dev.ownmcp.desktop";
 const ANSWERS: &str = "OWNMCP_REGISTRY_ANSWERS";
-const ADDRESS: &str = "127.0.0.1:47812";
+const ADDRESS: &str = "127.0.0.1:31812";
 const FIRST: &str = "registry-first";
 const NEWS: &str = "registry-news";
 const COLD_START: Duration = Duration::from_secs(600);
