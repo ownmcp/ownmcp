@@ -20,7 +20,11 @@ export const untilArmed = "1 second";
 
 export const card = "bg-background divide-y overflow-hidden rounded-[10px] border";
 
-export const allOf = (names: ReadonlyArray<string>) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+const joined = (names: ReadonlyArray<string>, word: "and" | "or") => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${word} ${names.at(-1)}`);
+
+export const allOf = (names: ReadonlyArray<string>) => joined(names, "and");
+
+export const anyOf = (names: ReadonlyArray<string>) => joined(names, "or");
 
 export const textOf = ({ commandBefore, command, entry = "" }: Step) => (command === undefined ? entry.trimEnd() : [...(commandBefore === undefined ? [] : [commandBefore]), command].map(commandLine).join("\n"));
 

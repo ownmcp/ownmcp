@@ -1490,6 +1490,36 @@
         }
       },
       "features": {}
+    },
+    {
+      "client": "claude-desktop",
+      "class": "observed",
+      "observedOn": "2026-12-26",
+      "build": "20.3155.1",
+      "system": "win32",
+      "channel": "the vendor's `Claude Setup.exe`",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "the file of `client connect`, signed in to Claude",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "Claude opened OwnMCP.mcpb, warned that the extension gets access to everything on the computer, asked twice, then showed it as enabled"
+        },
+        "attach": {
+          "outcome": "passed",
+          "detail": "Claude showed the extension as running"
+        },
+        "firstMethod": {
+          "revision": "2026-07-28",
+          "detail": "server/discover, after OwnMCP refused initialize"
+        },
+        "list": {
+          "outcome": "passed",
+          "detail": "Claude showed the 18 tools of OwnMCP"
+        }
+      },
+      "features": {}
     }
   ]
 }

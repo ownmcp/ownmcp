@@ -41,7 +41,7 @@ describe("what the command line says about a connect", () => {
   test("names the file for the Claude app, the way without a double click, and what comes next", () => {
     const file = "/home/ada/OwnMCP.mcpb";
     expect(connectReport({ state: "client_managed", destination: file, reason: "extension", step: { kind: "add", key: "OwnMCP", after: "Then start a new chat in Claude." } }, { client: "claude-desktop" })).toBe(
-      `Claude is not connected yet.\n\nOpen this file with Claude and select "Install":\n\n  ${file}\n\nIf Claude does not open it, open Settings in Claude, then Extensions, Advanced settings, "Install Extension", and select the file.\n\nThen start a new chat in Claude.`,
+      `Claude is not connected yet.\n\nOpen this file with Claude:\n\n  ${file}\n\nClaude asks if you want to install OwnMCP. It warns you about access to your computer and can ask twice. Select "Install" each time.\n\nIf Claude does not ask, open Settings in Claude, then "Desktop app", and select "Manage" next to "Extensions". Select "Advanced settings", then "Install extension", and choose the file.\n\nThen start a new chat in Claude.`,
     );
   });
 
@@ -116,7 +116,7 @@ describe("what the command line says about an undo", () => {
 
   test("says how to remove the extension that is still in the Claude app", () => {
     expect(undoReport({ state: "client_managed", destination, reason: "extension", step: { kind: "remove", key: "OwnMCP", after: "" } }, { client: "claude-desktop" })).toBe(
-      "Claude is disconnected from OwnMCP. It still has the extension OwnMCP.\n\nTo remove it, open Settings in Claude, then Extensions, and uninstall OwnMCP.",
+      `Claude is disconnected from OwnMCP. It still has the extension OwnMCP.\n\nTo remove it, open Settings in Claude, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`,
     );
   });
 
@@ -128,7 +128,7 @@ describe("what the command line says about an undo", () => {
       undoReport({ state: "client_managed", destination, reason: "shared_file", step, alsoLeft: "unreadable" }, { client: "claude-desktop" }),
       undoReport({ state: "unresolved", operation: "o", destination, observed: "own_fingerprint", step, alsoLeft: "changed" }, { client: "claude-desktop" }),
     ]).toEqual([
-      `${unsure("The entry for OwnMCP was changed, so OwnMCP left it as it is.")} It still has the extension OwnMCP.\n\nTo remove it, open Settings in Claude, then Extensions, and uninstall OwnMCP.`,
+      `${unsure("The entry for OwnMCP was changed, so OwnMCP left it as it is.")} It still has the extension OwnMCP.\n\nTo remove it, open Settings in Claude, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`,
       `${unsure("OwnMCP cannot read them, so the entry for OwnMCP may still be there.")} Its settings still have the entry for OwnMCP.\n\nRemove mcpServers.ownmcp from ${destination}.\n\nStart again.`,
       `${unsure("The entry for OwnMCP was changed, so OwnMCP left it as it is.")}\n\nThe last change of ${destination} did not finish. The file has the entry for OwnMCP.\n\nRun the same command again.`,
     ]);

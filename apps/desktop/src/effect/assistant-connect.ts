@@ -7,12 +7,12 @@ import { Html } from "effect/ui/html";
 import { mac } from "$lib/platform.ts";
 import { engine } from "$lib/shell.ts";
 import { wordOf } from "./account-state.ts";
-import { type LocalClientId, nameOf, programOf } from "./assistant-programs.ts";
+import { type LocalClientId, nameOf, offeredPrograms, programOf } from "./assistant-programs.ts";
 import { SiteLogo, Use, useOf } from "./assistant-sites.ts";
 import { connecting, failureText, places } from "./catalog.ts";
 import { ConnectAssistant, Connection, connectionChanges, ForgetConnection, HandBundle, isExtension, ShowBundle } from "./assistant-connect-run.ts";
 import { questionIn, type Row, rowsIn, type Screen, screenOf, Seen } from "./assistant-connect-screen.ts";
-import { allOf, card, copyLine, CopyTextButton, FoldBox, header, link, linkBox, statusLine, TextBox, textOf, untilArmed } from "./assistant-dialog.ts";
+import { allOf, anyOf, card, copyLine, CopyTextButton, FoldBox, header, link, linkBox, statusLine, TextBox, textOf, untilArmed } from "./assistant-dialog.ts";
 import { CopyText } from "./copy.ts";
 import { ProgramLogo } from "./logo.ts";
 import { failureLine, waitingOrFailure } from "./pages/lines.ts";
@@ -29,7 +29,7 @@ const copy = {
   about: "Choose the AI assistant you use.",
   found: "Found on this device",
   none: "OwnMCP did not find an assistant in the usual places.",
-  installFirst: "Install Claude Code or Codex, then return to this window.",
+  installFirst: (names: ReadonlyArray<string>) => `Install ${anyOf(names)}, then return to this window.`,
   connect: "Connect",
   connecting: "Connecting",
   connected: "Connected",
@@ -45,10 +45,15 @@ const copy = {
   add: (file: string) => `Copy the text and add it to ${file}. Leave everything else in the file as it is. If there is no such file yet, create it.`,
   notices: "OwnMCP notices when you are done.",
   install: (name: string) => `Install OwnMCP in ${name}`,
-  asks: (name: string) => `${name} opens and asks if you want to install OwnMCP. Select "Install" there.`,
+  asks: (name: string) => `${name} opens and asks if you want to install OwnMCP. It warns you about access to your computer and can ask twice. Select "Install" each time.`,
   unopened: (name: string) => `OwnMCP could not open ${name}. Install OwnMCP there with these steps.`,
   silentApp: (name: string) => `If ${name} does not ask`,
-  steps: (name: string) => [`Open ${name} and go to Settings.`, 'Select "Extensions", then "Advanced settings".', 'Select "Install Extension" and choose the file OwnMCP.mcpb.', 'Select "Install".'],
+  steps: (name: string) => [
+    `Open ${name}, sign in if it asks, and go to Settings.`,
+    'Select "Desktop app", then "Manage" next to "Extensions".',
+    'Select "Advanced settings", then "Install extension", and choose the file OwnMCP.mcpb.',
+    `Select "Install" each time ${name} asks.`,
+  ],
   openAgain: "Open again",
   showFile: "Show the file",
   added: (name: string) => `Added to ${name}`,
@@ -242,7 +247,7 @@ export const ConnectDialogNoDeps = Html.component({
               h.section.class("flex flex-col gap-2").attr("aria-labelledby", "found-assistants").children(h.h3.attr("id", "found-assistants").class("text-muted-foreground text-xs leading-4 font-medium").children(copy.found), h.ul.attr("role", "list").class(card).children(rows.map(rowOf))),
             ),
         seen !== null && rows.length === 0 ? statusLine(h, copy.none) : null,
-        seen !== null && rows.every(({ state }) => state === "refused") ? h.p.class("text-muted-foreground text-sm leading-5").children(copy.installFirst) : null,
+        seen !== null && rows.every(({ state }) => state === "refused") ? h.p.class("text-muted-foreground text-sm leading-5").children(copy.installFirst(offeredPrograms.map(({ name }) => name))) : null,
         refusal === null ? null : failureLine(h, refusal),
         waitingOrFailure(h, seen === null ? h.props.waiting : null, model.failure),
       ];

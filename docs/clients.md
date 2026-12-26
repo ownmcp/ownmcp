@@ -13,6 +13,7 @@ Known behaviour of the programs, measured on 24 December 2026:
 - `claude mcp remove` removes the entry that has the name when the command runs, whatever it holds. It took 50 to 600 ms. OwnMCP looks at the entry right before it, so an entry that takes the name in between is removed.
 - Claude Code keeps copies of its own settings file in the folder `~/.claude/backups`, the 5 newest. OwnMCP keeps none.
 - Codex writes `config.toml` with LF line ends and without a byte order mark, also when the file had CRLF or one before.
+- The Claude app 20.3155.1 on Windows shows the file of `client connect` with a warning about access to everything on the computer, and asks twice before it installs it. It has the extension under Settings, Desktop app, Extensions. This was measured on 26 December 2026. The installation on macOS and a read of an account in the Claude app are not tried yet.
 
 ## Claude, Desktop app
 
@@ -33,6 +34,7 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | 2026-12-26 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51887903880) | 19.39161.7 | Windows | not recorded | Desktop app | MSIX | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal | none |
 | 2026-12-26 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51888464992) | 19.39161.7 | Windows | not recorded | Desktop app | MSIX | not recorded | not recorded | not recorded | not recorded | settingsFile, made by the first start in `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc` | none |
 | 2026-12-26 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51902397343) | 19.39161.7 | Windows | not recorded | Desktop app | MSIX | not recorded | not recorded | not recorded | not recorded | settingsFile, kept in `%APPDATA%\Claude` at the first and the second start when an exe installation left that folder, also after the exe was removed | none |
+| 2026-12-26 | observed | 20.3155.1 | Windows | not recorded | Desktop app | the vendor's `Claude Setup.exe` | localStdio | not recorded | not recorded | the file of `client connect`, signed in to Claude | configuration, passed, Claude opened OwnMCP.mcpb, warned that the extension gets access to everything on the computer, asked twice, then showed it as enabled<br>attach, passed, Claude showed the extension as running<br>firstMethod, 2026-07-28, server/discover, after OwnMCP refused initialize<br>list, passed, Claude showed the 18 tools of OwnMCP | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 

@@ -394,7 +394,7 @@ test.describe("a connect that the person finishes", () => {
 test.describe("a connect of the Claude app", () => {
   const bundle = { state: "client_managed", destination: "/home/alex/OwnMCP.mcpb", reason: "extension", step: { kind: "add", key: "OwnMCP", after: "Then start a new chat in Claude." } } as const;
 
-  const steps = ["Open Claude and go to Settings.", 'Select "Extensions", then "Advanced settings".', 'Select "Install Extension" and choose the file OwnMCP.mcpb.', 'Select "Install".'];
+  const steps = ["Open Claude, sign in if it asks, and go to Settings.", 'Select "Desktop app", then "Manage" next to "Extensions".', 'Select "Advanced settings", then "Install extension", and choose the file OwnMCP.mcpb.', 'Select "Install" each time Claude asks.'];
 
   const open = async (page: Page, opensClaude: boolean) => {
     const shown = await openAssistants(page, { profiles: [assistant("claude-desktop", { disconnected: true })], grants: allowed("claude-desktop"), connects: bundle, opensClaude, path: "/assistant/claude-desktop" });
@@ -407,7 +407,7 @@ test.describe("a connect of the Claude app", () => {
 
   test("opens the file in Claude, opens it again on request, and notices the installation", async ({ page }) => {
     const { dialog, press } = await open(page, true);
-    await expect(dialog).toHaveAccessibleDescription('Claude opens and asks if you want to install OwnMCP. Select "Install" there. OwnMCP notices when you are done.');
+    await expect(dialog).toHaveAccessibleDescription('Claude opens and asks if you want to install OwnMCP. It warns you about access to your computer and can ask twice. Select "Install" each time. OwnMCP notices when you are done.');
     await expect(dialog.getByRole("listitem")).toHaveCount(0);
     expect(await calls(page)).toEqual(["claude_open"]);
     await press("Open again").click();
