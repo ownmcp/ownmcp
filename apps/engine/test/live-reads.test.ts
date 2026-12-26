@@ -253,7 +253,7 @@ describe("the watch over the commands to Chrome", () => {
     });
   });
 
-  test("during the sign-in the first answer to the check of the account that the recipe takes neither for signed in nor for signed out ends the run before a second request or page, an answer that never came does too, a page that Chrome took away does before its second load, and during a read the answer is left to the read", async () => {
+  test("during the sign-in the first answer to the check of the account that the recipe takes neither for signed in nor for signed out ends the run before a second request or page, an answer that never came does too, a page that Chrome took away does before its second load, the page that the engine opened before the window does not, and during a read the answer is left to the read", async () => {
     const recipe = siteRecipeWith({ "auth.errors": [{ status: 401, error: "SignedOut" }, { status: 403, error: "SignedOut" }, { status: 429, error: "SignedOut" }, { status: 999, error: "SignedOut" }], "auth.signedOut": [{ location: "/login" }], "auth.checkpoint": [{ location: "/challenge" }] });
     const origin = "http://127.0.0.1:8787";
     const page = { url: `${origin}/` };
@@ -265,6 +265,8 @@ describe("the watch over the commands to Chrome", () => {
         (_, expression) => (expression === probe.expression ? answer : answered([true, true, 200])),
         (call, happens, watch) =>
           Effect.gen(function* () {
+            yield* Effect.result(call("Page.navigate", { ...page }, "s-1"));
+            yield* Effect.result(call("Target.createTarget", { ...page, newWindow: true }));
             if (reads) watch.begin([404], new Set());
             const once = Effect.gen(function* () {
               yield* Effect.result(call("Page.navigate", page, "s-1"));

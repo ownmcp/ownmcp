@@ -269,7 +269,7 @@ export const makeWatch = (recipe: CompiledRecipe, print: Print, opensWithin = 60
             return Effect.andThen(open, Effect.acquireUseRelease(starts, () => known, () => ends));
           }
           if (method === "Page.navigate") {
-            const loads = Effect.sync(() => (isSigningIn && "url" in params ? check.loads(String(params.url)) : undefined));
+            const loads = Effect.sync(() => (isSigningIn && isWatching && "url" in params ? check.loads(String(params.url)) : undefined));
             return Effect.andThen(Effect.catch(chrome.call("Log.enable", {}, sessionId), () => unwatched), Effect.andThen(loads, Effect.andThen(open, passed)));
           }
           if (method !== "Runtime.evaluate") return Effect.andThen(Effect.sync(() => stop(`the engine sent Chrome the command ${method}, which this program does not know`)), open);
