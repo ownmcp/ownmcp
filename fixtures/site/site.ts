@@ -326,7 +326,15 @@ const streamed = (state: State) =>
 
 const bodyOf = (request: HttpServerRequest.HttpServerRequest) => Effect.orElseSucceed(request.text, () => "");
 
-const startPage = document("Fixture site", "<h1>Fixture site</h1>");
+const startPage = document(
+  "Test site",
+  `<h1>Test site</h1><p id="state"></p><script>
+fetch("/session").then(({ ok }) => {
+  document.querySelector("#state").textContent = ok ? "You are signed in as Ada." : "Signing you in as Ada.";
+  if (!ok) setTimeout(() => location.assign("/login/finish?account=a&lasting"), 2000);
+});
+</script>`,
+);
 
 const guidePage = (title: string, section: string, file: string) =>
   Effect.sync(() => document(title, `<section id="${section}">${Bun.markdown.html(readFileSync(new URL(`../../docs/guides/${file}`, import.meta.url), "utf8"))}</section>`));

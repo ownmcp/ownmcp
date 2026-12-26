@@ -32,7 +32,7 @@ export const shownPrograms: ReadonlyArray<ShownProgram> = programs.map((program)
   ...program,
   id: program.clients[0],
   name: nameOf({ id: program.clients[0] }),
-  offered: program.clients.some((client) => isOffered(qualifiedOperations, client, system)),
+  offered: program.clients.includes("claude-desktop") || program.clients.some((client) => isOffered(qualifiedOperations, client, system)),
 }));
 
 export const programOf = (client: LocalClientId): ShownProgram => shownPrograms.find(({ clients }) => clients.includes(client)) ?? { clients: [client], about: coding, refusal: null, id: client, name: nameOf({ id: client }), offered: false };
