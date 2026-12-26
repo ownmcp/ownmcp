@@ -311,20 +311,21 @@ describe("the watch over the commands to Chrome", () => {
   test("a page that Chrome could not load ends the run at once, in the window and beside it, and one that did not open in time ends the sign-in", async () => {
     const lost = answered([false, true, -1]);
     const evaluates = (contextId?: number) => sent(lost, ["Runtime.evaluate", contextId === undefined ? poll : { ...poll, contextId }], ["Runtime.evaluate", request]);
-    const waits = (reads: boolean) =>
+    const waits = (reads: boolean, asks = true) =>
       over(
         () => answered([true, true, 200]),
         (call, _, watch) => {
           if (reads) watch.begin([], new Set());
-          return Effect.result(call("Page.getNavigationHistory", {}, "s-1"));
+          const history = call("Page.getNavigationHistory", {}, "s-1");
+          return asks ? Effect.asVoid(Effect.result(history)) : Effect.void;
         },
       );
     const window = await over(() => lost, (call) => Effect.andThen(Effect.orDie(call("Target.createTarget", { url: site, newWindow: true })), Effect.sleep("250 millis")));
     const stopped = "a page of the site did not load";
-    expect({ beside: [await evaluates(), await evaluates(7)], window: window.stopped, slow: [(await waits(false)).stopped, (await waits(true)).stopped] }).toEqual({
+    expect({ beside: [await evaluates(), await evaluates(7)], window: window.stopped, slow: [(await waits(false)).stopped, (await waits(true)).stopped, (await waits(false, false)).stopped] }).toEqual({
       beside: [{ reached: [], stopped }, { reached: [], stopped }],
       window: stopped,
-      slow: ["a page of the site did not open in time", undefined],
+      slow: ["a page of the site did not open in time", undefined, undefined],
     });
   });
 

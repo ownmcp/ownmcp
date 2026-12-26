@@ -254,7 +254,7 @@ export const makeWatch = (recipe: CompiledRecipe, print: Print, opensWithin = 60
         ...chrome,
         call: (method, params = {}, sessionId, within) => {
           const passed = chrome.call(method, params, sessionId, within);
-          if (method === "Page.getNavigationHistory" && isSigningIn) stop("a page of the site did not open in time");
+          if (method === "Page.getNavigationHistory" && isSigningIn) return Effect.andThen(Effect.sync(() => stop("a page of the site did not open in time")), passed);
           if (runsNoScript.has(method)) return passed;
           const open = Effect.suspend(() => (stopped === undefined ? Effect.void : Effect.fail(new PipeEnded({ detail: "the run has ended" }))));
           if (method === "Target.createTarget") {
