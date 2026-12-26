@@ -420,7 +420,7 @@ test("--forget ends with an error before it deletes anything when the folder nam
   const keys = () => Object.fromEntries(readdirSync(path.join(keyring, "keys")).map((name) => [name, readFileSync(path.join(keyring, "keys", name)).toString("hex")]));
   const before = { keys: keys(), files: readdirSync(folder) };
   const lines: Array<string> = [];
-  const refusal = await forget(fixtureRecipe, folder, { keyring: credentials, app, platform: "linux", print: (line) => void lines.push(line) }).then(
+  const refusal = await forget(fixtureRecipe, folder, { keyring: credentials, app, print: (line) => void lines.push(line) }).then(
     () => "forgotten",
     (error: unknown) => (error instanceof Error ? error.message : "no error"),
   );

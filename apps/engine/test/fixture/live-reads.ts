@@ -55,7 +55,6 @@ const worldOf = async () => {
   const seams: Seams = {
     keyring: fileCredentials(keyring),
     app: path.join(home, "app"),
-    platform: process.platform === "darwin" ? "linux" : process.platform,
     print: (line) => void lines.push(line),
     browser: (root, instrument) => chromeBrowser(root, (account, chrome) => Effect.flatMap(Effect.flatMap(watch.instrument(account, chrome), keeping(heard)), (kept) => instrument(account, kept))),
     clock: time.clock,

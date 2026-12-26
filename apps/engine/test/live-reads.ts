@@ -369,7 +369,7 @@ export const liveReads = async ({ recipe, reads, target, account, watch, print, 
   return true;
 };
 
-export type Seams = { readonly keyring: Credentials["Service"]; readonly app: string; readonly platform: string; readonly print: Print; readonly browser?: (root: string, instrument: Instrument) => ReturnType<typeof chromeBrowser>; readonly clock?: ConnectOptions["clock"]; readonly wait?: Run["wait"] };
+export type Seams = { readonly keyring: Credentials["Service"]; readonly app: string; readonly print: Print; readonly browser?: (root: string, instrument: Instrument) => ReturnType<typeof chromeBrowser>; readonly clock?: ConnectOptions["clock"]; readonly wait?: Run["wait"] };
 
 export const reasonOf = (error: unknown) => {
   const tag: unknown = typeof error === "object" && error !== null ? Reflect.get(error, "_tag") : undefined;
@@ -378,7 +378,7 @@ export const reasonOf = (error: unknown) => {
 
 const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
 
-export const openEngine = async (recipe: CompiledRecipe, given: string, { keyring, app, platform, print, browser = chromeBrowser, clock }: Seams) => {
+export const openEngine = async (recipe: CompiledRecipe, given: string, { keyring, app, print, browser = chromeBrowser, clock }: Seams) => {
   const folder = openFolder(given, app);
   const watch = makeWatch(print);
   const endpointIn = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-live-socket-"));
@@ -386,7 +386,7 @@ export const openEngine = async (recipe: CompiledRecipe, given: string, { keyrin
     chromes: "installed",
     endpointIn,
     recipes: new Map([[recipe.document.id, recipe]]),
-    fixture: { credentials: ownKeys(folder, keyring), platform },
+    fixture: { credentials: ownKeys(folder, keyring) },
     ...(clock === undefined ? {} : { clock }),
   }).catch((error: unknown) => {
     rmSync(endpointIn, { recursive: true, force: true });
@@ -472,7 +472,6 @@ const started = async (args: ReadonlyArray<string>) => {
   const seams: Seams = {
     keyring: await Effect.runPromise(Effect.provide(Effect.map(Credentials, (held) => held), layerFor())),
     app: await Effect.runPromise(dataDirectory),
-    platform: process.platform,
     print: (line) => console.log(line),
   };
   if (file === undefined) return forget(recipe, folder, seams).then(() => true);
