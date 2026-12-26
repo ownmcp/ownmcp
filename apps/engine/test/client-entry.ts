@@ -21,11 +21,13 @@ export const launchIn = (text: string): readonly string[] => {
 
 const readBy = system === "linux" ? ["unzip", "-p"] : [system === "win32" ? path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "tar.exe") : "tar", "-xOf"];
 
-export const manifestIn = (file: string) => {
-  const { exitCode, stdout, stderr } = Bun.spawnSync([...readBy, file, "manifest.json"]);
+export const memberIn = (file: string, name: string) => {
+  const { exitCode, stdout, stderr } = Bun.spawnSync([...readBy, file, name]);
   if (exitCode !== 0) throw new Error(`The file does not open: ${stderr.toString()}`);
-  return stdout.toString();
+  return stdout;
 };
+
+export const manifestIn = (file: string) => memberIn(file, "manifest.json").toString();
 
 const launchInManifest = (text: string) => launchOf(fieldsOf(fieldsOf(JSON.parse(text))["server"])["mcp_config"]);
 

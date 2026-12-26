@@ -64,7 +64,7 @@ const connected = (result: Connected, { client }: typeof ConnectRequest.Type) =>
       return `${name} version ${result.build} cannot use OwnMCP yet, and no settings were changed. If a later version of ${name} adds support, run this command again after updating.`;
     case "client_managed": {
       const { step, destination, reason } = result;
-      if (reason === "extension") return paragraphs(`${name} is not connected yet.`, `Open this file with ${name} and select "Install":`, indented(destination), `If ${name} does not open it, open Settings in ${name}, then Extensions, Advanced settings, "Install Extension", and select the file.`, step.after);
+      if (reason === "extension") return paragraphs(`${name} is not connected yet.`, `Open this file with ${name}:`, indented(destination), `${name} asks if you want to install OwnMCP. It warns you about access to your computer and can ask twice. Select "Install" each time.`, `If ${name} does not ask, open Settings in ${name}, then "Desktop app", and select "Manage" next to "Extensions". Select "Advanced settings", then "Install extension", and choose the file.`, step.after);
       if (reason === "replacement") return paragraphs(standing(client, `${name} still has an older entry for OwnMCP.`), replacement(step, destination), step.after);
       return paragraphs(standing(client, `${name} is not connected yet.`), addition(step, destination), step.after);
     }
@@ -99,7 +99,7 @@ const undoing = (result: Disconnected, name: string) => {
     case "already_absent":
       return `${ended} ${result.destination} has no entry for OwnMCP.`;
     case "client_managed":
-      if (result.reason === "extension") return paragraphs(`${ended} It still has the extension OwnMCP.`, `To remove it, open Settings in ${name}, then Extensions, and uninstall OwnMCP.`);
+      if (result.reason === "extension") return paragraphs(`${ended} It still has the extension OwnMCP.`, `To remove it, open Settings in ${name}, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.`);
       return paragraphs(`${ended} Its settings still have the entry for OwnMCP.`, removal(result.step, result.destination), result.step.after);
     case "unresolved":
       if (result.observed === "foreign_entry") return paragraphs(toCheck(`The settings of ${name} have another entry with the name ownmcp. OwnMCP left it as it is.`, "starts OwnMCP with"), unfinished(result));
