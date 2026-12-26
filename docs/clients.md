@@ -151,7 +151,7 @@ Program `grok-build`, group "On this device", logo `packages/actions/logos/grok.
 
 The app offers no setup, because no observed row has a read of an account.
 
-Read on Code editor: unverified.
+Read on Code editor: not supported until it updates. An observed row opened on an earlier revision than 2026-07-28.
 Read on Cursor CLI: not supported until it updates. An observed row opened on an earlier revision than 2026-07-28.
 
 Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
@@ -164,6 +164,7 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568) | 3.36.4 | macOS | not recorded | Code editor | the vendor's disk image | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 3.36.4-1797985397 | Linux | not recorded | Code editor | the vendor's DEB | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | not recorded | Windows | not recorded | Code editor | WinGet | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
+| 2026-12-26 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51947913751) | 3.36.4-1797985397 | Linux | not recorded | Code editor | the vendor's DEB | localStdio | not recorded | not recorded | an entry by hand in `~/.cursor/mcp.json`, without a sign-in | firstMethod, 2025-11-25, initialize | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 

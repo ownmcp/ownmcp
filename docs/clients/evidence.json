@@ -1471,6 +1471,25 @@
         }
       },
       "features": {}
+    },
+    {
+      "client": "grok-build",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51947913751",
+      "observedOn": "2026-12-26",
+      "build": "3.36.4-1797985397",
+      "system": "linux",
+      "channel": "the vendor's DEB",
+      "route": "localStdio",
+      "scope": "personal",
+      "settings": "an entry by hand in `~/.cursor/mcp.json`, without a sign-in",
+      "observations": {
+        "firstMethod": {
+          "revision": "2025-11-25",
+          "detail": "initialize"
+        }
+      },
+      "features": {}
     }
   ]
 }

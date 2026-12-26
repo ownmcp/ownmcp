@@ -2,7 +2,7 @@ import type { ClassResult, DataDeletion, HeldCause } from "@ownmcp/contracts/acc
 import type { IntegrationList } from "@ownmcp/contracts/grant";
 import type { MissingStore, StorageRenewal, StoreContent, UsedLimit } from "@ownmcp/contracts/storage";
 import { DateTime } from "effect";
-import { type Connected, type ConnectRequest, type Disconnected, type LeftReason, localClients, type Step, type UndoRequest } from "./clients.ts";
+import { type Connected, type ConnectRequest, type Disconnected, editorRefusal, type LeftReason, localClients, type Step, type UndoRequest } from "./clients.ts";
 
 const plain = /^[\w@%+=:,./\\-]+$/u;
 
@@ -18,6 +18,8 @@ const indented = (text: string) =>
 const paragraphs = (...parts: ReadonlyArray<string>) => parts.join("\n\n");
 
 const nameOf = (client: string) => localClients.find(({ id }) => id === client)?.name ?? client;
+
+const standing = (client: string, sentence: string) => (client === "grok-build" ? `${sentence} ${editorRefusal}.` : sentence);
 
 export const commandLine = (command: ReadonlyArray<string>) => command.map(quoted).join(" ");
 
@@ -57,14 +59,14 @@ const connected = (result: Connected, { client }: typeof ConnectRequest.Type) =>
     case "already_registered":
       return `${name} is already connected through ${result.destination}.\n${result.next}`;
     case "already_configured":
-      return `${name} is already connected through ${result.destination}.`;
+      return standing(client, `${name} is already connected through ${result.destination}.`);
     case "not_supported":
       return `${name} version ${result.build} cannot use OwnMCP yet, and no settings were changed. If a later version of ${name} adds support, run this command again after updating.`;
     case "client_managed": {
       const { step, destination, reason } = result;
       if (reason === "extension") return paragraphs(`${name} is not connected yet.`, `Open this file with ${name} and select "Install":`, indented(destination), `If ${name} does not open it, open Settings in ${name}, then Extensions, Advanced settings, "Install Extension", and select the file.`, step.after);
-      if (reason === "replacement") return paragraphs(`${name} still has an older entry for OwnMCP.`, replacement(step, destination), step.after);
-      return paragraphs(`${name} is not connected yet.`, addition(step, destination), step.after);
+      if (reason === "replacement") return paragraphs(standing(client, `${name} still has an older entry for OwnMCP.`), replacement(step, destination), step.after);
+      return paragraphs(standing(client, `${name} is not connected yet.`), addition(step, destination), step.after);
     }
     case "unresolved":
       return unfinished(result);

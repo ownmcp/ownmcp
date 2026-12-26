@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
 import { checkLogo } from "../format/brand.ts";
-import { checkedSignalsIn, clients, Evidence, type EvidenceRow, httpRouteOf, isOffered, launchOf, type LocalClient, localClients, qualifiedBuilds, qualifiedIn, signalText, systems, verdictOf } from "./clients.ts";
+import { checkedSignalsIn, clients, editorRefusal, Evidence, type EvidenceRow, httpRouteOf, isOffered, launchOf, type LocalClient, localClients, qualifiedBuilds, qualifiedIn, signalText, systems, verdictOf } from "./clients.ts";
 import { clientsDocumentFile, qualifiedFile, readEvidence, renderClientsDocument, renderQualified, renderSignals, signalsFile } from "./clients-document.ts";
+import { connectReport } from "./reports.ts";
 
 const row = (client: EvidenceRow["client"], kind: EvidenceRow["class"], revision: string): EvidenceRow => ({
   client,
@@ -30,14 +31,15 @@ describe("the assistant program definitions", () => {
     ]);
   });
 
-  test("client connect refuses the assistants that the evidence calls not supported, each up to the build of its latest row, and no other", async () => {
+  test("client connect refuses the assistants that the evidence calls not supported, each up to the build of its latest row, says it for one without a readable version, and does so for no other", async () => {
     const { rows } = await readEvidence();
     const refused = localClients.flatMap(({ id, unsupported }: LocalClient) => (unsupported === undefined ? [] : [{ id, build: unsupported.through }]));
-    const seen = localClients.flatMap(({ id, surface }) => {
+    const told: ReadonlyArray<string> = localClients.flatMap(({ id }) => (connectReport({ state: "already_configured", destination: "/file" }, { client: id }).includes(`${editorRefusal}.`) ? [id] : []));
+    const seen = localClients.flatMap(({ id, surface, version }: LocalClient) => {
       const own = rows.filter((held) => held.client === id && (held.surface ?? surface) === surface && held.class === "observed");
-      return verdictOf(own) === "notSupported" ? [{ id, build: own.filter(({ observations }) => observations.firstMethod !== undefined).toSorted((left, right) => right.observedOn.localeCompare(left.observedOn))[0]?.build ?? "no build" }] : [];
+      return verdictOf(own) === "notSupported" ? [{ id, readable: version !== undefined, build: own.filter(({ observations }) => observations.firstMethod !== undefined).toSorted((left, right) => right.observedOn.localeCompare(left.observedOn))[0]?.build ?? "no build" }] : [];
     });
-    expect({ refused, any: refused.length > 0 }).toEqual({ refused: seen, any: true });
+    expect({ refused, told, any: refused.length > 0 }).toEqual({ refused: seen.flatMap(({ id, readable, build }) => (readable ? [{ id, build }] : [])), told: seen.flatMap(({ id, readable }) => (readable ? [] : [id])), any: true });
   });
 
   test("a read needs the release revision and a passing fixture read in one observed row", () => {
