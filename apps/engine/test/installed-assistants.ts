@@ -39,10 +39,10 @@ await script(async () => {
     await target.remove();
   });
   const unrelated = fs.realpathSync.native(scratch("unrelated"));
-  onFinish(async () => {
-    await endAll(target.shell);
-    await endAll(target.engine);
-  });
+  const endPackage = async () => {
+    for (const file of [target.command, target.stdio, target.shell, target.engine]) await endAll(file);
+  };
+  onFinish(endPackage);
   const installed = await target.install();
   if (installed.exitCode !== 0) throw new Error(`The install failed: ${shown(installed)}`);
   const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])));
@@ -85,15 +85,19 @@ await script(async () => {
     return codexLists(byHand);
   });
 
-  await endAll(target.shell);
-  await endAll(target.engine);
+  await endPackage();
   const root = path.parse(path.resolve(prefix)).root;
   const planted = windows ? await plant(root) : undefined;
   const searched = Object.keys(inherited).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
   const found = { ...homes(), [searched]: [path.resolve(prefix, ...(windows ? [] : ["bin"])), inherited[searched]].join(path.delimiter) };
   if (windows) {
-    Bun.spawn([target.shell, "--background"], { env: found, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-    await until(async () => (await processCount(target.engine)) === 1, 60_000, "The start of the engine");
+    const answersWithTheseSettings = async () => {
+      await endPackage();
+      const app = Bun.spawn([target.shell, "--background"], { env: found, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      await run([target.command, "status", "show"], { env: found, cwd: unrelated, timeoutMs: 60_000 });
+      return app.exitCode === null && (await processCount(target.shell)) === 1;
+    };
+    await until(answersWithTheseSettings, 120_000, "The start of the app with the settings of the test");
   }
 
   await row("the installed package adds itself through the released Claude Code, which then connects", async () => {
