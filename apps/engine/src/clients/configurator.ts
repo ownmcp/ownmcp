@@ -43,6 +43,8 @@ export const ClientConfigurator = Context.Reference<Effect.Effect<Configurator, 
 
 type Entry = { readonly [name: string]: Schema.Json };
 
+type Held = { readonly file: string; readonly reason: ManagedReason; readonly step: Step; readonly entry: Schema.Json | undefined };
+
 type Intended = { readonly launch: Launch; readonly entry: Entry; readonly fingerprint: string; readonly registered?: string | undefined };
 
 type Seen = { readonly _tag: "Absent"; readonly directory: boolean } | { readonly _tag: "File"; readonly fingerprint: string | undefined; readonly entry: Schema.Json | undefined; readonly others: Fingerprints; readonly noted: boolean; readonly form: Form; readonly digest: string; readonly generation: string | undefined };
@@ -290,30 +292,50 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const contentsIn = sharedContents(settings.contents);
 
-  const extensionsOf = (client: LocalClient) => {
-    const places: ReadonlyArray<Place> = client.systems[system].extensions ?? [];
-    return places.flatMap((place) => {
-      const folder = resolve(system, settings.surroundings, place);
-      return folder === undefined ? [] : [path.join(folder, extensionId, "manifest.json")];
-    });
+  const hasExtensions = (client: LocalClient) => client.systems[system].extensions !== undefined;
+
+  const entriesOf = (client: LocalClient, text: string): ReadonlyArray<Schema.Json | undefined> => {
+    const decoded = decodeLoosely(client.format, text.replace(/^\uFEFF/u, ""));
+    if (decoded._tag === "Invalid") return [undefined];
+    return decoded.entry === undefined ? [] : [decoded.entry];
   };
 
-  const extensionsIn = (client: LocalClient) =>
-    Effect.map(
-      Effect.forEach(extensionsOf(client), (file) => Effect.map(contentsIn(file), (contents) => ({ file, contents }))),
-      (read) => read.flatMap(({ file, contents }) => (contents._tag === "Absent" ? [] : [{ file, entry: contents._tag === "Present" ? launchIn(contents.text) : undefined }])),
+  const elsewhereIn = (client: LocalClient) => {
+    const readOnly: ReadonlyArray<Place> = client.systems[system].readOnly ?? [];
+    const extensions: ReadonlyArray<Place> = client.systems[system].extensions ?? [];
+    const at = (place: Place, ...names: ReadonlyArray<string>) => {
+      const found = resolve(system, settings.surroundings, place);
+      return found === undefined ? [] : [path.join(found, ...names)];
+    };
+    const read = (file: string, entriesIn: (text: string) => ReadonlyArray<Schema.Json | undefined>, managedBy: Pick<Held, "reason" | "step">) =>
+      Effect.map(contentsIn(file), (contents): ReadonlyArray<Held> => {
+        if (contents._tag === "Absent") return [];
+        return (contents._tag === "Present" ? entriesIn(contents.text) : [undefined]).map((entry) => ({ file, entry, ...managedBy }));
+      });
+    return Effect.map(
+      Effect.all([
+        ...readOnly.flatMap((place) => at(place)).map((file) => read(file, (text) => entriesOf(client, text), { reason: "shared_file", step: removeStep(client) })),
+        ...extensions.flatMap((place) => at(place, extensionId, "manifest.json")).map((file) => read(file, (text) => [launchIn(text)], { reason: "extension", step: removeExtension })),
+      ]),
+      (held) => held.flat(),
     );
+  };
 
-  const extensionIn = (client: LocalClient) =>
-    Effect.flatMap(extensionsIn(client), (held) => {
-      const own = held.find(({ entry }) => isOwn(entry));
-      return own === undefined && held.some(({ entry }) => entry === undefined) ? Effect.fail<CatalogError>({ _tag: "ConfigUnreadable" }) : Effect.succeed(own ?? held[0]);
+  const heldElsewhere = (client: LocalClient, isOurs: (entry: Schema.Json | undefined) => boolean) =>
+    Effect.flatMap(elsewhereIn(client), (held) => {
+      const ours = held.find(({ entry }) => isOurs(entry));
+      return ours === undefined && held.some(({ entry }) => entry === undefined) ? Effect.fail<CatalogError>({ _tag: "ConfigUnreadable" }) : Effect.succeed(ours ?? held[0]);
     });
 
   const profileOf = (entry: Schema.Json | undefined) => {
     if (settings.command === undefined || programIn(system, commandOf(entry)) !== programIn(system, settings.command)) return undefined;
     const named = argumentAfter(entry, "--client-profile") ?? defaultProfile;
     return isProfile(named) ? named : undefined;
+  };
+
+  const startsThis = (entry: Schema.Json | undefined) => {
+    const named = argumentAfter(entry, "--installation");
+    return profileOf(entry) !== undefined && (named === undefined || named === installation);
   };
 
   const settingsEntryIn = (client: LocalClient) =>
@@ -327,14 +349,14 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const profilesIn: Configurator["profilesIn"] = (client) =>
     Effect.gen(function* () {
       const written = yield* Effect.option(settingsEntryIn(client));
-      const held = yield* extensionsIn(client);
+      const held = yield* elsewhereIn(client);
       const named = [Option.getOrUndefined(written), ...held.map(({ entry }) => entry)].map(profileOf).filter((profile) => profile !== undefined);
       return { named: [...new Set(named)], unread: Option.isNone(written) || held.some(({ entry }) => entry === undefined) };
     });
 
   const throughExtension = (client: LocalClient, id: string, wanted: Intended, ready: Effect.Effect<void, CatalogError>): Effect.Effect<Connected, CatalogError> =>
     Effect.gen(function* () {
-      const held = (yield* extensionsIn(client)).find(({ entry }) => entry !== undefined && isServed(entry, wanted.launch));
+      const held = (yield* elsewhereIn(client)).find(({ entry }) => entry !== undefined && isServed(entry, wanted.launch));
       if (held !== undefined) return yield* settle(id, "already_configured", Effect.succeed({ state: "already_configured" as const, destination: held.file }));
       yield* observedBy(id, preparedBy(ready, wanted));
       const written = yield* writeBundle(settings.bundle, bundleOf(wanted.launch, system));
@@ -351,7 +373,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       if (contents._tag === "Unreadable") return unknownRegistration;
       const decoded = contents._tag === "Absent" ? undefined : decodeDocument(client.format, contents.text);
       if (decoded?._tag === "Invalid") return unknownRegistration;
-      const entry = decoded?.entry ?? (yield* extensionIn(client))?.entry;
+      const entry = decoded?.entry ?? (yield* heldElsewhere(client, isOwn))?.entry;
       if (entry === undefined) return { state: "absent" as const };
       const named = argumentAfter(entry, "--client-profile");
       if (isOwn(entry)) return isProfile(named) && (yield* admits(named)) ? { state: "valid" as const, profile: named } : { state: "changed" as const };
@@ -387,7 +409,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       }
       const vendor = yield* vendorFor(client, target.path);
       const present = seen._tag === "File" && seen.fingerprint !== undefined ? seen : undefined;
-      if (present === undefined && extensionsOf(client).length > 0) return yield* throughExtension(client, id, wanted, ready);
+      if (present === undefined && hasExtensions(client)) return yield* throughExtension(client, id, wanted, ready);
       if (vendor === undefined || (present !== undefined && (isSwitchedOff(present.entry) || (vendor.writer === "commands" && !isWhole(client, wanted, present))))) return yield* byHand(client, target.path, id, seen, wanted);
       return yield* throughVendor(client, vendor, planned, id, seen, wanted, ready);
     });
@@ -446,7 +468,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       const planned: Planned = { ...target, kind: "undo", program: client.id, installation, fingerprint: receipt?.fingerprint ?? "", target: command, receipt: receipt?.id };
       const id = yield* journal.claim(planned);
       yield* reached("undo:intent");
-      if (extensionsOf(client).length > 0) yield* dropBundle(settings.bundle);
+      if (hasExtensions(client)) yield* dropBundle(settings.bundle);
       const unreported = yield* observedBy(id, journal.unreported(target));
       if (unreported !== undefined) return yield* settle(id, "reported", Effect.succeed(unresolvedOf(unreported, removeStep(client))));
       const seen = yield* observedBy(id, look(client, target.path));
@@ -480,10 +502,10 @@ export const makeConfigurator = (settings: Settings): Configurator => {
     Effect.gen(function* () {
       const undone = yield* undoing(request);
       if (undone.state !== "removed" && undone.state !== "already_absent") return undone;
-      const held = yield* extensionIn(request.client);
+      const held = yield* heldElsewhere(request.client, startsThis);
       if (held === undefined) return undone;
-      if (!isOwn(held.entry)) return yield* Effect.fail<CatalogError>({ _tag: "ClientRegistrationChanged" });
-      return { ...managed(held.file, "extension", removeExtension), ...(undone.receipt === undefined ? {} : { receipt: undone.receipt }) };
+      if (!startsThis(held.entry)) return yield* Effect.fail<CatalogError>({ _tag: "ClientRegistrationChanged" });
+      return { ...managed(held.file, held.reason, held.step), ...(undone.receipt === undefined ? {} : { receipt: undone.receipt }) };
     });
 
   const reconcileVendor = (operation: Operation, client: LocalClient) =>

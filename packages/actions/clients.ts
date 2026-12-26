@@ -31,7 +31,7 @@ export type Variable = "CLAUDE_CONFIG_DIR" | "CODEX_HOME" | "GROK_HOME";
 
 export type Destination<S extends System = System> = { readonly at: Place<S>; readonly override?: { readonly variable: Variable; readonly file: string } };
 
-export type OsSetup<S extends System = System> = { readonly signals: ReadonlyArray<Signal<S>>; readonly destination: Destination<S>; readonly extensions?: ReadonlyArray<Place<S>> };
+export type OsSetup<S extends System = System> = { readonly signals: ReadonlyArray<Signal<S>>; readonly destination: Destination<S>; readonly readOnly?: ReadonlyArray<Place<S>>; readonly extensions?: ReadonlyArray<Place<S>> };
 
 const baseNames: { readonly [S in System]: { readonly [B in Base]?: string } } = {
   darwin: { home: "~", root: "" },
@@ -151,6 +151,7 @@ export const clients = [
           { kind: "executable", at: ["localAppData", "AnthropicClaude", "claude.exe"] },
         ],
         destination: { at: ["appData", "Claude", "claude_desktop_config.json"] },
+        readOnly: [["localAppData", "Claude-Data", "claude_pzs8sxrjxfjjc", "claude_desktop_config.json"]],
         extensions: [
           ["appData", "Claude", "Claude Extensions"],
           ["localAppData", "Claude-Data", "claude_pzs8sxrjxfjjc", "Claude Extensions"],
