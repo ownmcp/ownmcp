@@ -166,6 +166,20 @@ for (const refusal of [{ _tag: "OutcomeUnknown" }, { _tag: "StoreRefused" }] as 
   });
 }
 
+test("an assistant that is gone has a small letter inside a sentence and a capital in a heading", async ({ page }) => {
+  const person = { kind: "owner", face: "interface" } as const;
+  const gone = "k3v9x2";
+  await open(page, {
+    device: [
+      { id: "d-3", at: at(14, 12), by: person, action: "client group", target: gone, wanted: true, outcome: { kind: "observed", value: true } },
+      { id: "d-2", at: at(14, 0), by: person, action: "client grant", target: { entry: "stdio", profile: gone }, outcome: { kind: "saved" } },
+      { ...pause, by: { kind: "assistant", profile: gone } },
+    ],
+  });
+  await expect(headings(page)).toHaveText(["You, today", "An assistant that is no longer on this device, today"]);
+  await expect(rows(page).locator("p")).toHaveText(["Turned on “Change OwnMCP settings” for an assistant that is no longer on this device", "Changed what an assistant that is no longer on this device can use", "Paused the LinkedIn account"]);
+});
+
 test("an assistant has the name and the logo of its program, and one that is gone has no identifier", async ({ page }) => {
   const by = (profile: string) => ({ by: { entry: "stdio", profile } }) as const;
   await open(page, { writes: [write("w-4", at(14, 12), "committed", by("claude-code")), write("w-3", at(14, 0), "committed", by("codex-cli")), write("w-2", at(13, 0), "committed", by("chatgpt")), write("w-1", at(12, 0), "committed", by("k3v9x2"))] });

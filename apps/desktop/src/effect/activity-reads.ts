@@ -209,10 +209,11 @@ export const readActivity = ({ depths, further }: Reach): Effect.Effect<Known> =
     const sites: Known["sites"] = Object.fromEntries((yield* orNone(listSites)).map(({ integration, label, logo }) => [integration, { label, logo }]));
     const limited = settings.flatMap(({ account, read }) => (Result.isSuccess(read) && read.success.entries.some(({ setting }) => setting === "limit") ? [account] : []));
     const siteOf = (integration: string | null) => (integration === null ? null : (sites[integration]?.label ?? null));
-    const assistant = (id: string) => {
+    const assistantOr = (gone: string) => (id: string) => {
       const name = nameOf(Result.getOrElse(profiles, () => []).find((profile) => profile.id === id) ?? { id });
-      return name === id && Result.isSuccess(profiles) && !profiles.success.some((profile) => profile.id === id) ? activityCopy.goneAssistant : name;
+      return name === id && Result.isSuccess(profiles) && !profiles.success.some((profile) => profile.id === id) ? gone : name;
     };
+    const headingOf = assistantOr(activityCopy.goneAssistant.heading);
     const assistants = [
       ...written.flatMap(({ by }) => (by.entry === "stdio" ? [by.profile] : [])),
       ...settings.flatMap(({ read }) => (Result.isSuccess(read) ? read.success.entries : [])).flatMap(({ by }) => (by.kind === "assistant" ? [by.profile] : [])),
@@ -221,7 +222,7 @@ export const readActivity = ({ depths, further }: Reach): Effect.Effect<Known> =
     const names: Names = {
       site: siteOf,
       siteOf: (account) => siteOf(known.find(({ selector }) => selector === account)?.integration ?? written.find((write) => write.account === account)?.integration ?? null),
-      assistant,
+      assistant: assistantOr(activityCopy.goneAssistant.inSentence),
       program: (id) => nameOf({ id }),
       limit: yield* limitWords(limited),
     };
@@ -239,7 +240,7 @@ export const readActivity = ({ depths, further }: Reach): Effect.Effect<Known> =
       sources,
       accounts: Object.fromEntries(known.map(({ selector, label, integration, state }) => [selector, { label, integration, connected: removable(state) }])),
       sites,
-      callers: Object.fromEntries(assistants.map((id) => [profileKey(id), { id, name: assistant(id) }])),
+      callers: Object.fromEntries(assistants.map((id) => [profileKey(id), { id, name: headingOf(id) }])),
       unread: failures.map(({ error, failed }) => unreadOf(error, failed)),
       stuck: (Result.isSuccess(writes) && writes.success.stuck) || settings.some(({ read }) => Result.isSuccess(read) && read.success.stuck),
       since: journal.since,

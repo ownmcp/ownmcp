@@ -19,7 +19,7 @@ export type Told = { readonly sentence: string; readonly word: string | null; re
 
 export const activityCopy = {
   you: "You",
-  goneAssistant: "An assistant that is no longer on this device",
+  goneAssistant: { heading: "An assistant that is no longer on this device", inSentence: "an assistant that is no longer on this device" },
   goneAccount: "an account that is no longer on this device",
   running: "Running",
   unclear: "Unclear",
@@ -111,7 +111,7 @@ const signIn = ({ target, outcome }: Extract<DeviceAttempt, { readonly action: "
   const site = "integration" in target ? names.site(target.integration) : "account" in target ? names.siteOf(target.account) : null;
   const to = site === null ? "" : ` to ${site}`;
   if (outcome.kind === "returned" && outcome.state === "connected") return deed("Connected", "connect", accountOn(site));
-  if ("attempt" in target || (outcome.kind === "returned" && outcome.state === "cancelled")) return deed("Cancelled", "cancel", `a sign-in${to}`);
+  if ("attempt" in target) return deed("Cancelled", "cancel", `a sign-in${to}`);
   return deed("Started", "start", `a sign-in${to}`);
 };
 
@@ -144,9 +144,12 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
   }
 };
 
-const endOf = ({ action, outcome }: DeviceAttempt): string | null => {
+const endedUnstarted = (attempt: DeviceAttempt) => attempt.action === "account connect" && !("attempt" in attempt.target) && attempt.outcome.kind === "returned" && attempt.outcome.state === "cancelled";
+
+const endOf = (attempt: DeviceAttempt): string | null => {
+  const { action, outcome } = attempt;
   if (outcome.kind === "unknown" || (action === "client connect" && "state" in outcome && outcome.state === "unresolved")) return activityCopy.unclear;
-  if (outcome.kind === "failed" || outcome.kind === "refused") return activityCopy.unfinished;
+  if (outcome.kind === "failed" || outcome.kind === "refused" || endedUnstarted(attempt)) return activityCopy.unfinished;
   return ("held" in outcome && outcome.held.length > 0) || ("remaining" in outcome && outcome.remaining > 0) ? activityCopy.unfinished : null;
 };
 

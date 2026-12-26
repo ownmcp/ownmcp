@@ -70,6 +70,8 @@ describe("an action on this device", () => {
     [{ action: "account pause", target: "gone", outcome: { kind: "unknown" } }, "Tried to pause an account", "Unclear"],
     [{ action: "account connect", target: { integration: "linkedin" }, outcome: returned("connected") }, "Connected the LinkedIn account", null],
     [{ action: "account connect", target: { integration: "linkedin" }, outcome: returned("waiting") }, "Started a sign-in to LinkedIn", null],
+    [{ action: "account connect", by: { kind: "assistant", profile: "claude" }, target: { integration: "linkedin" }, outcome: returned("cancelled") }, "Tried to start a sign-in to LinkedIn", "Did not finish"],
+    [{ action: "account connect", by: { kind: "assistant", profile: "claude" }, target: { account: "alex" }, outcome: returned("cancelled") }, "Tried to start a sign-in to LinkedIn", "Did not finish"],
     [{ action: "account connect", target: { attempt: "a-1" }, outcome: returned("cancelled") }, "Cancelled a sign-in", null],
     [{ action: "account delete-data", target: "alex", asked: ["mirror"], outcome: { ...returned("deleting"), held: ["mirror"] } }, "Tried to delete the data of the LinkedIn account", "Did not finish"],
     [{ action: "client group", target: "chatgpt", wanted: true, outcome: { kind: "observed", value: true } }, "Turned on “Change OwnMCP settings” for ChatGPT", null],
