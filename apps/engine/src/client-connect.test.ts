@@ -7,7 +7,7 @@ import type { Grant } from "@ownmcp/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Schedule, Schema } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { configuratorIn, definition, destinationIn, installationOf, installVendor, type Options, prepareDirectory, type Root, rootIn, vendorCalls } from "../test/configurator-fixture.ts";
+import { claudeOn, configuratorIn, definition, destinationIn, installationOf, installExtension, installVendor, type Options, prepareDirectory, readOnlySettingsIn, type Root, rootIn, vendorCalls } from "../test/configurator-fixture.ts";
 import { noEdit } from "../test/grants.ts";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
@@ -16,6 +16,7 @@ import { ClientConfigurator, type Configurator, type Point } from "./clients/con
 import { unsupportedBy } from "./clients/layer.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
 import { type ActionCaller, actingAs, closedGrant, type Entries, freshGrant, layerProfiles, owner, Profiles, stdio } from "./profiles.ts";
+import { system } from "./system.ts";
 
 const store = () => path.join(scratch("client-connect"), "profiles.json");
 
@@ -28,7 +29,7 @@ const answered = <A, E>(file: string, configurator: Configurator, program: (clie
 const served = async <A, E>(file: string, program: (client: Client) => Effect.Effect<A, E>, entries: Entries = {}, caller: ActionCaller = owner) => {
   const launched: [string, string][] = [];
   const configurator: Configurator = {
-    profileIn: ({ id }) => Effect.succeed(entries[id]),
+    profilesIn: ({ id }) => Effect.succeed({ named: entries[id] ?? [], unread: false }),
     registration: () => Effect.succeed({ state: "unknown" }),
     connect: ({ client, profile, ready = Effect.void }) => Effect.as(ready, (launched.push([client.id, profile]), { state: "already_configured" as const, destination: "" })),
     undo: () => Effect.succeed({ state: "already_absent", destination: "" }),
@@ -146,9 +147,10 @@ describe("client connect", () => {
   const connectsAs = (client: Client, id: "claude-code" | "codex-cli" | "codex-desktop" | "grok-build", profile?: string) => client["client connect"]({ client: id, ...(profile === undefined ? {} : { profile }) });
 
   test.each([
-    ["the entry names a profile that nobody has", "ghost", ["claude-code", "work"]],
-    ["the entry names no profile", undefined, ["claude-code", "work"]],
-    ["the entry names a profile that no assistant got", "default", ["default", "claude-code", "work"]],
+    ["the entry names a profile that nobody has", ["ghost"], ["claude-code", "work"]],
+    ["the entry names no profile", [], ["claude-code", "work"]],
+    ["the entry names a profile that no assistant got", ["default"], ["default", "claude-code", "work"]],
+    ["one of two entries names a profile that no assistant got", ["work", "default"], ["default", "claude-code", "work"]],
   ])("an undo ends every profile the assistant got since its last undo when %s", async (_, inEntry, ended) => {
     const { answer } = await served(
       store(),
@@ -177,7 +179,7 @@ describe("client connect", () => {
           const { alsoDisconnected } = yield* client["client undo"]({ client: "claude-code", others: true });
           return { refused, before, alsoDisconnected, ended: yield* endedIn(client) };
         }),
-      { "claude-code": "codex-cli" },
+      { "claude-code": ["codex-cli"] },
     );
     expect(answer).toEqual({
       refused: expect.objectContaining({ _tag: "InputInvalid", paths: ["/others"], alsoEnds: ["codex-cli"], details: [{ origin: "core", text: expect.stringContaining("Codex (codex-cli)") }] }),
@@ -205,6 +207,164 @@ describe("client connect", () => {
     ]);
   });
 
+  test("an undo ends the profile of every extension in the Claude app, and says that one is left after the settings entry is gone", async () => {
+    const where = rootIn("two-entries");
+    const claude = definition("claude-desktop");
+    const options: Options = { on: claudeOn, qualified: false };
+    const launch = (profile: string) => ({ command: where.command, args: ["--client-profile", profile, "--installation", installationOf(where)] });
+    fs.writeFileSync(
+      path.join(where.data, "profiles.json"),
+      JSON.stringify({ profiles: ["default", "work", "private"].map((id) => ({ id, desktopControl: true })), chosen: { "claude-desktop": "work" }, connected: { "claude-desktop": ["work"] } }),
+    );
+    const installed = installExtension(where, JSON.stringify({ server: { mcp_config: launch("private") } }));
+    const file = destinationIn(where, claude, claudeOn);
+    prepareDirectory(where, claude, claudeOn);
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { ownmcp: launch("work") } }));
+    const seen = await onDevice(
+      where,
+      (client) =>
+        Effect.gen(function* () {
+          const first = yield* client["client undo"]({ client: "claude-desktop" });
+          const ended = yield* endedIn(client);
+          fs.writeFileSync(file, "{}");
+          return { first, ended, second: yield* client["client undo"]({ client: "claude-desktop" }) };
+        }),
+      undefined,
+      options,
+    );
+    expect(seen).toEqual({
+      first: expect.objectContaining({ state: "client_managed", reason: "shared_file", destination: file, closedProfile: "private" }),
+      ended: ["work", "private"],
+      second: expect.objectContaining({ state: "client_managed", reason: "extension", destination: installed }),
+    });
+  });
+
+  describe.skipIf(system !== "win32")("the settings file of the Claude app from the MSIX", () => {
+    const claude = definition("claude-desktop");
+    const options: Options = { on: claudeOn, qualified: false };
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString();
+    const own = "claude-desktop";
+
+    type Hand = { readonly profile?: string; readonly program?: string; readonly text?: string };
+
+    const prepared = (label: string, { exe, msix, used = true }: { readonly exe?: Hand; readonly msix?: Hand; readonly used?: boolean }) => {
+      const where = rootIn(label);
+      const [read = ""] = readOnlySettingsIn(where);
+      const written = destinationIn(where, claude, claudeOn);
+      const textOf = ({ profile, program = where.command, text }: Hand) =>
+        text ?? `\uFEFF{\n  // by hand\n  "mcpServers": ${JSON.stringify({ other: { command: "other" }, ownmcp: { command: program, args: [...(profile === undefined ? [] : ["--client-profile", profile]), "--installation", installationOf(where)] } })}\n}`;
+      for (const [file, hand] of [[written, exe], [read, msix]] as const) {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        if (hand !== undefined) fs.writeFileSync(file, file === read ? textOf(hand) : textOf(hand).replace(/^\uFEFF|  \/\/ by hand\n/gu, ""));
+      }
+      const seen = (id: string) => ({ id, desktopControl: true, ...(used || id === own ? { label: "claude-ai", usedAt: yesterday } : {}) });
+      fs.writeFileSync(path.join(where.data, "profiles.json"), JSON.stringify({ profiles: ["default", "work", own].map(seen), chosen: { [own]: own }, connected: { [own]: [own] } }));
+      const before = fs.existsSync(read) ? fs.readFileSync(read) : undefined;
+      const untouched = () => ({
+        same: before !== undefined && fs.readFileSync(read).equals(before),
+        beside: fs.readdirSync(path.dirname(read)),
+        recorded: ["roaming", "Claude-Data"].filter((folder) => fs.readdirSync(where.data).some((name) => name.startsWith("clients.sqlite") && fs.readFileSync(path.join(where.data, name)).includes(folder))),
+      });
+      return { where, read, written, untouched };
+    };
+
+    const kept = { same: true, beside: ["claude_desktop_config.json"], recorded: ["roaming"] };
+
+    const undoOf = (client: Client) => Effect.all({ answer: client["client undo"]({ client: "claude-desktop" }), ended: endedIn(client) });
+
+    const left = (file: string) => ({ state: "client_managed", reason: "shared_file", destination: file, step: expect.objectContaining({ kind: "remove", key: "mcpServers.ownmcp" }) });
+
+    test.each([
+      ["another profile", { profile: "work" }, true, "work"],
+      ["no profile, and the default was used yesterday", {}, true, "default"],
+      ["no profile, and the default was never used", {}, false, "default"],
+    ] as const)("an undo ends the profile of an entry by hand that names %s, and names the file without touching it", async (_, msix, used, ended) => {
+      const { where, read, untouched } = prepared("msix-hand", { msix, used });
+      const seen = await onDevice(where, undoOf, undefined, options);
+      expect({ ...seen, ...untouched() }).toEqual({ answer: expect.objectContaining({ ...left(read), closedProfile: ended }), ended: expect.arrayContaining([own, ended]), ...kept });
+      expect(seen.ended).toHaveLength(2);
+    });
+
+    test("an undo ends both profiles when both files have an entry, and names one after the other", async () => {
+      const { where, read, written, untouched } = prepared("msix-both", { exe: { profile: "work" }, msix: { profile: "default" } });
+      const seen = await onDevice(
+        where,
+        (client) =>
+          Effect.gen(function* () {
+            const first = yield* undoOf(client);
+            fs.writeFileSync(written, "{}");
+            return { first, second: yield* client["client undo"]({ client: "claude-desktop" }) };
+          }),
+        undefined,
+        options,
+      );
+      expect({ ...seen, ...untouched() }).toEqual({ first: { answer: expect.objectContaining(left(written)), ended: ["default", "work", own] }, second: expect.objectContaining(left(read)), ...kept });
+    });
+
+    test.each([
+      ["that OwnMCP cannot read", { text: "{" }, "unreadable"],
+      ["whose entry starts another program", { profile: "work", program: "C:\\other.exe" }, "changed"],
+    ] as const)("an undo ends no profile for a file %s, and says that an entry may be left", async (_, msix, reason) => {
+      const { where, untouched } = prepared("msix-foreign", { msix });
+      const seen = await onDevice(where, undoOf, undefined, options);
+      expect({ ...seen, ...untouched() }).toEqual({ answer: expect.objectContaining({ state: "entry_left", reason }), ended: [own], ...kept });
+    });
+
+    const twice = (where: Root) => {
+      const launch = (profile: string) => JSON.stringify({ command: where.command, args: ["--client-profile", profile, "--installation", installationOf(where)] });
+      return `{"mcpServers":{"ownmcp":${launch(own)},"ownmcp":${launch("work")}}}`;
+    };
+
+    const throughCmd = (where: Root) => JSON.stringify({ mcpServers: { ownmcp: { command: "cmd", args: ["/c", where.command, "--client-profile", "work"] } } });
+
+    test.each([
+      ["our extension stands beside an entry by hand that is there twice", "extension", twice, "unreadable"],
+      ["our extension stands beside an entry by hand that starts OwnMCP through cmd", "extension", throughCmd, "changed"],
+      ["our entry in the other file stands beside an entry by hand that is there twice", "shared_file", twice, "unreadable"],
+    ] as const)("an undo keeps its step and says that access may be left when %s", async (_, reason, textIn, alsoLeft) => {
+      const { where, read, written, untouched } = prepared("msix-beside", { msix: { text: "" }, ...(reason === "shared_file" ? { exe: { profile: own } } : {}) });
+      fs.writeFileSync(read, textIn(where));
+      const before = fs.readFileSync(read);
+      const destination = reason === "extension" ? installExtension(where, JSON.stringify({ server: { mcp_config: { command: where.command, args: ["--client-profile", own, "--installation", installationOf(where)] } } })) : written;
+      const { answer, ended } = await onDevice(where, undoOf, undefined, options);
+      expect({ answer, ended, same: fs.readFileSync(read).equals(before), recorded: untouched().recorded }).toEqual({
+        answer: expect.objectContaining({ state: "client_managed", reason, destination, step: expect.objectContaining({ kind: "remove" }), alsoLeft }),
+        ended: [own],
+        same: true,
+        recorded: ["roaming"],
+      });
+    });
+
+    test("a connect asks before it gives the closed profile of an entry by hand back, names a file it cannot read, and touches neither", async () => {
+      const { where, read, untouched } = prepared("msix-connect", { msix: { profile: "work" } });
+      const connects = (client: Client, others: boolean) => client["client connect"]({ client: "codex-cli", profile: "work", others });
+      const seen = await onDevice(
+        where,
+        (client) =>
+          Effect.gen(function* () {
+            yield* client["client undo"]({ client: "claude-desktop" });
+            const refused = yield* Effect.flip(connects(client, false));
+            const same = untouched();
+            fs.writeFileSync(read, "{");
+            return { refused, same, unread: yield* Effect.flip(connects(client, false)) };
+          }),
+        undefined,
+        options,
+      );
+      expect(seen).toEqual({
+        refused: expect.objectContaining({ paths: ["/others"], profile: { id: "work", returning: [own], unread: [] } }),
+        same: kept,
+        unread: expect.objectContaining({ paths: ["/others"], profile: { id: "work", returning: [], unread: [own] } }),
+      });
+    });
+
+    test("a connect of the Claude app finds an entry by hand that is right, and leaves the file as it is", async () => {
+      const { where, read, untouched } = prepared("msix-again", { msix: { profile: own } });
+      const answer = await onDevice(where, (client) => client["client connect"]({ client: "claude-desktop" }), undefined, options);
+      expect({ answer, ...untouched() }).toEqual({ answer: expect.objectContaining({ state: "already_configured", destination: read }), ...kept });
+    });
+  });
+
   test("an undo names an assistant that moved to another profile while its settings still name this one", async () => {
     const { answer } = await served(
       store(),
@@ -215,7 +375,7 @@ describe("client connect", () => {
           yield* connectsAs(client, "codex-cli", "private");
           return { refused: yield* Effect.flip(client["client undo"]({ client: "claude-code" })), ended: yield* endedIn(client) };
         }),
-      { "claude-code": "work", "codex-cli": "work" },
+      { "claude-code": ["work"], "codex-cli": ["work"] },
     );
     expect(answer).toEqual({ refused: expect.objectContaining({ paths: ["/others"], alsoEnds: ["codex-cli"], details: [{ origin: "core", text: expect.stringContaining("Codex (codex-cli)") }] }), ended: [] });
   });
@@ -240,7 +400,7 @@ describe("client connect", () => {
           const again = yield* client["client connect"]({ client: "codex-cli", profile: "work", others: true });
           return { shared: shared.state, refused, before, again, after: yield* endedIn(client) };
         }),
-      { "claude-code": "work" },
+      { "claude-code": ["work"] },
     );
     expect(answer).toEqual({
       shared: "already_configured",
@@ -307,7 +467,7 @@ describe("client connect", () => {
           yield* connectsAs(client, "claude-code");
           return yield* endedIn(client);
         }),
-      { "claude-code": "work", "codex-cli": "codex-cli" },
+      { "claude-code": ["work"], "codex-cli": ["codex-cli"] },
     );
     expect(answer).toEqual([]);
   });

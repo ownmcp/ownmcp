@@ -1,13 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
-import { type LocalClient, localClients, type System } from "@ownmcp/actions/clients";
+import { type LocalClient, localClients, type Place, type System } from "@ownmcp/actions/clients";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Effect, Result } from "effect";
 import { type Configurator, makeConfigurator, type Point, type Settings } from "../src/clients/configurator.ts";
+import { bundleIn, extensionId } from "../src/clients/bundle.ts";
 import { installationIn } from "../src/clients/installation.ts";
 import { copiesOf, journalIn, osUserOf } from "../src/clients/layer.ts";
 import { openJournal } from "../src/clients/journal.ts";
-import { destinationOf, type Surroundings } from "../src/clients/places.ts";
+import { destinationOf, resolve, type Surroundings } from "../src/clients/places.ts";
 import { writerIn } from "../src/clients/programs.ts";
 import { system } from "../src/system.ts";
 import { scratch } from "./harness.ts";
@@ -44,8 +45,8 @@ export const rootIn = (label: string, variables: (root: string) => Variables = (
   return rootAt(root, variables(root));
 };
 
-export const destinationIn = (where: Root, client: LocalClient) => {
-  const destination = destinationOf(client, system, where.surroundings);
+export const destinationIn = (where: Root, client: LocalClient, on = system) => {
+  const destination = destinationOf(client, on, where.surroundings);
   if (destination === undefined) throw new Error(`No destination for ${client.id}.`);
   return destination;
 };
@@ -56,7 +57,24 @@ export const definition = (id: LocalClient["id"]) => {
   return found;
 };
 
-export const prepareDirectory = (where: Root, client: LocalClient) => made(path.dirname(destinationIn(where, client)));
+export const claudeOn: System = system === "win32" ? "win32" : "darwin";
+
+const claudeApp: LocalClient = definition("claude-desktop");
+
+export const extensionPlaces: ReadonlyArray<Place> = claudeApp.systems[claudeOn].extensions ?? [];
+
+const readOnlyPlaces: ReadonlyArray<Place> = claudeApp.systems[claudeOn].readOnly ?? [];
+
+export const readOnlySettingsIn = (where: Root) => readOnlyPlaces.flatMap((place) => resolve(claudeOn, where.surroundings, place) ?? []);
+
+export const installExtension = (where: Root, manifest: string, index = 0) => {
+  const file = path.join(resolve(claudeOn, where.surroundings, extensionPlaces[index] ?? ["home"]) ?? "", extensionId, "manifest.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, manifest);
+  return file;
+};
+
+export const prepareDirectory = (where: Root, client: LocalClient, on = system) => made(path.dirname(destinationIn(where, client, on)));
 
 const vendorPrograms = { "claude-code": { program: "claude", build: "2.1.358" }, "codex-cli": { program: "codex", build: "0.180.0" } } as const;
 
@@ -93,6 +111,7 @@ export const configuratorIn = (where: Root, options: Options = {}) =>
       qualifies: options.qualifies ?? (() => Effect.succeed(options.qualified ?? true)),
       write: writerIn((client) => copiesOf(options.on ?? system, where.surroundings, client), environmentOf(where)),
       answers: options.answers ?? (() => Effect.succeed(true)),
+      bundle: bundleIn(where.data),
       ...(options.vendorWait === undefined ? {} : { vendorWait: options.vendorWait }),
       ...(options.reached === undefined ? {} : { reached: options.reached }),
       ...(options.contents === undefined ? {} : { contents: options.contents }),

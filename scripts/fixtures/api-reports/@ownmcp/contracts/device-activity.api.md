@@ -98,7 +98,7 @@ export const ConnectAttempt: Schema.Struct<{
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly state: Schema.Literal<"client_managed">;
-        readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement"]>;
+        readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement", "extension"]>;
         readonly kind: Schema.Literal<"returned">;
     }>]>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;
@@ -222,7 +222,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly state: Schema.Literal<"client_managed">;
-        readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement"]>;
+        readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement", "extension"]>;
         readonly kind: Schema.Literal<"returned">;
     }>]>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;
@@ -247,7 +247,7 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly state: Schema.Literal<"client_managed">;
-        readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement"]>;
+        readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement", "extension"]>;
         readonly kind: Schema.Literal<"returned">;
     }>]>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;
@@ -506,7 +506,7 @@ export const DeviceAttempts: Schema.Struct<{
             readonly kind: Schema.Literal<"returned">;
         }>, Schema.Struct<{
             readonly state: Schema.Literal<"client_managed">;
-            readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement"]>;
+            readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement", "extension"]>;
             readonly kind: Schema.Literal<"returned">;
         }>]>, Schema.Struct<{
             readonly kind: Schema.Literal<"failed">;
@@ -531,7 +531,7 @@ export const DeviceAttempts: Schema.Struct<{
             readonly kind: Schema.Literal<"returned">;
         }>, Schema.Struct<{
             readonly state: Schema.Literal<"client_managed">;
-            readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement"]>;
+            readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement", "extension"]>;
             readonly kind: Schema.Literal<"returned">;
         }>]>, Schema.Struct<{
             readonly kind: Schema.Literal<"failed">;
@@ -905,7 +905,7 @@ export const UndoAttempt: Schema.Struct<{
         readonly kind: Schema.Literal<"returned">;
     }>, Schema.Struct<{
         readonly state: Schema.Literal<"client_managed">;
-        readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement"]>;
+        readonly reason: Schema.Literals<readonly ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement", "extension"]>;
         readonly kind: Schema.Literal<"returned">;
     }>]>, Schema.Struct<{
         readonly kind: Schema.Literal<"failed">;

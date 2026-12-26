@@ -12,6 +12,8 @@ macro_rules! with_commands {
             rpc_send,
             rpc_close,
             engine_front,
+            claude_open,
+            claude_show,
             update_check,
             update_apply
         )

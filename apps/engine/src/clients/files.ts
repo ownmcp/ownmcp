@@ -86,7 +86,7 @@ export const asideOf = (file: string, operation: string) => path.join(path.dirna
 
 type Failure = StorageFull | { readonly _tag: "Failed" };
 
-const failureAt = (file: string, error: unknown): Failure => fullOf(path.dirname(file), path.dirname(file), error) ?? { _tag: "Failed" };
+export const failureAt = (file: string, error: unknown): Failure => fullOf(path.dirname(file), path.dirname(file), error) ?? { _tag: "Failed" };
 
 export type Staged = { readonly _tag: "Staged"; readonly generation: string } | { readonly _tag: "Refused" } | Failure;
 
