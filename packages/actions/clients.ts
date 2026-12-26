@@ -31,7 +31,7 @@ export type Variable = "CLAUDE_CONFIG_DIR" | "CODEX_HOME" | "GROK_HOME";
 
 export type Destination<S extends System = System> = { readonly at: Place<S>; readonly override?: { readonly variable: Variable; readonly file: string } };
 
-export type OsSetup<S extends System = System> = { readonly signals: ReadonlyArray<Signal<S>>; readonly destination: Destination<S> };
+export type OsSetup<S extends System = System> = { readonly signals: ReadonlyArray<Signal<S>>; readonly destination: Destination<S>; readonly extensions?: ReadonlyArray<Place<S>> };
 
 const baseNames: { readonly [S in System]: { readonly [B in Base]?: string } } = {
   darwin: { home: "~", root: "" },
@@ -136,7 +136,11 @@ export const clients = [
     entries: { stdio: commandAndArgs },
     after: "Quit Claude completely, then open it again.",
     systems: {
-      darwin: { signals: bundles("Claude.app"), destination: { at: ["home", "Library", "Application Support", "Claude", "claude_desktop_config.json"] } },
+      darwin: {
+        signals: bundles("Claude.app"),
+        destination: { at: ["home", "Library", "Application Support", "Claude", "claude_desktop_config.json"] },
+        extensions: [["home", "Library", "Application Support", "Claude", "Claude Extensions"]],
+      },
       linux: {
         signals: [{ kind: "executable", at: ["root", "usr", "bin", "claude-desktop"] }, { kind: "loginPath", name: "claude-desktop" }],
         destination: { at: ["home", ".config", "Claude", "claude_desktop_config.json"] },
@@ -147,6 +151,10 @@ export const clients = [
           { kind: "executable", at: ["localAppData", "AnthropicClaude", "claude.exe"] },
         ],
         destination: { at: ["appData", "Claude", "claude_desktop_config.json"] },
+        extensions: [
+          ["appData", "Claude", "Claude Extensions"],
+          ["localAppData", "Claude-Data", "claude_pzs8sxrjxfjjc", "Claude Extensions"],
+        ],
       },
     },
   },
@@ -487,7 +495,7 @@ export const observedKinds = ["absent", "own_fingerprint", "foreign_entry", "unr
 
 export type ObservedKind = (typeof observedKinds)[number];
 
-export const managedReasons = ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement"] as const;
+export const managedReasons = ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement", "extension"] as const;
 
 export type ManagedReason = (typeof managedReasons)[number];
 

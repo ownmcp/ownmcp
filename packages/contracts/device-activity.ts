@@ -44,7 +44,7 @@ export const GrantAttempt = Schema.Struct({ ...attemptFields, action: Schema.Lit
 
 const returned = { kind: Schema.Literal("returned") };
 
-const Managed = Schema.Struct({ ...returned, state: Schema.Literal("client_managed"), reason: Schema.Literals(["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement"]) });
+const Managed = Schema.Struct({ ...returned, state: Schema.Literal("client_managed"), reason: Schema.Literals(["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement", "extension"]) });
 
 const stateOf = <const States extends ReadonlyArray<string>>(states: States) => Schema.Union([Schema.Struct({ ...returned, state: Schema.Literals(states) }), Managed]);
 

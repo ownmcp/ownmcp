@@ -20,7 +20,7 @@ export const screenOf = (disconnection: Disconnection | null): Screen => {
   return before === null ? { ...now, kind: "ask" } : { ...now, kind: "ended", result: before };
 };
 
-type Entry = "there" | "maybe" | "other" | "changed" | "unreadable" | "failed";
+type Entry = "there" | "extension" | "maybe" | "other" | "changed" | "unreadable" | "failed";
 
 export type Left = { readonly entry: Entry; readonly step: { readonly step: Step; readonly destination: string } | null; readonly again: boolean };
 
@@ -36,7 +36,7 @@ export const leftIn = (result: Disconnected): Left | null => {
     case "already_absent":
       return null;
     case "client_managed":
-      return { entry: "there", step: { step: result.step, destination: result.destination }, again: false };
+      return { entry: result.reason === "extension" ? "extension" : "there", step: { step: result.step, destination: result.destination }, again: false };
     case "unresolved":
       return { entry: seenAs[result.observed], step: null, again: true };
     case "entry_left":

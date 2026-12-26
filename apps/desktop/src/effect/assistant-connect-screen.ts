@@ -3,7 +3,7 @@ import type { ClosedProfile } from "@ownmcp/contracts/profile";
 import { Schema } from "effect";
 import { type LocalClientId, programOf, type ShownProgram, shownPrograms } from "./assistant-programs.ts";
 import { ListedProfile } from "./assistant-state.ts";
-import { type Connection, usesOf } from "./assistant-connect-run.ts";
+import { type Connection, isExtension, usesOf } from "./assistant-connect-run.ts";
 
 export const Seen = Schema.Struct({ found: Schema.Array(Detected), profiles: Schema.Array(ListedProfile), setup: Setup.fields.clients });
 
@@ -58,5 +58,5 @@ export const screenOf = (connection: Connection | null, seen: Seen | null, now: 
   if (!shared && uses.answeredAt > before.answeredAt) return { kind: "read", answer: connection, silent: false };
   if (!shared && uses.usedAt > before.usedAt) return { kind: "opened", answer: connection, silent: false };
   if (result.state === "client_managed" && (seen === null || connectedAs(seen, id) !== profile)) return { kind: "step", answer: { ...connection, result } };
-  return { kind: "added", answer: connection, silent: uses.usedAt <= before.usedAt && now - at > waits };
+  return { kind: "added", answer: connection, silent: !isExtension(result) && uses.usedAt <= before.usedAt && now - at > waits };
 };

@@ -241,6 +241,16 @@ test.describe("a disconnect that leaves something over", () => {
     await expect(press("Copy")).toHaveCount(0);
   });
 
+  test("names the extension that is still in the Claude app and how to remove it", async ({ page }) => {
+    const { dialog, opener, press } = await openPage(page, { ...connected("claude-desktop"), grants: allowed("claude-desktop"), path: "/assistant/claude-desktop", undoes: { state: "client_managed", destination, reason: "extension", step: { kind: "remove", key: "OwnMCP", after: "" } } });
+    await opener.click();
+    await press("Disconnect").click();
+    await expect(dialog).toHaveAccessibleName("Claude is disconnected");
+    await expect(leftIn(page, "Left over")).toHaveText("The extension OwnMCP in Claude.");
+    await expect(leftIn(page, "Your step")).toHaveText("In Claude, open Settings, then Extensions, and uninstall OwnMCP.");
+    await expect(press("Done")).toBeVisible();
+  });
+
   for (const [observed, text] of [
     ["foreign_entry", "The settings of Claude Code have another entry with the name ownmcp. OwnMCP left it as it is. If it starts OwnMCP with another profile, Claude Code may still have access."],
     ["unreadable", "OwnMCP cannot read the settings of Claude Code. The entry for OwnMCP may still be there. If it names another profile, Claude Code may still have access."],

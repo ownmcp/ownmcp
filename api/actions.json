@@ -1657,7 +1657,8 @@
                   "missing_directory",
                   "no_qualified_operation",
                   "shared_file",
-                  "replacement"
+                  "replacement",
+                  "extension"
                 ]
               },
               "step": {
@@ -1937,7 +1938,8 @@
                   "missing_directory",
                   "no_qualified_operation",
                   "shared_file",
-                  "replacement"
+                  "replacement",
+                  "extension"
                 ]
               },
               "step": {
@@ -11436,7 +11438,8 @@
                                 "missing_directory",
                                 "no_qualified_operation",
                                 "shared_file",
-                                "replacement"
+                                "replacement",
+                                "extension"
                               ]
                             }
                           },
@@ -11615,7 +11618,8 @@
                                 "missing_directory",
                                 "no_qualified_operation",
                                 "shared_file",
-                                "replacement"
+                                "replacement",
+                                "extension"
                               ]
                             }
                           },

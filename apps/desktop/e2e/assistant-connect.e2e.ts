@@ -391,6 +391,50 @@ test.describe("a connect that the person finishes", () => {
   }
 });
 
+test.describe("a connect of the Claude app", () => {
+  const bundle = { state: "client_managed", destination: "/home/alex/OwnMCP.mcpb", reason: "extension", step: { kind: "add", key: "OwnMCP", after: "Then start a new chat in Claude." } } as const;
+
+  const steps = ["Open Claude and go to Settings.", 'Select "Extensions", then "Advanced settings".', 'Select "Install Extension" and choose the file OwnMCP.mcpb.', 'Select "Install".'];
+
+  const open = async (page: Page, opensClaude: boolean) => {
+    const shown = await openAssistants(page, { profiles: [assistant("claude-desktop", { disconnected: true })], grants: allowed("claude-desktop"), connects: bundle, opensClaude, path: "/assistant/claude-desktop" });
+    await page.getByRole("button", { name: "Connect again" }).click();
+    await expect(shown.dialog).toHaveAccessibleName("Install OwnMCP in Claude");
+    return shown;
+  };
+
+  const calls = (page: Page) => page.evaluate(() => window.ownmcpShell.bundleCalls);
+
+  test("opens the file in Claude, opens it again on request, and notices the installation", async ({ page }) => {
+    const { dialog, press } = await open(page, true);
+    await expect(dialog).toHaveAccessibleDescription('Claude opens and asks if you want to install OwnMCP. Select "Install" there. OwnMCP notices when you are done.');
+    await expect(dialog.getByRole("listitem")).toHaveCount(0);
+    expect(await calls(page)).toEqual(["claude_open"]);
+    await press("Open again").click();
+    await expect.poll(() => calls(page)).toEqual(["claude_open", "claude_open"]);
+    await change(page, connected("claude-desktop"));
+    await expect(dialog).toHaveAccessibleName("Added to Claude");
+    await expect(dialog).toHaveAccessibleDescription("Now ask it something about your LinkedIn account.");
+  });
+
+  test("shows the steps and the file on request when Claude does not ask", async ({ page }) => {
+    const { dialog, press } = await open(page, true);
+    await dialog.getByRole("button", { name: "If Claude does not ask" }).click();
+    await expect(dialog.getByRole("listitem")).toHaveText(steps);
+    await press("Show the file").click();
+    await expect.poll(() => calls(page)).toEqual(["claude_open", "claude_show"]);
+  });
+
+  test("shows the steps and the file at once when Claude does not open", async ({ page }) => {
+    const { dialog, press } = await open(page, false);
+    await expect(dialog).toHaveAccessibleDescription("OwnMCP could not open Claude. Install OwnMCP there with these steps. OwnMCP notices when you are done.");
+    await expect(dialog.getByRole("listitem")).toHaveText(steps);
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await press("Show the file").click();
+    await expect.poll(() => calls(page)).toEqual(["claude_open", "claude_show"]);
+  });
+});
+
 test.describe("a connect that gives another assistant its access back", () => {
   const ended = { profiles: [assistant("claude-code", { disconnected: true })], setup: [inSettings("claude-code"), inSettings("grok-build", "claude-code")], connects: askedAbout(["codex-cli"]) } as const;
 

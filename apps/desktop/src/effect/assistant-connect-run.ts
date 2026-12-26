@@ -3,7 +3,7 @@ import { CatalogError } from "@ownmcp/contracts/errors";
 import { ClosedProfile } from "@ownmcp/contracts/profile";
 import { DateTime, Effect, Schema, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
-import { engine } from "$lib/shell.ts";
+import { engine, openBundleInClaude, showBundle } from "$lib/shell.ts";
 import { programOf } from "./assistant-programs.ts";
 import type { ListedProfile } from "./assistant-state.ts";
 
@@ -15,7 +15,7 @@ type Uses = typeof Uses.Type;
 
 export const Connection = Schema.Union([
   Schema.Struct({ step: Schema.Literal("connecting"), ...asked }),
-  Schema.Struct({ step: Schema.Literal("answered"), ...asked, at: Schema.Number, profile: Schema.String, before: Uses, result: Connected }),
+  Schema.Struct({ step: Schema.Literal("answered"), ...asked, at: Schema.Number, profile: Schema.String, before: Uses, result: Connected, handed: Schema.NullOr(Schema.Boolean) }),
   Schema.Struct({ step: Schema.Literal("stopped"), client: asked.client, error: CatalogError }),
 ]);
 
@@ -33,6 +33,8 @@ export const usesOf = (profile: ListedProfile | undefined): Uses => ({ usedAt: t
 
 const args = { ...asked, profile: Schema.NullOr(Schema.String) };
 
+export const isExtension = (result: Connected) => result.state === "client_managed" && result.reason === "extension";
+
 const connecting = ({ client, confirmed, profile }: Schema.Struct<typeof args>["Type"]) =>
   Effect.scoped(
     Effect.flatMap(engine, (session) =>
@@ -41,7 +43,8 @@ const connecting = ({ client, confirmed, profile }: Schema.Struct<typeof args>["
         const { profiles } = yield* session["client list"]({});
         const result = yield* session["client connect"]({ client, others: confirmed !== null, ...(named === null ? {} : { profile: named }) });
         const connected = ("profile" in result ? result.profile : undefined) ?? named ?? programOf(client).id;
-        return { result, profile: connected, before: usesOf(profiles.find(({ id }) => id === connected)) };
+        const handed = isExtension(result) ? yield* openBundleInClaude : null;
+        return { result, profile: connected, before: usesOf(profiles.find(({ id }) => id === connected)), handed };
       }),
     ),
   );
@@ -62,6 +65,14 @@ export class ConnectAssistant extends Command.Service<ConnectAssistant>()("ownmc
       return true;
     }),
   );
+}
+
+export class HandBundle extends Command.Service<HandBundle>()("ownmcp/HandBundle", { args: {}, success: Schema.Boolean }) {
+  static readonly layer = this.toLayer(() => Effect.tap(openBundleInClaude, (handed) => SubscriptionRef.update(latest, (now) => (now?.step === "answered" ? { ...now, handed } : now))));
+}
+
+export class ShowBundle extends Command.Service<ShowBundle>()("ownmcp/ShowBundle", { args: {}, success: Schema.Boolean }) {
+  static readonly layer = this.toLayer(() => showBundle);
 }
 
 export class ForgetConnection extends Command.Service<ForgetConnection>()("ownmcp/ForgetConnection", { args: {}, success: Schema.Boolean }) {

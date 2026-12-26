@@ -7,7 +7,7 @@ import type { Grant } from "@ownmcp/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Schedule, Schema } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { configuratorIn, definition, destinationIn, installationOf, installVendor, type Options, prepareDirectory, type Root, rootIn, vendorCalls } from "../test/configurator-fixture.ts";
+import { claudeOn, configuratorIn, definition, destinationIn, installationOf, installExtension, installVendor, type Options, prepareDirectory, type Root, rootIn, vendorCalls } from "../test/configurator-fixture.ts";
 import { noEdit } from "../test/grants.ts";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
@@ -28,7 +28,7 @@ const answered = <A, E>(file: string, configurator: Configurator, program: (clie
 const served = async <A, E>(file: string, program: (client: Client) => Effect.Effect<A, E>, entries: Entries = {}, caller: ActionCaller = owner) => {
   const launched: [string, string][] = [];
   const configurator: Configurator = {
-    profileIn: ({ id }) => Effect.succeed(entries[id]),
+    profilesIn: ({ id }) => Effect.succeed({ named: entries[id] ?? [], unread: false }),
     registration: () => Effect.succeed({ state: "unknown" }),
     connect: ({ client, profile, ready = Effect.void }) => Effect.as(ready, (launched.push([client.id, profile]), { state: "already_configured" as const, destination: "" })),
     undo: () => Effect.succeed({ state: "already_absent", destination: "" }),
@@ -146,9 +146,10 @@ describe("client connect", () => {
   const connectsAs = (client: Client, id: "claude-code" | "codex-cli" | "codex-desktop" | "grok-build", profile?: string) => client["client connect"]({ client: id, ...(profile === undefined ? {} : { profile }) });
 
   test.each([
-    ["the entry names a profile that nobody has", "ghost", ["claude-code", "work"]],
-    ["the entry names no profile", undefined, ["claude-code", "work"]],
-    ["the entry names a profile that no assistant got", "default", ["default", "claude-code", "work"]],
+    ["the entry names a profile that nobody has", ["ghost"], ["claude-code", "work"]],
+    ["the entry names no profile", [], ["claude-code", "work"]],
+    ["the entry names a profile that no assistant got", ["default"], ["default", "claude-code", "work"]],
+    ["one of two entries names a profile that no assistant got", ["work", "default"], ["default", "claude-code", "work"]],
   ])("an undo ends every profile the assistant got since its last undo when %s", async (_, inEntry, ended) => {
     const { answer } = await served(
       store(),
@@ -177,7 +178,7 @@ describe("client connect", () => {
           const { alsoDisconnected } = yield* client["client undo"]({ client: "claude-code", others: true });
           return { refused, before, alsoDisconnected, ended: yield* endedIn(client) };
         }),
-      { "claude-code": "codex-cli" },
+      { "claude-code": ["codex-cli"] },
     );
     expect(answer).toEqual({
       refused: expect.objectContaining({ _tag: "InputInvalid", paths: ["/others"], alsoEnds: ["codex-cli"], details: [{ origin: "core", text: expect.stringContaining("Codex (codex-cli)") }] }),
@@ -205,6 +206,38 @@ describe("client connect", () => {
     ]);
   });
 
+  test("an undo ends the profile of every extension in the Claude app, and says that one is left after the settings entry is gone", async () => {
+    const where = rootIn("two-entries");
+    const claude = definition("claude-desktop");
+    const options: Options = { on: claudeOn, qualified: false };
+    const launch = (profile: string) => ({ command: where.command, args: ["--client-profile", profile, "--installation", installationOf(where)] });
+    fs.writeFileSync(
+      path.join(where.data, "profiles.json"),
+      JSON.stringify({ profiles: ["default", "work", "private"].map((id) => ({ id, desktopControl: true })), chosen: { "claude-desktop": "work" }, connected: { "claude-desktop": ["work"] } }),
+    );
+    const installed = installExtension(where, JSON.stringify({ server: { mcp_config: launch("private") } }));
+    const file = destinationIn(where, claude, claudeOn);
+    prepareDirectory(where, claude, claudeOn);
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { ownmcp: launch("work") } }));
+    const seen = await onDevice(
+      where,
+      (client) =>
+        Effect.gen(function* () {
+          const first = yield* client["client undo"]({ client: "claude-desktop" });
+          const ended = yield* endedIn(client);
+          fs.writeFileSync(file, "{}");
+          return { first, ended, second: yield* client["client undo"]({ client: "claude-desktop" }) };
+        }),
+      undefined,
+      options,
+    );
+    expect(seen).toEqual({
+      first: expect.objectContaining({ state: "client_managed", reason: "shared_file", destination: file, closedProfile: "private" }),
+      ended: ["work", "private"],
+      second: expect.objectContaining({ state: "client_managed", reason: "extension", destination: installed }),
+    });
+  });
+
   test("an undo names an assistant that moved to another profile while its settings still name this one", async () => {
     const { answer } = await served(
       store(),
@@ -215,7 +248,7 @@ describe("client connect", () => {
           yield* connectsAs(client, "codex-cli", "private");
           return { refused: yield* Effect.flip(client["client undo"]({ client: "claude-code" })), ended: yield* endedIn(client) };
         }),
-      { "claude-code": "work", "codex-cli": "work" },
+      { "claude-code": ["work"], "codex-cli": ["work"] },
     );
     expect(answer).toEqual({ refused: expect.objectContaining({ paths: ["/others"], alsoEnds: ["codex-cli"], details: [{ origin: "core", text: expect.stringContaining("Codex (codex-cli)") }] }), ended: [] });
   });
@@ -240,7 +273,7 @@ describe("client connect", () => {
           const again = yield* client["client connect"]({ client: "codex-cli", profile: "work", others: true });
           return { shared: shared.state, refused, before, again, after: yield* endedIn(client) };
         }),
-      { "claude-code": "work" },
+      { "claude-code": ["work"] },
     );
     expect(answer).toEqual({
       shared: "already_configured",
@@ -307,7 +340,7 @@ describe("client connect", () => {
           yield* connectsAs(client, "claude-code");
           return yield* endedIn(client);
         }),
-      { "claude-code": "work", "codex-cli": "codex-cli" },
+      { "claude-code": ["work"], "codex-cli": ["codex-cli"] },
     );
     expect(answer).toEqual([]);
   });

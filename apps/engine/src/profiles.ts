@@ -16,7 +16,7 @@ import { during, idleTurn, quietWithin, type Turn } from "./turn.ts";
 
 export type Connection = { readonly open: () => boolean; readonly during: <F>(refused: F) => <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | F, R> };
 
-export type Entries = { readonly [program: string]: string | undefined };
+export type Entries = { readonly [program: string]: ReadonlyArray<string> };
 
 export type Ending = { readonly program: string; readonly entries: Entries; readonly withOthers: boolean };
 
@@ -109,14 +109,13 @@ const connectedTo = (state: Held, program: string): ReadonlyArray<string> => sta
 const usersIn = (state: Held, id: string, entries: Entries = {}) => [
   ...new Set([
     ...Object.entries(state.chosen ?? {}).flatMap(([program, chosen]) => (chosen === id && connectedTo(state, program).includes(id) ? [program] : [])),
-    ...Object.entries(entries).flatMap(([program, named]) => (named === id ? [program] : [])),
+    ...Object.entries(entries).flatMap(([program, named]) => (named.includes(id) ? [program] : [])),
   ]),
 ];
 
 const endingIn = (state: Held, { program, entries }: Ending): Ended => {
   const given = connectedTo(state, program);
-  const named = entries[program];
-  const profiles = unionOf(given, named === undefined ? [] : [named]).filter((id) => hasProfile(state, id) && !isDisconnected(state, id));
+  const profiles = unionOf(given, entries[program] ?? []).filter((id) => hasProfile(state, id) && !isDisconnected(state, id));
   const othersOn = (id: string) => usersIn(state, id, entries).filter((other) => other !== program);
   return { profiles, others: unionOf(...profiles.map(othersOn)), stray: profiles.find((id) => !given.includes(id) && othersOn(id).length === 0) };
 };
@@ -419,8 +418,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
         const settling = commit<{ readonly ended: Ended; readonly given: ReadonlyArray<string>; readonly holders: ReadonlyArray<string> }, ProfileShared>(program, (state) => {
           const ended = endingIn(state, ending);
           if (ended.others.length > 0 && !withOthers) return Effect.fail(new ProfileShared({ others: ended.others }));
-          const named = ending.entries[program];
-          const given = unionOf(ended.profiles, connectedTo(state, program), named === undefined ? [] : [named]);
+          const given = unionOf(ended.profiles, connectedTo(state, program), ending.entries[program] ?? []);
           return Effect.succeed([{ ended, given, holders: unionOf([program], ended.others, holdersOf(state, ended.profiles)) }, endedIn(state, program, ended.profiles)] as const);
         });
         const end = oneEnding.withPermit(Effect.uninterruptible(Effect.tap(settling, ({ ended: { profiles, others }, given, holders }) => Effect.andThen(dropped(holders, profiles), counted([program, ...others], given)))));

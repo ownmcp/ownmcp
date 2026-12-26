@@ -8,6 +8,7 @@ import { Cause, Duration, Effect, Exit, Layer, Option, Scope, SynchronizedRef } 
 import { stdioBeside } from "../status.ts";
 import { system } from "../system.ts";
 import { currentUserSid } from "../windows/pipe.ts";
+import { bundleIn } from "./bundle.ts";
 import { ClientConfigurator, type Configurator, makeConfigurator, type Settings } from "./configurator.ts";
 import { isExecutable, placesOf } from "./detect.ts";
 import { refused } from "./installation.ts";
@@ -114,6 +115,7 @@ const openIn = (directory: string, own: Effect.Effect<string, CatalogError>) =>
       qualifies: qualifiedBy(qualifiedOperations, system, builds),
       write: writerIn((client) => copiesOf(system, surroundings, client), process.env),
       answers: answersItself,
+      bundle: bundleIn(directory),
     });
     yield* configurator.reconcile;
     return configurator;
