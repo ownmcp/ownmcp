@@ -1,4 +1,17 @@
+import { dlopen, FFIType, ptr } from "bun:ffi";
 import { readFileSync } from "node:fs";
+
+const { XCloseDisplay, XDefaultRootWindow, XInternAtom, XOpenDisplay, XSendEvent } = dlopen("libX11.so.6", {
+  XCloseDisplay: { args: [FFIType.ptr], returns: FFIType.i32 },
+  XDefaultRootWindow: { args: [FFIType.ptr], returns: FFIType.u64 },
+  XInternAtom: { args: [FFIType.ptr, FFIType.cstring, FFIType.i32], returns: FFIType.u64 },
+  XOpenDisplay: { args: [FFIType.ptr], returns: FFIType.ptr },
+  XSendEvent: { args: [FFIType.ptr, FFIType.u64, FFIType.i32, FFIType.i64, FFIType.ptr], returns: FFIType.i32 },
+}).symbols;
+
+const clientMessage = 33n;
+const toWindowManager = 0x180000;
+const fromUser = 2n;
 
 const output = (...command: Array<string>) => Bun.spawnSync(command, { stdout: "pipe", stderr: "ignore" }).stdout.toString();
 
@@ -33,13 +46,22 @@ const detailsOf = (window: string) => {
 
 export const shownWindows = () => owned().map(({ window, owner }) => ({ number: Number(window), owner, details: () => detailsOf(window) }));
 
+const askToClose = (window: string) => {
+  const display = XOpenDisplay(null);
+  if (display === null) throw new Error("The user display does not open.");
+  const event = new BigUint64Array(24);
+  event.set([clientMessage, 0n, 0n, 0n, BigInt(window), BigInt(XInternAtom(display, ptr(Buffer.from("_NET_CLOSE_WINDOW\0")), 0)), 32n, 0n, fromUser]);
+  XSendEvent(display, XDefaultRootWindow(display), 0, toWindowManager, ptr(event));
+  XCloseDisplay(display);
+};
+
 export const closeWindowsOf = async (pid: number) => {
-  let pressed = false;
+  let asked = false;
   for (const deadline = Date.now() + 15_000; Date.now() < deadline; await Bun.sleep(250)) {
     const windows = owned().filter(({ owner }) => owner === pid);
-    if (pressed && windows.length === 0) return;
-    for (const { window } of windows) Bun.spawnSync(["xdotool", "windowactivate", "--sync", window, "key", "ctrl+w"], { stdout: "ignore", stderr: "inherit", timeout: 5_000 });
-    pressed ||= windows.length > 0;
+    if (asked && windows.length === 0) return;
+    for (const { window } of windows) askToClose(window);
+    asked ||= windows.length > 0;
   }
-  throw new Error(`The process ${pid} ${pressed ? "still shows a window" : "showed no window"} after 15 s of Ctrl+W.`);
+  throw new Error(`The process ${pid} ${asked ? "still shows a window" : "showed no window"} after 15 s of requests to close.`);
 };
