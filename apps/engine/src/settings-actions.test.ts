@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { actions, wholeWrite } from "@ownmcp/actions/registry";
+import { actions } from "@ownmcp/actions/registry";
 import { type CatalogError, errorMeta } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { Rule } from "@ownmcp/contracts/schedule";
@@ -10,7 +10,7 @@ import { type Front, serveConnection } from "@ownmcp/front/server";
 import type { Actor } from "@ownmcp/core/schedule-store";
 import { scopeOf } from "@ownmcp/core/grant";
 import { Effect, Fiber, Layer, Option, Result, Schema } from "effect";
-import { RpcClient, RpcServer } from "effect/rpc";
+import { type Client, connected } from "../test/actions-client.ts";
 import { scratch } from "../test/harness.ts";
 import { classMaximum, withStores } from "../test/settings-stores.ts";
 import { actionTools, layerActions } from "./actions.ts";
@@ -41,15 +41,6 @@ const seams = Layer.mergeAll(
 );
 
 const outcome = <A, E extends { readonly _tag: string }>(result: Result.Result<A, E>) => Result.match(result, { onFailure: (error): A | string => error._tag, onSuccess: (value): A | string => value });
-
-const connected = Effect.gen(function* () {
-  const onRequest = yield* wholeWrite(actions);
-  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
-  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
-  return client;
-});
-
-type Client = Effect.Success<typeof connected>;
 
 interface Served {
   readonly profiles?: ReadonlyArray<string>;

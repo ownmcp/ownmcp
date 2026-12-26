@@ -3,10 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { alias } from "@ownmcp/actions/clients";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import { Database } from "bun:sqlite";
 import { Effect, Layer, Logger, Option, Result } from "effect";
-import { RpcClient, RpcServer } from "effect/rpc";
+import { connected } from "../../test/actions-client.ts";
 import { layerNoPlatform } from "../../test/admission-seams.ts";
 import { privateOnWindows } from "../../test/configurator-fixture.ts";
 import { scratch } from "../../test/harness.ts";
@@ -89,13 +88,6 @@ describe("the configurator at engine start", () => {
     );
     expect(seen).toEqual({ read: ["unknown"], next: true, openings: 2 });
   });
-});
-
-const connected = Effect.gen(function* () {
-  const onRequest = yield* wholeWrite(actions);
-  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
-  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
-  return client;
 });
 
 const requestsAs = (principal: ActionCaller) => {

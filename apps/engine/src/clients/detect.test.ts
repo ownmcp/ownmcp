@@ -4,10 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import { type LocalClient, localClients, type Signal, signalText, type System } from "@ownmcp/actions/clients";
-import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import { checkedSignals } from "@ownmcp/actions/signals";
 import { Effect, FileSystem, Layer, Result } from "effect";
-import { RpcClient, RpcServer } from "effect/rpc";
+import { connected } from "../../test/actions-client.ts";
 import { layerNoPlatform } from "../../test/admission-seams.ts";
 import { scratch } from "../../test/harness.ts";
 import { actionTools, layerActionsFor } from "../actions.ts";
@@ -184,13 +183,6 @@ describe("client detect on this system", () => {
     const seen = await detected(localClients, surroundings, checkedSignals);
     expect(seen.map(({ client, status }) => [client, status])).toEqual(localClients.map(({ id }) => [id, id === "codex-desktop" && system !== "darwin" ? "unknown" : "found"]));
   });
-});
-
-const connected = Effect.gen(function* () {
-  const onRequest = yield* wholeWrite(actions);
-  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
-  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
-  return client;
 });
 
 const detectAs = (principal: ActionCaller) => {

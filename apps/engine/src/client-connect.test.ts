@@ -3,10 +3,9 @@ import fs from "node:fs";
 import promises from "node:fs/promises";
 import path from "node:path";
 import type { LocalClient } from "@ownmcp/actions/clients";
-import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Schedule, Schema } from "effect";
-import { RpcClient, RpcServer } from "effect/rpc";
+import { type Client, connected } from "../test/actions-client.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { configuratorIn, definition, destinationIn, installationOf, installVendor, type Options, prepareDirectory, type Root, rootIn, vendorCalls } from "../test/configurator-fixture.ts";
 import { noEdit } from "../test/grants.ts";
@@ -17,15 +16,6 @@ import { ClientConfigurator, type Configurator, type Point } from "./clients/con
 import { unsupportedBy } from "./clients/layer.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
 import { type ActionCaller, actingAs, closedGrant, type Entries, freshGrant, layerProfiles, owner, Profiles, stdio } from "./profiles.ts";
-
-const connected = Effect.gen(function* () {
-  const onRequest = yield* wholeWrite(actions);
-  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
-  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
-  return client;
-});
-
-type Client = Effect.Success<typeof connected>;
 
 const store = () => path.join(scratch("client-connect"), "profiles.json");
 

@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { AttemptRecord, AttemptState } from "@ownmcp/contracts/attempt";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Entry, Grant, GrantEdit, Level } from "@ownmcp/contracts/grant";
 import { type CurrentTool, listed, type Resource, resourceLevel, scopeOf } from "@ownmcp/core/grant";
 import { DateTime, Effect, Layer, Option, Result, Stream } from "effect";
-import { RpcClient, RpcServer } from "effect/rpc";
+import { type Client, connected } from "../test/actions-client.ts";
 import { scratch } from "../test/harness.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
 import { accountsOf, layerNoAccounts, layerNoPlatform } from "../test/admission-seams.ts";
@@ -43,14 +42,7 @@ const store = () => {
 
 const outcome = <A, E extends { readonly _tag: string }>(result: Result.Result<A, E>) => Result.match(result, { onFailure: (error): A | string => error._tag, onSuccess: (value): A | string => value });
 
-const connected = Effect.gen(function* () {
-  const onRequest = yield* wholeWrite(actions);
-  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
-  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
-  return client;
-});
-
-const served = <A, E>(file: string, principal: ActionCaller, seams: Layer.Layer<AdmissionServices>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) =>
+const served = <A, E>(file: string, principal: ActionCaller, seams: Layer.Layer<AdmissionServices>, program: (client: Client) => Effect.Effect<A, E>) =>
   Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.mergeAll(layerActionsFor(principal).pipe(Layer.provide(seams)), layerProfiles(file).pipe(Layer.provide(seams))))));
 
 const knownAs = (present: ReadonlyArray<Resource & { readonly kind: "account" }>, gone: ReadonlyArray<Resource & { readonly kind: "account" }>) => {
