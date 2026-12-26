@@ -302,6 +302,23 @@ jobs:
           for entry in "${expected[@]}"; do
             grep -qxF "$entry" <<< "$listing" || { echo "::error::The package lacks $entry."; exit 1; }
           done
+      - name: Check that every program in the setup needs only libraries of a new Windows
+        if: runner.os == 'Windows'
+        run: |
+          known='^((api-ms-win-[a-z0-9-]+|advapi32|bcrypt|bcryptprimitives|combase|comctl32|comdlg32|crypt32|dbghelp|dwmapi|gdi32|imm32|iphlpapi|kernel32|msimg32|ntdll|ole32|oleaut32|shell32|shlwapi|user32|userenv|ws2_32|wsock32)\.dll|node\.exe)$'
+          setup=$(ls apps/desktop/target/release/bundle/nsis/*-setup.exe)
+          7z x -bso0 -o"$RUNNER_TEMP/setup" "$setup"
+          files=$(find "$RUNNER_TEMP/setup" -type f \( -iname '*.exe' -o -iname '*.dll' -o -iname '*.node' \))
+          foreign=0
+          while IFS= read -r file; do
+            imports=$(llvm-readobj --coff-imports "$file" | sed -n 's/^  Name: //p' | tr -d '\r')
+            echo "${file##*/}: $(paste -sd ' ' - <<< "$imports")"
+            while IFS= read -r library; do
+              echo "::error::${file##*/} needs $library, and a new Windows does not have it."
+              foreign=1
+            done < <(grep -viE "$known" <<< "$imports" | grep . || true)
+          done <<< "$setup"$'\n'"$files"
+          exit "$foreign"
       - name: Check the ad hoc signature and resource seal of both DMGs
         if: runner.os == 'macOS'
         run: bun scripts/release/seal.ts apps/desktop/target/release/bundle/dmg/*.dmg "$RUNNER_TEMP"/negative/dmg/*.dmg
