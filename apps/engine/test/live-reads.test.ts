@@ -2,14 +2,15 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { Refused as ChromeRefuses, NoAnswer } from "@ownmcp/browser/errors";
+import { Refused as ChromeRefuses, NoAnswer, PipeEnded } from "@ownmcp/browser/errors";
 import type { Event, Generation } from "@ownmcp/browser/supervisor";
 import { AccountPaused, type Executor, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
 import { Admitted } from "@ownmcp/core/journal";
-import { Effect, Layer, PubSub, Result } from "effect";
+import { Duration, Effect, Layer, PubSub, Result } from "effect";
 import { AccountLease, noPause, type SignInPause } from "../src/dispatch.ts";
+import { siteRecipeWith } from "./edited-recipe.ts";
 import { openFolder, ownKeys, removeFolder } from "./live-folder.ts";
-import { forget, makeWatch, namesIn, pauseAfter, readsIn, reasonOf, restAfter, shapeOf, valueAt } from "./live-reads.ts";
+import { forget, makeWatch, namesIn, pauseAfter, readsIn, reasonOf, restAfter, shapeOf, valueAt, type Watch } from "./live-reads.ts";
 import { fileCredentials, keyFile } from "./mirror-start.ts";
 import { fixtureRecipe } from "./platform-engine.ts";
 
@@ -111,7 +112,7 @@ describe("the watch over the requests of an account", () => {
   const request: SessionRequest = { account: "a", operation: "getConversation", method: "GET", url: "https://site.example/one", heard: ({ status }) => Effect.sync(() => void known.push(status)) };
   const reply = (status: number) => ({ status, headers: {}, body: "{}" });
   const watched = (also: ReadonlyArray<number>) => {
-    const watch = makeWatch(() => undefined);
+    const watch = makeWatch(fixtureRecipe, () => undefined);
     watch.begin(also, new Set());
     let sent = 0;
     const executor = (statuses: ReadonlyArray<number>): Executor => {
@@ -156,7 +157,7 @@ describe("the watch over the requests of an account", () => {
       renew: () => Effect.void,
       fork: () => Effect.never,
     });
-    const watch = makeWatch(() => undefined);
+    const watch = makeWatch(fixtureRecipe, () => undefined);
     const identify = Effect.flatMap(AccountLease, ({ identify }) => Effect.exit(identify("a", pause)));
     await Effect.runPromise(Effect.andThen(identify, identify).pipe(Effect.provide(watch.lease.pipe(Layer.provide(Layer.succeed(AccountLease)(lease))))));
     expect({ asked: pauses.length, waits: pauses[0] === pause, reason: watch.stopped() }).toEqual({ asked: 1, waits: true, reason: "the page of the site did not open: SessionUnavailable" });
@@ -179,11 +180,11 @@ describe("the watch over the commands to Chrome", () => {
   const site = "https://site.example/";
   const answered = (page: unknown) => ({ result: { value: page } });
   const opened = (targetInfo: object): Event => ({ method: "Target.targetCreated", params: { targetInfo: { targetId: "of the site", type: "page", url: "", ...targetInfo } } });
-  const over = <A>(pageOf: (page: string) => unknown, work: (call: Generation["call"], happens: (event: Event) => Effect.Effect<void>) => Effect.Effect<A>, lost = "", opensWithin?: number) =>
+  const over = <A>(pageOf: (page: string, expression: unknown) => unknown, work: (call: Generation["call"], happens: (event: Event) => Effect.Effect<void>, watch: Watch) => Effect.Effect<A>, lost = "", opensWithin?: number, recipe = fixtureRecipe) =>
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const watch = makeWatch(() => undefined, opensWithin);
+          const watch = makeWatch(recipe, () => undefined, opensWithin);
           const reached: Array<{ readonly method: string; readonly params: object | undefined; readonly sessionId: string | undefined }> = [];
           let made = 0;
           const events = yield* PubSub.unbounded<Event>();
@@ -210,14 +211,15 @@ describe("the watch over the commands to Chrome", () => {
                   const targetId = `t-${(made += 1)}`;
                   return Effect.andThen(PubSub.publish(events, opened({ targetId })), Effect.as(Effect.sleep("300 millis"), { targetId }));
                 }
-                const page = method === "Runtime.evaluate" ? pageOf(sessionId?.replace("in ", "") ?? "") : method === "Target.getTargetInfo" ? pageOf(targetIn(params)) : undefined;
+                const page = method === "Runtime.evaluate" ? pageOf(sessionId?.replace("in ", "") ?? "", params === undefined ? undefined : Reflect.get(params, "expression")) : method === "Target.getTargetInfo" ? pageOf(targetIn(params), undefined) : undefined;
+                if (page === "ended") return Effect.fail(new PipeEnded({ detail: "Chrome is gone" }));
                 if (page === "silent") return within === undefined ? Effect.never : Effect.fail(new NoAnswer({ method }));
                 if (page === "closed" || (page === "gone" && method === "Runtime.evaluate")) return Effect.fail(new ChromeRefuses({ method, detail: "the page is gone" }));
                 return Effect.succeed((method === "Runtime.evaluate" ? page : undefined) ?? replies[method]?.(params) ?? {});
               }),
           };
           const { call } = yield* watch.instrument("a", chrome);
-          const value = yield* work(call, (event) => Effect.andThen(PubSub.publish(events, event), Effect.sleep("250 millis")));
+          const value = yield* work(call, (event) => Effect.andThen(PubSub.publish(events, event), Effect.sleep("250 millis")), watch);
           return { value, reached, stopped: watch.stopped() };
         }),
       ),
@@ -250,6 +252,58 @@ describe("the watch over the commands to Chrome", () => {
       other: ended("without a status"),
     });
   });
+
+  test("during the sign-in the first answer to the check of the account that the recipe takes neither for signed in nor for signed out ends the run before a second request or page, an answer that never came does too, a page that Chrome took away does before its second load, and during a read the answer is left to the read", async () => {
+    const recipe = siteRecipeWith({ "auth.errors": [{ status: 401, error: "SignedOut" }, { status: 403, error: "SignedOut" }, { status: 429, error: "SignedOut" }, { status: 999, error: "SignedOut" }], "auth.signedOut": [{ location: "/login" }], "auth.checkpoint": [{ location: "/challenge" }] });
+    const origin = "http://127.0.0.1:8787";
+    const page = { url: `${origin}/` };
+    const probe = { expression: `(request) => request)(${JSON.stringify({ origin, method: "GET", url: `${origin}/session` })})`, contextId: 7, awaitPromise: true, returnByValue: true };
+    const reply = (status: number, body = "{}") => answered({ kind: "reply", status, headers: {}, body });
+    const moved = (to: string): Event => ({ method: "Network.requestWillBeSent", params: { request: { url: `${origin}${to}` }, redirectResponse: { url: `${origin}/session`, status: 302 } } });
+    const checked = async (answer: unknown, { by = recipe, reads = false, asks = true, times = 2, event }: { readonly by?: typeof recipe; readonly reads?: boolean; readonly asks?: boolean; readonly times?: number; readonly event?: Event } = {}) => {
+      const { value, stopped, reached } = await over(
+        (_, expression) => (expression === probe.expression ? answer : answered([true, true, 200])),
+        (call, happens, watch) =>
+          Effect.gen(function* () {
+            if (reads) watch.begin([404], new Set());
+            const once = Effect.gen(function* () {
+              yield* Effect.result(call("Page.navigate", page, "s-1"));
+              if (event !== undefined) yield* happens(event);
+              if (asks) yield* Effect.result(call("Runtime.evaluate", probe, "s-1", Duration.seconds(1)));
+            });
+            for (let time = 0; time < times; time += 1) yield* once;
+          }),
+        "",
+        undefined,
+        by,
+      );
+      const sent = reached.filter(({ params }) => params === page || params === probe).length;
+      return [value, stopped, sent];
+    };
+    const goesOn = [undefined, undefined, 4];
+    const ends = (reason: string, sent = 2) => [undefined, `the site ${reason} at the check of the sign-in`, sent];
+    expect({
+      known: await Promise.all([reply(200, '{"account":{"id":"a"}}'), reply(401), reply(403), answered({ kind: "cookie", name: "csrf" })].map((answer) => checked(answer))),
+      toSignIn: await checked(answered({ kind: "redirected" }), { event: moved("/login?next=1") }),
+      unknown: await Promise.all([200, 404, 429, 500, 999].map((status) => checked(reply(status)))),
+      other: await checked(reply(403), { by: fixtureRecipe }),
+      redirects: await Promise.all([checked(answered({ kind: "redirected" }), { event: moved("/challenge") }), checked(answered({ kind: "redirected" }), { event: moved("/elsewhere") }), checked(answered({ kind: "redirected" }))]),
+      none: await Promise.all([answered({ kind: "timeout" }), answered({ kind: "failed", message: "" }), "silent"].map((answer) => checked(answer, { times: 1 }))),
+      page: await checked(undefined, { asks: false }),
+      left: await Promise.all([answered(undefined), "closed", "ended"].map(async (answer) => [await checked(answer, { times: 1 }), await checked(answer)])),
+      read: await checked(reply(404), { reads: true }),
+    }).toEqual({
+      known: [goesOn, goesOn, goesOn, goesOn],
+      toSignIn: goesOn,
+      unknown: [200, 404, 429, 500, 999].map((status) => ends(`answered ${status}`)),
+      other: ends("answered 403"),
+      redirects: [ends("answered 302"), ends("answered 302"), ends("gave no answer")],
+      none: [ends("gave no answer"), ends("gave no answer"), ends("gave no answer")],
+      page: ends("gave no answer", 1),
+      left: new Array(3).fill([[undefined, undefined, 2], ends("gave no answer")]),
+      read: goesOn,
+    });
+  }, 30_000);
 
   test("a command that the program does not know ends the run before Chrome gets it", async () => {
     expect(await sent(answered([true, true, 200]), ["Page.getFrameTree", {}], ["Page.getNavigationHistory", {}], ["Runtime.callFunctionOn", { functionDeclaration: "a request of the engine" }], ["Runtime.evaluate", request])).toEqual({

@@ -103,7 +103,7 @@ const worldOf = async () => {
       acted.at = performance.now();
       if (at !== undefined) await evaluateIn(at, `setTimeout(() => { ${script}; }, 0); 1`);
     });
-  return { home, folder: path.join(home, "live"), keyring, front, watch, lines, waits, time, seams, signedIn, runs, acted, heard };
+  return { home, folder: path.join(home, "live"), keyring, front, watch, lines, waits, time, seams, signedIn, runs, acted, heard, windowOf };
 };
 
 const get: Read = { tool: "get_conversation", input: { id: "c-1" } };
@@ -434,6 +434,63 @@ describe("live reads through Chrome", () => {
       done: true,
     });
   }, 180_000);
+
+  test("the first answer to the check of the account that the recipe does not know ends the sign-in, before the sign-in and after it, Chrome is gone and nothing more reaches the site, and the sign-in goes on when the site still says signed out or when the window moves on or closes during the check", async () => {
+    const { home, front, seams, runs, watch, windowOf } = await worldOf();
+    const denying = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: (socket) => void socket.end("HTTP/1.1 999 Request denied\r\ncontent-length: 0\r\nconnection: close\r\n\r\n") } });
+    closers.push(async () => denying.stop(true));
+    const recipe = siteRecipeWith({ "auth.signedOut": [{ location: "/login" }], "auth.checkpoint": [{ location: "/challenge" }] });
+    const leaves = 'location.href = "/home"';
+    const arrives = `${signedInAs("a")}.then(() => { ${leaves}; })`;
+    let cases = 0;
+    const during = async (first: (forward: () => Promise<Response>, seen: { readonly moved: Promise<void>; readonly again: Promise<void> }) => Response | Promise<Response>, script = arrives) => {
+      const own = path.join(home, `case-${(cases += 1)}`);
+      let [left, checks, pages, later, over] = [false, 0, 0, 0, false];
+      const [moved, again] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const rule = {
+        matches: (method: string, url: URL) => {
+          if (over) later += 1;
+          left ||= url.pathname === "/home";
+          if (url.pathname === "/other") moved.resolve();
+          if (left && url.pathname === "/") pages += 1;
+          if (method !== "GET" || !fromEngine(url)) return false;
+          checks += 1;
+          if (checks === 2) again.resolve();
+          return checks === 1;
+        },
+        answer: (forward: () => Promise<Response>) => first(forward, { moved: moved.promise, again: again.promise }),
+      };
+      return front.during(rule, async () => {
+        const ended = await runs(run(recipe, own, [get], "recipes/site", seams), script).then(String, (error: unknown) => (error instanceof Error ? error.message : "no error"));
+        const open = watch.watched().filter(({ stopped }) => !stopped).length;
+        over = true;
+        await Bun.sleep(1_000);
+        return { ended, checks, pages, later, open };
+      });
+    };
+    const answers = (status: number) => () => (status === 999 ? fetch(`http://127.0.0.1:${denying.port}/`) : new Response("{}", { status }));
+    const refused = [];
+    for (const status of [403, 429, 500, 999]) refused.push(await during(answers(status)));
+    const before = await during(answers(403), leaves);
+    const leads = (location: string) => () => new Response(null, { status: 302, headers: { location } });
+    const challenged = await during(leads("/challenge"));
+    const out = [await during(answers(401)), await during(leads("/login"))];
+    const moves = await during(async (forward, { moved }) => {
+      const at = windowOf();
+      if (at !== undefined) await evaluateIn(at, 'setTimeout(() => { location.href = "/other"; }, 0); 1');
+      await moved;
+      return forward();
+    });
+    const closes = await during(async (forward, { again }) => {
+      const at = windowOf();
+      if (at !== undefined) await closeByPerson(at.generation, at.page);
+      await again;
+      return forward();
+    });
+    const ends = (status: number) => ({ ended: `The sign-in ended without an account: the site answered ${status} at the check of the sign-in.`, checks: 1, pages: 1, later: 0, open: 0 });
+    const good = { ended: "true", checks: expect.any(Number), pages: expect.any(Number), later: 0, open: 0 };
+    expect({ refused, before, challenged, out, moves, closes }).toEqual({ refused: [403, 429, 500, 999].map(ends), before: ends(403), challenged: ends(302), out: [good, good], moves: good, closes: good });
+  }, 300_000);
 
   test("a status that the file expects does not end the run, and an error of the tool does, on its own and when the expected status never came, and so does a value that an earlier read did not give and a refusal between two reads", async () => {
     const { folder, front, lines, seams, signedIn } = await worldOf();

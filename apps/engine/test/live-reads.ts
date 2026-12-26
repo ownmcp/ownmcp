@@ -15,6 +15,7 @@ import { dataDirectory, type Endpoint } from "../src/endpoint.ts";
 import type { Instrument } from "../src/lease.ts";
 import { refusalLine } from "../src/recipes.ts";
 import { chromeBrowser, type ConnectEngine, connectEngineAt, type ConnectOptions } from "./connect-engine.ts";
+import { makeAccountCheck } from "./live-check.ts";
 import { keysToRemove, noteSignIn, openFolder, ownKeys, partsIn, Refused, removeFolder, signedInAt } from "./live-folder.ts";
 import { actionOver, callAction } from "./platform-engine.ts";
 
@@ -162,13 +163,14 @@ const runsNoScript: ReadonlySet<string> = new Set([
 
 const isGood = (status: number) => status >= 200 && status <= 299;
 
-export const makeWatch = (print: Print, opensWithin = 60_000) => {
+export const makeWatch = (recipe: CompiledRecipe, print: Print, opensWithin = 60_000) => {
   let stopped: string | undefined;
   let also: ReadonlyArray<number> = [];
   let names: ReadonlySet<string> = new Set();
   let replies = 0;
   let begun = 0;
   let met = false;
+  let isSigningIn = true;
   let ending = Promise.withResolvers<void>();
   const stop = (reason: string) => {
     stopped ??= reason;
@@ -221,6 +223,7 @@ export const makeWatch = (print: Print, opensWithin = 60_000) => {
     Effect.gen(function* () {
       const scope = yield* Effect.scope;
       const events = yield* chrome.events;
+      const check = makeAccountCheck(recipe, stop);
       const [made, opened] = [new Set<string>(), new Set<string>()];
       let [making, isWatching] = [0, false];
       const judge = () => {
@@ -229,6 +232,7 @@ export const makeWatch = (print: Print, opensWithin = 60_000) => {
       const listening = Effect.forever(
         Effect.map(PubSub.take(events), (event) => {
           refuse(refusedPage(event));
+          if (isSigningIn) check.sees(event);
           const page = decodeOpened(event);
           if (!isWatching || Option.isNone(page)) return;
           opened.add(page.value.params.targetInfo.targetId);
@@ -264,7 +268,10 @@ export const makeWatch = (print: Print, opensWithin = 60_000) => {
             );
             return Effect.andThen(open, Effect.acquireUseRelease(starts, () => known, () => ends));
           }
-          if (method === "Page.navigate") return Effect.andThen(Effect.catch(chrome.call("Log.enable", {}, sessionId), () => unwatched), Effect.andThen(open, passed));
+          if (method === "Page.navigate") {
+            const loads = Effect.sync(() => (isSigningIn && "url" in params ? check.loads(String(params.url)) : undefined));
+            return Effect.andThen(Effect.catch(chrome.call("Log.enable", {}, sessionId), () => unwatched), Effect.andThen(loads, Effect.andThen(open, passed)));
+          }
           if (method !== "Runtime.evaluate") return Effect.andThen(Effect.sync(() => stop(`the engine sent Chrome the command ${method}, which this program does not know`)), open);
           const page = Effect.map(chrome.call(method, { ...params, expression: pageState, returnByValue: true }, sessionId), Schema.decodeUnknownOption(PageState));
           const checked = Effect.map(page, (answer) => {
@@ -272,7 +279,8 @@ export const makeWatch = (print: Print, opensWithin = 60_000) => {
             const loading = !("contextId" in params) && (!onSite || (status === 0 && !complete));
             if (!loading && !isGood(status)) stop(`the page of the site answered ${status === 0 ? "without a status" : status}`);
           });
-          return Effect.andThen(open, Effect.andThen(checked, Effect.andThen(open, passed)));
+          const asked = isSigningIn && "expression" in params ? check.asked(String(params.expression), passed) : passed;
+          return Effect.andThen(open, Effect.andThen(checked, Effect.andThen(open, asked)));
         },
       };
     });
@@ -316,6 +324,7 @@ export const makeWatch = (print: Print, opensWithin = 60_000) => {
     ended: () => ending.promise,
     met: () => met,
     begin: (expected: ReadonlyArray<number>, known: ReadonlySet<string>) => {
+      isSigningIn = false;
       also = expected;
       names = known;
       replies = 0;
@@ -380,7 +389,7 @@ const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`;
 
 export const openEngine = async (recipe: CompiledRecipe, given: string, { keyring, app, print, browser = chromeBrowser, clock }: Seams) => {
   const folder = openFolder(given, app);
-  const watch = makeWatch(print);
+  const watch = makeWatch(recipe, print);
   const endpointIn = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-live-socket-"));
   const engine = await connectEngineAt(folder, { lease: watch.lease.pipe(Layer.provide(browser(folder, watch.instrument).lease)) }, {
     chromes: "installed",
