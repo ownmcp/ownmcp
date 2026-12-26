@@ -23,7 +23,7 @@ const ROOT: &[u8] = if FIXTURE_ROOT {
     include_bytes!("../../../../release/registry/root.json")
 };
 
-const ADDRESS: &str = if FIXTURE_ROOT { "http://127.0.0.1:47812/" } else { "" };
+const ADDRESS: &str = if FIXTURE_ROOT { "http://127.0.0.1:31812/" } else { "" };
 
 const _: () = assert!(
     FIXTURE_ROOT || !(placeholder(ROOT) || ADDRESS.is_empty()),
@@ -768,8 +768,8 @@ mod tests {
     fn a_debug_build_reads_line_1_from_the_address_of_the_fixtures() {
         let Origin { line, repository, limits, .. } = Origin::built_in();
         assert_eq!((line, limits), (1, Limits::PRODUCT));
-        assert_eq!(repository.metadata.as_str(), "http://127.0.0.1:47812/metadata/");
-        assert_eq!(repository.targets.as_str(), "http://127.0.0.1:47812/targets/");
+        assert_eq!(repository.metadata.as_str(), "http://127.0.0.1:31812/metadata/");
+        assert_eq!(repository.targets.as_str(), "http://127.0.0.1:31812/targets/");
     }
 
     #[test]
