@@ -180,7 +180,7 @@ describe("client connect", () => {
       { "claude-code": "codex-cli" },
     );
     expect(answer).toEqual({
-      refused: expect.objectContaining({ _tag: "InputInvalid", paths: ["/others"], details: [{ origin: "core", text: expect.stringContaining("Codex (codex-cli)") }] }),
+      refused: expect.objectContaining({ _tag: "InputInvalid", paths: ["/others"], alsoEnds: ["codex-cli"], details: [{ origin: "core", text: expect.stringContaining("Codex (codex-cli)") }] }),
       before: [],
       alsoDisconnected: ["codex-cli"],
       ended: ["claude-code", "codex-cli"],
@@ -217,7 +217,7 @@ describe("client connect", () => {
         }),
       { "claude-code": "work", "codex-cli": "work" },
     );
-    expect(answer).toEqual({ refused: expect.objectContaining({ paths: ["/others"], details: [{ origin: "core", text: expect.stringContaining("Codex (codex-cli)") }] }), ended: [] });
+    expect(answer).toEqual({ refused: expect.objectContaining({ paths: ["/others"], alsoEnds: ["codex-cli"], details: [{ origin: "core", text: expect.stringContaining("Codex (codex-cli)") }] }), ended: [] });
   });
 
   test("an undo ends the profile from before a move also when the file has no list of the profiles yet", async () => {

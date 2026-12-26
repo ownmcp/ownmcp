@@ -6,11 +6,13 @@ import type { MockedShell } from "./ipc.ts";
 
 export type Client = Detected["client"];
 
-type Assistants = Partial<Pick<MockedShell, "profiles" | "found" | "setup" | "connects" | "holding" | "grants" | "interrupting">>;
+type Assistants = Partial<Pick<MockedShell, "profiles" | "found" | "setup" | "connects" | "undoes" | "holding" | "grants" | "interrupting">>;
 
 export const foundHere = (...clients: ReadonlyArray<Client>): ReadonlyArray<Detected> => clients.map((client) => ({ client, status: "found", signal: "executable" }));
 
 export const inSettings = (client: Client, profile: string = client): Setup["clients"][number] => ({ client, registration: { state: "valid", profile } });
+
+export const withoutEntry = (client: Client): Setup["clients"][number] => ({ client, registration: { state: "absent" } });
 
 export const elsewhere = (client: Client, profile: string = client): Setup["clients"][number] => ({
   client,
@@ -54,6 +56,8 @@ export const openDialog = async (page: Page, options: Parameters<typeof openAssi
   await expect(shown.dialog).toHaveAccessibleName("Connect an assistant");
   return shown;
 };
+
+export const undoRequests = (page: Page) => page.evaluate(() => window.ownmcpShell.undoRequests);
 
 export const requests = (page: Page) => page.evaluate(() => window.ownmcpShell.connectRequests);
 

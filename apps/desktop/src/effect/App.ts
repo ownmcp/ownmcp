@@ -12,6 +12,9 @@ import { accountCopy } from "./account-copy.ts";
 import { appById, installedApps } from "./apps.ts";
 import { ConnectDialog, often } from "./assistant-connect.ts";
 import { ConnectAssistant, connectionChanges } from "./assistant-connect-run.ts";
+import { DisconnectDialog, disconnectLabel } from "./assistant-disconnect.ts";
+import { disconnections, ForgetDisconnection, Running } from "./assistant-disconnect-run.ts";
+import { programOf } from "./assistant-programs.ts";
 import { signedOutCounts } from "./attention.ts";
 import { listCatalog, listedIn } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
@@ -22,7 +25,7 @@ import { Account } from "./pages/Account.ts";
 import { Accounts } from "./pages/Accounts.ts";
 import { Activity } from "./pages/Activity.ts";
 import { AppSurface, Launcher } from "./pages/Apps.ts";
-import { Assistant } from "./pages/Assistant.ts";
+import { Assistant, Leaves } from "./pages/Assistant.ts";
 import { AssistantIntegration } from "./pages/AssistantIntegration.ts";
 import { Assistants, connectLabel } from "./pages/Assistants.ts";
 import { Inbox } from "./pages/Inbox.ts";
@@ -62,7 +65,7 @@ const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute, location: Schema.String },
   ChangedSidebar: { open: Schema.Boolean },
   FollowedLink: { location: Schema.String, replace: Schema.Boolean },
-  NamedAssistant: { label: Schema.NullOr(Schema.String) },
+  NamedAssistant: { label: Schema.NullOr(Schema.String), leaves: Schema.NullOr(Leaves) },
   NamedAccount: { label: Schema.NullOr(Schema.String), offers: Schema.Array(AccountEntry), renews: Schema.NullOr(Target) },
   PickedSignIn: { target: Target },
   ChangedMenu: { open: Schema.Boolean },
@@ -79,8 +82,12 @@ const AppMessage = UiSchema.TaggedEnum({
   AskedConnect: {},
   AskedConnectAgain: { client: ConnectRequest.fields.client, profile: Schema.String },
   DismissedConnect: {},
-  ClosedConnect: {},
+  ClosedDialog: {},
   ChangedConnection: { connecting: Schema.Boolean },
+  AskedDisconnect: { client: ConnectRequest.fields.client },
+  EndedDisconnect: {},
+  DismissedDisconnect: {},
+  ChangedDisconnections: { disconnections: Schema.Array(Running) },
 });
 
 export const sidebarWidth = { initial: 288, min: 208, max: 384 } as const;
@@ -230,6 +237,8 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     NotFound: homeTitle,
   });
 
+const stepOf = (disconnections: ReadonlyArray<typeof Running.Type>, client: typeof Leaves.Type.client) => disconnections.find(({ program }) => program === programOf(client).id)?.step;
+
 const sectionOf = (route: AppRoute) =>
   route._tag === "Message" ? "Inbox" : route._tag === "Access" || route._tag === "AccessIntegration" || route._tag === "Storage" ? "Settings" : route._tag === "Account" ? "Accounts" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
 
@@ -264,6 +273,11 @@ export const App = Html.component({
     hasAssistants: Schema.Boolean,
     choosing: Schema.Boolean,
     connecting: Schema.Boolean,
+    leaves: Schema.NullOr(Leaves),
+    leaving: Schema.NullOr(ConnectRequest.fields.client),
+    asksToLeave: Schema.Boolean,
+    toList: Schema.Boolean,
+    disconnections: Schema.Array(Running),
   }),
   message: AppMessage,
 }).make({
@@ -288,6 +302,11 @@ export const App = Html.component({
       hasAssistants: false,
       choosing: false,
       connecting: false,
+      leaves: null,
+      leaving: null,
+      asksToLeave: false,
+      toList: false,
+      disconnections: [],
     };
     const opened = $.set(model);
     return strays(model.route, model.location) ? opened.run(goHome()) : opened;
@@ -297,7 +316,7 @@ export const App = Html.component({
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, naming: named(route), offers: [], renews: null, removal: "closed", choosing: false, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? goHome() : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
+        return $.evolve({ route, location, assistant: null, naming: named(route), offers: [], renews: null, removal: "closed", choosing: false, leaves: null, asksToLeave: $.model.toList && route._tag === "Assistants", toList: false, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? goHome() : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
       },
       ChangedSidebar: ({ open }) => {
         const next =
@@ -312,7 +331,7 @@ export const App = Html.component({
         const navigate = Navigate.make({ href: location, replace: replace || samePage }).pipe(Command.asNoop);
         return samePage ? visited.run(navigate, focus) : visited.run(navigate);
       },
-      NamedAssistant: ({ label }) => $.evolve({ assistant: label, naming: false }),
+      NamedAssistant: ({ label, leaves }) => $.evolve({ assistant: label, naming: false, leaves }),
       NamedAccount: ({ label, offers, renews }) => $.evolve({ assistant: label, naming: false, offers, renews, removal: offers.length > 0 && ($.model.removal === "menu" || offers.includes($.model.entry)) ? $.model.removal : "closed" }),
       ChangedMenu: ({ open }) => $.evolve({ removal: menuStep($.model.removal, open) }),
       PickedEntry: ({ entry }) => $.evolve({ entry, removal: "dialog" }),
@@ -332,8 +351,17 @@ export const App = Html.component({
       AskedConnect: () => $.evolve({ choosing: true }),
       AskedConnectAgain: ({ client, profile }) => $.evolve({ choosing: true }).run(ConnectAssistant.make({ client, profile, confirmed: null }).pipe(Command.asNoop)),
       DismissedConnect: () => $.evolve({ choosing: false }),
-      ClosedConnect: () => $.evolve({}).run(KeepFocus.make().pipe(Command.asNoop)),
+      ClosedDialog: () => $.evolve({}).run(KeepFocus.make().pipe(Command.asNoop)),
       ChangedConnection: ({ connecting }) => $.evolve({ connecting }),
+      AskedDisconnect: ({ client }) => {
+        const opened = $.evolve({ leaving: client, asksToLeave: true });
+        const step = stepOf($.model.disconnections, client);
+        const outdated = step === "asked" || (step === "answered" && $.model.leaves?.ended === false);
+        return outdated ? opened.run(ForgetDisconnection.make({ client }).pipe(Command.asNoop)) : opened;
+      },
+      EndedDisconnect: () => ($.model.route._tag === "Assistants" ? $ : $.evolve({ toList: true }).run(Navigate.make({ href: AppRoute.Assistants.href(), replace: false }).pipe(Command.asNoop))),
+      DismissedDisconnect: () => $.evolve({ asksToLeave: false, toList: false }),
+      ChangedDisconnections: ({ disconnections }) => $.evolve({ disconnections }),
     });
   },
   subscriptions: ({ model }) => [Router.subscription(AppRoute, model.route, (route, location) => AppMessage.ChangedRoute({ route, location: location.url })), Subscription.make("links", links),
@@ -341,12 +369,15 @@ export const App = Html.component({
     Subscription.make("device", Stream.fromEffect(Effect.map(Effect.promise(() => deviceName().catch(() => "")), (name) => AppMessage.NamedDevice({ name })))),
     Subscription.make("engine", Stream.map(enginePhases, (phase) => AppMessage.ChangedEngine({ phase }))),
     Subscription.make("connecting", Stream.map(connectionChanges, (connection) => AppMessage.ChangedConnection({ connecting: connection?.step === "connecting" }))),
+    Subscription.make("disconnections", Stream.map(disconnections, (disconnections) => AppMessage.ChangedDisconnections({ disconnections }))),
   ],
   head: ({ model }) => [Head.titleTemplate((title) => `${title} - OwnMCP`), Head.title(titleOf(model.route, model.location, model.assistant)), HtmlHead.lang("en")],
   view: (h, model) => {
     const section = sectionOf(model.route);
-    const { location, waiting, connecting } = model;
-    const every = model.choosing || connecting ? often : minute;
+    const { location, waiting, connecting, leaves } = model;
+    const leavingNow = model.asksToLeave || model.disconnections.some(({ step }) => step === "disconnecting");
+    const every = model.choosing || connecting || leavingNow ? often : minute;
+    const leavingStep = leaves === null ? undefined : stepOf(model.disconnections, leaves.client);
     const title = titleOf(model.route, location, model.assistant);
     const parent = parentOf(model.route);
     const entry = (item: Entry, link: SidebarParts["link"], openLink: SidebarParts["openLink"]) =>
@@ -450,6 +481,11 @@ export const App = Html.component({
                 model.route._tag === "Assistants" && model.hasAssistants
                   ? Button(h, { variant: "outline", size: "sm", class: "ml-auto shrink-0", onPress: AppMessage.AskedConnect() }).attr("aria-haspopup", "dialog").children(Icon(h, PlusIcon), connectLabel)
                   : null,
+                leaves !== null && (!leaves.ended || leavingStep !== undefined)
+                  ? Button(h, { variant: "outline", size: "sm", class: "ml-auto shrink-0", onPress: AppMessage.AskedDisconnect({ client: leaves.client }) })
+                      .attr("aria-haspopup", "dialog")
+                      .children(leavingStep === "disconnecting" ? disconnectLabel.running : disconnectLabel.idle)
+                  : null,
               ),
               Separator(h),
               Scrolled(h, { location, visit: model.visit, arrivals: model.arrivals })(
@@ -463,7 +499,7 @@ export const App = Html.component({
                     AssistantIntegration(h, {
                       key: location,
                       props: { principal: desktop, integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting },
-                      onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) },
+                      onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label, leaves: null }) },
                     }),
                   Apps: () => Launcher(h),
                   OpenApp: ({ params }) => {
@@ -487,13 +523,13 @@ export const App = Html.component({
                     Assistant(h, {
                       key: location,
                       props: { principal: stdio(params.id), waiting, every, connecting },
-                      onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }), AskedConnect: ({ client, profile }) => AppMessage.AskedConnectAgain({ client, profile }) },
+                      onEmit: { Named: ({ label, leaves }) => AppMessage.NamedAssistant({ label, leaves }), AskedConnect: ({ client, profile }) => AppMessage.AskedConnectAgain({ client, profile }) },
                     }),
                   AssistantIntegration: ({ params }) =>
                     AssistantIntegration(h, {
                       key: location,
                       props: { principal: stdio(params.id), integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting },
-                      onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) },
+                      onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label, leaves: null }) },
                     }),
                   Integration: () => h.p.class("text-muted-foreground text-sm").children("Integration"),
                   Tool: ({ params }) => {
@@ -503,7 +539,8 @@ export const App = Html.component({
                   NotFound: () => null,
                 }),
               ),
-              ConnectDialog(h, { key: "connect", props: { open: model.choosing, waiting }, onEmit: { Dismissed: () => AppMessage.DismissedConnect(), Closed: () => AppMessage.ClosedConnect() } }),
+              ConnectDialog(h, { key: "connect", props: { open: model.choosing, waiting }, onEmit: { Dismissed: () => AppMessage.DismissedConnect(), Closed: () => AppMessage.ClosedDialog() } }),
+              DisconnectDialog(h, { key: "disconnect", props: { open: model.asksToLeave, client: model.leaving }, onEmit: { Ended: () => AppMessage.EndedDisconnect(), Dismissed: () => AppMessage.DismissedDisconnect(), Closed: () => AppMessage.ClosedDialog() } }),
             ),
           ),
           SignIn(h, { key: "sign-in", props: { waiting: waiting !== null } }),
@@ -511,4 +548,4 @@ export const App = Html.component({
       },
     });
   },
-}).pipe(Component.provide([ConnectAssistant.layer, KeepFocus.layer, SaveView.layer, Navigate.layer]));
+}).pipe(Component.provide([ConnectAssistant.layer, ForgetDisconnection.layer, KeepFocus.layer, SaveView.layer, Navigate.layer]));

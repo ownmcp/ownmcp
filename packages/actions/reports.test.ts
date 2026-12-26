@@ -91,9 +91,27 @@ describe("what the command line says about an undo", () => {
     );
   });
 
+  test("promises no end of all access when nobody can tell which profile the entry names", () => {
+    const step = { kind: "remove", key: "mcpServers.ownmcp", after: "Start again." } as const;
+    const unread = "OwnMCP ended every connection it set up for Claude Code. Check the settings of Claude Code. OwnMCP cannot read them, so the entry for OwnMCP may still be there. If it names another profile, Claude Code may still have access.";
+    expect([
+      undoReport({ state: "entry_left", reason: "unreadable" }, { client: "claude-code" }),
+      undoReport({ state: "unresolved", operation: "o", destination, observed: "unreadable", step }, { client: "claude-code" }),
+      undoReport({ state: "unresolved", operation: "o", destination, observed: "foreign_entry", step }, { client: "claude-code" }),
+      undoReport({ state: "unresolved", operation: "o", destination, observed: "own_fingerprint", step }, { client: "claude-code" }),
+      undoReport({ state: "entry_left", reason: "failed" }, { client: "claude-code" }),
+    ]).toEqual([
+      unread,
+      `${unread}\n\nOwnMCP cannot read ${destination} any more. Repair it in an editor, then run the same command again.`,
+      `OwnMCP ended every connection it set up for Claude Code. Check the settings of Claude Code. The settings of Claude Code have another entry with the name ownmcp. OwnMCP left it as it is. If it starts OwnMCP with another profile, Claude Code may still have access.\n\nThe last change of ${destination} did not finish. The file has another entry with the name ownmcp.\n\nRun the same command again.`,
+      `Claude Code is disconnected from OwnMCP.\n\nThe last change of ${destination} did not finish. The file has the entry for OwnMCP.\n\nRun the same command again.`,
+      "Claude Code is disconnected from OwnMCP. OwnMCP could not remove the entry from its settings. Run the same command again to remove it.",
+    ]);
+  });
+
   test("says that access ended also when the entry stays, names each other assistant and profile that ended with it, and hints at a setup by hand", () => {
     expect(undoReport({ state: "entry_left", reason: "changed", alsoDisconnected: ["codex-cli"], closedProfile: "work", maybeByHand: "default" }, { client: "claude-code" })).toBe(
-      'Claude Code is disconnected from OwnMCP. The entry for OwnMCP in its settings was changed, so OwnMCP left it as it is.\n\nCodex used the same profile, so it is disconnected too.\n\nThe settings of Claude Code named the work profile, so OwnMCP ended the access of that profile too.\n\nA program that gives the same name used the default profile in the last 30 days. It may be a second setup that was made by hand, for example in a project folder, and it may still have access. To end that access, open OwnMCP, go to Assistants, and set its accounts and "New accounts" to "No access".',
+      'OwnMCP ended every connection it set up for Claude Code. Check the settings of Claude Code. The entry for OwnMCP was changed, so OwnMCP left it as it is. If it names another profile, Claude Code may still have access.\n\nCodex used the same profile, so it is disconnected too.\n\nThe settings of Claude Code named the work profile, so OwnMCP ended the access of that profile too.\n\nA program that gives the same name used the default profile in the last 30 days. It may be a second setup that was made by hand, for example in a project folder, and it may still have access. To end that access, open OwnMCP, go to Assistants, and set its accounts and "New accounts" to "No access".',
     );
   });
 });
