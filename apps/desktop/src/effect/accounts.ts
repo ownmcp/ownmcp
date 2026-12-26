@@ -5,7 +5,7 @@ import { Clock, Effect, Option, Result, Semaphore, Stream, SubscriptionRef } fro
 import { rereads, waitingText } from "$lib/current.ts";
 import { allowEngineFront, engine, enginePhases, openedEngine } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
-import { answered, begun, cancelling, cooled, coolsUntil, type FollowEnd, followed, type Known, type Listed, noted, nothingKnown, phaseOf, read, refused, shownSignIn, signInOf, type Started, startedBetween, type Target, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
+import { answered, begun, cancelling, cooled, coolsUntil, type FollowEnd, followed, type Known, type Listed, noted, nothingKnown, phaseOf, read, refused, rested, shownSignIn, signInOf, type Started, startedBetween, type Target, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
 import { forgetEnded } from "./deletion-run.ts";
 import { takingTurn } from "./pages/reads.ts";
 
@@ -212,11 +212,18 @@ const longestSleep = 60_000;
 
 const comesBack = Effect.suspend(() => Stream.runHead(Stream.fromEventListener(window, "focus")));
 
+const reaches = (until: number) =>
+  Effect.gen(function* () {
+    for (let left = until - (yield* Clock.currentTimeMillis); left > 0; left = until - (yield* Clock.currentTimeMillis)) yield* Effect.raceFirst(Effect.sleep(Math.min(left, longestSleep)), comesBack);
+  });
+
+export const rest = (until: number) => Effect.andThen(reaches(until), change((held) => rested(held, until)));
+
 export const coolDown = (wanted: Target) =>
   Effect.gen(function* () {
     const held = signInOf(now(), wanted);
     const until = held === null ? null : coolsUntil(held);
     if (until === null) return;
-    for (let left = until - (yield* Clock.currentTimeMillis); left > 0; left = until - (yield* Clock.currentTimeMillis)) yield* Effect.raceFirst(Effect.sleep(Math.min(left, longestSleep)), comesBack);
+    yield* reaches(until);
     yield* change((state) => cooled(state, wanted));
   });

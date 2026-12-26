@@ -1,3 +1,4 @@
+import type { Cooldown } from "@ownmcp/core/executor";
 import { addressErrorOf, type RecipeDocument } from "@ownmcp/format/document";
 import { Clock, Duration, Effect, Latch } from "effect";
 import type { SignInRefusal, SignInReport, WindowEnd } from "./dispatch.ts";
@@ -57,7 +58,7 @@ export const signInArrivals = (document: RecipeDocument, origin: string) => {
       changed.openUnsafe();
     });
 
-  const verdict = (check: Effect.Effect<CheckAnswer>): Effect.Effect<Verdict> =>
+  const asked = (check: Effect.Effect<CheckAnswer>): Effect.Effect<Verdict> =>
     Effect.gen(function* () {
       let [checks, unopened, silent, free] = [0, 0, 0, 0];
       while (checks < mostChecks && unopened < mostUnopened && silent < mostSilent) {
@@ -81,6 +82,12 @@ export const signInArrivals = (document: RecipeDocument, origin: string) => {
       }
       return { _tag: silent === mostSilent ? "ChromeSilent" : "AsksNoMore" };
     });
+
+  const verdict = (check: Effect.Effect<CheckAnswer>, pause?: Effect.Effect<Cooldown>) => {
+    if (pause === undefined) return asked(check);
+    const paused = Effect.map(pause, ({ until, untilOrigin }): Verdict => ({ _tag: "AsksNoMore", refusal: { _tag: "Throttled", until, untilOrigin } }));
+    return Effect.raceFirst(asked(check), paused);
+  };
 
   return { shows, gone, verdict };
 };
