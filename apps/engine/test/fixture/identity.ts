@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
-import { Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, type Schema, Scope, SubscriptionRef } from "effect";
+import { Clock, Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, type Schema, Scope, SubscriptionRef } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { AccountId, Operation } from "../../../../fixtures/site/state.ts";
 import { holdersOf, processTable } from "../../../../packages/browser/processes.ts";
@@ -19,7 +19,7 @@ import { platformOf } from "../../src/engine.ts";
 import type { SignIn } from "../../src/lease.ts";
 import { DeviceStores } from "../../src/platform.ts";
 import { actingAs, owner, Principal } from "../../src/profiles.ts";
-import { chromeEnrolment, enrolled, fixtureRecipe, fixtureRecipes, integration, platformAt, sourceWith, watching } from "../platform-engine.ts";
+import { chromeEnrolment, enrolled, fixtureRecipe, fixtureRecipes, integration, passing, platformAt, pollOfStop, sourceWith, watching } from "../platform-engine.ts";
 import { closeByPerson, evaluateIn, settles, signedInAs } from "./person.ts";
 
 const signInHook =
@@ -94,8 +94,8 @@ const engineAt = (root: string, { accounts = [], signIn = () => Effect.void, rec
         await settles(async () => watch.watched().length > earlier, "The start of the Chrome that identify asks");
         await Effect.runPromise(Fiber.interrupt(caller));
       },
-      forget: async (account: string) => {
-        const answer = await tagged(lease.forget(account));
+      forget: async (account: string, clock = Clock.Clock.defaultValue()) => {
+        const answer = await tagged(Effect.provideService(lease.forget(account), Clock.Clock, clock));
         return "error" in answer ? answer.error : "forgotten";
       },
       acquire: async (account: string) => {
@@ -305,7 +305,15 @@ describe("forgetting an account", () => {
       const holder = longRunning([`--user-data-dir=${accountLayout(root, "a").profile}`]);
       try {
         await settles(async () => (await holdersIn("a")).some(({ pid }) => pid === holder.pid), "The process that holds the profile");
-        const held = await forget("a");
+        const time = passing();
+        let answered = false;
+        const forgetting = forget("a", time.clock).finally(() => {
+          answered = true;
+        });
+        await settles(async () => answered || (await holdersIn("a")).every(({ pid }) => pid === holder.pid), "The end of the Chrome of a");
+        await Bun.sleep(500);
+        if (!answered) await time.pass(pollOfStop, 1, 25_000);
+        const held = await forgetting;
         holder.kill("SIGKILL");
         await holder.exited;
         return { open, inWindow, held, identified: await identify("a") };

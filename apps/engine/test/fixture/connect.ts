@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
-import { Duration, Effect, Layer, Logger, ManagedRuntime, Result, Schema } from "effect";
+import { type Clock, Duration, Effect, Layer, Logger, ManagedRuntime, Result, Schema } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { AccountId } from "../../../../fixtures/site/state.ts";
 import { NoAnswer } from "../../../../packages/browser/errors.ts";
@@ -13,7 +13,7 @@ import type { Instrument } from "../../src/lease.ts";
 import { chromeBrowser, type ConnectEngine, connectEngineAt, type ConnectOptions, decodeState } from "../connect-engine.ts";
 import { siteRecipeWith } from "../edited-recipe.ts";
 import { scratch } from "../harness.ts";
-import { actionOver, callAction, integration, pagesIn, testEndpoint, watching } from "../platform-engine.ts";
+import { actionOver, callAction, integration, pagesIn, passing, testEndpoint, watching } from "../platform-engine.ts";
 import { answerOf, gate, until } from "../registered-accounts.ts";
 import { foldersIn, inFenceFile, keysIn, storesIn } from "../saved-accounts.ts";
 import { behindFront, type Front, heldOnce, pausedCalls, withheldOnce } from "./harness.ts";
@@ -32,13 +32,13 @@ const siteRunning = async () => {
   return runtime.runPromise(FixtureSite);
 };
 
-type Beside = { readonly root?: string | undefined; readonly intercept?: Parameters<typeof watching>[0]; readonly around?: Instrument };
+type Beside = { readonly root?: string | undefined; readonly intercept?: Parameters<typeof watching>[0]; readonly around?: Instrument; readonly clock?: Clock.Clock };
 
 const plain: Instrument = (_, chrome) => Effect.succeed(chrome);
 
-const worldAt = async (label: string, origin: string, recipes?: ConnectOptions["recipes"], { root = scratch(`connect-chrome-${label}`), intercept, around = plain }: Beside = {}) => {
+const worldAt = async (label: string, origin: string, recipes?: ConnectOptions["recipes"], { root = scratch(`connect-chrome-${label}`), intercept, around = plain, clock }: Beside = {}) => {
   const watch = watching(intercept);
-  const engine = await connectEngineAt(root, chromeBrowser(root, (account, chrome) => Effect.flatMap(around(account, chrome), (held) => watch.instrument(account, held))), { chromes: "installed", ...(recipes === undefined ? {} : { recipes }) });
+  const engine = await connectEngineAt(root, chromeBrowser(root, (account, chrome) => Effect.flatMap(around(account, chrome), (held) => watch.instrument(account, held))), { chromes: "installed", ...(clock === undefined ? {} : { clock }), ...(recipes === undefined ? {} : { recipes }) });
   closers.push(engine.stop);
   const windowOf = async (attempt: string) => {
     const reply = await engine.waits(attempt);
@@ -388,7 +388,9 @@ describe("a sign-in that the engine notices", () => {
   }, 60_000 + rounds * 60_000);
 
   test.skipIf(!signals).each([8, 20])("connects although Chrome stands still for %i seconds right after the sign-in, and the session is still there after a restart of the engine", async (seconds) => {
-    const { root, site, engine, windowOf } = await worldOf(`stands-still-${seconds}`, recipes);
+    const site = await siteRunning();
+    const time = passing();
+    const { root, engine, windowOf } = await worldAt(`stands-still-${seconds}`, site.origin, recipes, { clock: time.clock });
     const attempt = await engine.start({ integration });
     const at = await windowOf(attempt);
     await goes(at, "/login");
@@ -396,7 +398,7 @@ describe("a sign-in that the engine notices", () => {
     await settles(async () => (await evaluateIn(at, "location.pathname")) === "/home", "The page after the sign-in");
     process.kill(at.generation.pid, "SIGSTOP");
     try {
-      await Bun.sleep(seconds * 1_000);
+      await time.passSeconds(seconds);
     } finally {
       process.kill(at.generation.pid, "SIGCONT");
     }
@@ -408,6 +410,7 @@ describe("a sign-in that the engine notices", () => {
 
   test("closes a hidden tab that Chrome names only 8 seconds later, and the one of the next check too", async () => {
     const site = await siteRunning();
+    const time = passing();
     let watches = false;
     const named: Array<string> = [];
     const late: Instrument = (_, chrome) => {
@@ -422,15 +425,16 @@ describe("a sign-in that the engine notices", () => {
         });
       return Effect.succeed({ ...chrome, call });
     };
-    const { engine, windowOf } = await worldAt("late-tab", site.origin, recipes, { around: late });
+    const { engine, windowOf } = await worldAt("late-tab", site.origin, recipes, { around: late, clock: time.clock });
     const attempt = await engine.start({ integration });
     const at = await windowOf(attempt);
     const open = async () => Schema.decodeUnknownSync(Targets)(await Effect.runPromise(at.generation.chrome.call("Target.getTargets", { filter: [{}] }))).targetInfos.filter(({ targetId }) => named.includes(targetId)).length;
     const probes = await probesAt(site);
     watches = true;
     await goes(at, "/home");
-    await Bun.sleep(5_000);
+    await time.waits(8_000);
     const during = await open();
+    await time.passSeconds(12);
     await settles(async () => (await probesAt(site)) > probes, "The next check");
     await Bun.sleep(1_000);
     expect({ during, after: await open(), named: named.length, state: stateOf(await engine.follow(attempt)) }).toEqual({ during: 1, after: 0, named: 2, state: "waiting" });

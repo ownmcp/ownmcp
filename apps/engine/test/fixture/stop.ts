@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, Scope } from "effect";
+import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, Scope } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import { holdersOf, processTable } from "../../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../../packages/browser/profile.ts";
@@ -20,7 +20,7 @@ import { platformOf } from "../../src/engine.ts";
 import type { Instrument, SignIn } from "../../src/lease.ts";
 import { isConnected } from "../../src/publication-rule.ts";
 import { chromeBrowser, connectEngineAt, enrolmentWith, savedWithoutChrome } from "../connect-engine.ts";
-import { actionOver, chromeEnrolment, enrolled, enrolledOpen, errorClassOf, type FixtureOptions, fixtureRecipe, grantOver, integration, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching } from "../platform-engine.ts";
+import { actionOver, chromeEnrolment, enrolled, enrolledOpen, errorClassOf, type FixtureOptions, fixtureRecipe, grantOver, integration, mcpAt, passing, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching } from "../platform-engine.ts";
 import { inRegistry } from "../registered-accounts.ts";
 import { foldersIn, inFenceFile, keysIn, storesIn } from "../saved-accounts.ts";
 import { siteRecipeWith } from "../edited-recipe.ts";
@@ -39,6 +39,16 @@ const temporary = () => {
 };
 
 const onSite = <A, E>(effect: Effect.Effect<A, E, FixtureSite | Scope.Scope>) => Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(Layer.merge(layerWith({ ports: fixedPorts }), Logger.layer([])))));
+
+const waitForCalls = 4_500;
+
+const onSiteWith = <A, E>(use: (time: ReturnType<typeof passing>) => Effect.Effect<A, E, FixtureSite | Scope.Scope>) => {
+  const time = passing();
+  return onSite(Effect.provideService(use(time), Clock.Clock, time.clock));
+};
+
+const pastHanging = <A, E, R>(time: ReturnType<typeof passing>, stop: Effect.Effect<A, E, R>, chromes = 1) =>
+  Effect.map(Effect.all([stop, Effect.promise(() => time.passStopOfHanging(chromes))], { concurrency: "unbounded" }), ([stopped]) => stopped);
 
 const engineOn = (root: string, accounts: ReadonlyArray<Enrolled>, instrument?: Instrument) =>
   Effect.gen(function* () {
@@ -61,7 +71,7 @@ const stepsOf = (chromes: ReadonlyArray<{ readonly chrome: Generation }>) =>
 describe("the stop of an engine with several accounts", () => {
   test("two accounts end while the Chrome of a third hangs and its stop waits, and no Chrome is left", async () => {
     const root = temporary();
-    const observed = await onSite(
+    const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const others: Array<Generation> = [];
@@ -73,7 +83,9 @@ describe("the stop of an engine with several accounts", () => {
         });
         for (const { account } of three) yield* engine.lease.leaseOf(account).acquire(site.origin);
         yield* Effect.asVoid(suspended(engine.chromes.find(({ account }) => account === "open-3")?.chrome.pid ?? 0));
-        yield* engine.stop;
+        const stopping = yield* Effect.forkScoped(engine.stop);
+        yield* Effect.timeoutOption(Effect.forEach(others, ({ stopped }) => stopped, { discard: true }), within);
+        yield* pastHanging(time, Fiber.join(stopping));
         return { others: others.length, endedBeside: yield* Deferred.await(beside), resolved: yield* stepsOf(engine.chromes), left: yield* processesOf(root, three) };
       }),
     );
@@ -132,7 +144,7 @@ describe("the stop of an engine that forgets an account", () => {
 
   test("while forget ends a Chrome that hangs leaves no Chrome, and the folder is gone after the next forget", async () => {
     const root = temporary();
-    const observed = await onSite(
+    const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const ending = yield* Deferred.make<void>();
@@ -141,7 +153,7 @@ describe("the stop of an engine that forgets an account", () => {
         yield* Effect.asVoid(suspended(engine.chromes[0]?.chrome.pid ?? 0));
         yield* Effect.forkScoped(Effect.exit(engine.lease.forget(open.account)));
         yield* Deferred.await(ending);
-        yield* engine.stop;
+        yield* pastHanging(time, engine.stop);
         return { resolved: yield* stepsOf(engine.chromes), left: yield* processesOf(root, [open]), afterwards: yield* forgotten(root) };
       }),
     );
@@ -180,7 +192,7 @@ describe("the stop of an engine while a sign-in window opens", () => {
 
   test("after it opened asks a Chrome that hangs for nothing before it ends that Chrome, and leaves none", async () => {
     const root = temporary();
-    const observed = await onSite(
+    const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const asked: Array<string> = [];
@@ -201,7 +213,7 @@ describe("the stop of an engine while a sign-in window opens", () => {
         const running = engine.chromes.at(-1)?.chrome.pid ?? 0;
         yield* Effect.asVoid(suspended(running));
         recording = true;
-        yield* engine.stop;
+        yield* pastHanging(time, engine.stop);
         return { asked, resolved: (yield* stepsOf(engine.chromes)).every(Boolean), left: yield* processesOf(root, [account]) };
       }),
     );
@@ -239,10 +251,10 @@ describe("a write that lies in the pipe of a Chrome that hangs when the engine s
 
   const carriesWrite = (method: string, params: object = {}) => method === "Runtime.evaluate" && ['"send":true', text].every((part) => String(Reflect.get(params, "expression")).includes(part));
 
-  const servedOn = async (root: string, instrument?: Instrument) => {
+  const servedOn = async (root: string, instrument?: Instrument, clock?: Clock.Clock) => {
     const directory = temporary();
     const target = testEndpoint(directory);
-    const daemon = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceWith([enrolled("a")]), instrument).enrolment);
+    const daemon = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceWith([enrolled("a")]), instrument).enrolment, clock);
     await daemon.announced;
     await grantOver(target, everyAccount);
     return { target, stop: daemon.stop };
@@ -256,7 +268,7 @@ describe("a write that lies in the pipe of a Chrome that hangs when the engine s
   ] as const)("of $caller may have arrived in the answer and after the next start, when Chrome $chrome", async ({ caller, chrome: when, answer: expected, arrived: possible }) => {
     const root = temporary();
     await seedAccounts(root, ["a"]);
-    const observed = await onSite(
+    const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const written = yield* Deferred.make<Effect.Effect<void>>();
@@ -276,6 +288,7 @@ describe("a write that lies in the pipe of a Chrome that hangs when the engine s
                 },
               },
             ),
+            time.clock,
           ),
         );
         const { send } = yield* Effect.promise(async () => callers[caller](engine.target));
@@ -283,7 +296,9 @@ describe("a write that lies in the pipe of a Chrome that hangs when the engine s
         const resume = yield* Deferred.await(written);
         const stopping = engine.stop();
         if (when === "goes on before the engine ends it") yield* Effect.andThen(resume, reply.reached);
+        yield* Effect.promise(() => time.pass(waitForCalls));
         if (when === "goes on while the engine ends it") yield* Effect.andThen(Deferred.await(ending), resume);
+        if (when === "never goes on") yield* Effect.andThen(Deferred.await(ending), Effect.promise(() => time.passStopOfHanging()));
         yield* Effect.promise(() => stopping);
         const answer = yield* Effect.promise(() => Promise.race([sending, Bun.sleep(1_000).then(() => "the connection ends")]));
         const arrived = yield* applied;
@@ -349,9 +364,10 @@ describe("the stop of an engine while a person signs in", () => {
       stopped: (name: string, stop: Effect.Effect<unknown>) =>
         Effect.gen(function* () {
           const from = performance.now();
+          const begun = yield* Clock.currentTimeMillis;
           since = from;
           yield* stop;
-          const took = performance.now() - from;
+          const took = (yield* Clock.currentTimeMillis) - begun;
           const after = (at: number | undefined) => (at === undefined ? "never" : Math.round(at - from));
           console.log(`the stop ${name} took ${Math.round(took)} ms, Chromes ended from and to ${JSON.stringify(times.flatMap(({ began, ended }) => (began === undefined || began < from ? [] : [[after(began), after(ended)]])))}`);
           return took;
@@ -410,7 +426,7 @@ describe("the stop of an engine while a person signs in", () => {
   test("after the person cancelled it waits for the Chrome that hangs, and leaves no Chrome and no file of the attempt", async () => {
     const root = temporary();
     const seen = timed();
-    const observed = await onSite(
+    const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
         const engine = yield* engineAt(root, seen.instrument);
         const { attempt } = yield* engine.connects.start({ integration });
@@ -420,7 +436,7 @@ describe("the stop of an engine while a person signs in", () => {
         const open = (yield* holdersIn(root, folder)).length > 0;
         yield* engine.connects.cancel(attempt);
         yield* Effect.sleep(Duration.millis(500));
-        yield* seen.stopped("after a cancel", engine.stop);
+        yield* seen.stopped("after a cancel", pastHanging(time, engine.stop));
         return { open, left: yield* holdersIn(root, folder), files: leftIn(root) };
       }),
     );
@@ -432,7 +448,7 @@ describe("the stop of an engine while a person signs in", () => {
     const repaired = purpose === "an account is repaired" ? await savedWithoutChrome(root, "a", recipes) : undefined;
     const before = repaired === undefined ? undefined : await savedOf(root);
     const seen = timed();
-    const observed = await onSite(
+    const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
         const engine = yield* engineAt(root, seen.instrument);
         const { attempt } = yield* engine.connects.start(repaired === undefined ? { integration } : { account: repaired });
@@ -444,7 +460,7 @@ describe("the stop of an engine while a person signs in", () => {
         const stopping = yield* Effect.forkScoped(seen.stopped(`while ${purpose}`, engine.stop));
         const { attempt: _, ...end } = yield* Fiber.join(following);
         const early = seen.ends().every(({ ended }) => ended === undefined) && stopping.pollUnsafe() === undefined;
-        yield* Fiber.join(stopping);
+        yield* pastHanging(time, Fiber.join(stopping));
         return { end, early, asked: seen.asked, left: yield* holdersIn(root, folder), files: leftIn(root), next: yield* afterNextStart(root) };
       }),
     );
@@ -458,11 +474,11 @@ describe("the stop of an engine while a person signs in", () => {
     const a = await savedWithoutChrome(root, "a", recipes, others.a);
     const b = await savedWithoutChrome(root, "b", recipes, others.b);
     const seen = timed();
-    const observed = await onSite(
+    const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const engine = yield* Effect.acquireRelease(
-          Effect.promise(() => connectEngineAt(root, chromeBrowser(root, seen.instrument, signInOf), { chromes: "installed", recipes })),
+          Effect.promise(() => connectEngineAt(root, chromeBrowser(root, seen.instrument, signInOf), { chromes: "installed", clock: time.clock, recipes })),
           ({ stop }) => Effect.promise(stop),
         );
         const read = yield* Effect.promise(() => actionOver(engine.target, "tool call", { tool: "whoami_of_b", account: b, input: {} }));
@@ -481,7 +497,8 @@ describe("the stop of an engine while a person signs in", () => {
           yield* hangs;
         }
         yield* seen.allHang;
-        const took = yield* seen.stopped(`${where}, with two more accounts and an open write`, Effect.promise(engine.stop));
+        const passed = Effect.andThen(Effect.promise(() => time.pass(waitForCalls)), Effect.promise(() => time.passStopOfHanging(3)));
+        const [took] = yield* Effect.all([seen.stopped(`${where}, with two more accounts and an open write`, Effect.promise(engine.stop)), passed], { concurrency: "unbounded" });
         const ends = seen.ends();
         const overlap = Math.max(...ends.map(({ began = Infinity }) => began)) < Math.min(...ends.map(({ ended = 0 }) => ended));
         const left = yield* Effect.forEach(folders, (folder) => holdersIn(root, folder));
@@ -496,7 +513,7 @@ describe("the stop of an engine while a person signs in", () => {
   test("during the check of a Chrome that hangs leaves nothing of the attempt, and removes its files after that Chrome has ended", async () => {
     const root = temporary();
     const seen = timed();
-    const observed = await onSite(
+    const observed = await onSiteWith((time) =>
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const engine = yield* engineAt(root, seen.instrument);
@@ -508,7 +525,7 @@ describe("the stop of an engine while a person signs in", () => {
         yield* closesUntil(closes, hangs);
         const { state } = yield* engine.connects.follow(attempt);
         const { chrome } = seen.last();
-        yield* seen.stopped("during the check", engine.stop);
+        yield* seen.stopped("during the check", pastHanging(time, engine.stop));
         const { step } = yield* chrome.stopped;
         return { state, asked: step > 1, left: yield* holdersIn(root, folder), files: leftIn(root), next: yield* afterNextStart(root), rows: (yield* Effect.promise(() => savedOf(root))).rows };
       }),
