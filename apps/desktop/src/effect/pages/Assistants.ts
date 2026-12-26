@@ -5,7 +5,8 @@ import { Html } from "effect/ui/html";
 import { readAccess, stdio } from "../access/contract.ts";
 import { wordOf } from "../account-state.ts";
 import { readInTurn } from "../accounts.ts";
-import { nameOf } from "../assistant-programs.ts";
+import { anyOf } from "../assistant-dialog.ts";
+import { nameOf, offeredPrograms } from "../assistant-programs.ts";
 import { SiteLogo, UsedSite, usedSites } from "../assistant-sites.ts";
 import { isListed, ListedProfile, readAssistants, SetupBadge, Standing, standingOf, useLine } from "../assistant-state.ts";
 import { failureText, places } from "../catalog.ts";
@@ -58,9 +59,9 @@ const list = Effect.gen(function* () {
 const none = <Msg>(h: Html.H<Msg>, onConnect: NoInfer<Msg>) =>
   Empty(h, { class: "max-md:px-0" }).children(
     EmptyHeader(h).children(
-      EmptyMedia(h, { class: "gap-2" }).children(ProgramLogo(h, { id: "claude-code" }), ProgramLogo(h, { id: "codex-cli" })),
+      EmptyMedia(h, { class: "gap-2" }).children(offeredPrograms.map(({ id }) => ProgramLogo(h, { id }))),
       EmptyTitle(h).children("Connect your first assistant"),
-      EmptyDescription(h).children("Add OwnMCP to Claude Code or Codex. Your AI assistant can then work with your accounts."),
+      EmptyDescription(h).children(`Add OwnMCP to ${anyOf(offeredPrograms.map(({ name }) => name))}. Your AI assistant can then work with your accounts.`),
     ),
     Button(h, { size: "sm", onPress: onConnect }).attr("aria-haspopup", "dialog").children(Icon(h, PlusIcon), connectLabel),
   );

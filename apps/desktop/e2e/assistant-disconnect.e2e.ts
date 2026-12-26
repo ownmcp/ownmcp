@@ -247,7 +247,7 @@ test.describe("a disconnect that leaves something over", () => {
     await press("Disconnect").click();
     await expect(dialog).toHaveAccessibleName("Claude is disconnected");
     await expect(leftIn(page, "Left over")).toHaveText("The extension OwnMCP in Claude.");
-    await expect(leftIn(page, "Your step")).toHaveText("In Claude, open Settings, then Extensions, and uninstall OwnMCP.");
+    await expect(leftIn(page, "Your step")).toHaveText('In Claude, open Settings, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.');
     await expect(press("Done")).toBeVisible();
   });
 
@@ -263,7 +263,7 @@ test.describe("a disconnect that leaves something over", () => {
       await expect(dialog).toHaveAccessibleName("Check the settings of Claude");
       await expect(dialog).toHaveAccessibleDescription("OwnMCP ended every connection it set up for Claude.");
       await expect(dialog.locator("dt")).toHaveText(["Left over", "Your step", "Left over"]);
-      await expect(dialog.locator("dd")).toHaveText(["The extension OwnMCP in Claude.", "In Claude, open Settings, then Extensions, and uninstall OwnMCP.", text]);
+      await expect(dialog.locator("dd")).toHaveText(["The extension OwnMCP in Claude.", 'In Claude, open Settings, then "Desktop app", select "Manage" next to "Extensions" and uninstall OwnMCP.', text]);
       await expect(press("Done")).toBeVisible();
     });
   }

@@ -148,6 +148,7 @@ export const renderClientsDocument = (evidence: Evidence) =>
     "- `claude mcp remove` removes the entry that has the name when the command runs, whatever it holds. It took 50 to 600 ms. OwnMCP looks at the entry right before it, so an entry that takes the name in between is removed.",
     "- Claude Code keeps copies of its own settings file in the folder `~/.claude/backups`, the 5 newest. OwnMCP keeps none.",
     "- Codex writes `config.toml` with LF line ends and without a byte order mark, also when the file had CRLF or one before.",
+    "- The Claude app 20.3155.1 on Windows shows the file of `client connect` with a warning about access to everything on the computer, and asks twice before it installs it. It has the extension under Settings, Desktop app, Extensions. This was measured on 26 December 2026. The installation on macOS and a read of an account in the Claude app are not tried yet.",
     "",
     ...clients.flatMap((client) =>
       client.setup === "local"
