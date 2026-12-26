@@ -72,7 +72,7 @@ test.describe("the menu on the page of the account", () => {
     test(`offers an account in the state ${state} ${offered.join(" and ")}`, async ({ page }) => {
       const { more, entries } = await open(page, state);
       await more.click();
-      await expect(entries).toHaveText([...offered]);
+      await expect(entries).toHaveText(["Show activity", ...offered]);
     });
   }
 
@@ -178,7 +178,7 @@ test.describe("the dialog", () => {
     await expect(badge).toHaveText("Disconnected");
     await expect(dialog).toHaveCount(0);
     await more.click();
-    await expect(entries).toHaveText(["Delete data on this device"]);
+    await expect(entries).toHaveText(["Show activity", "Delete data on this device"]);
   });
 
   test("keeps its buttons in view in the smallest window and scrolls to its last line", async ({ page }) => {

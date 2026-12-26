@@ -532,7 +532,7 @@ test.describe("the page of an account", () => {
       const { more, notice } = await work(page, changes);
       await expect(notice).toBeVisible();
       await more.click();
-      await expect(page.getByRole("menuitem")).toHaveText([...offered]);
+      await expect(page.getByRole("menuitem")).toHaveText(["Show activity", ...offered]);
     });
   }
 
