@@ -1,0 +1,26 @@
+export const defaults = {
+  "--color-background-primary": "light-dark(oklch(1 0 0), oklch(0.141 0.005 285.823))",
+  "--color-background-secondary": "light-dark(oklch(0.967 0.001 286.375), oklch(0.274 0.006 286.033))",
+  "--color-background-tertiary": "light-dark(oklch(0.967 0.001 286.375), oklch(0.274 0.006 286.033))",
+  "--color-background-inverse": "light-dark(oklch(0.21 0.006 285.885), oklch(0.92 0.004 286.32))",
+  "--color-text-primary": "light-dark(oklch(0.141 0.005 285.823), oklch(0.985 0 0))",
+  "--color-text-secondary": "light-dark(oklch(0.54 0.016 285.938), oklch(0.705 0.015 286.067))",
+  "--color-text-inverse": "light-dark(oklch(0.985 0 0), oklch(0.21 0.006 285.885))",
+  "--color-text-info": "light-dark(oklch(0.546 0.245 262.881), oklch(0.623 0.214 259.815))",
+  "--color-text-danger": "light-dark(oklch(0.577 0.245 27.325), oklch(0.704 0.191 22.216))",
+  "--color-text-success": "light-dark(oklch(0.527 0.154 150.069), oklch(0.723 0.191 149.579))",
+  "--color-text-warning": "light-dark(oklch(0.554 0.135 66.442), oklch(0.795 0.184 86.047))",
+  "--color-border-primary": "light-dark(oklch(0.92 0.004 286.32), oklch(1 0 0 / 10%))",
+  "--color-border-info": "light-dark(oklch(0.546 0.245 262.881), oklch(0.623 0.214 259.815))",
+  "--color-border-danger": "light-dark(oklch(0.577 0.245 27.325), oklch(0.704 0.191 22.216))",
+  "--color-border-success": "light-dark(oklch(0.527 0.154 150.069), oklch(0.723 0.191 149.579))",
+  "--color-border-warning": "light-dark(oklch(0.554 0.135 66.442), oklch(0.795 0.184 86.047))",
+  "--color-ring-primary": "light-dark(oklch(0.705 0.015 286.067), oklch(0.552 0.016 285.938))",
+  "--font-sans": "'Geist', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji'",
+  "--border-radius-sm": "calc(0.625rem - 4px)",
+  "--border-radius-md": "calc(0.625rem - 2px)",
+  "--border-radius-lg": "0.625rem",
+  "--border-radius-xl": "calc(0.625rem + 4px)",
+} as const;
+
+export const foreground = { light: "oklch(0.141 0.005 285.823)", dark: "oklch(0.985 0 0)" } as const;
