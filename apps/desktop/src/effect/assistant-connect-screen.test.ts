@@ -9,7 +9,7 @@ const step = { kind: "add", key: "mcpServers.ownmcp", after: "" } as const;
 const found = (...clients: ReadonlyArray<Detected["client"]>): Seen["found"] => clients.map((client) => ({ client, status: "found", signal: "executable" }));
 
 const setup = (registrations: { readonly [client in Detected["client"]]?: Registration }): Seen["setup"] =>
-  (["claude-code", "codex-cli", "codex-desktop", "grok-build"] as const).flatMap((client) => {
+  (["claude-code", "claude-desktop", "codex-cli", "codex-desktop", "grok-build"] as const).flatMap((client) => {
     const registration = registrations[client];
     return registration === undefined ? [] : [{ client, registration }];
   });
@@ -51,6 +51,7 @@ describe("the answer in the dialog", () => {
     profile: "work",
     before: { usedAt: -1, answeredAt: -1 },
     result: added,
+    handed: null,
     ...change,
   });
 
@@ -76,6 +77,12 @@ describe("the answer in the dialog", () => {
     const given = (claude: Registration) => kind(connect({ result: byHand }), { profiles: [work(read), work({ id: "claude-code" })], setup: setup({ "claude-code": claude, "codex-cli": valid("work") }) });
     expect([{ state: "absent" } as const, valid("claude-code"), valid("work")].map(given)).toEqual([["step"], ["step"], ["added", false]]);
     expect(screenOf(connect({ result: byHand }), null, at).kind).toBe("step");
+  });
+
+  test("of the Claude app stays the step until its extension names the profile, and never blames a settings folder", () => {
+    const app = connect({ client: "claude-desktop", result: { ...byHand, reason: "extension" }, handed: true });
+    const given = (claude: Registration, after: number) => kind(app, { profiles: [work({ programs: ["claude-desktop"] })], setup: setup({ "claude-desktop": claude }) }, after);
+    expect([given({ state: "absent" }, 11), given(valid("work"), 1), given(valid("work"), 11)]).toEqual([["step"], ["added", false], ["added", false]]);
   });
 
   test("says nothing about a call or a read once another assistant shares the profile or may share it", () => {

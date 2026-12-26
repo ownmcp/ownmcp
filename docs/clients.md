@@ -30,6 +30,9 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568) | 19.9903.1 | macOS | not recorded | Desktop app | Homebrew | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51596862476) | 19.9903.1 | macOS | not recorded | Desktop app | Homebrew, `--appdir=~/Applications` | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation and after the first start | none |
 | 2026-12-24 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51595574072) | 19.39161.7 | Windows | not recorded | Desktop app | WinGet | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal<br>settingsFile, missing after the installation, made by the first start | none |
+| 2026-12-26 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51887903880) | 19.39161.7 | Windows | not recorded | Desktop app | MSIX | not recorded | not recorded | not recorded | not recorded | detection, passed, missing before the installation and after the removal | none |
+| 2026-12-26 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51888464992) | 19.39161.7 | Windows | not recorded | Desktop app | MSIX | not recorded | not recorded | not recorded | not recorded | settingsFile, made by the first start in `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc` | none |
+| 2026-12-26 | [observed](https://github.com/stickerdaniel/probes-tmp/actions/runs/51902397343) | 19.39161.7 | Windows | not recorded | Desktop app | MSIX | not recorded | not recorded | not recorded | not recorded | settingsFile, kept in `%APPDATA%\Claude` at the first and the second start when an exe installation left that folder, also after the exe was removed | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -37,7 +40,7 @@ The entry is `mcpServers.ownmcp` in JSON.
 | --- | --- | --- |
 | macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` | App bundle `/Applications/Claude.app`, checked 2026-12-24 with 19.9903.1<br>App bundle `~/Applications/Claude.app`, checked 2026-12-24 with 19.9903.1 |
 | Linux | `~/.config/Claude/claude_desktop_config.json` | Executable `/usr/bin/claude-desktop`, checked 2026-12-09 with 18.35363.2<br>Executable on the login path `claude-desktop`, not checked |
-| Windows | `%APPDATA%\Claude\claude_desktop_config.json` | Package registration `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc`, not checked<br>Executable `%LOCALAPPDATA%\AnthropicClaude\claude.exe`, checked 2026-12-24 with 19.39161.7 |
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` | Package registration `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc`, checked 2026-12-26 with 19.39161.7<br>Executable `%LOCALAPPDATA%\AnthropicClaude\claude.exe`, checked 2026-12-24 with 19.39161.7 |
 
 Local stdio entry:
 

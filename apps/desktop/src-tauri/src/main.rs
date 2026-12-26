@@ -9,6 +9,7 @@ mod commands;
 mod accessibility;
 mod activity;
 mod bridge;
+mod claude;
 #[cfg(feature = "update-drill")]
 mod drill;
 #[cfg(windows)]
@@ -548,6 +549,27 @@ fn may_come_to_front(_: u32) {}
 #[tauri::command]
 fn engine_front(bridge: State<'_, Bridge>, front: State<'_, Front>) {
     bridge.allow_front(&front.0);
+}
+
+async fn handed(app: AppHandle, hand: fn(&claude::Folders) -> bool) -> bool {
+    let paths = app.path();
+    let engine = if cfg!(windows) { paths.app_local_data_dir() } else { paths.app_data_dir() };
+    let (Ok(engine), Ok(local)) = (engine, paths.local_data_dir()) else {
+        return false;
+    };
+    tauri::async_runtime::spawn_blocking(move || hand(&claude::Folders { engine, local }))
+        .await
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn claude_open(app: AppHandle) -> bool {
+    handed(app, claude::open).await
+}
+
+#[tauri::command]
+async fn claude_show(app: AppHandle) -> bool {
+    handed(app, claude::show).await
 }
 
 #[cfg(target_os = "linux")]

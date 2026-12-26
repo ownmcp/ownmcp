@@ -113,6 +113,8 @@ export type MockedShell = {
   readonly saves: unknown[];
   readonly connectRequests: (typeof ConnectRequest.Type)[];
   readonly undoRequests: (typeof UndoRequest.Type)[];
+  opensClaude: boolean;
+  readonly bundleCalls: string[];
   readonly resumes: string[];
   readonly pauses: string[];
   readonly disconnects: string[];
@@ -688,6 +690,8 @@ window.ownmcpShell = {
   saves: [],
   connectRequests: [],
   undoRequests: [],
+  opensClaude: true,
+  bundleCalls: [],
   resumes: [],
   pauses: [],
   disconnects: [],
@@ -746,6 +750,10 @@ mockIPC((command, payload) => {
     case "engine_front":
       window.ownmcpShell.order.push(`front with ${connections.size === 0 ? "no pipe" : `pipe ${Math.max(...connections.keys())}`}`);
       return null;
+    case "claude_open":
+    case "claude_show":
+      window.ownmcpShell.bundleCalls.push(command);
+      return window.ownmcpShell.opensClaude;
     case "rpc_close":
       connections.delete(Number(channelOf(payload, "id")));
       return null;

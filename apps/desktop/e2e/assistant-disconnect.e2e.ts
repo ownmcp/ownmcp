@@ -241,6 +241,33 @@ test.describe("a disconnect that leaves something over", () => {
     await expect(press("Copy")).toHaveCount(0);
   });
 
+  test("names the extension that is still in the Claude app and how to remove it", async ({ page }) => {
+    const { dialog, opener, press } = await openPage(page, { ...connected("claude-desktop"), grants: allowed("claude-desktop"), path: "/assistant/claude-desktop", undoes: { state: "client_managed", destination, reason: "extension", step: { kind: "remove", key: "OwnMCP", after: "" } } });
+    await opener.click();
+    await press("Disconnect").click();
+    await expect(dialog).toHaveAccessibleName("Claude is disconnected");
+    await expect(leftIn(page, "Left over")).toHaveText("The extension OwnMCP in Claude.");
+    await expect(leftIn(page, "Your step")).toHaveText("In Claude, open Settings, then Extensions, and uninstall OwnMCP.");
+    await expect(press("Done")).toBeVisible();
+  });
+
+  for (const [alsoLeft, text] of [
+    ["changed", "The entry for OwnMCP in the settings of Claude. It was changed, so OwnMCP left it as it is. If it names another profile, Claude may still have access."],
+    ["unreadable", "OwnMCP cannot read the settings of Claude. The entry for OwnMCP may still be there. If it names another profile, Claude may still have access."],
+  ] as const) {
+    test(`keeps the step for the extension, and promises no end of all access when another entry is ${alsoLeft}`, async ({ page }) => {
+      const undoes = { state: "client_managed", destination, reason: "extension", step: { kind: "remove", key: "OwnMCP", after: "" }, alsoLeft } as const;
+      const { dialog, opener, press } = await openPage(page, { ...connected("claude-desktop"), grants: allowed("claude-desktop"), path: "/assistant/claude-desktop", undoes });
+      await opener.click();
+      await press("Disconnect").click();
+      await expect(dialog).toHaveAccessibleName("Check the settings of Claude");
+      await expect(dialog).toHaveAccessibleDescription("OwnMCP ended every connection it set up for Claude.");
+      await expect(dialog.locator("dt")).toHaveText(["Left over", "Your step", "Left over"]);
+      await expect(dialog.locator("dd")).toHaveText(["The extension OwnMCP in Claude.", "In Claude, open Settings, then Extensions, and uninstall OwnMCP.", text]);
+      await expect(press("Done")).toBeVisible();
+    });
+  }
+
   for (const [observed, text] of [
     ["foreign_entry", "The settings of Claude Code have another entry with the name ownmcp. OwnMCP left it as it is. If it starts OwnMCP with another profile, Claude Code may still have access."],
     ["unreadable", "OwnMCP cannot read the settings of Claude Code. The entry for OwnMCP may still be there. If it names another profile, Claude Code may still have access."],
@@ -258,6 +285,15 @@ test.describe("a disconnect that leaves something over", () => {
       expect(await undoRequests(page)).toEqual([first, first]);
     });
   }
+
+  test("promises no end of all access when the change did not finish and another entry was changed", async ({ page }) => {
+    const { dialog, press } = await disconnected(page, { state: "unresolved", operation: "1", destination, observed: "absent", step, alsoLeft: "changed" }, toCheck);
+    await expect(dialog.locator("dd")).toHaveText([
+      "The entry for OwnMCP may still be in the settings of Claude Code.",
+      "The entry for OwnMCP in the settings of Claude Code. It was changed, so OwnMCP left it as it is. If it names another profile, Claude Code may still have access.",
+    ]);
+    await expect(press("Try again")).toBeVisible();
+  });
 
   test("offers it again when the removal failed, keeps the answer on the screen and asks nothing about the others", async ({ page }) => {
     const { dialog, press } = await ask(page, { undoes: sharedWith("codex-cli") });

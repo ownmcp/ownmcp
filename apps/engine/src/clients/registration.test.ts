@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { launchOf, type LocalClient, localClients } from "@ownmcp/actions/clients";
-import { Effect, type Schema } from "effect";
+import { Effect, Option, type Schema } from "effect";
 import { connectIn, definition, destinationIn, type Options, outcomeOf, prepareDirectory, type Root, rootIn, undoIn, using } from "../../test/configurator-fixture.ts";
 import { argumentsText, entryText } from "./document.ts";
 import { freshInstallation, installationFile } from "./installation.ts";
@@ -15,7 +15,7 @@ const secret = "sk-neighbour-0451";
 
 const admitted = new Set(["default", "work"]);
 
-const profiles = { chosen: "work", admits: (profile: string) => Effect.succeed(admitted.has(profile)) };
+const profiles = { chosen: "work", find: (profile: string) => Effect.succeed(admitted.has(profile) ? Option.some({}) : Option.none()) };
 
 const registrationIn = async (where: Root, client: LocalClient, options: Options = {}) =>
   outcomeOf(await using(where, (configurator) => configurator.registration(client, profiles), { qualifies: () => Effect.die(new Error("A read asks for no build.")), ...options }));

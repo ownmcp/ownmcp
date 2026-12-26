@@ -6,7 +6,7 @@ import type { MockedShell } from "./ipc.ts";
 
 export type Client = Detected["client"];
 
-type Assistants = Partial<Pick<MockedShell, "profiles" | "found" | "setup" | "connects" | "undoes" | "holding" | "grants" | "interrupting">>;
+type Assistants = Partial<Pick<MockedShell, "profiles" | "found" | "setup" | "connects" | "undoes" | "opensClaude" | "holding" | "grants" | "interrupting">>;
 
 export const foundHere = (...clients: ReadonlyArray<Client>): ReadonlyArray<Detected> => clients.map((client) => ({ client, status: "found", signal: "executable" }));
 

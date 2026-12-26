@@ -14,6 +14,8 @@
     "allow-rpc-send",
     "allow-rpc-close",
     "allow-engine-front",
+    "allow-claude-open",
+    "allow-claude-show",
     "allow-update-check",
     "allow-update-apply",
     "core:window:allow-start-dragging"

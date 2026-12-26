@@ -395,6 +395,58 @@
       "features": {}
     },
     {
+      "client": "claude-desktop",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51887903880",
+      "observedOn": "2026-12-26",
+      "build": "19.39161.7",
+      "system": "win32",
+      "channel": "MSIX",
+      "scope": "personal",
+      "foundBy": [
+        "%LOCALAPPDATA%\\Packages\\Claude_pzs8sxrjxfjjc"
+      ],
+      "observations": {
+        "detection": {
+          "outcome": "passed",
+          "detail": "missing before the installation and after the removal"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-desktop",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51888464992",
+      "observedOn": "2026-12-26",
+      "build": "19.39161.7",
+      "system": "win32",
+      "channel": "MSIX",
+      "scope": "personal",
+      "observations": {
+        "settingsFile": {
+          "detail": "made by the first start in `%LOCALAPPDATA%\\Claude-Data\\claude_pzs8sxrjxfjjc`"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-desktop",
+      "class": "observed",
+      "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51902397343",
+      "observedOn": "2026-12-26",
+      "build": "19.39161.7",
+      "system": "win32",
+      "channel": "MSIX",
+      "scope": "personal",
+      "observations": {
+        "settingsFile": {
+          "detail": "kept in `%APPDATA%\\Claude` at the first and the second start when an exe installation left that folder, also after the exe was removed"
+        }
+      },
+      "features": {}
+    },
+    {
       "client": "claude-code",
       "class": "observed",
       "run": "https://github.com/stickerdaniel/probes-tmp/actions/runs/51592740568",

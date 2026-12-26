@@ -47,6 +47,9 @@ const answer = async (command: string, { id, incoming, listener }: Payload) => {
     case "links_applied":
     case "engine_front":
       return null;
+    case "claude_open":
+    case "claude_show":
+      return false;
     case "rpc_open": {
       const opened = await window.openEngine();
       void pump(opened, incoming);

@@ -11,7 +11,7 @@ use home::{Home, Shell, home};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
-const COMMANDS: [&str; 13] = [
+const COMMANDS: [&str; 15] = [
     "links",
     "links_applied",
     "shown",
@@ -23,6 +23,8 @@ const COMMANDS: [&str; 13] = [
     "rpc_send",
     "rpc_close",
     "engine_front",
+    "claude_open",
+    "claude_show",
     "update_check",
     "update_apply",
 ];

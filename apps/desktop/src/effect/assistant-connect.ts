@@ -10,9 +10,9 @@ import { wordOf } from "./account-state.ts";
 import { type LocalClientId, nameOf, programOf } from "./assistant-programs.ts";
 import { SiteLogo, Use, useOf } from "./assistant-sites.ts";
 import { connecting, failureText, places } from "./catalog.ts";
-import { ConnectAssistant, Connection, connectionChanges, ForgetConnection } from "./assistant-connect-run.ts";
+import { ConnectAssistant, Connection, connectionChanges, ForgetConnection, HandBundle, isExtension, ShowBundle } from "./assistant-connect-run.ts";
 import { questionIn, type Row, rowsIn, type Screen, screenOf, Seen } from "./assistant-connect-screen.ts";
-import { allOf, card, copyLine, CopyTextButton, header, link, linkBox, statusLine, TextBox, textOf, untilArmed } from "./assistant-dialog.ts";
+import { allOf, card, copyLine, CopyTextButton, FoldBox, header, link, linkBox, statusLine, TextBox, textOf, untilArmed } from "./assistant-dialog.ts";
 import { CopyText } from "./copy.ts";
 import { ProgramLogo } from "./logo.ts";
 import { failureLine, waitingOrFailure } from "./pages/lines.ts";
@@ -29,7 +29,7 @@ const copy = {
   about: "Choose the AI assistant you use.",
   found: "Found on this device",
   none: "OwnMCP did not find an assistant in the usual places.",
-  install: "Install Claude Code or Codex, then return to this window.",
+  installFirst: "Install Claude Code or Codex, then return to this window.",
   connect: "Connect",
   connecting: "Connecting",
   connected: "Connected",
@@ -44,6 +44,13 @@ const copy = {
   replace: (key: string, file: string) => `Copy the text and put it in place of ${key} in ${file}.`,
   add: (file: string) => `Copy the text and add it to ${file}. Leave everything else in the file as it is. If there is no such file yet, create it.`,
   notices: "OwnMCP notices when you are done.",
+  install: (name: string) => `Install OwnMCP in ${name}`,
+  asks: (name: string) => `${name} opens and asks if you want to install OwnMCP. Select "Install" there.`,
+  unopened: (name: string) => `OwnMCP could not open ${name}. Install OwnMCP there with these steps.`,
+  silentApp: (name: string) => `If ${name} does not ask`,
+  steps: (name: string) => [`Open ${name} and go to Settings.`, 'Select "Extensions", then "Advanced settings".', 'Select "Install Extension" and choose the file OwnMCP.mcpb.', 'Select "Install".'],
+  openAgain: "Open again",
+  showFile: "Show the file",
   added: (name: string) => `Added to ${name}`,
   reopen: (name: string) => `Quit ${name} and open it again.`,
   thenAsk: (site: string) => `Then ask it something about your ${site} account.`,
@@ -75,6 +82,8 @@ const ConnectMessage = UiSchema.TaggedEnum({
   Armed: {},
   ClickedConnect: { client: ConnectRequest.fields.client, confirmed: Schema.NullOr(ClosedProfile) },
   ToggledText: {},
+  ClickedOpenAgain: {},
+  ClickedShowFile: {},
   ClickedCopy: { text: Schema.String },
   Copied: { done: Schema.Boolean },
   RequestedClose: {},
@@ -173,6 +182,8 @@ export const ConnectDialogNoDeps = Html.component({
       Armed: () => $.evolve({ armed: true }),
       ClickedConnect: ({ client, confirmed }) => $.evolve({}).run(ConnectAssistant.make({ client, confirmed, profile: null }).pipe(Command.asNoop)),
       ToggledText: () => $.evolve({ unfolded: !$.model.unfolded }),
+      ClickedOpenAgain: () => $.evolve({}).run(HandBundle.make().pipe(Command.asNoop)),
+      ClickedShowFile: () => $.evolve({}).run(ShowBundle.make().pipe(Command.asNoop)),
       ClickedCopy: ({ text }) => $.evolve({ copied: null }).run(CopyText.make({ text }).pipe(Command.map((done) => ConnectMessage.Copied({ done })))),
       Copied: ({ done }) => $.evolve({ copied: done, unfolded: $.model.unfolded || !done }),
       RequestedClose: () => $.emit(ConnectEvents.Dismissed()),
@@ -231,7 +242,7 @@ export const ConnectDialogNoDeps = Html.component({
               h.section.class("flex flex-col gap-2").attr("aria-labelledby", "found-assistants").children(h.h3.attr("id", "found-assistants").class("text-muted-foreground text-xs leading-4 font-medium").children(copy.found), h.ul.attr("role", "list").class(card).children(rows.map(rowOf))),
             ),
         seen !== null && rows.length === 0 ? statusLine(h, copy.none) : null,
-        seen !== null && rows.every(({ state }) => state === "refused") ? h.p.class("text-muted-foreground text-sm leading-5").children(copy.install) : null,
+        seen !== null && rows.every(({ state }) => state === "refused") ? h.p.class("text-muted-foreground text-sm leading-5").children(copy.installFirst) : null,
         refusal === null ? null : failureLine(h, refusal),
         waitingOrFailure(h, seen === null ? h.props.waiting : null, model.failure),
       ];
@@ -261,11 +272,27 @@ export const ConnectDialogNoDeps = Html.component({
         ),
       ];
     };
+    const install = (dialog: DialogParts, { answer: { client, result, handed } }: Extract<Screen, { readonly kind: "step" }>) => {
+      const { name } = programOf(client);
+      const steps = h.ol.key("steps").class("text-muted-foreground flex list-decimal flex-col gap-1 pl-5 text-sm leading-5 text-pretty").children(copy.steps(name).map((text) => h.li.key(text).children(text)));
+      const listed = handed !== true || unfolded;
+      return [
+        program(h, client),
+        header(h, dialog, copy.install(name), `${handed === true ? copy.asks(name) : copy.unopened(name)} ${copy.notices}`),
+        handed === true ? FoldBox(h, { label: copy.silentApp(name), name: copy.silentApp(name), unfolded, onToggle: ConnectMessage.ToggledText() }, h.div.class("px-3 py-2.5").children(steps)) : steps,
+        ...sideEffects(result).map((line) => statusLine(h, line)),
+        DialogFooter(h).children(
+          Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(copy.cancel),
+          Button(h, { size: "sm", onPress: listed ? ConnectMessage.ClickedShowFile() : ConnectMessage.ClickedOpenAgain() }).children(listed ? copy.showFile : copy.openAgain),
+        ),
+      ];
+    };
     const outcome = (dialog: DialogParts, { kind, answer: { client, profile, result }, silent }: Extract<Screen, { readonly kind: "added" | "opened" | "read" }>) => {
       const { name } = programOf(client);
+      const asksNow = canAsk(use) ? copy.nowAsk(siteIn(use)) : null;
       const about = {
-        added: [copy.reopen(client === "codex-desktop" ? "ChatGPT" : name), ...(canAsk(use) ? [copy.thenAsk(siteIn(use))] : [])].join(" "),
-        opened: canAsk(use) ? copy.nowAsk(siteIn(use)) : null,
+        added: isExtension(result) ? asksNow : [copy.reopen(client === "codex-desktop" ? "ChatGPT" : name), ...(canAsk(use) ? [copy.thenAsk(siteIn(use))] : [])].join(" "),
+        opened: asksNow,
         read: copy.readAbout,
       };
       return [
@@ -284,7 +311,7 @@ export const ConnectDialogNoDeps = Html.component({
         case "ask":
           return ask(dialog, screen);
         case "step":
-          return step(dialog, screen);
+          return isExtension(screen.answer.result) ? install(dialog, screen) : step(dialog, screen);
         case "added":
         case "opened":
         case "read":
@@ -301,4 +328,4 @@ export const ConnectDialogNoDeps = Html.component({
   },
 });
 
-export const ConnectDialog = ConnectDialogNoDeps.pipe(Component.provide([ConnectAssistant.layer, CopyText.layer, ForgetConnection.layer]));
+export const ConnectDialog = ConnectDialogNoDeps.pipe(Component.provide([ConnectAssistant.layer, CopyText.layer, ForgetConnection.layer, HandBundle.layer, ShowBundle.layer]));

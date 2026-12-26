@@ -26,6 +26,8 @@
     ["rpc_send", () => invoke("rpc_send", new Uint8Array([10]), { headers: { "ownmcp-connection": String(connection) } })],
     ["rpc_close", () => invoke("rpc_close", { id: connection })],
     ["engine_front", () => invoke("engine_front")],
+    ["claude_open", () => invoke("claude_open")],
+    ["claude_show", () => invoke("claude_show")],
     ["update_check", () => invoke("update_check")],
     ["update_apply", () => invoke("update_apply", { attempt: "probe", version: "0.0.0" })],
     ["plugin:window|start_dragging", () => invoke("plugin:window|start_dragging", { label: "absent" })],

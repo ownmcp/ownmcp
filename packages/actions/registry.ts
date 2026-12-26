@@ -285,7 +285,7 @@ export const clientDetect = action("client detect", {
 
 export const clientSetup = action("client setup", {
   description:
-    "Says for each assistant program with local setup whether its personal settings file holds the entry that client connect would write now, and for each account whether it is signed in and whether its store opened. It takes the entry ownmcp from the settings files of these programs and nothing else from them, an entry of another installation comes with the step that replaces it, and needs_version_after names the last build of a program that cannot use a right entry. It starts no program, asks for no key, sends nothing and changes nothing. What it cannot tell within a second is unknown, and accounts is absent while the accounts cannot be read.",
+    "Says for each assistant program with local setup whether its personal settings file holds the entry that client connect would write now, or whether its extension from OwnMCP does, and for each account whether it is signed in and whether its store opened. It takes the entry ownmcp from the settings files of these programs and the start command from the extension OwnMCP, and nothing else from them, an entry of another installation comes with the step that replaces it, and needs_version_after names the last build of a program that cannot use a right entry. It starts no program, asks for no key, sends nothing and changes nothing. What it cannot tell within a second is unknown, and accounts is absent while the accounts cannot be read.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -296,7 +296,7 @@ export const clientSetup = action("client setup", {
 
 export const clientConnect = action("client connect", {
   description:
-    "Adds an entry for OwnMCP to an assistant's settings file where OwnMCP can write it safely, leaving everything else as it is. Otherwise, OwnMCP leaves the settings file untouched and prints the command or entry to add by hand. Running this command again is safe. When it would open a closed profile that the settings of another disconnected assistant still name, it changes nothing and names that assistant, unless others is true. When no installed version of the assistant can use OwnMCP yet, it changes nothing and returns not_supported with the installed version.",
+    "Adds an entry for OwnMCP to an assistant's settings file where OwnMCP can write it safely, leaving everything else as it is. Otherwise, OwnMCP leaves the settings file untouched and prints the command or entry to add by hand. For the Claude app on macOS and Windows, OwnMCP writes a file to its own data folder instead, which the person opens and installs in Claude. Running this command again is safe. When it would open a closed profile that the settings of another disconnected assistant still name, it changes nothing and names that assistant, unless others is true. When no installed version of the assistant can use OwnMCP yet, it changes nothing and returns not_supported with the installed version.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -308,7 +308,7 @@ export const clientConnect = action("client connect", {
 
 export const clientUndo = action("client undo", {
   description:
-    "Ends the access of one assistant program: every profile that client connect gave it since its last undo, and the one its settings name, is closed until client connect opens it again with the rights it had. Its running sessions end, no waiting call of it is sent, and the answer comes once no step of it runs any more, after 60 seconds at most. When another assistant uses one of these profiles, it changes nothing and names it, unless others is true. It names the default profile when a program that gave the same name used it in the last 30 days, which is a hint at a setup by hand and no proof. Then it removes the entry for OwnMCP from the assistant's settings file, leaving everything else as it is. An entry that OwnMCP did not write stays. Where OwnMCP cannot remove its entry safely, it leaves the file untouched and prints the step to do by hand.",
+    "Ends the access of one assistant program: every profile that client connect gave it since its last undo, and every one that its settings or its extension from OwnMCP name, is closed until client connect opens it again with the rights it had. Its running sessions end, no waiting call of it is sent, and the answer comes once no step of it runs any more, after 60 seconds at most. When another assistant uses one of these profiles, it changes nothing and names it, unless others is true. It names the default profile when a program that gave the same name used it in the last 30 days, which is a hint at a setup by hand and no proof. Then it removes the entry for OwnMCP from the assistant's settings file, leaving everything else as it is. An entry that OwnMCP did not write stays. Where OwnMCP cannot remove its entry safely, it leaves the file untouched and prints the step to do by hand. It deletes the file it made for the Claude app, and an extension that is still installed there stays until the person removes it.",
   effect: "write",
   audience: "owner",
   mcp: "none",

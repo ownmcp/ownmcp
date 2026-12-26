@@ -29,6 +29,12 @@ export const restartEngine = (episode: number) => invoke<null>("restart", { epis
 
 export const allowEngineFront = () => invoke<null>("engine_front").catch(() => null);
 
+const answeredYes = (command: "claude_open" | "claude_show") => Effect.orElseSucceed(Effect.tryPromise(() => invoke<boolean>(command)), () => false);
+
+export const openBundleInClaude = answeredYes("claude_open");
+
+export const showBundle = answeredYes("claude_show");
+
 const opened = (cause: unknown) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) });
 
 const engineStreams = Effect.acquireRelease(
