@@ -17,7 +17,7 @@ export default defineConfig(({ mode }) => {
     },
     clearScreen: false,
     server: { port: 1420, strictPort: true },
-    preview: { port: 4173, strictPort: true },
+    preview: { port: 4173, strictPort: false },
     build: {
       target: "es2022",
       outDir: mode === "gate" ? "dist-gate" : "dist",
