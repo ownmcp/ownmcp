@@ -19,25 +19,29 @@ const paragraphs = (...parts: ReadonlyArray<string>) => parts.join("\n\n");
 
 const nameOf = (client: string) => localClients.find(({ id }) => id === client)?.name ?? client;
 
-const run = (command: ReadonlyArray<string>) => paragraphs("Run this command:", indented(command.map(quoted).join(" ")));
+export const commandLine = (command: ReadonlyArray<string>) => command.map(quoted).join(" ");
+
+const run = (command: ReadonlyArray<string>) => paragraphs("Run this command:", indented(commandLine(command)));
 
 const addition = ({ command, entry = "" }: Step, destination: string) => (command === undefined ? paragraphs(`Add this entry to ${destination} and keep any existing entries. If the file does not exist yet, create it with this content:`, indented(entry)) : run(command));
 
 const replacement = ({ commandBefore, command, key, entry = "" }: Step, destination: string) =>
   commandBefore === undefined || command === undefined
     ? paragraphs(key.endsWith(".args") ? `Set the value of ${key} in ${destination} to this:` : `Replace ${key} in ${destination} with this:`, indented(entry))
-    : paragraphs("Run these two commands, one after the other:", indented([commandBefore, command].map((each) => each.map(quoted).join(" ")).join("\n")));
+    : paragraphs("Run these two commands, one after the other:", indented([commandBefore, command].map(commandLine).join("\n")));
 
 const removal = ({ command, key }: Step, destination: string) => (command === undefined ? `Remove ${key} from ${destination}.` : run(command));
 
-const observations = {
+export const observations = {
   absent: "The file has no entry for OwnMCP.",
   own_fingerprint: "The file has the entry for OwnMCP.",
   foreign_entry: "The file has another entry with the name ownmcp.",
 } as const;
 
-const affected = ({ changed = [], destination }: { readonly changed?: ReadonlyArray<string>; readonly destination: string }) =>
+export const affected = ({ changed = [], destination }: { readonly changed?: ReadonlyArray<string>; readonly destination: string }) =>
   changed.length === 0 ? [] : [`Something else in ${destination} changed or disappeared at the same moment: ${allOf(changed)}. Check it in the file. OwnMCP keeps no copy.`];
+
+export const accessBack = (others: ReadonlyArray<string> = []) => others.map((other) => `${nameOf(other)} uses the same profile, so it has its access back too.`);
 
 const unfinished = ({ destination, observed }: Extract<Connected, { readonly state: "unresolved" }>) => observed === "unreadable" ? `OwnMCP cannot read ${destination} any more. Repair it in an editor, then run the same command again.` : paragraphs(`The last change of ${destination} did not finish. ${observations[observed]}`, "Run the same command again.");
 
@@ -67,8 +71,8 @@ const connection = (result: Connected, request: typeof ConnectRequest.Type) => p
 export const connectReport = (result: Connected, request: typeof ConnectRequest.Type) => {
   const text = connection(result, request);
   if (result.state === "unresolved" || result.state === "not_supported") return text;
-  const { alsoConnected = [], profile, withoutAccess } = result;
-  const again = alsoConnected.map((other) => `${nameOf(other)} uses the same profile, so it has its access back too.`);
+  const { alsoConnected, profile, withoutAccess } = result;
+  const again = accessBack(alsoConnected);
   if (withoutAccess !== undefined) return paragraphs(text, ...again, `The ${withoutAccess} profile has no access to any accounts. Open OwnMCP, go to Assistants, and choose which accounts it can use.`);
   return paragraphs(text, ...again, ...(profile === undefined ? [] : [`${nameOf(request.client)} uses the ${profile} profile in OwnMCP.`]));
 };

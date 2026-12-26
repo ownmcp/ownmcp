@@ -14,6 +14,7 @@ import { fixtureRecipe, integration } from "../../../engine/test/platform-engine
 import { fileCredentials, nativeCarrier } from "../../../engine/test/mirror-start.ts";
 import { scratchDirectories } from "../../../engine/test/scratch-directories.ts";
 import { chromeOnSite } from "./chrome.mts";
+import { useDevice } from "./device.mts";
 import type { Held, Listening, Order, SeededState, Start } from "./start.ts";
 import { installationAt } from "../../../engine/test/stdio-arguments.ts";
 
@@ -77,6 +78,8 @@ const gates = () => {
   };
 };
 
+const device = useDevice(JSON.parse(process.argv[3] ?? ""));
+
 const seeds = Object.entries(accounts);
 
 if (seeds.length > 0) {
@@ -124,6 +127,7 @@ const blockersOf = (account: string) => {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [path.join(directory, entry.name, "mirror.db-journal")] : []));
 };
 
+device.reaches(engine.target.path);
 console.log(JSON.stringify({ endpoint: engine.target.path, installation: installationAt(root) } satisfies Listening));
 for await (const line of console) {
   if (line === "") continue;

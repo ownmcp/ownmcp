@@ -16,7 +16,7 @@ export const waitingText = (phase: string) => {
   }
 };
 
-const events = Stream.callback<string | null>((queue) => {
+const eventsEvery = (interval: number) => Stream.callback<string | null>((queue) => {
   const again = () => Queue.offerUnsafe(queue, null);
   return Effect.all([
     listenForStates(({ phase }) => Queue.offerUnsafe(queue, phase)),
@@ -25,13 +25,13 @@ const events = Stream.callback<string | null>((queue) => {
       () => Effect.sync(() => window.removeEventListener("focus", again)),
     ),
     Effect.acquireRelease(
-      Effect.sync(() => setInterval(again, 60_000)),
-      (minute) => Effect.sync(() => clearInterval(minute)),
+      Effect.sync(() => setInterval(again, interval)),
+      (timer) => Effect.sync(() => clearInterval(timer)),
     ),
   ]);
 });
 
-export const rereads = events.pipe(
+export const rereadsEvery = (interval: number) => eventsEvery(interval).pipe(
   Stream.chunks,
   Stream.mapAccum(
     (): Seen => ({ phase: "starting", read: false }),
@@ -43,3 +43,7 @@ export const rereads = events.pipe(
     },
   ),
 );
+
+export const minute = 60_000;
+
+export const rereads = rereadsEvery(minute);

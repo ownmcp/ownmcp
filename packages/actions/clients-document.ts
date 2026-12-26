@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { checkedSignalsIn, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, httpRouteOf, launchOf, type LocalClient, placeText, protocolRevision, qualifiedIn, separators, type Signal, type SignalKind, signalText, type System, systems, type Verdict, verdictOf } from "./clients.ts";
+import { checkedSignalsIn, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, httpRouteOf, isOffered, launchOf, type LocalClient, placeText, protocolRevision, qualifiedIn, separators, type Signal, type SignalKind, signalText, type System, systems, type Verdict, verdictOf } from "./clients.ts";
 
 export const clientsDocumentFile = new URL("../../docs/clients.md", import.meta.url);
 
@@ -66,15 +66,15 @@ const commandLines = (client: LocalClient) => {
   ];
 };
 
-const offerText = (client: LocalClient) =>
-  client.offer === "afterResult"
-    ? "The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build."
-    : "The dialog offers no setup. The format is a configurator fixture.";
+const offerText = (client: LocalClient, evidence: Evidence) => {
+  const offered = systems.filter((system) => isOffered(qualifiedIn(evidence), client.id, system)).map((system) => systemNames[system]);
+  return offered.length === 0 ? "The app offers no setup, because no observed row has a read of an account." : `The app offers its setup on ${offered.join(", ")}: an observed row has a read of an account there.`;
+};
 
 const verdictTexts: { readonly [V in Verdict]: string } = {
   unverified: "unverified.",
   notSupported: `not supported until it updates. An observed row opened on an earlier revision than ${protocolRevision}.`,
-  observed: `observed on ${protocolRevision} in at least one row. This makes no setup offer.`,
+  observed: `observed on ${protocolRevision} in at least one row.`,
 };
 
 const notRecorded = (value: string | undefined) => value ?? "not recorded";
@@ -111,7 +111,7 @@ const localSection = (client: LocalClient, evidence: Evidence) => [
   "",
   `Program \`${client.id}\`, group "${groupNames[client.group]}", logo \`packages/actions/${client.logo}\`.`,
   "",
-  offerText(client),
+  offerText(client, evidence),
   "",
   ...evidenceLines(client, evidence),
   `The entry is \`${client.format.key.join(".")}\` in ${client.format.format.toUpperCase()}.`,
