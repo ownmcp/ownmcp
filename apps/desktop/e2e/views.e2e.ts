@@ -25,6 +25,19 @@ test("an assistant's switch turns desktop control on through the engine", async 
   await expect(control).toBeChecked();
 });
 
+for (const width of [390, 600, 1280])
+  test(`at ${width} px a person reads in full what the switch of an assistant allows`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto("/assistant/claude-desktop");
+    await running(page);
+    const line = page.getByText("Start sign-ins, pause or disconnect accounts, and set limits or working times when you ask it to", { exact: true });
+    await expect(line).toBeVisible();
+    await settle(page);
+    expect(await line.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    await line.scrollIntoViewIfNeeded();
+    await expect(line).toBeInViewport({ ratio: 1 });
+  });
+
 test("an assistant's heading keeps its name when a later read fails", async ({ page }) => {
   await page.goto("/assistant/claude-desktop");
   await running(page);

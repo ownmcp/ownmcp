@@ -270,10 +270,10 @@ export const AssistantNoDeps = Html.component({
               : h.section.key("control").class("flex flex-col gap-2").children(
                   h.h2.class("text-muted-foreground text-xs leading-4 font-medium").children(`In OwnMCP, ${nameOf(profile)} can`),
                   h.div.class("bg-background overflow-hidden rounded-[10px] border").children(
-                    h.div.class("flex h-14 items-center gap-3 px-4").children(
+                    h.div.class("flex min-h-14 items-center gap-3 px-4 py-2").children(
                       h.div.class("flex min-w-0 grow flex-col").children(
                         h.label.class("truncate text-sm leading-5 font-medium").attr("for", "desktop-control").children("Change OwnMCP settings"),
-                        h.p.class("text-muted-foreground truncate text-xs leading-4").children("Pause accounts, set limits and working times when you ask it to"),
+                        h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children("Start sign-ins, pause or disconnect accounts, and set limits or working times when you ask it to"),
                       ),
                       Switch(h, {
                         props: { checked: profile.desktopControl, disabled: model.pending },
