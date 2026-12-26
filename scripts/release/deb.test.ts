@@ -33,7 +33,7 @@ const built = new Map([
   ["usr/lib/ownmcp/icudt79l.dat", "208a8392975e81a351fd9e3759f7a2c7a5659c97ef258c7a7435e2d9c31a61ce"],
   ["usr/lib/ownmcp/ownmcp-sqlcipher.node", "636cd2b50b2ff5cea472c46550211120c5ae54f466b021c71eb9ad6c6cfcc2e5"],
   ["usr/lib/ownmcp/repair.txt", "cdc993bd0df33de022ddeef6a612f3e1f02e4506d0ea2cf7eef63e93888e8fd8"],
-  ["usr/lib/ownmcp/guides/local.txt", "502904c57605e65f642fd8dd5b86dc76b4d10b2fd90459b9113d8163be6f4235"],
+  ["usr/lib/ownmcp/guides/local.txt", "28ab4bec30438cc38963e971585e98ce1641d20f5352f8affe01cc17e6369fc7"],
   ["usr/lib/ownmcp/guides/leave-client.txt", "674e4a4594a7197da636b63779cdf1d8b07681515e84c1ff3fc99298688e31c7"],
   ["usr/lib/ownmcp/guides/start-fresh.txt", "4f2ac582d7b9486ea8ab64b48e43c2750fb85529a315292884240ca9e92cec25"],
   ["usr/lib/ownmcp/gstreamer-1.0/libgsttauriasset.so", "7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8"],
