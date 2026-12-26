@@ -47,7 +47,7 @@ const engineAt = (root: string, { accounts = [], signIn = () => Effect.void, rec
     const window = async (account: string) => {
       const scope = Scope.makeUnsafe();
       const { value: opened, error: refused } = { value: undefined, error: undefined, ...(await tagged(Scope.provide(lease.window(account, site.origin), scope))) };
-      const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
+      const close = (clock = Clock.Clock.defaultValue()) => Effect.runPromise(Effect.provideService(Scope.close(scope, Exit.void), Clock.Clock, clock));
       const generation = watch.watched().at(-1);
       const page = generation?.made.at(-1);
       if (opened === undefined || generation === undefined || page === undefined) return { refused, close, at: undefined, endedWithin: async () => "refused" };
@@ -197,17 +197,17 @@ describe("who is signed in to an account", () => {
     const seen = await composed({}, async ({ hold, signInThrough, identify, cancelIdentify, enrol, call, starts }) => {
       const release = await hold("new");
       await signInThrough("new", "a");
-      const withWindow = starts();
+      const before = starts();
       await identify("new");
-      const readsInTheChromeOfTheWindow = starts() === withWindow;
+      const asksInANewChrome = starts() > before;
       await cancelIdentify("new");
       await enrol(enrolledAs("new", "a"));
       await release();
       let answer: unknown;
       await settles(async () => Reflect.get(Object((answer = await call("whoami", "new"))), "id") === "a", "The first answer of the account").catch(() => undefined);
-      return { readsInTheChromeOfTheWindow, answer };
+      return { asksInANewChrome, answer };
     });
-    expect(seen).toEqual({ readsInTheChromeOfTheWindow: process.platform === "darwin", answer: { id: "a" } });
+    expect(seen).toEqual({ asksInANewChrome: true, answer: { id: "a" } });
   }, 120_000);
 
   const states: Readonly<Record<string, { readonly probe: string; readonly operation: Operation; readonly report: string }>> = {
@@ -294,34 +294,33 @@ describe("forgetting an account", () => {
     expect(seen).toEqual({ early: false, error: undefined, outcome: "forgotten", folder: false });
   }, 120_000);
 
-  test("fails with FolderKept while the window of a is open and while another process holds its profile, and the sign-in is still there", async () => {
+  test("fails with FolderKept while the window of a is open and while another process holds its profile at the end of Chrome, after at most one wait for that process, and the sign-in is still there", async () => {
     const seen = await composed({ accounts: [enrolled("a")] }, async ({ root, window, identify, forget, holdersIn }) => {
       const { at, close } = await window("a");
       if (at === undefined) throw new Error("The window of a did not open.");
       await evaluateIn(at, signedInAs("a"));
       const open = await forget("a");
       const inWindow = await evaluateIn(at, `fetch("/session").then(({ status }) => status)`).catch(() => "no window");
-      await close();
       const holder = longRunning([`--user-data-dir=${accountLayout(root, "a").profile}`]);
       try {
-        await settles(async () => (await holdersIn("a")).some(({ pid }) => pid === holder.pid), "The process that holds the profile");
+        const holding = async () => (await holdersIn("a")).map(({ pid }) => pid);
+        await settles(async () => (await holding()).includes(holder.pid), "The process that holds the profile");
         const time = passing();
-        let answered = false;
-        const forgetting = forget("a", time.clock).finally(() => {
-          answered = true;
-        });
-        await settles(async () => answered || (await holdersIn("a")).every(({ pid }) => pid === holder.pid), "The end of the Chrome of a");
+        const begun = time.now();
+        const forgetting = close(time.clock).then(() => forget("a", time.clock));
+        await settles(async () => (await holding()).every((pid) => pid === holder.pid), "The end of the Chrome of a");
         await Bun.sleep(500);
-        if (!answered) await time.pass(pollOfStop, 1, 25_000);
+        if (process.platform !== "win32") await time.pass(pollOfStop, 1, 25_000);
         const held = await forgetting;
+        const atMostOneWait = time.now() - begun < 40_000;
         holder.kill("SIGKILL");
         await holder.exited;
-        return { open, inWindow, held, identified: await identify("a") };
+        return { open, inWindow, held, atMostOneWait, identified: await identify("a") };
       } finally {
         holder.kill("SIGKILL");
       }
     });
-    expect(seen).toEqual({ open: "FolderKept", inWindow: 200, held: "FolderKept", identified: subject("a") });
+    expect(seen).toEqual({ open: "FolderKept", inWindow: 200, held: "FolderKept", atMostOneWait: true, identified: subject("a") });
   }, 120_000);
 
   test("a call and a window of a during the removal of its folder end with SessionUnavailable and start no Chrome, and the call after it starts one", async () => {
