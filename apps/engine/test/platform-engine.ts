@@ -226,7 +226,7 @@ export const withSettings = <A, E>(root: string, use: (stores: SettingStores) =>
 
 export const testEndpoint = (directory: string): Endpoint => (process.platform === "win32" ? pipeOf(`ownmcp-test-${crypto.randomUUID()}`, currentUserSid()) : socketIn(directory));
 
-export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment, clock?: Clock.Clock, follow?: RecipeFollower) => {
+export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment, clock?: Clock.Clock, follow?: RecipeFollower, instead?: ShellControl) => {
   servesFrom(target, place.installation);
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const logs: Array<string> = [];
@@ -238,7 +238,7 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
         const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => announced.resolve() });
         const served = fencedDaemon(productToolbox, place, { target, ...(wait === undefined ? {} : { wait }), ...(enrolment === undefined ? {} : { enrolment }), ...(follow === undefined ? {} : { follow }) }).pipe(
           Effect.provideService(SupervisorChannel, channel),
-          Effect.provideService(ShellControl, shell),
+          Effect.provideService(ShellControl, instead ?? shell),
           Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), logger)),
         );
         yield* served;

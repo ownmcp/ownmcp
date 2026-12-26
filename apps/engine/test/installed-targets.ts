@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Target as Release } from "../src/version.ts";
 import { guides } from "./guides.ts";
-import { run, until } from "./harness.ts";
+import { run, stopPid, tracked, until } from "./harness.ts";
 
 export const identifier = "dev.ownmcp.desktop";
 export const long = 300_000;
@@ -215,3 +215,22 @@ const macos = async (bundle: string): Promise<Target> => {
 };
 
 export const targets: Partial<Record<NodeJS.Platform, (bundle: string) => Promise<Target>>> = { linux, win32: windows, darwin: macos };
+
+export type Shell = { readonly lines: readonly string[]; readonly stop: () => Promise<void> };
+
+export const launch = async (target: Target): Promise<Shell> => {
+  const child = Bun.spawn([target.shell], { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+  tracked(child.pid);
+  const lines: string[] = [];
+  void (async () => {
+    let rest = "";
+    for await (const chunk of child.stderr.pipeThrough(new TextDecoderStream())) {
+      const parts = (rest + chunk).split(/\r?\n/);
+      rest = parts.pop() ?? "";
+      lines.push(...parts);
+    }
+  })();
+  await until(async () => lines.includes("started"), 120_000, `The started line of the installed shell (stderr ${JSON.stringify(lines)})`);
+  await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 10_000 })).exitCode === 0, 60_000, "The answer of the installed engine");
+  return { lines, stop: () => stopPid(child.pid) };
+};

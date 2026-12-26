@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { localClients } from "@ownmcp/actions/clients";
+import { RegistryShown } from "@ownmcp/contracts/grant";
+import { Option, Schema } from "effect";
 import { build, buildDevelopment, buildLaunchers, executable } from "../build.ts";
 import { accountZone } from "../src/settings.ts";
 import { version } from "../src/version.ts";
@@ -19,6 +21,7 @@ type Layout = {
   readonly engine: string;
   readonly guides: string;
   readonly shell: string;
+  readonly registry: boolean;
   readonly shells: () => Promise<number>;
   readonly stop: () => Promise<void>;
   readonly move: (from: string, to: string) => Promise<void>;
@@ -90,9 +93,20 @@ const besideStandInEngine = async (layout: Layout) => {
   return { command: beside(layout.command), stdio: beside(layout.stdio) };
 };
 
-const reportedBy = (layout: Layout) => {
+const reportedBy = (layout: Layout, registry?: unknown) => {
   const folder = fs.realpathSync.native(layout.guides);
-  return JSON.stringify({ version, command: fs.realpathSync.native(layout.command), guides: { local: path.join(folder, "local.txt"), leaveClient: path.join(folder, "leave-client.txt"), startFresh: path.join(folder, "start-fresh.txt") } });
+  return JSON.stringify({ version, command: fs.realpathSync.native(layout.command), guides: { local: path.join(folder, "local.txt"), leaveClient: path.join(folder, "leave-client.txt"), startFresh: path.join(folder, "start-fresh.txt") }, registry });
+};
+
+const registryIn = (stdout: string) => {
+  const seen = parsed(stdout.trim());
+  return typeof seen === "object" && seen !== null && "registry" in seen ? seen.registry : undefined;
+};
+
+const reports = (layout: Layout, { stdout }: Ran) => {
+  const registry = registryIn(stdout);
+  const expected = layout.registry ? Option.isSome(Schema.decodeUnknownOption(RegistryShown)(registry)) : registry === undefined;
+  return expected && stdout.trim() === reportedBy(layout, registry);
 };
 
 type Fixture = Layout & { readonly development: string };
@@ -125,6 +139,7 @@ const relocatedFixture = async (): Promise<Fixture> => {
     engine,
     guides: fixtureGuides(bundle),
     shell,
+    registry: false,
     shells: async () => records("shells").length,
     stop: async () => {
       const pids = [...records("shells"), ...records("started")].map((record) => {
@@ -147,6 +162,7 @@ const installedLayout = (target: Target, label: string, root?: string): Layout =
     engine,
     guides: moved(target.guides),
     shell: moved(target.shell),
+    registry: true,
     shells: () => processCount(target.shell),
     stop: async () => {
       await endAll(target.shell);
@@ -166,7 +182,7 @@ const commandRows = async (layout: Layout, env: Environment) => {
   const status = await run([layout.command, "status", "show", "--json"], { env, cwd: unrelated("status"), timeoutMs: 40_000 });
   const shells = await layout.shells();
   await row(name("status show through the command from an unrelated directory starts the desktop app once and reports the version and the resolved paths of the command and the guides"), async () =>
-    verdict(status.exitCode === 0 && status.ms < commandWindow && shells === 1 && status.stdout.trim() === reportedBy(layout), `${shown(status)}, ${shells} desktop apps, expected ${reportedBy(layout)}`),
+    verdict(status.exitCode === 0 && status.ms < commandWindow && shells === 1 && reports(layout, status), `${shown(status)}, ${shells} desktop apps, expected ${reportedBy(layout)} with ${layout.registry ? "a" : "no"} registry`),
   );
 
   await row(name("the reported path answers a noun and verb from another unrelated directory while the desktop app runs, and no second desktop app starts"), async () => {
@@ -223,7 +239,7 @@ const outputRows = async (layout: Layout, env: Environment) => {
 
   await row(name("command"), async () => {
     const { ran, shells } = await read([layout.command, "status", "show", "--json"]);
-    return verdict(ran.exitCode === 0 && ran.stdout.trim() === reportedBy(layout) && shells === 1, `${shown(ran)}, ${shells} desktop apps`);
+    return verdict(ran.exitCode === 0 && reports(layout, ran) && shells === 1, `${shown(ran)}, ${shells} desktop apps`);
   });
 
   await row(name("stdio entry"), async () => {
@@ -244,7 +260,7 @@ const outputRows = async (layout: Layout, env: Environment) => {
       await until(() => answering(layout.engine, env), 20_000, "The answer of the engine that the desktop app starts");
       const ran = await run([layout.command, "status", "show", "--json"], { env, timeoutMs: 40_000 });
       const shells = await layout.shells();
-      return verdict(ran.exitCode === 0 && ran.stdout.trim() === reportedBy(layout) && shells === 1, `${shown(ran)}, ${shells} desktop apps`);
+      return verdict(ran.exitCode === 0 && reports(layout, ran) && shells === 1, `${shown(ran)}, ${shells} desktop apps`);
     });
   }
 };
@@ -370,7 +386,7 @@ const environmentRows = async (layout: Layout, env: Environment) => {
     const link = path.join(unrelated("linked"), "ownmcp");
     fs.symlinkSync(layout.command, link);
     const ran = await run([link, "status", "show", "--json"], { env, timeoutMs: 30_000 });
-    return verdict(ran.exitCode === 0 && ran.stdout.trim() === reportedBy(layout), shown(ran));
+    return verdict(ran.exitCode === 0 && reports(layout, ran), shown(ran));
   });
 };
 
@@ -384,7 +400,7 @@ const sessionRows = async (layout: Layout, env: Environment) => {
   await row(name("a remote shell without a display uses the running desktop app"), async () => {
     const ran = await run([layout.command, "status", "show", "--json"], { env: withoutDisplay(env), timeoutMs: 30_000 });
     const shells = await layout.shells();
-    return verdict(ran.exitCode === 0 && ran.stdout.trim() === reportedBy(layout) && shells === 1, `${shown(ran)}, ${shells} desktop apps`);
+    return verdict(ran.exitCode === 0 && reports(layout, ran) && shells === 1, `${shown(ran)}, ${shells} desktop apps`);
   });
   await layout.stop();
   await row(name("a remote shell without a display and without a running desktop app returns DesktopAppNotRunning within 31 s"), async () => {
