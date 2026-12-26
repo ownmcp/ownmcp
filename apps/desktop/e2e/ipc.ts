@@ -105,6 +105,7 @@ export type MockedShell = {
   readonly order: string[];
   readonly signInStartsElsewhere: (target: SignInTarget) => string;
   readonly moveSignIn: (move: SignInMove, attempt?: string) => void;
+  readonly followedAttempts: () => readonly string[];
   readonly runningAttempts: () => readonly string[];
   readonly restartEngine: () => void;
   readonly cutConnections: () => void;
@@ -663,6 +664,7 @@ window.ownmcpShell = {
     const held = mockedSignIns.findLast((one) => attempt === undefined || one.attempt === attempt);
     if (held !== undefined) settleSignIn(held, move);
   },
+  followedAttempts: () => mockedSignIns.flatMap(({ attempt, waiting }) => (waiting.length === 0 ? [] : [attempt])),
   runningAttempts: () => runningSignIns().map(({ attempt }) => attempt),
   restartEngine: () => {
     window.ownmcpShell.answering = false;

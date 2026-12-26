@@ -18,6 +18,11 @@ type Move = Parameters<MockedShell["moveSignIn"]>[0];
 
 const move = (page: Page, state: Move, attempt?: string) => page.evaluate(({ state, attempt }) => window.ownmcpShell.moveSignIn(state, attempt), { state, attempt });
 
+const moveOnceFollowed = async (page: Page, state: Move) => {
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.followedAttempts())).toHaveLength(1);
+  await move(page, state);
+};
+
 const calls = (page: Page) => page.evaluate(() => window.ownmcpShell.signIns);
 
 const startedElsewhere = (page: Page, target: { readonly integration: string; readonly account?: string }) => page.evaluate((target) => window.ownmcpShell.signInStartsElsewhere(target), target);
@@ -275,7 +280,7 @@ test.describe("a site that asks for a pause while its window is open", () => {
     const dialog = await signingInAt(page, "2026-12-03T14:00:00.000Z");
     await move(page, closesItself);
     await expect(dialog).toContainText("It closes by itself");
-    await move(page, pausedUntil("2026-12-03T14:09:20.000Z"));
+    await moveOnceFollowed(page, pausedUntil("2026-12-03T14:09:20.000Z"));
     await keepsOpen(dialog, until("14:10"));
     await expect(dialog.getByRole("button")).toHaveText(["Cancel", "Show the window", ""]);
   });
@@ -318,7 +323,7 @@ test.describe("a site that asks for a pause while its window is open", () => {
     const dialog = await signingInAt(page, "2026-12-03T14:00:00.000Z");
     await move(page, pausedUntil("2026-12-03T14:10:00.000Z"));
     await keepsOpen(dialog, until("14:10"));
-    await move(page, pausedUntil("2026-12-03T14:30:00.000Z"));
+    await moveOnceFollowed(page, pausedUntil("2026-12-03T14:30:00.000Z"));
     await keepsOpen(dialog, until("14:30"));
     await page.clock.runFor("15:00");
     await keepsOpen(dialog, until("14:30"));
