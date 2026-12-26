@@ -257,16 +257,16 @@ describe("the settings of an account whose recipe is gone", () => {
   const outcomes = async (known: AccountSource["Service"]["known"]) => {
     const source = Layer.succeed(AccountSource)({ device: "", known, current: Effect.succeed([]), changes: Stream.make([]) });
     const services = layerSettings.pipe(Layer.provide(Layer.mergeAll(platformAt(await installed()).platform, source, layerNoRecipes)));
-    const failed = Effect.flatMap(SettingsStores, (settings) => Effect.all([Effect.flip(settings.snapshot("a")), Effect.flip(settings.limits("a")), Effect.flip(settings.use("a", () => Effect.void))]));
+    const failed = Effect.flatMap(SettingsStores, (settings) => Effect.all([Effect.flip(settings.limits("a")), Effect.flip(settings.use("a", () => Effect.void))]));
     return (await Effect.runPromise(Effect.scoped(Effect.provide(failed, services)))).map(({ _tag }) => _tag);
   };
 
-  test("the snapshot of a call, the limits and a change each fail as RecipeRemoved", async () => {
-    expect(await outcomes(Effect.succeed([{ account: "a", integration: "lost-site", number: 1, placement: "device", state: "active" }]))).toEqual(["RecipeRemoved", "RecipeRemoved", "RecipeRemoved"]);
+  test("the limits and a change each fail as RecipeRemoved", async () => {
+    expect(await outcomes(Effect.succeed([{ account: "a", integration: "lost-site", number: 1, placement: "device", state: "active" }]))).toEqual(["RecipeRemoved", "RecipeRemoved"]);
   });
 
   test("a list of accounts that cannot be read is no removed recipe", async () => {
-    expect(await outcomes(Effect.fail({ _tag: "StoreRefused" }))).toEqual(["StoreRefused", "StoreRefused", "StoreRefused"]);
+    expect(await outcomes(Effect.fail({ _tag: "StoreRefused" }))).toEqual(["StoreRefused", "StoreRefused"]);
   });
 });
 

@@ -70,7 +70,7 @@ const heldAccounts = Layer.mergeAll(
 
 const twoAccounts = Effect.succeed(["a", "b"].map((account, at) => ({ account, integration: "site", number: at + 1, placement: "device", state: "active" as const })));
 
-const installedAccounts = Layer.succeed(Installed)({ known: twoAccounts, ever: twoAccounts, integrationOf: () => Option.none(), usable: () => [] });
+const installedAccounts = Layer.succeed(Installed)({ known: twoAccounts, ever: twoAccounts, integrationOf: () => Option.none(), formerly: () => Option.none(), usable: () => [] });
 
 const grantOn = (selection: Grant["selection"], entries: Grant["entries"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, newTools: "level", known: [], entries });
 

@@ -737,7 +737,7 @@ describe("a stored grant with two entries for one account or connection", () => 
       Effect.gen(function* () {
         const profiles = yield* Profiles;
         const { grant, revision } = yield* profiles.access(stdio("default"));
-        yield* profiles.save({ grant: { ...grant, selection: { kind: "allAccounts", defaultLevel: "read" } }, expectedRevision: revision, edit: noEdit }, Effect.succeed({ resources: [], tools: [], absent: [], uninstalled: [] }));
+        yield* profiles.save({ grant: { ...grant, selection: { kind: "allAccounts", defaultLevel: "read" } }, expectedRevision: revision, edit: noEdit }, Effect.succeed({ resources: [], tools: [], unseen: [], absent: [], uninstalled: [] }));
       }),
     );
     const [written] = (JSON.parse(fs.readFileSync(file, "utf8")) as { readonly grants: readonly Grant[] }).grants;
