@@ -594,19 +594,39 @@ test("a tool link behind an assistant link that still loads reports nothing befo
   await expect.poll(() => seenByShell(page)).toMatchObject({ applied: [1, 2], queued: [] });
 });
 
-test("the tray's default place opens Inbox over the saved place, live and at launch", async ({ page }) => {
+test("the tray's default place keeps the page of an open window", async ({ page }) => {
   await listenForLinks(page);
   await load(page, "/inbox");
   await deliver(page, "ownmcp://settings", "/settings");
-  await deliver(page, { place: "default" }, "/inbox");
-  await expect(page.locator("h1")).toHaveText("Inbox");
-  await deliver(page, "ownmcp://settings", "/settings");
-  await page.addInitScript(() => {
-    window.ownmcpShell.links = [[1, { place: "default" }]];
-  });
-  await page.goto("/");
-  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
+  await deliver(page, { place: "default" }, "/settings");
+  await expect(page.locator("h1")).toHaveText("Settings");
+  expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1, 2]);
 });
+
+test("the tray's default place keeps the inputs of an open tool", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/tool/mail/send?to=a%40b.example");
+  await deliver(page, { place: "default" }, "/tool/mail/send?to=a%40b.example");
+  await expect(page).toHaveURL("/tool/mail/send?to=a%40b.example");
+});
+
+for (const { opens, title, saved } of [
+  { opens: "/accounts", title: "Accounts", saved: null },
+  { opens: "/activity", title: "Activity", saved: "/activity" },
+  { opens: "/accounts", title: "Accounts", saved: "/nowhere" },
+])
+  test(`the tray's default place opens ${opens} at launch after ${saved ?? "no page"}`, async ({ page }) => {
+    await listenForLinks(page);
+    await page.addInitScript((location) => {
+      localStorage.clear();
+      if (location !== null) localStorage.setItem("ownmcp.view", JSON.stringify({ location, sidebar: true, apps: {}, intents: [] }));
+      window.ownmcpShell.links = [[1, { place: "default" }]];
+    }, saved);
+    await page.goto("/");
+    await expect.poll(() => page.evaluate(() => (window as Shell).applied)).toEqual([1]);
+    await expect(page.locator("h1")).toHaveText(title);
+    await expect(page.locator("[data-location]")).toHaveAttribute("data-location", opens);
+  });
 
 test("a link to an assistant the user leaves while it loads retires with the link behind it", async ({ page }) => {
   await listenForLinks(page);

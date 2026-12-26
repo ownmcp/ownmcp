@@ -24,9 +24,9 @@ const places = {
 
 const Places = Route.union(places);
 
-const home = () => {
+export const home = () => {
   const saved = Option.getOrUndefined(Places.parse(loadSaved().location));
-  return saved === undefined || saved._tag === "NotFound" ? Places.Inbox() : saved;
+  return saved === undefined || saved._tag === "NotFound" ? Places.Accounts() : saved;
 };
 
 export const AppRoute = Route.union(places, Route.redirect("/", home));
@@ -65,7 +65,7 @@ export type ListedTools = (tool: ToolLink) => boolean;
 
 export const noListedTools: ListedTools = () => false;
 
-const placePaths: Record<Place, string> = { default: AppRoute.Inbox.href(), settings: AppRoute.Settings.href() };
+const placePaths: Record<Place, string> = { default: "/", settings: AppRoute.Settings.href() };
 
 const readsBack = (location: string) => {
   const url = URL.parse(location, "http://ownmcp.invalid");

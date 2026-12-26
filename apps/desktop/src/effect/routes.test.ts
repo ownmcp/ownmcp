@@ -47,7 +47,7 @@ describe("an ownmcp link", () => {
   });
 
   test("opens the tray's places", () => {
-    expect(linkPath({ place: "default" }, noListedTools)).toBe("/inbox");
+    expect(linkPath({ place: "default" }, noListedTools)).toBe("/");
     expect(linkPath({ place: "settings" }, noListedTools)).toBe("/settings");
   });
 

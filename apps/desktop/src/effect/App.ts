@@ -30,7 +30,7 @@ import { Settings } from "./pages/Settings.ts";
 import { Storage } from "./pages/Storage.ts";
 import { Tool } from "./pages/Tool.ts";
 import { menuStep, RemovalStep } from "./removal.ts";
-import { AppRoute, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
+import { AppRoute, home, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
 import { save, SavedView } from "./saved.ts";
 import { Scrolled } from "./scrolled.ts";
 import { AddButton, AskSignIn, HideSignIn, openers, SignIn } from "./sign-in.ts";
@@ -167,14 +167,15 @@ const links = Stream.callback<typeof AppMessage.Type>((queue) => {
   return Effect.promise(() =>
     followLinks((deliver: (delivery: Delivery) => void) => listenForLinks(checked(deliver)), {
       path: (url) => linkPath(url, listed),
-      go: (path, replace) =>
-        Option.map(AppRoute.resolve(path), (found) => {
-          const route = found.redirected ? AppRoute.Inbox() : found.route;
+      go: (to, replace) => {
+        const path = to === "/" ? rendered() || to : to;
+        return Option.map(AppRoute.resolve(path), ({ route }) => {
           const query = path.indexOf("?");
           const location = AppRoute.print(route) + (route._tag === "Tool" && query >= 0 ? path.slice(query) : "");
           commits.go(location, named(route) ? undefined : titleOf(route, location, null));
           Queue.offerUnsafe(queue, AppMessage.FollowedLink({ location, replace }));
-        }),
+        });
+      },
       committed: commits.committed,
       applied: linksApplied,
       report,
@@ -204,7 +205,9 @@ const signedOutName = (count: number) => (count === 0 ? "Sidebar" : `Sidebar, ${
 
 const strays = (route: AppRoute, location: string) => route._tag === "NotFound" || (route._tag === "Tool" && inputsOf(location) === undefined);
 
-const home = Router.replace(AppRoute, AppRoute.Inbox()).pipe(Command.asNoop);
+const goHome = () => Router.replace(AppRoute, home()).pipe(Command.asNoop);
+
+const homeTitle = () => titleOf(home(), AppRoute.print(home()), null);
 
 const titleOf = (route: AppRoute, location: string, assistant: string | null): string =>
   AppRoute.match(route, {
@@ -217,14 +220,14 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     Assistant: () => assistant ?? "Assistant",
     AssistantIntegration: ({ params }) => assistant ?? params.integration,
     Integration: ({ params }) => params.id,
-    Tool: ({ params }) => (inputsOf(location) === undefined ? "Inbox" : params.name),
+    Tool: ({ params }) => (inputsOf(location) === undefined ? homeTitle() : params.name),
     Settings: () => "Settings",
     Access: () => desktopCopy.title,
     Storage: () => storageCopy.title,
     AccessIntegration: ({ params }) => assistant ?? params.integration,
     Apps: () => "Apps",
     OpenApp: ({ params }) => appById(params.id)?.name ?? "App not found",
-    NotFound: () => "Inbox",
+    NotFound: homeTitle,
   });
 
 const sectionOf = (route: AppRoute) =>
@@ -287,14 +290,14 @@ export const App = Html.component({
       connecting: false,
     };
     const opened = $.set(model);
-    return strays(model.route, model.location) ? opened.run(home) : opened;
+    return strays(model.route, model.location) ? opened.run(goHome()) : opened;
   },
   update: ($, message) => {
     const persist = (next: typeof $.model) => SaveView.make({ location: AppRoute.print(next.route), sidebar: next.sidebar, apps: next.apps, width: next.width }).pipe(Command.asNoop);
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, naming: named(route), offers: [], renews: null, removal: "closed", choosing: false, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
+        return $.evolve({ route, location, assistant: null, naming: named(route), offers: [], renews: null, removal: "closed", choosing: false, arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? goHome() : persist(next), HideSignIn.make({ leaves: true }).pipe(Command.asNoop));
       },
       ChangedSidebar: ({ open }) => {
         const next =
