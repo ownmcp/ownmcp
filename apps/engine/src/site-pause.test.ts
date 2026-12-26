@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { Effect, type Schema } from "effect";
+import { Deferred, Effect, type Schema } from "effect";
 import { type ConnectEngine, connectedAs, connectEngineAt, type Reply } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { scratch } from "../test/harness.ts";
@@ -15,7 +15,7 @@ afterEach(async () => {
 
 const start = Date.parse("2100-03-10T10:00:00.000Z");
 
-const recipe = siteRecipeWith({ "auth.errors": [{ status: 401, error: "SignedOut" }, { status: 403, error: "RequestDenied" }, { status: 429, error: "Cooldown" }] });
+const recipe = siteRecipeWith({ "auth.signedOut": [{ location: "/login" }], "auth.errors": [{ status: 401, error: "SignedOut" }, { status: 403, error: "RequestDenied" }, { status: 429, error: "Cooldown" }] });
 
 const limited: PageAnswer = { status: 429, headers: { "retry-after": "600" } };
 
@@ -223,6 +223,13 @@ describe("a wait that a site asked for in the sign-in of a new person", () => {
     });
   });
 
+  test("ends the check although the second address of the site gave no answer, and the check does not ask that address again", async () => {
+    const { browser, answers, signIn } = await worldOf("second-lost");
+    answers(limited);
+    browser.script.otherProbe = { lost: "Failed to fetch" };
+    expect((await signIn({ integration }, "after the window")).ended).toEqual({ ...cooldownOf(10), ...oneCheck });
+  });
+
   test("that only the second address asked for holds the calls of a known account there", async () => {
     const { browser, begun, closed, signsIn, called, connected, disconnect } = await worldOf("second-calls");
     const account = await connected();
@@ -261,6 +268,23 @@ describe("a wait that a site asked for from a saved account", () => {
       call: { answer: "Cooldown", requests: 0 },
       second: refused,
     });
+  });
+
+  test("in a call that runs while its repair starts, is the answer to that repair, which does not ask the same address", async () => {
+    const { browser, begun, called, connected, counted } = await worldOf("call-beside-repair");
+    const account = await connected();
+    const [asked, released] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
+    browser.script.probe = Effect.as(Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(released)), limited);
+    const { value, sent } = await counted(async () => {
+      const call = called(account, "whoami");
+      await Effect.runPromise(Deferred.await(asked));
+      const repair = begun({ account });
+      await Bun.sleep(500);
+      await Effect.runPromise(Deferred.succeed(released, undefined));
+      const { answer } = await call;
+      return { call: answer, repair: (await repair).opened };
+    });
+    expect({ ...value, probes: sent.probes }).toEqual({ call: "Cooldown", repair: expect.objectContaining(cooldownOf(10)), probes: 1 });
   });
 
   test("and that was deleted since, is the answer to a new sign-in before its window", async () => {
@@ -358,5 +382,32 @@ describe("a wait that a site asks for from an account while its sign-in window i
     const ended = await closed(attempt);
     answers();
     expect({ ended, next: (await begun({ account })).opened }).toEqual({ ended: { ...cooldownOf(21), ...oneCheck }, next: { starts: false, ...cooldownOf(21), ...nothing } });
+  });
+
+  test("is told at once when the window already waits for the person to close it, and so is a longer wait of the second address", async () => {
+    const { browser, answers, begun, called, connected, engine, goes } = await worldOf("window-denied");
+    const account = await connected();
+    answers(withoutCookie);
+    const { attempt } = await begun({ account });
+    answers(forbidden);
+    goes("/home");
+    await until(async () => waitingIn(await engine().follow(attempt)).finish === "close_window");
+    answers();
+    const before = waitingIn(await engine().follow(attempt));
+    const toldAfter = async (seconds: string, tool: string, input: Schema.JsonObject) => {
+      browser.script.reply = () => ({ status: 429, headers: { "retry-after": seconds } });
+      const following = engine().follow(attempt, "waiting");
+      await called(account, tool, input, tool === "send_transport" ? "i-1" : undefined);
+      const asked = Date.now();
+      const told = waitingIn(await following);
+      return { told, atOnce: Date.now() - asked < 5_000 };
+    };
+    const first = await toldAfter("600", "get_conversation", { id: "c-1" });
+    const second = await toldAfter("1200", "send_transport", { conversation: "c-1", text: "hello" });
+    expect({ before, first, second }).toEqual({
+      before: { state: "waiting", finish: "close_window", cooldown: {} },
+      first: { told: cooling, atOnce: true },
+      second: { told: { ...cooling, cooldown: { minutes: 20, source: "provider" } }, atOnce: true },
+    });
   });
 });
