@@ -414,6 +414,19 @@ describe("a sign-in that the engine notices", () => {
     expect(await call("whoami", account)).toEqual(expect.objectContaining({ result: { id: "a" } }));
   }, 120_000);
 
+  test("keeps the sign-in of an added account and of a repaired one when the window closes by itself and Chrome is killed right after it is connected", async () => {
+    const world = await worldOf("killed-noticed", recipes);
+    const { engine, call } = world;
+    const account = accountIn(await signsInAt(world, await engine.start({ integration }), "account=a"));
+    killedIn(world);
+    const afterAdding = await call("whoami", account);
+    await signedOutIn(world, account);
+    const ended = stateOf(await signsInAt(world, await engine.start({ account }), "account=a"));
+    killedIn(world);
+    const answered = expect.objectContaining({ result: { id: "a" } });
+    expect({ afterAdding, ended, afterRepair: await call("whoami", account) }).toEqual({ afterAdding: answered, ended: "connected", afterRepair: answered });
+  }, 120_000);
+
   const isAda = (answer: unknown) => Reflect.get(Object(Reflect.get(Object(answer), "result")), "id") === "a";
 
   const rounds = Number(process.env["OWNMCP_SIGN_IN_ROUNDS"] ?? 1);
