@@ -62,7 +62,7 @@ const installed = (known: ReadonlyArray<Known>, recipes: Readonly<Record<string,
     ever: Effect.succeed(known),
     integrationOf: (integration) => Option.map(Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined), (recipe) => ({ recipe, logo })),
     formerly: (integration) => Option.map(Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined), (recipe) => ({ name: recipe.document.name, tools: toolsOf(integration, recipe) })),
-    usable: () => [],
+    usable: () => [], withoutAccounts: () => [],
   });
 
 const served = <A, E>(caller: ActionCaller, grants: ReadonlyArray<Grant>, catalog: Layer.Layer<never>, program: (client: Client) => Effect.Effect<A, E>) => {
