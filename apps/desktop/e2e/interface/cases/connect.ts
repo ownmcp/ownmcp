@@ -79,3 +79,33 @@ test("a person adds an account in the window of Chrome, cancels, signs in as ano
   await expect(row.getByRole("link")).toBeFocused();
   expect(await assistant.call("whoami", { account })).toMatchObject({ structuredContent: { id: "a" } });
 });
+
+test("a person keeps the window open while the site wants a pause, closes it after that and is connected", async ({ page, engine }) => {
+  const { dialog, badge, press, opens } = view(page);
+  const add = page.getByRole("button", { name: "Add account", exact: true });
+  await page.goto("/accounts");
+
+  await add.click();
+  await press("Connect");
+  await opens();
+  await engine.siteAsksToWait(20);
+  await expect(dialog).toHaveAccessibleName("Keep the browser window open");
+  await expect(dialog).toHaveAccessibleDescription(/^Fixture site asked OwnMCP to slow down until \d{2}:\d{2}(?: on \d+ \w+)?\. Leave the browser window open until then\./);
+  await expect(dialog).toHaveAccessibleDescription("You can close the browser window now if you are signed in to Fixture site there. OwnMCP then checks your sign-in.", { timeout: 40_000 });
+  await engine.signsIn("a");
+  await expect(badge).toHaveText("Connected", { timeout: 60_000 });
+  await expect(dialog).toHaveCount(0);
+});
+
+test("a person who closes the window during a pause of the site gets the time of the next try", async ({ page, engine }) => {
+  const { dialog, press, opens } = view(page);
+  await page.goto("/accounts");
+  await page.getByRole("button", { name: "Add account", exact: true }).click();
+  await press("Connect");
+  await opens();
+  await engine.siteAsksToWait(600);
+  await expect(dialog).toHaveAccessibleName("Keep the browser window open");
+  await engine.signsIn("a");
+  await expect(dialog).toHaveAccessibleDescription(/^Fixture site asked OwnMCP to slow down\. You can sign in again at \d{2}:\d{2}(?: on \d+ \w+)?\.$/, { timeout: 60_000 });
+  expect(await engine.ask("account list", {})).toEqual({ accounts: [] });
+});

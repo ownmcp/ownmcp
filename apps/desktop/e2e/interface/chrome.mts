@@ -1,6 +1,7 @@
-import { Clock, Effect, Layer, Logger, ManagedRuntime } from "effect";
-import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
+import { Clock, Effect } from "effect";
+import { fixedPorts } from "../../../../fixtures/site/site.ts";
 import { chromeBrowser, type ConnectOptions } from "../../../engine/test/connect-engine.ts";
+import { behindFront, type Front } from "../../../engine/test/fixture/harness.ts";
 import { closeByPerson, evaluateIn, settles, signedInAs } from "../../../engine/test/fixture/person.ts";
 import { watching } from "../../../engine/test/platform-engine.ts";
 import type { Person } from "./start.ts";
@@ -22,9 +23,20 @@ const clockAhead = () => {
   return { clock, pass: (seconds: number) => void (ahead += seconds * 1_000) };
 };
 
+const siteOrigin = `http://127.0.0.1:${fixedPorts.origin}`;
+
+const heldFront = async () => {
+  const ready = Promise.withResolvers<Front>();
+  const over = Promise.withResolvers<void>();
+  const served = behindFront((front) => (ready.resolve(front), over.promise));
+  return {
+    front: await Promise.race([ready.promise, served.then(() => Promise.reject(new Error("The site ended.")))]),
+    close: () => (over.resolve(), served),
+  };
+};
+
 export const chromeOnSite = async (root: string) => {
-  const runtime = ManagedRuntime.make(Layer.merge(layerWith({ ports: fixedPorts }), Logger.layer([])));
-  const site = await runtime.runPromise(FixtureSite);
+  const { front, close } = await heldFront();
   const watch = watching();
   const { clock, pass } = clockAhead();
   const options: ConnectOptions = { chromes: "installed", clock };
@@ -39,7 +51,7 @@ export const chromeOnSite = async (root: string) => {
     options,
     signsIn: async (person: Person) => {
       const window = newest();
-      await settles(async () => (await evaluateIn(window, "location.origin")) === site.origin, "The page of the sign-in window");
+      await settles(async () => (await evaluateIn(window, "location.origin")) === siteOrigin, "The page of the sign-in window");
       if (person !== "nobody") await evaluateIn(window, signedInAs(person));
       const ended = () => watch.watched().some(({ pid, stopped }) => pid === window.generation.pid && stopped);
       for (let press = 0; press < 6 && !ended(); press++) {
@@ -47,8 +59,18 @@ export const chromeOnSite = async (root: string) => {
         await Bun.sleep(1_000);
       }
     },
+    asksToWait: async (seconds: number) => {
+      const window = newest();
+      await settles(async () => (await evaluateIn(window, "location.origin")) === siteOrigin, "The page of the sign-in window");
+      const asked = Promise.withResolvers<void>();
+      const answer = async () => (asked.resolve(), new Response(null, { status: 429, headers: { "retry-after": String(seconds) } }));
+      await front.during({ matches: (method, url) => method === "GET" && url.pathname === "/session", answer }, async () => {
+        await evaluateIn(window, `void (location.href = "/next")`);
+        await asked.promise;
+      });
+    },
     signsOut: () => evaluateIn(newest(), `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`),
     pass,
-    close: () => runtime.dispose(),
+    close,
   };
 };

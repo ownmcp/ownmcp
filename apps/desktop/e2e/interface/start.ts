@@ -17,6 +17,7 @@ export type Order =
   | { readonly do: "signIn"; readonly subject: string; readonly account?: string }
   | { readonly do: "block" | "unblock"; readonly account: string }
   | { readonly do: "person"; readonly person: Person }
+  | { readonly do: "askToWait"; readonly seconds: number }
   | { readonly do: "signOut" | "minuteLater" };
 
 export type Listening = { readonly endpoint: string; readonly installation: string };

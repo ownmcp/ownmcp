@@ -158,6 +158,10 @@ for await (const line of console) {
       await site?.signsIn(order.person);
       console.log("done");
       break;
+    case "askToWait":
+      await site?.asksToWait(order.seconds);
+      console.log("done");
+      break;
     case "signOut":
       await site?.signsOut();
       console.log("done");
