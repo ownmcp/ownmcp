@@ -10,12 +10,12 @@ import type { SessionRequest } from "@ownmcp/core/executor";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Context, Effect, Layer, Result, type Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { AccountSource, type Enrolled } from "../../src/accounts.ts";
+import { AccountSource, type Enrolled, Recipes } from "../../src/accounts.ts";
 import { layerCandidates } from "../../src/candidates.ts";
 import { AccountLease } from "../../src/dispatch.ts";
 import { type Instrument, layerChromeLease } from "../../src/lease.ts";
 import { FenceStore } from "../../src/platform.ts";
-import { recipesFrom } from "../platform-engine.ts";
+import { makeRecipes } from "../../src/recipes.ts";
 import type { Browser, Layer as Reading } from "./compare.ts";
 import { probePath, probeSubject, reported, type Visit } from "./servers.ts";
 
@@ -118,7 +118,7 @@ const leased = async (name: string, reader: Reader, tab: Opened, fault: Fault, v
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(AccountSource)({ device: "coherence", known: Effect.succeed([]), current: Effect.succeed([enrolled]), changes: Stream.make([enrolled]) }),
-        recipesFrom(new Map([[enrolled.integration, recipe]])),
+        Layer.effect(Recipes)(Effect.tap(makeRecipes, (recipes) => Effect.sync(() => recipes.install(integration, { recipe, logo: "" })))),
         Layer.succeed(FenceStore)({ open: Effect.succeed(true), opened: Effect.void, use: () => Effect.fail({ _tag: "StoreLocked" }) }),
         layerCandidates,
         spawnerWith([...tab.arguments, ...(fault.arguments ?? [])], fault.executable, display, (executable, args) => (browser = { name, layer: tab.layer, executable, arguments: args })),
