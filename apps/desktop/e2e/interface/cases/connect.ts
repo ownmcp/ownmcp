@@ -3,8 +3,6 @@ import { expect, refusedAs, test } from "../fixture.ts";
 
 test.use({ chrome: true });
 
-test.describe.configure({ mode: "default" });
-
 test.skip(process.platform !== "linux", "The run opens windows of Chrome on a virtual screen.");
 
 test.setTimeout(240_000);
