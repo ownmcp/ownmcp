@@ -77,6 +77,8 @@ const pagesAskedAgain = Schedule.spaced(Duration.seconds(1));
 
 const pagesClosedWithin = Duration.seconds(5);
 
+const callsEndWithin = Duration.seconds(20);
+
 const sizeWithoutScreen = { width: 1280, height: 720 };
 
 const withoutFolder = (text: string) => text.replaceAll(/(?<=[\\/]browser[\\/])(?:[0-9a-f]{2})+/g, "[folder]");
@@ -570,7 +572,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
                 const closed = read === undefined || (reason !== "chromeSilent" && (yield* Effect.raceFirst(Effect.as(Deferred.await(stopping), false), closedPages(read.generation))));
                 windows.delete(account);
                 closers.delete(account);
-                if (read !== undefined) yield* closed && live.get(account) === read.generation ? Effect.forkIn(endedWhilePaused(account, read), lifetime) : read.end;
+                if (read !== undefined) yield* closed && live.get(account) === read.generation ? renew([account], undefined, callsEndWithin) : read.end;
                 yield* Deferred.succeed(ended, reason ?? "chromeEnded");
               }),
             );
