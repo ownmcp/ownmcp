@@ -2,11 +2,10 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { launchOf, type LocalClient } from "@ownmcp/actions/clients";
-import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState } from "@ownmcp/contracts/grant";
 import { Effect, Layer, Option, Result, type Scope } from "effect";
-import { RpcClient, RpcServer } from "effect/rpc";
+import { type Client, connected } from "../test/actions-client.ts";
 import { layerNoPlatform, mirrorIn } from "../test/admission-seams.ts";
 import { configuratorIn, definition, destinationIn, installVendor, type Options, prepareDirectory, type Root, rootIn, vendorCalls } from "../test/configurator-fixture.ts";
 import { scratch } from "../test/harness.ts";
@@ -20,15 +19,6 @@ import { freshInstallation, installationFile } from "./clients/installation.ts";
 import { Mirror } from "./daemon.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner } from "./profiles.ts";
-
-const connected = Effect.gen(function* () {
-  const onRequest = yield* wholeWrite(actions);
-  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
-  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
-  return client;
-});
-
-type Client = Effect.Success<typeof connected>;
 
 type Known = Installed["known"];
 

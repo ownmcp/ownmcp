@@ -3,13 +3,12 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { StorageShown } from "@ownmcp/contracts/storage";
 import { accountLayout } from "@ownmcp/browser/profile";
 import { makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { Effect, Layer, Option, Result, Schema } from "effect";
-import { RpcClient, RpcServer } from "effect/rpc";
+import { type Client, connected } from "../test/actions-client.ts";
 import { accountsOf, layerNoPlatform, mirrorOf } from "../test/admission-seams.ts";
 import { regranted } from "../test/grants.ts";
 import { markerBody, migrationCopy, servicesAt, storedMarker } from "../test/mirror-start.ts";
@@ -55,15 +54,6 @@ const startedAt = (root: string) =>
     const storage = yield* storageAt(handles, fence, root);
     return { _tag: "Started", fence, handles, storage, accounts: rows.map((row) => row.account), refused: [] } satisfies StartedMirror;
   });
-
-const connected = Effect.gen(function* () {
-  const onRequest = yield* wholeWrite(actions);
-  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
-  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
-  return client;
-});
-
-type Client = Effect.Success<typeof connected>;
 
 const mcp = (name: string, input: Schema.Json, caller: ActionCaller = actingAs("default")) =>
   Effect.flatMap(actionTools, (tools) => {

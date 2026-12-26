@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { accountList, actions, integrationActions, wholeWrite } from "@ownmcp/actions/registry";
+import { accountList, integrationActions } from "@ownmcp/actions/registry";
 import type { Grant, IntegrationActions } from "@ownmcp/contracts/grant";
 import { traceOf } from "@ownmcp/core/log";
 import type { ToolDefinition } from "@ownmcp/core/tool";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Cause, Effect, Exit, Layer, Option, Result, Schema } from "effect";
-import { RpcClient, RpcServer } from "effect/rpc";
+import { type Client, connected } from "../test/actions-client.ts";
 import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";
 import { Installed, type Known } from "./accounts.ts";
@@ -64,14 +64,7 @@ const installed = (known: ReadonlyArray<Known>, recipes: Readonly<Record<string,
     usable: () => [],
   });
 
-const connected = Effect.gen(function* () {
-  const onRequest = yield* wholeWrite(actions);
-  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
-  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
-  return client;
-});
-
-const served = <A, E>(caller: ActionCaller, grants: ReadonlyArray<Grant>, catalog: Layer.Layer<never>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) => {
+const served = <A, E>(caller: ActionCaller, grants: ReadonlyArray<Grant>, catalog: Layer.Layer<never>, program: (client: Client) => Effect.Effect<A, E>) => {
   const seams = Layer.mergeAll(layerNoPlatform, accountsOf([{ kind: "account", account: "a1", integration: "site" }]));
   const layer = Layer.mergeAll(layerActionsFor(caller).pipe(Layer.provide(seams)), layerProfiles(store(grants)).pipe(Layer.provide(seams)));
   return Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.merge(layer, catalog))));
