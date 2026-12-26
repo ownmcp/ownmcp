@@ -657,8 +657,11 @@ const sentAway = async <A>({ time, watch }: Pick<AccountEngine, "time" | "watch"
   const answer = call();
   for (let start = 1; start <= starts; start += 1) {
     await until(async () => (await landed()) >= before + start, 15_000);
-    const [tab = ""] = lastOf(watch.watched()).made;
-    await until(async () => (await evaluateIn(lastOf(watch.watched()), tab, "location.origin").catch(() => undefined)) === site.secondOrigin, 15_000);
+    const shown = async () => {
+      const last = lastOf(watch.watched());
+      return evaluateIn(last, last.made[0] ?? "", "location.origin").catch(() => undefined);
+    };
+    await until(async () => (await shown()) === site.secondOrigin, 15_000);
     await time.pass(10_000);
   }
   return answer;
