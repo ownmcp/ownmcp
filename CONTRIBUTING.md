@@ -4,7 +4,7 @@ When you submit a contribution to this repository, you agree that OwnMCP may use
 
 ## Tests
 
-Run the unit tests with `bun run test` from the repository root. The command gives each test a default of 60,000 ms. A test or a file can set its own timeout, and an explicit `--timeout` after the command takes precedence over the default. In the folder of a package, `bun run test <file>` runs the tests of that package with the same default. From another subdirectory, run `bun run --cwd <absolute-repository-root> test contracts` to run the tests whose path contains `contracts`. A direct `bun test` gets Bun's default of 5,000 ms.
+Run the unit tests with `bun run test` from the repository root. The command runs the test files in four processes, and an explicit `--parallel` after the command takes precedence. The command gives each test a default of 60,000 ms. A test or a file can set its own timeout, and an explicit `--timeout` after the command takes precedence over the default. In the folder of a package, `bun run test <file>` runs the tests of that package with the same default. From another subdirectory, run `bun run --cwd <absolute-repository-root> test contracts` to run the tests whose path contains `contracts`. A direct `bun test` gets Bun's default of 5,000 ms.
 
 ## Pull request checks
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { enrolled, entryEngine, fixtureSite } from "../test/platform-engine.ts";
+import { childEnvironment, enrolled, entryEngine, fixtureSite, testEngine } from "../test/platform-engine.ts";
 
 const script = path.join(import.meta.dir, "../test/synthetic-cli.ts");
 
@@ -23,8 +23,6 @@ const made = () => {
   directories.push(directory);
   return directory;
 };
-
-const engineEntry = path.join(import.meta.dir, "main.ts");
 
 const run = async (args: readonly string[], stdin?: string) => {
   const { exitCode, stdout } = await spawned(args, stdin);
@@ -118,7 +116,7 @@ describe("the command line projected from declarations", () => {
   test("F4: tool call takes its fields, its tool input and its intent id from flags, and refuses --repeat-of and a journaled write without --intent-id before any call", async () => {
     const input = { conversation: "c-1", text: "hi" };
     const flagged = await run(["tool", "call", "--tool", "send_message", "--account", "a", "--input", "-", "--intent-id", "i-1", "--json"], JSON.stringify(input));
-    const repeat = Bun.spawn([process.execPath, engineEntry, "cli", "tool", "call", "--tool", "send_message", "--repeat-of", "x", "--json"], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const repeat = Bun.spawn([process.execPath, ...testEngine, "cli", "tool", "call", "--tool", "send_message", "--repeat-of", "x", "--json"], { env: childEnvironment(made()), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const [repeatOut, repeatErr, repeatCode] = await Promise.all([new Response(repeat.stdout).text(), new Response(repeat.stderr).text(), repeat.exited]);
     const journaled = await spawned(["note", "keep", "--text", "hi", "--json"]);
     expect({

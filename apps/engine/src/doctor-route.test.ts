@@ -2,14 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
-import { engineEndpoint, run } from "../test/harness.ts";
-import { enrolled, entryEngine, fixtureSite, grantOver } from "../test/platform-engine.ts";
+import { run } from "../test/harness.ts";
+import { enrolled, entryEngine, fixtureSite, grantOver, childTarget, testEngine } from "../test/platform-engine.ts";
 import { socketIn } from "./endpoint.ts";
 import type { Duplex } from "./session.ts";
 import { listenSocket } from "./socket.ts";
 import { version } from "./version.ts";
-
-const entry = path.join(import.meta.dir, "main.ts");
 
 type Peer = (duplex: Duplex, requestId: number) => void;
 
@@ -53,7 +51,7 @@ const peers: { readonly [name: string]: Peer | "end" } = {
 };
 
 const doctorAt = async (env: { readonly [name: string]: string }) => {
-  const doctor = await run([process.execPath, entry, "doctor", "--json"], { env });
+  const doctor = await run([process.execPath, ...testEngine, "doctor", "--json"], { env });
   return { exitCode: doctor.exitCode, ...JSON.parse(doctor.stdout) };
 };
 
@@ -91,8 +89,8 @@ test.skipIf(process.platform === "win32")("doctor prints the name of an integrat
   cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }));
   const env = { PATH: process.env.PATH ?? "", HOME: home };
   const label = "Site\u001b[2J\nengine: refused";
-  await serve(await engineEndpoint(env), answer((id) => exitFrame(id, { version, registry: { integrations: [{ integration: "site", label, version: "1.0.0", needsNewerApp: false }] } })));
-  const { stdout } = await run([process.execPath, entry, "doctor"], { env });
+  await serve(childTarget(home).path, answer((id) => exitFrame(id, { version, registry: { integrations: [{ integration: "site", label, version: "1.0.0", needsNewerApp: false }] } })));
+  const { stdout } = await run([process.execPath, ...testEngine, "doctor"], { env });
   expect(stdout.split("\n").slice(1, 3)).toEqual([`engine: answering, ${version}`, "integration: Site\\u001b[2J\\u000aengine: refused, 1.0.0"]);
 });
 
@@ -101,11 +99,11 @@ describe.skipIf(process.platform === "win32")("doctor --json against a private e
     const home = fs.mkdtempSync(path.join("/tmp", "ownmcp-route-"));
     cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }));
     const env = { PATH: process.env.PATH ?? "", HOME: home };
-    const socket = await engineEndpoint(env);
+    const socket = childTarget(home).path;
     const seen: { [name: string]: unknown } = {};
     for (const [name, peer] of Object.entries(peers)) {
       const server = await serve(socket, peer);
-      const doctor = await run([process.execPath, entry, "doctor", "--json"], { env });
+      const doctor = await run([process.execPath, ...testEngine, "doctor", "--json"], { env });
       seen[name] = { connected: server.connected(), exitCode: doctor.exitCode, stdout: doctor.stdout, stderr: doctor.stderr };
       server.stop();
     }

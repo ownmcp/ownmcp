@@ -17,7 +17,7 @@ import { Cause, Console, DateTime, Effect, Exit, Result, Schema, SubscriptionRef
 import { type Environment, isolatedEnvironment, requestLines, run, scratch } from "../test/harness.ts";
 import { forget, hear, heard, heardSoFar, within } from "../test/process-errors.ts";
 import { installationAt, stdioIn } from "../test/stdio-arguments.ts";
-import { actionOver, callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, integration, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../test/platform-engine.ts";
+import { actionOver, callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, integration, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, testEngine } from "../test/platform-engine.ts";
 import type { Enrolled } from "./accounts.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { type System, system } from "./system.ts";
@@ -26,8 +26,6 @@ import { callerOver } from "./rpc.ts";
 import { noEdit } from "../test/grants.ts";
 import { freshGrant, stdio } from "./profiles.ts";
 import { currentUserSid } from "./windows/pipe.ts";
-
-const entry = path.join(import.meta.dir, "main.ts");
 
 const profilesIn = Schema.decodeUnknownSync(Schema.toType(clientList.successSchema));
 
@@ -54,7 +52,7 @@ const dataOf: { readonly [S in System]: (env: Environment, where: string) => str
 const environment = (): Environment => ({ ...isolatedEnvironment(), LOCALAPPDATA: scratch("local-app-data") });
 
 const daemon = async (env: Environment) => {
-  const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...testEngine, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
   void hear("engine", child.stderr);
   const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
@@ -129,14 +127,14 @@ const answerTo = async ({ target, store }: { readonly target: Endpoint; readonly
 };
 
 const cli = async (env: Environment, args: readonly string[], stdin?: string) => {
-  const child = Bun.spawn([process.execPath, entry, "cli", ...args, "--json"], { env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...testEngine, "cli", ...args, "--json"], { env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
   void hear("command", child.stderr);
   const [stdout, exitCode] = await within(Promise.all([new Response(child.stdout).text(), child.exited]));
   return { exitCode, output: stdout.trim() === "" ? undefined : JSON.parse(stdout) };
 };
 
 const tapped = async (env: Environment, name: string, profile: readonly string[] = []) => {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [entry, ...stdioIn(env), ...profile], env, stderr: "pipe" });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [...testEngine, ...stdioIn(env), ...profile], env, stderr: "pipe" });
   if (transport.stderr instanceof Readable) void hear("shim", transport.stderr);
   const client = new Client({ name, version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   closers.push(() => client.close());
@@ -323,7 +321,7 @@ describe("client profiles", () => {
     const env = environment();
     const engine = await daemon(env);
     const shimmed = async (profile: string) => {
-      const { stdout, exitCode } = await run([process.execPath, entry, ...stdioIn(env, profile)], { env, stdin: requestLines(["server/discover"], ["initialize"], ["tools/list"]) });
+      const { stdout, exitCode } = await run([process.execPath, ...testEngine, ...stdioIn(env, profile)], { env, stdin: requestLines(["server/discover"], ["initialize"], ["tools/list"]) });
       return { answers: stdout.split("\n").flatMap((line) => (line === "" ? [] : [JSON.parse(line)])), exitCode };
     };
     const refused = (id: number) => ({ jsonrpc: "2.0", id, error: { code: -32602, message: "No client profile is named nobody on this device. Run ownmcp client connect for this assistant again." } });

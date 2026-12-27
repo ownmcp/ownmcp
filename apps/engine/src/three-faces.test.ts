@@ -6,13 +6,13 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { DateTime, Effect } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
 import { notes } from "../test/notes.ts";
-import { childTarget } from "../test/platform-engine.ts";
+import { childTarget, testEngineOf } from "../test/platform-engine.ts";
 import { stdioIn } from "../test/stdio-arguments.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { callerOver } from "./rpc.ts";
 import { dial, Transport } from "./transport.ts";
 
-const fixture = path.join(import.meta.dir, "../test/synthetic-engine.ts");
+const fixture = testEngineOf(path.join(import.meta.dir, "../test/synthetic-engine.ts"));
 
 const within = <A>(promise: Promise<A>, ms = 30_000) => Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`No answer within ${ms} ms.`)))]);
 
@@ -50,7 +50,7 @@ const engine = async () => {
   const log = path.join(scratch("three-faces"), "dispatches.log");
   fs.writeFileSync(log, "");
   const env: Environment = { ...isolatedEnvironment(), OWNMCP_SYNTHETIC_LOG: log };
-  const child = Bun.spawn([process.execPath, fixture, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...fixture, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   children.push(child);
   const next = lines(child.stderr);
   let seen = 0;
@@ -61,7 +61,7 @@ const engine = async () => {
     return fresh;
   };
   for (let line = await within(next()); line !== undefined; line = await within(next())) {
-    if (line.includes('message="listening on ')) return { env, target: await Effect.runPromise(childTarget(env["HOME"] ?? "")), handled };
+    if (line.includes('message="listening on ')) return { env, target: childTarget(env["HOME"] ?? ""), handled };
   }
   throw new Error("The synthetic engine ended before it listened.");
 };
@@ -101,13 +101,13 @@ const refusedOver = async (target: Endpoint, name: string, input: unknown) => {
 };
 
 const cli = async (env: Environment, args: readonly string[], stdin?: string) => {
-  const child = Bun.spawn([process.execPath, fixture, "cli", ...args], { env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...fixture, "cli", ...args], { env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
   const [stdout, exitCode] = await within(Promise.all([new Response(child.stdout).text(), child.exited]));
   return { exitCode, output: stdout.trim() === "" ? undefined : JSON.parse(stdout) };
 };
 
 const help = async (env: Environment, verb: string) => {
-  const child = Bun.spawn([process.execPath, fixture, "cli", "notes", verb, "--help"], { env, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...fixture, "cli", "notes", verb, "--help"], { env, stdout: "pipe", stderr: "pipe" });
   const [stdout, exitCode] = await within(Promise.all([new Response(child.stdout).text(), child.exited]));
   const flags = stdout.slice(stdout.indexOf("FLAGS"), stdout.indexOf("GLOBAL FLAGS")).match(/--[a-z0-9-]+/gu);
   return { exitCode, flags };
@@ -116,7 +116,7 @@ const help = async (env: Environment, verb: string) => {
 type McpTransport = Parameters<Client["connect"]>[0];
 
 const rewriting = (env: Environment, rewrite: (line: string) => string): McpTransport => {
-  const child = Bun.spawn([process.execPath, fixture, ...stdioIn(env)], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const child = Bun.spawn([process.execPath, ...fixture, ...stdioIn(env)], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   const transport: McpTransport = {
     start: async () => {
       void (async () => {
@@ -141,7 +141,7 @@ const rewriting = (env: Environment, rewrite: (line: string) => string): McpTran
   return transport;
 };
 
-const mcp = async (env: Environment, transport: McpTransport = new StdioClientTransport({ command: process.execPath, args: [fixture, ...stdioIn(env)], env, stderr: "pipe" })) => {
+const mcp = async (env: Environment, transport: McpTransport = new StdioClientTransport({ command: process.execPath, args: [...fixture, ...stdioIn(env)], env, stderr: "pipe" })) => {
   const client = new Client({ name: "ownmcp-three-faces", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await within(client.connect(transport));
   closers.push(() => client.close());

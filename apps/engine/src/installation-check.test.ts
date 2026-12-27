@@ -9,7 +9,7 @@ import { layerNoMirror, layerNoPlatform } from "../test/admission-seams.ts";
 import { launchIn } from "../test/client-entry.ts";
 import { configuratorIn, definition, destinationIn, outcomeOf, prepareDirectory, privateOnWindows, rootIn, using } from "../test/configurator-fixture.ts";
 import { type Environment, isolatedEnvironment, type Message, requestLines, run, scratch, until, within } from "../test/harness.ts";
-import { callAction, fixtureSite, mcpAt, platformAt, runDaemon, servesFrom, testEndpoint } from "../test/platform-engine.ts";
+import { callAction, fixtureSite, mcpAt, platformAt, runDaemon, servesFrom, testEndpoint, testEngine } from "../test/platform-engine.ts";
 import { assistantAt, closeAll, grantedIn, joinedIn, startedAt } from "../test/registered-accounts.ts";
 import { dataIn, entryArguments, installationAt } from "../test/stdio-arguments.ts";
 import { layerActions } from "./actions.ts";
@@ -23,8 +23,6 @@ import { SessionTransport } from "./session.ts";
 import { makeToolbox } from "./tools.ts";
 import { connect, Transport } from "./transport.ts";
 import { version } from "./version.ts";
-
-const main = path.join(import.meta.dir, "main.ts");
 
 const other = "abcdefghijklmnopqrstuvwxyz";
 
@@ -78,7 +76,7 @@ const storeProfiles = (data: string, ids: ReadonlyArray<string>) => {
 };
 
 const started = async (env: Environment) => {
-  const child = Bun.spawn([process.execPath, main, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...testEngine, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   const stop = async () => {
     child.kill("SIGTERM");
     await child.exited;
@@ -104,9 +102,9 @@ describe("an assistant entry after a fresh setup of the data directory", () => {
   test("reaches the engine only with the new installation id, and an entry with the old id or none gets the refusal and leaves no use of a profile", async () => {
     const env = privateEnvironment();
     const data = dataIn(env);
-    const session = async (args: ReadonlyArray<string>, requests: string) => (await run([process.execPath, main, "stdio", ...args], { env, stdin: requests })).stdout;
+    const session = async (args: ReadonlyArray<string>, requests: string) => (await run([process.execPath, ...testEngine, "stdio", ...args], { env, stdin: requests })).stdout;
     const statusIn = (text: string) => repliesIn(text).find(({ id }) => id === 3)?.["result"];
-    const used = async () => usedProfiles(JSON.parse((await run([process.execPath, main, "cli", "client", "list", "--json"], { env })).stdout));
+    const used = async () => usedProfiles(JSON.parse((await run([process.execPath, ...testEngine, "cli", "client", "list", "--json"], { env })).stdout));
 
     storeProfiles(data, ["default", "work", "gone"]);
     const stopFirst = await started(env);
@@ -145,7 +143,7 @@ describe("a damaged installation file", () => {
     storeProfiles(data, ["default"]);
     fs.writeFileSync(installationFile(data), "damaged\n");
     await started(env);
-    const connected = (...flags: ReadonlyArray<string>) => run([process.execPath, main, "cli", "client", "connect", "--client", "codex-cli", ...flags], { env });
+    const connected = (...flags: ReadonlyArray<string>) => run([process.execPath, ...testEngine, "cli", "client", "connect", "--client", "codex-cli", ...flags], { env });
     const [text, json] = [await connected(), await connected("--json")];
     expect({ text: [text.exitCode, text.stderr.includes(unreadableReason), text.stderr.includes("another installation")], json: [json.exitCode, JSON.parse(json.stdout)] }).toEqual({
       text: [1, true, false],
@@ -225,7 +223,7 @@ describe("an outdated entry with limits of its owner", () => {
     fs.writeFileSync(file, outdated.replace(argumentsWith(other), entry));
     const [, ...args] = launchIn(fs.readFileSync(file, "utf8"));
     await started(env);
-    const { stdout } = await run([process.execPath, main, "stdio", ...args], { env, stdin: servedRequests });
+    const { stdout } = await run([process.execPath, ...testEngine, "stdio", ...args], { env, stdin: servedRequests });
     expect(repliesIn(stdout).find((reply) => reply["id"] === 3)?.["result"]).toEqual(expect.objectContaining({ structuredContent: { version } }));
   }, 60_000);
 });

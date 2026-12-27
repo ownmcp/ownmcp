@@ -280,7 +280,7 @@ describe.skipIf(process.platform !== "linux")("the private display beside a desk
           await crashing.engineCrashes();
           await run(clearDisplay(layout));
         }
-        expect({ before: { lock: before.lock, served: before.socket > 0 }, after: filesAt(number), left: helpers.filter(alive) }).toEqual({ before: { lock: text, served: true }, after: before, left: [] });
+        expect({ before: { lock: before.lock, served: before.socket > 0 }, after: filesAt(number), left: await helpersOf(data, "a") }).toEqual({ before: { lock: text, served: true }, after: before, left: [] });
       } finally {
         ended(helpers);
         other.stop(true);
