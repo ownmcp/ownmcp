@@ -4,7 +4,7 @@ import type { AttemptedBy } from "@ownmcp/contracts/device-activity";
 import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp/contracts/profile";
@@ -14,6 +14,7 @@ import { grantDenied } from "@ownmcp/core/grant";
 import { accountEffective, connectAccount, deleteAccountData, disconnectAccount, pauseAccount, resumeAccount } from "./account-actions.ts";
 import { accountsRead, inventory } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
+import { deleteCaptures } from "./capture-actions.ts";
 import { listAccounts, listIntegrations, showIntegrationActions } from "./catalog-actions.ts";
 import { showSetup } from "./client-setup.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
@@ -279,6 +280,14 @@ const handlers = {
       endedOrFailed(({ state, classes }) => ({ kind: "returned" as const, state, held: classes.flatMap(({ name, result }) => (result === "held" ? [name] : [])) })),
       (outcome) => ({ action: "account delete-data", target: request.account, asked: request.classes, outcome }),
     ),
+  "capture delete": (request) =>
+    request.account === undefined && request.site === undefined
+      ? deleteCaptures(request)
+      : recorded(
+          deleteCaptures(request),
+          endedOrFailed(({ deletion }) => ({ kind: "returned" as const, state: deletion?.result ?? "erased" })),
+          (outcome) => ({ action: "capture delete", target: request.account ?? null, outcome }),
+        ),
   "integration list": () => listIntegrations,
   "integration refresh": () => refreshRegistry,
   "integration actions": showIntegrationActions,
@@ -388,6 +397,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "account disconnect": toolOf(accountDisconnect, handlers["account disconnect"]),
   "account connect": toolOf(accountConnect, handlers["account connect"]),
   "account delete-data": toolOf(accountDeleteData, handlers["account delete-data"]),
+  "capture delete": toolOf(captureDelete, handlers["capture delete"]),
   "integration list": toolOf(integrationList, handlers["integration list"]),
   "integration refresh": toolOf(integrationRefresh, handlers["integration refresh"]),
   "integration actions": toolOf(integrationActions, handlers["integration actions"]),

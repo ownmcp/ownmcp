@@ -10,6 +10,7 @@
   "exports": {
     "./account-data": "./account-data.ts",
     "./attempt": "./attempt.ts",
+    "./capture": "./capture.ts",
     "./connect": "./connect.ts",
     "./core": "./core.ts",
     "./controls": "./controls.ts",

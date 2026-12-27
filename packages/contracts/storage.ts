@@ -14,7 +14,7 @@ export const DestinationId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-
 
 export const SelectionId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/u)).annotate({ identifier: "SelectionId" });
 
-export const StorageCategory = Schema.Literals(["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept"]);
+export const StorageCategory = Schema.Literals(["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]);
 
 export const CategoryBytes = Schema.Struct({ category: StorageCategory, files: Count, apparent: Bytes, allocated: Bytes, payload: Bytes, reusable: Bytes });
 

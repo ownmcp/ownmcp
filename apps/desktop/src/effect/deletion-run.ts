@@ -1,4 +1,4 @@
-import { ClassResult, DataDeletion } from "@ownmcp/contracts/account-data";
+import { ClassResult, DataClass, DataDeletion } from "@ownmcp/contracts/account-data";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { Effect, Schema, Stream, SubscriptionRef } from "effect";
 import { Command } from "effect/ui";
@@ -6,7 +6,7 @@ import { engine } from "$lib/shell.ts";
 
 export const Deletion = Schema.Union([
   Schema.Struct({ step: Schema.Literal("removing"), late: Schema.Boolean }),
-  Schema.Struct({ step: Schema.Literal("deleting"), before: Schema.Array(ClassResult) }),
+  Schema.Struct({ step: Schema.Literal("deleting"), before: Schema.Array(ClassResult), recordings: Schema.Boolean }),
   Schema.Struct({ step: Schema.Literal("answered"), at: Schema.Number, state: DataDeletion.fields.state, classes: Schema.Array(ClassResult) }),
   Schema.Struct({ step: Schema.Literal("stopped"), at: Schema.Number, during: Schema.Literals(["removing", "deleting"]), error: CatalogError, over: Schema.Boolean }),
 ]);
@@ -58,28 +58,39 @@ const removed = (account: string) =>
 
 const whileRemoving = (account: string, next: Effect.Effect<void>) => Effect.flatMap(current(account), (now) => (now?.step === "removing" ? next : Effect.void));
 
-const erased = (account: string) => Effect.scoped(Effect.flatMap(engine, (client) => client["account delete-data"]({ account, classes: ["mirror", "browser"] })));
+const erased = (account: string) => Effect.scoped(Effect.flatMap(engine, (client) => client["account delete-data"]({ account, classes: DataClass.literals })));
 
 const stoppedDuring = (account: string, during: "removing" | "deleting") => (error: CatalogError) => Effect.suspend(() => record(account, { step: "stopped", at: performance.now(), during, error, over: false }));
 
-const deleted = (account: string, before: ReadonlyArray<ClassResult>) =>
-  Effect.andThen(
-    record(account, { step: "deleting", before }),
-    Effect.matchEffect(erased(account), {
-      onFailure: stoppedDuring(account, "deleting"),
-      onSuccess: ({ state, classes }) => Effect.suspend(() => record(account, { step: "answered", at: performance.now(), state, classes })),
-    }),
+export const hasRecordings = (account: string) =>
+  Effect.raceFirst(
+    Effect.scoped(Effect.flatMap(engine, (client) => client["capture delete"]({}))).pipe(
+      Effect.map(({ owners }) => owners.some((owner) => "account" in owner && owner.account === account)),
+      Effect.orElseSucceed(() => true),
+    ),
+    Effect.as(Effect.sleep("2 seconds"), true),
   );
 
+const deleted = (account: string, before: ReadonlyArray<ClassResult>, recordings: boolean) =>
+  Effect.gen(function* () {
+    yield* record(account, { step: "deleting", before, recordings });
+    const told = (classes: ReadonlyArray<ClassResult>) => (recordings ? classes : classes.filter(({ name, result }) => name !== "capture" || result !== "erased"));
+    yield* Effect.matchEffect(erased(account), {
+      onFailure: stoppedDuring(account, "deleting"),
+      onSuccess: ({ state, classes }) => Effect.suspend(() => record(account, { step: "answered", at: performance.now(), state, classes: told(classes) })),
+    });
+  });
+
 export class DeleteData extends Command.Service<DeleteData>()("ownmcp/DeleteData", {
-  args: { account: Schema.String, connected: Schema.Boolean },
+  args: { account: Schema.String, connected: Schema.Boolean, recordings: Schema.Boolean },
   success: Schema.Boolean,
 }) {
-  static readonly layer = this.toLayer(({ account, connected }) =>
+  static readonly layer = this.toLayer(({ account, connected, recordings }) =>
     Effect.gen(function* () {
       const before = yield* current(account);
       if (before?.step === "removing" || before?.step === "deleting") return false;
-      const deletes = deleted(account, before?.step === "answered" ? before.classes : []);
+      const answered = before?.step === "answered" ? before.classes : [];
+      const deletes = deleted(account, answered, recordings || answered.some(({ name }) => name === "capture"));
       const run = connected
         ? Effect.andThen(
             record(account, { step: "removing", late: false }),

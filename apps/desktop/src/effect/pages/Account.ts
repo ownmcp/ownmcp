@@ -13,7 +13,7 @@ import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
 import { canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
 import { CopyButton, CopyText } from "../copy.ts";
 import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, offersRetry, seenIn, stoppedLine, withActivity } from "../deletion.ts";
-import { DeleteData, Deletion, deletionOf, storedBytes } from "../deletion-run.ts";
+import { DeleteData, Deletion, deletionOf, hasRecordings, storedBytes } from "../deletion-run.ts";
 import { Hint } from "../hint.ts";
 import { AtSignIcon } from "../icons.ts";
 import { Limits } from "../limits.ts";
@@ -52,6 +52,7 @@ const AccountMessage = UiSchema.TaggedEnum({
   ClickedAgain: {},
   ReadForAgain: { found: Schema.NullOr(Found), known: Known, focused: Part },
   ChangedDeletion: { deletion: Schema.NullOr(Deletion), focused: Part },
+  Recorded: { recordings: Schema.NullOr(Schema.Boolean) },
   Sized: { bytes: Schema.NullOr(Bytes) },
   Dismissed: {},
   Waited: {},
@@ -81,6 +82,7 @@ const Model = Schema.Struct({
   late: Schema.Boolean,
   deletion: Schema.NullOr(Deletion),
   bytes: Schema.NullOr(Bytes),
+  recordings: Schema.NullOr(Schema.Boolean),
   copied: Schema.NullOr(Schema.Boolean),
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
 });
@@ -202,7 +204,7 @@ export const AccountNoDeps = Html.component({
   message: AccountMessage,
   events: AccountEvents,
 }).make({
-  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, deletion: null, bytes: null, stores: null }),
+  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, deletion: null, bytes: null, recordings: null, stores: null }),
   update: ($, message) => {
     const { found: before, unread, refusal, pending } = $.model;
     const refocused = (focused: string | null, change: Partial<Model>) => {
@@ -221,7 +223,7 @@ export const AccountNoDeps = Html.component({
     };
     const begin = (account: AccountList["accounts"][number], change: typeof Change.Type) =>
       $.evolve({ pending: change, late: false, refusal: null }).run(ChangeAccount.make({ account: account.selector, label: account.label, change }));
-    const deletes = (connected: boolean) => DeleteData.make({ account: $.props.selector, connected }).pipe(Command.asNoop);
+    const deletes = (connected: boolean) => DeleteData.make({ account: $.props.selector, connected, recordings: $.model.recordings !== false }).pipe(Command.asNoop);
     return AccountMessage.match(message, {
       Read: ({ found, known, focused }) => show(found, focused, { known, unread: null }),
       Failed: ({ failure, known }) => {
@@ -237,7 +239,7 @@ export const AccountNoDeps = Html.component({
         const account = before?.account ?? null;
         return !$.props.asking || account === null || pending === "disconnect" ? $ : begin(account, "disconnect").emit(named({ ...$.model, pending: "disconnect" }));
       },
-      ClickedDelete: ({ entry }) => ($.props.asking && offersOf($.model).includes(entry) ? $.evolve({ refusal: null }).run(deletes(entry === "removeAndDelete")) : $),
+      ClickedDelete: ({ entry }) => ($.props.asking && $.model.recordings !== null && offersOf($.model).includes(entry) ? $.evolve({ refusal: null }).run(deletes(entry === "removeAndDelete")) : $),
       ClickedAgain: () => (engineDeletes(seenBy($.model)) ? $.evolve({ refusal: null }).run(deletes(false)) : $.evolve({}).run(ReadForAgain.make({ selector: $.props.selector }))),
       ReadForAgain: ({ found, known, focused }) => {
         const shown = found === null ? $.evolve({}) : show(found, focused, { known, unread: null });
@@ -250,6 +252,7 @@ export const AccountNoDeps = Html.component({
         const changed = refocused(focused, { deletion });
         return deletion?.step === "stopped" && !deletion.over ? changed.run(ReadAgain.make({ selector: $.props.selector })) : changed;
       },
+      Recorded: ({ recordings }) => $.evolve({ recordings }),
       Sized: ({ bytes }) => $.evolve({ bytes }),
       Dismissed: () => $.evolve({}).emit(AccountEvents.Dismissed()),
       Waited: () => $.evolve({ late: true }),
@@ -268,19 +271,20 @@ export const AccountNoDeps = Html.component({
       SawStores: ({ stores, focused }) => refocused(focused, { stores }),
     });
   },
-  subscriptions: ({ props: { selector, asking, entry }, model: { pending, late } }) => [
+  subscriptions: ({ props: { selector, asking, entry }, model }) => [
     Subscription.make("stores", Stream.map(sharedStores, ({ stores }) => AccountMessage.SawStores({ stores, focused: focusedPart() }))),
     Subscription.make(`deletion ${selector}`, Stream.map(deletionOf(selector), (deletion) => AccountMessage.ChangedDeletion({ deletion, focused: focusedPart() }))),
     ...(asking && entry !== "remove" ? [Subscription.make(`size ${selector}`, Stream.map(Stream.fromEffect(storedBytes(selector)), (bytes) => AccountMessage.Sized({ bytes })))] : []),
+    ...((asking && entry !== "remove") || engineDeletes(seenBy(model)) ? [Subscription.make(`recordings ${selector} ${asking}`, Stream.map(Stream.concat(Stream.make(null), Stream.fromEffect(hasRecordings(selector))), (recordings) => AccountMessage.Recorded({ recordings })))] : []),
     Subscription.make(
       `account ${selector}`,
       Stream.map(knowns, (known) => messageOf(known, selector)),
     ),
     Subscription.make("again", Stream.drain(Stream.fromEffect(readAgain))),
-    ...(pending === "disconnect" && !late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
+    ...(model.pending === "disconnect" && !model.late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
   ],
   view: (h, model) => {
-    const { found, known, unread, refusal, pending, late, copied, bytes, stores } = model;
+    const { found, known, unread, refusal, pending, late, copied, bytes, recordings, stores } = model;
     const { waiting, asking, entry } = h.props;
     const seen = seenBy(model);
     const { account, state } = seen;
@@ -352,7 +356,7 @@ export const AccountNoDeps = Html.component({
           ? null
           : entry === "remove"
             ? RemovalContent(h, dialog, { label: account.label, site, waits: waiting !== null, onRemove: AccountMessage.ClickedRemove() })
-            : DeletionContent(h, dialog, { label: account.label, site, connected: entry === "removeAndDelete", bytes, waits: waiting !== null, onDelete: AccountMessage.ClickedDelete({ entry }) }),
+            : DeletionContent(h, dialog, { label: account.label, site, connected: entry === "removeAndDelete", bytes, recordings: recordings === true, waits: waiting !== null || recordings === null, onDelete: AccountMessage.ClickedDelete({ entry }) }),
       );
     };
     return h.div.class("contents").children(

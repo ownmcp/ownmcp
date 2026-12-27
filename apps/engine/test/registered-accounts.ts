@@ -73,7 +73,7 @@ export const startedOn = async (root: string, enrolment: Enrolment, follow?: Rec
   const stop = () => (stopping ??= engine.stop());
   closers.push(stop);
   const stateOf = async (account: string) => decodeList(await callAction(target, "account list", {})).accounts.find(({ selector }) => selector === account)?.state;
-  return { target, stop, stateOf };
+  return { target, stop, stateOf, logs: engine.logs };
 };
 
 export const startedAt = (root: string, acquire: Parameters<typeof scriptedLease>[0], retire: AccountLease["Service"]["retire"] = () => Effect.void, missing?: string) =>

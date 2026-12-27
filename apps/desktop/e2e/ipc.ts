@@ -2,6 +2,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Connected, ConnectRequest, Detected, Disconnected, Setup, UndoRequest } from "@ownmcp/actions/clients";
 import type { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
 import type { ListedWrite } from "@ownmcp/contracts/attempt";
+import type { CaptureOwner } from "@ownmcp/contracts/capture";
 import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp/contracts/connect";
 import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
 import type { CatalogError } from "@ownmcp/contracts/errors";
@@ -105,6 +106,7 @@ export type MockedShell = {
   limits: Limited;
   schedule: Scheduled;
   deletion: Deleting;
+  recorded: readonly CaptureOwner[] | Refused;
   stores: readonly Store[];
   renewal: CatalogError | null;
   usedLimits: readonly (typeof UsedLimit.Encoded)[];
@@ -567,6 +569,10 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return renewedStores(payload);
     case "account delete-data":
       return deletedData(payload);
+    case "capture delete": {
+      const { recorded } = window.ownmcpShell;
+      return "refused" in recorded ? recorded : { deletion: null, owners: recorded };
+    }
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
       if (typeof integration !== "string") return undefined;
@@ -732,6 +738,7 @@ window.ownmcpShell = {
   },
   schedule: { on: true, rules: [], closedDates: [], revision: "schedule.0", from: "2026-12-24T09:30:00.000Z", unread: null, refused: null },
   deletion: { state: "erased", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }] },
+  recorded: [],
   stores: (["journal", "settings", "accounts", "account_list"] as const).map((store) => ({ store, state: "ready", restartFirst: false, canRenew: false, reason: null, renewedAt: null })),
   renewal: null,
   usedLimits: [],

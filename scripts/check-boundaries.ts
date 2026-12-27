@@ -125,7 +125,7 @@ export const line: Line = {
     "packages/icu": { ...none, imports: {}, builtins: ["bun:ffi", "node:crypto", "node:fs", "node:fs/promises", "node:os", "node:path", "node:zlib"] },
     "packages/mirror": {
       ...none,
-      imports: { ...workspace("contracts", "icu", "sqlcipher"), ...effect("", "reactivity", "sql") },
+      imports: { ...workspace("contracts", "core", "icu", "sqlcipher"), ...effect("", "reactivity", "sql") },
       builtins: ["bun:ffi", "node:crypto", "node:fs", "node:fs/promises", "node:os", "node:path"],
     },
     "packages/protocol": { ...none, imports: { ...workspace("contracts"), ...effect("") } },

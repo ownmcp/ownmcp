@@ -6,7 +6,9 @@ import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { StorageShown } from "@ownmcp/contracts/storage";
 import { accountLayout } from "@ownmcp/browser/profile";
+import { makeCaptures } from "@ownmcp/mirror/capture";
 import { makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
+import { volumeGrowth } from "@ownmcp/mirror/storage-authority";
 import { Effect, Layer, Option, Result, Schema } from "effect";
 import { type Client, connected } from "../test/actions-client.ts";
 import { accountsOf, layerNoPlatform, mirrorOf } from "../test/admission-seams.ts";
@@ -52,7 +54,8 @@ const startedAt = (root: string) =>
     const rows = yield* fence.lifetimes;
     const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: mirrorAcquire(mirrorLayout(root).fileOf) });
     const storage = yield* storageAt(handles, fence, root);
-    return { _tag: "Started", fence, handles, storage, accounts: rows.map((row) => row.account), refused: [] } satisfies StartedMirror;
+    const captures = yield* makeCaptures({ directory: mirrorLayout(root).captures, fence, growth: yield* volumeGrowth([root]) });
+    return { _tag: "Started", fence, handles, storage, captures, accounts: rows.map((row) => row.account), refused: [] } satisfies StartedMirror;
   });
 
 const mcp = (name: string, input: Schema.Json, caller: ActionCaller = actingAs("default")) =>

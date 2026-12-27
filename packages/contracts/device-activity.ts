@@ -83,6 +83,13 @@ export const DeletionAttempt = Schema.Struct({
   outcome: ended(Schema.Struct({ ...returned, state: DataDeletion.fields.state, held: Schema.Array(Schema.String) })),
 });
 
+export const CaptureDeletionAttempt = Schema.Struct({
+  ...attemptFields,
+  action: Schema.Literal("capture delete"),
+  target: Schema.NullOr(Schema.String),
+  outcome: ended(Schema.Struct({ ...returned, state: Schema.Literals(["erased", "held"]) })),
+});
+
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const ReclaimAttempt = Schema.Struct({
@@ -97,7 +104,7 @@ export const RenewalAttempt = Schema.Struct({ ...attemptFields, action: Schema.L
 
 export type AutostartAttempt = typeof AutostartAttempt.Type;
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, ReclaimAttempt, RenewalAttempt]);
+export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
 

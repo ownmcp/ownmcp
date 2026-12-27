@@ -8,6 +8,7 @@
     "test": "bun test --timeout 60000"
   },
   "exports": {
+    "./capture": "./capture.ts",
     "./carrier": "./carrier.ts",
     "./credential": "./credential.ts",
     "./erase": "./erase.ts",
@@ -30,6 +31,7 @@
   },
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",
+    "@ownmcp/core": "workspace:*",
     "@ownmcp/icu": "workspace:*",
     "@ownmcp/sqlcipher": "workspace:*",
     "effect": "4.2.0"

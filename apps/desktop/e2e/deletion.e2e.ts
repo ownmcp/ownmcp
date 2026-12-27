@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import type { ClassResult, HeldCause } from "@ownmcp/contracts/account-data";
+import { type ClassResult, DataClass, type HeldCause } from "@ownmcp/contracts/account-data";
 import type { AccountState } from "@ownmcp/contracts/grant";
 import { account, closeSlowly, enroll, enter, heldReplies, lists, release, reread, set } from "./accounts.ts";
 import { expect, running, settle, test } from "./fixture.ts";
@@ -9,7 +9,7 @@ const alex = (state: AccountState) => account("linkedin-1", "alex-morgan", "link
 
 const sam = (state: AccountState) => account("linkedin-2", "sam-lee", "linkedin", state);
 
-const request = { account: "linkedin-1", classes: ["mirror", "browser"] };
+const request = { account: "linkedin-1", classes: [...DataClass.literals] };
 
 const gone = "This account is no longer on this device";
 const retried = "OwnMCP also tries again by itself every 30 seconds.";
@@ -140,6 +140,52 @@ test.describe("the dialog", () => {
     await expect(dialog).toContainText("Saved messages and profiles, and the sign-in. This cannot be undone.");
     await expect(page.getByRole("alert")).toHaveCount(0);
     await expect(confirm).toBeEnabled();
+  });
+
+  for (const [name, recorded, deleted] of [
+    ["names the recordings of an account that has some", [{ account: "linkedin-1", bytes: 640, opens: true }], "Saved messages and profiles, recordings, and the sign-in"],
+    ["names no recordings of another account or of a site", [{ account: "linkedin-2", bytes: 640, opens: true }, { site: "www.linkedin.com", bytes: 640, opens: true }], "Saved messages and profiles, and the sign-in"],
+    ["names recordings while nobody can tell whether the account has some", { refused: { _tag: "StoreLocked", store: "accounts", cause: "locked" } }, "Saved messages and profiles, recordings, and the sign-in"],
+  ] as const) {
+    test(name, async ({ page }) => {
+      const { more, entry, dialog, confirm } = await open(page, "disconnected");
+      await set(page, { recorded });
+      await more.click();
+      await entry.click();
+      await expect.poll(() => page.evaluate(() => window.ownmcpShell.requests.includes("capture delete"))).toBe(true);
+      await settle(page);
+      await expect(dialog).toContainText(`${deleted}. This cannot be undone.`);
+      await expect(confirm).toBeEnabled();
+    });
+  }
+
+  test("waits for the answer whether the account has recordings, each time it opens, and names them before anyone can delete", async ({ page }) => {
+    const { more, entry, dialog, confirm } = await open(page, "disconnected");
+    await more.click();
+    await entry.click();
+    await expect(confirm).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await set(page, { recorded: [{ account: "linkedin-1", bytes: 640, opens: true }], holding: ["capture delete"] });
+    await more.click();
+    await entry.click();
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await expect(confirm).toBeDisabled();
+    await release(page);
+    await expect(confirm).toBeEnabled();
+    await expect(dialog).toContainText("Saved messages and profiles, recordings, and the sign-in. This cannot be undone.");
+  });
+
+  test("names recordings and deletes when that answer stays out", async ({ page }) => {
+    const { more, entry, dialog, confirm, gone } = await open(page, "disconnected");
+    await set(page, { holding: ["capture delete"] });
+    await more.click();
+    await entry.click();
+    await expect(confirm).toBeEnabled();
+    await expect(dialog).toContainText("Saved messages and profiles, recordings, and the sign-in. This cannot be undone.");
+    await confirm.click();
+    await expect(gone).toBeVisible();
+    expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
   });
 
   for (const [name, leave] of [
@@ -281,6 +327,60 @@ test.describe("one click", () => {
     await expect(page.getByRole("link", { name: "Back to Accounts" })).toBeFocused();
     await expect(badge).toHaveCount(0);
     expect(await sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request] });
+  });
+
+  for (const [name, recorded, parts] of [
+    ["shows the recordings of an account that has some as a part of its data", [{ account: "linkedin-1", bytes: 640, opens: true }], ["Saved messages and profiles", "Sign-in and browser", "Recordings"]],
+    ["shows no part for recordings where there were none", [], ["Saved messages and profiles", "Sign-in and browser"]],
+  ] as const) {
+    test(`on a disconnected account ${name}, while it deletes and once it answered`, async ({ page }) => {
+      const { more, entry, confirm, data, use } = await open(page, "disconnected");
+      await set(page, { recorded, holding: ["account delete-data"], deletion: { state: "deleting", classes: [part("browser"), part("mirror", "locked"), { name: "capture", result: "erased" }] } });
+      await more.click();
+      await entry.click();
+      await confirm.click();
+      await expect(data).toContainText(parts.map((label) => `${label}Deleting`).join(""));
+      await expect(data.getByText("Recordings", { exact: true })).toHaveCount(recorded.length);
+      await release(page);
+      await expect(use).toContainText("Your keyring is locked");
+      await expect(data).toContainText(parts.map((label) => `${label}${label === "Saved messages and profiles" ? "Still on this device" : "Deleted"}`).join(""));
+      await expect(data.getByText("Recordings", { exact: true })).toHaveCount(recorded.length);
+      expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
+    });
+  }
+
+  for (const [name, recorded, parts] of [
+    ["the recordings of an account that has some", [{ account: "linkedin-1", bytes: 640, opens: true }], ["Saved messages and profiles", "Sign-in and browser", "Recordings"]],
+    ["no recordings where there are none", [], ["Saved messages and profiles", "Sign-in and browser"]],
+  ] as const) {
+    test(`on a new try after a restart shows ${name}`, async ({ page }) => {
+      await page.goto("/accounts/linkedin-1");
+      await enroll(page, [alex("deleting")]);
+      await set(page, { recorded, holding: ["account delete-data"] });
+      await running(page);
+      const { again, data } = view(page);
+      await expect(again).toBeVisible();
+      await expect.poll(() => page.evaluate(() => window.ownmcpShell.requests.includes("capture delete"))).toBe(true);
+      await settle(page);
+      await again.click();
+      await expect(data).toContainText(parts.map((label) => `${label}Deleting`).join(""));
+      await expect(data.getByText("Recordings", { exact: true })).toHaveCount(recorded.length);
+      await release(page);
+      expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
+    });
+  }
+
+  test("on a new try shows recordings while nobody can tell yet whether the account has some", async ({ page }) => {
+    await page.goto("/accounts/linkedin-1");
+    await enroll(page, [alex("deleting")]);
+    await set(page, { holding: ["capture delete", "account delete-data"] });
+    await running(page);
+    const { again, data } = view(page);
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await again.click();
+    await expect(data).toContainText("Saved messages and profilesDeletingSign-in and browserDeletingRecordingsDeleting");
+    await release(page);
+    expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
   });
 
   test("on a disconnected account only deletes", async ({ page }) => {

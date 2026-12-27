@@ -67,7 +67,7 @@ const tombstonesIn = (directory: string) => listed(directory).flatMap((entry) =>
 
 const onDisk = (files: ReadonlyArray<string>) => files.filter((file) => lstatSync(file, { throwIfNoEntry: false }) !== undefined);
 
-const removedFiles = (filesOf: () => ReadonlyArray<string>) =>
+export const removedFiles = (filesOf: () => ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const files = yield* Effect.try({ try: filesOf, catch: heldBy });
     const present = yield* Effect.try({ try: () => onDisk(files), catch: heldBy });

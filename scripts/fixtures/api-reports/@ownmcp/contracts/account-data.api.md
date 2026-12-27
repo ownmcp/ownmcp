@@ -20,7 +20,7 @@ export const ClassResult: Schema.Union<readonly [Schema.Struct<{
 export type ClassResult = typeof ClassResult.Type;
 
 // @public (undocumented)
-export const DataClass: Schema.Literals<readonly ["browser", "mirror"]>;
+export const DataClass: Schema.Literals<readonly ["browser", "mirror", "capture"]>;
 
 // @public (undocumented)
 export type DataClass = typeof DataClass.Type;
@@ -45,7 +45,7 @@ export type DataDeletion = typeof DataDeletion.Type;
 // @public (undocumented)
 export const DataDeletionRequest: Schema.Struct<{
     readonly account: Schema.String;
-    readonly classes: Schema.NonEmptyArray<Schema.Literals<readonly ["browser", "mirror"]>>;
+    readonly classes: Schema.NonEmptyArray<Schema.Literals<readonly ["browser", "mirror", "capture"]>>;
 }>;
 
 // @public (undocumented)
