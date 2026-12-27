@@ -747,8 +747,8 @@ impl Notifications {
 fn notice(label: &str) -> Asked {
     Asked::Shown {
         icon: "ownmcp".to_owned(),
-        title: format!("You are signed out of R&D ({label})"),
-        text: "Sign in to R&amp;D &lt;again&gt;.".to_owned(),
+        title: "You are signed out of R&D".to_owned(),
+        text: format!("{label}: Sign in to R&amp;D &lt;again&gt;."),
         actions: vec!["default".to_owned(), "Open OwnMCP".to_owned()],
     }
 }
@@ -767,9 +767,13 @@ fn an_account_in_need_marks_the_tray_and_opens_its_page_from_one_notification() 
     desk.line(COLD_START, 0, |line| line == "shown /accounts" || line.starts_with("shown /accounts "));
     until(COLD_START, "running engine", || (tray.state() == "Engine running").then_some(()));
 
-    desk.drive("need z0=Early");
+    desk.drive("need z0=<i>\"E&M\"</i>");
     desk.line(FOCUS, 0, |line| line.starts_with("NoticeFailed: "));
-    assert_eq!(tray.state(), "You are signed out of R&D (Early)", "the tray needs a notification service");
+    assert_eq!(
+        tray.state(),
+        "You are signed out of R&D (<i>\"E&M\"</i>)",
+        "the tray needs a notification service"
+    );
     serve(&connection);
 
     desk.drive("need a1=Work");
@@ -833,9 +837,9 @@ fn an_account_in_need_marks_the_tray_and_opens_its_page_from_one_notification() 
     });
 
     desk.hide();
-    desk.drive("need d4=Team");
+    desk.drive("need d4=<b>\"R&D\"</b>");
     until(FOCUS, "notification before the end", || {
-        (service.list().last() == Some(&notice("Team"))).then_some(())
+        (service.list().last() == Some(&notice("&lt;b&gt;&quot;R&amp;D&quot;&lt;/b&gt;"))).then_some(())
     });
     let silent = service.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     desk.drive("quit");

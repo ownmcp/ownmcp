@@ -4,6 +4,7 @@
 pub struct AccountInNeed {
     pub account: ::std::string::String,
     pub link: ::std::string::String,
+    pub name: ::std::string::String,
     pub text: ::std::string::String,
     pub title: ::std::string::String,
 }
