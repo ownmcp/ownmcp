@@ -1,7 +1,7 @@
 import type { WritePage } from "@ownmcp/contracts/attempt";
 import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { AccountList } from "@ownmcp/contracts/grant";
+import type { AccountList, Registration } from "@ownmcp/contracts/grant";
 import type { ActivityChange, ActivityPage, LimitRow } from "@ownmcp/contracts/settings";
 import { DateTime, Effect, Result, Schema } from "effect";
 import { engine } from "$lib/shell.ts";
@@ -89,16 +89,49 @@ const asked = <A>(ask: (client: Effect.Success<typeof engine>) => Effect.Effect<
 
 const timeOf = (at: DateTime.Utc) => DateTime.toEpochMillis(at);
 
-const you = "you";
+type Caller = { readonly key: string; readonly shown: null | "unnamed" | { readonly profile: string } };
 
-const profileKey = (profile: string) => `profile ${profile}`;
+const you: Caller = { key: "you", shown: null };
+
+const unknown: Caller = { key: "unknown", shown: "unnamed" };
+
+const assistantOf = (profile: string): Caller => ({ key: `profile ${profile}`, shown: { profile } });
+
+const registrationOf = ({ issuer, clientId }: Registration): Caller => ({ key: `registration ${issuer} ${clientId}`, shown: "unnamed" });
 
 type Listed = WritePage["writes"][number];
+
+const writerOf = ({ by }: Pick<Listed, "by">): Caller => {
+  switch (by.entry) {
+    case "owner":
+    case "desktop":
+      return you;
+    case "stdio":
+      return assistantOf(by.profile);
+    case "tailscale":
+      return registrationOf(by);
+    case "unknown":
+      return unknown;
+  }
+};
+
+const makerOf = ({ by }: Pick<ActivityChange, "by"> | Pick<DeviceAttempt, "by">): Caller => {
+  switch (by.kind) {
+    case "owner":
+      return you;
+    case "assistant":
+      return assistantOf(by.profile);
+    case "registration":
+      return registrationOf(by);
+    case "otherAssistant":
+      return unknown;
+  }
+};
 
 const writeRow = (write: Listed, names: Names): Row => ({
   id: write.attemptId,
   at: timeOf(write.at),
-  caller: write.by.entry === "stdio" ? profileKey(write.by.profile) : you,
+  caller: writerOf(write).key,
   kind: "site",
   site: write.integration,
   account: write.account,
@@ -111,7 +144,7 @@ const writeRow = (write: Listed, names: Names): Row => ({
 const changeRow = (change: ActivityChange, names: Names): Row => ({
   id: change.change,
   at: timeOf(change.at),
-  caller: change.by.kind === "assistant" ? profileKey(change.by.profile) : you,
+  caller: makerOf(change).key,
   kind: change.action === "restore" ? "restore" : change.setting === "limit" ? "limit" : "times",
   site: null,
   account: change.account,
@@ -153,7 +186,7 @@ const accountIn = (attempt: DeviceAttempt) => {
 const deviceRow = (attempt: DeviceAttempt, names: Names): Row => ({
   id: attempt.id,
   at: timeOf(attempt.at),
-  caller: attempt.by.kind === "assistant" ? profileKey(attempt.by.profile) : you,
+  caller: makerOf(attempt).key,
   kind: deviceKinds[attempt.action],
   site: null,
   account: accountIn(attempt),
@@ -221,11 +254,15 @@ export const readActivity = ({ depths, further, only }: Reach): Effect.Effect<Kn
       return name === id && Result.isSuccess(profiles) && !profiles.success.some((profile) => profile.id === id) ? gone : name;
     };
     const headingOf = assistantOr(activityCopy.goneAssistant.heading);
-    const assistants = [
-      ...written.flatMap(({ by }) => (by.entry === "stdio" ? [by.profile] : [])),
-      ...settings.flatMap(({ read }) => (Result.isSuccess(read) ? read.success.entries : [])).flatMap(({ by }) => (by.kind === "assistant" ? [by.profile] : [])),
-      ...Result.getOrElse(device, () => []).flatMap(({ by }) => (by.kind === "assistant" ? [by.profile] : [])),
+    const callers = [
+      ...written.map(writerOf),
+      ...settings.flatMap(({ read }) => (Result.isSuccess(read) ? read.success.entries : [])).map(makerOf),
+      ...Result.getOrElse(device, () => []).map(makerOf),
     ];
+    const shownAs = ({ key, shown }: Caller) => {
+      if (shown === null) return [];
+      return [[key, shown === "unnamed" ? { id: key, name: activityCopy.unnamedAssistant.heading } : { id: shown.profile, name: headingOf(shown.profile) }] as const];
+    };
     const names: Names = {
       site: siteOf,
       siteOf: (account) => siteOf(known.find(({ selector }) => selector === account)?.integration ?? written.find((write) => write.account === account)?.integration ?? null),
@@ -247,7 +284,7 @@ export const readActivity = ({ depths, further, only }: Reach): Effect.Effect<Kn
       sources,
       accounts: Object.fromEntries(known.map(({ selector, label, integration, state }) => [selector, { label, integration, connected: removable(state) }])),
       sites,
-      callers: Object.fromEntries(assistants.map((id) => [profileKey(id), { id, name: headingOf(id) }])),
+      callers: Object.fromEntries(callers.flatMap(shownAs)),
       unread: failures.map(({ error, failed }) => unreadOf(error, failed)),
       stuck: (Result.isSuccess(writes) && writes.success.stuck) || settings.some(({ read }) => Result.isSuccess(read) && read.success.stuck),
       since: journal.since,

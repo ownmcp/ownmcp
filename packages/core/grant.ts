@@ -1,5 +1,5 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Entry, Grant, Level, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import { type Entry, type Grant, type Level, type Principal as GrantPrincipal, Registration } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { type Effect as Effectful, Result, Schema } from "effect";
 
@@ -11,7 +11,11 @@ type Owner = { readonly _tag: "owner" };
 
 type Profile = { readonly _tag: "profile"; readonly profile: ProfileScope };
 
-type Granted = Profile | { readonly _tag: "desktop" };
+declare const registered: unique symbol;
+
+type Registered = Registration & { readonly _tag: "registration"; readonly [registered]: true };
+
+type Granted = Profile | Registered | { readonly _tag: "desktop" };
 
 export type Principal = Owner | Granted;
 
@@ -20,6 +24,8 @@ export const owner: Owner = { _tag: "owner" };
 export const ownerScope = "local-user/local";
 
 export const desktopScope = "local-user/desktop";
+
+const registrationScopes = "tailscale/";
 
 declare const scoped: unique symbol;
 
@@ -33,10 +39,21 @@ const scopeText = (principal: Principal): string => {
       return desktopScope;
     case "profile":
       return principal.profile;
+    case "registration":
+      return `${registrationScopes}${principal.issuer}/${principal.clientId}`;
   }
 };
 
 export const scopeOf = (principal: Principal) => scopeText(principal) as Scope;
+
+const isRegistration = Schema.is(Registration);
+
+export const registrationIn = (scope: string): Registration | undefined => {
+  if (!scope.startsWith(registrationScopes)) return undefined;
+  const end = scope.lastIndexOf("/");
+  const registration = { issuer: scope.slice(registrationScopes.length, end), clientId: scope.slice(end + 1) };
+  return isRegistration(registration) ? registration : undefined;
+};
 
 export type Resource = { readonly kind: "account"; readonly account: string; readonly integration: string } | { readonly kind: "connection"; readonly connection: string; readonly integration: string };
 
@@ -73,7 +90,19 @@ const isProfile = Schema.is(ProfileId);
 export const profileOf = (profile: string): Result.Result<Profile, GrantDenied> =>
   isProfile(profile) ? Result.succeed({ _tag: "profile", profile: profile as ProfileScope }) : Result.fail(grantDenied);
 
-export const principalOf = (principal: GrantPrincipal): Result.Result<Granted, GrantDenied> => (principal.entry === "desktop" ? Result.succeed({ _tag: "desktop" }) : profileOf(principal.profile));
+export const registrationOf = ({ issuer, clientId }: Registration): Result.Result<Registered, GrantDenied> =>
+  isRegistration({ issuer, clientId }) ? Result.succeed({ _tag: "registration", issuer, clientId } as Registered) : Result.fail(grantDenied);
+
+export const principalOf = (principal: GrantPrincipal): Result.Result<Granted, GrantDenied> => {
+  switch (principal.entry) {
+    case "desktop":
+      return Result.succeed({ _tag: "desktop" });
+    case "stdio":
+      return profileOf(principal.profile);
+    case "tailscale":
+      return registrationOf(principal);
+  }
+};
 
 export const grants = (level: Level, right: Right, effect: Effect): boolean => {
   if (level === "none" || right === "provision") return false;

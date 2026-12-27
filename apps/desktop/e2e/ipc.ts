@@ -579,9 +579,19 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       revisions += 1;
       const saved = { grant: payload.grant, revision: `r${revisions}` };
       const { principal } = payload.grant;
-      if (principal.entry === "stdio" && window.ownmcpShell.grants[principal.profile] !== undefined) window.ownmcpShell.grants = { ...window.ownmcpShell.grants, [principal.profile]: payload.grant };
-      else window.ownmcpShell.access = principal.entry === "desktop" ? { ...access, desktop: saved } : { ...access, ...saved };
-      return saved;
+      switch (principal.entry) {
+        case "stdio":
+          if (window.ownmcpShell.grants[principal.profile] === undefined) window.ownmcpShell.access = { ...access, ...saved };
+          else window.ownmcpShell.grants = { ...window.ownmcpShell.grants, [principal.profile]: payload.grant };
+          return saved;
+        case "desktop":
+          window.ownmcpShell.access = { ...access, desktop: saved };
+          return saved;
+        case "tailscale":
+          return { refused: unknownProfile };
+        default:
+          return principal satisfies never;
+      }
     }
     default:
       return answers[tag];

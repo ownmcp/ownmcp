@@ -33,6 +33,10 @@ export const AccountConnectAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 
@@ -43,6 +47,10 @@ export const AttemptedBy: Schema.Union<readonly [Schema.Struct<{
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"assistant">;
     readonly profile: Schema.String;
+}>, Schema.Struct<{
+    readonly issuer: Schema.String;
+    readonly clientId: Schema.String;
+    readonly kind: Schema.Literal<"registration">;
 }>]>;
 
 // @public (undocumented)
@@ -69,6 +77,10 @@ export const AutostartAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 
@@ -114,6 +126,10 @@ export const ConnectAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 
@@ -140,6 +156,10 @@ export const DeletionAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 
@@ -164,6 +184,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"client group">;
@@ -186,6 +210,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"client grant">;
@@ -195,6 +223,11 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly entry: Schema.Literal<"desktop">;
         readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
     }>]>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"saved">;
@@ -212,6 +245,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"client connect">;
@@ -238,6 +275,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"client undo">;
@@ -263,6 +304,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"account pause">;
@@ -284,6 +329,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"account resume">;
@@ -305,6 +354,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"account disconnect">;
@@ -326,6 +379,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"account connect">;
@@ -353,6 +410,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"account delete-data">;
@@ -376,6 +437,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"storage reclaim">;
@@ -400,6 +465,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"storage renew">;
@@ -420,6 +489,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>]>;
 
@@ -448,6 +521,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"client group">;
@@ -470,6 +547,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"client grant">;
@@ -479,6 +560,11 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly entry: Schema.Literal<"desktop">;
             readonly profile: Schema.optionalKey<Schema.Never>;
+        }>, Schema.Struct<{
+            readonly profile: Schema.optionalKey<Schema.Never>;
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly entry: Schema.Literal<"tailscale">;
         }>]>;
         readonly outcome: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"saved">;
@@ -496,6 +582,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"client connect">;
@@ -522,6 +612,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"client undo">;
@@ -547,6 +641,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"account pause">;
@@ -568,6 +666,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"account resume">;
@@ -589,6 +691,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"account disconnect">;
@@ -610,6 +716,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"account connect">;
@@ -637,6 +747,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"account delete-data">;
@@ -660,6 +774,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"storage reclaim">;
@@ -684,6 +802,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"storage renew">;
@@ -704,6 +826,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>]>>;
 }>;
@@ -732,6 +858,10 @@ export const DisconnectAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 
@@ -753,6 +883,11 @@ export const GrantAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly entry: Schema.Literal<"desktop">;
         readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
     }>]>;
     readonly outcome: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"saved">;
@@ -770,6 +905,10 @@ export const GrantAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 
@@ -795,6 +934,10 @@ export const GroupAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 
@@ -819,6 +962,10 @@ export const PauseAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 
@@ -846,6 +993,10 @@ export const ReclaimAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 
@@ -869,6 +1020,10 @@ export const RenewalAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 
@@ -893,6 +1048,10 @@ export const ResumeAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 
@@ -921,6 +1080,10 @@ export const UndoAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 

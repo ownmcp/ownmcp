@@ -1,6 +1,6 @@
 import { ClientProfile } from "@ownmcp/actions/registry";
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { GrantAccess, GrantSave, type IntegrationAction, Principal } from "@ownmcp/contracts/grant";
+import { GrantAccess, GrantSave, type IntegrationAction, LocalPrincipal } from "@ownmcp/contracts/grant";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -20,7 +20,7 @@ import { LockIcon, SearchIcon, XIcon } from "../ui/icons.ts";
 import { Input } from "../ui/input.ts";
 import { Select } from "../ui/select.ts";
 import { cn } from "../ui/utils.ts";
-import { accessPlace, profileOf } from "./Assistant.ts";
+import { holderOf, profileOf } from "./Assistant.ts";
 import { waitingOrFailure } from "./lines.ts";
 import { rereading } from "./reads.ts";
 
@@ -104,7 +104,7 @@ const band = "bg-muted/50 flex items-center gap-3 border-t px-4 py-3";
 
 export const AssistantIntegrationNoDeps = Html.component({
   name: "AssistantIntegration",
-  props: Schema.Struct({ principal: Principal, integration: Schema.String, account: Schema.NullOr(Schema.String), waiting: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({ principal: LocalPrincipal, integration: Schema.String, account: Schema.NullOr(Schema.String), waiting: Schema.NullOr(Schema.String) }),
   model: Schema.Struct({
     profile: Schema.NullOr(ClientProfile),
     unread: Schema.NullOr(Schema.String),
@@ -123,7 +123,8 @@ export const AssistantIntegrationNoDeps = Html.component({
     const access = $.model.access;
     const { integration } = $.props;
     const label = (next: AccessView | null) => next?.offered[integration]?.label ?? null;
-    const holder = (profile: ClientProfile | null) => ($.props.principal.entry === "desktop" ? desktopCopy.title : profile === null ? null : nameOf(profile));
+    const { app } = holderOf($.props.principal);
+    const holder = (profile: ClientProfile | null) => (app !== null ? app.title : profile === null ? null : nameOf(profile));
     const named = (profile: ClientProfile | null, next: AccessView | null) => {
       const title = holder(profile);
       return IntegrationEvents.Named({ label: title === null ? null : `${title} / ${label(next) ?? integration}` });
@@ -167,29 +168,33 @@ export const AssistantIntegrationNoDeps = Html.component({
         $.evolve({ saving: false, accessFailure: error._tag === "SettingsConflict" ? null : failureText(error, places.saveAccess), accessUnread: null, access: snapshot === null ? access : refreshed(snapshot) }),
     });
   },
-  subscriptions: ({ props: { principal } }) => [
-    ...(principal.entry === "stdio"
-      ? [
-          Subscription.make(
-            `profile ${principal.profile}`,
-            rereading(profileOf(principal.profile), places.assistant).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.Failed(read) : IntegrationMessage.Read({ profile: read.answer })))),
-          ),
-        ]
-      : []),
-    Subscription.make(
-      `access ${principal.profile ?? principal.entry}`,
-      accessReads(principal, accessPlace(principal)).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.AccessFailed(read) : IntegrationMessage.AccessRead({ snapshot: read.answer })))),
-    ),
-  ],
+  subscriptions: ({ props: { principal } }) => {
+    const { id, place } = holderOf(principal);
+    return [
+      ...(id === null
+        ? []
+        : [
+            Subscription.make(
+              `profile ${id}`,
+              rereading(profileOf(id), place).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.Failed(read) : IntegrationMessage.Read({ profile: read.answer })))),
+            ),
+          ]),
+      Subscription.make(
+        `access ${id ?? principal.entry}`,
+        accessReads(principal, place).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.AccessFailed(read) : IntegrationMessage.AccessRead({ snapshot: read.answer })))),
+      ),
+    ];
+  },
   view: (h, model) => {
     const { principal, integration, waiting } = h.props;
     const access = model.access;
+    const holder = holderOf(principal);
     const offering = access?.offered[integration];
     const removed = access !== null && offering === undefined && ownAccounts(access.accounts, integration).length > 0;
-    const failure = model.unread ?? model.accessUnread ?? model.accessFailure ?? (removed ? failureText({ _tag: "RecipeRemoved" }, accessPlace(principal)) : null);
+    const failure = model.unread ?? model.accessUnread ?? model.accessFailure ?? (removed ? failureText({ _tag: "RecipeRemoved" }, holder.place) : null);
     const alert = waitingOrFailure(h, access === null ? waiting : null, failure);
     if (access === null || offering === undefined) return h.div.class("contents").children(alert);
-    const assistant = principal.entry === "desktop" ? desktopCopy.lead : nameOf(model.profile ?? { id: principal.profile });
+    const assistant = holder.app !== null ? holder.app.lead : nameOf(model.profile ?? { id: holder.id });
     const accounts = ownAccounts(access.accounts, integration);
     const draft = access.draft;
     const actions = offering.actions.map((action) => actionOf(integration, action));

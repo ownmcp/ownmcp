@@ -11,7 +11,7 @@ import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, openSchedule, type ReadBinding, type Session, settingsOf, type WhileOpen, type WriteBinding } from "./dispatcher.ts";
 import { AccountMarked, AccountPaused, CeilingReached, CommittedUnreadable, ConnectionReplaced, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, type LeaseFailure, OriginDenied, ProofFailed, Redirected, Rejected, ReplyLost, SessionChanged, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
-import { owner, profileOf, scopeOf } from "./grant.ts";
+import { owner, principalOf, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
 import { open } from "../mirror/store.ts";
@@ -3064,5 +3064,104 @@ describe("a write without a sign-in", () => {
         ["released", "not_sent"],
       ],
     });
+  });
+});
+
+describe("one intent of two registrations and of a stdio profile", () => {
+  const issuer = "https://studio.tail1234.ts.net";
+  const holders = {
+    first: { entry: "tailscale", issuer, clientId: "A".repeat(22) },
+    second: { entry: "tailscale", issuer, clientId: "B".repeat(22) },
+    named: { entry: "stdio", profile: "claude" },
+  } as const;
+  type Name = keyof typeof holders;
+  const hello = { text: "hello", intentId: "intent-1" };
+  const reply = (at: number) => ({ result: { text: `reply ${at}` } });
+  const receiptOf = (duplicateOf = "") => ({ result: { duplicateOf, outcome: "committed" } });
+  const repeatRefused = { error: expect.objectContaining({ class: "InputInvalid" }) };
+
+  const boundTo = (name: Name): Session => {
+    const principal = Result.getOrThrow(principalOf(holders[name]));
+    return { ...session, scope: scopeOf(principal), authorities: fencedBy(Effect.succeed({ ...granted, principal, grant: { ...granted.grant, principal: holders[name] } })) };
+  };
+
+  const numbered = () => {
+    let replies = 0;
+    return makeOrigin(site(({ effect }) => (effect === "write" ? ok(JSON.stringify({ text: `reply ${(replies += 1)}` })) : undefined)));
+  };
+
+  const three = <A, E, R>(use: (name: Name) => Effect.Effect<A, E, R>) => Effect.all({ first: use("first"), second: use("second"), named: use("named") });
+
+  const writesBy = (journal: Journal) => three((name) => Effect.map(Effect.orDie(journal.attemptsOf(session.account, boundTo(name).scope, "message_send", 10)), (writes) => writes.map(({ attemptId }) => attemptId)));
+
+  const attemptOf = (journal: Journal, name: Name) => Effect.map(Effect.orDie(journal.attemptByIntent(session.account, boundTo(name).scope, hello.intentId)), Option.match({ onNone: () => "absent", onSome: ({ attempt }) => attempt.state }));
+
+  test("is admitted, read, retried and repeated by each of them on its own", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = numbered();
+        const calls = yield* three((name) => Effect.map(dispatcherOf(journal, origin.executor, {}, boundTo(name), limitsOf({ routeLimit: 30 })), callOf));
+        const call = (name: Name, input: Json) => calls[name]("message_send", input);
+        const admitted = { first: yield* call("first", hello), others: [yield* attemptOf(journal, "second"), yield* attemptOf(journal, "named")], second: yield* call("second", hello), named: yield* call("named", hello) };
+        const written = yield* writesBy(journal);
+        const ids = Object.values(written).flat();
+        const readable = yield* three((name) => Effect.map(Effect.forEach(ids, (id) => Effect.orDie(journal.attemptInScope(boundTo(name).scope, id))), (found) => found.map(Option.isSome)));
+        const retried = yield* three((name) => call(name, hello));
+        const repeat = { text: "hello", repeatOf: ids[0] ?? "" };
+        return { admitted, ids, claims: (yield* Effect.orDie(journal.claims)).length, readable, retried, repeated: { second: yield* call("second", repeat), named: yield* call("named", repeat), first: yield* call("first", repeat) }, mutations: origin.mutations() };
+      }),
+    );
+    const { ids } = observed;
+    expect(observed).toEqual({
+      admitted: { first: reply(1), others: ["absent", "absent"], second: reply(2), named: reply(3) },
+      ids: [expect.any(String), expect.any(String), expect.any(String)],
+      claims: 3,
+      readable: { first: [true, false, false], second: [false, true, false], named: [false, false, true] },
+      retried: { first: receiptOf(ids[0]), second: receiptOf(ids[1]), named: receiptOf(ids[2]) },
+      repeated: { second: repeatRefused, named: repeatRefused, first: reply(4) },
+      mutations: 4,
+    });
+  });
+
+  test("resumes the unsent write of the one that asked, and is a new write of the others", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = numbered();
+        const identity = yield* identityOf({ text: "hello" }).pipe(Effect.provide(Digest.layerWebCrypto));
+        yield* Effect.orDie(
+          journal.admit(counted, { ...boundTo("first"), tool: "message_send", operation: "message.send", effect: "write", origin: fixture, class: "message", route: "send", weight: 1, requests: 3, identity, intent: hello.intentId }),
+        );
+        const calls = yield* three((name) => Effect.map(dispatcherOf(journal, origin.executor, {}, boundTo(name)), callOf));
+        const others = [yield* calls.second("message_send", hello), yield* calls.named("message_send", hello)];
+        const before = { waiting: yield* attemptOf(journal, "first"), written: yield* writesBy(journal) };
+        const resumed = yield* calls.first("message_send", hello);
+        return { others, waiting: before.waiting, resumed, done: yield* attemptOf(journal, "first"), sameWrites: Bun.deepEquals(before.written, yield* writesBy(journal)), claims: (yield* Effect.orDie(journal.claims)).length };
+      }),
+    );
+    expect(observed).toEqual({
+      others: [reply(1), reply(2)],
+      waiting: "pending",
+      resumed: reply(3),
+      done: "committed",
+      sameWrites: true,
+      claims: 3,
+    });
+  });
+
+  test("delivers a late reply to the one that waits for it, while the others get their own", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = numbered();
+        const paused = yield* pausing(origin.executor, "message.send", true);
+        const calls = yield* three((name) => Effect.map(dispatcherOf(journal, paused.executor, {}, boundTo(name)), callOf));
+        const late = yield* Effect.forkChild(calls.first("message_send", hello));
+        yield* paused.reached;
+        const others = [yield* calls.second("message_send", hello), yield* calls.named("message_send", hello)];
+        const meanwhile = yield* three((name) => attemptOf(journal, name));
+        yield* paused.open;
+        return { others, meanwhile, late: yield* Fiber.join(late) };
+      }),
+    );
+    expect(observed).toEqual({ others: [reply(2), reply(3)], meanwhile: { first: "pending", second: "committed", named: "committed" }, late: reply(1) });
   });
 });

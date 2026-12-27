@@ -8,7 +8,18 @@ export type Level = typeof Level.Type;
 
 const absent = Schema.optionalKey(Schema.Never);
 
-export const Principal = Schema.Union([Schema.Struct({ entry: Schema.Literal("stdio"), profile: ProfileId }), Schema.Struct({ entry: Schema.Literal("desktop"), profile: absent })]);
+export const Registration = Schema.Struct({
+  issuer: Schema.String.check(Schema.isPattern(/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ts\.net(?::[1-9][0-9]{0,4})?$/u)),
+  clientId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{22}$/u)),
+});
+
+export type Registration = typeof Registration.Type;
+
+export const LocalPrincipal = Schema.Union([Schema.Struct({ entry: Schema.Literal("stdio"), profile: ProfileId }), Schema.Struct({ entry: Schema.Literal("desktop"), profile: absent })]);
+
+export type LocalPrincipal = typeof LocalPrincipal.Type;
+
+export const Principal = Schema.Union([...LocalPrincipal.members, Schema.Struct({ entry: Schema.Literal("tailscale"), ...Registration.fields, profile: absent })]);
 
 export type Principal = typeof Principal.Type;
 

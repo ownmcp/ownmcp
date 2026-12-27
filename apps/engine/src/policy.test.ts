@@ -9,7 +9,7 @@ import { authorize, type CurrentTool, idOf, isWrite, type Resource, scopeOf } fr
 import { type Journal, journalMigrations, makeJournal } from "@ownmcp/core/journal";
 import type { Schedule } from "@ownmcp/core/schedule";
 import type { ReadTool } from "@ownmcp/core/tool";
-import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
+import { Cause, Clock, type Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
@@ -24,8 +24,8 @@ import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { productToolNames } from "./product.ts";
 import { regranted } from "../test/grants.ts";
-import { fencedFor, principalFor } from "./policy.ts";
-import { type ActionCaller, actingAs, type Caller, closedGrant, desktop, owner, Principal, Profiles, stdio } from "./profiles.ts";
+import { connectionFor, fencedFor, principalFor } from "./policy.ts";
+import { type ActionCaller, actingAs, actionCaller, type Caller, closedGrant, desktop, owner, Principal, Profiles, stdio } from "./profiles.ts";
 
 type Holds<T extends true> = T;
 type Branched<C> = [C] extends [Parameters<typeof principalFor>[0]] ? true : false;
@@ -37,6 +37,8 @@ type Bindable<C> = [C] extends [Parameters<typeof layerActionsFor>[0]] ? true : 
 
 export type TheDesktopIsNoCallerOfTheActionLayer = Holds<Bindable<{ readonly _tag: "Desktop" }> extends false ? true : false>;
 export type TheOwnerAndAProfileAreCallersOfTheActionLayer = Holds<Bindable<ActionCaller>>;
+
+const registration = { _tag: "Registration", issuer: "https://studio.tail1234.ts.net", clientId: "A".repeat(22) } as const satisfies Caller;
 
 const read = { name: "conversation_read", description: "Reads a conversation.", input: Schema.Struct({}), output: Schema.Struct({}), annotations: { readOnlyHint: true } } as const satisfies ReadTool;
 
@@ -195,6 +197,43 @@ describe("the policy of a caller", () => {
   test("P1: refuses the owner scope as a profile, and gives a profile, the owner and the desktop their own scopes", () => {
     const scoped = (caller: Caller) => Result.match(principalFor(caller), { onFailure: (refusal) => refusal._tag, onSuccess: (principal): string => scopeOf(principal) });
     expect([scoped(actingAs("local-user/local")), scoped(actingAs("local-user")), scoped(owner), scoped(desktop)]).toEqual(["GrantDenied", "local-user", "local-user/local", "local-user/desktop"]);
+  });
+
+  test("P9: gives a registration a scope of its own, and refuses one whose issuer has a path", () => {
+    const scoped = (issuer: string, clientId: string) => Result.match(principalFor({ _tag: "Registration", issuer, clientId }), { onFailure: (refusal) => refusal._tag, onSuccess: (principal): string => scopeOf(principal) });
+    expect([scoped(registration.issuer, registration.clientId), scoped(`${registration.issuer}/secret-prefix`, registration.clientId), scoped(registration.issuer, "claude")]).toEqual([
+      `tailscale/${registration.issuer}/${registration.clientId}`,
+      "GrantDenied",
+      "GrantDenied",
+    ]);
+  });
+
+  test("P10: gives a registration and a forged caller a closed connection that runs nothing, and the owner and the desktop an open one", async () => {
+    const forged: Caller = JSON.parse(JSON.stringify({ _tag: "Root" }));
+    const observed = await Effect.runPromise(
+      Effect.forEach([registration, forged, owner, desktop], (caller) =>
+        Effect.gen(function* () {
+          const connection = yield* connectionFor(caller);
+          let ran = false;
+          const answer = yield* Effect.result(connection.during("refused")(Effect.sync(() => (ran = true))));
+          return { open: connection.open(), ran, refused: Result.isFailure(answer) };
+        }),
+      ),
+    );
+    const [shut, open] = [{ open: false, ran: false, refused: true }, { open: true, ran: true, refused: false }];
+    expect(observed).toEqual([shut, shut, open, open]);
+  });
+
+  test("P11: a registration reads and writes nothing, leaves no claim and is no caller of the device's actions", async () => {
+    const observed = await policed({ caller: registration }, ({ call, journal, origin }) =>
+      Effect.gen(function* () {
+        const outcomes = [yield* call("message_send", { text: "hello", intentId: "i" }), yield* call("conversation_read", {})];
+        return { outcomes, claims: yield* claimsOf(journal), sent: origin.sent().length };
+      }),
+    );
+    const bound: Context.Service.Shape<typeof Principal> = JSON.parse(JSON.stringify(registration));
+    const acting = Result.match(await Effect.runPromise(Effect.result(Effect.provideService(actionCaller, Principal, bound))), { onFailure: ({ _tag }) => _tag, onSuccess: ({ _tag }) => _tag });
+    expect({ ...observed, acting }).toEqual({ outcomes: [{ error: "GrantDenied" }, { error: "GrantDenied" }], claims: [], sent: 0, acting: "GrantDenied" });
   });
 
   test("P2: refuses a forged caller tag and leaves no claim when it dispatches", async () => {
