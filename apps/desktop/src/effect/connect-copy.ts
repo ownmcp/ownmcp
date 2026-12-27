@@ -1,7 +1,7 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { DateTime } from "effect";
 import { mac } from "$lib/platform.ts";
-import type { NeedState, NextStep } from "./account-state.ts";
+import type { NextStep } from "./account-state.ts";
 import { failureText, places, timeOf } from "./catalog.ts";
 import type { SignIn } from "./connecting.ts";
 
@@ -47,10 +47,6 @@ export const connectCopy = {
   otherTitle: (label: string) => `${label} is connected`,
   otherText: (site: string, label: string) => `You signed in to ${site} with this account, so ${label} stays disconnected. This version of OwnMCP connects one account per site.`,
   runningTitle: (site: string) => `Signing in to ${site}`,
-  signedOutTitle: (site: string) => `You are signed out of ${site}`,
-  signedOutText: (site: string) => `Assistants and apps cannot reach ${site} until you sign in again.`,
-  checkTitle: (site: string) => `${site} wants to confirm that it is you`,
-  checkText: (site: string) => `Assistants and apps cannot reach ${site} until that is done.`,
   signInAgain: "Sign in again",
   continue: "Continue",
   tryAgain: "Try again",
@@ -60,11 +56,6 @@ export const connectCopy = {
   show: "Show the window",
   forget: "Remove this row",
   dismiss: "Dismiss",
-};
-
-export const needWords: { readonly [S in NeedState]: (site: string) => { readonly title: string; readonly text: string } } = {
-  signedOut: (site) => ({ title: connectCopy.signedOutTitle(site), text: connectCopy.signedOutText(site) }),
-  checkpoint: (site) => ({ title: connectCopy.checkTitle(site), text: connectCopy.checkText(site) }),
 };
 
 const minute = 60_000;

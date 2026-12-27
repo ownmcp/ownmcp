@@ -15,24 +15,29 @@ mod drill;
 #[cfg(windows)]
 mod explorer;
 mod links;
+mod need;
+#[cfg(target_os = "linux")]
+mod notice;
 #[cfg(windows)]
 mod pipe;
 #[cfg(feature = "webview-probe")]
 mod probe;
 mod registry;
 mod releases;
+#[cfg(windows)]
+mod toast;
 mod update;
 
 use bridge::Bridge;
 use links::{Delivery, Links, Place};
-use ownmcp_control::generated::RegistryState;
-use ownmcp_control::{Autostart, Registry};
+use ownmcp_control::generated::{AccountInNeed, RegistryState};
+use ownmcp_control::{Autostart, Needs, Registry};
 use ownmcp_supervisor::{Engine, Phase, RestartRefused, Retirement, Status, Supervisor, Timing};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[cfg(not(target_os = "linux"))]
@@ -76,6 +81,46 @@ impl Registry for Shell {
     fn refresh(&self) {
         self.recipes.refresh();
     }
+}
+
+impl Needs for Shell {
+    fn need(&self, accounts: Vec<AccountInNeed>) {
+        take_needs(&self.app, accounts);
+    }
+}
+
+struct Notices(Sender<need::Change>);
+
+#[cfg(target_os = "linux")]
+fn take_notices_back(app: &AppHandle) {
+    let Some(notices) = app.try_state::<Notices>() else {
+        return;
+    };
+    let (done, ended) = std::sync::mpsc::channel();
+    let mut last = app.state::<need::Held>().replace(Vec::new(), true);
+    last.done = Some(done);
+    if notices.0.send(last).is_ok() {
+        let _ = ended.recv_timeout(Duration::from_secs(1));
+    }
+}
+
+fn take_needs(app: &AppHandle, accounts: Vec<AccountInNeed>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let in_front = handle.get_webview_window(WINDOW).is_some_and(|window| {
+            need::is_in_front(
+                window.is_visible().unwrap_or(false),
+                window.is_minimized().unwrap_or(false),
+                window.is_focused().unwrap_or(false),
+            )
+        });
+        eprintln!("accounts in need {}", accounts.len());
+        let change = handle.state::<need::Held>().replace(accounts, in_front);
+        apply(&handle);
+        if let Some(notices) = handle.try_state::<Notices>() {
+            let _ = notices.0.send(change);
+        }
+    });
 }
 
 fn set_autostart(launch: &AutoLaunchManager, enabled: bool) -> Result<(), String> {
@@ -594,15 +639,22 @@ fn dot(phase: Phase) -> Image<'static> {
     Image::new_owned(rgba, frame.width, frame.height)
 }
 
+fn names_the_need(phase: Phase) -> bool {
+    phase == Phase::Running
+}
+
 fn apply(app: &AppHandle) {
     let (Some(tray), Some(supervisor)) = (app.try_state::<Tray>(), app.try_state::<Supervisor>()) else {
         return;
     };
     let phase = supervisor.status().phase;
-    let _ = tray.0.set_text(label(phase));
+    let need = app.state::<need::Held>().menu_text();
+    let is_marked = phase == Phase::Stopped || need.is_some();
+    let need = need.filter(|_| names_the_need(phase));
     #[cfg(not(target_os = "linux"))]
-    let _ = tray.0.set_icon(Some(dot(phase)));
-    mark(app, phase == Phase::Stopped);
+    let _ = tray.0.set_icon(Some(dot(if need.is_some() { Phase::Stopped } else { phase })));
+    let _ = tray.0.set_text(need.as_deref().unwrap_or(label(phase)));
+    mark(app, is_marked);
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -683,7 +735,10 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         .tooltip("OwnMCP")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "state" => go_to(app, place(app.state::<Supervisor>().status().phase)),
+            "state" => match app.state::<Supervisor>().status().phase {
+                phase if names_the_need(phase) && app.state::<need::Held>().menu_text().is_some() => receive(app, [need::ACCOUNTS.to_owned()]),
+                phase => go_to(app, place(phase)),
+            },
             "open" => show(app),
             "quit" => app.exit(0),
             _ => {}
@@ -1023,6 +1078,7 @@ fn main() {
         )
         .manage(Owner::default())
         .manage(Links::default())
+        .manage(need::Held::default())
         .manage(Shown::default())
         .manage(Bridge::default())
         .manage(Front(Box::new(may_come_to_front)))
@@ -1041,6 +1097,13 @@ fn main() {
             }
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            #[cfg(target_os = "linux")]
+            {
+                let handle = app.handle().clone();
+                app.manage(Notices(notice::start(move |link| receive(&handle, [link]))));
+            }
+            #[cfg(windows)]
+            app.manage(Notices(toast::start(&app.config().identifier)));
             app.manage(Presence::default());
             app.manage(Phases::new(app.package_info().version.to_string()));
             let supervisor = supervise(app.handle())?;
@@ -1083,6 +1146,8 @@ fn main() {
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
         RunEvent::Exit => {
             app.state::<Presence>().generation.fetch_add(1, Ordering::SeqCst);
+            #[cfg(target_os = "linux")]
+            take_notices_back(app);
             let retirement = app.state::<Supervisor>().shutdown();
             match retirement {
                 Retirement::Retired(Some(pid)) => eprintln!("engine retired {pid}"),

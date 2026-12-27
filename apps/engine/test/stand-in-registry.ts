@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { RegistryState } from "@ownmcp/actions/control";
+import type { AccountInNeed, RegistryState } from "@ownmcp/actions/control";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Effect } from "effect";
 import type { ShellControl } from "../src/supervised.ts";
@@ -21,6 +21,7 @@ const refused = Effect.fail<CatalogError>({ _tag: "SettingRefused", setting: "au
 export const standInRegistry = (folder: string, line = 1) => {
   mkdirSync(folder, { recursive: true });
   let asked = 0;
+  const needs: Array<ReadonlyArray<AccountInNeed>> = [];
   let state: RegistryState = { line, running: false, failure: "offline" };
   const bytesOf = (recipes: ReadonlyArray<PublishedEntry>, withdrawn: ReadonlyArray<PublishedWithdrawal>, more: object = {}) => new TextEncoder().encode(JSON.stringify({ format: 1, recipes, withdrawn, ...more }));
   const names = (bytes: Uint8Array, sha256 = createHash("sha256").update(bytes).digest("hex")) => {
@@ -37,13 +38,15 @@ export const standInRegistry = (folder: string, line = 1) => {
       asked += 1;
       return state;
     }),
+    need: (accounts) => Effect.sync(() => void needs.push(accounts)),
   };
   return {
     shell,
     asked: () => asked,
+    needs,
     publish: (recipes: ReadonlyArray<PublishedEntry>, withdrawn: ReadonlyArray<PublishedWithdrawal> = [], more?: object) => names(bytesOf(recipes, withdrawn, more)),
     damage: (recipes: ReadonlyArray<PublishedEntry>) => names(bytesOf(recipes, []), "0".repeat(64)),
   };
 };
 
-export const absentShell: ShellControl = { present: false, autostart: refused, setAutostart: () => refused, registry: refused, refreshRegistry: refused };
+export const absentShell: ShellControl = { present: false, autostart: refused, setAutostart: () => refused, registry: refused, refreshRegistry: refused, need: () => refused };

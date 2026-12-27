@@ -1,14 +1,15 @@
 import { AccountList, AccountState } from "@ownmcp/contracts/grant";
+import { needsPerson, needWords } from "@ownmcp/contracts/need";
 import { Bytes, CheckedStore } from "@ownmcp/contracts/storage";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { changeAccount, Site } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
-import { inUse, needsPerson, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
+import { inUse, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
 import { known as knowns, note, now, readAccounts, readAgain } from "../accounts.ts";
 import { failureText, places } from "../catalog.ts";
-import { connectCopy, endTitle, needWords, rowText, stepWord } from "../connect-copy.ts";
+import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
 import { canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
 import { CopyButton, CopyText } from "../copy.ts";
 import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, offersRetry, seenIn, stoppedLine, withActivity } from "../deletion.ts";

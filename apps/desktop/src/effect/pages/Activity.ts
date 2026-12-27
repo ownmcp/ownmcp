@@ -1,3 +1,4 @@
+import { needWords } from "@ownmcp/contracts/need";
 import { CheckedStore } from "@ownmcp/contracts/storage";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
@@ -8,7 +9,6 @@ import { activityCopy } from "../activity-copy.ts";
 import { Depth, Known, readActivity, type Row, settingsOf } from "../activity-reads.ts";
 import { outOfDateText, restore, RestoreEnd, Undo } from "../activity-restore.ts";
 import { places } from "../catalog.ts";
-import { needWords } from "../connect-copy.ts";
 import { inNeed, type Known as Listed } from "../connecting.ts";
 import { AtSignIcon, CirclePauseIcon, CirclePlayIcon, ClockIcon, HistoryIcon, LimitIcon, PlugIcon, RestoreIcon } from "../icons.ts";
 import { Logo, ProgramLogo } from "../logo.ts";

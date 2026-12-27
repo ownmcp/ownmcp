@@ -1,7 +1,7 @@
 use crate::generated::{
-    AutostartSetCause, AutostartSetCauseItem, AutostartSetCauseItemError, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowCauseItem,
-    AutostartShowCauseItemError, AutostartShowParams, AutostartShowResult, RegistryRefreshParams, RegistryRefreshResult, RegistryShowParams,
-    RegistryShowResult, RegistryState,
+    AccountInNeed, AccountsNeedParams, AccountsNeedResult, AutostartSetCause, AutostartSetCauseItem, AutostartSetCauseItemError, AutostartSetParams,
+    AutostartSetResult, AutostartShowCause, AutostartShowCauseItem, AutostartShowCauseItemError, AutostartShowParams, AutostartShowResult,
+    RegistryRefreshParams, RegistryRefreshResult, RegistryShowParams, RegistryShowResult, RegistryState,
 };
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -19,9 +19,13 @@ pub trait Registry {
     fn refresh(&self);
 }
 
-pub trait Shell: Autostart + Registry {}
+pub trait Needs {
+    fn need(&self, accounts: Vec<AccountInNeed>);
+}
 
-impl<T: Autostart + Registry> Shell for T {}
+pub trait Shell: Autostart + Registry + Needs {}
+
+impl<T: Autostart + Registry + Needs> Shell for T {}
 
 struct Members<'a>(Vec<(String, &'a RawValue)>);
 
@@ -177,6 +181,12 @@ fn call(method: &str, params: Option<&RawValue>, shell: &dyn Shell) -> Result<Va
             let RegistryRefreshParams {} = parse(params)?;
             shell.refresh();
             Ok(encoded(RegistryRefreshResult(shell.state())))
+        }
+        "accounts.need" => {
+            let AccountsNeedParams { accounts } = parse(params)?;
+            let held = i64::try_from(accounts.len()).unwrap_or(i64::MAX);
+            shell.need(accounts);
+            Ok(encoded(AccountsNeedResult { held }))
         }
         _ => Err(Failure::UnknownMethod),
     }

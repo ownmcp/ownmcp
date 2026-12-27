@@ -340,8 +340,8 @@ mod tests {
     use super::{Failure, Limits, MOST, Origin, Recipes, TARGET, repository};
     use aws_lc_rs::digest::{SHA256, digest as hashed};
     use aws_lc_rs::signature::Ed25519KeyPair;
-    use ownmcp_control::generated::RegistryState;
-    use ownmcp_control::{Autostart, Registry};
+    use ownmcp_control::generated::{AccountInNeed, RegistryState};
+    use ownmcp_control::{Autostart, Needs, Registry};
     use ownmcp_supervisor::{Engine, Phase, Supervisor, Timing};
     use ownmcp_trust::Store;
     use serde::de::DeserializeOwned;
@@ -522,6 +522,10 @@ mod tests {
         fn refresh(&self) {
             self.0.refresh();
         }
+    }
+
+    impl Needs for Desktop {
+        fn need(&self, _: Vec<AccountInNeed>) {}
     }
 
     fn say(line: &str) {
