@@ -3,14 +3,12 @@ import path from "node:path";
 import type { AutostartAttempt, AutostartOutcome } from "@ownmcp/contracts/device-activity";
 import { Effect, Exit, Result, Scope } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
-import { childTarget } from "../test/platform-engine.ts";
+import { childTarget, testEngine } from "../test/platform-engine.ts";
 import { forget, hear, heard, within } from "../test/process-errors.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
 import { Transport } from "./transport.ts";
 import { currentUserSid } from "./windows/pipe.ts";
-
-const entry = path.join(import.meta.dir, "main.ts");
 
 type Request = { readonly method: string; readonly id?: unknown; readonly params?: unknown };
 
@@ -69,7 +67,7 @@ afterEach(async () => {
 const ownData = (): Environment => ({ ...isolatedEnvironment(), LOCALAPPDATA: scratch("local-app-data") });
 
 const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
-  const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...testEngine, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
   void hear("engine", child.stderr);
   const next = lines(child.stdout);
@@ -123,14 +121,14 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
 };
 
 const unsupervised = async (env = isolatedEnvironment()) => {
-  const child = Bun.spawn([process.execPath, entry, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...testEngine, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   children.push(child);
   const next = lines(child.stderr);
   for (let line = await within(next()); line !== undefined; line = await within(next())) {
     if (!line.includes('message="listening on ')) continue;
     const scope = await Effect.runPromise(Scope.make());
     scopes.push(scope);
-    return within(Effect.runPromise(connectRpc(await Effect.runPromise(childTarget(env["HOME"] ?? ""))).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
+    return within(Effect.runPromise(connectRpc(childTarget(env["HOME"] ?? "")).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
   }
   throw new Error("The engine ended before it listened.");
 };

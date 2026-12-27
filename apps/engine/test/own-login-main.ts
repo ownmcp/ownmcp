@@ -1,18 +1,5 @@
-import { mkdirSync } from "node:fs";
-import path from "node:path";
-import { plugin } from "bun";
+import { platform } from "node:process";
 
-const runtime = path.join(process.env["HOME"] ?? "", "runtime");
-mkdirSync(runtime, { recursive: true, mode: 0o700 });
-
-const contents = `
-export const loginRuntimePath = () => (${JSON.stringify({ found: true, path: runtime })});
-export const tmpfsRefusal = () => undefined;
-`;
-
-void plugin({
-  name: "own-login",
-  setup: (build) => void build.onLoad({ filter: /[/\\]linux[/\\]login\.ts$/ }, () => ({ loader: "ts", contents })),
-});
+if (platform === "linux") await import("./own-endpoint-preload.ts");
 
 await import("../src/main.ts");

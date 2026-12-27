@@ -8,14 +8,14 @@ import type { Executor } from "@ownmcp/core/executor";
 import { Clock, Duration, Effect, Result } from "effect";
 import { type Environment, isolatedEnvironment, scratch, until } from "../test/harness.ts";
 import { held } from "../test/held.ts";
-import { callAction, childTarget, enrolled, enrolmentOf, errorClassOf, fixtureSite, grantOver, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../test/platform-engine.ts";
+import { callAction, childTarget, enrolled, enrolmentOf, errorClassOf, fixtureSite, grantOver, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, testEngineOf } from "../test/platform-engine.ts";
 import { gate } from "../test/registered-accounts.ts";
 import { stdioIn } from "../test/stdio-arguments.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { callerOver } from "./rpc.ts";
 import { dial, Transport } from "./transport.ts";
 
-const fixture = path.join(import.meta.dir, "../test/held-engine.ts");
+const fixture = testEngineOf(path.join(import.meta.dir, "../test/held-engine.ts"));
 
 const children: Bun.Subprocess[] = [];
 const closers: (() => Promise<void>)[] = [];
@@ -39,10 +39,10 @@ const engine = async () => {
   const log = path.join(scratch("stop-answer"), "held.log");
   fs.writeFileSync(log, "");
   const env: Environment = { ...isolatedEnvironment(), OWNMCP_HELD_LOG: log };
-  const child = kept(Bun.spawn([process.execPath, fixture, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" }));
+  const child = kept(Bun.spawn([process.execPath, ...fixture, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" }));
   const { value } = await child.stdout.getReader().read();
   if (!new TextDecoder().decode(value).startsWith("ready ")) throw new Error("The engine is not ready.");
-  const target = await Effect.runPromise(childTarget(env["HOME"] ?? ""));
+  const target = childTarget(env["HOME"] ?? "");
   const opened = (count: number) => until(async () => fs.readFileSync(log, "utf8").split("\n").length > count, 20_000, `Call ${count}`);
   const stop = async () => {
     const began = performance.now();
@@ -66,14 +66,14 @@ const ofTheApp = (target: Endpoint, name: string) =>
   );
 
 const ofTheCommandLine = async (env: Environment, verb: string) => {
-  const child = kept(Bun.spawn([process.execPath, fixture, "cli", "held", verb, "--held", "true"], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }));
+  const child = kept(Bun.spawn([process.execPath, ...fixture, "cli", "held", verb, "--held", "true"], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }));
   const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { exitCode, stdout, stderr };
 };
 
 const assistant = async (env: Environment) => {
   const client = new Client({ name: "ownmcp-stop-answer", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [fixture, ...stdioIn(env)], env, stderr: "ignore" }));
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [...fixture, ...stdioIn(env)], env, stderr: "ignore" }));
   closers.push(() => client.close());
   return (name: string) => client.callTool({ name, arguments: { held: true } }).then(({ isError, content, _meta }) => ({ isError, content, error: _meta?.["ownmcp/error"] }), (error: unknown) => ({ rejected: String(error) }));
 };

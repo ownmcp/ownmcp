@@ -89,7 +89,7 @@ const signingIn = async () => {
   const root = scratch("guide-root");
   const home = scratch("guide-home");
   const browser = scriptedBrowser(root);
-  const daemon = runDaemon(platformAt(root).place, await Effect.runPromise(childTarget(home)), undefined, enrolmentWith(browser, [stableChrome]));
+  const daemon = runDaemon(platformAt(root).place, childTarget(home), undefined, enrolmentWith(browser, [stableChrome]));
   await daemon.announced;
   closers.push(daemon.stop);
   const env = childEnvironment(home);

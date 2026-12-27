@@ -90,6 +90,25 @@ describe("lint", () => {
     });
   });
 
+  describe("in a unit test of the engine", () => {
+    const file = "apps/engine/src/planted.test.ts";
+
+    test.each([
+      ["the entry of the engine in its folder", 'const entry = path.join(import.meta.dir, "main.ts");\n'],
+      ["the entry of the engine by a relative path", 'const entry = path.join(import.meta.dir, "../src/main.ts");\n'],
+      ["the entry of the engine in a template literal", "const entry = `${import.meta.dir}/main.ts`;\n"],
+    ])("fails %s", (_, source) => {
+      expect(errorsOf(source, file)).toEqual(["no-restricted-syntax"]);
+    });
+
+    test("passes testEngine, and the entry of the engine in endpoint.test.ts", () => {
+      expect([
+        errorsOf('const child = Bun.spawn([process.execPath, ...testEngine, "daemon"]);\n', file),
+        errorsOf('const entry = path.join(import.meta.dir, "main.ts");\n', "apps/engine/src/endpoint.test.ts"),
+      ]).toEqual([[], []]);
+    });
+  });
+
   describe("in the desktop interface", () => {
     const view = "apps/desktop/src/effect/pages/Planted.ts";
 

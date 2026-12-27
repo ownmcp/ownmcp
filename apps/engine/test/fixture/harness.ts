@@ -275,7 +275,7 @@ const engineAt = async (root: string, { accounts, clock, intercept, stores, home
   const watch = watching(intercept);
   const source = sourceWith(accounts.map((account) => enrolled(account)));
   const chrome = chromeEnrolment(root, source, watch.instrument, recipe === undefined ? fixtureRecipes : new Map([...fixtureRecipes, [integration, recipe]]));
-  const target = home === undefined ? testEndpoint(directory) : await Effect.runPromise(childTarget(home));
+  const target = home === undefined ? testEndpoint(directory) : childTarget(home);
   const daemon = runDaemon(platformAt(root, stores).place, target, undefined, chrome.enrolment, clock);
   let stopped = false;
   const stop = async () => {

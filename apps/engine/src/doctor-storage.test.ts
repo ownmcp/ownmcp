@@ -4,13 +4,13 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "n
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { testEngine } from "../test/platform-engine.ts";
 
-const main = path.join(import.meta.dir, "main.ts");
 const identifier = "dev.ownmcp.desktop";
 
 const placed = (home: string) => {
   if (process.platform === "darwin") return { env: { HOME: home }, data: path.join(home, "Library", "Application Support", identifier) };
-  if (process.platform === "win32") return { env: { LOCALAPPDATA: home }, data: path.join(home, identifier) };
+  if (process.platform === "win32") return { env: { HOME: home, LOCALAPPDATA: home }, data: path.join(home, identifier) };
   return { env: { HOME: home, XDG_DATA_HOME: path.join(home, "data") }, data: path.join(home, "data", identifier) };
 };
 
@@ -54,7 +54,7 @@ describe("ownmcp-engine doctor --storage", () => {
       const before = hashes(data);
       const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => (value === undefined || key === "XDG_DATA_HOME" ? [] : [[key, value]])));
       const run = async (args: ReadonlyArray<string>) => {
-        const child = Bun.spawn([process.execPath, main, "doctor", "--storage", ...args], { env: { ...inherited, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+        const child = Bun.spawn([process.execPath, ...testEngine, "doctor", "--storage", ...args], { env: { ...inherited, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
         const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
         return { stdout, stderr, exitCode };
       };

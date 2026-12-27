@@ -2,9 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { enrolled, entryEngine, fixtureSite, json } from "../test/platform-engine.ts";
-
-const main = path.join(import.meta.dir, "main.ts");
+import { enrolled, entryEngine, fixtureSite, json, childEnvironment, testEngine } from "../test/platform-engine.ts";
 
 const cleanups: Array<() => unknown> = [];
 
@@ -18,8 +16,8 @@ const made = () => {
   return directory;
 };
 
-const printed = async (args: ReadonlyArray<string>, env: Record<string, string | undefined> = process.env) => {
-  const child = Bun.spawn([process.execPath, main, "cli", ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+const printed = async (args: ReadonlyArray<string>, env: Record<string, string>) => {
+  const child = Bun.spawn([process.execPath, ...testEngine, "cli", ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
   return { stdout, stderr };
 };
@@ -52,7 +50,7 @@ describe("what the command line prints", () => {
     cpSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "recipe"), directory, { recursive: true });
     const file = path.join(directory, "recipe.json");
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), "\u001b[2J\u009b1m\u202e": 1 }));
-    const { stderr } = await printed(["recipe", "validate", directory]);
+    const { stderr } = await printed(["recipe", "validate", directory], childEnvironment(made()));
     expect({ steering: steeringIn(stderr), named: stderr.includes(String.raw`recipe.json /\u001b[2J\u009b1m\u202e: `) }).toEqual({ steering: [], named: true });
   }, 60_000);
 });
