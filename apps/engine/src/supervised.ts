@@ -1,4 +1,4 @@
-import { control, type RegistryState } from "@ownmcp/actions/control";
+import { type AccountInNeed, control, type RegistryState } from "@ownmcp/actions/control";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { lines } from "@ownmcp/front/lines";
 import { Context, Deferred, Duration, Effect, Layer, Schedule, Stream } from "effect";
@@ -20,6 +20,7 @@ export type ShellControl = {
   readonly setAutostart: (enabled: boolean) => Effect.Effect<boolean, CatalogError>;
   readonly registry: Effect.Effect<RegistryState, CatalogError>;
   readonly refreshRegistry: Effect.Effect<RegistryState, CatalogError>;
+  readonly need: (accounts: ReadonlyArray<AccountInNeed>) => Effect.Effect<void, CatalogError>;
 };
 
 const noShell: CatalogError = { _tag: "DesktopAppNotRunning" };
@@ -31,6 +32,7 @@ export const ShellControl = Context.Reference<ShellControl>("ownmcp/engine/Shell
     setAutostart: () => Effect.fail(noShell),
     registry: Effect.fail(noShell),
     refreshRegistry: Effect.fail(noShell),
+    need: () => Effect.fail(noShell),
   }),
 });
 
@@ -88,6 +90,7 @@ export const supervisorChannelOver = ({ input, output }: SupervisorPipes) =>
       setAutostart: (enabled) => setting(asked(client("autostart.set", { enabled }))),
       registry: asked(client("registry.show", {})),
       refreshRegistry: asked(client("registry.refresh", {})),
+      need: (accounts) => Effect.asVoid(asked(client("accounts.need", { accounts }))),
     };
     return { channel: { announce: (endpoint) => Effect.asVoid(Effect.andThen(say(`ready ${endpoint}`), Deferred.succeed(announced, undefined))), ended: Deferred.await(ended) } satisfies SupervisorChannel, shell };
   });

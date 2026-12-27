@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use zbus::blocking::Connection;
 use zbus::blocking::fdo::DBusProxy;
@@ -299,6 +299,8 @@ impl Tray {
     }
 }
 
+static SCREEN: Mutex<()> = Mutex::new(());
+
 struct Desk {
     shell: home::Shell,
     input: ChildStdin,
@@ -308,6 +310,7 @@ struct Desk {
     _window_manager: Process,
     _competitor: Process,
     home: Home,
+    _screen: MutexGuard<'static, ()>,
 }
 
 impl Desk {
@@ -334,6 +337,13 @@ impl Desk {
         let at = self.line(FOCUS, before, |line| line.starts_with("driver recovery "));
         let report = self.seen()[at].trim_start_matches("driver recovery ").to_owned();
         serde_json::from_str(&report).unwrap_or_else(|error| panic!("the recovery report {report} is no JSON: {error}"))
+    }
+
+    fn focused(&mut self) -> bool {
+        let before = self.seen().len();
+        self.drive("state");
+        let at = self.line(FOCUS, before, |line| line.starts_with("driver state "));
+        self.seen()[at].contains(r#""focused":true"#)
     }
 
     fn pid(&self) -> u32 {
@@ -385,6 +395,11 @@ impl Desk {
         }
     }
 
+    fn hide(&mut self) {
+        self.drive("hide");
+        until(FOCUS, "hidden window", || (!self.viewable()).then_some(()));
+    }
+
     fn yield_focus(&self) {
         output("xdotool", &["windowactivate", &self.competitor.to_string()]);
         until(FOCUS, "active competitor", || (active() == Some(self.competitor)).then_some(()));
@@ -397,6 +412,7 @@ fn active() -> Option<u64> {
 }
 
 fn desk() -> Desk {
+    let screen = SCREEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let folder = home::home("tray");
     let home = folder.path();
     let rc = home.join("rc.xml");
@@ -458,6 +474,7 @@ fn desk() -> Desk {
         _window_manager: window_manager,
         _competitor: competitor_process,
         home: folder,
+        _screen: screen,
     }
 }
 
@@ -640,4 +657,249 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
         "the shell did not retire the resumed engine: {seen:#?}"
     );
     assert!(!alive(resumed), "the resumed engine outlived the shell");
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Asked {
+    Shown {
+        icon: String,
+        title: String,
+        text: String,
+        actions: Vec<String>,
+    },
+    Closed(u32),
+}
+
+const OBJECT: &str = "/org/freedesktop/Notifications";
+const SERVICE: &str = "org.freedesktop.Notifications";
+
+type Bus = zbus::blocking::Connection;
+
+fn serve(connection: &Bus) {
+    connection
+        .request_name(SERVICE)
+        .unwrap_or_else(|error| panic!("the test cannot serve notifications: {error}"));
+}
+
+fn signal(connection: &Bus, name: &str, body: impl serde::Serialize + zbus::zvariant::DynamicType) {
+    connection
+        .emit_signal(None::<BusName>, OBJECT, SERVICE, name, &body)
+        .unwrap_or_else(|error| panic!("the test cannot send {name}: {error}"));
+}
+
+#[derive(Clone, Default)]
+struct Notifications(Arc<Mutex<Vec<Asked>>>);
+
+impl Notifications {
+    fn connected(&self) -> Bus {
+        zbus::blocking::connection::Builder::session()
+            .and_then(|builder| builder.serve_at(OBJECT, self.clone())?.build())
+            .unwrap_or_else(|error| panic!("the test cannot serve notifications: {error}"))
+    }
+
+    fn list(&self) -> Vec<Asked> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    fn note(&self, asked: Asked) -> u32 {
+        let mut list = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        list.push(asked);
+        u32::try_from(list.len()).unwrap_or(u32::MAX)
+    }
+}
+
+#[zbus::interface(name = "org.freedesktop.Notifications")]
+impl Notifications {
+    fn get_capabilities(&self) -> Vec<String> {
+        ["actions", "body", "body-markup"].map(str::to_owned).to_vec()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn notify(
+        &self,
+        _app: &str,
+        _replaces: u32,
+        icon: String,
+        title: String,
+        text: String,
+        actions: Vec<String>,
+        _hints: HashMap<String, OwnedValue>,
+        _expires: i32,
+    ) -> u32 {
+        self.note(Asked::Shown { icon, title, text, actions })
+    }
+
+    fn close_notification(&self, id: u32) -> zbus::fdo::Result<()> {
+        let is_open = {
+            let list = self.list();
+            let at = usize::try_from(id).unwrap_or_default();
+            matches!(list.get(at.wrapping_sub(1)), Some(Asked::Shown { .. })) && !list.contains(&Asked::Closed(id))
+        };
+        self.note(Asked::Closed(id));
+        if is_open {
+            Ok(())
+        } else {
+            Err(zbus::fdo::Error::Failed("no such notification".to_owned()))
+        }
+    }
+}
+
+fn notice(label: &str) -> Asked {
+    Asked::Shown {
+        icon: "ownmcp".to_owned(),
+        title: format!("You are signed out of R&D ({label})"),
+        text: "Sign in to R&amp;D &lt;again&gt;.".to_owned(),
+        actions: vec!["default".to_owned(), "Open OwnMCP".to_owned()],
+    }
+}
+
+#[test]
+fn an_account_in_need_marks_the_tray_and_opens_its_page_from_one_notification() {
+    let mut desk = desk();
+    let service = Notifications::default();
+    let connection = service.connected();
+    let pressed = |id: u32, action: &str| signal(&connection, "ActionInvoked", (id, action));
+    let reader = zbus::blocking::connection::Builder::session()
+        .and_then(|builder| builder.method_timeout(Duration::from_secs(5)).build())
+        .unwrap_or_else(|error| panic!("the test has no session bus: {error}"));
+    let tray = Tray::find(reader, desk.pid());
+    desk.line(COLD_START, 0, |line| line == "accounts in need 0");
+    desk.line(COLD_START, 0, |line| line == "shown /accounts" || line.starts_with("shown /accounts "));
+    until(COLD_START, "running engine", || (tray.state() == "Engine running").then_some(()));
+
+    desk.drive("need z0=Early");
+    desk.line(FOCUS, 0, |line| line.starts_with("NoticeFailed: "));
+    assert_eq!(tray.state(), "You are signed out of R&D (Early)", "the tray needs a notification service");
+    serve(&connection);
+
+    desk.drive("need a1=Work");
+    until(FOCUS, "first notification", || (service.list() == [notice("Work")]).then_some(()));
+    let rows: Vec<Row> = tray.rows().into_iter().map(|(_, row)| row).collect();
+    assert_eq!(
+        rows,
+        menu("You are signed out of R&D (Work)"),
+        "the menu has other entries while one account needs the person"
+    );
+    assert!(tray.marked(), "the menu bar icon has no mark while an account needs the person");
+
+    desk.drive("need a1=Work");
+    desk.drive("need a1=Work,b2=Home");
+    until(FOCUS, "second notification", || {
+        (service.list() == [notice("Work"), notice("Home")]).then_some(())
+    });
+    assert_eq!(tray.state(), "2 accounts need a sign-in");
+
+    assert!(!desk.viewable(), "a notification mapped the window");
+    desk.yield_focus();
+    let before = desk.seen().len();
+    pressed(2, "other");
+    pressed(9, "default");
+    pressed(2, "default");
+    desk.line(FOCUS, before, |line| line == "shown /accounts/b2" || line.starts_with("shown /accounts/b2 "));
+    desk.forward("window in front after the press on a notification");
+    let admitted = desk.seen().iter().skip(before).filter(|line| line.starts_with("admitted ")).count();
+    assert_eq!(admitted, 1, "another press opened a page: {:#?}", desk.seen());
+
+    until(FOCUS, "focus in the shell", || desk.focused().then_some(()));
+    desk.drive("need a1=Work,b2=Home,c3=Club");
+    let before = desk.seen().len();
+    desk.drive("settings");
+    desk.line(FOCUS, before, |line| line == "shown /settings" || line.starts_with("shown /settings "));
+    desk.hide();
+    desk.yield_focus();
+    desk.drive("need a1=Work,b2=Home,c3=Club");
+    let before = desk.seen().len();
+    tray.click(0);
+    desk.line(FOCUS, before, |line| line == "shown /accounts" || line.starts_with("shown /accounts "));
+    desk.forward("window in front after the entry for several accounts");
+
+    desk.drive("need a1=Work,c3=Club");
+    until(FOCUS, "withdrawn notification", || {
+        (service.list() == [notice("Work"), notice("Home"), Asked::Closed(2)]).then_some(())
+    });
+
+    let before = desk.seen().len();
+    desk.drive("pause");
+    until(FOCUS, "paused label", || (tray.state() == "Engine paused").then_some(()));
+    assert!(tray.marked(), "the pause of the engine took the mark of the accounts away");
+    desk.drive("resume");
+    desk.line(COLD_START, before, |line| line == "accounts in need 0");
+    until(FOCUS, "running label without accounts in need", || {
+        (tray.state() == "Engine running").then_some(())
+    });
+    until(FOCUS, "icon without a mark", || (!tray.marked()).then_some(()));
+    until(FOCUS, "last withdrawn notification", || {
+        (service.list() == [notice("Work"), notice("Home"), Asked::Closed(2), Asked::Closed(1)]).then_some(())
+    });
+
+    desk.hide();
+    desk.drive("need d4=Team");
+    until(FOCUS, "notification before the end", || {
+        (service.list().last() == Some(&notice("Team"))).then_some(())
+    });
+    let silent = service.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    desk.drive("quit");
+    until(Duration::from_secs(15), "shell exit while the notification service does not answer", || {
+        desk.shell.child.try_wait().ok().flatten()
+    });
+    drop(silent);
+}
+
+#[test]
+fn a_notification_belongs_to_the_service_that_showed_it_and_goes_with_the_app() {
+    let mut desk = desk();
+    let shows = |service: &Notifications, asked: &[Asked]| until(FOCUS, &format!("notifications {asked:?}"), || (service.list() == asked).then_some(()));
+    let [first, second] = [Notifications::default(), Notifications::default()];
+    let [before, after] = [first.connected(), second.connected()];
+    desk.line(COLD_START, 0, |line| line == "accounts in need 0");
+    desk.line(COLD_START, 0, |line| line == "shown /accounts" || line.starts_with("shown /accounts "));
+    serve(&before);
+    desk.drive("need a1=Work");
+    shows(&first, &[notice("Work")]);
+    before
+        .release_name(SERVICE)
+        .unwrap_or_else(|error| panic!("the first service cannot end: {error}"));
+    serve(&after);
+
+    let seen = desk.seen().len();
+    signal(&after, "ActionInvoked", (1_u32, "default"));
+    std::thread::sleep(Duration::from_millis(500));
+    desk.drive("need b2=Home");
+    shows(&second, &[notice("Home")]);
+    signal(&after, "ActionInvoked", (1_u32, "default"));
+    desk.line(FOCUS, seen, |line| line == "shown /accounts/b2" || line.starts_with("shown /accounts/b2 "));
+    let admitted = desk.seen().iter().skip(seen).filter(|line| line.starts_with("admitted ")).count();
+    assert_eq!(admitted, 1, "a press on a foreign notification opened a page: {:#?}", desk.seen());
+
+    desk.hide();
+    desk.drive("need b2=Home,c3=Club");
+    shows(&second, &[notice("Home"), notice("Club")]);
+    let seen = desk.seen().len();
+    signal(&after, "NotificationClosed", (1_u32, 2_u32));
+    signal(&after, "ActionInvoked", (2_u32, "default"));
+    desk.line(FOCUS, seen, |line| line == "shown /accounts/c3" || line.starts_with("shown /accounts/c3 "));
+    desk.hide();
+    desk.drive("need c3=Club");
+    desk.drive("need c3=Club,d4=Team");
+    shows(&second, &[notice("Home"), notice("Club"), notice("Team")]);
+
+    second.note(Asked::Closed(2));
+    desk.drive("need d4=Team,e5=Shop");
+    let refused = [
+        notice("Home"),
+        notice("Club"),
+        notice("Team"),
+        Asked::Closed(2),
+        Asked::Closed(2),
+        notice("Shop"),
+    ];
+    shows(&second, &refused);
+
+    desk.drive("quit");
+    until(Duration::from_secs(15), "shell exit after Quit", || desk.shell.child.try_wait().ok().flatten());
+    let rest: Vec<Asked> = second.list().split_off(refused.len());
+    assert!(
+        rest.len() == 2 && [3, 6].iter().all(|id| rest.contains(&Asked::Closed(*id))),
+        "notifications stay after the end of the app: {rest:?}"
+    );
 }

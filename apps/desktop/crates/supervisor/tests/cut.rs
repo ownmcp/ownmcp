@@ -40,6 +40,10 @@ impl ownmcp_control::Registry for Entry {
     fn refresh(&self) {}
 }
 
+impl ownmcp_control::Needs for Entry {
+    fn need(&self, _: Vec<ownmcp_control::generated::AccountInNeed>) {}
+}
+
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {

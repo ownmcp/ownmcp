@@ -73,6 +73,7 @@ enum Step {
     Windows,
     Quit,
     Gate(String),
+    Need(Vec<(String, String)>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +127,11 @@ fn step(line: &[u8]) -> Option<Step> {
             if let Some(name) = line.strip_prefix(b"gate ") {
                 let name = std::str::from_utf8(name).ok()?;
                 return (!name.is_empty() && name.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-')).then(|| Step::Gate(name.to_owned()));
+            }
+            if let Some(needs) = line.strip_prefix(b"need") {
+                let needs = std::str::from_utf8(needs).ok()?.split_terminator(',');
+                let named = needs.map(|need| need.trim().split_once('=').map(|(account, label)| (account.to_owned(), label.to_owned())));
+                return named.collect::<Option<_>>().map(Step::Need);
             }
             if let Some(point) = line.strip_prefix(b"hit ") {
                 let (x, y) = std::str::from_utf8(point).ok()?.split_once(' ')?;
@@ -218,6 +224,18 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
         Step::Settings => crate::go_to(app, crate::links::Place::Settings),
         Step::Windows => eprintln!("driver windows {}", app.webview_windows().len()),
         Step::Quit => app.exit(0),
+        Step::Need(needs) => crate::take_needs(
+            app,
+            needs
+                .into_iter()
+                .map(|(account, label)| ownmcp_control::generated::AccountInNeed {
+                    link: format!("{}/{account}", crate::need::ACCOUNTS),
+                    account,
+                    title: format!("You are signed out of R&D ({label})"),
+                    text: "Sign in to R&D <again>.".to_owned(),
+                })
+                .collect(),
+        ),
         Step::Gate(name) => page(app, &format!("void window.__OWNMCP_GATE__?.run(\"{name}\")")),
         Step::Tray => {
             let app = app.clone();
@@ -317,6 +335,7 @@ fn state(window: &WebviewWindow) -> serde_json::Value {
         "miniaturized": window.is_minimized().unwrap_or(false),
         "zoomed": window.is_maximized().unwrap_or(false),
         "fullscreen": window.is_fullscreen().unwrap_or(false),
+        "focused": window.is_focused().unwrap_or(false),
         "scale": window.scale_factor().unwrap_or(1.0),
         "outer": area(window.outer_position(), window.outer_size()),
         "inner": area(window.inner_position(), window.inner_size()),
