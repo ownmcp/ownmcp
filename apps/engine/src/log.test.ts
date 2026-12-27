@@ -250,7 +250,7 @@ const unreadable = { tool: "get_conversation", account: "a", input: { id: secret
 
 const overBothRoutes = async () => {
   const home = directory();
-  const { target, stop } = await engine({ target: await Effect.runPromise(childTarget(home)) });
+  const { target, stop } = await engine({ target: childTarget(home) });
   await actionOver(target, "tool call", unreadable).catch(() => undefined);
   await cliChild(childEnvironment(home), ["tool", "call", "--tool", unreadable.tool, "--account", unreadable.account, "--input", "-"], JSON.stringify(unreadable.input));
   return (await stop()).filter((line) => line.includes("level=ERROR"));

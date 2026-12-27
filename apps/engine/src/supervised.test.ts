@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
 import { isolatedEnvironment } from "../test/harness.ts";
-
-const entry = path.join(import.meta.dir, "main.ts");
+import { testEngine } from "../test/platform-engine.ts";
 
 const lines = (stream: ReadableStream<Uint8Array>) => {
   const reader = stream.getReader();
@@ -28,7 +27,7 @@ const within = <A>(promise: Promise<A>, ms: number, what: string) =>
 
 test("a supervised daemon reports its endpoint, answers each ping and stops when its stdin ends", async () => {
   const env = isolatedEnvironment();
-  const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const child = Bun.spawn([process.execPath, ...testEngine, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
   try {
     await exchange(child, env);
   } finally {

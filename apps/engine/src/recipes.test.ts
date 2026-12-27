@@ -4,6 +4,7 @@ import path from "node:path";
 import type { RecipeBytes } from "@ownmcp/core/recipe-check";
 import { Effect, Layer, Logger, Option } from "effect";
 import { isolatedEnvironment, scratch } from "../test/harness.ts";
+import { testEngine, testEngineOf } from "../test/platform-engine.ts";
 import { Recipes } from "./accounts.ts";
 import { layerRecipes } from "./recipes.ts";
 
@@ -82,10 +83,10 @@ describe("the recipes an engine starts with", () => {
 
   test("are on the command line of an engine that was started with their source", async () => {
     const env = { ...isolatedEnvironment(), LOCALAPPDATA: scratch("local-app-data") };
-    const engine = Bun.spawn([process.execPath, path.join(import.meta.dir, "..", "test", "recipe-engine.ts"), "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+    const engine = Bun.spawn([process.execPath, ...testEngineOf(path.join(import.meta.dir, "..", "test", "recipe-engine.ts")), "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
     try {
       const { value } = await engine.stdout.getReader().read();
-      const listing = Bun.spawn([process.execPath, path.join(import.meta.dir, "main.ts"), "cli", "integration", "list", "--json"], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      const listing = Bun.spawn([process.execPath, ...testEngine, "cli", "integration", "list", "--json"], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
       const [stdout, exitCode] = await Promise.all([listing.stdout.text(), listing.exited]);
       const { integrations } = JSON.parse(stdout) as { integrations: ReadonlyArray<{ integration: string }> };
       expect({ ready: new TextDecoder().decode(value).startsWith("ready "), exitCode, listed: integrations.map(({ integration }) => integration) }).toEqual({ ready: true, exitCode: 0, listed: ["site-open"] });

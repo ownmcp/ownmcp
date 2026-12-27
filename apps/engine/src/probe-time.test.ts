@@ -3,11 +3,11 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { tzdb } from "clockworktz/tzdb";
-
-const main = path.join(import.meta.dir, "main.ts");
+import { scratch } from "../test/harness.ts";
+import { childEnvironment, testEngine } from "../test/platform-engine.ts";
 
 const run = async (fixtures: string, environment: Record<string, string>) => {
-  const child = Bun.spawn([process.execPath, main, "probe", "time", fixtures], { env: { ...process.env, OWNMCP_PROBE: "", ...environment }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...testEngine, "probe", "time", fixtures], { env: { ...childEnvironment(scratch("probe-home")), OWNMCP_PROBE: "", ...environment }, stdout: "pipe", stderr: "pipe" });
   const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
   return { exitCode, lines: stdout.trim().split("\n").filter((line) => line !== "") };
 };

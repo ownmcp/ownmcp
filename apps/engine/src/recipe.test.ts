@@ -2,8 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { scratch } from "../test/harness.ts";
+import { childEnvironment, testEngine } from "../test/platform-engine.ts";
 
-const main = path.join(import.meta.dir, "main.ts");
 const fixture = path.join(import.meta.dir, "../../../fixtures/site/recipe");
 
 type Node = { [name: string]: unknown };
@@ -24,7 +25,7 @@ const recipeDirectory = async (edit: (files: Map<string, string>) => void = () =
 };
 
 const engine = async (args: readonly string[]) => {
-  const child = Bun.spawn([process.execPath, main, "cli", "recipe", ...args], { env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...testEngine, "cli", "recipe", ...args], { env: childEnvironment(scratch("recipe-home")), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
   return { stdout, stderr, exitCode };
 };

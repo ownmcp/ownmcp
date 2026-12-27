@@ -5,6 +5,7 @@ import { noComments } from "./scripts/no-comments.ts";
 
 const portable = "This package runs in a Worker too. Use effect or a web standard API.";
 const bundled = "The engine runs only the modules its bundle holds. Import a module by a literal path.";
+const ownEndpoint = "Start the engine with testEngine of apps/engine/test/platform-engine.ts, which gives it an endpoint of its own.";
 const builtins = [...new Set(builtinModules.filter((name) => !name.includes(":")).map((name) => name.replace(/\/.*/, "")))];
 const hostGlobals = ["Bun", "process", "Buffer", "require", "module", "__dirname", "__filename", "global", "globalThis"];
 
@@ -40,6 +41,17 @@ export default defineConfig(
         "error",
         { selector: "ImportExpression[source.type!='Literal']", message: bundled },
         { selector: "CallExpression[callee.name='require']", message: bundled },
+      ],
+    },
+  },
+  {
+    files: ["apps/engine/**/*.test.ts"],
+    ignores: ["apps/engine/src/endpoint.test.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        { selector: "Literal[value=/(^|\\/)main\\.ts$/]", message: ownEndpoint },
+        { selector: "TemplateElement[value.raw=/(^|\\/)main\\.ts$/]", message: ownEndpoint },
       ],
     },
   },

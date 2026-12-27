@@ -7,10 +7,8 @@ import { Runtime } from "effect";
 import { repair } from "./repair.ts";
 import { DesktopAppNotRunning, EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineAlreadyRunning, InputEnded, OutputUnread } from "./errors.ts";
 import { desktopApp } from "./launch.ts";
-import { engineEndpoint } from "../test/harness.ts";
+import { childTarget, testEngine } from "../test/platform-engine.ts";
 import { version } from "./version.ts";
-
-const main = path.join(import.meta.dir, "main.ts");
 
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -26,11 +24,11 @@ const home = async () => {
 
 const environment = (directory: string) => {
   const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => (value === undefined || key === "XDG_DATA_HOME" ? [] : [[key, value]])));
-  return process.platform === "win32" ? inherited : { ...inherited, HOME: directory };
+  return { ...inherited, HOME: directory };
 };
 
 const engine = async (args: readonly string[], env: Record<string, string>) => {
-  const child = Bun.spawn([process.execPath, main, ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...testEngine, ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   cleanups.push(async () => {
     child.kill("SIGKILL");
     await child.exited;
@@ -83,7 +81,7 @@ describe("the engine binary", () => {
     const env = environment(await home());
     const before = (await engine(["doctor"], env)).stdout;
     if (!before.includes("engine: not answering")) throw new Error(`doctor found no free endpoint: ${before}`);
-    const socket = await engineEndpoint(env);
+    const socket = childTarget(env["HOME"] ?? "").path;
     fs.mkdirSync(path.dirname(socket), { recursive: true, mode: 0o700 });
     fs.rmSync(socket, { force: true });
     fs.writeFileSync(socket, "", { mode: 0o600, flag: "wx" });
@@ -101,7 +99,7 @@ describe("the engine binary", () => {
   test("prints one ownmcp-support@1 line within 512 bytes and empty stderr for doctor --json, with exit 1 while no engine answers and exit 0 with the release of an answering engine", async () => {
     const env = environment(await home());
     const before = await engine(["doctor", "--json"], env);
-    const daemon = Bun.spawn([process.execPath, main, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    const daemon = Bun.spawn([process.execPath, ...testEngine, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
     cleanups.push(async () => {
       daemon.kill("SIGTERM");
       await daemon.exited;

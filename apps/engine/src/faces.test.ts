@@ -7,16 +7,14 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Effect, Exit, Scope } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
+import { childTarget, testEngine } from "../test/platform-engine.ts";
 import { forget, hear, heard, within } from "../test/process-errors.ts";
 import { stdioIn } from "../test/stdio-arguments.ts";
-import { type Endpoint, endpointOn, socketIn } from "./endpoint.ts";
+import { type Endpoint, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
-import { connectSocket } from "./socket.ts";
 import { Transport } from "./transport.ts";
 import { version } from "./version.ts";
 import { currentUserSid } from "./windows/pipe.ts";
-
-const entry = path.join(import.meta.dir, "main.ts");
 
 type Request = { readonly method: string; readonly id?: unknown; readonly params?: unknown };
 
@@ -59,7 +57,7 @@ type Mode = "apply" | "refuse" | "hold";
 
 const desktop = async (mode: Mode = "apply") => {
   const env = { ...isolatedEnvironment(), LOCALAPPDATA: scratch("local-app-data") };
-  const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...testEngine, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
   const [written, watched] = child.stderr.tee();
   const logs = hear("engine", written);
@@ -114,13 +112,13 @@ const desktop = async (mode: Mode = "apply") => {
 };
 
 const cli = async (env: Environment, args: readonly string[], stdin?: string) => {
-  const child = Bun.spawn([process.execPath, entry, "cli", ...args], { env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...testEngine, "cli", ...args], { env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, exitCode] = await within(Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]));
   return { stdout, stderr, exitCode };
 };
 
 const mcp = async (env: Environment) => {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [entry, ...stdioIn(env)], env, stderr: "pipe" });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [...testEngine, ...stdioIn(env)], env, stderr: "pipe" });
   if (transport.stderr instanceof Readable) void hear("shim", transport.stderr);
   const client = new Client({ name: "ownmcp-faces", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await within(client.connect(transport));
@@ -390,14 +388,7 @@ describe("the command line before it reaches the engine", () => {
 
   test.skipIf(process.platform === "win32")("prints an unsafe endpoint before the call as JSON under its own exit code", async () => {
     const env = isolatedEnvironment();
-    const endpoint = process.platform === "darwin" ? socketIn(path.join(env.HOME ?? "", "Library", "Application Support", "dev.ownmcp.desktop")) : await Effect.runPromise(endpointOn.linux);
-    if (endpoint.kind !== "socket") throw new Error(`${endpoint.path} is no socket.`);
-    const reached = await Effect.runPromise(connectSocket(endpoint));
-    if (reached !== "absent") {
-      reached.destroy();
-      throw new Error(`An engine answers on ${endpoint.path}.`);
-    }
-    const directory = endpoint.directory;
+    const directory = path.dirname(childTarget(env["HOME"] ?? "").path);
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     fs.chmodSync(directory, 0o000);
     const output = await cli(env, ["settings", "show", "--json"]).finally(() => fs.chmodSync(directory, 0o700));

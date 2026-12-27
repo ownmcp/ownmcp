@@ -24,7 +24,7 @@ import { type MirrorPlace, type Stores, stores } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
-import { type Endpoint, endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
+import { type Endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
 import type { ProcessTable } from "../../../packages/browser/profile.ts";
 import { type Generation, stopSteps } from "../../../packages/browser/supervisor.ts";
@@ -44,6 +44,7 @@ import { recipeSource } from "../../../fixtures/site/ports.ts";
 import { type AccountId, makeState, pageSizes } from "../../../fixtures/site/state.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
 import { fileCredentials, keyFile, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
+import { ownPipe, ownRuntime, withOwnEndpoint } from "./own-endpoint.ts";
 import { installationAt, stdioAt } from "./stdio-arguments.ts";
 
 export type Connection = Parameters<Carrier["Service"]["close"]>[0];
@@ -631,7 +632,9 @@ export const mcpAt = async (target: Endpoint, profile: string, capabilities: Sch
   return { request, notify, tools, listed, accountSchemaOf, called, listen, changes, notices: (): ReadonlyArray<string> => [...notices], ended, close: () => duplex.destroy() };
 };
 
-const engineEntry = path.join(import.meta.dir, "..", "src", "main.ts");
+export const testEngineOf = (program: string): readonly string[] => [...withOwnEndpoint, program];
+
+export const testEngine = testEngineOf(path.join(import.meta.dir, "..", "src", "main.ts"));
 
 export type ChildEnvironment = { readonly [key: string]: string };
 
@@ -640,18 +643,20 @@ export const childEnvironment = (home: string): ChildEnvironment => ({
   HOME: home,
 });
 
-export const childTarget = (home: string) => (process.platform === "darwin" ? Effect.succeed(socketIn(path.join(home, "Library", "Application Support", "dev.ownmcp.desktop"))) : endpoint);
+const ownDirectory = (home: string) => (process.platform === "darwin" ? path.join(home, "Library", "Application Support") : ownRuntime(home));
+
+export const childTarget = (home: string): Endpoint => (process.platform === "win32" ? pipeOf(ownPipe(home), currentUserSid()) : socketIn(path.join(ownDirectory(home), "dev.ownmcp.desktop")));
 
 export type CliOutcome = { readonly exitCode: number; readonly output: Schema.Json | undefined };
 
 export const cliChild = async (env: ChildEnvironment, args: ReadonlyArray<string>, stdin?: string): Promise<CliOutcome> => {
-  const child = Bun.spawn([process.execPath, engineEntry, "cli", ...args, "--json"], { env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...testEngine, "cli", ...args, "--json"], { env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
   const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
   return { exitCode, output: stdout.trim() === "" ? undefined : JSON.parse(stdout) };
 };
 
 export const stdioChild = async (env: ChildEnvironment, data: string, profile: string) => {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [engineEntry, ...stdioAt(data, profile)], env: { ...env }, stderr: "pipe" });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [...testEngine, ...stdioAt(data, profile)], env: { ...env }, stderr: "pipe" });
   const client = new Client({ name: `ownmcp-${profile}`, version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await client.connect(transport);
   return client;
@@ -785,7 +790,7 @@ export const entryEngine = async (made: () => string, accounts: ReadonlyArray<En
   await seedAccounts(root);
   writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: entryProfiles.map((id) => ({ id, desktopControl: false })) }));
   const env = childEnvironment(home);
-  const target = await Effect.runPromise(childTarget(home));
+  const target = childTarget(home);
   const source = sourceWith(accounts);
   const { lease, acquired } = scriptedLease(() => Effect.succeed(site.executor));
   const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(source, lease), clock);

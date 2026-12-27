@@ -6,13 +6,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { accountLayout } from "@ownmcp/browser/profile";
 import { undeletable } from "../../../packages/browser/test/support.ts";
+import { testEngine } from "../test/platform-engine.ts";
 
-const main = path.join(import.meta.dir, "main.ts");
 const identifier = "dev.ownmcp.desktop";
 
 const placed = (home: string) => {
   if (process.platform === "darwin") return { env: { HOME: home }, data: path.join(home, "Library", "Application Support", identifier) };
-  if (process.platform === "win32") return { env: { LOCALAPPDATA: home }, data: path.join(home, identifier) };
+  if (process.platform === "win32") return { env: { HOME: home, LOCALAPPDATA: home }, data: path.join(home, identifier) };
   return { env: { HOME: home, XDG_DATA_HOME: path.join(home, "data") }, data: path.join(home, "data", identifier) };
 };
 
@@ -84,7 +84,7 @@ describe("ownmcp-engine doctor --reset", () => {
       const before = { all: hashes(data), kept: kept() };
       const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => (value === undefined || key === "XDG_DATA_HOME" ? [] : [[key, value]])));
       const doctor = async (args: ReadonlyArray<string>) => {
-        const child = Bun.spawn([process.execPath, main, "doctor", ...args], { env: { ...inherited, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+        const child = Bun.spawn([process.execPath, ...testEngine, "doctor", ...args], { env: { ...inherited, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
         const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
         return { stdout, stderr, exitCode };
       };
@@ -123,7 +123,7 @@ describe("ownmcp-engine doctor --reset", () => {
       for (const profile of [a, b, legacy]) write(profile, { "Default/Network/Cookies": "session canary" });
       const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => (value === undefined || key === "XDG_DATA_HOME" ? [] : [[key, value]])));
       const reset = async () => {
-        const child = Bun.spawn([process.execPath, main, "doctor", "--reset=browser-profile"], { env: { ...inherited, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+        const child = Bun.spawn([process.execPath, ...testEngine, "doctor", "--reset=browser-profile"], { env: { ...inherited, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
         const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
         return { exitCode, stdout: stdout.split("\n").filter(Boolean).slice(3).map((line) => line.replace(/fully deleted \([A-Z]+\)/, "fully deleted (CODE)")), stderr, left: [a, b, legacy].map((profile) => existsSync(profile)) };
       };
@@ -153,7 +153,7 @@ describe("ownmcp-engine doctor --reset", () => {
       const { holder, taken } = await holdFence(data);
       try {
         const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => (value === undefined || key === "XDG_DATA_HOME" ? [] : [[key, value]])));
-        const child = Bun.spawn([process.execPath, main, "doctor", "--reset=browser-profile"], { env: { ...inherited, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+        const child = Bun.spawn([process.execPath, ...testEngine, "doctor", "--reset=browser-profile"], { env: { ...inherited, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
         const [stdout, exitCode] = await Promise.all([child.stdout.text(), child.exited]);
         expect({ taken, exitCode, stdout: stdout.split("\n").filter(Boolean), files: hashes(path.join(data, "profile")) }).toEqual({
           taken: "Taken",
@@ -176,7 +176,7 @@ describe("ownmcp-engine doctor --reset", () => {
       const { env, data } = placed(home);
       const { holder, taken } = await holdFence(data);
       const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => (value === undefined || key === "XDG_DATA_HOME" ? [] : [[key, value]])));
-      const daemon = Bun.spawn([process.execPath, main, "daemon"], { env: { ...inherited, ...env }, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+      const daemon = Bun.spawn([process.execPath, ...testEngine, "daemon"], { env: { ...inherited, ...env }, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
       try {
         const listenedWhileHeld = await linesUntil(daemon.stderr, "listening on ", 3000);
         holder.kill("SIGKILL");

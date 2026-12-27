@@ -56,6 +56,12 @@ const run = async (args: readonly string[], env: Record<string, string>, input?:
   return { stdout, stderr, exitCode };
 };
 
+test.skipIf(process.platform !== "win32")("the engine endpoint on Windows is the pipe with the identifier of the app and the security identifier of the user", async () => {
+  const whoami = path.join(process.env["SystemRoot"] ?? "", "System32", "whoami.exe");
+  const user = /S-1-[\d-]+/u.exec(Bun.spawnSync([whoami, "/user", "/fo", "csv", "/nh"]).stdout.toString())?.[0];
+  expect(await Effect.runPromise(endpointOn.win32)).toEqual({ kind: "pipe", path: `\\\\.\\pipe\\dev.ownmcp.desktop-${user}`, owner: String(user) });
+});
+
 describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", () => {
   test("lies in a private directory under the runtime directory that the login manager reports", async () => {
     const endpoint = await Effect.runPromise(endpointOn.linux);

@@ -86,7 +86,6 @@ export type Environment = Record<string, string>;
 const inherited = (): Environment => Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => (value === undefined || key === "XDG_DATA_HOME" ? [] : [[key, value]])));
 
 export const isolatedEnvironment = (): Environment => {
-  if (process.platform === "win32") return inherited();
   const home = scratch("home");
   fs.chmodSync(home, 0o755);
   return { ...inherited(), HOME: home };
