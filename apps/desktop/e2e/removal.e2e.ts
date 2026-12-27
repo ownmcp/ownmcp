@@ -7,8 +7,8 @@ const alex = (state: AccountState) => account("linkedin-1", "alex-morgan", "link
 
 const sam = (state: AccountState) => account("linkedin-2", "sam-lee", "linkedin", state);
 
-const soon = "A change that runs now has 5 seconds to finish, then its browser closes.";
-const late = "Its browser does not answer. This can take up to a minute.";
+const soon = "A change that is running has 5 seconds to finish, then the browser of this account closes.";
+const late = "The browser of this account does not answer. This can take up to a minute.";
 const unanswered = "Removing alex-morgan did not finish. OwnMCP did not get an answer. The account may already be removed. This page shows its real state within a minute.";
 const refused = 'Removing alex-morgan did not finish. Your device has no room to save this, so make space first. You can select "Remove account" to try again.';
 
@@ -76,8 +76,8 @@ for (const place of [list, own]) {
     test("the dialog names the account, what ends and what stays, and removes it once confirmed", async ({ page }) => {
       const { dialog, confirm, badge, more } = await ask(page, place);
       await expect(dialog).toHaveAccessibleDescription("alex-morgan on LinkedIn");
-      await expect(dialog).toContainText("EndsAssistants and apps can no longer use it. A change that runs now has 5 seconds to finish, then its browser closes.");
-      await expect(dialog).toContainText("StaysIts data, limits and active times, and which assistants may use it. The list shows it as disconnected until you connect it again.");
+      await expect(dialog).toContainText("EndsAssistants and apps can no longer use it. A change that is running has 5 seconds to finish, then the browser of this account closes.");
+      await expect(dialog).toContainText('StaysIts data, limits and active times, and which assistants may use it. The account stays in the list as "Disconnected" until you connect it again.');
       await confirm.click();
       await expect(badge).toHaveText("Disconnected");
       await expect(dialog).toHaveCount(0);

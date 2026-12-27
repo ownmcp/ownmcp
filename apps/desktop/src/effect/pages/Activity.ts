@@ -22,7 +22,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 import { Icon, type IconData } from "../ui/icon.ts";
 import { ChevronDownIcon, ChevronUpIcon, SettingsIcon, UserIcon, XIcon } from "../ui/icons.ts";
 import { cn } from "../ui/utils.ts";
-import { failureLine, waitingOrFailure } from "./lines.ts";
+import { besideData, failureLine, waitingOrFailure } from "./lines.ts";
 import { rereading, takingTurn } from "./reads.ts";
 
 const Edge = Schema.Struct({ time: Schema.Number, source: Schema.String, index: Schema.Number });
@@ -238,7 +238,7 @@ export const ActivityNoDeps = Html.component({
       key: "stores",
       props: { waits: waiting !== null, accounts: connected.map(({ selector }) => selector), sites: [...new Set(connected.flatMap(({ site }) => (site === null ? [] : [site])))], onAccount: false },
     });
-    if (known === null) return h.div.class("contents").children(notice, waitingOrFailure(h, waiting, failure));
+    if (known === null) return h.div.class("contents").children(notice, waitingOrFailure(h, { loaded: false, waiting, failure }));
     const clock = deviceClock();
     const columns = clock.hourCycle === "h11" || clock.hourCycle === "h12" ? "grid-cols-[68px_16px_minmax(0,1fr)_24px]" : "grid-cols-[40px_16px_minmax(0,1fr)_24px]";
     const { entries, next } = orderOf(sourcesIn(known));
@@ -246,7 +246,7 @@ export const ActivityNoDeps = Html.component({
     const keys = new Map(entries.map(({ entry, place }) => [entry, keyOf(place, entry)]));
     const since = known.since === null || next !== null ? null : activityCopy.since(dayText(known.since, now, clock));
     const urgent = needs.filter((need) => account === null || need.account === account);
-    const lines = failure === null ? known.unread.filter(({ closed }) => !closed || allOpen(stores)).map(({ text }) => text) : [failure];
+    const lines = failure === null ? known.unread.filter(({ closed }) => !closed || allOpen(stores)).map(({ text }) => text) : [besideData(failure)];
     return h.div.class("contents").children(
       notice,
       ...(account === null ? [] : chosen(h, known, account, entries.length > 0)),

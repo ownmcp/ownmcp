@@ -9,7 +9,7 @@ test("the page says that the engine stopped, and loads by itself from the next e
 
   await engine.ask("account pause", { account: await engine.selectorOf("Ben") });
   await engine.stop();
-  await expect(page.getByRole("alert")).toHaveText("This page cannot load while the engine is stopped. Open Settings to restart it.");
+  await expect(page.getByRole("alert")).toHaveText("The engine is stopped, so this page may be out of date and changes do not work. Open Settings to restart the engine.");
 
   await engine.start();
   await expect(accounts).toHaveText(["Fixture siteAdaThis deviceConnected", "Fixture siteBenThis devicePaused"]);

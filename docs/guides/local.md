@@ -49,7 +49,6 @@ The answer says found, not found or unknown for each name. Unknown means that Ow
 You can connect these assistants:
 
 - claude-code: Claude Code
-- grok-build: Grok Build editor
 - codex-cli: Codex in the terminal
 - codex-desktop: Codex in the ChatGPT desktop app
 
@@ -64,6 +63,8 @@ A newly connected assistant can read and write in all your accounts. It can also
 ## 4. Check the first read
 
 Ask the assistant to show your LinkedIn profile through OwnMCP. Setup is finished when the answer has the data of your own account. Only that data proves that the assistant reaches your account.
+
+If the assistant has no tools from OwnMCP, open OwnMCP. Then quit the assistant and start it again.
 
 ## Help and removal
 

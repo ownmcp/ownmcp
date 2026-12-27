@@ -30,7 +30,7 @@ for (const width of [390, 600, 1280])
     await page.setViewportSize({ width, height: 720 });
     await page.goto("/assistant/claude-desktop");
     await running(page);
-    const line = page.getByText("Start sign-ins, pause or disconnect accounts, and set limits or working times when you ask it to", { exact: true });
+    const line = page.getByText("Start sign-ins, pause or remove accounts, and set limits or active times at any time. OwnMCP does not ask you first.", { exact: true });
     await expect(line).toBeVisible();
     await settle(page);
     expect(await line.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
@@ -417,7 +417,7 @@ test("the page shows the newer one of a refused Save and a failed read, and the 
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toContainText("Saving your access changes did not finish.");
   await enter(page, "stopped");
-  await expect(page.getByRole("alert")).toHaveText(stopped);
+  await expect(page.getByRole("alert")).toHaveText(outdated);
   await enter(page, "restarting");
   await expect(page.getByRole("alert")).toContainText("Saving your access changes did not finish.");
 });
@@ -518,16 +518,27 @@ const openWithLost = async (page: Page, state: "active" | "disconnected") => {
 
 const lostRow = (page: Page) => page.locator('[data-account="old-site/old-1"]');
 
-test("an account whose integration is not installed keeps its row with the id of the integration and no logo, and its own page says that the integration was removed", async ({ page }) => {
+test("an account whose integration is not installed keeps its row with the id of the integration and no logo", async ({ page }) => {
   await openWithLost(page, "active");
   await expect(lostRow(page).getByRole("paragraph")).toHaveText(["old-site", "Old account", "Read only"]);
   await expect(lostRow(page).locator("[data-slot=integration-logo]")).toHaveCount(0);
   await expect(accountRow(page, "alex-morgan").locator("[data-slot=integration-logo]")).toHaveCount(1);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await lostRow(page).getByRole("link").click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude / old-site");
-  await expect(page.getByRole("alert")).toContainText("The integration for this tool was removed.");
 });
+
+for (const [name, whyAbsent, text] of [
+  ["was withdrawn", { _tag: "RecipeRemoved" }, "OwnMCP no longer has this integration, so nothing can run with it."],
+  ["needs a newer app", { _tag: "IntegrationUnavailable", reason: "app_outdated" }, "This integration needs a newer version of OwnMCP. Update the app, then try again."],
+  ["did not load", { _tag: "IntegrationUnavailable", reason: "not_loaded" }, "OwnMCP could not load this integration. Check your internet connection, then try again."],
+  ["was not saved", { _tag: "IntegrationUnavailable", reason: "not_saved" }, "OwnMCP could not save this integration on this device. Check that the disk has free space, then try again."],
+] as const)
+  test(`the page of an account whose integration ${name} gives that reason`, async ({ page }) => {
+    await openWithLost(page, "active");
+    await page.evaluate((reason) => void (window.ownmcpShell.whyAbsent = reason), whyAbsent);
+    await lostRow(page).getByRole("link").click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude / old-site");
+    await expect(page.getByRole("alert")).toHaveText(`This assistant or what it can use did not load. ${text}`);
+  });
 
 for (const state of ["active", "disconnected"] as const)
   test(`a Save keeps the entry of an account whose integration is not installed as it was, while the account is ${state}`, async ({ page }) => {
@@ -609,6 +620,7 @@ const pages = [
 
 const starting = "Starting OwnMCP";
 const stopped = "This page cannot load while the engine is stopped. Open Settings to restart it.";
+const outdated = "The engine is stopped, so this page may be out of date and changes do not work. Open Settings to restart the engine.";
 const installing = "An update is installing.";
 
 const line = (page: Page) => page.getByText(starting, { exact: true }).or(page.getByText(installing, { exact: true }));
@@ -714,7 +726,7 @@ for (const { name, path, tags, content } of pages) {
       await expect(content(page)).toBeVisible();
       await expect.poll(() => reads(page, tags)).toEqual(once);
       await enter(page, "stopped");
-      await expect(page.getByRole("alert")).toHaveText(stopped);
+      await expect(page.getByRole("alert")).toHaveText(outdated);
       await expect(content(page)).toBeVisible();
       await enter(page, phase);
       await expect(page.getByRole("alert")).toHaveCount(0);

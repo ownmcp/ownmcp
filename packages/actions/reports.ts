@@ -174,7 +174,7 @@ const timeText = (until: DateTime.Utc) => `${new Date(Math.ceil(DateTime.toEpoch
 const usedText = (limits: ReadonlyArray<UsedLimit>) =>
   [...new Set(limits.map(({ account, integration }) => `${integration} (${account})`))].map((holder) => {
     const held = limits.filter(({ account, integration }) => holder === `${integration} (${account})`);
-    return `${holder}: ${held.map(({ name, until }) => `${name ?? "all actions of a day"} until ${timeText(until)}`).join(", ")}`;
+    return `${holder}: ${held.map(({ name, until }) => `${name ?? "all actions together"} until ${timeText(until)}`).join(", ")}`;
   });
 
 const wayOn = ({ store, state, restartFirst, canRenew }: MissingStore) => {

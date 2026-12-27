@@ -102,10 +102,10 @@ test.describe("the dialog", () => {
     await expect(dialog).toHaveAccessibleDescription("alex-morgan on LinkedIn");
     await expect(dialog.getByRole("term")).toHaveText(["Ends", "Deleted", "Stays", "Later"]);
     await expect(dialog.getByRole("definition")).toHaveText([
-      "Assistants and apps can no longer use it. A change that runs now has 5 seconds to finish, then its browser closes.",
+      "Assistants and apps can no longer use it. A change that is running has 5 seconds to finish, then the browser of this account closes.",
       "Saved messages and profiles, and the sign-in. This cannot be undone.",
-      "Your account at LinkedIn. OwnMCP keeps the record of what was changed there, its limits and which assistants could use it.",
-      "The account leaves the list. If you sign in again, it starts as a new account.",
+      "Your account on LinkedIn. OwnMCP also keeps the limits and active times of this account, a record of what was changed with it, and which assistants could use it. None of this comes back with a new sign-in.",
+      "The account leaves the list. If you sign in again, it starts as a new account. Limits already used on this site still count until they reset.",
     ]);
     await expect(confirm).toHaveText("Remove and delete data");
   });
@@ -267,13 +267,13 @@ test.describe("one click", () => {
     await confirm.click();
     await expect(badge).toHaveText("Removing");
     await expect(use).toBeFocused();
-    await expect(use).toContainText("Removing this accountA change that runs now has 5 seconds to finish, then its browser closes and its data is deleted. It goes on when you leave this page. Keep OwnMCP open until the data is deleted.");
+    await expect(use).toContainText("Removing this accountA change that is running has 5 seconds to finish. Then the browser of this account closes and its data is deleted. This goes on when you leave this page, but do not quit OwnMCP before the data is deleted.");
     await expect(more).toHaveCount(0);
     await expect.poll(() => sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [] });
 
     await release(page, "account disconnect");
     await expect(badge).toHaveText("Deleting");
-    await expect(use).toContainText("Deleting the data of this accountThis can take up to 25 seconds. It goes on when you leave this page.");
+    await expect(use).toContainText("Deleting the data of this accountThis can take about 25 seconds. It goes on when you leave this page.");
     await expect(data).toContainText("Saved messages and profilesDeletingSign-in and browserDeleting");
 
     await release(page);
@@ -320,7 +320,7 @@ test.describe("one click", () => {
     await release(page);
     await expect.poll(() => sent(page)).toEqual({ disconnects: ["linkedin-1"], deletions: [request] });
     await page.getByRole("link", { name: /alex-morgan/ }).click();
-    await expect(use).toContainText("Your device's keychain or keyring is locked");
+    await expect(use).toContainText("Your keyring is locked");
   });
 
   test("says after 10 seconds that the browser does not answer, and goes on", async ({ page }) => {
@@ -328,11 +328,11 @@ test.describe("one click", () => {
     const { confirm, use, gone } = await ask(page, "active");
     await set(page, { holding: ["account disconnect"] });
     await confirm.click();
-    await expect(use).toContainText("A change that runs now has 5 seconds to finish");
+    await expect(use).toContainText("A change that is running has 5 seconds to finish");
     await page.clock.runFor("00:09");
-    await expect(use).toContainText("A change that runs now has 5 seconds to finish");
+    await expect(use).toContainText("A change that is running has 5 seconds to finish");
     await page.clock.runFor("00:02");
-    await expect(use).toContainText("Its browser does not answer. This can take up to a minute, then its data is deleted. It goes on when you leave this page. Keep OwnMCP open until the data is deleted.");
+    await expect(use).toContainText("The browser of this account does not answer. This can take up to a minute, then its data is deleted. This goes on when you leave this page, but do not quit OwnMCP before the data is deleted.");
     await release(page);
     await page.clock.runFor(200);
     await expect(gone).toBeVisible();
@@ -379,9 +379,9 @@ test.describe("the limits, the active times and the hint", () => {
 
 test.describe("data that is still there", () => {
   for (const [cause, title, help] of [
-    ["locked", "Your device's keychain or keyring is locked", "Unlock it, then try again."],
-    ["inUse", "Another program has files of this account open", "Quit that program, such as a backup or a virus scanner, then try again."],
-    ["fileError", "Your device did not let OwnMCP delete a file", "You can try again. If this keeps happening, restart your device."],
+    ["locked", "Your keyring is locked", "Unlock it, then try again."],
+    ["inUse", "Another program may have files of this account open", "Quit that program, such as a backup or a virus scanner, then try again."],
+    ["fileError", "Your device did not let OwnMCP delete a file", "You can try again."],
   ] as const) {
     test(`because of ${cause} has its own sentence, its step and a new try`, async ({ page }) => {
       const { confirm, badge, use, data, again, more } = await ask(page, "active");
@@ -398,6 +398,17 @@ test.describe("data that is still there", () => {
     });
   }
 
+  test.describe("on Windows", () => {
+    test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)" });
+
+    test("because of a key that was not removed names Credential Manager and asks for no unlock", async ({ page }) => {
+      const { confirm, use } = await ask(page, "active");
+      await holds(page, "locked");
+      await confirm.click();
+      await expect(use).toHaveText("OwnMCP could not remove a key from Credential ManagerYou can try again.Try again");
+    });
+  });
+
   test("that this version does not know has its own row, and only another reason promises a try by itself", async ({ page }) => {
     const { confirm, use, data, again } = await ask(page, "disconnected");
     await set(page, { deletion: { state: "deleting", classes: [part("browser"), part("mirror"), { name: "recordings", result: "held", cause: "unknownClass" }] } });
@@ -413,7 +424,7 @@ test.describe("data that is still there", () => {
     const { confirm, badge, use, data } = await ask(page, "disconnected");
     await holds(page, "rotationOpen", "rotationOpen", "disconnected");
     await confirm.click();
-    await expect(use).toHaveText("OwnMCP has not finished changing the key of this dataQuit OwnMCP and open it again, then try again.Try again");
+    await expect(use).toHaveText("OwnMCP did not finish an earlier change to this dataQuit OwnMCP and open it again, then try again.Try again");
     await expect(badge).toHaveText("Disconnected");
     await expect(data).toHaveText("Data on this deviceSaved messages and profilesStill on this deviceSign-in and browserStill on this device");
   });
@@ -422,7 +433,7 @@ test.describe("data that is still there", () => {
     const { confirm, use, again } = await ask(page, "disconnected");
     await holds(page, "locked", "inUse");
     await confirm.click();
-    await expect(use).toHaveText("Your device's keychain or keyring is lockedUnlock it, then try again.Another program has files of this account openQuit that program, such as a backup or a virus scanner, then try again.Try again");
+    await expect(use).toHaveText("Your keyring is lockedUnlock it, then try again.Another program may have files of this account openQuit that program, such as a backup or a virus scanner, then try again.Try again");
     await expect(again).toHaveCount(1);
   });
 
@@ -482,7 +493,7 @@ test.describe("data that is still there", () => {
     await expect(data).toHaveCount(0);
     await holds(page, undefined, "inUse");
     await again.click();
-    await expect(use).toContainText("Another program has files of this account open");
+    await expect(use).toContainText("Another program may have files of this account open");
     await expect(use).toBeFocused();
     expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
   });
@@ -711,7 +722,7 @@ test.describe("a new try", () => {
     await enroll(page, [alex("deleting"), sam("paused")]);
     await holds(page, "locked");
     await again.click();
-    await expect(use).toContainText("Your device's keychain or keyring is locked");
+    await expect(use).toContainText("Your keyring is locked");
     await expect(dialog).toHaveCount(0);
     expect(await sent(page)).toEqual({ disconnects: [], deletions: [request, request] });
   });

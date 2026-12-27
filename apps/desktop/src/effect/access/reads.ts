@@ -1,7 +1,8 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import { CatalogError } from "@ownmcp/contracts/errors";
 import { AccountList, Grant, GrantAccess, IntegrationAction, type GrantSave, type Level, type Principal } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema } from "effect";
 import type { Place } from "../catalog.ts";
+import { readLimits } from "../limits.ts";
 import { inTurnResult, rereading } from "../pages/reads.ts";
 import { listAccounts, readAccess, readOffering, saveGrant } from "./contract.ts";
 import { type Account, type Draft, dirty, levelOf, rebase, start, withoutGone } from "./draft.ts";
@@ -21,7 +22,7 @@ const Offered = Schema.Record(Schema.String, Schema.Struct({ label: Schema.Strin
 
 export type Listed = AccountList["accounts"][number];
 
-export const Snapshot = Schema.Struct({ access: GrantAccess, accounts: AccountList.fields.accounts, offered: Offered });
+export const Snapshot = Schema.Struct({ access: GrantAccess, accounts: AccountList.fields.accounts, offered: Offered, refused: Schema.Record(Schema.String, CatalogError) });
 
 export type Snapshot = typeof Snapshot.Type;
 
@@ -41,8 +42,16 @@ export const offeredOn = (accounts: ReadonlyArray<Listed>) =>
     (pairs) => Object.fromEntries(pairs),
   );
 
+const refusedOn = (accounts: ReadonlyArray<Listed>) =>
+  Effect.map(
+    Effect.forEach(accounts.filter(({ integrationInstalled }) => !integrationInstalled), ({ integration, selector }) => Effect.map(Effect.result(readLimits(selector)), (read) => (Result.isFailure(read) ? [[integration, read.failure] as const] : []))),
+    (refusals) => Object.fromEntries(refusals.flat()),
+  );
+
 const snapshotOf = (principal: Principal): Effect.Effect<Snapshot, CatalogError> =>
-  Effect.flatMap(Effect.all({ access: readAccess(principal), accounts: listAccounts }), ({ access, accounts }) => Effect.map(offeredOn(accounts), (offered) => ({ access, accounts, offered })));
+  Effect.flatMap(Effect.all({ access: readAccess(principal), accounts: listAccounts }), ({ access, accounts }) =>
+    Effect.map(Effect.all({ offered: offeredOn(accounts), refused: refusedOn(accounts) }), (found) => ({ access, accounts, ...found })),
+  );
 
 export const accessReads = (principal: Principal, place: Place) => rereading(snapshotOf(principal), place);
 

@@ -114,7 +114,7 @@ export const places = {
 export const resuming = (label: string): Place => ({
   failed: `Resuming ${label} did not finish.`,
   again: 'You can select "Resume" to try again.',
-  look: "The account may already be active again. This page shows its real state within a minute.",
+  look: "The account may already be resumed. This page shows its real state within a minute.",
 });
 
 export const connecting = (name: string): Place => ({
@@ -168,7 +168,7 @@ const texts: Texts = {
   SignedOut: () => "Your account is signed out right now. Sign in to your account so this tool works again.",
   AccountPaused: () => "Your account is paused right now. This tool works again once your account is active.",
   AccountDisconnected: () => "Your account is disconnected. Choose another account on this page to run this tool.",
-  AccountCheckpoint: () => "The site wants a security check for your account. Sign in to your account so this tool works again.",
+  AccountCheckpoint: () => "The site wants a security check for your account. Sign in again in OwnMCP, because a sign-in in your own browser does not help.",
   GrantDenied: () => 'OwnMCP itself is not allowed to do this. You can change this in Settings on the "App access" page.',
   InputInvalid: ({ paths = [] }, { again }, shown) => {
     if (paths.some((path) => missingAssistant.has(path))) return "This assistant is no longer on your device. You can choose another assistant in Assistants.";
@@ -185,7 +185,7 @@ const texts: Texts = {
   DesktopAppNotRunning: () => "A part of OwnMCP is not running right now. Quit OwnMCP and open it again.",
   InstallationUnavailable: () => "This assistant is set up for another installation of OwnMCP. Connect the assistant to OwnMCP again.",
   AssistantDisconnected: () => "This assistant is disconnected from OwnMCP. Connect it again to use it.",
-  RecipeRemoved: () => "The integration for this tool was removed. You can use another tool instead.",
+  RecipeRemoved: () => "OwnMCP no longer has this integration, so nothing can run with it.",
   IntegrationUnavailable: ({ reason }) => integrationTexts[reason],
   CursorExpired: () => "This list is out of date, so start from the beginning.",
   AccountRequired: (_, { again }) => `More than one of your accounts fits, so choose one first. ${again}`,
@@ -201,7 +201,7 @@ const texts: Texts = {
   ClientRegistrationBusy: (_, { again }) => `OwnMCP is already changing this connection. ${again}`,
   AccountIdentityMismatch: () => 'That sign-in was for a different account, so OwnMCP removed it from your device and left your saved account unchanged. Select "Try again" and sign in with the account you are repairing.',
   AccountIdentityUnverified: () => 'OwnMCP could not match this sign-in to an account, so it did not connect your account. Select "Try again", and if this keeps happening, only an OwnMCP update can fix it.',
-  AccountLimitReached: () => "This version of OwnMCP connects one account per site, and one is already connected. Disconnect your current account first to connect another: your messages stay on your device.",
+  AccountLimitReached: () => "This version of OwnMCP connects one account per site, and one is already connected. Remove your current account first to connect another: your messages stay on your device.",
   BrowserMissing: ({ reason }) => browserTexts[reason],
   ReceiptUnavailable: () => "This sign-in is over, and OwnMCP no longer has the result. Check the list of accounts to see if yours is connected, and start again if not.",
 };

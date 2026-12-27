@@ -160,7 +160,7 @@ test.describe("Resume", () => {
     const { row, resume, failure } = await open(page, twoPaused);
     await set(page, { resume: { refused: { _tag: "OutcomeUnknown" } } });
     await resume("alex-morgan").click();
-    await expect(failure).toHaveText("Resuming alex-morgan did not finish. OwnMCP did not get an answer. The account may already be active again. This page shows its real state within a minute.");
+    await expect(failure).toHaveText("Resuming alex-morgan did not finish. OwnMCP did not get an answer. The account may already be resumed. This page shows its real state within a minute.");
     await enroll(page, [account("linkedin-1", "alex-morgan", "linkedin", "active")]);
     await reread(page);
     await expect(row("alex-morgan")).toContainText("Connected");
