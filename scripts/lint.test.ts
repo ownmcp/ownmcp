@@ -26,6 +26,11 @@ describe("lint", () => {
     expect(errorsOf("export const value: any = 1;\n")).toEqual(["@typescript-eslint/no-explicit-any"]);
   });
 
+  test("leaves out the scratch folder at the root and reads one in a package", () => {
+    const source = "export const value: any = 1;\n";
+    expect([errorsOf(source, "scratch/probe.ts"), errorsOf(source, "packages/core/scratch/probe.ts")]).toEqual([[], ["@typescript-eslint/no-explicit-any"]]);
+  });
+
   test.each([
     ["a line comment", "// note\nexport const a = 1;\n"],
     ["a block comment", "/* note */\nexport const a = 1;\n"],
