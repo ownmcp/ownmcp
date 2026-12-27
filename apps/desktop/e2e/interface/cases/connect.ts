@@ -3,7 +3,9 @@ import { expect, refusedAs, test } from "../fixture.ts";
 
 test.use({ chrome: true });
 
-test.skip(process.platform !== "linux", "The run opens windows of Chrome on a virtual screen.");
+test.skip(process.platform === "darwin", "Chrome opens no page on macOS while HOME is the folder of the test.");
+
+test.skip(process.platform === "win32" && process.env["CI"] === undefined, "The run opens windows of Chrome on the screen of the developer.");
 
 test.setTimeout(240_000);
 
