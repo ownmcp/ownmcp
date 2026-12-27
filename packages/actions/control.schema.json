@@ -467,10 +467,14 @@
           "items": {
             "$ref": "#/definitions/AccountInNeed"
           }
+        },
+        "connected": {
+          "type": "boolean"
         }
       },
       "required": [
-        "accounts"
+        "accounts",
+        "connected"
       ],
       "additionalProperties": false
     },

@@ -525,7 +525,7 @@ mod tests {
     }
 
     impl Needs for Desktop {
-        fn need(&self, _: Vec<AccountInNeed>) {}
+        fn need(&self, _: Vec<AccountInNeed>, _: bool) {}
     }
 
     fn say(line: &str) {

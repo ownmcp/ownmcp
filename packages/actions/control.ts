@@ -26,6 +26,10 @@ export const AccountInNeed = Schema.Struct({
 
 export type AccountInNeed = typeof AccountInNeed.Type;
 
+const AccountNeeds = Schema.Struct({ accounts: Schema.Array(AccountInNeed), connected: Schema.Boolean });
+
+export type AccountNeeds = typeof AccountNeeds.Type;
+
 export const control = RpcGroup.make(
   Rpc.make("autostart.show", { payload: NoParameters, success: Autostart, error: SettingRefused }).annotate(OpenRpc.Description, "Returns whether the desktop app starts at login."),
   Rpc.make("autostart.set", { payload: Autostart, success: Autostart, error: SettingRefused }).annotate(
@@ -37,8 +41,8 @@ export const control = RpcGroup.make(
     "Returns the last verified file of the registry, the time of the last check that passed in milliseconds since 1970, and why the last run failed.",
   ),
   Rpc.make("registry.refresh", { payload: NoParameters, success: RegistryState }).annotate(OpenRpc.Description, "Starts a run when none is running, and returns the same answer as registry.show at once."),
-  Rpc.make("accounts.need", { payload: Schema.Struct({ accounts: Schema.Array(AccountInNeed) }), success: Schema.Struct({ held: Schema.Int }) }).annotate(
+  Rpc.make("accounts.need", { payload: AccountNeeds, success: Schema.Struct({ held: Schema.Int }) }).annotate(
     OpenRpc.Description,
-    "Replaces the list of accounts that need the person, each with its selector, the link to its page and the words to show, and returns how many the shell holds.",
+    "Replaces the list of accounts that need the person, each with its selector, the link to its page and the words to show, says whether any account is connected, and returns how many the shell holds.",
   ),
 ).annotateRpcs(Rpc.ParseOptions, { onExcessProperty: "error" });

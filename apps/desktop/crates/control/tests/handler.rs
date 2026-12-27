@@ -66,8 +66,8 @@ impl Registry for Entry {
 }
 
 impl Needs for Entry {
-    fn need(&self, accounts: Vec<AccountInNeed>) {
-        self.needs.borrow_mut().push(json!({ "accounts": accounts }));
+    fn need(&self, accounts: Vec<AccountInNeed>, connected: bool) {
+        self.needs.borrow_mut().push(json!({ "accounts": accounts, "connected": connected }));
     }
 }
 

@@ -20,7 +20,7 @@ pub trait Registry {
 }
 
 pub trait Needs {
-    fn need(&self, accounts: Vec<AccountInNeed>);
+    fn need(&self, accounts: Vec<AccountInNeed>, connected: bool);
 }
 
 pub trait Shell: Autostart + Registry + Needs {}
@@ -183,9 +183,9 @@ fn call(method: &str, params: Option<&RawValue>, shell: &dyn Shell) -> Result<Va
             Ok(encoded(RegistryRefreshResult(shell.state())))
         }
         "accounts.need" => {
-            let AccountsNeedParams { accounts } = parse(params)?;
+            let AccountsNeedParams { accounts, connected } = parse(params)?;
             let held = i64::try_from(accounts.len()).unwrap_or(i64::MAX);
-            shell.need(accounts);
+            shell.need(accounts, connected);
             Ok(encoded(AccountsNeedResult { held }))
         }
         _ => Err(Failure::UnknownMethod),

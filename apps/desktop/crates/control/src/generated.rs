@@ -61,6 +61,7 @@ pub enum AccountsNeedCauseItemError {}
 #[serde(deny_unknown_fields)]
 pub struct AccountsNeedParams {
     pub accounts: ::std::vec::Vec<AccountInNeed>,
+    pub connected: bool,
 }
 ///`AccountsNeedResult`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]

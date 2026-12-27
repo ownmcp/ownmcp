@@ -43,8 +43,9 @@ objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSButton", "NSControl", "NSImage", "NSResponder", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "objc2-core-foundation", "objc2-quartz-core"] }
 objc2-core-foundation = { workspace = true, features = ["std", "CFCGTypes"] }
 objc2-core-graphics = { workspace = true, features = ["std", "CGColor"] }
-objc2-foundation = { workspace = true, features = ["std", "block2", "NSArray", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSRunLoop", "NSString"] }
+objc2-foundation = { workspace = true, features = ["std", "block2", "NSArray", "NSBundle", "NSDictionary", "NSError", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSRunLoop", "NSString"] }
 objc2-quartz-core = { workspace = true, features = ["std", "CALayer", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-user-notifications = { workspace = true, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 png = "=0.18.1"
