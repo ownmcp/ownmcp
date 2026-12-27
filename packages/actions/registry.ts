@@ -174,7 +174,7 @@ const JsonSchemaDocument = Schema.Record(Schema.String, Schema.Json);
 const Settings = Schema.Struct({ autostart: Schema.Boolean });
 
 export const schema = action("schema", {
-  description: "Lists the names of the actions, or describes one action with its effect class and its input and output schemas.",
+  description: "Lists the names of the actions, or describes one action, such as \"schedule set\", with its effect class and its input and output schemas.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
