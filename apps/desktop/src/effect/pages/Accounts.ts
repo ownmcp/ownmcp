@@ -5,7 +5,7 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { changeAccount } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
-import { nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
+import { needsPerson, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
 import { known as knowns, note, now, readAccounts, readAgain } from "../accounts.ts";
 import { failureText, places, resuming } from "../catalog.ts";
 import { connectCopy, rowText, stepWord } from "../connect-copy.ts";
@@ -140,7 +140,7 @@ const lines = (known: Known): ReadonlyArray<Line> => {
 
 const rowName = ({ integration, account }: Target) => account ?? `new ${integration}`;
 
-const needsSignIn = ({ account }: Line) => account?.state === "signedOut" || account?.state === "checkpoint";
+const needsSignIn = ({ account }: Line) => account !== null && needsPerson(account.state);
 
 const stateOf = ({ account, signIn }: Line, removing: ReadonlyArray<string>): ShownState => {
   if (account !== null && removing.includes(account.selector)) return "removing";

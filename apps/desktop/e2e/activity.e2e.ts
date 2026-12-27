@@ -354,13 +354,71 @@ test("an account that is gone says so, and keeps what was sent with it", async (
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+const needs = (page: Page) => page.locator("[data-part=needs]").getByRole("listitem");
+
+const signInRequests = (page: Page) => page.evaluate(() => window.ownmcpShell.requests.filter((sent) => sent === "account connect"));
+
+for (const [state, says] of [
+  ["signedOut", "You are signed out of LinkedIn"],
+  ["checkpoint", "LinkedIn wants to confirm that it is you"],
+] as const)
+  test(`an account that is ${state} stands above the entries, leads to its page without a sign-in, and leaves when it is fine again`, async ({ page }) => {
+    await open(page, two, [{ ...main, state }, consulting]);
+    await expect(needs(page)).toHaveText([`${says}alex-morganOpen account`]);
+    await expect(rows(page)).toHaveCount(8);
+    const [need, first] = [await needs(page).boundingBox(), await headings(page).first().boundingBox()];
+    expect((need?.y ?? 0) + (need?.height ?? 0)).toBeLessThan(first?.y ?? 0);
+    await page.getByRole("link", { name: "Open account: alex-morgan", exact: true }).click();
+    await expect(page).toHaveURL(/\/accounts\/alex$/u);
+    await expect(page.locator("[data-sign-in=alex]").getByText(says, { exact: true })).toBeVisible();
+    await settle(page);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await signInRequests(page)).toEqual([]);
+
+    await page.getByRole("link", { name: "Activity", exact: true }).click();
+    await expect(needs(page)).toHaveCount(1);
+    await enroll(page, [main, consulting]);
+    await reread(page);
+    await expect(needs(page)).toHaveCount(0);
+    await expect(rows(page)).toHaveCount(8);
+  });
+
+const inNeed = [{ ...main, state: "signedOut" }, { ...consulting, state: "paused" }, account("phone", "+1 415 555 0132", "whatsapp", "checkpoint"), account("old", "old-morgan", "whatsapp", "disconnected")] as const;
+
+test("each account in need has an entry of its own, and the page of one account has only its entry", async ({ page }) => {
+  await open(page, two, [...inNeed]);
+  await expect(needs(page)).toHaveText(["You are signed out of LinkedInalex-morganOpen account", "WhatsApp wants to confirm that it is you+1 415 555 0132Open account"]);
+  await page.goto("/activity/phone");
+  await enroll(page, [...inNeed]);
+  await running(page);
+  await expect(needs(page)).toHaveText(["WhatsApp wants to confirm that it is youOpen account"]);
+  await page.goto("/activity/consulting");
+  await enroll(page, [...inNeed]);
+  await running(page);
+  await expect(page.locator("[data-part=account]")).toHaveText("LinkedIn, alex-morgan-consulting");
+  await expect(needs(page)).toHaveCount(0);
+});
+
+test("no account is called signed out while the accounts do not load", async ({ page }) => {
+  await open(page, two, [{ ...main, state: "signedOut" }]);
+  await expect(needs(page)).toHaveText(["You are signed out of LinkedInOpen account"]);
+  await set(page, { accountsFailing: { _tag: "OutcomeUnknown" } });
+  await reread(page);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(needs(page)).toHaveCount(0);
+  await set(page, { accountsFailing: null });
+  await reread(page);
+  await expect(needs(page)).toHaveCount(1);
+});
+
 for (const width of [1120, 390]) {
   test(`a long page has no part outside a window of ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });
-    await open(page, { writes: [write("w-1", at(14, 12), "maybe_committed", { account: "consulting" })], changes: { alex: [limitChange("c-1", at(13, 58), 10, 20)] } }, [main, consulting]);
+    await open(page, { writes: [write("w-1", at(14, 12), "maybe_committed", { account: "consulting" })], changes: { alex: [limitChange("c-1", at(13, 58), 10, 20)] } }, [{ ...main, state: "checkpoint" }, consulting]);
     await details(page, "Used “Send message” on LinkedIn").click();
     await settle(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
     for (const row of await rows(page).all()) await expect(row).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("link", { name: "Open account: alex-morgan", exact: true })).toBeInViewport({ ratio: 1 });
   });
 }
