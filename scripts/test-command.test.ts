@@ -3,8 +3,10 @@ import { realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import manifest from "../package.json";
 
 const root = path.join(import.meta.dir, "..");
+const workspaces = manifest.workspaces.flatMap((pattern) => [...new Bun.Glob(`${pattern}/package.json`).scanSync({ cwd: root })].map((file) => path.dirname(file)));
 const directory = await mkdtemp(path.join(realpathSync.native(tmpdir()), "test-command-test-"));
 const beyondBunDefaultMs = 5_100;
 
@@ -31,4 +33,11 @@ describe("the root test command", () => {
   test("lets a caller's own timeout win", async () => {
     expect(await runRootTest("--timeout", "50", directory)).toEqual({ exitCode: 1, passed: "0", timedOut: true });
   });
+});
+
+test.each(workspaces)("the test command in %s runs the named file and fails with it", async (workspace) => {
+  const file = path.join(directory, `${workspace.replaceAll(/\W/gu, "-")}.test.ts`);
+  await Bun.write(file, 'import { expect, test } from "bun:test";\ntest("fails", () => expect(1).toBe(2));\n');
+  const child = Bun.spawnSync([process.execPath, "run", "test", file], { cwd: path.join(root, workspace), env: { ...process.env, BUN_OPTIONS: "", FORCE_COLOR: "0" }, timeout: 60_000, killSignal: "SIGKILL" });
+  expect({ exitCode: child.exitCode, failed: child.stderr.toString().match(/^ (\d+) fail$/m)?.[1] }).toEqual({ exitCode: 1, failed: "1" });
 });
