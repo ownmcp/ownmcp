@@ -11,7 +11,8 @@
       "../target/ownmcp-repair/repair.txt": "repair.txt",
       "../../../docs/guides/local.md": "guides/local.txt",
       "../../../docs/guides/leave-client.md": "guides/leave-client.txt",
-      "../../../docs/guides/start-fresh.md": "guides/start-fresh.txt"
+      "../../../docs/guides/start-fresh.md": "guides/start-fresh.txt",
+      "../../../docs/guides/signed-out.md": "guides/signed-out.txt"
     },
     "macOS": { "signingIdentity": "-", "hardenedRuntime": false },
     "linux": { "deb": { "desktopTemplate": "linux/main.desktop", "postRemoveScript": "linux/postrm", "depends": ["libayatana-appindicator3-1", "xvfb", "xauth", "openbox"] } },
