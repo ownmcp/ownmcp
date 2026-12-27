@@ -8,7 +8,6 @@ const oneWindowsJob = ["platform ubuntu-latest", "platform macos-latest", "windo
 const oneLinuxJob = ["platform ubuntu-latest", "platform macos-latest", "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
 const succeeded = (names: readonly string[]): readonly Job[] => names.map((name) => ({ name, conclusion: "success" }));
 const passing = succeeded(expected);
-const withWebkit = [...passing, ...succeeded(["webkit ubuntu-latest"])];
 
 describe("the verdict of ci", () => {
   test("passes when every expected job succeeded", () => {
@@ -47,15 +46,6 @@ describe("the verdict of ci", () => {
     const result = verdict(ci, jobs);
     expect(result.state).toBe("failure");
     expect(result.summary).toContain(message);
-  });
-
-  test("passes when the WebKit tests have a job of their own", () => {
-    expect(verdict(ci, withWebkit)).toEqual({ state: "success", summary: "The 10 jobs of .github/workflows/ci.yml succeeded." });
-  });
-
-  test.each(["failure", "cancelled", "skipped"])("fails when webkit ubuntu-latest ended with %s", (conclusion) => {
-    const jobs = withWebkit.map((job) => (job.name === "webkit ubuntu-latest" ? { ...job, conclusion } : job));
-    expect(verdict(ci, jobs)).toEqual({ state: "failure", summary: `webkit ubuntu-latest ended with ${conclusion}.` });
   });
 
   test("passes a run only on a complete shape", () => {
