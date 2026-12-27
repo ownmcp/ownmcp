@@ -230,7 +230,7 @@ describe("a daemon that starts over mirror stores", () => {
   test("keeps an account closed while no eraser is there for its stored class, opens the other one, and finishes the erase on the first start with that eraser", async () => {
     const root = await installation();
     expect((await prepared(root, "seed")).code).toBe(0);
-    await Effect.runPromise(Effect.scoped(Effect.flatMap(openFence(root, "retained"), (fence) => fence.intended("a", "g1", ["capture"]))).pipe(Effect.provide(servicesAt(root))));
+    await Effect.runPromise(Effect.scoped(Effect.flatMap(openFence(root, "retained"), (fence) => fence.intended("a", "g1", ["media"]))).pipe(Effect.provide(servicesAt(root))));
     const erased: string[] = [];
     const started = async (classes: ReadonlyArray<ClassEraser>) => {
       const daemonRun = await running(placeAt(root), classes);
@@ -240,8 +240,8 @@ describe("a daemon that starts over mirror stores", () => {
       await daemonRun.stop();
       return { ...seen, erased: [...erased], pending: (await pendingRows(root)).map(({ account, selection }) => [account, selection]) };
     };
-    expect([await started([]), await started([{ name: "capture", present: () => Effect.succeed(false), erase: ({ account }) => Effect.sync(() => erased.push(account)) }])]).toEqual([
-      { refused: ["a"], a: true, b: markerBody("b"), erased: [], pending: [["a", ["capture"]]] },
+    expect([await started([]), await started([{ name: "media", present: () => Effect.succeed(false), erase: ({ account }) => Effect.sync(() => erased.push(account)) }])]).toEqual([
+      { refused: ["a"], a: true, b: markerBody("b"), erased: [], pending: [["a", ["media"]]] },
       { refused: [], a: true, b: markerBody("b"), erased: ["a"], pending: [] },
     ]);
     expect(stores(root, "a").g1).toBe(true);
