@@ -235,6 +235,8 @@ test.describe("the resize close", () => {
 
 
 test.describe("the panel", () => {
+  test.use({ pageShadow: true });
+
   for (const width of [208, 288, 384]) {
     test(`the open panel starts right of a ${width} px sidebar and never covers it`, async ({ page }) => {
       const { edge, panel } = shell(page);
