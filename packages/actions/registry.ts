@@ -1,5 +1,6 @@
 import { DataDeletion, DataDeletionRequest } from "@ownmcp/contracts/account-data";
 import { AttemptId, AttemptRequest, AttemptState, IntentId, JournalStart, WriteList, WritePage, WriteState } from "@ownmcp/contracts/attempt";
+import { CaptureDelete, CaptureDeletion } from "@ownmcp/contracts/capture";
 import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp/contracts/connect";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
@@ -12,7 +13,7 @@ import { ReclaimReceipt, StorageChecked, StorageReclaim, StorageRenew, StorageRe
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 import { ConnectRequest, Connected, Detected, Disconnected, Setup, UndoRequest } from "./clients.ts";
-import { connectReport, deletionReport, integrationReport, renewalReport, undoReport } from "./reports.ts";
+import { captureReport, connectReport, deletionReport, integrationReport, renewalReport, undoReport } from "./reports.ts";
 
 export type EffectClass = "read" | "write";
 
@@ -376,7 +377,7 @@ export const accountConnect = action("account connect", {
 
 export const accountDeleteData = action("account delete-data", {
   description:
-    "Deletes stored data of one disconnected account by class and returns each class with its result. The class mirror is the stored content of the site with its search index and its key. The class browser is the browser folder of the account with its sign-in. A class that cannot be deleted yet is held with its cause. ownmcp tries it again every 30 seconds and at its next start. A class that still has data and was not named is retained: the account stays disconnected, and it cannot be connected while another class is held. Once nothing but held classes is left, the state is deleting: the account takes no call, no pause and no connection, and a new sign-in makes a new account. Once no class has data left, the state is erased, and the account leaves account list for good. The record of its writes, its grants, its limits and their history stay. A connected account is refused. Disconnect it first.",
+    "Deletes stored data of one disconnected account by class and returns each class with its result. The class mirror is the stored content of the site with its search index and its key. The class browser is the browser folder of the account with its sign-in. The class capture is every recording of the account. A class that cannot be deleted yet is held with its cause. ownmcp tries it again every 30 seconds and at its next start. A class that still has data and was not named is retained: the account stays disconnected, and it cannot be connected while another class is held. Once nothing but held classes is left, the state is deleting: the account takes no call, no pause and no connection, and a new sign-in makes a new account. Once no class has data left, the state is erased, and the account leaves account list for good. The record of its writes, its grants, its limits and their history stay. A connected account is refused. Disconnect it first.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -384,6 +385,18 @@ export const accountDeleteData = action("account delete-data", {
   success: DataDeletion,
   error: CatalogError,
   report: deletionReport,
+});
+
+export const captureDelete = action("capture delete", {
+  description:
+    "Deletes every recording of one account or of one site from this device, with the file and its key. It takes either account or site, where a site is the host that the recording was started for. Without both it changes nothing. A recording that runs for it ends. The deletion is erased, or held with its cause when a part cannot be deleted yet: ownmcp tries it again every 30 seconds and at its next start. When the browser and the messages of a disconnected account were deleted before, the account then leaves account list for good. Every answer returns the accounts and sites that have recordings, each with its bytes on the disk and whether ownmcp can open its file.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  payload: CaptureDelete,
+  success: CaptureDeletion,
+  error: CatalogError,
+  report: captureReport,
 });
 
 export const integrationList = action("integration list", {
@@ -572,7 +585,7 @@ export const activityList = action("activity list", {
 
 export const activityDevice = action("activity device", {
   description:
-    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, storage reclaim and storage renew with a store. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
+    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, capture delete with an account or a site, storage reclaim and storage renew with a store. For a site, capture delete has the target null. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -635,7 +648,7 @@ export const storageRenew = action("storage renew", {
   report: renewalReport,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 
@@ -648,6 +661,7 @@ export const nouns = {
   settings: "Shows and changes the settings of the app.",
   client: "Connects assistants and sets what each one can use.",
   account: "Lists the accounts on this device.",
+  capture: "Lists and deletes recordings of sites.",
   integration: "Lists the sites of this version and what each one can do.",
   attempt: "Shows what happened to an earlier write.",
   tool: "Runs a tool on one of the accounts.",

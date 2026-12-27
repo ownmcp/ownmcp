@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { RedactedJson } from "@ownmcp/core/redact";
 import { dataFile, libraryFile } from "@ownmcp/icu/build";
 import { Carrier, carrierAt } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, found, keyFor, layerFor, missing, ready, removal } from "@ownmcp/mirror/credential";
@@ -70,6 +71,12 @@ export const countedCarrier = () => {
 
 export const journalServicesAt = (root: string, carrier: Native = nativeCarrier, hold: Effect.Effect<void> = Effect.void) =>
   Layer.mergeAll(Layer.succeed(Carrier)(carrier), Layer.succeed(Credentials)(fileCredentials(root, hold)), Reactivity.layer);
+
+const waited: { readonly [key: string]: string } = { for: "load" };
+
+export const loaded = waited as RedactedJson;
+
+export const recordedSite = "site.example";
 
 export const servicesAt = (root: string, carrier: Native = nativeCarrier, hold: Effect.Effect<void> = Effect.void) => Layer.merge(journalServicesAt(root, carrier, hold), Layer.succeed(Unicode)(unicode));
 

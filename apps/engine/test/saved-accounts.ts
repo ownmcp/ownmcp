@@ -4,7 +4,7 @@ import type { DataClass } from "@ownmcp/contracts/account-data";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Journal } from "@ownmcp/core/journal";
 import { accountLayout, type ProcessTable } from "@ownmcp/browser/profile";
-import type { Fence, Person } from "@ownmcp/mirror/fence";
+import type { CaptureOwner, Fence, Person } from "@ownmcp/mirror/fence";
 import type { StoreState } from "@ownmcp/mirror/credential";
 import { Context, Duration, Effect, Exit, Layer, Logger, Result, Scope } from "effect";
 import { AccountData, HeldRetry, layerAccountData } from "../src/account-data.ts";
@@ -14,11 +14,12 @@ import { layerAccountRegistry, layerRegistered } from "../src/account-registry.t
 import { AccountTurns } from "../src/account-turns.ts";
 import { type AccountLimit, AccountRegistry, AccountSource } from "../src/accounts.ts";
 import { Mirror } from "../src/daemon.ts";
+import { Connects } from "../src/connect.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { DeviceJournal, DeviceStores, FenceStore } from "../src/platform.ts";
 import { layerSavedAccounts, type Prepared, SavedAccounts } from "../src/saved-accounts.ts";
-import { fileCredentials, keyFile, marker, markerBody, markerId, nativeCarrier } from "./mirror-start.ts";
+import { fileCredentials, keyFile, loaded, marker, markerBody, markerId, nativeCarrier } from "./mirror-start.ts";
 import { type FixtureOptions, integration, platformAt, scriptedLease } from "./platform-engine.ts";
 
 export type Seams = {
@@ -28,6 +29,7 @@ export type Seams = {
   readonly table?: ProcessTable;
   readonly retry?: Duration.Duration;
   readonly lease?: Layer.Layer<AccountLease, never, AccountSource | FenceStore>;
+  readonly repairs?: Connects["repairs"];
 };
 
 export const siteScope = { recipe: integration, origin: "https://site.example", selector: "/account/id", probe: "the probe of the site" };
@@ -41,6 +43,7 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
   const registry = Layer.effect(AccountRegistry)(Effect.map(AccountRegistry, seams.registry ?? ((held) => held))).pipe(Layer.provide(layerAccountRegistry(root)));
   const stores = Layer.effect(DeviceStores)(Effect.map(DeviceStores, seams.stores ?? ((held) => held)));
   const { lease } = scriptedLease(() => Effect.die(new Error("No account of this test calls its site.")));
+  const connects = Connects.defaultValue();
   const layer = layerAccountData.pipe(
     Layer.provideMerge(layerSavedAccounts(root, seams.table ?? noProcesses)),
     Layer.provideMerge(layerAccountTurns),
@@ -49,6 +52,7 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
     Layer.provideMerge(platformAt(root, seams.fixture).platform),
     Layer.provideMerge(registry),
     Layer.provideMerge(Layer.succeed(EraserTable)(seams.table ?? noProcesses)),
+    Layer.provideMerge(Layer.succeed(Connects)({ ...connects, repairs: seams.repairs ?? connects.repairs })),
     Layer.provideMerge(Layer.succeed(HeldRetry)(seams.retry ?? Duration.seconds(30))),
     Layer.provideMerge(Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))])),
   );
@@ -82,6 +86,16 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
       if (removals.length <= kept()) return;
     }
   };
+  const captures = async () => {
+    const state = await mirror();
+    if (state._tag !== "Started") throw new Error(`The mirror is ${state._tag}.`);
+    return state.captures;
+  };
+  const record = async (owner: CaptureOwner) => {
+    const { open } = await captures();
+    return run(Effect.scoped(Effect.flatMap(open(owner), (recording) => Effect.as(Effect.andThen(recording.action({ kind: "wait", target: loaded }), recording.end), recording.id))));
+  };
+  const recorded = async (owner: CaptureOwner) => (await run((await captures()).list(owner))).map(({ id }) => id);
   let closing: Promise<void> | undefined;
   const publish = (prepared: Prepared, subject: string, limit: AccountLimit = "several") => run(saved.publish(prepared, personOf(subject), limit));
   return {
@@ -89,6 +103,10 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
     run,
     saved,
     erase: (account: string, classes: ReadonlyArray<DataClass>) => run(Context.get(context, AccountData).erase(account, classes)),
+    record,
+    recorded,
+    eraseCaptures: (owner: CaptureOwner) => run(Context.get(context, AccountData).eraseCaptures(owner)),
+    captureOwners: () => run(Context.get(context, AccountData).captureOwners),
     journal: <A>(work: (journal: Journal) => Effect.Effect<A, unknown>) => run(Context.get(context, DeviceJournal).use(work)),
     registry: Context.get(context, AccountRegistry),
     turns: Context.get(context, AccountTurns),
@@ -144,6 +162,12 @@ export const storesIn = (root: string) => namesIn(mirrorLayout(root).root);
 export const filledStoresIn = (root: string) => storesIn(root).filter((account) => readdirSync(mirrorLayout(root).directoryOf(account), { recursive: true, withFileTypes: true }).some((entry) => entry.isFile()));
 
 export const keysIn = (root: string) => [...new Set(namesIn(path.join(root, "keys")).flatMap((name) => /^mirror-(.+)-[^-]+\.key$/.exec(name)?.[1] ?? []))].toSorted();
+
+const kinds = { Account: "account", Site: "site" } as const;
+
+export const recordingsIn = (root: string, tag: CaptureOwner["_tag"] = "Account") => namesIn(path.join(mirrorLayout(root).captures, kinds[tag]));
+
+export const recordingKeysIn = (root: string, tag: CaptureOwner["_tag"] = "Account") => namesIn(path.join(root, "keys", `capture-${kinds[tag]}`)).map((name) => name.replace(/-[^-]+\.key$/u, ""));
 
 export const inFenceFile = (root: string, text: string) => {
   const connection = nativeCarrier.openExisting(mirrorLayout(root).fence, new Uint8Array(readFileSync(keyFile(root, { purpose: "journal", account: "fence", generation: "0" }))));

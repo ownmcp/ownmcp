@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DateTime } from "effect";
-import { connectReport, deletionReport, integrationReport, renewalReport, undoReport } from "./reports.ts";
+import { captureReport, connectReport, deletionReport, integrationReport, renewalReport, undoReport } from "./reports.ts";
 
 const destination = "/home/ada/.claude.json";
 
@@ -168,7 +168,7 @@ describe("what the command line says about a deletion", () => {
         classes: [
           { name: "mirror", result: "erased" },
           { name: "browser", result: "held", cause: "inUse" },
-          { name: "capture", result: "retained" },
+          { name: "media", result: "retained" },
         ],
       }),
     ).toBe(
@@ -176,7 +176,7 @@ describe("what the command line says about a deletion", () => {
         "Deleted: the stored messages.",
         "Not deleted yet: the browser folder with its sign-in. Another program still uses it.",
         "OwnMCP tries again every 30 seconds and at its next start. Until then the account cannot be connected.",
-        "Still on this device: capture.",
+        "Still on this device: media.",
       ].join("\n\n"),
     );
   });
@@ -212,6 +212,33 @@ describe("what the command line says about a deletion", () => {
         ],
       }),
     ]).toEqual(["The account and its data are deleted from this device. A new sign-in adds a new account.", "Deleted: the browser folder with its sign-in.\n\nStill on this device: the stored messages."]);
+  });
+});
+
+describe("what the command line says about recordings", () => {
+  const owners = [
+    { account: "a1", bytes: 1025, opens: true },
+    { site: "shop.example:8443", bytes: 0, opens: false },
+  ];
+
+  test("lists who has some, names a file that does not open, and gives the command for each kind of owner", () => {
+    expect([captureReport({ deletion: null, owners }, {}), captureReport({ deletion: null, owners: [] }, {})]).toEqual([
+      [
+        "Recordings on this device:",
+        "  a1: 2 KB\n  shop.example:8443: 0 KB, and OwnMCP cannot open its file",
+        "To delete the recordings of one of them, run one of these commands with its name:",
+        "  ownmcp capture delete --account ACCOUNT\n  ownmcp capture delete --site SITE",
+      ].join("\n\n"),
+      "This device has no recordings.",
+    ]);
+  });
+
+  test("says that they are gone and whose are left, or why they are not and that nobody has to ask again", () => {
+    expect([captureReport({ deletion: { result: "erased" }, owners }, { site: "other.example" }), captureReport({ deletion: { result: "erased" }, owners: [] }, { account: "a1" }), captureReport({ deletion: { result: "held", cause: "locked" }, owners }, { account: "a1" })]).toEqual([
+      "This device has no recordings of other.example.\n\nIt still has recordings of:\n\n  a1: 2 KB\n  shop.example:8443: 0 KB, and OwnMCP cannot open its file",
+      "This device has no recordings of a1.",
+      "Not deleted yet: the recordings of a1. The keyring of this device is locked.\n\nOwnMCP tries again every 30 seconds and at its next start.",
+    ]);
   });
 });
 

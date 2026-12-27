@@ -27,7 +27,7 @@ export type Bytes = typeof Bytes.Type;
 
 // @public (undocumented)
 export const CategoryBytes: Schema.Struct<{
-    readonly category: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept"]>;
+    readonly category: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]>;
     readonly files: Schema.Int;
     readonly apparent: Schema.Union<readonly [Schema.Int, Schema.Struct<{
         readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
@@ -72,7 +72,7 @@ export const DestinationBytes: Schema.Struct<{
         readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
     }>]>;
     readonly categories: Schema.$Array<Schema.Struct<{
-        readonly category: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept"]>;
+        readonly category: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]>;
         readonly files: Schema.Int;
         readonly apparent: Schema.Union<readonly [Schema.Int, Schema.Struct<{
             readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
@@ -157,7 +157,7 @@ export const ShareBytes: Schema.Struct<{
 }>;
 
 // @public (undocumented)
-export const StorageCategory: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept"]>;
+export const StorageCategory: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]>;
 
 // @public (undocumented)
 export const StorageChecked: Schema.Struct<{
@@ -232,7 +232,7 @@ export const StorageShown: Schema.Struct<{
             readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
         }>]>;
         readonly categories: Schema.$Array<Schema.Struct<{
-            readonly category: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept"]>;
+            readonly category: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media", "kept", "capture"]>;
             readonly files: Schema.Int;
             readonly apparent: Schema.Union<readonly [Schema.Int, Schema.Struct<{
                 readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;

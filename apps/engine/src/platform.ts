@@ -10,10 +10,12 @@ import { MirrorAnswers, rowFenceOf } from "@ownmcp/core/mirror-answers";
 import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { Credentials, isMalformed, ready as keyringReady, removedWith, type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
-import type { Fence, Unnamed } from "@ownmcp/mirror/fence";
+import type { CaptureOwner, Fence, Unnamed } from "@ownmcp/mirror/fence";
 import { keyringLocked, StoreLocked as Lock } from "@ownmcp/mirror/gate";
 import type { FenceCheck, Verdict } from "@ownmcp/mirror/mirror";
 import { type StorageFull, storageFull } from "@ownmcp/mirror/storage-authority";
+import type { Captures, OwnerSummary } from "@ownmcp/mirror/capture";
+import type { ClassHeld } from "@ownmcp/mirror/erase";
 import { cannotOpen, creationLimitOf, diagnosed } from "@ownmcp/mirror/storage-limit";
 import { mirrorStore, StoreRefused } from "@ownmcp/mirror/store";
 import { UnicodeUnavailable } from "@ownmcp/mirror/unicode";
@@ -67,6 +69,10 @@ export class DeviceStores extends Context.Service<
     readonly retire: (account: string) => Effect.Effect<void>;
     readonly erase: (account: string, classes: ReadonlyArray<string>) => Effect.Effect<Omit<DataDeletion, "account">, CatalogError>;
     readonly finish: (account: string) => Effect.Effect<boolean, CatalogError>;
+    readonly captureOwners: Effect.Effect<ReadonlyArray<OwnerSummary>, CatalogError>;
+    readonly eraseCaptures: (owner: CaptureOwner) => Effect.Effect<ClassHeld["cause"] | undefined, CatalogError>;
+    readonly finishCaptures: Effect.Effect<boolean, CatalogError>;
+    readonly unfinishedCaptures: Effect.Effect<void>;
     readonly look: Effect.Effect<ReadonlyArray<SeenStore>>;
     readonly renew: (store: StoreName) => Effect.Effect<void, CatalogError>;
   }
@@ -395,7 +401,7 @@ export const layerPlatform = (place: MirrorPlace) =>
       const services = yield* Effect.cached(Scope.provide(Layer.build(place.journalServices), lifetime));
       let register: Mirror["Service"] | undefined;
       const inUse = Effect.gen(function* () {
-        return register === undefined || (yield* hasAccounts(registry)) || (yield* inRegister(yield* register.current));
+        return register === undefined || (yield* hasAccounts(registry, place.installation)) || (yield* inRegister(yield* register.current));
       });
       const journal = yield* deviceAt(journalOpener(place), journalFile(place.installation), services, inUse);
       const { device } = journal;
@@ -526,11 +532,13 @@ export const layerPlatform = (place: MirrorPlace) =>
         const barred = refused !== undefined || after.some(({ state }) => state === "locked");
         return yield* Effect.forEach([...after, yield* listSeen], (held) => Effect.map(renewedAts[held.store], (renewedAt) => ({ ...held, canRenew: held.canRenew && !barred, renewedAt })));
       });
-      const deleting = <A>({ handles, fence: register }: StartedMirror, use: (deletions: Deletions) => Effect.Effect<A, unknown>) =>
+      const deleting = <A>({ handles, fence: register, captures }: StartedMirror, use: (deletions: Deletions) => Effect.Effect<A, unknown>) =>
         Effect.catch(
-          Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry))),
+          Effect.flatMap(services, (context) => use(deletionsOf(handles, register, Context.get(context, Credentials), registry, captures))),
           refusedAs("the account register", fence),
         );
+      const inCaptures = <A>(none: A, use: (captures: Captures) => Effect.Effect<A, unknown>) =>
+        Effect.flatMap(mirror.current, (state) => (state._tag === "Absent" ? Effect.succeed(none) : Effect.flatMap(registerAlone, ({ captures }) => Effect.catch(use(captures), refusedAs("the account register", fence)))));
       const stores: DeviceStores["Service"] = {
         ensure,
         openRegister: Effect.asVoid(registerAlone),
@@ -556,6 +564,11 @@ export const layerPlatform = (place: MirrorPlace) =>
         retire: (account) => Effect.flatMap(running, Option.match({ onNone: () => Effect.void, onSome: ({ handles }) => handles.retire(account, "Disconnected") })),
         erase: (account, classes) => Effect.flatMap(registerAlone, (state) => deleting(state, ({ erase }) => erase(account, classes))),
         finish: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? deleting(state, ({ finish }) => finish(account)) : Effect.succeed(true))),
+        captureOwners: inCaptures<ReadonlyArray<OwnerSummary>>([], ({ owners }) => owners),
+        eraseCaptures: (owner) =>
+          inCaptures<ClassHeld["cause"] | undefined>(undefined, ({ erase }) => Effect.catch(Effect.as(erase(owner), undefined), (error) => (error._tag === "ClassHeld" ? Effect.succeed(error.cause) : Effect.fail(error)))),
+        finishCaptures: Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? Effect.catch(state.captures.finish, refusedAs("the account register", fence)) : Effect.succeed(true))),
+        unfinishedCaptures: Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? state.captures.unfinished : Effect.never)),
         look,
         renew: (store) =>
           store === "accounts" || store === "account_list"

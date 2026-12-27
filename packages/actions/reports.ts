@@ -1,3 +1,4 @@
+import type { CaptureDelete, CaptureDeletion, CaptureOwner } from "@ownmcp/contracts/capture";
 import type { ClassResult, DataDeletion, HeldCause } from "@ownmcp/contracts/account-data";
 import type { IntegrationList } from "@ownmcp/contracts/grant";
 import type { MissingStore, StorageRenewal, StoreContent, UsedLimit } from "@ownmcp/contracts/storage";
@@ -120,7 +121,7 @@ export const undoReport = (result: Disconnected, { client }: typeof UndoRequest.
   );
 };
 
-const dataNames: { readonly [name: string]: string } = { browser: "the browser folder with its sign-in", mirror: "the stored messages" };
+const dataNames: { readonly [name: string]: string } = { browser: "the browser folder with its sign-in", mirror: "the stored messages", capture: "the recordings" };
 
 const dataName = (name: string) => dataNames[name] ?? name;
 
@@ -147,6 +148,17 @@ export const deletionReport = ({ state, classes }: DataDeletion) => {
   const held = classes.flatMap((entry) => (entry.result === "held" ? [`Not deleted yet: ${heldName(entry)}. ${heldBecause[entry.cause]}`] : []));
   const next = state === "deleting" ? [`The account is being deleted. ${nextTry} A new sign-in adds a new account.`] : held.length === 0 ? [] : [`${nextTry} Until then the account cannot be connected.`];
   return paragraphs(...listed("Deleted", "erased"), ...held, ...next, ...listed("Still on this device", "retained"));
+};
+
+const ownerText = (owner: CaptureOwner) => `  ${"account" in owner ? owner.account : owner.site}: ${Math.ceil(owner.bytes / 1024)} KB${owner.opens ? "" : ", and OwnMCP cannot open its file"}`;
+
+const captureCommands = [["--account", "ACCOUNT"], ["--site", "SITE"]].map((owner) => `  ${commandLine(["ownmcp", "capture", "delete", ...owner])}`).join("\n");
+
+export const captureReport = ({ deletion, owners }: CaptureDeletion, { account, site }: CaptureDelete) => {
+  if (deletion === null) return owners.length === 0 ? "This device has no recordings." : paragraphs("Recordings on this device:", owners.map(ownerText).join("\n"), "To delete the recordings of one of them, run one of these commands with its name:", captureCommands);
+  const name = account ?? site ?? "";
+  if (deletion.result === "erased") return paragraphs(`This device has no recordings of ${name}.`, ...(owners.length === 0 ? [] : ["It still has recordings of:", owners.map(ownerText).join("\n")]));
+  return paragraphs(`Not deleted yet: the recordings of ${name}. ${heldBecause[deletion.cause]}`, nextTry);
 };
 
 export const integrationReport = ({ integrations }: IntegrationList) =>

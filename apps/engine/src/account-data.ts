@@ -1,5 +1,8 @@
 import type { DataClass, DataDeletion } from "@ownmcp/contracts/account-data";
 import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { OwnerSummary } from "@ownmcp/mirror/capture";
+import type { ClassHeld } from "@ownmcp/mirror/erase";
+import type { CaptureOwner } from "@ownmcp/mirror/fence";
 import type { Step } from "@ownmcp/core/account";
 import { Context, Duration, Effect, Latch, Layer } from "effect";
 import { AccountRegistry } from "./accounts.ts";
@@ -10,9 +13,13 @@ import { SavedAccounts } from "./saved-accounts.ts";
 
 type Answer = ({ readonly _tag: "Done" } & Omit<DataDeletion, "account">) | Extract<Step, { readonly _tag: "Refused" }> | { readonly _tag: "Absent" };
 
-export type AccountData = { readonly erase: (account: string, classes: ReadonlyArray<DataClass>, permitted?: Effect.Effect<void, CatalogError>) => Effect.Effect<Answer, CatalogError> };
+export type AccountData = {
+  readonly erase: (account: string, classes: ReadonlyArray<DataClass>, permitted?: Effect.Effect<void, CatalogError>) => Effect.Effect<Answer, CatalogError>;
+  readonly captureOwners: Effect.Effect<ReadonlyArray<OwnerSummary>, CatalogError>;
+  readonly eraseCaptures: (owner: CaptureOwner) => Effect.Effect<ClassHeld["cause"] | undefined, CatalogError>;
+};
 
-export const AccountData = Context.Reference<AccountData>("ownmcp/engine/AccountData", { defaultValue: () => ({ erase: () => Effect.fail({ _tag: "StoreRefused" }) }) });
+export const AccountData = Context.Reference<AccountData>("ownmcp/engine/AccountData", { defaultValue: () => ({ erase: () => Effect.fail({ _tag: "StoreRefused" }), captureOwners: Effect.fail({ _tag: "StoreRefused" }), eraseCaptures: () => Effect.fail({ _tag: "StoreRefused" }) }) });
 
 export const HeldRetry = Context.Reference<Duration.Duration>("ownmcp/engine/HeldRetry", { defaultValue: () => Duration.seconds(30) });
 
@@ -29,14 +36,15 @@ export const layerAccountData = Layer.effect(AccountData)(
     const unfinished = Effect.map(Effect.all([fence.use((register) => register.erasures), pending, registry.known]), ([asked, open, rows]) =>
       asked.filter((account) => open.some((row) => row.account === account) || rows.some((row) => row.account === account && isDisconnected(row))),
     );
-    const finished = (account: string) =>
-      Effect.catchCause(saved.inSettledTurn(account, Effect.uninterruptible(Effect.flatMap(connects.repairs(account), (repairs) => (repairs ? Effect.succeed(false) : stores.finish(account))))), () => Effect.succeed(false));
+    const finishing = (account: string) => Effect.flatMap(connects.repairs(account), (repairs) => (repairs ? Effect.succeed(false) : stores.finish(account)));
+    const finished = (account: string) => Effect.catchCause(saved.inSettledTurn(account, Effect.uninterruptible(finishing(account))), () => Effect.succeed(false));
     const retried = Effect.gen(function* () {
       yield* held.close;
+      const captures = yield* stores.finishCaptures;
       const ends = yield* Effect.forEach(yield* unfinished, finished);
-      if (ends.includes(false) || (yield* pending).length > 0) yield* held.open;
+      if (!captures || ends.includes(false) || (yield* pending).length > 0) yield* held.open;
     }).pipe(Effect.onError(() => held.open));
-    const round = Effect.andThen(Effect.andThen(held.await, Effect.sleep(every)), Effect.exit(retried));
+    const round = Effect.andThen(Effect.andThen(Effect.raceFirst(held.await, stores.unfinishedCaptures), Effect.sleep(every)), Effect.exit(retried));
     const opening = Effect.raceFirst(fence.opened, Effect.forever(Effect.andThen(Effect.sleep(every), Effect.exit(stores.resume))));
     yield* Effect.forkScoped(Effect.andThen(Effect.andThen(opening, held.open), Effect.forever(round)));
     const isKept = (account: string) => Effect.map(registry.known, (rows) => rows.some((row) => row.account === account && isConnected(row)));
@@ -55,7 +63,14 @@ export const layerAccountData = Layer.effect(AccountData)(
           }),
         ),
       );
+    const eraseCaptures = (owner: CaptureOwner) => {
+      const erasing = Effect.ensuring(stores.eraseCaptures(owner), held.open);
+      if (owner._tag === "Site") return Effect.uninterruptible(erasing);
+      return saved.inSettledTurn(owner.account, Effect.uninterruptible(Effect.tap(erasing, (cause) => (cause === undefined ? Effect.exit(finishing(owner.account)) : Effect.void))));
+    };
     return {
+      captureOwners: stores.captureOwners,
+      eraseCaptures,
       erase: (account, classes, permitted = Effect.void) =>
         Effect.gen(function* () {
           for (;;) {

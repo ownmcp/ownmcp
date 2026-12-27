@@ -19,10 +19,10 @@ export const isKnown = (bytes: Bytes): bytes is number => typeof bytes === "numb
 
 export const summed = (values: ReadonlyArray<Bytes>): Bytes => values.reduce<Bytes>((total, value) => (isKnown(total) ? (isKnown(value) ? total + value : value) : total), 0);
 
-export type Category = "database" | "wal" | "shm" | "journal" | "migrationCopy" | "stagedGeneration" | "selector" | "temporary" | "tombstone" | "unattributed" | "profile" | "staging" | "media" | "kept";
+export type Category = "database" | "wal" | "shm" | "journal" | "migrationCopy" | "stagedGeneration" | "selector" | "temporary" | "tombstone" | "unattributed" | "profile" | "staging" | "media" | "kept" | "capture";
 
 export type MirrorRoot = { readonly kind: "mirror"; readonly path: string; readonly storeName: string };
-export type PlainRoot = { readonly kind: "profile" | "staging" | "media" | "kept"; readonly path: string; readonly accounts?: ReadonlyMap<string, string>; readonly holds?: (name: string) => boolean };
+export type PlainRoot = { readonly kind: "profile" | "staging" | "media" | "kept" | "capture"; readonly path: string; readonly accounts?: ReadonlyMap<string, string>; readonly holds?: (name: string) => boolean };
 export type Root = MirrorRoot | PlainRoot;
 
 export interface Host {

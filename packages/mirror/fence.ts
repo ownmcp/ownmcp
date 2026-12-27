@@ -25,6 +25,13 @@ export const fenceMigrations = {
     for (const { account, scope } of yield* sql<{ readonly account: string; readonly scope: string }>`SELECT account, scope FROM identity`)
       yield* Option.match(decodeScope(scope), { onNone: () => Effect.void, onSome: ([, , , probe]) => Effect.asVoid(sql`INSERT INTO proof (account, probe) VALUES (${account}, ${probe})`) });
   }),
+  "0005_captures": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE capture (kind TEXT NOT NULL CHECK (kind IN ('account', 'site')), id TEXT NOT NULL, generation TEXT NOT NULL, site TEXT, state TEXT NOT NULL CHECK (state IN ('new', 'open', 'deleting')), PRIMARY KEY (kind, id, generation), CHECK ((kind = 'site') = (site IS NOT NULL)))`;
+    yield* sql`CREATE UNIQUE INDEX capture_kept ON capture (kind, id) WHERE state <> 'deleting'`;
+    yield* sql`CREATE UNIQUE INDEX capture_site ON capture (site) WHERE state <> 'deleting'`;
+    yield* sql`ALTER TABLE erasure ADD COLUMN requested TEXT`;
+  }),
 } satisfies Migrations;
 
 const Selection = Schema.fromJsonString(Schema.Array(Schema.String));
@@ -93,6 +100,12 @@ export interface Removal {
   readonly generation: string | null;
 }
 
+const CaptureRow = Schema.Struct({ kind: Schema.Literals(["account", "site"]), id: Schema.String, generation: Schema.String, site: Schema.NullOr(Schema.String), state: Schema.Literals(["new", "open", "deleting"]) });
+export type CaptureRow = typeof CaptureRow.Type;
+const decodeCapture = Schema.decodeUnknownSync(CaptureRow);
+
+export type CaptureOwner = { readonly _tag: "Account"; readonly account: string } | { readonly _tag: "Site"; readonly site: string };
+
 export type Unnamed = Removal & Brand.Brand<"Unnamed">;
 
 const unnamed = Brand.nominal<Unnamed>();
@@ -137,7 +150,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const erasures = Effect.map(sql<{ readonly account: string }>`SELECT DISTINCT account FROM erasure ORDER BY account`, (rows) => rows.map(({ account }) => account));
 
-  const selectionsOf = (account: string) => Effect.map(sql<{ readonly selection: string }>`SELECT selection FROM erasure WHERE account = ${account}`, (rows) => rows.map(({ selection }) => decodeSelection(selection)));
+  const requestsOf = (account: string) => Effect.map(sql<{ readonly requested: string }>`SELECT COALESCE(requested, selection) AS requested FROM erasure WHERE account = ${account}`, (rows) => rows.map(({ requested }) => decodeSelection(requested)));
 
   const erasing = (account: string) => Effect.map(pending, (rows) => rows.some((row) => row.account === account));
 
@@ -146,7 +159,8 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
       Effect.gen(function* () {
         const known = yield* erasure(account, generation);
         const wanted = [...new Set([...(known?.removed === null ? known.selection : []), ...selection])];
-        yield* sql`INSERT INTO erasure (account, generation, selection, removed) VALUES (${account}, ${generation}, ${encodeSelection(wanted)}, NULL) ON CONFLICT (account, generation) DO UPDATE SET selection = excluded.selection, removed = NULL`;
+        const requested = [...new Set([...(yield* requestsOf(account)).flat(), ...wanted])];
+        yield* sql`INSERT INTO erasure (account, generation, selection, requested, removed) VALUES (${account}, ${generation}, ${encodeSelection(wanted)}, ${encodeSelection(requested)}, NULL) ON CONFLICT (account, generation) DO UPDATE SET selection = excluded.selection, requested = excluded.requested, removed = NULL`;
         yield* sql`INSERT INTO lifetime (account, generation, epoch, state) VALUES (${account}, ${generation}, 1, 'fenced') ON CONFLICT (account) DO UPDATE SET state = 'fenced'`;
         return { account, generation, selection: wanted, removed: null } satisfies Erasure;
       }),
@@ -307,9 +321,36 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
       ([row]) => (row === undefined ? undefined : unnamed(row)),
     );
 
+  const captures = Effect.map(sql<object>`SELECT kind, id, generation, site, state FROM capture ORDER BY kind, id, generation`, (rows) => rows.map((row) => decodeCapture(row)));
+
+  const ownedBy = (owner: CaptureOwner) => (owner._tag === "Account" ? sql`kind = 'account' AND id = ${owner.account}` : sql`kind = 'site' AND site = ${owner.site}`);
+
+  const capturesOf = (owner: CaptureOwner) => Effect.map(sql<object>`SELECT kind, id, generation, site, state FROM capture WHERE ${ownedBy(owner)} ORDER BY generation`, (rows) => rows.map((row) => decodeCapture(row)));
+
+  const captureProposed = (owner: CaptureOwner, fresh: { readonly id: string; readonly generation: string }) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`UPDATE capture SET state = 'deleting' WHERE ${ownedBy(owner)} AND state = 'new'`;
+        const rows = yield* capturesOf(owner);
+        const kept = rows.find(({ state }) => state === "open");
+        if (kept !== undefined) return kept;
+        const row: CaptureRow = { ...(owner._tag === "Account" ? { kind: "account", id: owner.account, site: null } : { kind: "site", id: rows[0]?.id ?? fresh.id, site: owner.site }), generation: fresh.generation, state: "new" };
+        yield* sql`INSERT INTO capture (kind, id, generation, site, state) VALUES (${row.kind}, ${row.id}, ${row.generation}, ${row.site}, ${row.state})`;
+        return row;
+      }),
+    );
+
+  const captureOpened = ({ kind, id, generation }: CaptureRow) => Effect.asVoid(sql`UPDATE capture SET state = 'open' WHERE kind = ${kind} AND id = ${id} AND generation = ${generation} AND state = 'new'`);
+
+  const capturesDeleting = (owner: CaptureOwner) => Effect.asVoid(sql`UPDATE capture SET state = 'deleting' WHERE ${ownedBy(owner)}`);
+
+  const capturesAbandoned = Effect.asVoid(sql`UPDATE capture SET state = 'deleting' WHERE state = 'new'`);
+
+  const captureGone = ({ kind, id, generation }: CaptureRow) => Effect.asVoid(sql`DELETE FROM capture WHERE kind = ${kind} AND id = ${id} AND generation = ${generation}`);
+
   const removed = ({ folder }: Unnamed) => Effect.asVoid(sql`DELETE FROM removal WHERE folder = ${folder}`);
 
-  return { identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, selectionsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
+  return { captures, capturesOf, captureProposed, captureOpened, capturesDeleting, capturesAbandoned, captureGone, identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, requestsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;

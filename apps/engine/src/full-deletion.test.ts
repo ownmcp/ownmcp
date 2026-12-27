@@ -6,7 +6,7 @@ import { Duration, Effect } from "effect";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { holding, until } from "../test/registered-accounts.ts";
-import { connect, type Engine, engineAt, filledStoresIn, foldersIn, keysIn, type Seams, signedInAs } from "../test/saved-accounts.ts";
+import { connect, type Engine, engineAt, filledStoresIn, foldersIn, keysIn, recordingKeysIn, recordingsIn, type Seams, signedInAs } from "../test/saved-accounts.ts";
 import type { AccountRegistry } from "./accounts.ts";
 
 const closers: Array<() => Promise<unknown>> = [];
@@ -19,7 +19,9 @@ const retry = Duration.millis(20);
 
 const both = ["browser", "mirror"] as const;
 
-const isThere = (root: string, account: string) => ({ browser: foldersIn(root).includes(account), mirror: filledStoresIn(root).includes(account) || keysIn(root).includes(account) });
+const every = [...both, "capture"] as const;
+
+const isThere = (root: string, account: string) => ({ capture: recordingsIn(root).includes(account) || recordingKeysIn(root).includes(account), browser: foldersIn(root).includes(account), mirror: filledStoresIn(root).includes(account) || keysIn(root).includes(account) });
 
 type There = ReturnType<typeof isThere>;
 
@@ -34,13 +36,14 @@ const answerOf = async (engine: Engine, account: string, classes: ReadonlyArray<
   return { said: `${answer.state} (${answer.classes.map(({ name, result }) => `${name} ${result}`).join(", ")})`, erased: answer.classes.flatMap(({ name, result }) => (result === "erased" ? [name] : [])), done: true };
 };
 
-const isTrue = ({ said, erased, done }: Answer, there: There) => (done ? both.every((name) => !erased.includes(name) || !there[name]) : said !== "NotSaved" || (there.browser && there.mirror));
+const isTrue = ({ said, erased, done }: Answer, there: There) => (done ? every.every((name) => !erased.includes(name) || !there[name]) : said !== "NotSaved" || (there.browser && there.mirror));
 
-const startedIn = async (root: string, seams: Seams) => {
+const startedIn = async (root: string, seams: Seams, records = false) => {
   symlinkSync(scratch("full-keys"), path.join(root, "keys"), "junction");
   const engine = await engineAt(root, seams);
   closers.push(engine.close);
   const [account, other] = [await connect(root, engine, "alice"), await connect(root, engine, "bob")];
+  if (records) await engine.record({ _tag: "Account", account });
   await engine.disconnect(account);
   return { engine, account, other };
 };
@@ -58,6 +61,8 @@ type State = Awaited<ReturnType<typeof stateIn>>;
 
 const deletions: ReadonlyArray<readonly [string, ReadonlyArray<DataClass>, State]> = [
   ["of all data", both, "Erased"],
+  ["of all data with recordings", every, "Erased"],
+  ["of the recordings", ["capture"], "Disconnected"],
   ["of the browser data", ["browser"], "Disconnected"],
   ["of the messages", ["mirror"], "Disconnected"],
 ];
@@ -66,7 +71,7 @@ const deletedAtWrite = (count: number, classes: ReadonlyArray<DataClass>, state:
   onDisk("full-delete", async (disk) => {
     const { root } = disk;
     const seams: Seams = { fixture: { carrier: disk.carrier }, ...(ending === "the same call" ? {} : { retry }) };
-    const { engine: first, account, other } = await startedIn(root, seams);
+    const { engine: first, account, other } = await startedIn(root, seams, classes.includes("capture"));
     disk.fillAtWrite(count);
     const answer = await answerOf(first, account, classes);
     const there = isThere(root, account);
@@ -97,12 +102,12 @@ describe("the deletion of the data of an account", () => {
         steps.push(step);
       }
       console.log(`The disk got full at ${steps.length} writes of a deletion ${what}, which ends by ${ending}:`);
-      for (const { count, answer, there, listed, again, over, end } of steps) console.log(`  write ${count}: ${answer.said}; left ${both.filter((name) => there[name]).join(" and ") || "nothing"}, listed ${listed}${again === undefined ? "" : `; the same call then ${again}`}; ${over ? "over" : "NOT over"}: ${JSON.stringify(end)}`);
+      for (const { count, answer, there, listed, again, over, end } of steps) console.log(`  write ${count}: ${answer.said}; left ${every.filter((name) => there[name]).join(" and ") || "nothing"}, listed ${listed}${again === undefined ? "" : `; the same call then ${again}`}; ${over ? "over" : "NOT over"}: ${JSON.stringify(end)}`);
       expect(steps.filter(({ answer, there }) => !isTrue(answer, there)).map(({ count, answer, there }) => ({ count, answer, there }))).toEqual([]);
       expect(steps.filter(({ answer, there }) => !answer.done && classes.some((name) => !there[name]))).toEqual([]);
       expect(steps.filter(({ answer, listed }) => answer.said.startsWith("erased") && listed !== "Erased")).toEqual([]);
       expect(steps.map(({ over, end }) => ({ over, state: end.state, there: end.there, pending: end.pending, other: end.other }))).toEqual(
-        steps.map(() => ({ over: true, state, there: { browser: !classes.includes("browser"), mirror: !classes.includes("mirror") }, pending: [], other: ["Active", "bob"] })),
+        steps.map(() => ({ over: true, state, there: { capture: false, browser: !classes.includes("browser"), mirror: !classes.includes("mirror") }, pending: [], other: ["Active", "bob"] })),
       );
       expect(steps.length).toBeGreaterThan(0);
     },
@@ -129,6 +134,6 @@ describe("the deletion of the data of an account", () => {
     const again = await answerOf(engine, account, both);
     const end = await endIn(root, engine, account, other);
     console.log(`The list was held at ${step}: ${answer.said}; left ${both.filter((name) => there[name]).join(" and ") || "nothing"}, listed ${listed}; the same call then ${again.said}: ${JSON.stringify(end)}`);
-    expect({ right: isTrue(answer, there), state: end.state, there: end.there, pending: end.pending, other: end.other }).toEqual({ right: true, state: "Erased", there: { browser: false, mirror: false }, pending: [], other: ["Active", "bob"] });
+    expect({ right: isTrue(answer, there), state: end.state, there: end.there, pending: end.pending, other: end.other }).toEqual({ right: true, state: "Erased", there: { capture: false, browser: false, mirror: false }, pending: [], other: ["Active", "bob"] });
   }, 60_000);
 });

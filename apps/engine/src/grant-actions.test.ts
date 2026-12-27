@@ -50,15 +50,33 @@ const knownAs = (present: ReadonlyArray<Resource & { readonly kind: "account" }>
   return Layer.succeed(Installed)({ known, ever: known, integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }), formerly: (named) => Option.some({ name: fixtureRecipe.document.name, tools: toolsOf(named, fixtureRecipe) }), usable: () => [], withoutAccounts: () => [] });
 };
 
-test("the deletion of saved data is denied to an assistant with read and write on the account, also when its call reaches the handler", async () => {
+test("the deletion of saved data and of recordings, and the list of who has some, are denied to an assistant with read and write on the account, also when its call reaches the handler", async () => {
   const held = { kind: "account", account: "a1", integration: "site" } as const;
   const asked: Array<string> = [];
-  const erasing = Layer.succeed(AccountData)({ erase: (account) => Effect.sync(() => (asked.push(account), { _tag: "Done" as const, state: "erased" as const, classes: [] })) });
+  const erasing = Layer.succeed(AccountData)({
+    erase: (account) => Effect.sync(() => (asked.push(account), { _tag: "Done" as const, state: "erased" as const, classes: [] })),
+    captureOwners: Effect.succeed([]),
+    eraseCaptures: (owned) => Effect.sync(() => void asked.push(owned._tag === "Site" ? owned.site : owned.account)),
+  });
   const deletedBy = (caller: ActionCaller) =>
     served(store(), caller, Layer.mergeAll(layerNoPlatform, knownAs([], [held]), erasing), (client) =>
       Effect.andThen(regranted(grantOf("default", "readWrite")), Effect.map(Effect.result(client["account delete-data"]({ account: held.account, classes: ["mirror"] })), outcome)),
     );
-  expect({ assistant: await deletedBy(actingAs("default")), asked: [...asked], owner: await deletedBy(owner) }).toEqual({ assistant: "GrantDenied", asked: [], owner: { account: "a1", state: "erased", classes: [] } });
+  const recordingsBy = (caller: ActionCaller, input: { readonly account?: string; readonly site?: string }) =>
+    served(store(), caller, Layer.mergeAll(layerNoPlatform, knownAs([], [held]), erasing), (client) => Effect.andThen(regranted(grantOf("default", "readWrite")), Effect.map(Effect.result(client["capture delete"](input)), outcome)));
+  const inputs = [{}, { account: held.account }, { site: "shop.example" }];
+  const assistant: Array<unknown> = [await deletedBy(actingAs("default"))];
+  for (const input of inputs) assistant.push(await recordingsBy(actingAs("default"), input));
+  const before = [...asked];
+  const byOwner = [];
+  for (const input of inputs) byOwner.push(await recordingsBy(owner, input));
+  expect({ assistant, before, owner: await deletedBy(owner), byOwner, asked }).toEqual({
+    assistant: inputs.map(() => "GrantDenied").concat("GrantDenied"),
+    before: [],
+    owner: { account: "a1", state: "erased", classes: [] },
+    byOwner: [{ deletion: null, owners: [] }, { deletion: { result: "erased" }, owners: [] }, { deletion: { result: "erased" }, owners: [] }],
+    asked: ["a1", "shop.example", "a1"],
+  });
 });
 
 describe("client grant", () => {
