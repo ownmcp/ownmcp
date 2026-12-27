@@ -5,6 +5,7 @@
   "license": "Elastic-2.0",
   "type": "module",
   "scripts": {
+    "test": "bun test --timeout 60000",
     "dev": "vite",
     "build": "vite build",
     "build:gate": "vite build --mode gate",

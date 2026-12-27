@@ -64,7 +64,7 @@ const wanted = async (get: Get, repo: string, run: unknown): Promise<boolean> =>
   return field(field(run, "head_repository"), "full_name") !== repo || (Array.isArray(open) && open.some((pull) => field(field(pull, "head"), "sha") === head));
 };
 
-export type Verdict = "rerun" | "kept" | "rerun already" | "replaced" | "given up" | "behind a train";
+export type Verdict = "rerun" | "kept" | "rerun already" | "replaced" | "given up" | "behind a train" | "left to its starter";
 
 type Depot = { readonly get: Get; readonly post: Post; readonly repo: string };
 
@@ -73,9 +73,10 @@ export const retry = async ({ get, post, repo, run }: Depot & { readonly run: Ru
   const { body: current } = await get(`repos/${repo}/actions/runs/${run.id}`);
   if (field(current, "run_attempt") !== run.attempt) return "rerun already";
   if (!(await wanted(get, repo, current))) return "replaced";
-  const nightly = field(current, "event") === "schedule";
+  const event = field(current, "event");
+  const nightly = event === "schedule";
   if (run.attempt >= (nightly ? nightlyAttempts : attempts)) return "given up";
-  if (nightly && (await trainRuns(get, repo))) return "behind a train";
+  if ((nightly || event === "workflow_dispatch") && (await trainRuns(get, repo))) return nightly ? "behind a train" : "left to its starter";
   await post(`repos/${repo}/actions/runs/${run.id}/rerun-failed-jobs`, {});
   return "rerun";
 };
@@ -103,6 +104,7 @@ const outcome: Readonly<Record<Verdict, (run: Run) => string>> = {
   replaced: ({ id }) => `Run ${id} lost only jobs that no hosted runner acquired, and a newer commit or a newer nightly run has replaced it.`,
   "given up": ({ id, attempt }) => `Run ${id} lost only jobs that no hosted runner acquired, and it had ${attempt} attempts.`,
   "behind a train": ({ id }) => `Run ${id} lost only jobs that no hosted runner acquired; it waits until no open train runs.`,
+  "left to its starter": ({ id }) => `Run ${id} was started by hand and lost only jobs that no hosted runner acquired. An open train needs the runners, so start its failed jobs again by hand after the train.`,
 };
 
 if (import.meta.main) {
