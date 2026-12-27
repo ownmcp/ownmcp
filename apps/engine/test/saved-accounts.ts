@@ -14,6 +14,7 @@ import { layerAccountRegistry, layerRegistered } from "../src/account-registry.t
 import { AccountTurns } from "../src/account-turns.ts";
 import { type AccountLimit, AccountRegistry, AccountSource } from "../src/accounts.ts";
 import { Mirror } from "../src/daemon.ts";
+import { Connects } from "../src/connect.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { DeviceJournal, DeviceStores, FenceStore } from "../src/platform.ts";
@@ -28,6 +29,7 @@ export type Seams = {
   readonly table?: ProcessTable;
   readonly retry?: Duration.Duration;
   readonly lease?: Layer.Layer<AccountLease, never, AccountSource | FenceStore>;
+  readonly repairs?: Connects["repairs"];
 };
 
 export const siteScope = { recipe: integration, origin: "https://site.example", selector: "/account/id", probe: "the probe of the site" };
@@ -41,6 +43,7 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
   const registry = Layer.effect(AccountRegistry)(Effect.map(AccountRegistry, seams.registry ?? ((held) => held))).pipe(Layer.provide(layerAccountRegistry(root)));
   const stores = Layer.effect(DeviceStores)(Effect.map(DeviceStores, seams.stores ?? ((held) => held)));
   const { lease } = scriptedLease(() => Effect.die(new Error("No account of this test calls its site.")));
+  const connects = Connects.defaultValue();
   const layer = layerAccountData.pipe(
     Layer.provideMerge(layerSavedAccounts(root, seams.table ?? noProcesses)),
     Layer.provideMerge(layerAccountTurns),
@@ -49,6 +52,7 @@ export const engineAt = async (root: string, seams: Seams = {}) => {
     Layer.provideMerge(platformAt(root, seams.fixture).platform),
     Layer.provideMerge(registry),
     Layer.provideMerge(Layer.succeed(EraserTable)(seams.table ?? noProcesses)),
+    Layer.provideMerge(Layer.succeed(Connects)({ ...connects, repairs: seams.repairs ?? connects.repairs })),
     Layer.provideMerge(Layer.succeed(HeldRetry)(seams.retry ?? Duration.seconds(30))),
     Layer.provideMerge(Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))])),
   );

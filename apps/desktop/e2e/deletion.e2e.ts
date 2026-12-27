@@ -370,6 +370,19 @@ test.describe("one click", () => {
     });
   }
 
+  test("on a new try shows recordings while nobody can tell yet whether the account has some", async ({ page }) => {
+    await page.goto("/accounts/linkedin-1");
+    await enroll(page, [alex("deleting")]);
+    await set(page, { holding: ["capture delete", "account delete-data"] });
+    await running(page);
+    const { again, data } = view(page);
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await again.click();
+    await expect(data).toContainText("Saved messages and profilesDeletingSign-in and browserDeletingRecordingsDeleting");
+    await release(page);
+    expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
+  });
+
   test("on a disconnected account only deletes", async ({ page }) => {
     const { confirm, gone } = await ask(page, "disconnected");
     await confirm.click();

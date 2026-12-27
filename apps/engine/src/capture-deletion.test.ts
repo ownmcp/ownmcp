@@ -170,6 +170,23 @@ describe("the recordings of an account", () => {
     });
   }
 
+  test("end the account only after a sign-in that is open for it", async () => {
+    const root = scratch("capture-signing-in");
+    const signIn = { open: false };
+    const engine = await started(root, { retry, repairs: () => Effect.sync(() => signIn.open) });
+    const account = await connect(root, engine, "alice");
+    await engine.record(ownedBy(account));
+    await engine.disconnect(account);
+    for (const name of [mirrorClass, browserClass] as const) await engine.erase(account, [name]);
+    signIn.open = true;
+    const cause = await engine.eraseCaptures(ownedBy(account));
+    await Bun.sleep(5 * Duration.toMillis(retry));
+    const during = await stateIn(engine, account);
+    signIn.open = false;
+    const ended = await until(async () => (await stateIn(engine, account)) === "Erased");
+    expect({ cause, during, ended, gone: allGone(root) }).toEqual({ cause: undefined, during: "Disconnected", ended: true, gone: true });
+  });
+
   test.skipIf(onVolume).each([1, 2, 3, 4, 5])("end the account by themselves once there is room, when the disk gets full at write %i of their deletion", async (count) => {
     await onDisk("capture-full-end", async (disk) => {
       const engine = await engineAt(disk.root, { fixture: { carrier: disk.carrier }, retry });
@@ -177,6 +194,7 @@ describe("the recordings of an account", () => {
       await engine.record(ownedBy(account));
       await engine.disconnect(account);
       for (const name of [browserClass, mirrorClass] as const) await engine.erase(account, [name]);
+      await Bun.sleep(5 * Duration.toMillis(retry));
       disk.fillAtWrite(count);
       const answer = await engine.eraseCaptures(ownedBy(account)).catch(({ _tag }: { readonly _tag: string }) => _tag);
       disk.free();
