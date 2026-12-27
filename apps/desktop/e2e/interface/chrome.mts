@@ -1,9 +1,11 @@
+import path from "node:path";
 import { Clock, Effect } from "effect";
 import { fixedPorts } from "../../../../fixtures/site/site.ts";
 import { chromeBrowser, type ConnectOptions } from "../../../engine/test/connect-engine.ts";
 import { behindFront, type Front } from "../../../engine/test/fixture/harness.ts";
 import { closeByPerson, evaluateIn, settles, signedInAs } from "../../../engine/test/fixture/person.ts";
 import { watching } from "../../../engine/test/platform-engine.ts";
+import { canonical, processTable, profilesOf } from "../../../../packages/browser/processes.ts";
 import type { Person } from "./start.ts";
 
 const clockAhead = () => {
@@ -21,6 +23,12 @@ const clockAhead = () => {
     sleep: (duration) => real.sleep(duration),
   };
   return { clock, pass: (seconds: number) => void (ahead += seconds * 1_000) };
+};
+
+export const chromesIn = async (root: string) => {
+  const inside = canonical(process.platform, root) + path.sep;
+  const rows = await Effect.runPromise(processTable());
+  return rows.filter((row) => !row.zombie && row.args?.some((arg) => arg.startsWith("--type=")) === false && profilesOf(process.platform, row)?.some((profile) => canonical(process.platform, profile).startsWith(inside))).length;
 };
 
 const siteOrigin = `http://127.0.0.1:${fixedPorts.origin}`;
