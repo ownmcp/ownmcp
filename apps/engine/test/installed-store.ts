@@ -35,6 +35,11 @@ const environment = (): Environment => ({
   OWNMCP_PROBE: "1",
 });
 
+const onWorkspaceVolume = (): Environment => {
+  const directory = process.env["RUNNER_TEMP"];
+  return process.platform === "win32" && directory !== undefined ? { TEMP: directory, TMP: directory } : {};
+};
+
 const digestOf = (file: string) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
 const same = (left: string, right: string) =>
@@ -213,6 +218,21 @@ const positive = async (target: Target, record: string, output: string | undefin
   });
 };
 
+const failureLimits = { tests: 10, characters: 3_000 };
+
+const failedTests = (output: string) => {
+  const lines = output.split(/\r?\n/u);
+  const failed = [...new Set(lines.filter((line) => line.startsWith("(fail) ")))].slice(0, failureLimits.tests);
+  if (failed.length === 0) return output.trim().slice(-failureLimits.characters);
+  return failed
+    .map((line) => {
+      const before = lines.slice(0, lines.indexOf(line));
+      const from = before.findLastIndex((entry) => /^(?:\((?:pass|fail|skip|todo)\) |::(?:end)?group::)/u.test(entry));
+      return `${line}\n${before.slice(from + 1).join("\n").trim().slice(0, failureLimits.characters)}`;
+    })
+    .join("\n");
+};
+
 const repository = path.join(import.meta.dir, "..", "..", "..");
 
 const mirror = async (target: Target, record: string) => {
@@ -222,11 +242,12 @@ const mirror = async (target: Target, record: string) => {
     const aside = `${built}.aside`;
     fs.renameSync(built, aside);
     try {
-      const ran = await run([process.execPath, "test", "--timeout", "60000", "packages/mirror"], { cwd: repository, env: { ...environment(), OWNMCP_TEST_ADDON: target.addon }, timeoutMs: 900_000 });
+      const ran = await run([process.execPath, "test", "--timeout", "60000", "packages/mirror"], { cwd: repository, env: { ...environment(), ...onWorkspaceVolume(), OWNMCP_TEST_ADDON: target.addon }, timeoutMs: 900_000 });
       const carriers = [...new Set(ran.stderr.split(/\r?\n/u).flatMap((line) => /^mirror carrier (.+)$/u.exec(line)?.[1] ?? []))];
       const digest = fs.existsSync(target.addon) ? digestOf(target.addon) : "absent";
       const summary = ran.stderr.trim().split(/\r?\n/u).slice(-4).join(" | ");
-      return verdict(ran.exitCode === 0 && carriers.length === 1 && same(carriers[0] ?? "", target.addon) && digest === sha256, `exit ${ran.exitCode}, carriers ${JSON.stringify(carriers)}, digest ${digest}, recorded ${sha256}, ${summary}`);
+      const failures = ran.exitCode === 0 ? "" : `\n${failedTests(ran.stderr)}`;
+      return verdict(ran.exitCode === 0 && carriers.length === 1 && same(carriers[0] ?? "", target.addon) && digest === sha256, `exit ${ran.exitCode}, carriers ${JSON.stringify(carriers)}, digest ${digest}, recorded ${sha256}, ${summary}${failures}`);
     } finally {
       fs.renameSync(aside, built);
     }
