@@ -224,7 +224,7 @@ describe("the policy of a caller", () => {
     expect(observed).toEqual([shut, shut, open, open]);
   });
 
-  test("P11: a registration reads and writes nothing, leaves no claim and is no caller of the device's actions", async () => {
+  test("P11: a registration that no store holds reads and writes nothing and leaves no claim, and is a caller of the device's actions", async () => {
     const observed = await policed({ caller: registration }, ({ call, journal, origin }) =>
       Effect.gen(function* () {
         const outcomes = [yield* call("message_send", { text: "hello", intentId: "i" }), yield* call("conversation_read", {})];
@@ -233,7 +233,7 @@ describe("the policy of a caller", () => {
     );
     const bound: Context.Service.Shape<typeof Principal> = JSON.parse(JSON.stringify(registration));
     const acting = Result.match(await Effect.runPromise(Effect.result(Effect.provideService(actionCaller, Principal, bound))), { onFailure: ({ _tag }) => _tag, onSuccess: ({ _tag }) => _tag });
-    expect({ ...observed, acting }).toEqual({ outcomes: [{ error: "GrantDenied" }, { error: "GrantDenied" }], claims: [], sent: 0, acting: "GrantDenied" });
+    expect({ ...observed, acting }).toEqual({ outcomes: [{ error: "GrantDenied" }, { error: "GrantDenied" }], claims: [], sent: 0, acting: "Registration" });
   });
 
   test("P2: refuses a forged caller tag and leaves no claim when it dispatches", async () => {

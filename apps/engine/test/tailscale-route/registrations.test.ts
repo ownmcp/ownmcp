@@ -1,0 +1,330 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import type { Grant, GrantSave, Level } from "@ownmcp/contracts/grant";
+import { authorize, type CurrentTool, type Resource } from "@ownmcp/core/grant";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope } from "effect";
+import { connected } from "../actions-client.ts";
+import { accountsOf, layerNoPlatform } from "../admission-seams.ts";
+import { noEdit } from "../grants.ts";
+import { type CommitFailure, enrolmentOf, type FixtureOptions, fixtureRecipe, scriptedLease, sourceWith } from "../platform-engine.ts";
+import { scratch } from "../harness.ts";
+import { absentShell } from "../stand-in-registry.ts";
+import { Installed, type Known, toolsOf } from "../../src/accounts.ts";
+import { layerActionsFor } from "../../src/actions.ts";
+import { installationIn } from "../../src/clients/installation.ts";
+import { platformOf } from "../../src/engine.ts";
+import { Accounts, PlatformTools } from "../../src/admission.ts";
+import { fencedFor } from "../../src/policy.ts";
+import { type ActionCaller, actingAs, type Caller, closedGrant, freshGrant, Principal, stdio, tailscale } from "../../src/profiles.ts";
+import { type RegistrationEntry, Registrations } from "../../src/registrations.ts";
+import { authorizedAmong } from "../../src/settings-actions.ts";
+import { ShellControl } from "../../src/supervised.ts";
+import { IssuerStore } from "../../src/tailscale-route/issuer/issuer.ts";
+import { closeRoutes, onEnd, registrations, within } from "./harness.ts";
+import { accessOf, binding, issuedBy, issuerAt, moving, nameOf, refreshOf, secrets } from "./issuer.ts";
+
+afterEach(closeRoutes);
+
+const account: Resource = { kind: "account", account: "a", integration: "site" };
+
+const other: Resource = { kind: "account", account: "b", integration: "site" };
+
+const tools: ReadonlyArray<CurrentTool> = [{ name: "site_send", effect: "write", integration: "site" }];
+
+const inventory = Effect.succeed({ resources: [account, other], tools, unseen: [], absent: [], uninstalled: [] });
+
+const platform = Layer.mergeAll(accountsOf([account, other]), Layer.succeed(PlatformTools)({ current: Effect.succeed(tools) }));
+
+const callerOf = (name: "A" | "B") => ({ _tag: "Registration", ...registrations[name] }) as const;
+
+const engineAt = async (options: FixtureOptions = {}) => {
+  const root = scratch("issuer");
+  const file = path.join(root, "profiles.json");
+  fs.writeFileSync(file, JSON.stringify({ profiles: [{ id: "default", desktopControl: true }], grants: [freshGrant(stdio("default"))] }));
+  const { lease } = scriptedLease(() => Effect.die(new Error("No test here reaches a site.")));
+  const { promise, resolve } = Promise.withResolvers<Context.Context<Layer.Success<ReturnType<typeof platformOf>>>>();
+  const store = await issuerAt(root, options, moving(), (place) =>
+    Effect.gen(function* () {
+      const engine = yield* Effect.orDie(Layer.build(platformOf(place, installationIn(root), enrolmentOf(sourceWith([]), lease), () => Effect.void)));
+      resolve(Context.merge(engine, yield* Layer.build(platform)));
+      return Context.get(engine, IssuerStore);
+    }),
+  );
+  const context = await promise;
+  const within = <A, E>(effect: Effect.Effect<A, E, Accounts | PlatformTools>) => Effect.runPromise(Effect.provideContext(effect, context));
+  await store.open("A");
+  const held = Context.get(context, Registrations);
+  const writes = (caller: Caller, use: Effect.Effect<void> = Effect.void) =>
+    within(
+      Effect.flatMap(fencedFor(caller), (fenced) =>
+        Effect.result(fenced((current) => Effect.andThen(use, Effect.map(Effect.fromResult(authorize(current, { tool: "site_send", account: "a" })), () => "allowed" as const)))),
+      ),
+    ).then(Result.match({ onFailure: ({ _tag }) => _tag, onSuccess: (answer) => answer }));
+  const handoff = async (caller: Caller) => {
+    const [reached, released] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
+    const answer = writes(caller, Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(released)));
+    await Effect.runPromise(Deferred.await(reached));
+    return { answer, release: () => void Deferred.doneUnsafe(released, Exit.void) };
+  };
+  const levelled = (level: Level, fields: Partial<Grant> = {}): Grant => ({ ...freshGrant(tailscale(registrations.A)), selection: { kind: "allAccounts", defaultLevel: level }, ...fields });
+  const saveOf = (grant: Grant, expectedRevision: string): GrantSave => ({ grant, expectedRevision, edit: noEdit });
+  const save = async (grant: Grant) => {
+    const { revision } = await store.run(held.access(registrations.A));
+    return store.run(Effect.result(held.save(registrations.A, saveOf(grant, revision), inventory)));
+  };
+  return { ...store, file, context, held, writes, handoff, levelled, saveOf, save };
+};
+
+describe("a change of the rights beside a call that is handed off", () => {
+  test("a change to no access waits for the handoff, and the next call is refused", async () => {
+    const { handoff, levelled, save, writes } = await engineAt();
+    const { answer, release } = await handoff(callerOf("A"));
+    let isSaved = false;
+    const entries = [account, other].map(({ integration }, index) => ({ kind: "account" as const, account: index === 0 ? "a" : "b", integration, level: "none" as const, exceptions: [] }));
+    const saving = save(levelled("none", { entries })).then((saved) => {
+      isSaved = true;
+      return saved;
+    });
+    await Bun.sleep(100);
+    const during = isSaved;
+    release();
+    expect({ during, held: await within(answer), saved: Result.isSuccess(await within(saving)), next: await within(writes(callerOf("A"))) }).toEqual({ during: false, held: "allowed", saved: true, next: "GrantDenied" });
+  });
+
+  test("a rotation and each switch commit without a wait", async () => {
+    const { handoff, rotated, passes, held, run } = await engineAt();
+    const { answer, release } = await handoff(callerOf("A"));
+    expect({ rotation: (await within(rotated("A")))._tag, passes: await passes(accessOf("A", 1)), recording: (await within(run(held.setRecording(registrations.A, true)))).recording }).toEqual({ rotation: "Rotated", passes: true, recording: true });
+    release();
+    expect(await within(answer)).toBe("allowed");
+  });
+
+  test("a new sign-in over a living family commits without a wait", async () => {
+    const { handoff, issuer, run, exchange, entry, passes } = await engineAt();
+    const family = (await entry(registrations.A))?.family;
+    const { answer, release } = await handoff(callerOf("A"));
+    const next = await within(run(issuer.start(exchange("A", { ...secrets("A", 1), family, code: "secret-code-next" }))));
+    expect({ next: next._tag, passes: [await passes(accessOf("A")), await passes(accessOf("A", 1))] }).toEqual({ next: "Started", passes: [false, true] });
+    release();
+    expect(await within(answer)).toBe("allowed");
+  });
+
+  test("a removal commits at once, its token is no longer current, and a call of stdio goes through without a wait", async () => {
+    const { handoff, issuer, run, held, passes, writes, ends } = await engineAt();
+    const heard = await ends();
+    const bearer = Option.getOrThrow(await run(issuer.verify(accessOf("A"))));
+    const { answer, release } = await handoff(callerOf("A"));
+    const removed = await within(run(held.remove(registrations.A)));
+    expect({ name: removed.name, current: issuer.isCurrent(bearer), passes: await passes(accessOf("A")), heard, stdio: await within(writes(actingAs("default"))) }).toEqual({ name: nameOf("A"), current: false, passes: false, heard: [{ registration: registrations.A, ended: "registration" }], stdio: "allowed" });
+    release();
+    await within(answer);
+    expect(await writes(callerOf("A"))).toBe("Unlisted");
+  });
+});
+
+test("while a change of one registration is read back, the bearer of another is current and its grant is open", async () => {
+  let look = () => {};
+  const { issuer, held, run, signIn, passes } = await engineAt({ executed: (_, statement) => void (statement.includes("FROM registration LEFT JOIN") && look()) });
+  await signIn("B");
+  const bearer = Option.getOrThrow(await run(issuer.verify(accessOf("B"))));
+  const seen: unknown[] = [];
+  look = () => void seen.push({ current: issuer.isCurrent(bearer), grant: Effect.runSync(held.grant(registrations.B)) });
+  await run(issuer.close(registrations.A));
+  expect({ seen, closed: await passes(accessOf("A")) }).toEqual({ seen: [{ current: true, grant: freshGrant(tailscale(registrations.B)) }], closed: false });
+});
+
+describe("the rights of a registration", () => {
+  test("start with all accounts at read and write and both switches off, and are closed before the first exchange", async () => {
+    const { held, run, register, writes } = await engineAt();
+    await run(register("B"));
+    const entries = await run(held.all);
+    expect({ entries: entries.map(({ name, desktopControl, recording, fenced }) => ({ name, desktopControl, recording, fenced })), grant: await run(held.grant(registrations.A)), before: await writes(callerOf("B")), after: await writes(callerOf("A")) }).toEqual({
+      entries: [{ name: nameOf("A"), desktopControl: false, recording: false, fenced: false }],
+      grant: freshGrant(tailscale(registrations.A)),
+      before: "Unlisted",
+      after: "allowed",
+    });
+  });
+
+  test("a closed family leaves the grant as it is and turns recording off, also for the next family", async () => {
+    const { held, run, issuer, levelled, save, exchange, later, rotated } = await engineAt();
+    const grant = levelled("read", { newTools: "off", known: ["site_send"], entries: [{ kind: "account", account: "a", integration: "site", level: "none", exceptions: ["site_send"] }] });
+    await save(grant);
+    await run(held.setRecording(registrations.A, true));
+    const before = await run(held.access(registrations.A));
+    await rotated("A");
+    later(60_000);
+    expect((await rotated("A", 2, 0))._tag).toBe("Reused");
+    const recording = async () => Option.getOrThrow(await run(held.find(registrations.A))).recording;
+    const closed = { access: await run(held.access(registrations.A)), recording: await recording() };
+    issuedBy(await run(issuer.start(exchange("A", { ...secrets("A", 3), generation: 2, code: "secret-code-again" }))));
+    expect({ closed, next: { access: await run(held.access(registrations.A)), recording: await recording() } }).toEqual({ closed: { access: before, recording: false }, next: { access: before, recording: false } });
+    const own = before.grant.entries.filter((entry) => entry.kind === "account" && entry.account === "a");
+    expect({ ...before.grant, own }).toMatchObject({ newTools: "off", known: ["site_send"], own: grant.entries });
+  });
+
+  test("a new sign-in keeps the grant, turns both switches off and gives its own time, also when a switch went on between two families", async () => {
+    const { held, run, issuer, levelled, save, exchange, entry, later, rotated, clock } = await engineAt();
+    await save(levelled("read"));
+    const { grant } = await run(held.access(registrations.A));
+    const seen = async () => {
+      const { recording, desktopControl, signedInAt } = Option.getOrThrow(await run(held.find(registrations.A)));
+      return { grant: (await run(held.access(registrations.A))).grant, recording, desktopControl, signedInAt };
+    };
+    const first = clock.currentTimeMillisUnsafe();
+    const signIn = async (turn: number) => {
+      const { family, generation = 0 } = (await entry(registrations.A)) ?? {};
+      later(5000);
+      issuedBy(await run(issuer.start(exchange("A", { ...secrets("A", turn), family, generation, code: `secret-code-${turn}` }))));
+      return clock.currentTimeMillisUnsafe();
+    };
+    later(5000);
+    await rotated("A");
+    await run(held.setRecording(registrations.A, true));
+    expect(await seen()).toEqual({ grant, recording: true, desktopControl: false, signedInAt: first });
+    const replaced = await signIn(2);
+    expect(await seen()).toEqual({ grant, recording: false, desktopControl: false, signedInAt: replaced });
+    await run(issuer.close(registrations.A));
+    await run(held.setRecording(registrations.A, true));
+    expect(await seen()).toEqual({ grant, recording: true, desktopControl: false, signedInAt: undefined });
+    const again = await signIn(3);
+    expect(await seen()).toEqual({ grant, recording: false, desktopControl: false, signedInAt: again });
+  });
+
+  test("a registration of a former owner has a closed grant and takes no change", async () => {
+    const { held, run, issuer, writes } = await engineAt();
+    await run(issuer.bind({ ...binding, login: "secret-other@example.com" }));
+    const refused = Result.isFailure(await run(Effect.result(held.setRecording(registrations.A, true))));
+    expect({ grant: await run(held.grant(registrations.A)), access: Result.isFailure(await run(Effect.result(held.access(registrations.A)))), refused, writes: await writes(callerOf("A")) }).toEqual({ grant: closedGrant(tailscale(registrations.A)), access: true, refused: true, writes: "Unlisted" });
+  });
+
+  for (const action of ["a switch", "a grant change", "a removal"] as const)
+    test(`${action} that compares the owner first finds the registration closed`, async () => {
+      let lose: CommitFailure | undefined;
+      const { held, run, bind, entry, levelled, saveOf } = await engineAt({ commit: () => lose });
+      const { revision } = await run(held.access(registrations.A));
+      const before = (await entry(registrations.A))?.rights;
+      lose = "before";
+      await expect(bind({ ...binding, node: "secret-other-node" })).rejects.toThrow();
+      lose = undefined;
+      const actions: Readonly<Record<typeof action, Effect.Effect<unknown, { readonly _tag: string }>>> = {
+        "a switch": held.setRecording(registrations.A, true),
+        "a grant change": held.save(registrations.A, saveOf(levelled("read"), revision), inventory),
+        "a removal": held.remove(registrations.A),
+      };
+      const answer = Result.match(await run(Effect.result(actions[action])), { onFailure: ({ _tag }) => _tag, onSuccess: () => "answered" });
+      const after = await entry(registrations.A);
+      expect({ answer, isFenced: after?.fenced, rights: after?.rights }).toEqual(action === "a removal" ? { answer: "answered", isFenced: undefined, rights: undefined } : { answer: "InputInvalid", isFenced: true, rights: before });
+    });
+
+  test("the grant of every registration is closed while the store cannot be read after a change", async () => {
+    let isBroken = false;
+    const { held, run, issuer, signIn, writes, passes } = await engineAt({
+      executed: (_, statement) => {
+        if (isBroken && statement.includes("FROM registration LEFT JOIN")) throw new Error("The fixture carrier cannot read.");
+      },
+    });
+    await signIn("B");
+    isBroken = true;
+    await run(issuer.close(registrations.A));
+    const during = { grant: await run(held.grant(registrations.B)), writes: await writes(callerOf("B")) };
+    isBroken = false;
+    expect({ during, passes: await passes(accessOf("B")), writes: await writes(callerOf("B")) }).toEqual({ during: { grant: closedGrant(tailscale(registrations.B)), writes: "Unlisted" }, passes: true, writes: "allowed" });
+  });
+
+  test("a grant change needs the saved revision and takes the checks of a profile", async () => {
+    const { held, run, levelled, saveOf, issuer } = await engineAt();
+    const { revision } = await run(held.access(registrations.A));
+    const twice = { kind: "account" as const, account: "a", integration: "site", level: "read" as const, exceptions: [] };
+    const answers = async (request: GrantSave) => Result.match(await run(Effect.result(held.save(registrations.A, request, inventory))), { onFailure: (error) => (error._tag === "InputInvalid" ? error.paths : error._tag), onSuccess: ({ grant }) => grant.selection });
+    expect([await answers(saveOf(levelled("read"), "stale")), await answers(saveOf(levelled("read", { entries: [twice, twice] }), revision)), await answers(saveOf(levelled("read"), revision)), await answers(saveOf(levelled("readWrite"), revision))]).toEqual([
+      "SettingsConflict",
+      ["/grant/entries"],
+      { kind: "allAccounts", defaultLevel: "read" },
+      "SettingsConflict",
+    ]);
+    const unknown = await run(Effect.result(held.save(registrations.B, saveOf(levelled("read"), revision), inventory)));
+    await run(issuer.remove(registrations.A));
+    expect([Result.isFailure(unknown) && unknown.failure._tag, Result.isFailure(await run(Effect.result(held.access(registrations.A))))]).toEqual(["InputInvalid", true]);
+  });
+
+  test("desktop control stays off", async () => {
+    const { held, run } = await engineAt();
+    const refused = await run(Effect.flip(held.setDesktopControl(registrations.A, true)));
+    const kept = await run(held.setDesktopControl(registrations.A, false));
+    expect({ paths: refused._tag === "InputInvalid" ? refused.paths : refused._tag, kept: kept.desktopControl }).toEqual({ paths: ["/desktopControl"], kept: false });
+  });
+
+  test("the file of the profiles stays byte for byte the same through a grant, a switch and a removal", async () => {
+    const { file, held, run, levelled, save, issuer } = await engineAt();
+    const before = fs.readFileSync(file);
+    await save(levelled("read"));
+    await run(held.setRecording(registrations.A, true));
+    await run(issuer.revoke(registrations.A, refreshOf("A")));
+    await run(held.remove(registrations.A));
+    expect({ same: fs.readFileSync(file).equals(before), left: await run(held.all) }).toEqual({ same: true, left: [] });
+  });
+
+  test("the time of a use and of an answer is kept with the registration", async () => {
+    const { issuer, run, held, later, clock } = await engineAt();
+    later(5000);
+    await run(issuer.note(registrations.A, "used"));
+    later(5000);
+    await run(issuer.note(registrations.A, "answered"));
+    const now = clock.currentTimeMillisUnsafe();
+    expect((await run(held.all)).map(({ registeredAt, usedAt, answeredAt }) => [now - registeredAt, now - (usedAt ?? 0), now - (answeredAt ?? 0)])).toEqual([[10_000, 5000, 0]]);
+  });
+});
+
+const known: ReadonlyArray<Known> = ["a", "b"].map((name, at) => ({ account: name, integration: "site", number: at + 1, placement: "device", state: "active" }));
+
+const installed = Layer.succeed(Installed)({
+  known: Effect.succeed(known),
+  ever: Effect.succeed(known),
+  integrationOf: () => Option.some({ recipe: fixtureRecipe, logo: "" }),
+  formerly: (named) => Option.some({ name: fixtureRecipe.document.name, tools: toolsOf(named, fixtureRecipe) }),
+  usable: () => [],
+  withoutAccounts: () => [],
+});
+
+const rightsOf = (level: Level, desktopControl: boolean) =>
+  Layer.succeed(Registrations)({
+    ...Registrations.defaultValue(),
+    find: (registration) => Effect.succeedSome<RegistrationEntry>({ registration, name: "Claude", registeredAt: 0, signedInAt: 0, usedAt: undefined, answeredAt: undefined, fenced: false, desktopControl, recording: false }),
+    grant: (registration) => Effect.succeed({ ...freshGrant(tailscale(registration)), entries: [{ kind: "account", account: "a", integration: "site", level, exceptions: [] }, { kind: "account", account: "b", integration: "site", level: "none", exceptions: [] }] }),
+  });
+
+describe("a registration at the device's actions", () => {
+  const seen = (caller: ActionCaller, rights: Layer.Layer<never>) => {
+    const seams = Layer.mergeAll(layerNoPlatform, accountsOf([account, other]), installed, rights);
+    const shell = Layer.succeed(ShellControl)({ ...absentShell, autostart: Effect.succeed(false) });
+    const program = Effect.flatMap(connected, (client) =>
+      Effect.gen(function* () {
+        const tagOf = <A>(asked: Effect.Effect<A, { readonly _tag: string }>) => Effect.match(asked, { onFailure: ({ _tag }) => _tag, onSuccess: () => "answered" });
+        return {
+          accounts: (yield* client["account list"]({})).accounts.map(({ selector }) => selector),
+          profiles: (yield* client["client list"]({})).profiles,
+          own: (yield* client["settings show"]({ effectiveFor: { _tag: "group" } })).effective,
+          foreign: yield* tagOf(client["settings show"]({ effectiveFor: { _tag: "group", profile: "default" } })),
+          connect: yield* tagOf(client["account connect"]({ form: "start", integration: "site" })),
+          reclaim: yield* tagOf(client["storage reclaim"]({ selections: [`${"A".repeat(22)}.${"A".repeat(22)}`] })),
+          detect: yield* tagOf(client["client detect"]({})),
+        };
+      }),
+    );
+    return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layerActionsFor(caller).pipe(Layer.provide(seams), Layer.provideMerge(shell)))));
+  };
+
+  test("sees the accounts of its grant and its own switch, and changes nothing while that switch is off", async () => {
+    const own = { accounts: ["a"], profiles: [], foreign: "InputInvalid", connect: "GrantDenied", reclaim: "GrantDenied", detect: "GrantDenied" };
+    expect({ off: await seen(callerOf("A"), rightsOf("readWrite", false)), on: await seen(callerOf("A"), rightsOf("readWrite", true)) }).toEqual({ off: { ...own, own: { state: "blocked", source: "group_off" } }, on: { ...own, own: { state: "available" } } });
+  });
+
+  test("changes the settings of an account as itself, with its switch on and read and write alone", async () => {
+    const acting = (level: Level, isOn: boolean, name = "a") =>
+      Effect.runPromise(Effect.result(authorizedAmong(Effect.succeed([account, other]), name)).pipe(Effect.provideService(Principal, callerOf("A")), Effect.provide(rightsOf(level, isOn)))).then(Result.match({ onFailure: ({ _tag }) => _tag, onSuccess: ({ principal, entry }) => `${entry} ${principal}` }));
+    const { issuer, clientId } = registrations.A;
+    expect([await acting("readWrite", true), await acting("readWrite", false), await acting("read", true), await acting("readWrite", true, "b")]).toEqual([`tailscale tailscale/${issuer}/${clientId}`, "GrantDenied", "GrantDenied", "GrantDenied"]);
+  });
+});

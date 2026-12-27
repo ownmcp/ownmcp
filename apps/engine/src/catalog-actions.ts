@@ -7,7 +7,8 @@ import { Effect, Option, Order, Result } from "effect";
 import { Installed, type Known } from "./accounts.ts";
 import { Connects } from "./connect.ts";
 import { resumed } from "./platform.ts";
-import { Principal, Profiles, stdio } from "./profiles.ts";
+import { grantOf } from "./policy.ts";
+import { Principal } from "./profiles.ts";
 
 const byText = Order.String;
 
@@ -20,7 +21,7 @@ export const visibleTo = (known: ReadonlyArray<Known>) =>
   Effect.gen(function* () {
     const principal = yield* Principal;
     if (principal._tag === "Owner") return known;
-    const grant = yield* (yield* Profiles).grant(stdio(principal.profile));
+    const grant = yield* grantOf(principal);
     return known.filter(({ account, integration }) => resourceLevel(grant, { kind: "account", account, integration }) !== "none");
   });
 

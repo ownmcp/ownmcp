@@ -12,7 +12,7 @@ const Note = Schema.fromJsonString(
   Schema.Struct({
     id: Schema.String.check(Schema.isPattern(/^live-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)),
     signedInAt: Schema.optionalKey(Schema.String),
-    keys: Schema.Array(Schema.Struct({ purpose: Schema.Literals(["mirror", "journal", "capture"]), account: Schema.String, generation: Schema.String })),
+    keys: Schema.Array(Schema.Struct({ purpose: Schema.Literals(["mirror", "journal", "capture", "issuer"]), account: Schema.String, generation: Schema.String })),
   }),
 );
 

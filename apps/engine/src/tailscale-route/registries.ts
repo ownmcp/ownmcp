@@ -4,7 +4,7 @@ import { Context, Deferred, type Duration, Effect, Exit, Option, RcMap, Referenc
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { readBody, unauthorized, unavailable } from "./checks.ts";
 
-export type Bearer = { readonly registration: Registration; readonly family: string; readonly generation: number; readonly expiresAt: number };
+export type Bearer = { readonly registration: Registration; readonly family: string; readonly generation: number; readonly token: string; readonly expiresAt: number };
 
 export type Ending = { readonly grace: Duration.Input; readonly cut: Effect.Effect<void>; readonly refusals: Duration.Input };
 
