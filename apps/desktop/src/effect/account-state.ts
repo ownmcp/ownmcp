@@ -25,6 +25,10 @@ export const wordOf = (state: ShownState) => states[state].word;
 
 export const firstOf = <S extends ShownState>(held: ReadonlyArray<S>) => held.toSorted((left, right) => states[left].turn - states[right].turn)[0];
 
+export type NeedState = "signedOut" | "checkpoint";
+
+export const needsPerson = (state: ShownState): state is NeedState => state === "signedOut" || state === "checkpoint";
+
 export type NextStep = "resume" | "signIn" | "open" | "connect";
 
 export const nextSteps: Readonly<Record<ShownState, NextStep | null>> = {

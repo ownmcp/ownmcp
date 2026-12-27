@@ -2,14 +2,19 @@ import { CheckedStore } from "@ownmcp/contracts/storage";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
+import { needsPerson } from "../account-state.ts";
+import { known as knowns } from "../accounts.ts";
 import { type ClockStyle, dayText, deviceClock, edgeBelow, groupsOf, isBelow, orderOf, type Place, timeText } from "../activity.ts";
 import { activityCopy } from "../activity-copy.ts";
 import { Depth, Known, readActivity, type Row, settingsOf } from "../activity-reads.ts";
 import { outOfDateText, restore, RestoreEnd, Undo } from "../activity-restore.ts";
 import { places } from "../catalog.ts";
+import { needWords } from "../connect-copy.ts";
+import type { Known as Listed } from "../connecting.ts";
 import { AtSignIcon, CirclePauseIcon, CirclePlayIcon, ClockIcon, HistoryIcon, LimitIcon, PlugIcon, RestoreIcon } from "../icons.ts";
 import { Logo, ProgramLogo } from "../logo.ts";
 import { AppRoute } from "../routes.ts";
+import { namedIn } from "../sign-in.ts";
 import { StoresNotice } from "../stores-notice.ts";
 import { sharedStores } from "../stores-run.ts";
 import { allOpen, statesOf } from "../stores.ts";
@@ -23,11 +28,16 @@ import { rereading, takingTurn } from "./reads.ts";
 
 const Edge = Schema.Struct({ time: Schema.Number, source: Schema.String, index: Schema.Number });
 
+const Need = Schema.Struct({ account: Schema.String, title: Schema.String, label: Schema.String, several: Schema.Boolean, logo: Schema.NullOr(Schema.String) });
+
+type Need = typeof Need.Type;
+
 const ActivityMessage = UiSchema.TaggedEnum({
   Due: { at: Schema.Number },
   Failed: { failure: Schema.NullOr(Schema.String), at: Schema.Number },
   Read: { known: Known, at: Schema.Number },
   ClickedEarlier: {},
+  Listed: { needs: Schema.Array(Need) },
   SawStores: { stores: Schema.NullOr(Schema.Array(CheckedStore)), at: Schema.Number },
   ClickedDetails: { key: Schema.String },
   ClickedRestore: { key: Schema.String, undo: Undo },
@@ -45,6 +55,7 @@ const Model = Schema.Struct({
   again: Schema.Boolean,
   earlier: Schema.Boolean,
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
+  needs: Schema.Array(Need),
   restoring: Schema.NullOr(Schema.Struct({ key: Schema.String, change: Schema.String })),
   end: Schema.NullOr(RestoreEnd),
   note: Schema.NullOr(Schema.Struct({ key: Schema.String, text: Schema.String })),
@@ -140,6 +151,35 @@ const chosen = <Msg>(h: Html.H<Msg>, known: Known, account: string, kept: boolea
   ];
 };
 
+const needsIn = (listed: Listed): ReadonlyArray<Need> => {
+  const { accounts, unread } = listed;
+  if (accounts === null || unread !== null) return [];
+  return accounts.flatMap(({ selector, label, integration, state }) => {
+    if (!needsPerson(state)) return [];
+    const { site, logo } = namedIn(listed, { integration, account: selector });
+    return [{ account: selector, title: needWords[state](site).title, label, several: accounts.filter((held) => held.integration === integration).length > 1, logo }];
+  });
+};
+
+const needed = <Msg>(h: Html.H<Msg>, needs: ReadonlyArray<Need>, only: string | null) =>
+  h.ul.attrs({ role: "list", "data-part": "needs" }).class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
+    needs.map(({ account, title, label, several, logo }) =>
+      h.li.key(account).class("flex min-h-12 items-center gap-3 px-4 py-2 max-md:items-start max-md:py-3").children(
+        h.span.class("flex min-h-5 shrink-0 items-center").children(logo === null ? Icon(h, AtSignIcon, { class: "size-4" }) : Logo(h, logo, { class: "size-4" })),
+        h.div.class("flex min-h-8 min-w-0 grow items-center justify-between gap-3 max-md:min-h-5 max-md:flex-col max-md:items-start max-md:gap-1").children(
+          h.div.class("min-w-0").children(
+            h.p.class("text-sm leading-5 text-pretty wrap-break-word").children(title),
+            only === null && several ? h.p.class("text-muted-foreground text-xs leading-4 wrap-break-word").children(label) : null,
+          ),
+          h.a
+            .class(cn(buttonVariants({ variant: "outline", size: "sm" }), "max-md:mt-1"))
+            .attrs({ href: AppRoute.Account.href({ params: { selector: account } }), "aria-label": activityCopy.openAccountOf(label) })
+            .children(activityCopy.openAccount),
+        ),
+      ),
+    ),
+  );
+
 const none = <Msg>(h: Html.H<Msg>) =>
   Empty(h, { class: "max-md:px-0" }).children(
     EmptyHeader(h).children(EmptyMedia(h, { variant: "icon" }).children(Icon(h, HistoryIcon)), EmptyTitle(h).children(activityCopy.empty.title), EmptyDescription(h).children(activityCopy.empty.text)),
@@ -151,7 +191,7 @@ export const ActivityNoDeps = Html.component({
   model: Model,
   message: ActivityMessage,
 }).make({
-  init: () => ({ known: null, failure: null, edges: [], open: [], now: Date.now(), reading: false, again: false, earlier: false, stores: null, restoring: null, end: null, note: null }),
+  init: () => ({ known: null, failure: null, edges: [], open: [], now: Date.now(), reading: false, again: false, earlier: false, stores: null, needs: [], restoring: null, end: null, note: null }),
   update: ($, message) => {
     const { model } = $;
     const read = (change: Partial<Model>, further: string | null = null) => $.evolve({ ...change, reading: true, again: false }).run(ReadActivity.make({ depths: depthsIn(model.known), further, only: $.props.account }));
@@ -180,6 +220,7 @@ export const ActivityNoDeps = Html.component({
         if (next === null || edge === null || model.reading) return $;
         return read({ edges: model.known?.stuck === true ? model.edges : [...model.edges, edge], earlier: true }, next);
       },
+      Listed: ({ needs }) => $.evolve({ needs }),
       SawStores: ({ stores, at }) => (stores === null || model.stores === null || statesOf(stores) === statesOf(model.stores) ? $.evolve({ stores }) : due(at, { stores })),
       ClickedDetails: ({ key }) => $.evolve({ open: model.open.includes(key) ? model.open.filter((held) => held !== key) : [...model.open, key] }),
       ClickedRestore: ({ key, undo }) => (model.restoring === null ? $.evolve({ restoring: { key, change: undo.change }, note: null }).run(RestoreSetting.make({ undo })) : $),
@@ -189,12 +230,13 @@ export const ActivityNoDeps = Html.component({
   },
   subscriptions: () => [
     Subscription.make("stores", Stream.map(sharedStores, ({ stores }) => ActivityMessage.SawStores({ stores, at: Date.now() }))),
+    Subscription.make("needs", Stream.map(knowns, (listed) => ActivityMessage.Listed({ needs: needsIn(listed) }))),
     Subscription.make(
       "activity",
       rereading(Effect.void, places.account).pipe(Stream.map((due) => ("failure" in due ? ActivityMessage.Failed({ failure: due.failure, at: due.at }) : ActivityMessage.Due({ at: due.at })))),
     ),
   ],
-  view: (h, { known, failure, edges, open, now, earlier, stores, restoring, note }) => {
+  view: (h, { known, failure, edges, open, now, earlier, stores, needs, restoring, note }) => {
     const { waiting, account } = h.props;
     const connected = Object.entries(known?.accounts ?? {}).flatMap(([selector, account]) => (account.connected ? [{ selector, site: known?.sites[account.integration]?.label ?? null }] : []));
     const notice = StoresNotice(h, {
@@ -208,11 +250,13 @@ export const ActivityNoDeps = Html.component({
     const groups = groupsOf(entries, edges, (at) => dayText(at, now, clock));
     const keys = new Map(entries.map(({ entry, place }) => [entry, keyOf(place, entry)]));
     const since = known.since === null || next !== null ? null : activityCopy.since(dayText(known.since, now, clock));
+    const urgent = needs.filter((need) => account === null || need.account === account);
     const lines = failure === null ? known.unread.filter(({ closed }) => !closed || allOpen(stores)).map(({ text }) => text) : [failure];
     return h.div.class("contents").children(
       notice,
       ...(account === null ? [] : chosen(h, known, account, entries.length > 0)),
       ...lines.map((text) => failureLine(h, text)),
+      urgent.length === 0 ? null : needed(h, urgent, account),
       entries.length === 0 && known.unread.length === 0 && since === null && (account === null || known.accounts[account] !== undefined) ? none(h) : null,
       ...groups.map(({ caller, day, entries: rows }) => {
         const assistant = known.callers[caller];

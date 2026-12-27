@@ -62,6 +62,17 @@ test("a person adds an account in the window of Chrome, cancels, signs in as ano
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(badge).toHaveText("Signed out");
 
+  const needs = page.locator("[data-part=needs]").getByRole("listitem");
+  const activity = page.getByRole("link", { name: "Activity", exact: true });
+  const list = page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Accounts", exact: true });
+  await activity.click();
+  await expect(needs).toHaveText(["You are signed out of Fixture siteOpen account"]);
+  await needs.getByRole("link").click();
+  await expect(page).toHaveURL(new RegExp(`/accounts/${account}$`, "u"));
+  await expect(page.locator("[data-sign-in]")).toContainText("You are signed out of Fixture site");
+  await expect(dialog).toHaveCount(0);
+  await list.click();
+
   await expect(step).toHaveText("Sign in again");
   await step.click();
   await press("Sign in");
@@ -78,6 +89,9 @@ test("a person adds an account in the window of Chrome, cancels, signs in as ano
   await expect(badge).toHaveText("Connected");
   await expect(row.getByRole("link")).toBeFocused();
   expect(await assistant.call("whoami", { account })).toMatchObject({ structuredContent: { id: "a" } });
+  await activity.click();
+  await expect(page.locator("[data-entry]").first()).toBeVisible();
+  await expect(needs).toHaveCount(0);
 });
 
 test("a person keeps the window open while the site wants a pause, closes it after that and is connected", async ({ page, engine }) => {
