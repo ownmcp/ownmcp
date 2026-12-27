@@ -100,7 +100,7 @@ describe("the recordings of an account", () => {
       await first.erase(account, [mirrorClass]);
     }
     await first.close();
-    inFenceFile(root, `UPDATE erasure SET selection = '["${browserClass}","${mirrorClass}"]'`);
+    inFenceFile(root, `UPDATE erasure SET selection = '["${browserClass}","${mirrorClass}"]', requested = NULL`);
     for (const account of [a, b]) rmSync(accountLayout(root, account).root, { recursive: true });
     const next = await started(root, { retry });
     const ended = await until(async () => (await stateIn(next, b)) === "Erased");
@@ -139,15 +139,52 @@ describe("the recordings of an account", () => {
     });
   }
 
-  test("leave an account of which nobody deleted anything, though its other files are gone", async () => {
-    const root = scratch("capture-files-gone");
-    const engine = await started(root);
-    const account = await connect(root, engine, "alice");
-    await engine.record(ownedBy(account));
-    await engine.disconnect(account);
-    for (const directory of [accountLayout(root, account).root, mirrorLayout(root).directoryOf(account)]) rmSync(directory, { recursive: true });
-    const cause = await engine.eraseCaptures(ownedBy(account));
-    expect({ cause, state: await stateIn(engine, account), gone: allGone(root) }).toEqual({ cause: undefined, state: "Disconnected", gone: true });
+  for (const [name, deleted] of [["nothing", []], ["the messages alone", [mirrorClass]], ["the recordings alone", [captureClass]]] as const) {
+    test(`leave an account of which a person deleted ${name} before, though its other files went another way, and its person signs it in again`, async () => {
+      const root = scratch("capture-files-gone");
+      const engine = await started(root, { retry });
+      const account = await connect(root, engine, "alice");
+      await engine.record(ownedBy(account));
+      await engine.disconnect(account);
+      if (deleted.length > 0) await engine.erase(account, deleted);
+      for (const directory of [accountLayout(root, account).root, mirrorLayout(root).directoryOf(account)]) rmSync(directory, { recursive: true, force: true });
+      const cause = await engine.eraseCaptures(ownedBy(account));
+      await Bun.sleep(5 * Duration.toMillis(retry));
+      expect({ cause, state: await stateIn(engine, account), gone: allGone(root), again: await connect(root, engine, "alice") }).toEqual({ cause: undefined, state: "Disconnected", gone: true, again: account });
+    });
+  }
+
+  for (const order of [[mirrorClass, browserClass], [browserClass, mirrorClass]] as const) {
+    test(`end the account at the next start when the engine stops before that end, after ${order.join(" and then ")}`, async () => {
+      const root = scratch("capture-stopped");
+      const first = await started(root, { stores: (stores) => ({ ...stores, finish: () => Effect.die(new Error("The engine stops here.")) }) });
+      const account = await connect(root, first, "alice");
+      await first.record(ownedBy(account));
+      await first.disconnect(account);
+      for (const name of order) await first.erase(account, [name]);
+      const cause = await first.eraseCaptures(ownedBy(account));
+      const before = await stateIn(first, account);
+      await first.close();
+      const next = await started(root);
+      expect({ cause, before, state: await stateIn(next, account), gone: allGone(root) }).toEqual({ cause: undefined, before: "Disconnected", state: "Erased", gone: true });
+    });
+  }
+
+  test.skipIf(onVolume).each([1, 2, 3, 4, 5])("end the account by themselves once there is room, when the disk gets full at write %i of their deletion", async (count) => {
+    await onDisk("capture-full-end", async (disk) => {
+      const engine = await engineAt(disk.root, { fixture: { carrier: disk.carrier }, retry });
+      const account = await connect(disk.root, engine, "alice");
+      await engine.record(ownedBy(account));
+      await engine.disconnect(account);
+      for (const name of [browserClass, mirrorClass] as const) await engine.erase(account, [name]);
+      disk.fillAtWrite(count);
+      const answer = await engine.eraseCaptures(ownedBy(account)).catch(({ _tag }: { readonly _tag: string }) => _tag);
+      disk.free();
+      if (answer === "StorageFull") await engine.eraseCaptures(ownedBy(account));
+      const ended = await until(async () => (await stateIn(engine, account)) === "Erased");
+      await engine.close();
+      expect({ ended, gone: allGone(disk.root) }).toEqual({ ended: true, gone: true });
+    });
   });
 });
 
@@ -344,7 +381,7 @@ describe("capture delete", () => {
 
   for (const [stored, addresses] of [
     ["shop.example:8443", ["https://shop.example:8443/items?page=2", " Shop.Example:8443 "]],
-    ["shop.example", ["https://shop.example/", "shop.example:443"]],
+    ["shop.example", ["https://shop.example/", "shop.example:443", "shop.example/login?next=https://other.example/cart"]],
     ["xn--bcher-kva.example", ["bücher.example", "https://BÜCHER.example/"]],
   ] as const) {
     test(`finds the recordings of ${stored} under each address that a person can copy`, async () => {

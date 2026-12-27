@@ -349,6 +349,27 @@ test.describe("one click", () => {
     });
   }
 
+  for (const [name, recorded, parts] of [
+    ["the recordings of an account that has some", [{ account: "linkedin-1", bytes: 640, opens: true }], ["Saved messages and profiles", "Sign-in and browser", "Recordings"]],
+    ["no recordings where there are none", [], ["Saved messages and profiles", "Sign-in and browser"]],
+  ] as const) {
+    test(`on a new try after a restart shows ${name}`, async ({ page }) => {
+      await page.goto("/accounts/linkedin-1");
+      await enroll(page, [alex("deleting")]);
+      await set(page, { recorded, holding: ["account delete-data"] });
+      await running(page);
+      const { again, data } = view(page);
+      await expect(again).toBeVisible();
+      await expect.poll(() => page.evaluate(() => window.ownmcpShell.requests.includes("capture delete"))).toBe(true);
+      await settle(page);
+      await again.click();
+      await expect(data).toContainText(parts.map((label) => `${label}Deleting`).join(""));
+      await expect(data.getByText("Recordings", { exact: true })).toHaveCount(recorded.length);
+      await release(page);
+      expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
+    });
+  }
+
   test("on a disconnected account only deletes", async ({ page }) => {
     const { confirm, gone } = await ask(page, "disconnected");
     await confirm.click();

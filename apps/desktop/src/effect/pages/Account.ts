@@ -223,7 +223,7 @@ export const AccountNoDeps = Html.component({
     };
     const begin = (account: AccountList["accounts"][number], change: typeof Change.Type) =>
       $.evolve({ pending: change, late: false, refusal: null }).run(ChangeAccount.make({ account: account.selector, label: account.label, change }));
-    const deletes = (connected: boolean) => DeleteData.make({ account: $.props.selector, connected, recordings: $.model.recordings === true }).pipe(Command.asNoop);
+    const deletes = (connected: boolean) => DeleteData.make({ account: $.props.selector, connected, recordings: $.model.recordings !== false }).pipe(Command.asNoop);
     return AccountMessage.match(message, {
       Read: ({ found, known, focused }) => show(found, focused, { known, unread: null }),
       Failed: ({ failure, known }) => {
@@ -271,17 +271,17 @@ export const AccountNoDeps = Html.component({
       SawStores: ({ stores, focused }) => refocused(focused, { stores }),
     });
   },
-  subscriptions: ({ props: { selector, asking, entry }, model: { pending, late } }) => [
+  subscriptions: ({ props: { selector, asking, entry }, model }) => [
     Subscription.make("stores", Stream.map(sharedStores, ({ stores }) => AccountMessage.SawStores({ stores, focused: focusedPart() }))),
     Subscription.make(`deletion ${selector}`, Stream.map(deletionOf(selector), (deletion) => AccountMessage.ChangedDeletion({ deletion, focused: focusedPart() }))),
     ...(asking && entry !== "remove" ? [Subscription.make(`size ${selector}`, Stream.map(Stream.fromEffect(storedBytes(selector)), (bytes) => AccountMessage.Sized({ bytes })))] : []),
-    ...(asking && entry !== "remove" ? [Subscription.make(`recordings ${selector}`, Stream.map(Stream.concat(Stream.make(null), Stream.fromEffect(hasRecordings(selector))), (recordings) => AccountMessage.Recorded({ recordings })))] : []),
+    ...((asking && entry !== "remove") || engineDeletes(seenBy(model)) ? [Subscription.make(`recordings ${selector} ${asking}`, Stream.map(Stream.concat(Stream.make(null), Stream.fromEffect(hasRecordings(selector))), (recordings) => AccountMessage.Recorded({ recordings })))] : []),
     Subscription.make(
       `account ${selector}`,
       Stream.map(knowns, (known) => messageOf(known, selector)),
     ),
     Subscription.make("again", Stream.drain(Stream.fromEffect(readAgain))),
-    ...(pending === "disconnect" && !late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
+    ...(model.pending === "disconnect" && !model.late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
   ],
   view: (h, model) => {
     const { found, known, unread, refusal, pending, late, copied, bytes, recordings, stores } = model;

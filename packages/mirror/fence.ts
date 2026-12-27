@@ -30,6 +30,7 @@ export const fenceMigrations = {
     yield* sql`CREATE TABLE capture (kind TEXT NOT NULL CHECK (kind IN ('account', 'site')), id TEXT NOT NULL, generation TEXT NOT NULL, site TEXT, state TEXT NOT NULL CHECK (state IN ('new', 'open', 'deleting')), PRIMARY KEY (kind, id, generation), CHECK ((kind = 'site') = (site IS NOT NULL)))`;
     yield* sql`CREATE UNIQUE INDEX capture_kept ON capture (kind, id) WHERE state <> 'deleting'`;
     yield* sql`CREATE UNIQUE INDEX capture_site ON capture (site) WHERE state <> 'deleting'`;
+    yield* sql`ALTER TABLE erasure ADD COLUMN requested TEXT`;
   }),
 } satisfies Migrations;
 
@@ -149,7 +150,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const erasures = Effect.map(sql<{ readonly account: string }>`SELECT DISTINCT account FROM erasure ORDER BY account`, (rows) => rows.map(({ account }) => account));
 
-  const selectionsOf = (account: string) => Effect.map(sql<{ readonly selection: string }>`SELECT selection FROM erasure WHERE account = ${account}`, (rows) => rows.map(({ selection }) => decodeSelection(selection)));
+  const requestsOf = (account: string) => Effect.map(sql<{ readonly requested: string }>`SELECT COALESCE(requested, selection) AS requested FROM erasure WHERE account = ${account}`, (rows) => rows.map(({ requested }) => decodeSelection(requested)));
 
   const erasing = (account: string) => Effect.map(pending, (rows) => rows.some((row) => row.account === account));
 
@@ -158,7 +159,8 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
       Effect.gen(function* () {
         const known = yield* erasure(account, generation);
         const wanted = [...new Set([...(known?.removed === null ? known.selection : []), ...selection])];
-        yield* sql`INSERT INTO erasure (account, generation, selection, removed) VALUES (${account}, ${generation}, ${encodeSelection(wanted)}, NULL) ON CONFLICT (account, generation) DO UPDATE SET selection = excluded.selection, removed = NULL`;
+        const requested = [...new Set([...(yield* requestsOf(account)).flat(), ...wanted])];
+        yield* sql`INSERT INTO erasure (account, generation, selection, requested, removed) VALUES (${account}, ${generation}, ${encodeSelection(wanted)}, ${encodeSelection(requested)}, NULL) ON CONFLICT (account, generation) DO UPDATE SET selection = excluded.selection, requested = excluded.requested, removed = NULL`;
         yield* sql`INSERT INTO lifetime (account, generation, epoch, state) VALUES (${account}, ${generation}, 1, 'fenced') ON CONFLICT (account) DO UPDATE SET state = 'fenced'`;
         return { account, generation, selection: wanted, removed: null } satisfies Erasure;
       }),
@@ -348,7 +350,7 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const removed = ({ folder }: Unnamed) => Effect.asVoid(sql`DELETE FROM removal WHERE folder = ${folder}`);
 
-  return { captures, capturesOf, captureProposed, captureOpened, capturesDeleting, capturesAbandoned, captureGone, identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, selectionsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
+  return { captures, capturesOf, captureProposed, captureOpened, capturesDeleting, capturesAbandoned, captureGone, identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, requestsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;

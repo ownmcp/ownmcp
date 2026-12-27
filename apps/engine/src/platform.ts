@@ -71,7 +71,6 @@ export class DeviceStores extends Context.Service<
     readonly finish: (account: string) => Effect.Effect<boolean, CatalogError>;
     readonly captureOwners: Effect.Effect<ReadonlyArray<OwnerSummary>, CatalogError>;
     readonly eraseCaptures: (owner: CaptureOwner) => Effect.Effect<ClassHeld["cause"] | undefined, CatalogError>;
-    readonly endEmptied: (account: string) => Effect.Effect<void, CatalogError>;
     readonly finishCaptures: Effect.Effect<boolean, CatalogError>;
     readonly unfinishedCaptures: Effect.Effect<void>;
     readonly look: Effect.Effect<ReadonlyArray<SeenStore>>;
@@ -565,7 +564,6 @@ export const layerPlatform = (place: MirrorPlace) =>
         retire: (account) => Effect.flatMap(running, Option.match({ onNone: () => Effect.void, onSome: ({ handles }) => handles.retire(account, "Disconnected") })),
         erase: (account, classes) => Effect.flatMap(registerAlone, (state) => deleting(state, ({ erase }) => erase(account, classes))),
         finish: (account) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? deleting(state, ({ finish }) => finish(account)) : Effect.succeed(true))),
-        endEmptied: (account) => Effect.flatMap(registerAlone, (state) => deleting(state, ({ endEmptied }) => endEmptied(account))),
         captureOwners: inCaptures<ReadonlyArray<OwnerSummary>>([], ({ owners }) => owners),
         eraseCaptures: (owner) =>
           inCaptures<ClassHeld["cause"] | undefined>(undefined, ({ erase }) => Effect.catch(Effect.as(erase(owner), undefined), (error) => (error._tag === "ClassHeld" ? Effect.succeed(error.cause) : Effect.fail(error)))),

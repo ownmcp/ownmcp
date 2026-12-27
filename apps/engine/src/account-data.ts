@@ -63,11 +63,10 @@ export const layerAccountData = Layer.effect(AccountData)(
           }),
         ),
       );
-    const ending = (account: string) => Effect.flatMap(connects.repairs(account), (repairs) => (repairs ? Effect.void : stores.endEmptied(account)));
     const eraseCaptures = (owner: CaptureOwner) => {
       const erasing = Effect.ensuring(stores.eraseCaptures(owner), held.open);
       if (owner._tag === "Site") return Effect.uninterruptible(erasing);
-      return saved.inSettledTurn(owner.account, Effect.uninterruptible(Effect.tap(erasing, () => Effect.exit(ending(owner.account)))));
+      return saved.inSettledTurn(owner.account, Effect.uninterruptible(Effect.tap(erasing, (cause) => (cause === undefined ? Effect.exit(finishing(owner.account)) : Effect.void))));
     };
     return {
       captureOwners: stores.captureOwners,
