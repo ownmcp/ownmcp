@@ -4,7 +4,7 @@ export type Seeds = { readonly [label: string]: SeededState };
 
 export type Trouble = "locked" | "full" | "newer";
 
-export type Start = { readonly root: string; readonly accounts: Seeds; readonly chrome: boolean; readonly trouble: Trouble | null };
+export type Start = { readonly root: string; readonly accounts: Seeds; readonly chrome: boolean; readonly trouble: Trouble | null; readonly at: string | null };
 
 export type Person = "a" | "b" | "nobody";
 

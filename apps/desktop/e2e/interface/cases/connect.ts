@@ -109,3 +109,23 @@ test("a person who closes the window during a pause of the site gets the time of
   await expect(dialog).toHaveAccessibleDescription(/^Fixture site asked OwnMCP to slow down\. You can sign in again at \d{2}:\d{2}(?: on \d+ \w+)?\.$/, { timeout: 60_000 });
   expect(await engine.ask("account list", {})).toEqual({ accounts: [] });
 });
+
+test("a second start of an assistant after the person closed the window opens no window, and Activity says that it did not finish", async ({ page, engine, assistant }) => {
+  const [site] = (await engine.ask("integration list", {})).integrations;
+  if (site === undefined) throw new Error("The engine has no site.");
+  const asks = async (input: Parameters<typeof assistant.call>[1]): Promise<unknown> => (await assistant.call("ownmcp_account_connect", input))["structuredContent"];
+  const start = { integration: site.integration };
+  const started = await asks(start);
+  expect(started).toMatchObject({ state: "opening", attempt: expect.any(String) });
+  const attempt = String(Reflect.get(Object(started), "attempt"));
+  await expect.poll(() => asks({ form: "follow", attempt }), { timeout: 60_000 }).toMatchObject({ state: "waiting" });
+  await engine.signsIn("nobody");
+  const closed = { state: "cancelled", attempt, by: "window" };
+  await expect.poll(() => asks({ form: "follow", attempt }), { timeout: 60_000 }).toEqual(closed);
+  expect(await asks(start)).toEqual(closed);
+
+  await page.goto("/activity");
+  await expect(page.locator("[data-entry]")).toHaveText([/Tried to start a sign-in to Fixture siteDid not finish$/u, /Started a sign-in to Fixture site$/u]);
+  await expect(page.locator("[data-part=group] h2")).toHaveCount(1);
+  await expect(page.locator("[data-part=group] h2")).not.toContainText("You");
+});

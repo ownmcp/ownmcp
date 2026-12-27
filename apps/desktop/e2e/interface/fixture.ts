@@ -84,12 +84,13 @@ export type Engine = {
   readonly start: (trouble?: Trouble) => Promise<void>;
 };
 
-type Fixtures = { readonly accounts: Seeds; readonly programs: ReadonlyArray<Program>; readonly chrome: boolean; readonly shell: Shell; readonly device: Device; readonly engine: Engine; readonly assistant: Assistant };
+type Fixtures = { readonly accounts: Seeds; readonly programs: ReadonlyArray<Program>; readonly chrome: boolean; readonly at: string | null; readonly shell: Shell; readonly device: Device; readonly engine: Engine; readonly assistant: Assistant };
 
 export const test = base.extend<Fixtures, { script: string; sitePort: number }>({
   accounts: [{}, { option: true }],
   programs: [[], { option: true }],
   chrome: [false, { option: true }],
+  at: [null, { option: true }],
   script: [async ({}, use) => use(await bundled(new URL("./page.ts", import.meta.url))), { scope: "worker" }],
   sitePort: [
     async ({}, use) => {
@@ -109,11 +110,11 @@ export const test = base.extend<Fixtures, { script: string; sitePort: number }>(
     await use({ folder, programs });
     await rm(folder, { recursive: true, force: true });
   },
-  engine: async ({ accounts, chrome, shell, device, sitePort }, use) => {
+  engine: async ({ accounts, chrome, at, shell, device, sitePort }, use) => {
     const started = startedOn(device, sitePort);
     const root = await mkdtemp(path.join(tmpdir(), "ownmcp-interface-"));
     const run = async (seeds: Seeds, trouble: Trouble | null = null) => {
-      const engine = await started({ root, accounts: seeds, chrome, trouble });
+      const engine = await started({ root, accounts: seeds, chrome, trouble, at });
       shell.enter("running", engine.endpoint);
       return engine;
     };
