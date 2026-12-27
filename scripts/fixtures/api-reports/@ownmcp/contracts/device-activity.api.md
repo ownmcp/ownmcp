@@ -121,6 +121,10 @@ export const CaptureDeletionAttempt: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>;
 
@@ -486,6 +490,10 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"storage reclaim">;
@@ -844,6 +852,10 @@ export const DeviceAttempts: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"storage reclaim">;
