@@ -30,10 +30,13 @@ export const privateOnWindows = (directory: string) => {
 };
 
 export const rootAt = (root: string, moved: Variables): Root => {
-  const roots =
-    system === "win32"
-      ? { home: made(path.join(root, "home")), localAppData: made(path.join(root, "local")), appData: made(path.join(root, "roaming")), programFiles: made(path.join(root, "program files")) }
-      : { home: made(path.join(root, "home")), root: made(path.join(root, "root")) };
+  const roots = {
+    home: made(path.join(root, "home")),
+    localAppData: made(path.join(root, "local")),
+    appData: made(path.join(root, "roaming")),
+    programFiles: made(path.join(root, "program files")),
+    ...(system === "win32" ? {} : { root: made(path.join(root, "root")) }),
+  };
   for (const directory of Object.values(moved)) made(directory);
   const command = path.join(made(path.join(root, "Own MCP", "bin")), system === "win32" ? "ownmcp-stdio.exe" : "ownmcp-stdio");
   return { root, moved, data: made(path.join(root, "data")), surroundings: { roots, loginPath: [], variables: moved }, command };
@@ -61,14 +64,12 @@ export const claudeOn: System = system === "win32" ? "win32" : "darwin";
 
 const claudeApp: LocalClient = definition("claude-desktop");
 
-export const extensionPlaces: ReadonlyArray<Place> = claudeApp.systems[claudeOn].extensions ?? [];
+export const extensionPlacesOn = (on: System): ReadonlyArray<Place> => claudeApp.systems[on].extensions ?? [];
 
-const readOnlyPlaces: ReadonlyArray<Place> = claudeApp.systems[claudeOn].readOnly ?? [];
+export const readOnlySettingsIn = (where: Root) => claudeApp.systems.win32.readOnly?.flatMap((place) => resolve("win32", where.surroundings, place) ?? []) ?? [];
 
-export const readOnlySettingsIn = (where: Root) => readOnlyPlaces.flatMap((place) => resolve(claudeOn, where.surroundings, place) ?? []);
-
-export const installExtension = (where: Root, manifest: string, index = 0) => {
-  const file = path.join(resolve(claudeOn, where.surroundings, extensionPlaces[index] ?? ["home"]) ?? "", extensionId, "manifest.json");
+export const installExtension = (where: Root, manifest: string, index = 0, on = claudeOn) => {
+  const file = path.join(resolve(on, where.surroundings, extensionPlacesOn(on)[index] ?? ["home"]) ?? "", extensionId, "manifest.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, manifest);
   return file;
