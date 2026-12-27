@@ -122,6 +122,7 @@ export type RouteOptions = {
   readonly built?: (name: Name) => Effect.Effect<void>;
   readonly verified?: Effect.Effect<void>;
   readonly verify?: Access["verify"];
+  readonly isCurrent?: Access["isCurrent"];
 };
 
 export type Route = Awaited<ReturnType<typeof openRoute>>;
@@ -134,12 +135,12 @@ export const closeRoutes = async () => {
   for (const close of closers.splice(0).reverse()) await close();
 };
 
-export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.void, verified = Effect.void, verify }: RouteOptions = {}) => {
+export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.void, verified = Effect.void, verify, isCurrent }: RouteOptions = {}) => {
   const common = ["quick", "held", "held_apart"].map((name) => toolOf(name));
   const sides = { A: sideOf(tools.A ?? common), B: sideOf(tools.B ?? common) };
   const names = Object.keys(sides).filter((name): name is Name => name === "A" || name === "B");
   const nameOf = ({ clientId }: Registration) => (clientId === registrations.A.clientId ? "A" : "B");
-  const bearers = new Map<string, Bearer>(names.map((name) => [`Bearer ${tokenOf(name)}`, { registration: registrations[name], family: `family-${name}`, generation: 1, expiresAt: 0 }]));
+  const bearers = new Map<string, Bearer>(names.map((name) => [`Bearer ${tokenOf(name)}`, { registration: registrations[name], family: `family-${name}`, generation: 1, token: tokenOf(name), expiresAt: 0 }]));
   const stale = new Set<Name>();
   let verifications = 0;
   const logs: string[] = [];
@@ -151,7 +152,7 @@ export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.v
         const bearer = bearers.get(headers.authorization ?? "");
         return bearer === undefined || stale.has(nameOf(bearer.registration)) ? Effect.fail(unauthorized) : Effect.as(Effect.andThen(Effect.sync(() => verifications++), verified), bearer);
       }),
-    isCurrent: ({ registration }) => !stale.has(nameOf(registration)),
+    isCurrent: isCurrent ?? (({ registration }) => !stale.has(nameOf(registration))),
   };
   const frontOf = (registration: Registration) =>
     Effect.gen(function* () {

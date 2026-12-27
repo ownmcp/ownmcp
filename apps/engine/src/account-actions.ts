@@ -11,7 +11,7 @@ import { AccountTurns } from "./account-turns.ts";
 import { type Absent, Installed, type Known, stateOf, type Unsaved } from "./accounts.ts";
 import { visibleTo } from "./catalog-actions.ts";
 import { Connects, type Guest, type View } from "./connect.ts";
-import { Principal, Profiles, stdio, Stopping } from "./profiles.ts";
+import { type Assistant, Principal, Profiles, stdio, Stopping } from "./profiles.ts";
 import { authorizedAmong, unknownAccount } from "./settings-actions.ts";
 
 const refusedAt = (text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/account"] });
@@ -71,6 +71,15 @@ const guestOf = (profile: string) =>
     return { profile, view, leaves: Effect.raceFirst(yield* Stopping, Effect.asVoid(withdrawn)) } satisfies Guest;
   });
 
+const guestFor = (caller: Assistant) => {
+  switch (caller._tag) {
+    case "Profile":
+      return guestOf(caller.profile);
+    case "Registration":
+      return Effect.fail(grantDenied);
+  }
+};
+
 const givingUp = <A, E, R>(account: string, change: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     return yield* (yield* Principal)._tag === "Owner" ? change : (yield* Connects).givingUp(account)(change);
@@ -92,7 +101,7 @@ export const connectAccount = (request: AccountConnectRequest) =>
   Effect.gen(function* () {
     const connects = yield* Connects;
     const principal = yield* Principal;
-    const guest = principal._tag === "Owner" ? undefined : yield* guestOf(principal.profile);
+    const guest = principal._tag === "Owner" ? undefined : yield* guestFor(principal);
     if (request.form === "follow") return yield* (guest === undefined ? connects.follow(request.attempt, request.state) : connects.followFor(guest, request.attempt, request.state));
     if (request.attempt !== undefined) return yield* (guest === undefined ? connects[request.form](request.attempt) : Effect.fail(grantDenied));
     const target = request.account === undefined ? { integration: request.integration, label: request.label } : { account: request.account };

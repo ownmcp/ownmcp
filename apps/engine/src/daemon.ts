@@ -37,6 +37,7 @@ import { settledAtOpening } from "./publication-rule.ts";
 import { RpcSurface } from "./rpc.ts";
 import { makeStorage, type Storage } from "./storage.ts";
 import { closeGrace, type Duplex, type SessionHandle, SessionTransport } from "./session.ts";
+import { issuerMigrations } from "./tailscale-route/issuer/migrations.ts";
 import type { Toolbox } from "./tools.ts";
 import { SupervisorChannel } from "./supervised.ts";
 import { Transport } from "./transport.ts";
@@ -62,6 +63,8 @@ const journalKind: StoreKind = { ref: { purpose: "journal", account: "dispatch",
 
 const settingsKind: StoreKind = { ref: { purpose: "journal", account: "settings", generation: "0" }, identity: "settings", migrations: settingsMigrations };
 
+const registrationsKind: StoreKind = { ref: { purpose: "issuer", account: "registrations", generation: "0" }, identity: "registrations", migrations: issuerMigrations };
+
 const mirrorKind = (account: string, generation: string): StoreKind => ({ ref: { purpose: "mirror", account, generation }, identity: account, migrations: mirrorMigrations });
 
 const opened = ({ ref, identity, migrations }: StoreKind) => (file: string, generation: "fresh" | "retained", onDamage: () => void = () => undefined) =>
@@ -76,10 +79,12 @@ export const stores = {
   mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck) => mirrorAcquire(pathOf, mirrorMigrations, growth, fence),
   journal: opened(journalKind),
   settings: opened(settingsKind),
+  registrations: opened(registrationsKind),
   created: {
     fence: created(fenceKind),
     journal: created(journalKind),
     settings: created(settingsKind),
+    registrations: created(registrationsKind),
     mirror: (account: string, generation: string) => created(mirrorKind(account, generation)),
   },
   keys: { fence: keyFor(fenceKind.ref, "retained"), journal: keyFor(journalKind.ref, "retained"), settings: keyFor(settingsKind.ref, "retained") },

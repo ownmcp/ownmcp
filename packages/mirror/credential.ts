@@ -2,7 +2,7 @@ import { Cause, Context, Effect, Exit, Layer, Redacted } from "effect";
 import { type LockCause, StoreLocked } from "./gate.ts";
 import { keyBytes, StoreRefused } from "./store.ts";
 
-export type Purpose = "mirror" | "journal" | "capture";
+export type Purpose = "mirror" | "journal" | "capture" | "issuer";
 
 export interface CredentialRef {
   readonly purpose: Purpose;
