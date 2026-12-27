@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Deferred, Duration, Effect, Exit, Fiber, Option, Result, Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -15,6 +15,8 @@ const answerWithin = Duration.seconds(10);
 const endWithin = Duration.seconds(2);
 
 const lastWordsWithin = Duration.seconds(1);
+
+const lostStarts = 3;
 
 const numbers = Array.from({ length: 1000 }, (_, index) => 99 + index);
 
@@ -40,7 +42,17 @@ const socketsAt = (number: number) =>
     .split("\n")
     .filter((line) => line.endsWith(socketOf(number)));
 
-const isListening = (number: number) => socketsAt(number).some((line) => line.includes(" 00010000 ") && line.endsWith(` ${socketOf(number)}`));
+const openedBy = (pid: number) => {
+  const directory = `/proc/${pid}/fd`;
+  const descriptors = Result.getOrElse(Result.try(() => readdirSync(directory)), (): ReadonlyArray<string> => []);
+  return descriptors.map((descriptor) => Result.getOrElse(Result.try(() => readlinkSync(path.join(directory, descriptor))), () => ""));
+};
+
+const isListening = (number: number, pid: number) => {
+  const listening = socketsAt(number).filter((line) => line.includes(" 00010000 ") && line.endsWith(` ${socketOf(number)}`));
+  const opened = openedBy(pid);
+  return listening.some((line) => opened.includes(`socket:[${line.trim().split(/\s+/)[6]}]`));
+};
 
 const isRunning = (pid: number) => Result.match(Result.try(() => process.kill(pid, 0)), { onFailure: (cause) => !(cause instanceof Error && "code" in cause && cause.code === "ESRCH"), onSuccess: () => true });
 
@@ -88,17 +100,19 @@ const launched = (program: string, args: ReadonlyArray<string>, layout: Layout, 
     const command = ChildProcess.make(program, [...args], { env, extendEnv: true, stdin: "ignore", stdout: "pipe", stderr: "pipe", killSignal: "SIGTERM", forceKillAfter: endWithin });
     const handle = yield* Effect.mapError(spawner.spawn(command), failed(program));
     let said = "";
+    let taken = false;
     const ready = yield* Deferred.make<void>();
     const listening = yield* Effect.forkScoped(
       Stream.runForEach(Stream.splitLines(Stream.decodeText(handle.all)), (line) => {
         said = line.replaceAll("(EE)", "").trim() || said;
+        taken ||= /already (active|running)/.test(line);
         return line === "ready" ? Deferred.succeed(ready, undefined) : Effect.void;
       }),
     );
     const failure = Effect.map(Effect.timeoutOption(Fiber.await(listening), lastWordsWithin), () => new SetupFailed({ setup: program, detail: `no answer${said === "" ? "" : `: ${said.replaceAll(layout.root, "[folder]")}`}` }));
     const ended = Effect.as(Effect.exit(handle.exitCode), "ended" as const);
     const stateOnce = (answers: Effect.Effect<void>) => Effect.map(Effect.timeoutOption(Effect.raceFirst(Effect.as(answers, "ready" as const), ended), answerWithin), Option.getOrElse(() => "silent" as const));
-    return { handle, ready: Deferred.await(ready), stateOnce, failure, ended };
+    return { handle, ready: Deferred.await(ready), stateOnce, failure, ended, saysTaken: () => taken };
   });
 
 const authorized = (authority: string, display: string, cookie: string) =>
@@ -115,7 +129,7 @@ const serverOn = (number: number, layout: Layout) =>
     const holds = Effect.sync(() => holderOf(number) === server.handle.pid);
     yield* Effect.addFinalizer(() => Effect.flatMap(holds, (held) => (held ? Effect.void : Effect.ignore(server.handle.kill({ killSignal: "SIGKILL" })))));
     const listens = Effect.gen(function* () {
-      while (!((yield* holds) && isListening(number))) yield* Effect.sleep(Duration.millis(10));
+      while (!((yield* holds) && isListening(number, server.handle.pid))) yield* Effect.sleep(Duration.millis(10));
     });
     return { ...server, state: yield* server.stateOnce(listens) };
   });
@@ -124,6 +138,7 @@ const serverFor = (layout: Layout, cookie: string) =>
   Effect.gen(function* () {
     const attempts = yield* Effect.scope;
     let left = numbers;
+    let lost = 0;
     for (;;) {
       const number = left.find(isFree);
       if (number === undefined) return yield* new SetupFailed({ setup: "Xvfb", detail: "no free display number" });
@@ -132,8 +147,12 @@ const serverFor = (layout: Layout, cookie: string) =>
       const server = yield* Scope.provide(serverOn(number, layout), attempt);
       if (server.state === "ready") return { ...server, display: `:${number}` };
       if (server.state === "silent" || !isHeld(number)) {
-        yield* Effect.ignore(Effect.try(() => rmSync(draftOf(number), { force: true })));
-        return yield* yield* server.failure;
+        const failure = yield* server.failure;
+        if (server.state === "silent" || !server.saysTaken() || lost === lostStarts) {
+          yield* Effect.ignore(Effect.try(() => rmSync(draftOf(number), { force: true })));
+          return yield* failure;
+        }
+        lost += 1;
       }
       yield* Scope.close(attempt, Exit.void);
       left = left.filter((other) => other > number);

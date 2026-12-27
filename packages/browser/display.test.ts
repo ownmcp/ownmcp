@@ -122,6 +122,12 @@ const wrapped = (data: string, script: string, program = "Xvfb") => {
   return { ...process.env, PATH: `${directory}:${process.env["PATH"] ?? ""}` };
 };
 
+const overtaken = (data: string, number: number, then: string) => {
+  const file = path.join(data, "desktop");
+  const script = `real=${Bun.which("Xvfb")}; if [ "$1" = ":${number}" ]; then setsid $real :${number} -displayfd 3 -nolisten tcp 3> ${file}.ready > /dev/null 2>&1 & desktop=$!; echo $desktop > ${file}.pid; while [ ! -s ${file}.ready ]; do sleep 0.05; done; ${then} fi`;
+  return { env: wrapped(data, script), desktop: () => Number(readFileSync(`${file}.pid`, "utf8")) };
+};
+
 const displayed = (data: string, account: string, env: Readonly<Record<string, string | undefined>> = process.env) => {
   const child = Bun.spawn([process.execPath, childEntry, data, account], { ...quiet, env, stdout: "pipe", stderr: "pipe" });
   const started = async () => {
@@ -222,21 +228,46 @@ describe.skipIf(process.platform !== "linux")("the private display beside a desk
     });
   }, 30_000);
 
-  test("takes the next number when a desktop takes the chosen one right before the start, and leaves that desktop as it is", async () => {
+  test.each([
+    ["ends at once", ""],
+    ["has the lock file of that number for a while", "printf '%10d\\n' $$ > $lock; sleep 0.5; rm $lock; exit 1;"],
+  ] as const)("takes the next number when a desktop takes the chosen one right before the start and the own Xvfb %s, and leaves that desktop without a window manager", async (_, stall) => {
     await withData(async (data) => {
       const number = firstFree();
-      const real = Bun.which("Xvfb") ?? "";
-      const desktop = path.join(data, "desktop");
-      const env = wrapped(data, `if [ "$1" = ":${number}" ]; then setsid ${real} :${number} -displayfd 3 -nolisten tcp 3> ${desktop}.ready > /dev/null 2>&1 & echo $! > ${desktop}.pid; while [ ! -s ${desktop}.ready ]; do sleep 0.05; done; fi`);
+      const { env, desktop } = overtaken(data, number, `lock=${lockOf(number)}; ${stall}`);
       const display = displayed(data, "a", env);
       try {
         const started = await display.started();
-        const opens = () => Bun.spawnSync(["xprop", "-root"], { env: { ...process.env, DISPLAY: `:${number}` }, stdout: "ignore", stderr: "ignore" }).exitCode === 0;
-        expect({ next: typeof started === "number" && started > number, files: filesAt(number), opens: opens() }).toEqual({ next: true, files: { lock: "none", socket: expect.any(Number) }, opens: true });
+        const root = Bun.spawnSync(["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], { env: { ...process.env, DISPLAY: `:${number}` }, stderr: "ignore" });
+        expect({ started: typeof started === "number" && started > number ? "next" : started, files: filesAt(number), opens: root.exitCode === 0, managed: root.stdout.includes("window id") }).toEqual({ started: "next", files: { lock: "none", socket: expect.any(Number) }, opens: true, managed: false });
       } finally {
         await display.cleared();
-        process.kill(Number(readFileSync(`${desktop}.pid`, "utf8")));
+        process.kill(desktop());
+        rmSync(lockOf(number), { force: true });
+        while (firstFree() > number) await Bun.sleep(20);
       }
+    });
+  }, 30_000);
+
+  test("takes the next number when a desktop had the chosen one at the start and ends before the own Xvfb does", async () => {
+    await withData(async (data) => {
+      const number = firstFree();
+      const { env } = overtaken(data, number, `$real "$@"; kill $desktop; while kill -0 $desktop 2> /dev/null; do sleep 0.02; done; exit 1;`);
+      const display = displayed(data, "a", env);
+      try {
+        const started = await display.started();
+        expect({ started: typeof started === "number" && started > number ? "next" : started }).toEqual({ started: "next" });
+      } finally {
+        await display.cleared();
+      }
+    });
+  }, 30_000);
+
+  test("ends with the last words of an Xvfb that finds each number taken while no server holds one", async () => {
+    await withData(async (data) => {
+      const starts = path.join(data, "starts");
+      const failure = await failureOf(data, wrapped(data, `echo start >> ${starts}; echo "(EE) Cannot establish any listening sockets - Make sure an X server isn't already running(EE)" >&2; exit 1`));
+      expect({ named: failure.includes("no answer: Cannot establish any listening sockets"), starts: readFileSync(starts, "utf8").trim().split("\n").length }).toEqual({ named: true, starts: 4 });
     });
   }, 30_000);
 
