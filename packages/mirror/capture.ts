@@ -1,0 +1,435 @@
+import { randomBytes, randomInt } from "node:crypto";
+import { existsSync, rmdirSync, rmSync } from "node:fs";
+import path from "node:path";
+import { type RedactedJson, type RedactedText, serialized } from "@ownmcp/core/redact";
+import { Clock, Effect, Exit, Predicate, Result, Schema, Scope, Semaphore } from "effect";
+import type { Reactivity } from "effect/reactivity";
+import { SqlClient, type SqlError } from "effect/sql";
+import type { Carrier } from "./carrier.ts";
+import { type CredentialRef, Credentials, isMalformed, keyFor, removedWith } from "./credential.ts";
+import { ClassHeld, heldBy, removedFiles } from "./erase.ts";
+import type { CaptureOwner, CaptureRow, Fence } from "./fence.ts";
+import { StoreLocked } from "./gate.ts";
+import type { Growth } from "./storage-authority.ts";
+import { creationLimitOf, diagnosed } from "./storage-limit.ts";
+import { create, type Migrations, open as openStore, storeBytes, StoreRefused, syncedDirectory } from "./store.ts";
+
+const mebibyte = 1024 * 1024;
+
+export const captureLimits = {
+  store: 1024 * mebibyte,
+  capture: 16 * mebibyte,
+  bodies: 15 * mebibyte,
+  disk: 40 * mebibyte,
+  row: 64,
+  shownFor: 30 * 24 * 60 * 60 * 1000,
+} as const;
+
+export const captureMigrations = {
+  "0001_captures": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE held (id INTEGER PRIMARY KEY CHECK (id = 1), bytes INTEGER NOT NULL CHECK (bytes >= 0))`;
+    yield* sql`INSERT INTO held (id, bytes) VALUES (1, 0)`;
+    yield* sql`CREATE TABLE capture (number INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, opened INTEGER NOT NULL, ended INTEGER, uncounted INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL)`;
+    yield* sql`CREATE TABLE entry (number INTEGER PRIMARY KEY, capture INTEGER NOT NULL REFERENCES capture (number), at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, sent_state TEXT, sent TEXT, received_state TEXT, received TEXT)`;
+    yield* sql`CREATE INDEX entry_capture ON entry (capture)`;
+  }),
+} satisfies Migrations;
+
+export const CaptureCause = Schema.Literals(["locked", "keyMissing", "unreadable", "storeFull", "diskFull"]);
+export type CaptureCause = typeof CaptureCause.Type;
+
+export class CaptureRefused extends Schema.TaggedError<CaptureRefused>()("CaptureRefused", { cause: CaptureCause }) {}
+
+export class CaptureLost extends Schema.TaggedError<CaptureLost>()("CaptureLost", { cause: Schema.Literals(["closed", "unreadable", "diskFull"]) }) {}
+
+export type RecordedBody = { readonly state: "present"; readonly text: RedactedText } | { readonly state: "absent" | "unavailable" };
+
+export type RecordedAction =
+  | { readonly kind: "navigate"; readonly address: RedactedText }
+  | { readonly kind: "type"; readonly role: RedactedText }
+  | { readonly kind: "click" | "press" | "wait" | "snapshot"; readonly target: RedactedJson };
+
+export interface RecordedRequest {
+  readonly method: RedactedText;
+  readonly address: RedactedText;
+  readonly status: number | null;
+  readonly headers: RedactedJson;
+  readonly sent: RecordedBody;
+  readonly received: RecordedBody;
+}
+
+export type KeptBody = { readonly state: "present"; readonly text: string } | { readonly state: "absent" | "unavailable" | "cut" };
+
+export interface CaptureEntry {
+  readonly at: number;
+  readonly kind: string;
+  readonly detail: unknown;
+  readonly sent?: KeptBody;
+  readonly received?: KeptBody;
+}
+
+export interface CaptureSummary {
+  readonly id: string;
+  readonly opened: number;
+  readonly ended: number | null;
+  readonly bytes: number;
+  readonly uncounted: number;
+}
+
+export interface Recording {
+  readonly id: string;
+  readonly action: (action: RecordedAction) => Effect.Effect<void, CaptureLost>;
+  readonly request: (request: RecordedRequest) => Effect.Effect<void, CaptureLost>;
+  readonly end: Effect.Effect<void, CaptureLost>;
+}
+
+export interface OwnerSummary {
+  readonly owner: CaptureOwner;
+  readonly bytes: number;
+  readonly opens: boolean;
+}
+
+export interface CaptureOptions {
+  readonly directory: string;
+  readonly fence: Fence;
+  readonly growth: Growth;
+  readonly ceiling?: number;
+}
+
+interface Live {
+  readonly name: string;
+  readonly file: string;
+  readonly sql: SqlClient.SqlClient;
+  readonly scope: Scope.Closeable;
+  readonly turn: Semaphore.Semaphore;
+  readonly recordings: Set<Scope.Closeable>;
+  users: number;
+  closed: boolean;
+}
+
+interface Room {
+  left: number;
+}
+
+const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+const freshId = () => Array.from({ length: 12 }, () => alphabet[randomInt(alphabet.length)]).join("");
+const freshGeneration = () => randomBytes(6).toString("hex");
+
+const accountOf = ({ kind, id }: CaptureRow) => `${kind}/${id}`;
+const refOf = (row: CaptureRow): CredentialRef => ({ purpose: "capture", account: accountOf(row), generation: row.generation });
+const nameOf = (row: CaptureRow) => `${accountOf(row)}/${row.generation}`;
+
+const ownerOf = ({ id, site }: CaptureRow): CaptureOwner => (site === null ? { _tag: "Account", account: id } : { _tag: "Site", site });
+
+const typed = "[typed]";
+
+const actionDetail = (action: RecordedAction) => {
+  if (action.kind === "navigate") return JSON.stringify({ address: action.address });
+  return action.kind === "type" ? JSON.stringify({ role: action.role, text: typed }) : serialized(action.target);
+};
+
+const sizeOf = (text: string) => Buffer.byteLength(text);
+
+const bodySize = (body: RecordedBody) => (body.state === "present" ? sizeOf(body.text) : 0);
+
+type Written = { readonly state: KeptBody["state"]; readonly text: string | null };
+
+const whole = (body: RecordedBody): Written => ({ state: body.state, text: body.state === "present" ? body.text : null });
+
+const refusedBy = (error: unknown): CaptureCause | undefined => {
+  if (error instanceof CaptureLost) return error.cause === "diskFull" ? "diskFull" : "unreadable";
+  if (Predicate.isTagged(error, "StorageFull")) return "diskFull";
+  if (error instanceof StoreLocked) return isMalformed(error) ? "unreadable" : "locked";
+  if (error instanceof StoreRefused) return error.reason === "KeyMissing" ? "keyMissing" : "unreadable";
+  return undefined;
+};
+
+const EntryRow = Schema.Struct({
+  at: Schema.Number,
+  kind: Schema.String,
+  detail: Schema.fromJsonString(Schema.Unknown),
+  sentState: Schema.NullOr(Schema.Literals(["present", "absent", "unavailable", "cut"])),
+  sent: Schema.NullOr(Schema.String),
+  receivedState: Schema.NullOr(Schema.Literals(["present", "absent", "unavailable", "cut"])),
+  received: Schema.NullOr(Schema.String),
+});
+const decodeEntry = Schema.decodeUnknownSync(EntryRow);
+
+const kept = (state: KeptBody["state"], text: string | null): KeptBody => (state === "present" ? { state, text: text ?? "" } : { state });
+
+const entryOf = (row: object): CaptureEntry => {
+  const { at, kind, detail, sentState, sent, receivedState, received } = decodeEntry(row);
+  return { at, kind, detail, ...(sentState === null ? {} : { sent: kept(sentState, sent) }), ...(receivedState === null ? {} : { received: kept(receivedState, received) }) };
+};
+
+export const makeCaptures = (options: CaptureOptions) =>
+  Effect.gen(function* () {
+    const { directory, fence, growth, ceiling = captureLimits.store } = options;
+    const context = yield* Effect.context<Carrier | Credentials | Reactivity.Reactivity>();
+    const removeKey = removedWith(yield* Credentials);
+    const one = yield* Semaphore.make(1);
+    const lives = new Map<string, Live>();
+    const known = new Map<string, number>();
+    const rooms = new Set<Room>();
+
+    const alone = <A, E, R>(work: Effect.Effect<A, E, R>) => one.withPermits(1)(Effect.uninterruptible(work));
+    const directoryOf = (row: CaptureRow) => path.join(directory, row.kind, row.id, row.generation);
+    const fileOf = (row: CaptureRow) => path.join(directoryOf(row), "captures.db");
+    const storeOf = (row: CaptureRow) => ({ path: fileOf(row), identity: accountOf(row), migrations: captureMigrations });
+
+    const refused = (error: unknown) =>
+      Effect.gen(function* () {
+        if (error instanceof CaptureRefused) return error;
+        const cause = refusedBy(error) ?? ((yield* creationLimitOf(directory, error)) === undefined ? "unreadable" : "diskFull");
+        return new CaptureRefused({ cause });
+      });
+    const refusing = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.catch(work, (error) => Effect.flatMap(refused(error), (refusal) => Effect.fail(refusal)));
+
+    const connected = (row: CaptureRow) =>
+      Effect.gen(function* () {
+        const held = lives.get(nameOf(row));
+        if (held !== undefined) return held;
+        const scope = yield* Scope.make();
+        const opening = Effect.gen(function* () {
+          const sql = yield* openStore({ ...storeOf(row), key: yield* keyFor(refOf(row), "retained"), generation: "retained" });
+          const [sum] = yield* sql<{ readonly bytes: number }>`SELECT bytes FROM held`;
+          known.set(nameOf(row), sum?.bytes ?? 0);
+          return { name: nameOf(row), file: fileOf(row), sql, scope, turn: yield* Semaphore.make(1), recordings: new Set(), users: 0, closed: false } satisfies Live as Live;
+        });
+        const live = yield* opening.pipe(
+          Effect.provideService(Scope.Scope, scope),
+          Effect.provideContext(context),
+          Effect.onError(() => Scope.close(scope, Exit.void)),
+        );
+        lives.set(live.name, live);
+        return live;
+      });
+
+    const using = (row: CaptureRow) =>
+      Effect.acquireRelease(
+        Effect.tap(connected(row), (live) => Effect.sync(() => void live.users++)),
+        (live) =>
+          Effect.suspend(() => {
+            live.users--;
+            if (live.users > 0 || live.closed) return Effect.void;
+            live.closed = true;
+            lives.delete(nameOf(row));
+            return Scope.close(live.scope, Exit.void);
+          }),
+      );
+
+    const closed = (row: CaptureRow) =>
+      Effect.suspend(() => {
+        const live = lives.get(nameOf(row));
+        if (live === undefined) return Effect.void;
+        return live.turn.withPermits(1)(
+          Effect.gen(function* () {
+            live.closed = true;
+            lives.delete(nameOf(row));
+            yield* Scope.close(live.scope, Exit.void);
+            yield* Effect.forEach([...live.recordings], (recording) => Scope.close(recording, Exit.void), { discard: true });
+          }),
+        );
+      });
+
+    const measured = (row: CaptureRow) =>
+      Effect.gen(function* () {
+        const name = nameOf(row);
+        if (row.state === "open" && !known.has(name)) yield* Effect.ignore(Effect.scoped(using(row)));
+        return () => (row.state === "open" ? known.get(name) : undefined) ?? storeBytes(fileOf(row));
+      });
+
+    const roomFor = Effect.gen(function* () {
+      const sizes = yield* Effect.forEach(yield* fence.captures, measured);
+      return yield* Effect.acquireRelease(
+        Effect.suspend(() => {
+          const held = sizes.reduce((total, size) => total + size(), 0) + [...rooms].reduce((total, { left }) => total + left, 0);
+          if (held + captureLimits.capture > ceiling) return Effect.fail(new CaptureRefused({ cause: "storeFull" }));
+          const room: Room = { left: captureLimits.capture };
+          rooms.add(room);
+          return Effect.succeed(room);
+        }),
+        (room) => Effect.sync(() => void rooms.delete(room)),
+      );
+    });
+
+    const kept = (owner: CaptureOwner) =>
+      Effect.gen(function* () {
+        const row = yield* fence.captureProposed(owner, { id: freshId(), generation: freshGeneration() });
+        if (row.state === "open") return row;
+        const made = Effect.gen(function* () {
+          yield* create({ ...storeOf(row), key: yield* keyFor(refOf(row), "fresh") });
+          yield* fence.captureOpened(row);
+          return { ...row, state: "open" } satisfies CaptureRow;
+        });
+        return yield* made.pipe(Effect.provideContext(context), Effect.onError(() => Effect.ignore(fence.capturesDeleting(owner))));
+      });
+
+    const recording = (live: Live, room: Room, own: Scope.Closeable, grew: (bytes: number) => Effect.Effect<void>) =>
+      Effect.gen(function* () {
+        const { sql, file } = live;
+        const id = freshId();
+        let uncounted = 0;
+        let ended = false;
+
+        const written = (cost: number, statement: Effect.Effect<unknown, SqlError.SqlError>) =>
+          Effect.gen(function* () {
+            const before = storeBytes(file);
+            yield* sql.withTransaction(Effect.andThen(statement, sql`UPDATE held SET bytes = bytes + ${cost}`));
+            known.set(live.name, (known.get(live.name) ?? 0) + cost);
+            room.left -= cost;
+            yield* grew(Math.max(0, storeBytes(file) - before));
+          });
+
+        const lost = (error: unknown) => Effect.map(diagnosed(sql, file, error), (limit) => new CaptureLost({ cause: limit === undefined ? "unreadable" : "diskFull" }));
+
+        const inTurn = (work: Effect.Effect<void, SqlError.SqlError>) =>
+          live.turn.withPermits(1)(
+            Effect.uninterruptible(
+              Effect.suspend(() => (live.closed || ended ? Effect.fail(new CaptureLost({ cause: "closed" })) : Effect.catch(work, (error) => Effect.flatMap(lost(error), (loss) => Effect.fail(loss))))),
+            ),
+          );
+
+        const entry = (at: number, kind: string, detail: string, bodies?: { readonly sent: RecordedBody; readonly received: RecordedBody }) =>
+          Effect.suspend(() => {
+            let cost = captureLimits.row + sizeOf(detail);
+            if (cost > room.left) return Effect.sync(() => void uncounted++);
+            const placed = (body: RecordedBody): Written => {
+              const size = bodySize(body);
+              if (captureLimits.capture - room.left + cost + size > captureLimits.bodies) return body.state === "present" ? { state: "cut", text: null } : whole(body);
+              cost += size;
+              return whole(body);
+            };
+            const sent = bodies === undefined ? undefined : placed(bodies.sent);
+            const received = bodies === undefined ? undefined : placed(bodies.received);
+            const insert = sql`INSERT INTO entry (capture, at, kind, detail, sent_state, sent, received_state, received) SELECT number, ${at}, ${kind}, ${detail}, ${sent?.state ?? null}, ${sent?.text ?? null}, ${received?.state ?? null}, ${received?.text ?? null} FROM capture WHERE id = ${id}`;
+            return written(cost, Effect.andThen(insert, sql`UPDATE capture SET bytes = bytes + ${cost} WHERE id = ${id}`));
+          });
+
+        const opened = yield* Clock.currentTimeMillis;
+        yield* inTurn(written(captureLimits.row, sql`INSERT INTO capture (id, opened, bytes) VALUES (${id}, ${opened}, ${captureLimits.row})`));
+
+        return {
+          id,
+          action: (action) => Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, action.kind, actionDetail(action)))),
+          request: ({ method, address, status, headers, sent, received }) =>
+            Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, "request", JSON.stringify({ method, address, status, headers }), { sent, received }))),
+          end: Effect.flatMap(Clock.currentTimeMillis, (at) =>
+            Effect.andThen(
+              inTurn(Effect.andThen(written(0, sql`UPDATE capture SET ended = ${at}, uncounted = ${uncounted} WHERE id = ${id}`), Effect.sync(() => void (ended = true)))),
+              Scope.close(own, Exit.void),
+            ),
+          ),
+        } satisfies Recording as Recording;
+      });
+
+    const open = (owner: CaptureOwner): Effect.Effect<Recording, CaptureRefused, Scope.Scope> =>
+      Effect.flatMap(Effect.scope, (outer) =>
+        refusing(
+          alone(
+            Effect.gen(function* () {
+              const own = yield* Scope.fork(outer);
+              const opening = Effect.gen(function* () {
+                const pool = growth.poolOf(directory);
+                const room = yield* roomFor;
+                const reservation = yield* growth.reserve({ operation: "recording", purpose: "observation", peak: [{ pool, bytes: captureLimits.disk }] });
+                const live = yield* using(yield* kept(owner));
+                live.recordings.add(own);
+                yield* Scope.addFinalizer(own, Effect.sync(() => void live.recordings.delete(own)));
+                return yield* recording(live, room, own, (bytes) => Effect.ignore(reservation.grew(pool, bytes)));
+              });
+              return yield* opening.pipe(Effect.provideService(Scope.Scope, own), Effect.onError(() => Scope.close(own, Exit.void)));
+            }),
+          ),
+        ),
+      );
+
+    const reading = <A>(owner: CaptureOwner, none: A, read: (sql: SqlClient.SqlClient, since: number) => Effect.Effect<A, SqlError.SqlError>) =>
+      refusing(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const live = yield* alone(Effect.flatMap(fence.capturesOf(owner), (rows) => Effect.forEach(rows.filter(({ state }) => state === "open"), using)));
+            const since = (yield* Clock.currentTimeMillis) - captureLimits.shownFor;
+            const [first] = live;
+            return first === undefined ? none : yield* first.turn.withPermits(1)(Effect.suspend(() => (first.closed ? Effect.succeed(none) : read(first.sql, since))));
+          }),
+        ),
+      );
+
+    const list = (owner: CaptureOwner) =>
+      reading<ReadonlyArray<CaptureSummary>>(owner, [], (sql, since) => sql<CaptureSummary>`SELECT id, opened, ended, bytes, uncounted FROM capture WHERE opened > ${since} ORDER BY number`);
+
+    const read = (owner: CaptureOwner, id: string) =>
+      reading<ReadonlyArray<CaptureEntry> | undefined>(owner, undefined, (sql, since) =>
+        Effect.gen(function* () {
+          const [found] = yield* sql<{ readonly number: number }>`SELECT number FROM capture WHERE id = ${id} AND opened > ${since}`;
+          if (found === undefined) return undefined;
+          const rows = yield* sql<object>`SELECT at, kind, detail, sent_state AS sentState, sent, received_state AS receivedState, received FROM entry WHERE capture = ${found.number} ORDER BY number`;
+          return rows.map(entryOf);
+        }),
+      );
+
+    const removedOf = (file: string) => (existsSync(file) ? removedFiles(() => [file]) : Effect.succeed(0));
+
+    const removedRow = (row: CaptureRow) =>
+      Effect.gen(function* () {
+        const removed = yield* removedOf(fileOf(row));
+        yield* Effect.try({
+          try: () => {
+            const owned = path.dirname(directoryOf(row));
+            rmSync(directoryOf(row), { recursive: true, force: true });
+            if (!existsSync(owned)) return;
+            syncedDirectory(owned);
+          },
+          catch: heldBy,
+        });
+        yield* Effect.ignore(Effect.try(() => rmdirSync(path.dirname(directoryOf(row)))));
+        const key = yield* Effect.mapError(removeKey(refOf(row)), () => new ClassHeld({ cause: "locked" }));
+        yield* Effect.mapError(fence.captureGone(row), () => new ClassHeld({ cause: "fileError" }));
+        known.delete(nameOf(row));
+        return removed + (key ? 1 : 0);
+      });
+
+    const removedRows = (rows: ReadonlyArray<CaptureRow>) =>
+      Effect.flatMap(
+        Effect.forEach(rows, (row) => Effect.result(removedRow(row))),
+        (results) => Effect.fromResult(Result.map(Result.all(results), (counts) => counts.reduce((total, count) => total + count, 0))),
+      );
+
+    const erase = (owner: CaptureOwner) =>
+      alone(
+        Effect.gen(function* () {
+          const rows = yield* fence.capturesOf(owner);
+          if (rows.length === 0) return 0;
+          const saved = yield* Effect.result(fence.capturesDeleting(owner));
+          yield* Effect.forEach(rows, closed, { discard: true });
+          if (Result.isSuccess(saved)) return yield* removedRows(rows);
+          const mains = yield* Effect.forEach(rows, (row) => Effect.orElseSucceed(removedOf(fileOf(row)), () => 0));
+          yield* fence.capturesDeleting(owner);
+          return (yield* removedRows(rows)) + mains.reduce((total, count) => total + count, 0);
+        }),
+      );
+
+    const finish = alone(Effect.flatMap(fence.captures, (rows) => Effect.asVoid(Effect.result(removedRows(rows.filter(({ state }) => state === "deleting"))))));
+
+    const recover = Effect.andThen(alone(fence.capturesAbandoned), finish);
+
+    const opens = (row: CaptureRow) => Effect.scoped(Effect.match(using(row), { onSuccess: () => true, onFailure: () => false }));
+
+    const owners = alone(
+      Effect.gen(function* () {
+        const found = new Map<string, OwnerSummary>();
+        for (const row of yield* fence.captures) {
+          const name = accountOf(row);
+          const before = found.get(name);
+          found.set(name, { owner: ownerOf(row), bytes: (before?.bytes ?? 0) + storeBytes(fileOf(row)), opens: (before?.opens ?? false) || (row.state === "open" && (yield* opens(row))) });
+        }
+        return [...found.values()];
+      }),
+    );
+
+    return { open, list, read, erase, finish, recover, owners };
+  });
+
+export type Captures = Effect.Success<ReturnType<typeof makeCaptures>>;

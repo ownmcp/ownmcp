@@ -57,7 +57,7 @@ test("an account keeps every request that has proven its person, after a repair 
 });
 
 test("the store of an earlier version keeps the request of each account", async () => {
-  const { "0004_proofs": _, ...former } = fenceMigrations;
+  const { "0004_proofs": _proofs, "0005_captures": _captures, ...former } = fenceMigrations;
   const observed = await scratch((root) =>
     runLifetime(
       makeLog(),

@@ -25,6 +25,12 @@ export const fenceMigrations = {
     for (const { account, scope } of yield* sql<{ readonly account: string; readonly scope: string }>`SELECT account, scope FROM identity`)
       yield* Option.match(decodeScope(scope), { onNone: () => Effect.void, onSome: ([, , , probe]) => Effect.asVoid(sql`INSERT INTO proof (account, probe) VALUES (${account}, ${probe})`) });
   }),
+  "0005_captures": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE capture (kind TEXT NOT NULL CHECK (kind IN ('account', 'site')), id TEXT NOT NULL, generation TEXT NOT NULL, site TEXT, state TEXT NOT NULL CHECK (state IN ('new', 'open', 'deleting')), PRIMARY KEY (kind, id, generation), CHECK ((kind = 'site') = (site IS NOT NULL)))`;
+    yield* sql`CREATE UNIQUE INDEX capture_kept ON capture (kind, id) WHERE state <> 'deleting'`;
+    yield* sql`CREATE UNIQUE INDEX capture_site ON capture (site) WHERE state <> 'deleting'`;
+  }),
 } satisfies Migrations;
 
 const Selection = Schema.fromJsonString(Schema.Array(Schema.String));
@@ -92,6 +98,12 @@ export interface Removal {
   readonly store: string | null;
   readonly generation: string | null;
 }
+
+const CaptureRow = Schema.Struct({ kind: Schema.Literals(["account", "site"]), id: Schema.String, generation: Schema.String, site: Schema.NullOr(Schema.String), state: Schema.Literals(["new", "open", "deleting"]) });
+export type CaptureRow = typeof CaptureRow.Type;
+const decodeCapture = Schema.decodeUnknownSync(CaptureRow);
+
+export type CaptureOwner = { readonly _tag: "Account"; readonly account: string } | { readonly _tag: "Site"; readonly site: string };
 
 export type Unnamed = Removal & Brand.Brand<"Unnamed">;
 
@@ -307,9 +319,36 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
       ([row]) => (row === undefined ? undefined : unnamed(row)),
     );
 
+  const captures = Effect.map(sql<object>`SELECT kind, id, generation, site, state FROM capture ORDER BY kind, id, generation`, (rows) => rows.map((row) => decodeCapture(row)));
+
+  const ownedBy = (owner: CaptureOwner) => (owner._tag === "Account" ? sql`kind = 'account' AND id = ${owner.account}` : sql`kind = 'site' AND site = ${owner.site}`);
+
+  const capturesOf = (owner: CaptureOwner) => Effect.map(sql<object>`SELECT kind, id, generation, site, state FROM capture WHERE ${ownedBy(owner)} ORDER BY generation`, (rows) => rows.map((row) => decodeCapture(row)));
+
+  const captureProposed = (owner: CaptureOwner, fresh: { readonly id: string; readonly generation: string }) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql`UPDATE capture SET state = 'deleting' WHERE ${ownedBy(owner)} AND state = 'new'`;
+        const rows = yield* capturesOf(owner);
+        const kept = rows.find(({ state }) => state === "open");
+        if (kept !== undefined) return kept;
+        const row: CaptureRow = { ...(owner._tag === "Account" ? { kind: "account", id: owner.account, site: null } : { kind: "site", id: rows[0]?.id ?? fresh.id, site: owner.site }), generation: fresh.generation, state: "new" };
+        yield* sql`INSERT INTO capture (kind, id, generation, site, state) VALUES (${row.kind}, ${row.id}, ${row.generation}, ${row.site}, ${row.state})`;
+        return row;
+      }),
+    );
+
+  const captureOpened = ({ kind, id, generation }: CaptureRow) => Effect.asVoid(sql`UPDATE capture SET state = 'open' WHERE kind = ${kind} AND id = ${id} AND generation = ${generation} AND state = 'new'`);
+
+  const capturesDeleting = (owner: CaptureOwner) => Effect.asVoid(sql`UPDATE capture SET state = 'deleting' WHERE ${ownedBy(owner)}`);
+
+  const capturesAbandoned = Effect.asVoid(sql`UPDATE capture SET state = 'deleting' WHERE state = 'new'`);
+
+  const captureGone = ({ kind, id, generation }: CaptureRow) => Effect.asVoid(sql`DELETE FROM capture WHERE kind = ${kind} AND id = ${id} AND generation = ${generation}`);
+
   const removed = ({ folder }: Unnamed) => Effect.asVoid(sql`DELETE FROM removal WHERE folder = ${folder}`);
 
-  return { identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, selectionsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
+  return { captures, capturesOf, captureProposed, captureOpened, capturesDeleting, capturesAbandoned, captureGone, identities, forgotten, accountsOf, compared, reproven, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasures, selectionsOf, erasing, intended, erased, superseded, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;
