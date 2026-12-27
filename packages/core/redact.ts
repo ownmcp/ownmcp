@@ -1,4 +1,5 @@
 import { type Brand, Effect, Schema } from "effect";
+import { isList, type Node, NumberText, parsed, textOf } from "./json-text.ts";
 
 type Json = Schema.Json;
 
@@ -42,7 +43,7 @@ export const establish = (required: readonly [string, ...string[]], custodians: 
     return new EstablishedComparison([...custodians]);
   }).pipe(Effect.catchTag("CustodianUnavailable", ({ custodian }) => Effect.succeed({ _tag: "Unavailable", custodian } as const)));
 
-type Decoded = { readonly text: string; readonly original: (range: Range) => Range };
+export type Decoded = { readonly text: string; readonly original: (range: Range) => Range };
 
 type Escape = { readonly at: number; readonly size: number; readonly start: number; readonly end: number };
 
@@ -81,7 +82,7 @@ const percent = new RegExp(percentEncoded, "giu");
 
 const percentOrPlus = new RegExp(String.raw`${percentEncoded}|\+`, "giu");
 
-const jsonEscape = /\\(?:u[\da-fA-F]{4}|["\\/bfnrt])/gu;
+const jsonEscape = /\\(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|["\\/bfnrt])/gu;
 
 const unpercented = (written: string) => {
   if (written === "+") return " ";
@@ -92,11 +93,11 @@ const unpercented = (written: string) => {
   }
 };
 
-const unescaped = (written: string): string => JSON.parse(`"${written}"`);
+const unescaped = (written: string): string => JSON.parse(`"${written.replace("\\x", "\\u00")}"`);
 
-const htmlEntity = /&(?:quot|amp|lt|gt|apos|#\d{1,7}|#x[\da-f]{1,6});/giu;
+const htmlEntity = /&(?:quot|amp|lt|gt|apos|nbsp|#\d{1,7}|#x[\da-f]{1,6});/giu;
 
-const entities: Readonly<Record<string, string>> = { "&quot;": '"', "&amp;": "&", "&lt;": "<", "&gt;": ">", "&apos;": "'" };
+const entities: Readonly<Record<string, string>> = { "&quot;": '"', "&amp;": "&", "&lt;": "<", "&gt;": ">", "&apos;": "'", "&nbsp;": "\u00a0" };
 
 const unentitied = (written: string) => {
   const named = entities[written.toLowerCase()];
@@ -114,6 +115,18 @@ const inside = (outer: Decoded, pattern: RegExp, decode: (written: string) => st
 
 const parseDepth = 3;
 
+const everyEscape = new RegExp(`${percentEncoded}|${jsonEscape.source}|${htmlEntity.source}`, "giu");
+
+const everyEscapeOrPlus = new RegExp(String.raw`${everyEscape.source}|\+`, "giu");
+
+const unwritten = (written: string) => {
+  if (written.startsWith("&")) return unentitied(written);
+  if (!written.startsWith("\\")) return unpercented(written);
+  return /^\\[A-Z]/u.test(written) ? written : unescaped(written);
+};
+
+export const decodedFurther = (from: Decoded): ReadonlyArray<Decoded> => [...inside(from, everyEscape, unwritten), ...(from.text.includes("+") ? inside(from, everyEscapeOrPlus, unwritten) : [])];
+
 const unescapedLevels = (written: Decoded) => {
   const levels = [written];
   for (let level = 0; level < parseDepth; level += 1) {
@@ -124,13 +137,25 @@ const unescapedLevels = (written: Decoded) => {
   return levels;
 };
 
+const percentLevels = 4;
+
+const unpercentedLevels = (written: Decoded, first: RegExp) => {
+  const levels: Array<Decoded> = [];
+  let level = inside(written, first, unpercented);
+  while (level.length > 0 && levels.length < percentLevels) {
+    levels.push(...level);
+    level = level.flatMap((last) => (last.text.includes("%") ? inside(last, percent, unpercented) : []));
+  }
+  return levels;
+};
+
 const readings = (text: string): ReadonlyArray<Decoded> => {
   const written: Decoded = { text, original: (range) => range };
   const bases = [written, ...(text.includes("&") ? inside(written, htmlEntity, unentitied) : []), ...(text.includes("\n") ? inside(written, wrappedLine, () => "") : [])];
   return bases.flatMap(unescapedLevels).flatMap((base) => [
     base,
-    ...(base.text.includes("%") ? inside(base, percent, unpercented) : []),
-    ...(base.text.includes("+") ? inside(base, percentOrPlus, unpercented) : []),
+    ...(base.text.includes("%") ? unpercentedLevels(base, percent).flatMap(unescapedLevels) : []),
+    ...(base.text.includes("+") ? unpercentedLevels(base, percentOrPlus).flatMap(unescapedLevels) : []),
   ]);
 };
 
@@ -140,17 +165,29 @@ type Rule = (typeof rules)[number];
 
 type Mark = Range & { readonly rule: Rule };
 
-const markerOf = (rule: Rule) => `[redacted:${rule}]`;
+export type Marker = (rule: Rule, written: string) => string;
 
-const plainName = (name: string) => name.toLowerCase().replace(/[-_\]]/gu, "");
+const markerOf: Marker = (rule) => `[redacted:${rule}]`;
+
+const plainName = (name: string) => name.toLowerCase().replace(/[-_]/gu, "");
+
+const namesIn = (name: string) => plainName(name).split(/[[\]]+/u).filter((part) => part !== "");
 
 const headerNames = ["cookie", "set-cookie", "authorization", "proxy-authorization"].map(plainName);
 
-const listed = [...headerNames, ...["password", "passwd", "passphrase", "secret", "client_secret", "access_token", "refresh_token", "id_token", "auth_token", "x-auth-token", "sessionid", "api_key", "x-api-key", "private_key"].map(plainName)];
+const listed = [...headerNames, ...["passphrase", "secret", "client_secret", "access_token", "refresh_token", "id_token", "auth_token", "x-auth-token", "sessionid", "jsessionid", "samlresponse", "api_key", "x-api-key", "private_key"].map(plainName)];
 
-const lengthy = new Set(["token", "session"]);
+const lengthy = /^(?:token|session)$/u;
+
+export type CredentialName = string | RegExp;
 
 const lengthFloor = 16;
+
+const nameFloor = 8;
+
+const password = /password(?!(?:policy|rules|strength|length)$)|passwd|(?:^|user|new|old)(?:pass|pwd|pw)\d?$/u;
+
+export const isPasswordName = (name: string) => namesIn(name).some((key) => password.test(key));
 
 type Names = {
   readonly always: (name: string) => boolean;
@@ -159,21 +196,37 @@ type Names = {
   readonly covers: (name: string, value: () => string) => boolean;
 };
 
-const naming = (extra: ReadonlyArray<string>): Names => {
-  const [names, inline] = [new Set([...listed, ...extra.map(plainName)]), new Set([...headerNames, ...["x-api-key", "x-auth-token"].map(plainName), ...extra.map(plainName)])];
-  const within = (known: ReadonlySet<string>) => (name: string) => {
-    const key = plainName(name);
-    return known.has(key) || key.includes("csrf") || key.includes("xsrf");
+const once = <A>(find: (name: string) => A) => {
+  const known = new Map<string, { readonly found: A }>();
+  return (name: string): A => {
+    const held = known.get(name) ?? { found: find(name) };
+    if (known.size < namesKept) known.set(name, held);
+    return held.found;
   };
+};
+
+const namesKept = 4096;
+
+const naming = (credentials: ReadonlyArray<CredentialName>): Names => {
+  const extra = credentials.filter((name) => typeof name === "string");
+  const patterns = credentials.filter((name) => name instanceof RegExp);
+  const floorOf = once((name) => {
+    const keys = namesIn(name);
+    if (keys.some((key) => patterns.some((pattern) => pattern.test(key)))) return nameFloor;
+    return keys.some((key) => lengthy.test(key)) ? lengthFloor : undefined;
+  });
+  const [names, inline] = [new Set([...listed, ...extra.map(plainName)]), new Set([...headerNames, ...["x-api-key", "x-auth-token"].map(plainName), ...extra.map(plainName)])];
+  const within = (known: ReadonlySet<string>) => (name: string) => namesIn(name).some((key) => known.has(key) || key.includes("csrf") || key.includes("xsrf"));
   const listedOrCsrf = within(names);
-  const always = (name: string) => listedOrCsrf(name) || plainName(name).endsWith("password");
+  const always = once((name) => listedOrCsrf(name) || isPasswordName(name));
   const covers = (name: string, value: () => string) => {
     if (always(name)) return true;
-    if (!lengthy.has(plainName(name))) return false;
+    const floor = floorOf(name);
+    if (floor === undefined) return false;
     const text = value();
-    return text.length >= lengthFloor && !/\s/u.test(text);
+    return text.length >= floor && !/\s/u.test(text);
   };
-  return { always, inline: within(inline), strongest: (labels) => labels.find(always) ?? labels.find((label) => lengthy.has(plainName(label))), covers };
+  return { always, inline: once(within(inline)), strongest: (labels) => labels.find(always) ?? labels.find((label) => floorOf(label) !== undefined), covers };
 };
 
 const decoded = (text: string) => {
@@ -246,7 +299,7 @@ const params = (text: string, { covers }: Names) => {
   const form = /^[^=&?#;\s]+=/u.test(text) && !/\s/u.test(text);
   const [closing, end, space] = [closings(text), firstOf(text, form ? /&/gu : /[&#\s]|(?<!\\)\\*"/gu), firstOf(text, /\s/gu)];
   return underNames(text, covers, {
-    heads: /(?<=(^|[=?&#;,\s"'({[]))([^=&#?;,\s"'({[]+)=/gu,
+    heads: /(?<=(^|[=?&#;,\s"'({[]))([^=&#?;,\s"'({[]+(?:\[[^=&#?;,\s"'({[\]]*\]){0,8})=/gu,
     rule: "param",
     name: (match) => decoded(match[2] ?? ""),
     value: decoded,
@@ -279,19 +332,42 @@ const multipart = (text: string, { covers }: Names) =>
     endOf: firstOf(text, /\r?\n--/gu),
   });
 
-const attribute = (tag: string, name: RegExp) => {
+const quotedAttribute = (tag: string, name: RegExp) => {
   const match = name.exec(tag);
   const value = match?.[2] ?? "";
   return match === null || value === "" ? undefined : { value, start: match.index + match[0].length - 1 - value.length };
 };
 
-const fields = (text: string, { covers }: Names) =>
-  [...text.matchAll(/<(?:input|meta)\b[^<>]*>/giu)].flatMap(({ 0: tag, index }): ReadonlyArray<Mark> => {
-    const name = attribute(tag, /(?<![\w-])name\s*=\s*(["'])(.*?)\1/isu);
-    const held = attribute(tag, /(?<![\w-])(?:value|content)\s*=\s*(["'])(.*?)\1/isu);
-    if (name === undefined || held === undefined || !covers(name.value, () => held.value)) return [];
-    return [{ start: index + held.start, end: index + held.start + held.value.length, rule: "param" }];
+const attributes = (tag: string) => {
+  const found = [...tag.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:(["'])(.*?)\2|([^\s"'<>]+)))?/gsu)].map(({ 0: whole, 1: name = "", 2: quote, 3: quoted, 4: bare, index }) => {
+    const value = quoted ?? bare ?? "";
+    return { name: name.toLowerCase(), value, start: index + whole.length - (quote === undefined ? 0 : 1) - value.length };
   });
+  return (...names: ReadonlyArray<string>) => found.find(({ name, value }) => names.includes(name) && value !== "");
+};
+
+const tags = [/<(?:input|meta)\b[^<>]*>/giu, /<(?:input|meta)\b[^<>"']*(?:(?:"[^"]*"|'[^']*')[^<>"']*)*>/giu];
+
+const fields = (text: string, { covers }: Names) =>
+  tags.flatMap((pattern) => [...text.matchAll(pattern)]).flatMap(({ 0: tag, index }): ReadonlyArray<Mark> => {
+    const written = attributes(tag);
+    const read = [
+      ...["name", "type", "autocomplete"].map((label) => ({ name: written(label), held: written("value", "content") })),
+      { name: quotedAttribute(tag, /(?<![\w-])name\s*=\s*(["'])(.*?)\1/isu), held: quotedAttribute(tag, /(?<![\w-])(?:value|content)\s*=\s*(["'])(.*?)\1/isu) },
+    ];
+    return read.flatMap(({ name, held }): ReadonlyArray<Mark> => (name === undefined || held === undefined || !covers(name.value, () => held.value) ? [] : [{ start: index + held.start, end: index + held.start + held.value.length, rule: "param" }]));
+  });
+
+const elements = (text: string, { covers }: Names) => {
+  const [closed, tag] = [firstOf(text, /\]\]>/gu), firstOf(text, /</gu)];
+  return underNames(text, covers, {
+    heads: /<(?:[\w.-]{1,64}:)?([A-Za-z_][\w.-]{0,127})(?:\s[^<>]{0,1024})?>\s*(<!\[CDATA\[\s*)?/gu,
+    rule: "name",
+    name: (match) => match[1] ?? "",
+    value: (written) => written.trimEnd(),
+    endOf: (start, match) => (match[2] === undefined ? tag : closed)(start),
+  });
+};
 
 const userInfo = (text: string): ReadonlyArray<Mark> =>
   [...text.matchAll(/:\/\/([^\s/?#"'<>]+)@/gu)].flatMap(({ 0: whole, 1: user = "", index }): ReadonlyArray<Mark> => {
@@ -361,6 +437,60 @@ const pairs = (text: string, { covers, strongest }: Names) => {
   });
 };
 
+const heldBelow = /^value$/iu;
+
+const describing = /^(?:type|title|label|placeholder|description|error|message|pattern|autocomplete)$/iu;
+
+const isLabel = (text: string) => !/\s/u.test(text) && isPasswordName(text);
+
+const belowPasswords = (text: string): ReadonlyArray<Mark> => {
+  const [closing, marks] = [closings(text), new Array<Mark>()];
+  let end = 0;
+  for (const match of text.matchAll(/(?<!\\)(\\*)"([^"\\]{1,128})\1"\s*:\s*(\[\s*)?\{/gu)) {
+    if (match.index < end || !isPasswordName(match[2] ?? "")) continue;
+    const quote = `${match[1] ?? ""}"`;
+    let from = match.index + match[0].length;
+    const levels = match[3] === undefined ? [false] : [false, false];
+    let describes = false;
+    for (end = from; end < text.length && levels.length > 0; end += 1) {
+      const character = text[end] ?? "";
+      if (character === "{" || character === "[") levels.push(describes || levels.at(-1) === true);
+      else if (character === "}" || character === "]") levels.pop();
+      if (character === "," || character === "{" || character === "[") describes = false;
+      if (character !== '"' || end + 1 - quote.length < from || !text.startsWith(quote, end + 1 - quote.length)) continue;
+      const start = end + 1;
+      const stop = closing(quote, start);
+      end = stop + quote.length - 1;
+      from = end + 1;
+      if (/^\s{0,64}:/u.test(text.slice(end + 1, end + 66))) describes = describing.test(text.slice(start, Math.min(stop, start + 128)));
+      else if (!describes && levels.at(-1) === false) marks.push({ start, end: stop, rule: "name" });
+    }
+  }
+  return marks;
+};
+
+const underValue = (text: string, { always }: Names) => {
+  const closing = closings(text);
+  return underNames(text, always, {
+    heads: /(?<!\\)(\\*)"([^"\\]{1,128})\1"\s*:\s*(?:\[\s*)?\{\s*(?:\1"[^"\\]{1,128}\1"\s*:\s*(?:\1"[^"\\]{0,256}\1"|[\w.+-]{1,64})\s*,\s*){0,6}\1"value\1"\s*:\s*(\1")/giu,
+    rule: "name",
+    name: (match) => match[2] ?? "",
+    value: (written) => written,
+    endOf: (start, match) => closing(match[3] ?? "", start),
+  });
+};
+
+const besidePasswords = (text: string) => {
+  const closing = closings(text);
+  return underNames(text, isLabel, {
+    heads: /(?<!\\)(\\*)"[^"\\]{1,128}\1"\s*:\s*\1"(?=[^"\\\s]*(?:pass|pwd|pw))([^"\\\s]{1,128})\1"\s*,\s*(?:\1"[^"\\]{1,128}\1"\s*:\s*(?:\1"[^"\\]{0,256}\1"|[\w.+-]{1,64})\s*,\s*){0,6}\1"value\1"\s*:\s*(\1")/giu,
+    rule: "name",
+    name: (match) => match[2] ?? "",
+    value: (written) => written,
+    endOf: (start, match) => closing(match[3] ?? "", start),
+  });
+};
+
 const literals = (text: string, { covers }: Names) => {
   const [closing, list] = [closings(text), listEnds(text)];
   return underNames(text, covers, {
@@ -373,6 +503,10 @@ const literals = (text: string, { covers }: Names) => {
 };
 
 const headerLimit = 8192;
+
+const shortestHeader = Math.ceil(('{"alg":1}'.length * 4) / 3);
+
+const mayBeginObject = /^[eICD7]/u;
 
 const base64Text = (text: string) => {
   try {
@@ -387,6 +521,7 @@ type Protected = "none" | "signed" | "encrypted" | "unread";
 
 const protectedHeader = (segment: string): Protected => {
   if (segment.length > headerLimit) return "unread";
+  if (segment.length < shortestHeader || !mayBeginObject.test(segment)) return "none";
   const text = base64Text(segment);
   if (text === undefined || !text.trimStart().startsWith("{")) return "none";
   try {
@@ -465,16 +600,28 @@ const basics = (text: string): ReadonlyArray<Mark> =>
     return isLogin(value) ? [{ start: end - value.length, end, rule: "shape" }] : [];
   });
 
-const recognized = (text: string, names: Names) =>
-  readings(text).flatMap(({ text: read, original }) =>
+const tooDeep = new RegExp(`%(?:25){${percentLevels},}`, "u");
+
+const unreadRuns = (text: string): ReadonlyArray<Mark> =>
+  tooDeep.test(text) ? [...text.matchAll(/[^\s"'<>]+/gu)].filter(({ 0: run }) => tooDeep.test(run)).map(({ 0: run, index }) => ({ start: index, end: index + run.length, rule: "shape" })) : [];
+
+const recognizable = /[:=.%&<\\\n]|bearer|basic|-----BEGIN/iu;
+
+const recognized = (text: string, names: Names) => [
+  ...unreadRuns(text),
+  ...(recognizable.test(text) ? readings(text) : []).flatMap(({ text: read, original }) =>
     [
       ...members(read, names),
       ...pairs(read, names),
+      ...underValue(read, names),
+      ...belowPasswords(read),
+      ...besidePasswords(read),
       ...literals(read, names),
       ...params(read, names),
       ...redirectCodes(read),
       ...multipart(read, names),
       ...fields(read, names),
+      ...elements(read, names),
       ...userInfo(read),
       ...headers(read, names),
       ...tokens(read),
@@ -482,7 +629,8 @@ const recognized = (text: string, names: Names) =>
       ...basics(read),
       ...privateKeys(read),
     ].map((mark): Mark => ({ ...original(mark), rule: mark.rule })),
-  );
+  ),
+];
 
 const joined = (marks: ReadonlyArray<Mark>) => {
   const merged: Array<Mark> = [];
@@ -507,22 +655,7 @@ const spliced = (text: string, replacements: ReadonlyArray<Replacement>) => {
   return parts.join("") + text.slice(at);
 };
 
-const masked = (text: string, marks: ReadonlyArray<Mark>, marker: (rule: Rule) => string = markerOf) => spliced(text, joined(marks).map(({ start, end, rule }) => ({ start, end, copy: marker(rule) })));
-
-class NumberText {
-  constructor(readonly source: string) {}
-}
-
-type Node = string | boolean | null | NumberText | ReadonlyArray<Node> | { readonly [key: string]: Node };
-
-const parsed = (text: string): Node | undefined => {
-  if (!/^\s*[[{"]/u.test(text)) return undefined;
-  try {
-    return JSON.parse(text, (_, value, context?: { readonly source?: string }) => (typeof value === "number" ? new NumberText(context?.source ?? JSON.stringify(value)) : value));
-  } catch {
-    return undefined;
-  }
-};
+const masked = (text: string, marks: ReadonlyArray<Mark>, marker: Marker) => spliced(text, joined(marks).map(({ start, end, rule }) => ({ start, end, copy: marker(rule, text.slice(start, end)) })));
 
 const nodeOf = (value: Json): Node => {
   if (typeof value === "number") return new NumberText(JSON.stringify(value));
@@ -531,20 +664,11 @@ const nodeOf = (value: Json): Node => {
   return value;
 };
 
-const isList = (node: Node): node is ReadonlyArray<Node> => Array.isArray(node);
-
 const jsonOf = (node: Node): Json => {
   if (node instanceof NumberText) return Number(node.source);
   if (isList(node)) return node.map(jsonOf);
   if (typeof node === "object" && node !== null) return Object.fromEntries(Object.entries(node).map(([key, inner]) => [key, jsonOf(inner)]));
   return node;
-};
-
-const textOf = (node: Node): string => {
-  if (node instanceof NumberText) return node.source;
-  if (isList(node)) return `[${node.map(textOf).join(",")}]`;
-  if (typeof node === "object" && node !== null) return `{${Object.entries(node).map(([key, inner]) => `${JSON.stringify(key)}:${textOf(inner)}`).join(",")}}`;
-  return JSON.stringify(node);
 };
 
 type Segment = Range & { readonly node: Node };
@@ -590,13 +714,13 @@ const acrossLeaves = (json: string, marks: ReadonlyArray<Mark>) => {
   });
 };
 
-const redactor = (comparison: Established, names: Names) => {
+const redactor = (comparison: Established, names: Names, marker: Marker, found: (value: string) => void = () => {}) => {
   const known = (text: string) => Effect.map(comparison.find(text), (ranges) => ranges.map((range): Mark => ({ ...range, rule: "known" })));
 
   const inJson = (text: string, node: Node, depth: number): Effect.Effect<string | undefined, CustodianUnavailable> =>
     Effect.gen(function* () {
       const across = acrossLeaves(text, yield* known(text));
-      const kept = across.length === 0 ? node : parsed(masked(text, across, (rule) => JSON.stringify(markerOf(rule))));
+      const kept = across.length === 0 ? node : parsed(masked(text, across, (rule, written) => JSON.stringify(marker(rule, written))));
       if (kept === undefined || (typeof kept === "string" && typeof node !== "string")) return undefined;
       const copy = textOf(yield* inNode(kept, depth + 1));
       return copy === textOf(node) && copy === compact(text) ? text : copy;
@@ -604,7 +728,9 @@ const redactor = (comparison: Established, names: Names) => {
 
   const inPlainText = (text: string, depth: number): Effect.Effect<string, CustodianUnavailable> =>
     Effect.gen(function* () {
-      const marks = joined([...(yield* known(text)), ...recognized(text, names)]);
+      const ruled = recognized(text, names);
+      for (const { start, end, rule } of ruled) if (rule !== "shape") found(text.slice(start, end));
+      const marks = joined([...(yield* known(text)), ...ruled]);
       const copies: Array<Replacement> = [];
       let next = 0;
       for (const { start, end, node } of depth < parseDepth ? embedded(text) : []) {
@@ -615,7 +741,7 @@ const redactor = (comparison: Established, names: Names) => {
         const copy = crossed ? undefined : yield* inJson(text.slice(start, end), node, depth);
         if (copy !== undefined) copies.push({ start, end, copy });
       }
-      return spliced(text, [...copies, ...marks.map(({ start, end, rule }) => ({ start, end, copy: markerOf(rule) }))]);
+      return spliced(text, [...copies, ...marks.map(({ start, end, rule }) => ({ start, end, copy: marker(rule, text.slice(start, end)) }))]);
     });
 
   const inKeys = (keys: ReadonlyArray<string>) =>
@@ -640,7 +766,10 @@ const redactor = (comparison: Established, names: Names) => {
   const inText = (text: string, depth: number, name?: string): Effect.Effect<string, CustodianUnavailable> =>
     Effect.gen(function* () {
       const whole = { start: 0, end: text.length };
-      if (name !== undefined && names.covers(name, () => text)) return masked(text, [...(yield* known(text)), { ...whole, rule: "name" }]);
+      if (name !== undefined && names.covers(name, () => text)) {
+        found(text);
+        return masked(text, [...(yield* known(text)), { ...whole, rule: "name" }], marker);
+      }
       const nested = depth < parseDepth ? parsed(text) : undefined;
       const copy = nested === undefined ? undefined : yield* inJson(text, nested, depth);
       return copy ?? (yield* inPlainText(text, depth));
@@ -652,22 +781,25 @@ const redactor = (comparison: Established, names: Names) => {
       const spellings = node instanceof NumberText ? [...new Set([spelling, JSON.stringify(Number(spelling))])] : [spelling];
       for (const text of spellings) {
         const [first] = joined(yield* known(text));
-        if (first !== undefined && first.start === 0 && first.end === text.length) return markerOf("known");
+        if (first !== undefined && first.start === 0 && first.end === text.length) return marker("known", text);
       }
-      return node instanceof NumberText && name !== undefined && names.always(name) ? markerOf("name") : node;
+      if (!(node instanceof NumberText) || name === undefined || !names.always(name)) return node;
+      found(spelling);
+      return marker("name", spelling);
     });
 
-  const inNode = (node: Node, depth: number, name?: string): Effect.Effect<Node, CustodianUnavailable> =>
+  const inNode = (node: Node, depth: number, name?: string, above?: string): Effect.Effect<Node, CustodianUnavailable> =>
     Effect.gen(function* () {
-      if (typeof node === "string") return yield* inText(node, depth, name);
+      if (typeof node === "string") return yield* inText(node, depth, above ?? name);
       if (node === null || typeof node === "boolean" || node instanceof NumberText) return yield* inScalar(node, name);
-      if (isList(node)) return yield* Effect.forEach(node, (inner) => inNode(inner, depth, name));
-      const labels = Object.entries(node).flatMap(([key, label]) => (/^(?:name|key)$/iu.test(key) && typeof label === "string" ? [label] : []));
+      if (isList(node)) return yield* Effect.forEach(node, (inner) => inNode(inner, depth, name, above));
+      const password = name !== undefined && isPasswordName(name) ? name : above;
+      const labels = Object.entries(node).flatMap(([key, label]) => (typeof label === "string" && !heldBelow.test(key) && (/^(?:name|key)$/iu.test(key) || isLabel(label)) ? [label] : []));
       const keys = yield* inKeys(Object.keys(node));
       const entries: Array<readonly [string, Node]> = [];
       for (const [index, [key, inner]] of Object.entries(node).entries()) {
-        const under = key.toLowerCase() === "value" ? (names.strongest([...labels, key]) ?? key) : key;
-        entries.push([keys[index] ?? key, yield* inNode(inner, depth, under)]);
+        const under = heldBelow.test(key) ? (names.strongest([...labels, ...(name === undefined ? [] : [name]), key]) ?? key) : key;
+        entries.push([keys[index] ?? key, yield* inNode(inner, depth, under, describing.test(key) ? undefined : password)]);
       }
       return Object.fromEntries(entries);
     });
@@ -676,10 +808,17 @@ const redactor = (comparison: Established, names: Names) => {
 };
 
 export const redact: {
-  (value: string, comparison: Established, names: ReadonlyArray<string>): Effect.Effect<RedactedText, CustodianUnavailable>;
-  (value: Json, comparison: Established, names: ReadonlyArray<string>): Effect.Effect<RedactedJson, CustodianUnavailable>;
-} = (value: Json, comparison: Established, names: ReadonlyArray<string>) =>
-  Effect.suspend(() => Effect.map(redactor(comparison, naming(names))(nodeOf(value), 0), (copy) => jsonOf(copy) as RedactedText));
+  (value: string, comparison: Established, names: ReadonlyArray<CredentialName>, marker?: Marker): Effect.Effect<RedactedText, CustodianUnavailable>;
+  (value: Json, comparison: Established, names: ReadonlyArray<CredentialName>, marker?: Marker): Effect.Effect<RedactedJson, CustodianUnavailable>;
+} = (value: Json, comparison: Established, names: ReadonlyArray<CredentialName>, marker: Marker = markerOf) =>
+  Effect.suspend(() => Effect.map(redactor(comparison, naming(names), marker)(nodeOf(value), 0), (copy) => jsonOf(copy) as RedactedText));
+
+export const valuesUnderNames = (text: string, names: ReadonlyArray<CredentialName>): Effect.Effect<ReadonlySet<string>> =>
+  Effect.suspend(() => {
+    const values = new Set<string>();
+    const found = (value: string) => void values.add(unquoted(value.trim()));
+    return Effect.as(Effect.orDie(redactor(new EstablishedComparison([]), naming(names), markerOf, found)(text, 0)), values);
+  });
 
 export const serialized = (copy: RedactedJson) => JSON.stringify(copy) as RedactedText;
 
@@ -696,13 +835,44 @@ export const spellings = (value: string): ReadonlyArray<string> => {
   return [...new Set([value, percent, percent.replace(/%[0-9A-F]{2}/gu, (code) => code.toLowerCase()), standard, standard.replace(/=+$/u, ""), urlSafe, urlSafe.replace(/=+$/u, "")])];
 };
 
-const occurrences = (text: string, part: string) => {
-  const found: Array<Range> = [];
-  for (let start = text.indexOf(part); start >= 0; start = text.indexOf(part, start + 1)) found.push({ start, end: start + part.length });
-  return found;
+const seed = 8;
+
+const comparedPerCharacter = 256;
+
+const comparedAtLeast = 1024 * 1024;
+
+const firstTwo = (text: string, at: number) => ((text.charCodeAt(at) << 7) ^ text.charCodeAt(at + 1)) & 0xffff;
+
+export const searching = (parts: ReadonlyArray<string>) => {
+  const [short, long, starts] = [parts.filter((part) => part.length < seed), new Map<string, Map<number, Set<string>>>(), new Uint8Array(0x10000)];
+  for (const part of parts.filter(({ length }) => length >= seed)) {
+    const key = part.slice(0, seed);
+    const lengths = long.get(key) ?? new Map<number, Set<string>>();
+    long.set(key, lengths.set(part.length, (lengths.get(part.length) ?? new Set()).add(part)));
+    starts[firstTwo(part, 0)] = 1;
+  }
+  const longestFirst = new Map([...long].map(([key, lengths]) => [key, [...lengths].toSorted(([left], [right]) => right - left)]));
+  return function* (text: string): Generator<Range> {
+    for (const part of short) for (let start = text.indexOf(part); start >= 0; start = text.indexOf(part, start + 1)) yield { start, end: start + part.length };
+    if (longestFirst.size === 0) return;
+    let [left, reach] = [text.length * comparedPerCharacter + comparedAtLeast, 0];
+    for (let start = 0; start <= text.length - seed; start += 1) {
+      if (starts[firstTwo(text, start)] === 0) continue;
+      let end = reach;
+      for (const [length, ofLength] of longestFirst.get(text.slice(start, start + seed)) ?? []) {
+        if (start + length > text.length) continue;
+        if (start + length <= end) break;
+        left -= length;
+        if (left < 0) return yield { start: 0, end: text.length };
+        if (ofLength.has(text.slice(start, start + length))) end = start + length;
+      }
+      if (end > reach) yield { start, end };
+      reach = end;
+    }
+  };
 };
 
-const unquoted = (value: string) => (value.length > 1 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value);
+export const unquoted = (value: string) => (value.length > 1 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value);
 
 const bytesOf = (value: string): ReadonlyArray<string> => [
   Array.from(new TextEncoder().encode(value), (byte) => String.fromCharCode(byte)).join(""),
@@ -714,15 +884,12 @@ const runFloor = 8;
 
 const base64Run = /[\w+/-]+={0,2}/gu;
 
-const holding = (text: string, values: ReadonlyArray<string>) => {
-  if (values.length === 0) return [];
-  const shortest = Math.ceil((Math.min(...values.map((value) => value.length)) * 4) / 3);
-  return [...text.matchAll(base64Run)].flatMap(({ 0: run, index }): ReadonlyArray<Range> => {
+const holdingOne = (values: ReadonlyArray<string>) => {
+  const search = searching(values);
+  const shortest = Math.ceil((values.reduce((least, { length }) => Math.min(least, length), Infinity) * 4) / 3);
+  return (text: string) => [...text.matchAll(base64Run)].flatMap(({ 0: run, index }): ReadonlyArray<Range> => {
     if (run.length < shortest) return [];
-    const holds = [0, 1, 2, 3].some((offset) => {
-      const bytes = bytesIn(run.slice(offset));
-      return values.some((value) => bytes.includes(value));
-    });
+    const holds = [0, 1, 2, 3].some((offset) => search(bytesIn(run.slice(offset))).next().done !== true);
     return holds ? [{ start: index, end: index + run.length }] : [];
   });
 };
@@ -737,9 +904,9 @@ export const memoryCustodian = (id: string, credentials: ReadonlyArray<Credentia
       }),
     ),
   ];
-  const written = [...new Set(values.flatMap(spellings))];
-  const bytes = [...new Set(values.filter((value) => value.length >= runFloor).flatMap(bytesOf))];
-  const find = (text: string) => readings(text).flatMap(({ text: read, original }) => [...written.flatMap((part) => occurrences(read, part)), ...holding(read, bytes)].map(original));
+  const written = searching([...new Set(values.flatMap(spellings))]);
+  const holding = holdingOne([...new Set(values.filter((value) => value.length >= runFloor).flatMap(bytesOf))]);
+  const find = (text: string) => readings(text).flatMap(({ text: read, original }) => [...written(read), ...holding(read)].map(original));
   return { id, find: (text) => Effect.sync(() => (values.length === 0 ? [] : find(text))) };
 };
 

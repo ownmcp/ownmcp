@@ -68,8 +68,10 @@ export const data = Effect.acquireRelease(
   (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
 );
 
+const givenChrome = process.env["OWNMCP_TEST_CHROME"];
+
 export const started = (directory: string, inFlight?: number) =>
-  Effect.flatMap(locate, ({ executable }) => generation({ executable, layout: legacyLayout(directory), admission: Effect.void, ...(inFlight === undefined ? {} : { inFlight }) }));
+  Effect.flatMap(givenChrome === undefined ? locate : Effect.succeed({ executable: givenChrome }), ({ executable }) => generation({ executable, layout: legacyLayout(directory), admission: Effect.void, ...(inFlight === undefined ? {} : { inFlight }) }));
 
 export class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {
   step: Schema.String,

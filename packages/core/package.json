@@ -18,6 +18,7 @@
     "./executor": "./executor.ts",
     "./grant": "./grant.ts",
     "./journal": "./journal.ts",
+    "./json-text": "./json-text.ts",
     "./limit-store": "./limit-store.ts",
     "./limits": "./limits.ts",
     "./log": "./log.ts",

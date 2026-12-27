@@ -1,0 +1,169 @@
+import { isList, type Node, NumberText, parsed, textOf } from "@ownmcp/core/json-text";
+import { decodedFurther, type Decoded, type Range, searching, spellings } from "@ownmcp/core/redact";
+
+export const typedMark = "[typed]";
+
+const beginning = 3;
+
+const inside = 16;
+
+const fieldName = /^[\w$-]{1,15}$/u;
+
+const parseDepth = 3;
+
+const deepest = 5;
+
+const start = /(?:^|["'>=&?#]|(?<!\/)\/)\s*/gmu;
+
+const end = /\s*(?:$|["'<>&#?/])/muy;
+
+export const decodings = (text: string): ReadonlyArray<Decoded> | undefined => {
+  const all: Array<Decoded> = [{ text, original: (range) => range }];
+  const seen = new Set([text]);
+  let level = [...all];
+  for (let depth = 0; level.length > 0; depth += 1) {
+    level = level.flatMap(decodedFurther).filter((next) => !seen.has(next.text) && seen.add(next.text).size > 0);
+    if (level.length > 0 && depth === deepest) return undefined;
+    all.push(...level);
+  }
+  return all;
+};
+
+const linesOf = (text: string) => (/[\r\n]/u.test(text) ? [...["\n", "\r\n", " ", ""].map((line) => text.replace(/\r\n|[\r\n]/gu, line)), ...text.split(/[\r\n]+/u)] : [text]);
+
+const spaced = (text: string) => text.replace(/[^\S\r\n ]/gu, " ");
+
+const asShown = (texts: ReadonlyArray<string>) => [...new Set([...texts, ...texts.map((text) => text.replace(/ {2,}/gu, " "))])].filter((text) => text !== "");
+
+const suffixesOf = (texts: ReadonlyArray<string>, between: string): ReadonlyArray<string> => {
+  const whole = texts.join(between);
+  let at = 0;
+  return texts.map((text) => {
+    const from = at;
+    at += text.length + between.length;
+    return whole.slice(from);
+  });
+};
+
+const commonAt = (text: string, at: number, run: string) => {
+  let length = 0;
+  while (length < run.length && text[at + length] === run[length]) length += 1;
+  return length;
+};
+
+const longestIn = (runs: ReadonlyArray<string>) => {
+  const sorted = [...new Set(runs)].toSorted((left, right) => (left < right ? -1 : 1));
+  const firsts = new Set(sorted.map((run) => run[0]));
+  return (text: string, at: number) => {
+    if (!firsts.has(text[at])) return 0;
+    let [low, high, longest] = [0, sorted.length, 0];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      const run = sorted[middle] ?? "";
+      const length = commonAt(text, at, run);
+      longest = Math.max(longest, length);
+      if (length === run.length || (run[length] ?? "") < (text[at + length] ?? "")) low = middle + 1;
+      else high = middle;
+    }
+    return longest;
+  };
+};
+
+const keyed = 8;
+
+const wholeIn = (values: ReadonlyArray<string>) => {
+  const short = new Set(values.filter(({ length }) => length < keyed));
+  const long = new Map<string, Map<number, Set<string>>>();
+  for (const value of values.filter(({ length }) => length >= keyed)) {
+    const lengths = long.get(value.slice(0, keyed)) ?? new Map<number, Set<string>>();
+    long.set(value.slice(0, keyed), lengths.set(value.length, (lengths.get(value.length) ?? new Set()).add(value)));
+  }
+  return (text: string, at: number): ReadonlyArray<number> => [
+    ...[1, 2, 3, 4, 5, 6, 7].filter((length) => short.has(text.slice(at, at + length))),
+    ...[...(long.get(text.slice(at, at + keyed)) ?? [])].flatMap(([length, ofLength]) => (ofLength.has(text.slice(at, at + length)) ? [length] : [])),
+  ];
+};
+
+export interface Typed {
+  readonly inText: (text: string) => string | undefined;
+  readonly inJson: (node: Node) => Node;
+}
+
+export const typedText = (given: ReadonlyArray<ReadonlyArray<string>>): Typed => {
+  const groups = given.map((group) => group.map(spaced));
+  const texts = asShown(groups.flat().flatMap(linesOf));
+  const joined = groups.filter(({ length }) => length > 1).flatMap((group) => [group, group.map((text) => text.trim())].flatMap((turns, index) => suffixesOf(turns, index === 0 ? "" : " ")));
+  const plain = new Set(asShown([...texts, ...texts.map((text) => text.trim()), ...joined]));
+  const values = [...new Set(asShown([...texts, ...groups.flatMap((group) => [group.join(""), group.map((text) => text.trim()).join(" ")])]).flatMap(spellings))];
+  const longestAt = longestIn([...plain]);
+  const wholeAt = wholeIn([...plain, ...values]);
+  const long = searching(values.filter((value) => value.trim().length >= inside));
+
+  const isValue = (text: string) => plain.has(text) || (text.length >= beginning && longestAt(text, 0) === text.length);
+
+  const endsAt = (text: string, at: number) => {
+    end.lastIndex = at;
+    return end.test(text);
+  };
+
+  const beginningAt = (text: string, at: number) => {
+    let length = longestAt(text, at);
+    while (length >= beginning && !endsAt(text, at + length)) length -= 1;
+    return length >= beginning ? [length] : [];
+  };
+
+  const marksIn = ({ text: written, original }: Decoded): ReadonlyArray<Range> => {
+    const text = spaced(written);
+    const found: Array<Range> = [];
+    for (const { 0: opening, index } of text.matchAll(start)) {
+      const at = index + opening.length;
+      for (const length of [...beginningAt(text, at), ...wholeAt(text, at).filter((whole) => endsAt(text, at + whole))]) found.push({ start: at, end: at + length });
+    }
+    found.push(...long(text));
+    return found.map(original);
+  };
+
+  const inText = (text: string): string | undefined => {
+    if (texts.length === 0) return text;
+    if (isValue(spaced(text))) return typedMark;
+    const read = decodings(text);
+    if (read === undefined) return undefined;
+    const copies: Array<string> = [];
+    let at = 0;
+    for (const mark of read.flatMap(marksIn).toSorted((left, right) => left.start - right.start || right.end - left.end)) {
+      if (mark.start >= at) copies.push(text.slice(at, mark.start), typedMark);
+      at = Math.max(at, mark.end);
+    }
+    return copies.join("") + text.slice(at);
+  };
+
+  const inLeaf = (text: string, depth: number): string => {
+    const inner = depth < parseDepth && !isValue(spaced(text)) ? parsed(text) : undefined;
+    if (inner === undefined || typeof inner === "string") return inText(text) ?? typedMark;
+    const copy = inNode(inner, depth + 1);
+    return copy === inner ? text : textOf(copy);
+  };
+
+  const inName = (name: string) => (fieldName.test(name) ? name : (inText(name) ?? typedMark));
+
+  const inNode = (node: Node, depth: number): Node => {
+    if (typeof node === "string") return inLeaf(node, depth);
+    if (node instanceof NumberText) return isValue(node.source) ? typedMark : node;
+    if (node === null || typeof node === "boolean") return node;
+    if (isList(node)) {
+      const items = node.map((item) => inNode(item, depth));
+      return items.every((item, index) => item === node[index]) ? node : items;
+    }
+    const entries = Object.entries(node);
+    const names = new Set<string>();
+    const copies = entries.map(([name, value], index) => {
+      const copy = inName(name);
+      const unique = names.has(copy) ? `${copy}:${index}` : copy;
+      names.add(unique);
+      return [unique, inNode(value, depth)] as const;
+    });
+    return copies.every(([name, copy], index) => name === entries[index]?.[0] && copy === entries[index][1]) ? node : Object.fromEntries(copies);
+  };
+
+  return { inText, inJson: (node) => (texts.length === 0 ? node : inNode(node, 0)) };
+};

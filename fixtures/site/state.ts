@@ -20,7 +20,11 @@ export type WriteOperation = "send" | "transport";
 
 export type HeldOperation = WriteOperation | "compose" | "held" | "alternate" | "status";
 
-export type Operation = WriteOperation | "page" | "session" | "conversations" | "conversation" | "search" | "messages" | "compose" | "receipt" | "limited" | "redirect" | "probe" | "alternate" | "worker" | "stream" | "held" | "download" | "status" | "stations" | "seen";
+export const counters = ["counter-one", "counter-two"] as const;
+
+export type Counter = (typeof counters)[number];
+
+export type Operation = WriteOperation | "page" | "session" | "conversations" | "conversation" | "search" | "messages" | "compose" | "receipt" | "limited" | "redirect" | "probe" | "alternate" | "worker" | "stream" | "held" | "download" | "status" | "stations" | "seen" | "typing" | "batch" | "large" | Counter;
 
 export type StreamEnds = { readonly cancelled: number; readonly completed: number };
 
@@ -162,6 +166,12 @@ export const makeState = Effect.sync(() => {
         secondOriginPaths.push(path);
       }),
     pass,
+    raise: (counter: Counter) =>
+      Effect.sync(() => {
+        bump(counter, "requests");
+        bump(counter, "effects");
+        return (counts.get(counter) ?? zero).effects;
+      }),
     streamEnds: Effect.sync((): StreamEnds => ({ ...streamEnds })),
     streamEnded: (end: keyof StreamEnds) =>
       Effect.sync(() => {
