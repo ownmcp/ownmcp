@@ -572,3 +572,48 @@ describe("fixture site options", () => {
     }
   });
 });
+
+describe("fixture site routes for a recording", () => {
+  const post = async (path: string, body: string, type = "application/json") => {
+    const response = await fetch(`${fixture.site.origin}${path}`, { method: "POST", headers: { "content-type": type }, body });
+    return { status: response.status, body: (await response.json()) as unknown };
+  };
+  const invalid = { status: 400, body: { error: "invalid-body" } };
+
+  test("answer the typed text of a query, a path, a JSON body and a form body, and refuse a request without one", async () => {
+    const text = "hello wör/ld & more";
+    const read = async (path: string) => {
+      const response = await fetch(`${fixture.site.origin}${path}`);
+      return { status: response.status, body: (await response.json()) as unknown };
+    };
+    const encoded = encodeURIComponent(text);
+    const form = "application/x-www-form-urlencoded";
+    const answers = [await read(`/typing/query?lang=en&q=${encoded}`), await read(`/typing/path/${encoded}`), await post("/typing/json", JSON.stringify({ text })), await post("/typing/form", new URLSearchParams({ lang: "en", q: text }).toString(), form)];
+    expect(answers).toEqual(Array.from({ length: 4 }, () => ({ status: 200, body: { asked: text, hits: [] } })));
+    expect([await read("/typing/query"), await post("/typing/json", "{}"), await post("/typing/form", "lang=en", form)]).toEqual([invalid, invalid, invalid]);
+  });
+
+  test("count each element of a batch on its own counter, and apply nothing of a batch with an invalid element", async () => {
+    const raise = (...names: ReadonlyArray<string>) => post("/api/batch", JSON.stringify(names.map((name) => ({ raise: name }))));
+    const answers = [await raise("counter-one", "counter-two", "counter-one"), await raise("counter-one", "counter-three"), await raise()];
+    const effects = await fixture.run(Effect.all([fixture.site.count("counter-one"), fixture.site.count("counter-two"), fixture.site.count("batch")]));
+    expect({ answers, effects: effects.map((counted) => counted.effects), batches: effects[2]?.requests }).toEqual({
+      answers: [
+        { status: 200, body: [{ raise: "counter-one", raised: 1 }, { raise: "counter-two", raised: 1 }, { raise: "counter-one", raised: 2 }] },
+        invalid,
+        invalid,
+      ],
+      effects: [2, 1, 0],
+      batches: 3,
+    });
+  });
+
+  test("answer a body of the asked size up to one byte above 8 MiB", async () => {
+    const above = 8 * 1024 * 1024 + 1;
+    const size = async (bytes: number) => {
+      const response = await fetch(`${fixture.site.origin}/large/${bytes}`);
+      return [response.status, response.status === 200 ? (await response.arrayBuffer()).byteLength : 0];
+    };
+    expect([await size(0), await size(above), await size(above + 1)]).toEqual([[200, 0], [200, above], [400, 0]]);
+  });
+});

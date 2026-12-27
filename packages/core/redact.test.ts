@@ -91,6 +91,8 @@ describe("rule 1, a credential in other writings", () => {
     ["Base64 of UTF-16", `a ${Buffer.from(spaced, "utf16le").toString("base64")} b`, "a [redacted:known] b"],
     ["Base64 with lines of 76", `a ${Buffer.from(`${"x".repeat(50)}${spaced}${"y".repeat(40)}`).toString("base64").replace(/.{76}/gu, "$&\r\n")} b`, "a [redacted:known] b"],
     ["an escaped slash and percent codes", '{"u":"https:\\/\\/a.test\\/?q=demo?~+\\/%20(x)","next":"b', '{"u":"https:\\/\\/a.test\\/?q=[redacted:known]","next":"b'],
+    ["escapes of JSON inside percent codes", `q=${encodeURIComponent("demo?~+\\/ \\u0028x)")}&page=2`, "q=[redacted:known]&page=2"],
+    ["entities of a page", "<b>demo&#x3f;~+/ &#40;x)</b>", "<b>[redacted:known]</b>"],
     ["two levels of JSON that was cut", '{"a":"{\\"b\\":\\"demo?~+\\\\/ \\\\u0028x)\\",\\"c', '{"a":"{\\"b\\":\\"[redacted:known]\\",\\"c'],
     ["JSON that was cut", '{"note":"demo?~+\\/ \\u0028x)","next":"b', '{"note":"[redacted:known]","next":"b'],
   ])("replaces it in %s", async (_, text, copy) => {
@@ -241,6 +243,31 @@ describe("rule 2, names", () => {
     expect(await copied(`message="${JSON.stringify(JSON.stringify(pairs.at(-1))).slice(1, -1)}"`)).toBe(String.raw`message="{\"name\":\"session\",\"key\":\"password\",\"value\":\"[redacted:name]\"}"`);
   });
 
+  test("replaces a value one object below a listed name, and in a pair with id", async () => {
+    const value = { pass: [{ existing: "a", value: "b" }], password: { type: "string", value: "c" }, fields: [{ id: "password", value: "d" }, { id: "email", value: "e" }], cookie: { type: "session", value: "a=b" }, note: { value: "f" } };
+    const copy = { pass: [{ existing: "[redacted:name]", value: "[redacted:name]" }], password: { type: "string", value: "[redacted:name]" }, fields: [{ id: "password", value: "[redacted:name]" }, { id: "email", value: "e" }], cookie: { type: "session", value: "[redacted:name]" }, note: { value: "f" } };
+    expect(await copied(value)).toEqual(copy);
+    expect(await copied(`${JSON.stringify(value).slice(0, -1)},"next":"x`)).toBe(`${JSON.stringify(copy).slice(0, -1)},"next":"x`);
+  });
+
+  test("replaces each text below a password name but one that describes it, and a value beside a password name", async () => {
+    const value = {
+      plainPassword: { first: "a", second: "b" },
+      credentials: [{ type: "password", value: "c", temporary: false }, { type: "text", value: "d" }],
+      password: [{ current: "e", new: ["f", { again: "g" }], type: "string", label: "Password", minLength: 8 }, { next: "h", error: { text: "Too short" } }],
+      note: { title: "Your password", value: "i", type: "text" },
+    };
+    const copy = {
+      plainPassword: { first: "[redacted:name]", second: "[redacted:name]" },
+      credentials: [{ type: "password", value: "[redacted:name]", temporary: false }, { type: "text", value: "d" }],
+      password: [{ current: "[redacted:name]", new: ["[redacted:name]", { again: "[redacted:name]" }], type: "string", label: "Password", minLength: 8 }, { next: "[redacted:name]", error: { text: "Too short" } }],
+      note: value.note,
+    };
+    expect(await copied(value)).toEqual(copy);
+    expect(await copied(`${JSON.stringify(value).slice(0, -1)},"next":"x`)).toBe(`${JSON.stringify(copy).slice(0, -1)},"next":"x`);
+    expect(await copied(`message="${JSON.stringify(JSON.stringify(value)).slice(1, -1)},"`)).toBe(`message="${JSON.stringify(JSON.stringify(copy)).slice(1, -1)},"`);
+  });
+
   test("replaces the value of a pair whose name is listed, a list and a number included", async () => {
     const pairs = [{ name: "Cookie", value: "a=b" }, { name: "set-cookie", value: ["a=b"] }, { name: "password", value: 1234 }, { name: "Accept", value: "text/html" }];
     expect(await copied(pairs)).toEqual([{ name: "Cookie", value: "[redacted:name]" }, { name: "set-cookie", value: ["[redacted:name]"] }, { name: "password", value: "[redacted:name]" }, { name: "Accept", value: "text/html" }]);
@@ -284,9 +311,18 @@ describe("rule 3, parameters and header lines", () => {
     ["a fragment", "https://example.test/cb#access_token=abc&page=2", "https://example.test/cb#access_token=[redacted:param]&page=2"],
     ["a multipart body", '--b\r\nContent-Disposition: form-data; name="password"\r\nContent-Type: text/plain\r\n\r\nabc\r\n--b--', '--b\r\nContent-Disposition: form-data; name="password"\r\nContent-Type: text/plain\r\n\r\n[redacted:param]\r\n--b--'],
     ["a hidden field", '<input type="hidden" name="loginCsrfParam" value="abc"/>', '<input type="hidden" name="loginCsrfParam" value="[redacted:param]"/>'],
+    ["a hidden field without quotes", "<input name=csrf type=hidden value=abc><b>x</b>", "<input name=csrf type=hidden value=[redacted:param]><b>x</b>"],
+    ["an element of XML", '<o:Password Type="text">a b</o:Password><Next>x</Next>', '<o:Password Type="text">[redacted:name]</o:Password><Next>x</Next>'],
+    ["a protected section of XML", "<Password><![CDATA[a<b>c]]></Password><Next>x</Next>", "<Password><![CDATA[[redacted:name]]]></Password><Next>x</Next>"],
+    ["a hidden field behind a script", '<input type="password" oninput="this.value=this.value.trim()" name="password" value="abc">', '<input type="password" oninput="this.value=this.value.trim()" name="password" value="[redacted:param]">'],
+    ["a hidden field behind a comparison", '<input type="password" oninput="if(a>b)x()" name="password" value="abc">', '<input type="password" oninput="if(a>b)x()" name="password" value="[redacted:param]">'],
+    ["a field without a name", `<input type="password" value="abc"><input type="text" value="abc">`, `<input type="password" value="[redacted:param]"><input type="text" value="abc">`],
+    ["a field that a browser fills in", `<input autocomplete="current-password" name="field1" value="abc">`, `<input autocomplete="current-password" name="field1" value="[redacted:param]">`],
+    ["a hidden field behind a title", '<input title="Set name=value" name="csrf_token" value="abc">', '<input title="Set name=value" name="csrf_token" value="[redacted:param]">'],
     ["a nested field of a page", '<input name="user[password]" value="abc">', '<input name="user[password]" value="[redacted:param]">'],
     ["a meta tag", "<meta content='abc' name='csrf-token'>", "<meta content='[redacted:param]' name='csrf-token'>"],
     ["JSON in HTML", "<code>{&quot;csrfToken&quot;:&quot;abc&quot;}</code>", "<code>{&quot;csrfToken&quot;:&quot;[redacted:name]&quot;}</code>"],
+    ["an inline script with escapes", String.raw`<script>d='\x7b\x22password\x22:\x22two words\x22\x7d'</script>`, String.raw`<script>d='\x7b\x22password\x22:\x22[redacted:name]\x22\x7d'</script>`],
     ["an inline script", '<script>window.D={user:"a",csrfToken:"abc"}</script>', '<script>window.D={user:"a",csrfToken:"[redacted:name]"}</script>'],
     ["a Python dictionary", "{'User-Agent': 'x', 'Cookie': 'a=b'}", "{'User-Agent': 'x', 'Cookie': '[redacted:name]'}"],
     ["a Node object", "{ user: 'a', password: 'abc' }", "{ user: 'a', password: '[redacted:name]' }"],
@@ -393,7 +429,7 @@ describe("rule 4, shapes", () => {
   });
 });
 
-test.each(['Bearer realm="example", error="invalid_token"', 'Bearer error="insufficient_scope"', "https://example.test/?country=DE&code=52062&state=NRW", "https://example.test/issues?state=open&code=404", "password_policy=strict passwords=3", "https://example.test/?country_code=DE&state=CA", "https://example.test/?code=DE&page=2", "exit code=404 state=failed", "ssh://git@example.test/x.git", "https://example.test/@name", "session: 3 of 5", "Authorization is required", "Basic usage: see below", "a basic understanding of tokens", "the session: 20 minutes are left", "tokenizer=fast secretary=ann", "Step 2: password reset", 'say "secret" and wait', "C:\\Temp\\Reports\\New"])(
+test.each(['Bearer realm="example", error="invalid_token"', 'Bearer error="insufficient_scope"', "https://example.test/?country=DE&code=52062&state=NRW", "https://example.test/issues?state=open&code=404", "password_policy=strict password_length=3", "https://example.test/?country_code=DE&state=CA", "https://example.test/?code=DE&page=2", "exit code=404 state=failed", "ssh://git@example.test/x.git", "https://example.test/@name", "session: 3 of 5", "Authorization is required", "Basic usage: see below", "a basic understanding of tokens", "the session: 20 minutes are left", "tokenizer=fast secretary=ann", "Step 2: password reset", 'say "secret" and wait', "C:\\Temp\\Reports\\New"])(
   "keeps the ordinary text %s",
   async (text) => {
     expect(await copied(text, [secret])).toBe(text);
@@ -487,24 +523,47 @@ test("the input stays as it was, and the copy is another object", async () => {
 });
 
 describe("the run time", () => {
-  test.each<[string, Json]>([
+  test.each<[string, Json, (string | ReadonlyArray<string>)?]>([
     ["80,000 line separators", "\u2028".repeat(80_000)],
     ["20,000 keys with equal markers", Object.fromEntries(Array.from({ length: 20_000 }, (_, index) => [`Bearer x${index}`, 1]))],
     ["400,000 backslashes", "\\".repeat(400_000)],
+    ["900,000 backslashes below a name of a password that has 300,000 around it", `${"\\".repeat(300_000)}"password${"\\".repeat(300_000)}":{${"\\".repeat(900_000)}`],
+    ["a letter that repeats 1,000,000 times below a name of a password", `"password":{"a":"${"a".repeat(1_000_000)}`],
+    ["100,000 elements without an end", "<password>".repeat(100_000)],
     ["15,000 starts of a multipart field", "content-disposition: form-data; name=".repeat(15_000)],
     ["a Basic value of 200,000 colons", `Basic ${Buffer.from(`\u00fc${":".repeat(200_000)}\u0001`, "latin1").toString("base64")}`],
     ["2,000 lines, each indented deeper", Array.from({ length: 2000 }, (_, depth) => `${" ".repeat(depth)}session:`).join("\n")],
     ["40,000 lists that never end", '"token":["a", '.repeat(40_000)],
+    ["1,500,000 segments of a token", "a.".repeat(1_500_000)],
+    ["a user name of 1 MiB that repeats and is known", `://${"UC".repeat(512 * 1024)}@`, "UC".repeat(512 * 1024)],
+    ["a known credential of 100,000 characters in a text that repeats it", "UC".repeat(512 * 1024), "UC".repeat(50_000)],
+    ["a known credential of 2 MiB and 1,000 known ones that begin like it", `see XY${"UC".repeat(1024 * 1024)} now`, [`XY${"UC".repeat(1024 * 1024)}`, ...Array.from({ length: 1000 }, (_, index) => "UC".repeat(4 + index))]],
   ])(
     "stays in proportion to the input for %s",
-    async (_, value) => {
+    async (_, value, known = secret) => {
       const before = process.cpuUsage();
-      await copied(value, [secret]);
+      await copied(value, [known].flat());
       const { user, system } = process.cpuUsage(before);
       expect((user + system) / 1000).toBeLessThan(6000);
     },
     120_000,
   );
+});
+
+test("a text that repeats a long credential too often goes as a whole", async () => {
+  expect(await copied(`see ${"UC".repeat(300_000)} now`, ["UC".repeat(5000)])).toBe("[redacted:known]");
+});
+
+test("a credential that begins inside another one goes to its end", async () => {
+  expect(await copied("see XYabcdefgh12345 now", ["XYabcdefgh", "abcdefgh", "abcdefgh12345"])).toBe("see [redacted:known] now");
+});
+
+test("a long credential that repeats itself goes alone", async () => {
+  expect(await copied(`see ${"UC".repeat(300_000)} now`, ["UC".repeat(300_000)])).toBe("see [redacted:known] now");
+});
+
+test.each(["", " ", "\n", "\r", "\t", "\ufeff"])("a signed token goes, whose header is short and begins with %j", async (space) => {
+  expect(await copied(`see ${base64Url(`${space}{"alg":1}`)}.a.b now`)).toBe("see [redacted:shape] now");
 });
 
 describe("a named limit: a known credential stays readable", () => {
@@ -531,9 +590,6 @@ describe("a named limit: a credential that no custodian knows stays readable", (
   test.each<[string, Json]>([
     ["in a flat list of names and values", { rawHeaders: ["Cookie", "sid=abc"] }],
     ["in the middle of a line without quotes", "login failed, password: hunter2"],
-    ["in an address that was encoded twice", "https://example.test/?next=https%253A%252F%252Fexample.test%252F%253Faccess_token%253Dabc"],
-    ["in a field of a page without quotes", "<input name=csrf value=abc>"],
-    ["in a field of a page behind an attribute with an angle bracket", '<input name="csrf" title="a>b" value="abc">'],
     ["in a JSON object over several lines behind a header", 'Cookie: {\n  "sid": "abc"\n}'],
     ["in the cookie option of curl", "curl -b 'sid=abc' https://example.test"],
     ["in the code of a redirect without a state", "https://example.test/cb?code=abcdefgh"],
@@ -548,4 +604,48 @@ describe("a named limit: a credential that no custodian knows stays readable", (
   test("after the first white space of a value without quotes", async () => {
     expect(await copied("user=a&password=two words")).toBe("user=a&password=[redacted:param] words");
   });
+});
+
+test.each(["user[password]", "csrf[0]", "_csrf[value]", "form[_token]", "form[token][]"])("a value under the name %s goes in a form", async (name) => {
+  expect(await copied(`${name}=${"Zx81kQ7m".repeat(2)}&a=1`)).toBe(`${name}=[redacted:param]&a=1`);
+});
+
+test("credentials that begin alike go, with one length and with two", async () => {
+  const values = ["samestart-one", "samestart-two", "samestart-three"];
+  expect(await copied(values.map((value) => `a ${value} b`), values)).toEqual(values.map(() => "a [redacted:known] b"));
+});
+
+const addressed = (levels: number) => Array.from({ length: levels }).reduce<string>((address) => `https://example.test/?next=${encodeURIComponent(address)}`, "https://example.test/?access_token=abcd");
+
+test.each([1, 2, 3, 4])("a credential in an address inside %d addresses goes", async (levels) => {
+  expect(await copied(`see ${addressed(levels)} now`)).toBe(`see ${addressed(levels).slice(0, -"abcd".length)}[redacted:param] now`);
+});
+
+test("an address inside more addresses than are read goes as a whole", async () => {
+  expect(await copied(`see ${addressed(5)} now`)).toBe("see [redacted:shape] now");
+});
+
+test.each([
+  ["https://example.test/page;jsessionid=1A2B3C4D?x=1", "https://example.test/page;jsessionid=[redacted:param]"],
+  ["SAMLResponse=PHNhbWw%2B&RelayState=x", "SAMLResponse=[redacted:param]&RelayState=x"],
+])("a credential of a sign-in goes: %s", async (text, kept) => {
+  expect(await copied(text)).toBe(kept);
+});
+
+test.each([
+  ["percent signs alone", "password%3Dhunter2secret", "password%3D[redacted:param]"],
+  ["entities alone", "password&#61;hunter2secret", "password&#61;[redacted:param]"],
+  ["escapes alone", "password\\u003dhunter2secret", "password\\u003d[redacted:param]"],
+  ["a wrapped line alone", `${"9".repeat(60)}bea\nrer hunter2secret`, `${"9".repeat(60)}bea\nrer [redacted:shape]`],
+  ["the frame of a key alone", "-----BEGIN PRIVATE KEY----- hunter2secret", "[redacted:shape]"],
+])("a credential in a text with %s goes", async (_, text, kept) => {
+  expect(await copied(text)).toBe(kept);
+});
+
+test("the search for many credentials takes a time that grows with the text alone", async () => {
+  const credentials = Array.from({ length: 4000 }, (_, index) => identified(`credential-number-${index}-of-many`));
+  const custodian = memoryCustodian("many", credentials);
+  const texts = Array.from({ length: 4000 }, (_, index) => `a text of the page with the number ${index}`);
+  const found = await Effect.runPromise(Effect.forEach([...texts, "it is credential-number-3999-of-many here"], custodian.find));
+  expect(found.flat()).toEqual([{ start: 6, end: 36 }]);
 });

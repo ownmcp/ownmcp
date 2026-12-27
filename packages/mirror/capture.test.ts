@@ -3,7 +3,7 @@ import { existsSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { RedactedJson, RedactedText } from "@ownmcp/core/redact";
 import type { Connection, Statement } from "@ownmcp/sqlcipher";
-import { Effect, Layer, type Scope } from "effect";
+import { Effect, Fiber, Layer, Option, type Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { captureLimits, type CaptureOptions, type Captures, makeCaptures, type RecordedAction, type RecordedRequest } from "./capture.ts";
@@ -105,6 +105,8 @@ const within = <A>(use: (place: Place) => Effect.Effect<A, unknown, Provided>, o
 const absent = { state: "absent" } as const;
 
 const request = (overrides: Partial<RecordedRequest> = {}): RecordedRequest => ({
+  reference: 1,
+  evidence: "unlinked",
   method: redacted("GET"),
   address: redacted("https://shop.example:8443/items"),
   status: 200,
@@ -114,7 +116,7 @@ const request = (overrides: Partial<RecordedRequest> = {}): RecordedRequest => (
   ...overrides,
 });
 
-const body = (bytes: number) => ({ state: "present", text: redacted("x".repeat(bytes)) }) as const;
+const body = (bytes: number) => ({ state: "complete", text: redacted("x".repeat(bytes)) }) as const;
 
 const filesIn = (root: string) => {
   const directory = path.join(root, "capture");
@@ -167,7 +169,7 @@ describe("a capture larger than its 16 MiB, in a store with room for exactly one
             const entries = (yield* place.captures.read(site, recording.id)) ?? [];
             const states = entries.map(({ received }) => received?.state);
             const again = yield* Effect.flip(Effect.scoped(place.captures.open(account)));
-            return { peak: sizes.peak, summary, entries: entries.length, present: states.filter((state) => state === "present").length, cut: states.filter((state) => state === "cut").length, last: states.at(-1), again: again.cause };
+            return { peak: sizes.peak, summary, entries: entries.length, present: states.filter((state) => state === "complete").length, cut: states.filter((state) => state === "cut").length, last: states.at(-1), again: again.cause };
           }).pipe(Effect.scoped),
         { ceiling: captureLimits.capture },
       );
@@ -449,8 +451,40 @@ test("a capture gives back its requests, its actions and the state of each body"
     { kind: "navigate", detail: { address: "https://shop.example:8443/" } },
     { kind: "type", detail: { role: "searchbox", text: "[typed]" } },
     { kind: "click", detail: { role: "button" } },
-    { kind: "request", detail: { method: "GET", address: "https://shop.example:8443/items", status: 200, headers: { accept: "application/json" } }, sent: { state: "present", text: "xxx" }, received: { state: "unavailable" } },
+    { kind: "request", detail: { reference: 1, evidence: "unlinked", method: "GET", address: "https://shop.example:8443/items", status: 200, headers: { accept: "application/json" } }, sent: { state: "complete", text: "xxx" }, received: { state: "unavailable" } },
   ]);
+});
+
+test("a capture gives back what a recording observed, and each state of a body", async () => {
+  const withheld = ["absent", "overLimit", "unsupported", "invalid", "unavailable", "incomplete"] as const;
+  const seen = await within(({ captures }) =>
+    Effect.gen(function* () {
+      const recording = yield* captures.open(account);
+      yield* recording.request(request({ reference: 7, evidence: "batch", positions: 2, sent: { state: "cut", text: redacted("half") }, address: null, headers: null }));
+      yield* Effect.forEach(withheld, (state) => recording.request(request({ received: { state } })));
+      yield* recording.observed({ sockets: { sent: 3, received: 1 }, excluded: 2, closed: "left" });
+      yield* recording.end;
+      return (yield* captures.read(account, recording.id)) ?? [];
+    }),
+  );
+  expect(seen[0]).toMatchObject({ detail: { reference: 7, evidence: "batch", positions: 2, address: null, headers: null }, sent: { state: "cut", text: "half" } });
+  expect(seen.slice(1, -1).map(({ received }) => received)).toEqual(withheld.map((state) => ({ state })));
+  expect(seen.at(-1)).toMatchObject({ kind: "observed", detail: { sockets: { sent: 3, received: 1 }, excluded: 2, closed: "left" } });
+});
+
+test("a deletion tells the recording that it ends", async () => {
+  const seen = await within(({ captures }) =>
+    Effect.gen(function* () {
+      const recording = yield* captures.open(account);
+      const before = yield* Effect.timeoutOption(recording.stopped, 0).pipe(Effect.forkChild);
+      yield* TestClock.adjust(1);
+      const open = yield* Fiber.join(before);
+      yield* captures.erase(account);
+      yield* recording.stopped;
+      return Option.isNone(open);
+    }),
+  );
+  expect(seen).toBeTrue();
 });
 
 type Takes<Given, Wanted> = [Given] extends [Wanted] ? true : false;
@@ -460,7 +494,7 @@ test("the content of a capture is redacted text alone", () => {
     readonly address: Takes<string, RecordedRequest["address"]>;
     readonly method: Takes<string, RecordedRequest["method"]>;
     readonly headers: Takes<{ readonly accept: string }, RecordedRequest["headers"]>;
-    readonly body: Takes<{ readonly state: "present"; readonly text: string }, RecordedRequest["received"]>;
+    readonly body: Takes<{ readonly state: "complete"; readonly text: string }, RecordedRequest["received"]>;
     readonly typed: Takes<{ readonly kind: "type"; readonly role: RedactedText; readonly text: RedactedText }, Required<Extract<RecordedAction, { readonly kind: "type" }>> & { readonly text: never }>;
     readonly target: Takes<{ readonly kind: "click"; readonly target: string }, RecordedAction>;
   } = { address: false, method: false, headers: false, body: false, typed: false, target: false };

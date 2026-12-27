@@ -115,6 +115,7 @@ export const line: Line = {
       ...none,
       imports: { ...workspace("contracts", "core"), ...effect("", "process") },
       builtins: ["bun:ffi", "node:child_process", "node:fs", "node:os", "node:path"],
+      fileBuiltins: { "node:crypto": ["packages/browser/authoring/marks.ts"] },
     },
     "packages/contracts": { ...none, imports: effect("") },
     "packages/core": {
