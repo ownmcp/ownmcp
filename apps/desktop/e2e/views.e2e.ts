@@ -603,6 +603,7 @@ const pages = [
   { name: "App access", path: "/settings/access", tags: ["client access"], content: (page: Page) => page.getByText("New accounts", { exact: true }) },
   { name: "Storage", path: "/settings/storage", tags: ["storage show", "account list"], content: (page: Page) => page.getByRole("heading", { level: 2, name: "Your accounts" }) },
   { name: "Activity", path: "/activity", tags: ["activity writes", "activity device", "account list"], content: (page: Page) => page.getByText("Nothing yet", { exact: true }) },
+  { name: "the activity of an account", path: "/activity/alex-morgan", tags: ["activity writes", "activity device", "account list"], content: (page: Page) => page.getByText("Nothing yet", { exact: true }) },
   { name: "a tool", path: "/tool/linkedin/search_people", tags: ["catalog list", "account list"], content: (page: Page) => page.getByText("Choose an account to run this tool.") },
 ] as const;
 
@@ -662,7 +663,7 @@ for (const { name, path, tags, content } of pages) {
       await running(page);
       await expect(content(page)).toBeVisible();
       await expect.poll(() => reads(page, tags)).toEqual(once);
-      await expect.poll(() => reads(page, ["integration list"])).toEqual({ refused: 0, read: [name === "Assistants" || name === "Activity" ? 2 : 1] });
+      await expect.poll(() => reads(page, ["integration list"])).toEqual({ refused: 0, read: [name === "Assistants" || path.startsWith("/activity") ? 2 : 1] });
       await enter(page, phase);
       await waited(page);
       await expect(content(page)).toBeVisible();

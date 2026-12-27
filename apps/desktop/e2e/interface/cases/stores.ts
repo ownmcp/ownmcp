@@ -107,7 +107,7 @@ test("a missing register offers no new file and no deletion, and its accounts co
   await expect(view(page).without).toHaveCount(0);
   await expect(again).toHaveCount(0);
   await page.getByRole("button", { name: "More", exact: true }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Remove account"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Show activity", "Remove account"]);
   await page.keyboard.press("Escape");
   await fresh.click();
   await expect(dialog).toContainText(second);

@@ -106,3 +106,35 @@ test("active times come back from Activity, and the other rule keeps its new hou
   await expect(button).toHaveCount(0);
   expect(await hoursIn()).toEqual(["08:00 to 12:00", "14:00 to 18:00"]);
 });
+
+test.describe("with a second account", () => {
+  test.use({ accounts: { Ada: "active", Ben: "active" } });
+
+  test("Show activity leads to the entries of one account, a restore there leaves the other account alone, and what was sent stays after a deletion", async ({ page, engine, assistant }) => {
+    const [ada, ben] = [await engine.selectorOf("Ada"), await engine.selectorOf("Ben")];
+    for (const account of [ada, ben]) {
+      await assistant.call("send_message", { account, conversation: "c-1", text: "hello" });
+      await lowered(engine, account);
+      await engine.ask("account pause", { account });
+    }
+    await page.goto(`/accounts/${ben}`);
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Show activity", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/activity/${ben}$`, "u"));
+    await expect(page.locator("[data-part=account]")).toHaveText("Fixture site, Ben");
+    const entries = page.locator("[data-entry]");
+    await expect(entries).toHaveText([/Paused the Fixture site account$/u, /from 10 to 6 a weekRestore$/u, /to 10 a week$/u, /Used “Send message” on Fixture site$/u]);
+
+    await page.getByRole("button", { name: "Restore: Changed the Fixture site limit for message from 10 to 6 a week" }).click();
+    await expect(entries.first()).toContainText("Restored the Fixture site limit for message to 10 a week");
+    await expect(entries.first().getByRole("button", { name: /^Details/u })).toBeFocused();
+    expect([(await limitsIn(engine, ada))["message"]?.limit, (await limitsIn(engine, ben))["message"]?.limit]).toEqual([6, 10]);
+
+    await engine.ask("account disconnect", { account: ben });
+    await engine.ask("account delete-data", { account: ben, classes: ["mirror", "browser"] });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.getByText("This account is no longer in OwnMCP. What was sent with it stays in this list.")).toBeVisible();
+    await expect(entries.last()).toHaveText(/Used “Send message” on Fixture site$/u);
+    await expect(page.locator("[data-entry^=settings]")).toHaveCount(0);
+  });
+});
