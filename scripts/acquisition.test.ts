@@ -87,6 +87,7 @@ describe("the retry of a run that lost jobs before a runner took them", () => {
     ["a nightly run beside a train of a fork", { event: "schedule", pulls: [], open: [{ branch: "train/1", repository: "fork/ownmcp", runs: [["platform", "queued"]] }] }],
     ["a pull request beside a train that runs", { open: [{ branch: "train/1", runs: [["platform", "queued"]] }] }],
     ["a run that a person started on an older commit", { event: "workflow_dispatch", pulls: [] }],
+    ["a run that a person started beside a train that only waits for its landing", { event: "workflow_dispatch", pulls: [], open: [{ branch: "train/1", runs: [["platform", "completed"], ["release", "completed"]] }] }],
   ])("reruns %s", async (_, state) => {
     const { posted, run } = github(48078296798, lost, state);
     expect(await run()).toBe("rerun");
@@ -103,6 +104,8 @@ describe("the retry of a run that lost jobs before a runner took them", () => {
     ["a nightly run beside a train whose tests wait for a Mac", { event: "schedule", pulls: [], open: [{ branch: "feat/one", runs: [] }, { branch: "train/1", runs: [["platform", "queued"], ["release", "completed"]] }] }, "behind a train"],
     ["a nightly run beside a train that lost its Mac and is not started again yet", { event: "schedule", pulls: [], open: [{ branch: "train/1", runs: [["platform", "completed", "cancelled"], ["release", "completed"]], lost: 147519094673 }] }, "behind a train"],
     ["a nightly run beside a train that lost its Mac in the fifth attempt", { event: "schedule", pulls: [], open: [{ branch: "train/1", runs: [["platform", "completed", "cancelled", 5]], lost: 147519094673 }] }, "behind a train"],
+    ["a run that a person started beside a train that runs", { event: "workflow_dispatch", pulls: [], open: [{ branch: "train/1", runs: [["platform", "queued"], ["release", "in_progress"]] }] }, "left to its starter"],
+    ["a run that a person started beside a train that lost its Mac and is not started again yet", { event: "workflow_dispatch", pulls: [], open: [{ branch: "train/1", runs: [["platform", "completed", "cancelled"], ["release", "completed"]], lost: 147519094673 }] }, "left to its starter"],
     ["a nightly run beside a train whose packages run", { event: "schedule", pulls: [], open: [{ branch: "train/1", runs: [["platform", "completed"], ["release", "in_progress"]] }] }, "behind a train"],
   ])("leaves %s alone", async (_, state, verdict) => {
     const { posted, run } = github(48078296798, lost, state);
