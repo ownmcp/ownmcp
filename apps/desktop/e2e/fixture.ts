@@ -16,10 +16,18 @@ export const bundled = async (entry: URL) => {
   throw new Error("Vite built no IPC mock.");
 };
 
-export const test = base.extend<object, { ipc: string }>({
+const hidePageShadow = () => {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync('[data-slot="sidebar-inset"] { box-shadow: none !important; }');
+  document.adoptedStyleSheets.push(sheet);
+};
+
+export const test = base.extend<{ pageShadow: boolean }, { ipc: string }>({
   ipc: [async ({}, use) => use(await bundled(new URL("./ipc.ts", import.meta.url))), { scope: "worker" }],
-  page: async ({ page, ipc }, use) => {
+  pageShadow: async ({ browserName }, use) => use(browserName !== "webkit"),
+  page: async ({ page, ipc, pageShadow }, use) => {
     await page.addInitScript({ content: ipc });
+    if (!pageShadow) await page.addInitScript(hidePageShadow);
     await page.goto("/");
     await expect(page.locator("[data-location]")).toBeVisible();
     await use(page);
