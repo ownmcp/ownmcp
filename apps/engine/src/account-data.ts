@@ -44,7 +44,7 @@ export const layerAccountData = Layer.effect(AccountData)(
       const ends = yield* Effect.forEach(yield* unfinished, finished);
       if (!captures || ends.includes(false) || (yield* pending).length > 0) yield* held.open;
     }).pipe(Effect.onError(() => held.open));
-    const round = Effect.andThen(Effect.andThen(held.await, Effect.sleep(every)), Effect.exit(retried));
+    const round = Effect.andThen(Effect.andThen(Effect.raceFirst(held.await, stores.unfinishedCaptures), Effect.sleep(every)), Effect.exit(retried));
     const opening = Effect.raceFirst(fence.opened, Effect.forever(Effect.andThen(Effect.sleep(every), Effect.exit(stores.resume))));
     yield* Effect.forkScoped(Effect.andThen(Effect.andThen(opening, held.open), Effect.forever(round)));
     const isKept = (account: string) => Effect.map(registry.known, (rows) => rows.some((row) => row.account === account && isConnected(row)));
@@ -63,10 +63,11 @@ export const layerAccountData = Layer.effect(AccountData)(
           }),
         ),
       );
+    const ending = (account: string) => Effect.flatMap(connects.repairs(account), (repairs) => (repairs ? Effect.void : stores.endEmptied(account)));
     const eraseCaptures = (owner: CaptureOwner) => {
       const erasing = Effect.ensuring(stores.eraseCaptures(owner), held.open);
       if (owner._tag === "Site") return Effect.uninterruptible(erasing);
-      return saved.inSettledTurn(owner.account, Effect.uninterruptible(Effect.tap(erasing, (cause) => (cause === undefined ? Effect.exit(finishing(owner.account)) : Effect.void))));
+      return saved.inSettledTurn(owner.account, Effect.uninterruptible(Effect.tap(erasing, () => Effect.exit(ending(owner.account)))));
     };
     return {
       captureOwners: stores.captureOwners,

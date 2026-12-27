@@ -157,7 +157,8 @@ const captureCommands = [["--account", "ACCOUNT"], ["--site", "SITE"]].map((owne
 export const captureReport = ({ deletion, owners }: CaptureDeletion, { account, site }: CaptureDelete) => {
   if (deletion === null) return owners.length === 0 ? "This device has no recordings." : paragraphs("Recordings on this device:", owners.map(ownerText).join("\n"), "To delete the recordings of one of them, run one of these commands with its name:", captureCommands);
   const name = account ?? site ?? "";
-  return deletion.result === "erased" ? `This device has no recordings of ${name} any more.` : paragraphs(`Not deleted yet: the recordings of ${name}. ${heldBecause[deletion.cause]}`, nextTry);
+  if (deletion.result === "erased") return paragraphs(`This device has no recordings of ${name}.`, ...(owners.length === 0 ? [] : ["It still has recordings of:", owners.map(ownerText).join("\n")]));
+  return paragraphs(`Not deleted yet: the recordings of ${name}. ${heldBecause[deletion.cause]}`, nextTry);
 };
 
 export const integrationReport = ({ integrations }: IntegrationList) =>

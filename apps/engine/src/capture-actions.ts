@@ -8,9 +8,11 @@ import { Principal } from "./profiles.ts";
 
 const oneOwner: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "Name an account or a site, one of them per call." }], paths: ["/site"] };
 
+const siteOf = (named: string) => URL.parse(named.includes("://") ? named.trim() : `https://${named.trim()}`)?.host ?? named;
+
 const ownerOf = ({ account, site }: CaptureDelete): CaptureOwner | undefined => {
   if (account !== undefined) return { _tag: "Account", account };
-  return site === undefined ? undefined : { _tag: "Site", site: site.toLowerCase() };
+  return site === undefined ? undefined : { _tag: "Site", site: siteOf(site) };
 };
 
 export const deleteCaptures = (request: CaptureDelete) =>

@@ -2,7 +2,7 @@ import { randomBytes, randomInt } from "node:crypto";
 import { existsSync, rmdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { type RedactedJson, type RedactedText, serialized } from "@ownmcp/core/redact";
-import { Clock, Effect, Exit, Predicate, Result, Schema, Scope, Semaphore } from "effect";
+import { Clock, Effect, Exit, Latch, Predicate, Result, Schema, Scope, Semaphore } from "effect";
 import type { Reactivity } from "effect/reactivity";
 import { SqlClient, type SqlError } from "effect/sql";
 import type { Carrier } from "./carrier.ts";
@@ -169,6 +169,7 @@ export const makeCaptures = (options: CaptureOptions) =>
     const context = yield* Effect.context<Carrier | Credentials | Reactivity.Reactivity>();
     const removeKey = removedWith(yield* Credentials);
     const one = yield* Semaphore.make(1);
+    const left = yield* Latch.make(false);
     const lives = new Map<string, Live>();
     const known = new Map<string, number>();
     const rooms = new Set<Room>();
@@ -263,7 +264,7 @@ export const makeCaptures = (options: CaptureOptions) =>
           yield* fence.captureOpened(row);
           return { ...row, state: "open" } satisfies CaptureRow;
         });
-        return yield* made.pipe(Effect.provideContext(context), Effect.onError(() => Effect.ignore(fence.capturesDeleting(owner))));
+        return yield* made.pipe(Effect.provideContext(context), Effect.onError(() => Effect.ignore(fence.capturesDeleting(owner))), Effect.ensuring(left.open));
       });
 
     const recording = (live: Live, room: Room, own: Scope.Closeable, grew: (bytes: number) => Effect.Effect<void>) =>
@@ -411,7 +412,7 @@ export const makeCaptures = (options: CaptureOptions) =>
         }),
       );
 
-    const finish = alone(Effect.flatMap(fence.captures, (rows) => Effect.isSuccess(removedRows(rows.filter(({ state }) => state === "deleting")))));
+    const finish = alone(Effect.andThen(left.close, Effect.flatMap(fence.captures, (rows) => Effect.isSuccess(removedRows(rows.filter(({ state }) => state === "deleting"))))));
 
     const recover = Effect.andThen(alone(fence.capturesAbandoned), finish);
 
@@ -429,7 +430,7 @@ export const makeCaptures = (options: CaptureOptions) =>
       }),
     );
 
-    return { open, list, read, erase, finish, recover, owners };
+    return { open, list, read, erase, finish, recover, owners, unfinished: left.await };
   });
 
 export type Captures = Effect.Success<ReturnType<typeof makeCaptures>>;

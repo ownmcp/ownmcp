@@ -96,17 +96,27 @@ export const deletionsAt = (installation: string) =>
           return { state: stored ? state : ("deleting" as const), classes, stored };
         });
 
+      const erased = (account: string, classes: ReadonlyArray<string>) =>
+        Effect.matchEffect(erasedFor(account, classes), {
+          onSuccess: (results) => Effect.map(closed(account), (end) => ({ state: end.state, classes: [...results.filter(({ name }) => !end.classes.some((later) => later.name === name)), ...end.classes] })),
+          onFailure: (error) =>
+            error.reason === "Disconnected" ? Effect.succeed({ state: "disconnected" as const, classes: classes.map((name): ClassResult => ({ name, result: "held", cause: "rotationOpen" })) }) : Effect.fail(error),
+        });
+
+      const rowOf = (account: string) => Effect.map(registry.known, (rows) => rows.find((held) => held.account === account && isDisconnected(held)));
+
       return {
-        erase: (account: string, classes: ReadonlyArray<string>) =>
-          Effect.matchEffect(erasedFor(account, classes), {
-            onSuccess: (results) => Effect.map(closed(account), (end) => ({ state: end.state, classes: [...results.filter(({ name }) => !end.classes.some((later) => later.name === name)), ...end.classes] })),
-            onFailure: (error) =>
-              error.reason === "Disconnected" ? Effect.succeed({ state: "disconnected" as const, classes: classes.map((name): ClassResult => ({ name, result: "held", cause: "rotationOpen" })) }) : Effect.fail(error),
+        erase: erased,
+        endEmptied: (account: string) =>
+          Effect.gen(function* () {
+            const deletedBefore = (yield* fence.selectionsOf(account)).length > 0;
+            if (!deletedBefore || (yield* rowOf(account)) === undefined || !(yield* left(account)).every((name) => name === captureClass)) return;
+            yield* erased(account, [captureClass]);
           }),
         finish: (account: string) =>
           Effect.gen(function* () {
             yield* eraserOver(pendingOf(account)).recovered;
-            const row = (yield* registry.known).find((held) => held.account === account && isDisconnected(held));
+            const row = yield* rowOf(account);
             if (row === undefined || (row.held?._tag === "Disconnected" && !(yield* isEnding(account)))) return true;
             return (yield* closed(account)).stored;
           }),

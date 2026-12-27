@@ -238,10 +238,10 @@ describe("the room of all captures together", () => {
   test("needs 40 MiB on the disk before a file is made", async () => {
     const seen = await scratch((root) =>
       Effect.runPromise(
-        Effect.flatMap(fixedGrowth([root], captureLimits.disk - 1), (growth) => Effect.promise(() => within(({ captures, root: own }) => Effect.map(causeOf(captures, site), (cause) => ({ cause, files: filesIn(own) })), { growth, directory: path.join(root, "capture") }))),
+        Effect.flatMap(fixedGrowth([root], captureLimits.disk - 1), (growth) => Effect.promise(() => within(({ captures, fence }) => Effect.gen(function* () { return { cause: yield* causeOf(captures, site), files: filesIn(root), rows: yield* fence.captures }; }), { growth, directory: path.join(root, "capture") }))),
       ),
     );
-    expect(seen).toEqual({ cause: "diskFull", files: [] });
+    expect(seen).toEqual({ cause: "diskFull", files: [], rows: [] });
   });
 });
 

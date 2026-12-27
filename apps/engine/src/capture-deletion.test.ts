@@ -17,7 +17,9 @@ import { actionOver, callAction, fixtureSite } from "../test/platform-engine.ts"
 import { answerOf, assistantAt, closeAll, decodeAttempts, grantedIn, joinedIn, startedAt, until } from "../test/registered-accounts.ts";
 import { connect, type Engine, engineAt, filledStoresIn, inFenceFile, keysIn, recordingKeysIn, recordingsIn, type Seams } from "../test/saved-accounts.ts";
 import { browserClass, captureClass } from "./account-erasers.ts";
+import { deleteCaptures } from "./capture-actions.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
+import { owner, Principal } from "./profiles.ts";
 
 const engines: Array<Engine> = [];
 
@@ -46,7 +48,7 @@ const lockable = (root: string) => {
   const credentials = fileCredentials(root);
   const refused = unavailable("DefaultLocked");
   const state = { locked: false };
-  const service = { ...credentials, remove: (ref: Parameters<typeof credentials.remove>[0]) => Effect.suspend(() => (state.locked ? Effect.succeed(refused) : credentials.remove(ref))), keyring: Effect.sync(() => (state.locked ? refused : ready)) };
+  const service: typeof credentials = { ...credentials, create: (ref, key) => Effect.suspend(() => (state.locked ? Effect.succeed(refused) : credentials.create(ref, key))), remove: (ref) => Effect.suspend(() => (state.locked ? Effect.succeed(refused) : credentials.remove(ref))), keyring: Effect.sync(() => (state.locked ? refused : ready)) };
   return { state, service };
 };
 
@@ -106,6 +108,46 @@ describe("the recordings of an account", () => {
     const kept = await stateIn(next, a);
     const cause = await next.eraseCaptures(ownedBy(a));
     expect({ ended, kept, cause, state: await stateIn(next, a), gone: allGone(root) }).toEqual({ ended: true, kept: "Disconnected", cause: undefined, state: "Erased", gone: true });
+  });
+
+  for (const order of [[mirrorClass, browserClass], [browserClass, mirrorClass]] as const) {
+    test(`end the account when they go last, after ${order.join(" and then ")}`, async () => {
+      const root = scratch("capture-last");
+      const engine = await started(root);
+      const account = await connect(root, engine, "alice");
+      await engine.record(ownedBy(account));
+      await engine.disconnect(account);
+      for (const name of order) await engine.erase(account, [name]);
+      const kept = await stateIn(engine, account);
+      const cause = await engine.eraseCaptures(ownedBy(account));
+      expect({ kept, cause, state: await stateIn(engine, account), gone: allGone(root) }).toEqual({ kept: "Disconnected", cause: undefined, state: "Erased", gone: true });
+    });
+
+    test(`end the account by themselves when a locked keychain held them, after ${order.join(" and then ")}`, async () => {
+      const root = scratch("capture-last-held");
+      const { state, service } = lockable(root);
+      const engine = await started(root, { retry, fixture: { credentials: service } });
+      const account = await connect(root, engine, "alice");
+      await engine.record(ownedBy(account));
+      await engine.disconnect(account);
+      for (const name of order) await engine.erase(account, [name]);
+      state.locked = true;
+      const cause = await engine.eraseCaptures(ownedBy(account));
+      state.locked = false;
+      const ended = await until(async () => (await stateIn(engine, account)) === "Erased");
+      expect({ cause, ended, gone: allGone(root) }).toEqual({ cause: "locked", ended: true, gone: true });
+    });
+  }
+
+  test("leave an account of which nobody deleted anything, though its other files are gone", async () => {
+    const root = scratch("capture-files-gone");
+    const engine = await started(root);
+    const account = await connect(root, engine, "alice");
+    await engine.record(ownedBy(account));
+    await engine.disconnect(account);
+    for (const directory of [accountLayout(root, account).root, mirrorLayout(root).directoryOf(account)]) rmSync(directory, { recursive: true });
+    const cause = await engine.eraseCaptures(ownedBy(account));
+    expect({ cause, state: await stateIn(engine, account), gone: allGone(root) }).toEqual({ cause: undefined, state: "Disconnected", gone: true });
   });
 });
 
@@ -200,6 +242,30 @@ describe("the deletion of recordings", () => {
     const ended = await until(async () => recordingKeysIn(root, "Site").length === 0 && (await engine.captureOwners()).length === 0);
     expect({ cause, held, ended }).toEqual({ cause: "locked", held: { files: [], keys: 1, owners: 1 }, ended: true });
   });
+
+  test("follows a recording that a locked keychain kept from starting, without a restart", async () => {
+    const root = scratch("capture-refused");
+    const { state, service } = lockable(root);
+    const engine = await withRegister(root, { retry, fixture: { credentials: service } });
+    await Bun.sleep(5 * Duration.toMillis(retry));
+    state.locked = true;
+    const refused = await engine.record(site).catch((error: unknown) => Object(error).cause);
+    const listed = (await engine.captureOwners()).length;
+    state.locked = false;
+    const ended = await until(async () => (await engine.captureOwners()).length === 0);
+    expect({ refused, listed, ended }).toEqual({ refused: "locked", listed: 1, ended: true });
+  });
+
+  test("follows a recording whose start the end of the engine cut, at the next start", async () => {
+    const root = scratch("capture-cut-start");
+    const first = await withRegister(root);
+    await first.record(site);
+    await first.close();
+    inFenceFile(root, "UPDATE capture SET state = 'new'");
+    const before = [filesIn(mirrorLayout(root).captures).length > 0, recordingKeysIn(root, "Site").length];
+    const next = await started(root);
+    expect({ before, owners: await next.captureOwners(), files: filesIn(mirrorLayout(root).captures), keys: recordingKeysIn(root, "Site") }).toEqual({ before: [true, 1], owners: [], files: [], keys: [] });
+  });
 });
 
 test("recordings of a site beside a lost account register are data of the device: the register is missing and no new one is made", async () => {
@@ -217,7 +283,7 @@ test("recordings of a site beside a lost account register are data of the device
 });
 
 describe("capture delete", () => {
-  test("lists the owners without a name, is refused to an assistant and for two names, and takes a site in any case", async () => {
+  test("lists the owners without a name, is refused to an assistant and for two names, and takes a site as a person writes it", async () => {
     const root = scratch("capture-action");
     const seeded = await started(root);
     const account = await connect(root, seeded, "alice");
@@ -265,14 +331,30 @@ describe("capture delete", () => {
     const [own = ""] = filesIn(path.join(mirrorLayout(root).captures, "account"));
     writeFileSync(`${own}.migration`, "looks like the copy that a mirror leaves");
     const before = { paths: filesIn(root), report: JSON.stringify(await Effect.runPromise(storageReport(root))) };
-    const { target, stop } = await startedAt(root, () => Effect.succeed(fixtureSite().executor));
+    const { target, stop, logs } = await startedAt(root, () => Effect.succeed(fixtureSite().executor));
     const shown = Object(await callAction(target, "storage show", {}));
     await callAction(target, "capture delete", { site: host });
     const device = await callAction(target, "activity device", {});
     await stop();
     const report = await Effect.runPromise(storageReport(root));
     const written = filesIn(root).filter((file) => file.endsWith(".json")).map((file) => readFileSync(file, "utf8"));
-    const texts = { paths: [...before.paths, ...filesIn(root)], logs: seeded.logs, shown: [JSON.stringify(shown)], device: [JSON.stringify(device)], report: [before.report, JSON.stringify(report)], written };
-    expect({ cause, named: Object.entries(texts).filter(([, lines]) => lines.some((line) => line.includes("shop.example"))).map(([name]) => name), selections: shown.selections, capture: JSON.stringify(shown).includes('"capture"') }).toEqual({ cause: "locked", named: [], selections: [], capture: true });
+    const texts = { paths: [...before.paths, ...filesIn(root)], logs: [...seeded.logs, ...logs], shown: [JSON.stringify(shown)], device: [JSON.stringify(device)], report: [before.report, JSON.stringify(report)], written };
+    expect({ cause, named: Object.entries(texts).filter(([, lines]) => lines.some((line) => line.includes("shop.example"))).map(([name]) => name), selections: shown.selections, capture: JSON.stringify(shown).includes('"capture"'), told: logs.length > 0 }).toEqual({ cause: "locked", named: [], selections: [], capture: true, told: true });
   });
+
+  for (const [stored, addresses] of [
+    ["shop.example:8443", ["https://shop.example:8443/items?page=2", " Shop.Example:8443 "]],
+    ["shop.example", ["https://shop.example/", "shop.example:443"]],
+    ["xn--bcher-kva.example", ["bücher.example", "https://BÜCHER.example/"]],
+  ] as const) {
+    test(`finds the recordings of ${stored} under each address that a person can copy`, async () => {
+      const engine = await withRegister(scratch("capture-address"));
+      const left = [];
+      for (const address of addresses) {
+        await engine.record({ _tag: "Site", site: stored });
+        left.push(await engine.run(Effect.provideService(deleteCaptures({ site: address }), Principal, owner)));
+      }
+      expect(left).toEqual(addresses.map(() => ({ deletion: { result: "erased" }, owners: [] })));
+    });
+  }
 });
