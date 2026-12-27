@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { accountLink } from "@ownmcp/contracts/errors";
 import { Option } from "effect";
 import { AppRoute, inputsOf, linkPath, noListedTools, type ToolLink } from "./routes.ts";
 
@@ -45,6 +46,10 @@ describe("an ownmcp link", () => {
     expect(linkPath("ownmcp://integration/mail", noListedTools)).toBe("/integration/mail");
     expect(linkPath("ownmcp://tool/mail/send?to=a%40b.example&body=hello", installed)).toBe("/tool/mail/send?to=a%40b.example&body=hello");
     expect(linkPath("ownmcp://tool/mail/delete?id=1", installed)).toBeUndefined();
+  });
+
+  test.each(["0f8fad5b-d9cb-469f-a165-70867728950e", "a/b c", "50%", "é?#&"])("that names the account %s to an assistant opens the page of that account", (selector) => {
+    expect(linkPath(accountLink(selector), noListedTools)).toBe(AppRoute.Account.href({ params: { selector } }));
   });
 
   test("opens the tray's places", () => {

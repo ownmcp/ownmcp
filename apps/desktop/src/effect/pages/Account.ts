@@ -223,7 +223,11 @@ export const AccountNoDeps = Html.component({
     const deletes = (connected: boolean) => DeleteData.make({ account: $.props.selector, connected }).pipe(Command.asNoop);
     return AccountMessage.match(message, {
       Read: ({ found, known, focused }) => show(found, focused, { known, unread: null }),
-      Failed: ({ failure, known }) => (failure === null && before === null && unread === null ? $ : $.evolve({ unread: failure, known }).emit(named({ ...$.model, known }))),
+      Failed: ({ failure, known }) => {
+        if (failure === null && before === null && unread === null) return $;
+        const next = { unread: failure, known, found: failure !== null && before?.account === null ? null : before };
+        return $.evolve(next).emit(named({ ...$.model, ...next }));
+      },
       Toggled: ({ on }) => {
         const account = before?.account ?? null;
         return account === null || pending !== null ? $ : begin(account, on ? "resume" : "pause");

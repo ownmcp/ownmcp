@@ -1,17 +1,18 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
+import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { LimitShown } from "@ownmcp/contracts/settings";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { type ConnectEngine, connectedAs, connectEngineAt } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { type Disk, onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, grantOver, integration, shifted } from "../test/platform-engine.ts";
 import { type PageAnswer, probedBrowser, type ProbedBrowser } from "../test/probed-browser.ts";
-import { answerOf, assistantAt, closeAll, gate, inRegistry, until } from "../test/registered-accounts.ts";
-import { registryFile } from "./account-registry.ts";
+import { answerOf, assistantAt, closeAll, gate, grantedIn, inRegistry, joinedIn, startedAt, until } from "../test/registered-accounts.ts";
+import { freshSelector, registryFile } from "./account-registry.ts";
 
 const engines: Array<ConnectEngine> = [];
 
@@ -135,6 +136,28 @@ describe("an account whose site shows a security check or a login page", () => {
       ended: { value: Array(5).fill(mark), requests: [], starts: 0 },
       state: mark === "SignedOut" ? "signedOut" : "checkpoint",
     });
+  });
+
+  test.each([
+    ["AccountCheckpoint", "checkpoint"],
+    ["SignedOut", "signed_out"],
+  ] as const)("is %s with a link to the account for an assistant with the right to it, and without that right the answer is the one for an account that does not exist", async (mark, column) => {
+    const root = scratch("signed-out-link");
+    const [granted = "", hidden = "", fine = ""] = await joinedIn(root, 3);
+    grantedIn(root, { [granted]: "readWrite" });
+    const db = new Database(registryFile(root));
+    db.query(`UPDATE account SET ${column} = 1 WHERE selector IN (?, ?)`).run(granted, hidden);
+    db.close();
+    const { target } = await startedAt(root, () => Effect.die(new Error("No browser starts here.")));
+    const { called } = await assistantAt(target);
+    const asked = async (args: { readonly [key: string]: string }) => (await called("whoami", args)).result;
+    const [named, unnamed, refused, ...others] = [await asked({ account: granted }), await asked({}), await asked({ account: hidden }), await asked({ account: fine }), await asked({ account: freshSelector() })];
+    expect({ named, unnamed }).toMatchObject({ named: toToolResult({ _tag: mark, account: granted }), unnamed: toToolResult({ _tag: mark, account: granted }) });
+    expect([refused, ...others]).toEqual([refused, refused, refused]);
+    expect(refused).toMatchObject({ isError: true, _meta: { [errorMeta]: { class: "GrantDenied" } } });
+    expect(JSON.stringify([named, unnamed, refused])).not.toContain(hidden);
+    expect(JSON.stringify(refused)).not.toContain("ownmcp://");
+    expect(await actionOver(target, "tool call", { tool: "whoami", account: granted, input: {} })).toEqual(Result.fail({ _tag: mark, account: granted }));
   });
 
   test("keeps its mark after a restart, after a day, and after a pause and a resume, which names the check", async () => {

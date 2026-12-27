@@ -71,6 +71,13 @@ test("a person adds an account in the window of Chrome, cancels, signs in as ano
   await expect(page).toHaveURL(new RegExp(`/accounts/${account}$`, "u"));
   await expect(page.locator("[data-sign-in]")).toContainText("You are signed out of Fixture site");
   await expect(dialog).toHaveCount(0);
+  await expect(list).toHaveAccessibleDescription("1 account needs a sign-in");
+  await activity.click();
+  const link = /ownmcp:[^"\\]+/u.exec(JSON.stringify(await assistant.call("whoami", { account })))?.[0] ?? "";
+  await page.evaluate((opened) => window.openLink(opened), link);
+  await expect(page).toHaveURL(new RegExp(`/accounts/${account}$`, "u"));
+  await expect(page.locator("[data-sign-in]")).toContainText("You are signed out of Fixture site");
+  await expect(dialog).toHaveCount(0);
   await list.click();
 
   await expect(step).toHaveText("Sign in again");
@@ -92,6 +99,7 @@ test("a person adds an account in the window of Chrome, cancels, signs in as ano
   await activity.click();
   await expect(page.locator("[data-entry]").first()).toBeVisible();
   await expect(needs).toHaveCount(0);
+  await expect(list).toHaveAccessibleDescription("");
 });
 
 test("a person keeps the window open while the site wants a pause, closes it after that and is connected", async ({ page, engine }) => {

@@ -18,10 +18,9 @@ export const until = async <A>(read: () => A | undefined | false | null, within 
 
 export const report = (name: string, value: Report) => shown(`gate ${name} ${JSON.stringify(value)}`);
 
-export const installHook = (checks: Checks, extra: Readonly<Record<string, unknown>> = {}) => {
+export const installHook = (checks: Checks) => {
   Object.assign(window, {
     __OWNMCP_GATE__: {
-      ...extra,
       run: async (name: string) => {
         const check = checks[name];
         const value = check === undefined ? { error: `no check ${name}` } : await check().catch((error: unknown) => ({ error: String(error) }));

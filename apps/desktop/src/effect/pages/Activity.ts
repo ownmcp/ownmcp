@@ -2,7 +2,6 @@ import { CheckedStore } from "@ownmcp/contracts/storage";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import { needsPerson } from "../account-state.ts";
 import { known as knowns } from "../accounts.ts";
 import { type ClockStyle, dayText, deviceClock, edgeBelow, groupsOf, isBelow, orderOf, type Place, timeText } from "../activity.ts";
 import { activityCopy } from "../activity-copy.ts";
@@ -10,7 +9,7 @@ import { Depth, Known, readActivity, type Row, settingsOf } from "../activity-re
 import { outOfDateText, restore, RestoreEnd, Undo } from "../activity-restore.ts";
 import { places } from "../catalog.ts";
 import { needWords } from "../connect-copy.ts";
-import type { Known as Listed } from "../connecting.ts";
+import { inNeed, type Known as Listed } from "../connecting.ts";
 import { AtSignIcon, CirclePauseIcon, CirclePlayIcon, ClockIcon, HistoryIcon, LimitIcon, PlugIcon, RestoreIcon } from "../icons.ts";
 import { Logo, ProgramLogo } from "../logo.ts";
 import { AppRoute } from "../routes.ts";
@@ -151,15 +150,11 @@ const chosen = <Msg>(h: Html.H<Msg>, known: Known, account: string, kept: boolea
   ];
 };
 
-const needsIn = (listed: Listed): ReadonlyArray<Need> => {
-  const { accounts, unread } = listed;
-  if (accounts === null || unread !== null) return [];
-  return accounts.flatMap(({ selector, label, integration, state }) => {
-    if (!needsPerson(state)) return [];
+const needsIn = (listed: Listed): ReadonlyArray<Need> =>
+  inNeed(listed).map(({ selector, label, integration, state }) => {
     const { site, logo } = namedIn(listed, { integration, account: selector });
-    return [{ account: selector, title: needWords[state](site).title, label, several: accounts.filter((held) => held.integration === integration).length > 1, logo }];
+    return { account: selector, title: needWords[state](site).title, label, several: (listed.accounts ?? []).filter((held) => held.integration === integration).length > 1, logo };
   });
-};
 
 const needed = <Msg>(h: Html.H<Msg>, needs: ReadonlyArray<Need>, only: string | null) =>
   h.ul.attrs({ role: "list", "data-part": "needs" }).class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
