@@ -13,7 +13,7 @@ import { gate } from "../../../engine/test/registered-accounts.ts";
 import { type Engine, engineAt, personOf, prepareFor } from "../../../engine/test/saved-accounts.ts";
 import { fixtureRecipe, integration } from "../../../engine/test/platform-engine.ts";
 import { fileCredentials, nativeCarrier } from "../../../engine/test/mirror-start.ts";
-import { chromeOnSite } from "./chrome.mts";
+import { chromeOnSite, chromesIn } from "./chrome.mts";
 import { useDevice } from "./device.mts";
 import type { Held, Listening, Order, SeededState, Start } from "./start.ts";
 import { installationAt } from "../../../engine/test/stdio-arguments.ts";
@@ -105,6 +105,20 @@ const openExisting: typeof nativeCarrier.openExisting = (file, key) => {
   return nativeCarrier.openExisting(file, key);
 };
 
+const standsStill = (seconds: number) => {
+  Bun.sleepSync(seconds * 1_000);
+  console.log("moves again");
+};
+
+let nextCommitTakes = 0;
+
+const executed = (_file: string, statement: string) => {
+  if (statement !== "COMMIT" || nextCommitTakes === 0) return;
+  const seconds = nextCommitTakes;
+  nextCommitTakes = 0;
+  standsStill(seconds);
+};
+
 const endpointIn = path.join(root, "run");
 mkdirSync(endpointIn, { recursive: true, mode: 0o700 });
 
@@ -118,7 +132,7 @@ const site = chrome ? await chromeOnSite(root) : undefined;
 const engine = await connectEngineAt(
   root,
   site?.browser ?? { lease: requests.through(browser.lease) },
-  { ...site?.options, ...(start.at === null ? {} : await startingAt(start.at)), endpointIn, fixture: { carrier: { ...nativeCarrier, openExisting }, unavailable: () => trouble === "locked", cause: "ItemLocked", credentials: { ...fileCredentials(root), keyring: Effect.sync(() => (trouble === "locked" ? unavailable("ItemLocked") : ready)) } } },
+  { ...site?.options, ...(start.at === null ? {} : await startingAt(start.at)), endpointIn, fixture: { carrier: { ...nativeCarrier, openExisting }, executed, unavailable: () => trouble === "locked", cause: "ItemLocked", credentials: { ...fileCredentials(root), keyring: Effect.sync(() => (trouble === "locked" ? unavailable("ItemLocked") : ready)) } } },
 );
 
 const signIn = async (subject: string, account: string | undefined) => {
@@ -194,6 +208,14 @@ for await (const line of console) {
     case "breakOffConnect":
       inJournal("UPDATE operation SET phase = 'unresolved', outcome = 'absent', reported = 0 WHERE id = (SELECT id FROM operation WHERE program = 'claude-code' AND kind = 'connect' ORDER BY at DESC LIMIT 1)");
       console.log("broken off");
+      break;
+    case "standStill":
+      console.log(`stands from ${order.from}`);
+      if (order.from === "now") standsStill(order.seconds);
+      else nextCommitTakes = order.seconds;
+      break;
+    case "countChromes":
+      console.log(String(await chromesIn(root)));
       break;
     case "minuteLater":
       site?.pass(61);

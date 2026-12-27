@@ -21,6 +21,7 @@ const named = (program: string) => (system === "win32" ? `${program}.exe` : prog
 export const useDevice = ({ folder, programs }: Device) => {
   const where = rootAt(folder, {});
   for (const program of programs) installVendor(where, program);
+  if (system === "win32") mkdirSync(path.join(folder, "home", "AppData", "Local"), { recursive: true });
   const endpointFile = path.join(folder, "endpoint");
   const app = path.join(folder, "app");
   mkdirSync(app, { recursive: true });
