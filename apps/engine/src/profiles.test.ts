@@ -654,6 +654,165 @@ const legacy = (selection: Grant["selection"], tools: object, entries: ReadonlyA
 
 const defaultGrant = Effect.flatMap(Profiles, (profiles) => profiles.grant(stdio("default")));
 
+describe("a profiles file that cannot be read", () => {
+  const whole = JSON.stringify({ ...withoutGrants, grants: [granted("default"), granted("work")] });
+  const cut = `${whole.slice(0, whole.length / 2)}\u00ff\u00fe`;
+  const newer = JSON.stringify({ ...withoutGrants, grants: [granted("work"), { ...granted("work"), principal: { entry: "later", name: "work" } }] });
+  const mode = process.platform === "win32" ? undefined : 0o640;
+
+  const bytesIn = (file: string) => fs.readFileSync(file, "latin1");
+
+  const storeOf = (bytes: string) => {
+    const file = storeWith("");
+    fs.writeFileSync(file, bytes, "latin1");
+    if (mode !== undefined) fs.chmodSync(file, mode);
+    return file;
+  };
+
+  const besides = (file: string) => {
+    const folder = path.dirname(file);
+    return fs.readdirSync(folder).filter((name) => name !== path.basename(file)).map((name) => path.join(folder, name));
+  };
+
+  const seenIn = (copy: string) => ({ bytes: bytesIn(copy), mode: mode === undefined ? undefined : fs.statSync(copy).mode & 0o777, file: fs.statSync(copy).ino });
+
+  const started = async <A, E>(file: string, use: (profiles: Profiles) => Effect.Effect<A, E>) => {
+    const lines: Array<string> = [];
+    const logger = Logger.layer([Logger.make(({ message }) => void lines.push(String(message)))]);
+    const value = await Effect.runPromise(Effect.flatMap(Profiles, use).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provide(accountsOf([])), Layer.provideMerge(logger)))));
+    return { value, lines };
+  };
+
+  const group = (on: boolean) => (profiles: Profiles) => Effect.map(Effect.result(profiles.setGroup("default", on)), Result.match({ onFailure: (error): object | "saved" => error, onSuccess: () => "saved" as const }));
+
+  test.each([["cut in the middle", cut], ["with a grant of a later version", newer]])("%s is copied with its bytes and its mode by the first change, and a later change and a later start leave the copy alone", async (_, bytes) => {
+    const file = storeOf(bytes);
+    const first = await started(file, (profiles) =>
+      Effect.gen(function* () {
+        const held = yield* profiles.grant(stdio("default"));
+        const before = besides(file);
+        yield* profiles.setGroup("default", true);
+        const [copy = ""] = besides(file);
+        const kept = seenIn(copy);
+        yield* profiles.setGroup("default", false);
+        return { held, before, copy, kept, after: seenIn(copy) };
+      }),
+    );
+    const { copy, kept, ...rest } = first.value;
+    const second = await started(file, group(true));
+    expect({ ...rest, second, copies: besides(file), last: seenIn(copy) }).toEqual({ held: closedGrant(stdio("default")), before: [], after: kept, second: { value: "saved", lines: [] }, copies: [copy], last: kept });
+    expect({ bytes: kept.bytes, mode: kept.mode }).toEqual({ bytes, mode });
+    expect(first.lines.map((line) => [line.includes(file), line.includes(copy), /\n|a1|site_message_send|first-assistant/u.test(line.replaceAll(copy, "").replaceAll(file, ""))])).toEqual([[true, true, false]]);
+  });
+
+  test.each<readonly [string, (profiles: Profiles) => Effect.Effect<unknown, unknown>]>([
+    ["an opened profile", ({ open }) => open("work", "claude-code")],
+    ["a connect", ({ trying }) => Effect.flatMap(trying("work", "claude-code"), (trial) => trial((ready) => ready, () => true))],
+    ["a connect that fails", ({ trying }) => Effect.flatMap(trying("work", "claude-code"), (trial) => trial((ready) => ready, () => false))],
+    ["a disconnect", ({ disconnect }) => disconnect({ program: "default", entries: {}, withOthers: false }, gone)],
+    ["a switch", ({ setGroup }) => setGroup("default", true)],
+    ["a grant", () => regranted(granted("default"))],
+    ["a time of use", ({ used }) => used("default", Option.none())],
+  ])("is copied by %s", async (_, change) => {
+    const file = storeOf(cut);
+    await started(file, change);
+    expect({ copies: besides(file).map(bytesIn), replaced: bytesIn(file) !== cut }).toEqual({ copies: [cut], replaced: true });
+  });
+
+  test("gets a copy of its own for each content", async () => {
+    const file = storeOf(cut);
+    await started(file, group(true));
+    fs.writeFileSync(file, newer, "latin1");
+    await started(file, group(true));
+    fs.writeFileSync(file, cut, "latin1");
+    await started(file, group(true));
+    expect(besides(file).map(bytesIn).toSorted()).toEqual([cut, newer].toSorted());
+  });
+
+  test.each([["before", false], ["after", true]])("leaves one copy and no other file after a crash %s the copy got its name", async (_, named) => {
+    const file = storeOf(cut);
+    const spies = [spyOn(promises, "rm").mockResolvedValue(undefined), ...(named ? [] : [spyOn(promises, "link").mockRejectedValue(new Error("crashed"))])];
+    try {
+      await started(file, group(true));
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    const left = besides(file);
+    if (!named) for (const half of left) {
+      fs.truncateSync(half, 10);
+      fs.chmodSync(half, 0o400);
+    }
+    fs.writeFileSync(file, cut, "latin1");
+    const { value } = await started(file, group(true));
+    expect({ left: left.length, value, copies: besides(file).map((copy) => ({ bytes: bytesIn(copy), mode: seenIn(copy).mode })) }).toEqual({ left: named ? 2 : 1, value: "saved", copies: [{ bytes: cut, mode }] });
+  });
+
+  test("stays as it is while another file has the name of its copy, and that file stays too", async () => {
+    const file = storeOf(cut);
+    await started(file, group(true));
+    const [copy = ""] = besides(file);
+    fs.writeFileSync(copy, "edited");
+    fs.writeFileSync(file, cut, "latin1");
+    const { value } = await started(file, (profiles) =>
+      Effect.gen(function* () {
+        const refused = yield* group(true)(profiles);
+        const during = { file: bytesIn(file), copies: besides(file).map(bytesIn) };
+        fs.renameSync(copy, path.join(scratch("moved"), "copy"));
+        return { refused, during, then: yield* group(true)(profiles) };
+      }),
+    );
+    expect({ ...value, copies: besides(file).map(bytesIn) }).toEqual({ refused: { _tag: "NotSaved" }, during: { file: cut, copies: ["edited"] }, then: "saved", copies: [cut] });
+  });
+
+  test("stays as it is on a full disk with StorageFull, and a change with room copies it", () =>
+    onDisk("full-copy", async (disk) => {
+      const file = path.join(disk.root, "profiles.json");
+      fs.writeFileSync(file, cut, "latin1");
+      const { value } = await started(file, (profiles) =>
+        Effect.gen(function* () {
+          yield* Effect.sync(() => disk.fill());
+          const refused = yield* group(true)(profiles);
+          const during = { file: bytesIn(file), files: fs.readdirSync(disk.root), held: Option.getOrUndefined(yield* profiles.find("default"))?.desktopControl };
+          yield* Effect.sync(disk.free);
+          return { refused, during, then: yield* group(true)(profiles) };
+        }),
+      );
+      expect({ ...value, copies: besides(file).map(bytesIn) }).toEqual({
+        refused: { _tag: "StorageFull", store: "the client profiles", limit: "volume" },
+        during: { file: cut, files: ["profiles.json"], held: false },
+        then: "saved",
+        copies: [cut],
+      });
+    }));
+
+  test.skipIf(process.platform === "win32")("stays as it is without the right to read it, and a change with that right copies it", async () => {
+    const file = storeOf(cut);
+    fs.chmodSync(file, 0o200);
+    const { value, lines } = await started(file, (profiles) =>
+      Effect.gen(function* () {
+        const refused = yield* group(true)(profiles);
+        const during = { size: fs.statSync(file).size, copies: besides(file) };
+        fs.chmodSync(file, 0o600);
+        return { refused, during, then: yield* group(true)(profiles) };
+      }),
+    );
+    expect({ ...value, copies: besides(file).map(bytesIn), lines: lines.length }).toEqual({ refused: { _tag: "NotSaved" }, during: { size: cut.length, copies: [] }, then: "saved", copies: [cut], lines: 1 });
+  });
+
+  test("makes no copy where the file is readable, is absent or was taken away since the start", async () => {
+    const readable = storeWith(withoutGrants);
+    const absent = path.join(scratch("profiles"), "profiles.json");
+    const taken = storeOf(cut);
+    const seen = [
+      await started(readable, group(false)),
+      await started(absent, group(false)),
+      await started(taken, (profiles) => Effect.andThen(Effect.sync(() => fs.rmSync(taken)), group(true)(profiles))),
+    ];
+    expect(seen.map(({ value, lines }) => [value, lines.length])).toEqual([["saved", 0], ["saved", 0], ["saved", 1]]);
+    expect([readable, absent, taken].map(besides)).toEqual([[], [], []]);
+  });
+});
+
 describe("the starting grant of a client profile", () => {
   test("a fresh store holds all accounts at Read and write before the first account, gives that account Read and write, and keeps a saved reduction after reopening", async () => {
     const file = path.join(scratch("fresh-profiles"), "profiles.json");
