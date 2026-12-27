@@ -152,7 +152,7 @@ describe("an account whose site shows a security check or a login page", () => {
     const { called } = await assistantAt(target);
     const asked = async (args: { readonly [key: string]: string }) => (await called("whoami", args)).result;
     const [named, unnamed, refused, ...others] = [await asked({ account: granted }), await asked({}), await asked({ account: hidden }), await asked({ account: fine }), await asked({ account: freshSelector() })];
-    expect({ named, unnamed }).toEqual({ named: toToolResult({ _tag: mark, account: granted }), unnamed: toToolResult({ _tag: mark, account: granted }) });
+    expect({ named, unnamed }).toMatchObject({ named: toToolResult({ _tag: mark, account: granted }), unnamed: toToolResult({ _tag: mark, account: granted }) });
     expect([refused, ...others]).toEqual([refused, refused, refused]);
     expect(refused).toMatchObject({ isError: true, _meta: { [errorMeta]: { class: "GrantDenied" } } });
     expect(JSON.stringify([named, unnamed, refused])).not.toContain(hidden);

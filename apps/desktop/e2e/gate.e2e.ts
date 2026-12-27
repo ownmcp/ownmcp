@@ -1,7 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
-import { account as held, enroll, lists, set } from "./accounts.ts";
+import { account as held, enroll, heldReplies, lists, release, set } from "./accounts.ts";
 import { resize, settle } from "./fixture.ts";
 
 const mockedShell = async () => {
@@ -411,16 +411,18 @@ test("a link to an account this device does not have opens the list in place of 
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
 });
 
-test("a link to an account stays on its page while the accounts do not load", async ({ page }) => {
+test("a link to an account stays on its page and does not call the account gone while the accounts do not load", async ({ page }) => {
   await listenForLinks(page);
   await load(page, "/settings");
   await page.evaluate((state) => window.ownmcpShell.phase(state), running);
   await expect.poll(() => lists(page)).toBeGreaterThan(0);
-  await set(page, { accountsFailing: { _tag: "OutcomeUnknown" } });
-  const before = await lists(page);
+  await set(page, { accountsFailing: { _tag: "OutcomeUnknown" }, holding: ["account list"] });
   await deliver(page, "ownmcp://accounts/alex", "/accounts/alex");
-  await expect.poll(() => lists(page)).toBeGreaterThan(before);
+  await expect.poll(() => heldReplies(page)).toBeGreaterThan(0);
+  await set(page, { holding: [] });
+  await release(page);
   await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByText("This account is no longer on this device", { exact: true })).toHaveCount(0);
   await settle(page);
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts/alex");
 });

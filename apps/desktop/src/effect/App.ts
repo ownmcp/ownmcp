@@ -9,7 +9,7 @@ import { deviceName, enginePhases, linksApplied, listenForLinks, shown } from "$
 import { desktop, stdio } from "./access/contract.ts";
 import { desktopCopy } from "./access/copy.ts";
 import { accountCopy } from "./account-copy.ts";
-import { known as knowns, readAccounts } from "./accounts.ts";
+import { change, known as knowns, now, readAccounts } from "./accounts.ts";
 import { appById, installedApps } from "./apps.ts";
 import { ConnectDialog, often } from "./assistant-connect.ts";
 import { ConnectAssistant, connectionChanges } from "./assistant-connect-run.ts";
@@ -18,7 +18,7 @@ import { disconnections, ForgetDisconnection, Running } from "./assistant-discon
 import { programOf } from "./assistant-programs.ts";
 import { listCatalog, listedIn } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
-import { inNeed, Target } from "./connecting.ts";
+import { inNeed, Target, unread } from "./connecting.ts";
 import { AccountPageMenu, Entry as AccountEntry, Offer } from "./deletion.ts";
 import { AtSignIcon, HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
 import { Account } from "./pages/Account.ts";
@@ -127,7 +127,10 @@ class LeaveUnknownAccount extends Command.Service<LeaveUnknownAccount>()("ownmcp
       Effect.gen(function* () {
         yield* Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running"));
         const read = yield* Effect.result(readAccounts);
-        const unknown = Result.isSuccess(read) && !read.success.accounts.some((held) => held.selector === selector);
+        const listed = Result.isSuccess(read) ? read.success.accounts : now().accounts;
+        const absent = !(listed ?? []).some((held) => held.selector === selector);
+        if (Result.isFailure(read) && absent) yield* change((held) => unread(held, read.failure));
+        const unknown = Result.isSuccess(read) && absent;
         const leaves = unknown && pathOf(router.location().url) === AppRoute.Account.href({ params: { selector } });
         if (leaves) yield* router.navigate(AppRoute.Accounts.href(), { replace: true });
         return leaves;
