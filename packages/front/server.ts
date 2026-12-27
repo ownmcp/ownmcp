@@ -5,8 +5,9 @@ import { describe } from "@ownmcp/core/describe";
 import type { Dispatched, Dispatcher } from "@ownmcp/core/dispatcher";
 import { Said, said } from "@ownmcp/core/log";
 import { isJournaled, type Meta, outputOf, type ToolDefinition, uriOf, type View } from "@ownmcp/core/tool";
-import { Cause, Context, Data, Deferred, Effect, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
+import { Cause, Context, Data, Deferred, Effect, Exit, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
+import { type HttpServerError, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { lines, LineTooLong } from "./lines.ts";
 import { viewSentence } from "./sentence.ts";
 
@@ -53,7 +54,7 @@ const toError = (cause: unknown) => (cause instanceof Error ? cause : new Error(
 class WriteFailed extends Data.TaggedError("WriteFailed")<{ readonly error: Error }> {}
 
 const documentOf = (schema: Schema.Top) => {
-  const { schema: root, definitions } = Schema.toJsonSchemaDocument(schema, { onExcessProperty: "error" });
+  const { schema: root, definitions } = Schema.toJsonSchemaDocument(schema, { onExcessProperty: "error", includeAnnotationKey: (key) => key === "x-mcp-header" });
   return Object.keys(definitions).length === 0 ? root : { ...root, $defs: definitions };
 };
 
@@ -87,16 +88,37 @@ const failed = (error: ToolResultError, attemptId?: string, viewed: Meta = {}) =
 
 type Report = (error: Error) => Effect.Effect<void>;
 
+const listedTools = new WeakMap<ToolDefinition, McpSchema.Tool>();
+
+const listedOf = (definition: ToolDefinition) =>
+  Effect.gen(function* () {
+    const known = listedTools.get(definition);
+    if (known !== undefined) return known;
+    const { name, title, input, annotations, meta } = definition;
+    const journaled = isJournaled(definition);
+    const output = documentOf(outputOf(definition));
+    const tool = new McpSchema.Tool({
+      name,
+      ...(title === undefined ? {} : { title }),
+      description: describe(definition),
+      inputSchema: yield* inputSchemaOf(definition.advertised ?? input, journaled),
+      outputSchema: journaled ? { type: "object", ...output } : output,
+      annotations,
+      ...(meta === undefined ? {} : { _meta: meta }),
+    });
+    listedTools.set(definition, tool);
+    return tool;
+  });
+
 const registrationOf = (dispatcher: Dispatcher, report: Report, definition: ToolDefinition) =>
   Effect.gen(function* () {
-    const { name, title, input, annotations, meta, revisionRead, view } = definition;
+    const { name, input, annotations, revisionRead, view } = definition;
     const invalid = invalidInputFor(revisionRead);
     const journaled = isJournaled(definition);
-    const output = outputOf(definition);
     const json = Schema.toCodecJson(input);
     const decode = Schema.decodeUnknownEffect(json, { onExcessProperty: "error" });
     const encode = Schema.encodeEffect(json);
-    const outputJson = Schema.toCodecJson(output);
+    const outputJson = Schema.toCodecJson(outputOf(definition));
     const fits = Schema.decodeUnknownEffect(outputJson, { onExcessProperty: "error" });
     const outside = said`The tool ${definition} returned a value outside its output schema`;
     const unfit = (error: Said, attemptId: string | undefined) =>
@@ -109,15 +131,7 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
         Effect.catch((error) => unfit(error, meta.attemptId)),
       );
     return {
-      tool: new McpSchema.Tool({
-        name,
-        ...(title === undefined ? {} : { title }),
-        description: describe(definition),
-        inputSchema: yield* inputSchemaOf(definition.advertised ?? input, journaled),
-        outputSchema: journaled ? { type: "object", ...documentOf(output) } : documentOf(output),
-        annotations,
-        ...(meta === undefined ? {} : { _meta: meta }),
-      }),
+      tool: yield* listedOf(definition),
       annotations: Context.empty(),
       handle: (args: unknown) => {
         const call = !journaled
@@ -277,25 +291,32 @@ const admission = (report: Report, used: (name: Option.Option<string>) => Effect
     return { admit, answered, calling };
   });
 
+const serverOf = (front: Front, id: string, report: Report) => ({ ...front.identity, protocols, extensions: { [uiExtension]: {} }, registrations: follower(front, id, report) });
+
+const reportOf = (front: Front): Report => (error) => Effect.ignore(Effect.try(() => front.onError?.(error)));
+
+const clientsOf = (front: Front) => {
+  let reported: { readonly name: Option.Option<string>; readonly at: number } | undefined;
+  const onClient = front.onClient ?? (() => Effect.void);
+  return (name: Option.Option<string>) =>
+    Effect.suspend(() => {
+      const at = Date.now();
+      const known = Option.orElse(name, () => reported?.name ?? Option.none());
+      if (reported !== undefined && Option.getOrUndefined(known) === Option.getOrUndefined(reported.name) && at - reported.at < useInterval) return Effect.void;
+      reported = { name: known, at };
+      return onClient(name);
+    });
+};
+
 const connectionLayer = (front: Front, stdio: Stdio.Stdio, id: string, report: Report) =>
-  Layer.fresh(McpServer.layerStdio({ ...front.identity, protocols, extensions: { [uiExtension]: {} }, registrations: follower(front, id, report) })).pipe(Layer.provide(Layer.succeed(Stdio.Stdio, stdio)));
+  Layer.fresh(McpServer.layerStdio(serverOf(front, id, report))).pipe(Layer.provide(Layer.succeed(Stdio.Stdio, stdio)));
 
 export const openConnection = (front: Front, streams: ByteStreams): Effect.Effect<Connection, never, Scope.Scope> =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const id = crypto.randomUUID();
-    const report: Report = (error) => Effect.ignore(Effect.try(() => front.onError?.(error)));
-    let reported: { readonly name: Option.Option<string>; readonly at: number } | undefined;
-    const onClient = front.onClient ?? (() => Effect.void);
-    const { admit, answered, calling } = yield* admission(report, (name) =>
-      Effect.suspend(() => {
-        const at = Date.now();
-        const known = Option.orElse(name, () => reported?.name ?? Option.none());
-        if (reported !== undefined && Option.getOrUndefined(known) === Option.getOrUndefined(reported.name) && at - reported.at < useInterval) return Effect.void;
-        reported = { name: known, at };
-        return onClient(name);
-      }),
-    );
+    const report = reportOf(front);
+    const { admit, answered, calling } = yield* admission(report, clientsOf(front));
     const ended = yield* Deferred.make<void>();
     const writer = yield* Effect.acquireRelease(
       Effect.sync(() => streams.writable.getWriter()),
@@ -345,6 +366,38 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
     };
   });
 
+export type HttpFace = Effect.Effect<HttpServerResponse.HttpServerResponse, HttpServerError.HttpServerError, Scope.Scope | HttpServerRequest.HttpServerRequest>;
+
+export const mcpPath = "/mcp" as const;
+
+export const withoutStore = HttpServerResponse.setHeader("cache-control", "no-store");
+
+const invalidParams = -32602;
+
+const httpOptionsOf = (front: Front, allowedOrigins: ReadonlyArray<string>) => ({ ...serverOf(front, crypto.randomUUID(), reportOf(front)), path: mcpPath, allowedOrigins });
+
+export type HttpLayer = (options: ReturnType<typeof httpOptionsOf>) => Layer.Layer<McpServer.McpServer, Cause.IllegalArgumentError, HttpRouter.HttpRouter>;
+
+const checkedMetadata = (handler: HttpFace, used: (name: Option.Option<string>) => Effect.Effect<void>, scope: Scope.Scope): HttpFace =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const envelope = request.method === "POST" ? envelopeOf(yield* request.text) : Option.none();
+    if (Option.isNone(envelope)) return yield* handler;
+    const { id, method, params } = envelope.value;
+    if (method === undefined || id === undefined || id === null) return yield* handler;
+    yield* Effect.forkIn(used(nameOf(params)), scope);
+    const metadata = yield* Effect.exit(McpProtocol.v2026_07_28.runtime.profileFromRequestMetadata(params?._meta));
+    const response = yield* handler;
+    if (Exit.isSuccess(metadata) || response.status !== 200) return response;
+    return HttpServerResponse.jsonUnsafe({ jsonrpc: "2.0", id, error: { code: invalidParams, message: "The metadata of the request is invalid" } }, { status: 400 });
+  });
+
+export const openHttp = (front: Front, allowedOrigins: ReadonlyArray<string> = [], layerHttp: HttpLayer = McpServer.layerHttp): Effect.Effect<HttpFace, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const handler = yield* Effect.orDie(HttpRouter.toHttpEffect(Layer.fresh(layerHttp(httpOptionsOf(front, allowedOrigins)))));
+    return Effect.map(checkedMetadata(handler, clientsOf(front), yield* Effect.scope), withoutStore);
+  });
+
 export type Refusal = { readonly message: string; readonly data?: { readonly code: string; readonly nextAction: { readonly kind: string } } };
 
 const methodNotFound = { code: -32601, message: "Method not found" };
@@ -363,7 +416,7 @@ export const refuseConnection = (streams: ByteStreams, refusal: Refusal): Effect
             onSome: ({ id, method }) =>
               method === undefined || id === undefined || id === null
                 ? Effect.void
-                : Effect.promise(() => writer.write(encoder.encode(`${JSON.stringify({ jsonrpc: "2.0", id, error: method === "server/discover" ? methodNotFound : { code: -32602, ...refusal } })}\n`)).catch(() => undefined)),
+                : Effect.promise(() => writer.write(encoder.encode(`${JSON.stringify({ jsonrpc: "2.0", id, error: method === "server/discover" ? methodNotFound : { code: invalidParams, ...refusal } })}\n`)).catch(() => undefined)),
           }),
         ),
         Effect.ignore,
