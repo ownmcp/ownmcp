@@ -10,6 +10,8 @@ export type Person = "a" | "b" | "nobody";
 
 export type Held = "read" | "write";
 
+export type Standstill = "now" | "the next COMMIT";
+
 export type Order =
   | { readonly do: "hold"; readonly kind: Held }
   | { readonly do: "release" }
@@ -18,7 +20,8 @@ export type Order =
   | { readonly do: "block" | "unblock"; readonly account: string }
   | { readonly do: "person"; readonly person: Person }
   | { readonly do: "askToWait"; readonly seconds: number }
-  | { readonly do: "signOut" | "minuteLater" }
+  | { readonly do: "signOut" | "minuteLater" | "countChromes" }
+  | { readonly do: "standStill"; readonly from: Standstill; readonly seconds: number }
   | { readonly do: "claimEntry" | "releaseEntry" | "breakOffConnect" };
 
 export type Listening = { readonly endpoint: string; readonly installation: string };

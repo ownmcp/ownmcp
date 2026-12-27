@@ -12,7 +12,7 @@ import { bundled } from "../fixture.ts";
 import { askEngine, type Assistant, connectAssistant } from "./connections.ts";
 import { claimedPorts } from "./ports.ts";
 import { type Shell, shellFor } from "./shell.ts";
-import type { Device, Held, Listening, Order, Person, Program, Seeds, Start, Trouble } from "./start.ts";
+import type { Device, Held, Listening, Order, Person, Program, Seeds, Standstill, Start, Trouble } from "./start.ts";
 
 const files = { journal: "storage/dispatch.sqlite", settings: "storage/settings.sqlite", accounts: "fence/fence.db", account_list: "accounts.sqlite" };
 
@@ -46,6 +46,11 @@ const startedOn = (device: Device, sitePort: number) => async (start: Start) => 
       await said();
       return { reached: said, release: () => tell({ do: "release" }) };
     },
+    standStill: async (from: Standstill, seconds: number) => {
+      tell({ do: "standStill", from, seconds });
+      await said();
+      return { movesAgain: said };
+    },
     done: (order: Order) => {
       tell(order);
       return said();
@@ -69,6 +74,8 @@ export type Engine = {
   readonly signsIn: (person: Person) => Promise<string>;
   readonly siteAsksToWait: (seconds: number) => Promise<string>;
   readonly signsOut: () => Promise<string>;
+  readonly diskStandsStill: (from: Standstill, seconds: number) => Promise<{ readonly movesAgain: () => Promise<string> }>;
+  readonly chromes: () => Promise<number>;
   readonly aMinuteLater: () => Promise<string>;
   readonly mend: () => Promise<string>;
   readonly claimEntry: () => Promise<string>;
@@ -144,6 +151,8 @@ export const test = base.extend<Fixtures, { script: string; sitePort: number }>(
         signsIn: (person) => running.done({ do: "person", person }),
         siteAsksToWait: (seconds) => running.done({ do: "askToWait", seconds }),
         signsOut: () => running.done({ do: "signOut" }),
+        diskStandsStill: (from, seconds) => running.standStill(from, seconds),
+        chromes: async () => Number(await running.done({ do: "countChromes" })),
         aMinuteLater: () => running.done({ do: "minuteLater" }),
         mend: () => running.done({ do: "mend" }),
         claimEntry: () => running.done({ do: "claimEntry" }),
