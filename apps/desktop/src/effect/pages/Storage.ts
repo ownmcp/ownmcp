@@ -16,7 +16,7 @@ import { Button } from "../ui/button.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon } from "../ui/icon.ts";
 import { ChevronRightIcon } from "../ui/icons.ts";
-import { failureLine, failureParts, stoppedText, waitingOrFailure } from "./lines.ts";
+import { besideData, failureLine, failureParts, stoppedText, waitingOrFailure } from "./lines.ts";
 import { rereading, takingTurn } from "./reads.ts";
 
 const Snapshot = Schema.Struct({ shown: StorageShown, accounts: AccountList.fields.accounts, offered: AccessSnapshot.fields.offered });
@@ -164,9 +164,9 @@ export const StorageNoDeps = Html.component({
   view: (h, model) => {
     const { phase, snapshot, unread } = model;
     if (unread !== null) return h.div.class("contents").children(panel(h, { head: "Storage cannot be read right now", text: unread, failed: true }));
-    if (snapshot === null) return h.div.class("contents").children(waitingOrFailure(h, phase === null ? null : waitingText(phase), null));
+    if (snapshot === null) return h.div.class("contents").children(waitingOrFailure(h, { loaded: false, waiting: phase === null ? null : waitingText(phase), failure: null }));
     const { shown } = snapshot;
-    const stopped = phase === "stopped" ? failureLine(h, stoppedText) : null;
+    const stopped = phase === "stopped" ? failureLine(h, besideData(stoppedText)) : null;
     if (isEmpty(shown)) return h.div.class("contents").children(panel(h, { head: "No account data yet", text: "Your connected accounts show up here with their size.", failed: false }), stopped);
     const total = totalText(shown);
     const offered = offers(model);

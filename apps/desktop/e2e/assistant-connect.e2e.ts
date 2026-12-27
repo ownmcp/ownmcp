@@ -582,7 +582,7 @@ test("the words of a stopped engine in the dialog go once it runs again", async 
   const { dialog, connect } = await openDialog(page);
   await expect(connect("Claude Code")).toBeVisible();
   await enter(page, "stopped");
-  await expect(dialog.getByRole("alert")).toContainText("while the engine is stopped");
+  await expect(dialog.getByRole("alert")).toHaveText("The engine is stopped, so this page may be out of date and changes do not work. Open Settings to restart the engine.");
   await running(page);
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(connect("Claude Code")).toBeEnabled();

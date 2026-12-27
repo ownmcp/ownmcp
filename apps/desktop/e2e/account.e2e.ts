@@ -5,7 +5,7 @@ import { expect, running, settle, test } from "./fixture.ts";
 
 const selector = "Zk3 Ω9qP7x";
 const path = `/accounts/${encodeURIComponent(selector)}`;
-const ending = "Pausing now. Requests already at the site can take up to a minute to end.";
+const ending = "Pausing now. Actions that are already running can take up to a minute to end.";
 
 const alex = (state: AccountState) => account(selector, "alex-morgan", "linkedin", state);
 

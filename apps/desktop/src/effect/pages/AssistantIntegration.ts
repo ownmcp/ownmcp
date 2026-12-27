@@ -59,7 +59,7 @@ class SaveIntegration extends Command.Service<SaveIntegration>()("ownmcp/SaveInt
   );
 }
 
-const AccessView = Schema.Struct({ draft: DraftModel, accounts: Snapshot.fields.accounts, offered: Snapshot.fields.offered, changed: Changed });
+const AccessView = Schema.Struct({ draft: DraftModel, accounts: Snapshot.fields.accounts, offered: Snapshot.fields.offered, refused: Snapshot.fields.refused, changed: Changed });
 
 type AccessView = typeof AccessView.Type;
 
@@ -77,7 +77,7 @@ const checkedAfter = (previous: AccessView | null, accounts: ReadonlyArray<Accou
 const viewOf = (previous: AccessView | null, snapshot: Snapshot, integration: string, opened: string | null): AccessView => {
   const next = received(previous?.draft ?? null, previous?.changed ?? [], snapshot);
   const checked = checkedAfter(previous, ownAccounts(snapshot.accounts, integration), opened);
-  return { draft: withChecked(next.draft, checked), accounts: snapshot.accounts, offered: snapshot.offered, changed: next.changed };
+  return { draft: withChecked(next.draft, checked), accounts: snapshot.accounts, offered: snapshot.offered, refused: snapshot.refused, changed: next.changed };
 };
 
 const levelItems = [
@@ -190,9 +190,9 @@ export const AssistantIntegrationNoDeps = Html.component({
     const access = model.access;
     const holder = holderOf(principal);
     const offering = access?.offered[integration];
-    const removed = access !== null && offering === undefined && ownAccounts(access.accounts, integration).length > 0;
-    const failure = model.unread ?? model.accessUnread ?? model.accessFailure ?? (removed ? failureText({ _tag: "RecipeRemoved" }, holder.place) : null);
-    const alert = waitingOrFailure(h, access === null ? waiting : null, failure);
+    const refusal = access?.refused[integration];
+    const failure = model.unread ?? model.accessUnread ?? model.accessFailure ?? (refusal === undefined ? null : failureText(refusal, holder.place));
+    const alert = waitingOrFailure(h, { loaded: access !== null, waiting, failure });
     if (access === null || offering === undefined) return h.div.class("contents").children(alert);
     const assistant = holder.app !== null ? holder.app.lead : nameOf(model.profile ?? { id: holder.id });
     const accounts = ownAccounts(access.accounts, integration);

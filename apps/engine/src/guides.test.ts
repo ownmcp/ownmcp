@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { localClients } from "@ownmcp/actions/clients";
+import { isOffered, localClients, systems } from "@ownmcp/actions/clients";
+import { qualifiedOperations } from "@ownmcp/actions/qualified";
 import { credentialId } from "@ownmcp/mirror/credential";
 import { Effect, Schema } from "effect";
 import { enrolmentWith, scriptedBrowser, stableChrome } from "../test/connect-engine.ts";
@@ -63,9 +64,10 @@ describe("the installed guides", () => {
     expect(guidesBeside(engine)).toEqual({});
   });
 
-  test.each(["local.txt", "leave-client.txt"])("%s names every assistant except the two that the app does not offer yet", (name) => {
+  test.each(["local.txt", "leave-client.txt"])("%s names each assistant that the app offers, and no other", (name) => {
     const text = textOf(name);
-    expect(localClients.map(({ id }) => id).filter((id) => !text.includes(id))).toEqual(["claude-desktop", "grok-terminal"]);
+    const offered = new Set<string>(localClients.filter(({ id }) => systems.some((system) => isOffered(qualifiedOperations, id, system))).map(({ name }) => name));
+    expect(localClients.filter(({ id }) => text.includes(id)).map(({ id }) => id)).toEqual(localClients.filter(({ name }) => offered.has(name)).map(({ id }) => id));
   });
 
   test.skipIf(process.platform !== "linux")("rename the data folder of OwnMCP with the line for a terminal", async () => {

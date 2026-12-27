@@ -1271,8 +1271,8 @@ test.describe("the page of one account", () => {
   };
 
   for (const [state, text, button, switches] of [
-    ["signedOut", "You are signed out of LinkedInAssistants and apps cannot reach LinkedIn until you sign in again.", "Sign in again", 1],
-    ["checkpoint", "LinkedIn wants to confirm that it is youAssistants and apps cannot reach LinkedIn until that is done.", "Open LinkedIn", 1],
+    ["signedOut", "You are signed out of LinkedInSign in again so that assistants and apps can reach LinkedIn.", "Sign in again", 1],
+    ["checkpoint", "LinkedIn wants to confirm that it is youConfirm it in OwnMCP so that assistants and apps can reach LinkedIn.", "Open LinkedIn", 1],
     ["disconnected", "Assistants and apps cannot use this account", "Connect again", 0],
   ] as const) {
     test(`has the sentence and the button for ${state} above the switch`, async ({ page }) => {
@@ -1313,7 +1313,7 @@ test.describe("the page of one account", () => {
     await page.getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("menuitem", { name: "Delete data on this device" }).click();
     await dialog.getByRole("button", { name: "Delete data", exact: true }).click();
-    await expect(panel).toContainText("Your device's keychain or keyring is locked");
+    await expect(panel).toContainText("Your keyring is locked");
     await move(page, { state: "cancelled", by: "engine" });
     await expect(badge).toHaveText("Disconnected");
     await expect(panel.getByRole("button")).toHaveText(["Try again"]);

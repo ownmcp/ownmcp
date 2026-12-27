@@ -85,7 +85,7 @@ export const catalog: {
     };
     readonly OutsideSchedule: {
         readonly code: "outside_schedule";
-        readonly summary: "The call is outside the working times of its action class.";
+        readonly summary: "The call is outside the active times of its action class.";
         readonly details: (error: Member<"OutsideSchedule">) => readonly {
             readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
             readonly text: string;
@@ -174,7 +174,7 @@ export const catalog: {
     };
     readonly AnswerUnreadable: {
         readonly code: "answer_unreadable";
-        readonly summary: "This copy of OwnMCP cannot read the engine's answer. This happens when OwnMCP was updated while it was open. Quit OwnMCP and open it again.";
+        readonly summary: "This copy of OwnMCP cannot read the engine's answer. This was a read, so nothing was changed. It can happen when OwnMCP was updated while it was open. Quit OwnMCP and open it again.";
         readonly next: () => NextAction;
     };
     readonly EngineStopped: {

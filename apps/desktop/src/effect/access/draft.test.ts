@@ -15,7 +15,7 @@ const after = (draft: Draft, grant: Grant, revision = "r2") => rebase(draft, { g
 
 const reread = (draft: Draft, grant: Grant, revision: string, enrolled: ReadonlyArray<Account> = accounts): Draft => {
   const listed = enrolled.map((held) => ({ selector: held.account, label: label(held), integration: held.integration, executionPlacement: "device", state: "active" as const, integrationInstalled: true }));
-  return { ...received(draft, [], { access: { grant, revision }, accounts: listed, offered: {} }).draft, checked: draft.checked };
+  return { ...received(draft, [], { access: { grant, revision }, accounts: listed, offered: {}, refused: {} }).draft, checked: draft.checked };
 };
 
 describe("a row's state over the checked accounts", () => {

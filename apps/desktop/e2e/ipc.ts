@@ -98,6 +98,7 @@ export type MockedShell = {
   settling: Settling | null;
   accountsFailing: CatalogError | null;
   unreadableSites: readonly string[];
+  whyAbsent: CatalogError;
   resume: Answered;
   pause: Answered;
   disconnect: Answered;
@@ -299,7 +300,11 @@ const unknownAccount = (account: string): CatalogError => ({
 
 const enrolled = (account: unknown) => window.ownmcpShell.access.accounts.some(({ selector, state }) => selector === account && (state === "active" || state === "paused" || state === "checkpoint" || state === "signedOut"));
 
-const limitedOf = (account: unknown): { readonly refused: CatalogError } | Limited => (enrolled(account) ? window.ownmcpShell.limits : { refused: unknownAccount(String(account)) });
+const limitedOf = (account: unknown): { readonly refused: CatalogError } | Limited => {
+  const { access, limits, whyAbsent } = window.ownmcpShell;
+  if (!enrolled(account)) return { refused: unknownAccount(String(account)) };
+  return access.accounts.some(({ selector, integration }) => selector === account && !Object.hasOwn(access.integrations, integration)) ? { refused: whyAbsent } : limits;
+};
 
 const shownLimits = (account: unknown): unknown => {
   const held = limitedOf(account);
@@ -711,6 +716,7 @@ window.ownmcpShell = {
   settling: null,
   accountsFailing: null,
   unreadableSites: [],
+  whyAbsent: { _tag: "RecipeRemoved" },
   resume: { state: "active" },
   pause: { state: "paused" },
   disconnect: { state: "disconnected" },

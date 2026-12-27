@@ -141,7 +141,7 @@ describe("the mapping to tool results", () => {
 
   test("gives the class, code and summary on the first line and the engine's advice on the last", () => {
     expect(lines({ _tag: "OutsideSchedule", reason: "noRule" })).toEqual([
-      "OutsideSchedule (outside_schedule): The call is outside the working times of its action class.",
+      "OutsideSchedule (outside_schedule): The call is outside the active times of its action class.",
       'Engine diagnostic: "No rule covers this class."',
       "Engine advice: Ask the user to act at the device, then call again.",
     ]);
@@ -330,7 +330,7 @@ describe("the storage, network, session and settings classes", () => {
 
   test("tells a caller whose required classes never open together that no instant exists", () => {
     expect(lines({ _tag: "OutsideSchedule", reason: "noJointOpening" })).toEqual([
-      "OutsideSchedule (outside_schedule): The call is outside the working times of its action class.",
+      "OutsideSchedule (outside_schedule): The call is outside the active times of its action class.",
       'Engine diagnostic: "The required classes have no joint opening."',
       askTheUser,
     ]);
@@ -424,7 +424,7 @@ describe("a checkpoint and a denial by the site", () => {
     expect(shown).toEqual([
       {
         meta: { class: "AccountCheckpoint", code: "account_checkpoint", nextAction: { kind: "ask_the_user" } },
-        text: ["AccountCheckpoint (account_checkpoint): The site holds the account at a security check that the user passes at the device.", `Engine diagnostic: "Only a new sign-in by the user at the device ends this."`, advice],
+        text: ["AccountCheckpoint (account_checkpoint): The site holds the account at a security check that the user passes at the device.", `Engine diagnostic: "Only a new sign-in by the user in OwnMCP on the device ends this. Until then, a new try ends the same way. Stored messages stay readable."`, advice],
       },
       { meta: { class: "RequestDenied", code: "request_denied", nextAction: { kind: "ask_the_user" } }, text: ["RequestDenied (request_denied): The site denied the request.", advice] },
     ]);

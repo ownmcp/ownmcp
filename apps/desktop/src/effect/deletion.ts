@@ -5,6 +5,7 @@ import type { Bytes } from "@ownmcp/contracts/storage";
 import { Effect, Schema } from "effect";
 import { Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
+import { keyStore, windows, YourKeyStore } from "$lib/platform.ts";
 import type { Site } from "./access/contract.ts";
 import { accountCopy } from "./account-copy.ts";
 import { removable, type ShownState } from "./account-state.ts";
@@ -25,14 +26,14 @@ const copy = {
   title: { connected: "Remove this account and delete its data?", removed: "Delete the data of this account?" },
   deleted: "Deleted",
   deletedText: (size: string | null) => `Saved messages and profiles, and the sign-in${size === null ? "" : `: ${size} on this device`}. This cannot be undone.`,
-  staysText: (site: string | null) => `Your account at ${site ?? "the site"}. OwnMCP keeps the record of what was changed there, its limits and which assistants could use it.`,
+  staysText: (site: string | null) => `Your account on ${site ?? "the site"}. OwnMCP also keeps the limits and active times of this account, a record of what was changed with it, and which assistants could use it. None of this comes back with a new sign-in.`,
   later: "Later",
-  laterText: "The account leaves the list. If you sign in again, it starts as a new account.",
+  laterText: "The account leaves the list. If you sign in again, it starts as a new account. Limits already used on this site still count until they reset.",
   confirm: { connected: "Remove and delete data", removed: "Delete data" },
-  removingSoon: "A change that runs now has 5 seconds to finish, then its browser closes and its data is deleted. It goes on when you leave this page. Keep OwnMCP open until the data is deleted.",
-  removingLate: "Its browser does not answer. This can take up to a minute, then its data is deleted. It goes on when you leave this page. Keep OwnMCP open until the data is deleted.",
+  removingSoon: "A change that is running has 5 seconds to finish. Then the browser of this account closes and its data is deleted. This goes on when you leave this page, but do not quit OwnMCP before the data is deleted.",
+  removingLate: "The browser of this account does not answer. This can take up to a minute, then its data is deleted. This goes on when you leave this page, but do not quit OwnMCP before the data is deleted.",
   running: "Deleting the data of this account",
-  runningText: "This can take up to 25 seconds. It goes on when you leave this page.",
+  runningText: "This can take about 25 seconds. It goes on when you leave this page.",
   again: "Try again",
   data: "Data on this device",
   parts: { mirror: "Saved messages and profiles", browser: "Sign-in and browser", other: "Other data" },
@@ -47,11 +48,11 @@ const copy = {
 };
 
 const causes: { readonly [cause in HeldCause]: { readonly title: string; readonly help: string } } = {
-  locked: { title: "Your device's keychain or keyring is locked", help: "Unlock it, then try again." },
-  inUse: { title: "Another program has files of this account open", help: "Quit that program, such as a backup or a virus scanner, then try again." },
-  fileError: { title: "Your device did not let OwnMCP delete a file", help: "You can try again. If this keeps happening, restart your device." },
+  locked: windows ? { title: `OwnMCP could not remove a key from ${keyStore}`, help: "You can try again." } : { title: `${YourKeyStore} is locked`, help: "Unlock it, then try again." },
+  inUse: { title: "Another program may have files of this account open", help: "Quit that program, such as a backup or a virus scanner, then try again." },
+  fileError: { title: "Your device did not let OwnMCP delete a file", help: "You can try again." },
   unknownClass: { title: "This version of OwnMCP does not know part of this data", help: "Update OwnMCP, then try again." },
-  rotationOpen: { title: "OwnMCP has not finished changing the key of this data", help: "Quit OwnMCP and open it again, then try again." },
+  rotationOpen: { title: "OwnMCP did not finish an earlier change to this data", help: "Quit OwnMCP and open it again, then try again." },
 };
 
 type Held = AccountList["accounts"][number];

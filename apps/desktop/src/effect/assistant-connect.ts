@@ -249,7 +249,7 @@ export const ConnectDialogNoDeps = Html.component({
         seen !== null && rows.length === 0 ? statusLine(h, copy.none) : null,
         seen !== null && rows.every(({ state }) => state === "refused") ? h.p.class("text-muted-foreground text-sm leading-5").children(copy.installFirst(offeredPrograms.map(({ name }) => name))) : null,
         refusal === null ? null : failureLine(h, refusal),
-        waitingOrFailure(h, seen === null ? h.props.waiting : null, model.failure),
+        waitingOrFailure(h, { loaded: seen !== null, waiting: h.props.waiting, failure: model.failure }),
       ];
     };
     const ask = (dialog: DialogParts, { client, question, running }: Extract<Screen, { readonly kind: "ask" }>) => {

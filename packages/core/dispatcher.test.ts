@@ -963,7 +963,7 @@ describe("the dispatcher over the journal and the session executor", () => {
     expect(observed).toEqual({ read: cooldown("2026-12-10T09:02:00.000Z"), retry: { result: { duplicateOf: expect.any(String), outcome: "committed" } }, sentByRetry: 0, first: { result: { text: "sent" } } });
   });
 
-  test("a call outside the working times is refused with the next opening before any request, claim or debit, and a settled duplicate still returns its receipt", async () => {
+  test("a call outside the active times is refused with the next opening before any request, claim or debit, and a settled duplicate still returns its receipt", async () => {
     const hours: Schedule = { on: true, closedDates: [], rules: [{ weekdays: ["thursday"], start: "10:00", end: "11:00", zone: "Etc/UTC", interval: 1, anchor: "2026-12-07" }] };
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
