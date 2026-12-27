@@ -159,6 +159,35 @@ test.describe("the dialog", () => {
     });
   }
 
+  test("waits for the answer whether the account has recordings, each time it opens, and names them before anyone can delete", async ({ page }) => {
+    const { more, entry, dialog, confirm } = await open(page, "disconnected");
+    await more.click();
+    await entry.click();
+    await expect(confirm).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await set(page, { recorded: [{ account: "linkedin-1", bytes: 640, opens: true }], holding: ["capture delete"] });
+    await more.click();
+    await entry.click();
+    await expect.poll(() => heldReplies(page)).toBe(1);
+    await expect(confirm).toBeDisabled();
+    await release(page);
+    await expect(confirm).toBeEnabled();
+    await expect(dialog).toContainText("Saved messages and profiles, recordings, and the sign-in. This cannot be undone.");
+  });
+
+  test("names recordings and deletes when that answer stays out", async ({ page }) => {
+    const { more, entry, dialog, confirm, gone } = await open(page, "disconnected");
+    await set(page, { holding: ["capture delete"] });
+    await more.click();
+    await entry.click();
+    await expect(confirm).toBeEnabled();
+    await expect(dialog).toContainText("Saved messages and profiles, recordings, and the sign-in. This cannot be undone.");
+    await confirm.click();
+    await expect(gone).toBeVisible();
+    expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
+  });
+
   for (const [name, leave] of [
     ["Cancel", (page: Page) => page.getByRole("button", { name: "Cancel", exact: true }).click()],
     ["Escape", (page: Page) => page.keyboard.press("Escape")],
@@ -305,8 +334,10 @@ test.describe("one click", () => {
     ["shows no part for recordings where there were none", [], ["Saved messages and profiles", "Sign-in and browser"]],
   ] as const) {
     test(`on a disconnected account ${name}, while it deletes and once it answered`, async ({ page }) => {
-      const { confirm, data, use } = await ask(page, "disconnected");
+      const { more, entry, confirm, data, use } = await open(page, "disconnected");
       await set(page, { recorded, holding: ["account delete-data"], deletion: { state: "deleting", classes: [part("browser"), part("mirror", "locked"), { name: "capture", result: "erased" }] } });
+      await more.click();
+      await entry.click();
       await confirm.click();
       await expect(data).toContainText(parts.map((label) => `${label}Deleting`).join(""));
       await expect(data.getByText("Recordings", { exact: true })).toHaveCount(recorded.length);

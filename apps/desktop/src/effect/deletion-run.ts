@@ -63,16 +63,17 @@ const erased = (account: string) => Effect.scoped(Effect.flatMap(engine, (client
 const stoppedDuring = (account: string, during: "removing" | "deleting") => (error: CatalogError) => Effect.suspend(() => record(account, { step: "stopped", at: performance.now(), during, error, over: false }));
 
 export const hasRecordings = (account: string) =>
-  Effect.scoped(Effect.flatMap(engine, (client) => client["capture delete"]({}))).pipe(
-    Effect.map(({ owners }) => owners.some((owner) => "account" in owner && owner.account === account)),
-    Effect.orElseSucceed(() => true),
+  Effect.raceFirst(
+    Effect.scoped(Effect.flatMap(engine, (client) => client["capture delete"]({}))).pipe(
+      Effect.map(({ owners }) => owners.some((owner) => "account" in owner && owner.account === account)),
+      Effect.orElseSucceed(() => true),
+    ),
+    Effect.as(Effect.sleep("2 seconds"), true),
   );
 
-const deleted = (account: string, before: ReadonlyArray<ClassResult>) =>
+const deleted = (account: string, before: ReadonlyArray<ClassResult>, recordings: boolean) =>
   Effect.gen(function* () {
-    yield* record(account, { step: "deleting", before, recordings: false });
-    const recordings = yield* hasRecordings(account);
-    if (recordings) yield* record(account, { step: "deleting", before, recordings });
+    yield* record(account, { step: "deleting", before, recordings });
     const told = (classes: ReadonlyArray<ClassResult>) => (recordings ? classes : classes.filter(({ name, result }) => name !== "capture" || result !== "erased"));
     yield* Effect.matchEffect(erased(account), {
       onFailure: stoppedDuring(account, "deleting"),
@@ -81,14 +82,15 @@ const deleted = (account: string, before: ReadonlyArray<ClassResult>) =>
   });
 
 export class DeleteData extends Command.Service<DeleteData>()("ownmcp/DeleteData", {
-  args: { account: Schema.String, connected: Schema.Boolean },
+  args: { account: Schema.String, connected: Schema.Boolean, recordings: Schema.Boolean },
   success: Schema.Boolean,
 }) {
-  static readonly layer = this.toLayer(({ account, connected }) =>
+  static readonly layer = this.toLayer(({ account, connected, recordings }) =>
     Effect.gen(function* () {
       const before = yield* current(account);
       if (before?.step === "removing" || before?.step === "deleting") return false;
-      const deletes = deleted(account, before?.step === "answered" ? before.classes : []);
+      const answered = before?.step === "answered" ? before.classes : [];
+      const deletes = deleted(account, answered, recordings || answered.some(({ name }) => name === "capture"));
       const run = connected
         ? Effect.andThen(
             record(account, { step: "removing", late: false }),

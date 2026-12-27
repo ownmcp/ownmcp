@@ -52,7 +52,7 @@ const AccountMessage = UiSchema.TaggedEnum({
   ClickedAgain: {},
   ReadForAgain: { found: Schema.NullOr(Found), known: Known, focused: Part },
   ChangedDeletion: { deletion: Schema.NullOr(Deletion), focused: Part },
-  Recorded: { recordings: Schema.Boolean },
+  Recorded: { recordings: Schema.NullOr(Schema.Boolean) },
   Sized: { bytes: Schema.NullOr(Bytes) },
   Dismissed: {},
   Waited: {},
@@ -82,7 +82,7 @@ const Model = Schema.Struct({
   late: Schema.Boolean,
   deletion: Schema.NullOr(Deletion),
   bytes: Schema.NullOr(Bytes),
-  recordings: Schema.Boolean,
+  recordings: Schema.NullOr(Schema.Boolean),
   copied: Schema.NullOr(Schema.Boolean),
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
 });
@@ -204,7 +204,7 @@ export const AccountNoDeps = Html.component({
   message: AccountMessage,
   events: AccountEvents,
 }).make({
-  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, deletion: null, bytes: null, recordings: false, stores: null }),
+  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, deletion: null, bytes: null, recordings: null, stores: null }),
   update: ($, message) => {
     const { found: before, unread, refusal, pending } = $.model;
     const refocused = (focused: string | null, change: Partial<Model>) => {
@@ -223,7 +223,7 @@ export const AccountNoDeps = Html.component({
     };
     const begin = (account: AccountList["accounts"][number], change: typeof Change.Type) =>
       $.evolve({ pending: change, late: false, refusal: null }).run(ChangeAccount.make({ account: account.selector, label: account.label, change }));
-    const deletes = (connected: boolean) => DeleteData.make({ account: $.props.selector, connected }).pipe(Command.asNoop);
+    const deletes = (connected: boolean) => DeleteData.make({ account: $.props.selector, connected, recordings: $.model.recordings === true }).pipe(Command.asNoop);
     return AccountMessage.match(message, {
       Read: ({ found, known, focused }) => show(found, focused, { known, unread: null }),
       Failed: ({ failure, known }) => {
@@ -239,7 +239,7 @@ export const AccountNoDeps = Html.component({
         const account = before?.account ?? null;
         return !$.props.asking || account === null || pending === "disconnect" ? $ : begin(account, "disconnect").emit(named({ ...$.model, pending: "disconnect" }));
       },
-      ClickedDelete: ({ entry }) => ($.props.asking && offersOf($.model).includes(entry) ? $.evolve({ refusal: null }).run(deletes(entry === "removeAndDelete")) : $),
+      ClickedDelete: ({ entry }) => ($.props.asking && $.model.recordings !== null && offersOf($.model).includes(entry) ? $.evolve({ refusal: null }).run(deletes(entry === "removeAndDelete")) : $),
       ClickedAgain: () => (engineDeletes(seenBy($.model)) ? $.evolve({ refusal: null }).run(deletes(false)) : $.evolve({}).run(ReadForAgain.make({ selector: $.props.selector }))),
       ReadForAgain: ({ found, known, focused }) => {
         const shown = found === null ? $.evolve({}) : show(found, focused, { known, unread: null });
@@ -275,7 +275,7 @@ export const AccountNoDeps = Html.component({
     Subscription.make("stores", Stream.map(sharedStores, ({ stores }) => AccountMessage.SawStores({ stores, focused: focusedPart() }))),
     Subscription.make(`deletion ${selector}`, Stream.map(deletionOf(selector), (deletion) => AccountMessage.ChangedDeletion({ deletion, focused: focusedPart() }))),
     ...(asking && entry !== "remove" ? [Subscription.make(`size ${selector}`, Stream.map(Stream.fromEffect(storedBytes(selector)), (bytes) => AccountMessage.Sized({ bytes })))] : []),
-    ...(asking && entry !== "remove" ? [Subscription.make(`recordings ${selector}`, Stream.map(Stream.fromEffect(hasRecordings(selector)), (recordings) => AccountMessage.Recorded({ recordings })))] : []),
+    ...(asking && entry !== "remove" ? [Subscription.make(`recordings ${selector}`, Stream.map(Stream.concat(Stream.make(null), Stream.fromEffect(hasRecordings(selector))), (recordings) => AccountMessage.Recorded({ recordings })))] : []),
     Subscription.make(
       `account ${selector}`,
       Stream.map(knowns, (known) => messageOf(known, selector)),
@@ -356,7 +356,7 @@ export const AccountNoDeps = Html.component({
           ? null
           : entry === "remove"
             ? RemovalContent(h, dialog, { label: account.label, site, waits: waiting !== null, onRemove: AccountMessage.ClickedRemove() })
-            : DeletionContent(h, dialog, { label: account.label, site, connected: entry === "removeAndDelete", bytes, recordings, waits: waiting !== null, onDelete: AccountMessage.ClickedDelete({ entry }) }),
+            : DeletionContent(h, dialog, { label: account.label, site, connected: entry === "removeAndDelete", bytes, recordings: recordings === true, waits: waiting !== null || recordings === null, onDelete: AccountMessage.ClickedDelete({ entry }) }),
       );
     };
     return h.div.class("contents").children(
