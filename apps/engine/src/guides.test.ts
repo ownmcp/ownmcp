@@ -49,9 +49,9 @@ describe("the installed guides", () => {
     fs.rmdirSync(local);
     fs.writeFileSync(local, "setup");
     const one = guidesBeside(engine);
-    const [leaveClient, startFresh] = [path.join(folder, "leave-client.txt"), path.join(folder, "start-fresh.txt")];
-    for (const file of [leaveClient, startFresh]) fs.writeFileSync(file, "guide");
-    expect({ none, directory, one, all: guidesBeside(engine) }).toEqual({ none: {}, directory: {}, one: { local }, all: { local, leaveClient, startFresh } });
+    const [leaveClient, startFresh, signedOut] = [path.join(folder, "leave-client.txt"), path.join(folder, "start-fresh.txt"), path.join(folder, "signed-out.txt")];
+    for (const file of [leaveClient, startFresh, signedOut]) fs.writeFileSync(file, "guide");
+    expect({ none, directory, one, all: guidesBeside(engine) }).toEqual({ none: {}, directory: {}, one: { local }, all: { local, leaveClient, startFresh, signedOut } });
   });
 
   test.skipIf(process.platform === "win32")("are not named when a link leads out of the installation", () => {
