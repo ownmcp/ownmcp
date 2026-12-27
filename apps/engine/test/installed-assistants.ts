@@ -54,7 +54,7 @@ await script(async () => {
   };
   const programs = {
     "claude-code": ["node", path.resolve(modules, "@anthropic-ai", "claude-code", "cli-wrapper.cjs")],
-    "codex-cli": ["node", path.resolve(modules, "@openai", "codex", "bin", "codex.js")],
+    "codex-cli": ["node", path.resolve(modules, "@openai", "codex", "bin", "codex.js"), "-c", "features.plugins=false"],
   };
   const connect = async (client: keyof typeof programs, env: Environment) => {
     const connected = await run([target.command, "client", "connect", "--client", client, "--json"], { env, cwd: unrelated, timeoutMs: 60_000 });
