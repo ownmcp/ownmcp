@@ -7,7 +7,7 @@ import { Effect, Layer } from "effect";
 import { registryFile } from "../../../engine/src/account-registry.ts";
 import { journalIn } from "../../../engine/src/clients/layer.ts";
 import { AccountLease } from "../../../engine/src/dispatch.ts";
-import { connectEngineAt, scriptedBrowser } from "../../../engine/test/connect-engine.ts";
+import { connectEngineAt, heldClock, scriptedBrowser } from "../../../engine/test/connect-engine.ts";
 import { mirrorLayout } from "../../../engine/src/mirror-layout.ts";
 import { gate } from "../../../engine/test/registered-accounts.ts";
 import { type Engine, engineAt, personOf, prepareFor } from "../../../engine/test/saved-accounts.ts";
@@ -108,11 +108,17 @@ const openExisting: typeof nativeCarrier.openExisting = (file, key) => {
 const endpointIn = path.join(root, "run");
 mkdirSync(endpointIn, { recursive: true, mode: 0o700 });
 
+const startingAt = async (at: string) => {
+  const { clock, pass } = heldClock(Number.POSITIVE_INFINITY);
+  await pass((Date.parse(at) - Date.now()) / 1_000);
+  return { clock };
+};
+
 const site = chrome ? await chromeOnSite(root) : undefined;
 const engine = await connectEngineAt(
   root,
   site?.browser ?? { lease: requests.through(browser.lease) },
-  { ...site?.options, endpointIn, fixture: { carrier: { ...nativeCarrier, openExisting }, unavailable: () => trouble === "locked", cause: "ItemLocked", credentials: { ...fileCredentials(root), keyring: Effect.sync(() => (trouble === "locked" ? unavailable("ItemLocked") : ready)) } } },
+  { ...site?.options, ...(start.at === null ? {} : await startingAt(start.at)), endpointIn, fixture: { carrier: { ...nativeCarrier, openExisting }, unavailable: () => trouble === "locked", cause: "ItemLocked", credentials: { ...fileCredentials(root), keyring: Effect.sync(() => (trouble === "locked" ? unavailable("ItemLocked") : ready)) } } },
 );
 
 const signIn = async (subject: string, account: string | undefined) => {

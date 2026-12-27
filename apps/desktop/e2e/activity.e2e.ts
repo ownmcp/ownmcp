@@ -1,0 +1,215 @@
+import type { Page } from "@playwright/test";
+import { account, enroll, reread, set } from "./accounts.ts";
+import { expect, running, settle, test } from "./fixture.ts";
+import type { MockedShell } from "./ipc.ts";
+
+type Activity = MockedShell["activity"];
+
+type Write = Activity["writes"][number];
+
+const now = new Date(2026, 11, 24, 14, 45);
+
+const at = (hours: number, minutes: number, daysAgo = 0) => new Date(2026, 11, 24 - daysAgo, hours, minutes).toISOString();
+
+const [main, consulting] = [account("alex", "alex-morgan", "linkedin", "active"), account("consulting", "alex-morgan-consulting", "linkedin", "active")];
+
+const claude = { entry: "stdio", profile: "claude" } as const;
+
+const write = (attemptId: string, time: string, state: Write["state"] = "committed", more: Partial<Write> = {}): Write => ({
+  attemptId,
+  tool: "send_message",
+  account: "alex",
+  integration: "linkedin",
+  by: claude,
+  at: time,
+  settledAt: state === "pending" ? null : time,
+  state,
+  ...more,
+});
+
+const limitChange = (change: string, time: string, before: number, after: number) =>
+  ({ change, account: "alex", before: "r-1", after: "r-2", at: time, by: { kind: "owner" }, reverses: null, setting: "limit", action: "set", key: "class", name: "message", history: "retained", values: { before, after }, isHead: true }) as const;
+
+const pause = { id: "d-1", at: at(12, 30), by: { kind: "owner", face: "interface" }, action: "account pause", target: "alex", outcome: { kind: "returned", state: "paused" } } as const;
+
+const change = (page: Page, next: Partial<Activity>) =>
+  page.evaluate((next) => {
+    window.ownmcpShell.activity = { ...window.ownmcpShell.activity, ...next };
+  }, next);
+
+const open = async (page: Page, activity: Partial<Activity>, accounts: MockedShell["access"]["accounts"] = [main]) => {
+  await page.clock.install({ time: now });
+  await page.goto("/activity");
+  await enroll(page, accounts);
+  await page.evaluate(() => {
+    window.ownmcpShell.profiles = [{ id: "claude", label: "Claude", desktopControl: true }, { id: "chatgpt", label: "ChatGPT", desktopControl: false }];
+  });
+  await change(page, activity);
+  await running(page);
+};
+
+const headings = (page: Page) => page.locator("[data-part=group] h2");
+
+const rows = (page: Page) => page.locator("[data-entry]");
+
+const details = (page: Page, sentence: string) => page.getByRole("button", { name: `Details: ${sentence}`, exact: true });
+
+const many = (count: number, state: Write["state"] = "committed") => Array.from({ length: count }, (_, index) => write(`w-${count - index}`, new Date(now.getTime() - (index + 1) * 60_000).toISOString(), state));
+
+test("writes, changes and device actions stand in one order, by caller and day", async ({ page }) => {
+  await open(page, {
+    writes: [write("w-2", at(14, 12)), write("w-1", at(18, 22, 1), "maybe_committed", { by: { entry: "stdio", profile: "chatgpt" } })],
+    changes: { alex: [limitChange("c-1", at(13, 58), 10, 20)] },
+    device: [pause],
+  });
+  await expect(headings(page)).toHaveText(["Claude, today", "You, today", "ChatGPT, yesterday"]);
+  await expect(rows(page)).toHaveText([/Used “Send message” on LinkedIn$/u, /Changed the LinkedIn limit for Messages from 10 to 20 a day$/u, /Paused the LinkedIn account$/u, /Used “Send message” on LinkedInUnclear$/u]);
+  await expect(page.getByText("alex-morgan", { exact: true })).toHaveCount(0);
+  await details(page, "Used “Send message” on LinkedIn").nth(1).click();
+  await expect(rows(page).nth(3).locator("dl")).toHaveText("Accountalex-morganActionsend_messageResultOwnMCP could not confirm this. It may have gone through or not, so look on LinkedIn before you ask again.");
+});
+
+test("icons and sentences of all entries begin at one place, whatever the length of the time", async ({ page }) => {
+  await open(page, { writes: [write("w-2", at(14, 12)), write("w-1", at(11, 5)), write("w-0", at(9, 1), "maybe_committed")] });
+  await expect(rows(page)).toHaveCount(3);
+  const places = await rows(page).evaluateAll((entries) =>
+    entries.map((entry) => {
+      const [time, icon, sentence] = [...entry.children].map((part) => part.getBoundingClientRect());
+      return { icon: Math.round(icon?.left ?? 0), sentence: Math.round(sentence?.left ?? 0), apart: (time?.right ?? 0) <= (icon?.left ?? 0) && (icon?.right ?? 0) <= (sentence?.left ?? 0) };
+    }),
+  );
+  const [first] = places;
+  expect(places).toEqual([{ ...first, apart: true }, { ...first, apart: true }, { ...first, apart: true }]);
+});
+
+test("two accounts of one site stand on a second line, and an account that is gone has no identifier", async ({ page }) => {
+  await open(page, { writes: [write("w-2", at(14, 12), "committed", { account: "consulting" }), write("w-1", at(14, 0), "committed", { account: "k3v9x2m7q4tz" })] }, [main, consulting]);
+  await expect(rows(page).first()).toContainText("alex-morgan-consulting");
+  await details(page, "Used “Send message” on LinkedIn").nth(1).click();
+  await expect(rows(page).nth(1)).toContainText("an account that is no longer on this device");
+  await expect(page.getByText("k3v9x2m7q4tz")).toHaveCount(0);
+});
+
+test("a running write gets its result with the next read, and one that did not happen names no reason", async ({ page }) => {
+  await open(page, { writes: [write("w-2", at(14, 40), "pending"), write("w-1", at(14, 30), "rejected")] });
+  await expect(rows(page)).toHaveText([/Using “Send message” on LinkedInRunning$/u, /Tried “Send message” on LinkedInNot done$/u]);
+  await change(page, { writes: [write("w-2", at(14, 40)), write("w-1", at(14, 30), "rejected")] });
+  await reread(page);
+  await expect(rows(page).first()).toHaveText(/Used “Send message” on LinkedIn$/u);
+  await details(page, "Tried “Send message” on LinkedIn").click();
+  await expect(rows(page).nth(1)).toContainText("This did not go through, so nothing changed on LinkedIn.");
+  await expect(page.locator("[data-location]").getByText(/paus/iu)).toHaveCount(0);
+});
+
+test("earlier entries come below the shown ones in groups of their own, and focus goes to the first of them when no more follow", async ({ page }) => {
+  await open(page, { writes: many(25), device: [{ ...pause, at: at(14, 0) }] });
+  await expect(rows(page)).toHaveCount(20);
+  await expect(headings(page)).toHaveText(["Claude, today"]);
+  const shown = await rows(page).evaluateAll((entries) => entries.map((entry) => entry.getAttribute("data-entry")));
+  await page.getByRole("button", { name: "Show earlier" }).click();
+  await expect(rows(page)).toHaveCount(26);
+  await expect(headings(page)).toHaveText(["Claude, today", "Claude, today", "You, today"]);
+  expect((await rows(page).evaluateAll((entries) => entries.map((entry) => entry.getAttribute("data-entry")))).slice(0, 20)).toEqual(shown);
+  await expect(page.getByRole("button", { name: "Show earlier" })).toHaveCount(0);
+  await expect(rows(page).nth(20).getByRole("button")).toBeFocused();
+});
+
+test("a later read keeps every entry that is shown and corrects an old one", async ({ page }) => {
+  const writes = many(45, "not_sent");
+  await open(page, { writes });
+  await page.getByRole("button", { name: "Show earlier" }).click();
+  await expect(rows(page)).toHaveCount(40);
+  await change(page, { writes: [write("new", now.toISOString()), ...writes.map((held) => (held.attemptId === "w-10" ? { ...held, state: "committed" as const } : held))] });
+  await reread(page);
+  await expect(page.locator("[data-entry='writes w-10']")).toHaveText(/Used “Send message” on LinkedIn$/u);
+  await expect(rows(page).first()).toHaveAttribute("data-entry", "writes new");
+  await expect(page.locator("[data-entry='writes w-6']")).toBeVisible();
+});
+
+test("earlier entries that do not load say so, and the button tries again", async ({ page }) => {
+  await open(page, { writes: many(25), refused: { "activity writes further": { _tag: "OutcomeUnknown" } } });
+  const earlier = page.getByRole("button", { name: "Show earlier" });
+  await earlier.click();
+  await expect(page.getByRole("alert")).toHaveText("Earlier entries did not load.");
+  await expect(rows(page)).toHaveCount(20);
+  await change(page, { refused: {} });
+  await earlier.click();
+  await expect(rows(page)).toHaveCount(25);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+const storesIn = (state: "ready" | "locked") => (["journal", "settings", "accounts", "account_list"] as const).map((store) => ({ store, state: store === "account_list" ? "ready" : state, restartFirst: false, canRenew: false, reason: null, renewedAt: null }) as const);
+
+test("a locked keyring leaves the actions of this device, and trying again after the unlock brings the rest", async ({ page }) => {
+  const locked = { _tag: "StoreLocked", keyringLocked: true } as const;
+  await open(page, { writes: [write("w-1", at(14, 12))], device: [pause], refused: { "activity writes": locked, "activity list": locked } });
+  await set(page, { stores: storesIn("locked") });
+  await reread(page);
+  const notice = page.locator("[data-part=locked]");
+  await expect(notice).toContainText("Your keyring is locked. Unlock it, then try again.");
+  await expect(page.locator("[data-location]").getByRole("alert")).toHaveCount(1);
+  await expect(rows(page)).toHaveText([/Paused the LinkedIn account$/u]);
+  await expect(page.getByText("Nothing yet")).toHaveCount(0);
+  await change(page, { refused: {} });
+  await set(page, { stores: storesIn("ready") });
+  await notice.getByRole("button", { name: "Try again" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(2);
+});
+
+for (const refusal of [{ _tag: "OutcomeUnknown" }, { _tag: "StoreRefused" }] as const) {
+  test(`one part that does not load has its line, and the others stay (${refusal._tag})`, async ({ page }) => {
+    await open(page, { writes: [write("w-1", at(14, 12))], device: [pause], refused: { "activity writes": refusal } });
+    await expect(page.getByRole("alert")).toHaveText(/^Sent messages and other actions did not load\./u);
+    await expect(rows(page)).toHaveText([/Paused the LinkedIn account$/u]);
+    await expect(page.getByText("Nothing yet")).toHaveCount(0);
+  });
+}
+
+test("an assistant that is gone has a small letter inside a sentence and a capital in a heading", async ({ page }) => {
+  const person = { kind: "owner", face: "interface" } as const;
+  const gone = "k3v9x2";
+  await open(page, {
+    device: [
+      { id: "d-3", at: at(14, 12), by: person, action: "client group", target: gone, wanted: true, outcome: { kind: "observed", value: true } },
+      { id: "d-2", at: at(14, 0), by: person, action: "client grant", target: { entry: "stdio", profile: gone }, outcome: { kind: "saved" } },
+      { ...pause, by: { kind: "assistant", profile: gone } },
+    ],
+  });
+  await expect(headings(page)).toHaveText(["You, today", "An assistant that is no longer on this device, today"]);
+  await expect(rows(page).locator("p")).toHaveText(["Turned on “Change OwnMCP settings” for an assistant that is no longer on this device", "Changed what an assistant that is no longer on this device can use", "Paused the LinkedIn account"]);
+});
+
+test("an assistant has the name and the logo of its program, and one that is gone has no identifier", async ({ page }) => {
+  const by = (profile: string) => ({ by: { entry: "stdio", profile } }) as const;
+  await open(page, { writes: [write("w-4", at(14, 12), "committed", by("claude-code")), write("w-3", at(14, 0), "committed", by("codex-cli")), write("w-2", at(13, 0), "committed", by("chatgpt")), write("w-1", at(12, 0), "committed", by("k3v9x2"))] });
+  await expect(headings(page)).toHaveText(["Claude Code, today", "Codex, today", "ChatGPT, today", "An assistant that is no longer on this device, today"]);
+  const logos = await headings(page).locator("[data-slot=integration-logo]").evaluateAll((held) => held.map((logo) => getComputedStyle(logo).getPropertyValue("--logo")));
+  expect(new Set(logos).size).toBe(3);
+  expect(logos[2]).toBe(logos[3]);
+});
+
+test("today turns into yesterday at midnight on the open page", async ({ page }) => {
+  await open(page, { writes: [write("w-1", at(14, 12))] });
+  await expect(headings(page)).toHaveText(["Claude, today"]);
+  await page.clock.fastForward("09:16:00");
+  await page.clock.runFor("01:01");
+  await expect(headings(page)).toHaveText(["Claude, yesterday"]);
+});
+
+test("a journal that started anew says since when, in place of an empty page", async ({ page }) => {
+  await open(page, { journalSince: at(9, 0, 2) });
+  await expect(page.getByText("OwnMCP started this list anew on 22 December. Earlier messages are not in it.")).toBeVisible();
+  await expect(page.getByText("Nothing yet")).toHaveCount(0);
+});
+
+for (const width of [1120, 390]) {
+  test(`a long page has no part outside a window of ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await open(page, { writes: [write("w-1", at(14, 12), "maybe_committed", { account: "consulting" })], changes: { alex: [limitChange("c-1", at(13, 58), 10, 20)] } }, [main, consulting]);
+    await details(page, "Used “Send message” on LinkedIn").click();
+    await settle(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    for (const row of await rows(page).all()) await expect(row).toBeInViewport({ ratio: 1 });
+  });
+}
