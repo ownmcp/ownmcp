@@ -32,6 +32,7 @@
     "e2e:installed": "bun apps/engine/test/installed.ts",
     "e2e:local-boundary": "bun apps/engine/test/local-boundary.ts",
     "e2e:skeleton": "bun apps/engine/test/skeleton.ts",
+    "e2e:tailscale-route": "bun test --timeout 60000 ./apps/engine/test/tailscale-route",
     "guardrails:verify": "bun scripts/guardrails-verify.ts",
     "generate:endpoint": "bun packages/views/generate-endpoint.ts",
     "generate:style-keys": "bun packages/views/generate-style-keys.ts",
