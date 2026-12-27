@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { Grant, GrantSave, Level } from "@ownmcp/contracts/grant";
+import type { Grant, GrantSave, Level, Registration } from "@ownmcp/contracts/grant";
 import { authorize, type CurrentTool, type Resource } from "@ownmcp/core/grant";
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope } from "effect";
-import { connected } from "../actions-client.ts";
+import { Context, DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope } from "effect";
+import { type Client, connected } from "../actions-client.ts";
 import { accountsOf, layerNoPlatform } from "../admission-seams.ts";
 import { noEdit } from "../grants.ts";
 import { type CommitFailure, enrolmentOf, type FixtureOptions, fixtureRecipe, scriptedLease, sourceWith } from "../platform-engine.ts";
@@ -16,7 +16,7 @@ import { installationIn } from "../../src/clients/installation.ts";
 import { platformOf } from "../../src/engine.ts";
 import { Accounts, PlatformTools } from "../../src/admission.ts";
 import { fencedFor } from "../../src/policy.ts";
-import { type ActionCaller, actingAs, type Caller, closedGrant, freshGrant, Principal, stdio, tailscale } from "../../src/profiles.ts";
+import { type ActionCaller, actingAs, type Caller, closedGrant, freshGrant, owner, Principal, stdio, tailscale } from "../../src/profiles.ts";
 import { type RegistrationEntry, Registrations } from "../../src/registrations.ts";
 import { authorizedAmong } from "../../src/settings-actions.ts";
 import { ShellControl } from "../../src/supervised.ts";
@@ -288,10 +288,13 @@ const installed = Layer.succeed(Installed)({
   withoutAccounts: () => [],
 });
 
+const entryWith = (registration: Registration, desktopControl: boolean): RegistrationEntry => ({ registration, name: "Claude", registeredAt: 0, signedInAt: 0, usedAt: 0, answeredAt: 0, fenced: false, desktopControl, recording: false });
+
 const rightsOf = (level: Level, desktopControl: boolean) =>
   Layer.succeed(Registrations)({
     ...Registrations.defaultValue(),
-    find: (registration) => Effect.succeedSome<RegistrationEntry>({ registration, name: "Claude", registeredAt: 0, signedInAt: 0, usedAt: undefined, answeredAt: undefined, fenced: false, desktopControl, recording: false }),
+    all: Effect.succeed([entryWith(registrations.B, desktopControl), entryWith(registrations.A, desktopControl)]),
+    find: (registration) => Effect.succeedSome(entryWith(registration, desktopControl)),
     grant: (registration) => Effect.succeed({ ...freshGrant(tailscale(registration)), entries: [{ kind: "account", account: "a", integration: "site", level, exceptions: [] }, { kind: "account", account: "b", integration: "site", level: "none", exceptions: [] }] }),
   });
 
@@ -304,7 +307,8 @@ describe("a registration at the device's actions", () => {
         const tagOf = <A>(asked: Effect.Effect<A, { readonly _tag: string }>) => Effect.match(asked, { onFailure: ({ _tag }) => _tag, onSuccess: () => "answered" });
         return {
           accounts: (yield* client["account list"]({})).accounts.map(({ selector }) => selector),
-          profiles: (yield* client["client list"]({})).profiles,
+          listed: yield* client["client list"]({}),
+          remove: yield* tagOf(client["client remove"]({ registration: registrations.B.clientId })),
           own: (yield* client["settings show"]({ effectiveFor: { _tag: "group" } })).effective,
           foreign: yield* tagOf(client["settings show"]({ effectiveFor: { _tag: "group", profile: "default" } })),
           connect: yield* tagOf(client["account connect"]({ form: "start", integration: "site" })),
@@ -317,8 +321,35 @@ describe("a registration at the device's actions", () => {
   };
 
   test("sees the accounts of its grant and its own switch, and changes nothing while that switch is off", async () => {
-    const own = { accounts: ["a"], profiles: [], foreign: "InputInvalid", connect: "GrantDenied", reclaim: "GrantDenied", detect: "GrantDenied" };
-    expect({ off: await seen(callerOf("A"), rightsOf("readWrite", false)), on: await seen(callerOf("A"), rightsOf("readWrite", true)) }).toEqual({ off: { ...own, own: { state: "blocked", source: "group_off" } }, on: { ...own, own: { state: "available" } } });
+    const own = { accounts: ["a"], foreign: "InputInvalid", connect: "GrantDenied", reclaim: "GrantDenied", detect: "GrantDenied", remove: "GrantDenied" };
+    const epoch = DateTime.makeUnsafe(0);
+    const listed = (desktopControl: boolean) => ({ profiles: [], registrations: [{ ...registrations.A, name: "Claude", registeredAt: epoch, signedInAt: epoch, usedAt: epoch, desktopControl }] });
+    expect({ off: await seen(callerOf("A"), rightsOf("readWrite", false)), on: await seen(callerOf("A"), rightsOf("readWrite", true)) }).toEqual({ off: { ...own, listed: listed(false), own: { state: "blocked", source: "group_off" } }, on: { ...own, listed: listed(true), own: { state: "available" } } });
+  });
+
+  test("loses and regains a write with its level, while its switch stays off", async () => {
+    const { context, levelled, saveOf, writes, held, run } = await engineAt();
+    const asking = <A, E>(caller: ActionCaller, use: (client: Client) => Effect.Effect<A, E>) => run(Effect.scoped(Effect.flatMap(connected, use)).pipe(Effect.provide(layerActionsFor(caller)), Effect.provideService(ShellControl, { ...absentShell, autostart: Effect.succeed(false) }), Effect.provideContext(context)));
+    const seen = async () => ({
+      write: await writes(callerOf("A")),
+      ...(await asking(callerOf("A"), (client) => Effect.all({ connect: Effect.map(Effect.flip(client["account connect"]({ form: "start", integration: "site" })), ({ _tag }) => _tag), own: Effect.map(client["settings show"]({ effectiveFor: { _tag: "group" } }), ({ effective }) => effective?.state) }))),
+    });
+    const entriesAt = (level: Level) => ["a", "b"].map((name) => ({ kind: "account" as const, account: name, integration: "site", level, exceptions: [] }));
+    const regrant = (level: Level) =>
+      asking(owner, (client) => Effect.flatMap(client["client access"]({ principal: tailscale(registrations.A) }), ({ revision }) => client["client grant"](saveOf(levelled(level, { entries: entriesAt(level) }), revision))));
+    const states = [await seen()];
+    for (const level of ["read", "readWrite"] as const) {
+      await regrant(level);
+      states.push(await seen());
+    }
+    const refused = await asking(owner, (client) => Effect.flip(client["client group"]({ registration: registrations.A.clientId, desktopControl: true })));
+    states.push(await seen());
+    const off = { connect: "GrantDenied", own: "blocked" } as const;
+    expect({ states, refused: refused._tag === "InputInvalid" ? refused.paths : refused._tag, stored: (await run(held.all)).map(({ desktopControl }) => desktopControl) }).toEqual({
+      states: [{ ...off, write: "allowed" }, { ...off, write: "GrantDenied" }, { ...off, write: "allowed" }, { ...off, write: "allowed" }],
+      refused: ["/desktopControl"],
+      stored: [false],
+    });
   });
 
   test("changes the settings of an account as itself, with its switch on and read and write alone", async () => {

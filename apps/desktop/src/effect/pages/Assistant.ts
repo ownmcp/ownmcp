@@ -1,5 +1,5 @@
 import { ConnectRequest } from "@ownmcp/actions/clients";
-import { ClientProfile } from "@ownmcp/actions/registry";
+import { ClientProfile, type ClientRegistration } from "@ownmcp/actions/registry";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { GrantAccess, GrantSave, Level, LocalPrincipal } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
@@ -66,7 +66,7 @@ export const profileOf = (id: string) => Effect.scoped(Effect.flatMap(engine, (c
 
 const shownOf = (id: string) => Effect.flatMap(readAssistants, ({ profiles, setup }) => Effect.map(profileIn(profiles, id), (profile): Shown => ({ profile, standing: standingOf(profile, setup), client: clientOf(profile, setup) })));
 
-const grouped = (read: Read<ClientProfile>) => AssistantMessage.Grouped("failure" in read ? { profile: null, failure: read.failure, at: read.at } : { profile: read.answer, failure: null, at: read.at });
+const grouped = (read: Read<ClientProfile | ClientRegistration>) => AssistantMessage.Grouped("failure" in read ? { profile: null, failure: read.failure, at: read.at } : { profile: "id" in read.answer ? read.answer : null, failure: null, at: read.at });
 
 class GroupClient extends Command.Service<GroupClient>()("ownmcp/GroupClient", {
   args: { id: Schema.String, desktopControl: Schema.Boolean },

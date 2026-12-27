@@ -306,7 +306,7 @@ describe("client profiles", () => {
     fs.mkdirSync(path.dirname(first.store), { recursive: true });
     fs.writeFileSync(first.store, "{ not json");
     await daemon(env);
-    expect((await cli(env, ["client", "list"])).output).toEqual({ profiles: [{ id: "default", desktopControl: false }] });
+    expect((await cli(env, ["client", "list"])).output).toEqual({ profiles: [{ id: "default", desktopControl: false }], registrations: [] });
   });
 
   test("no MCP client can change the switch of a profile", async () => {
@@ -330,7 +330,7 @@ describe("client profiles", () => {
       unknown: { answers: [{ jsonrpc: "2.0", id: 1, error: { code: -32601, message: "Method not found" } }, refused(2), refused(3)], exitCode: 0 },
       grammar: { answers: [], exitCode: 2 },
       raw: refused(1),
-      profiles: { profiles: [{ id: "default", desktopControl: true }] },
+      profiles: { profiles: [{ id: "default", desktopControl: true }], registrations: [] },
     });
   });
 
