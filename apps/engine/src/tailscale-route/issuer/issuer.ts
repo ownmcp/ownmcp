@@ -19,6 +19,8 @@ export type OnEnd = (end: AccessEnd) => Effect.Effect<void>;
 
 export class IssuerUnavailable extends Data.TaggedError("IssuerUnavailable")<{ readonly refusal: CatalogError; readonly cause?: unknown }> {}
 
+export class RegistrationsFull extends Data.TaggedError("RegistrationsFull")<{ readonly freeAt: number }> {}
+
 type Changed<E = never> = Effect.Effect<Option.Option<rows.Registered>, IssuerUnavailable | E>;
 
 export type Issuer = {
@@ -28,7 +30,8 @@ export type Issuer = {
   readonly registered: Effect.Effect<ReadonlyArray<rows.Registered>, IssuerUnavailable>;
   readonly find: (registration: Registration) => Changed;
   readonly held: (registration: Registration) => Option.Option<rows.Registered>;
-  readonly register: (registration: rows.NewRegistration) => Effect.Effect<Registration, IssuerUnavailable>;
+  readonly register: (registration: rows.NewRegistration) => Effect.Effect<Registration, IssuerUnavailable | RegistrationsFull>;
+  readonly usable: (registration: Registration) => Changed;
   readonly start: (exchange: rows.Exchange) => Effect.Effect<rows.Started, IssuerUnavailable>;
   readonly receiptOf: (code: string) => Effect.Effect<Option.Option<rows.Receipt>, IssuerUnavailable>;
   readonly rotate: (refresh: rows.Refresh, inStep?: (rotated: rows.Rotated) => Effect.Effect<void>) => Effect.Effect<rows.Rotated, IssuerUnavailable>;
@@ -63,6 +66,17 @@ const endsBetween = (before: rows.Memory, after: rows.Memory, now: number): Read
     const hasLost = [...before.bearers.values()].some((bearer) => rows.isSame(bearer.registration, registration) && bearer.expiresAt > now && !after.bearers.has(bearer.token));
     return hasLost ? [{ registration, ended: "token" }] : [];
   });
+
+const registering = (outcome: rows.Registering): Effect.Effect<Registration, IssuerUnavailable | RegistrationsFull> => {
+  switch (outcome._tag) {
+    case "Registered":
+      return Effect.succeed(outcome.registration);
+    case "Full":
+      return Effect.fail(new RegistrationsFull({ freeAt: outcome.freeAt }));
+    case "Unbound":
+      return Effect.fail(closedBy(undefined));
+  }
+};
 
 const heldIn = ({ registered }: rows.Memory, registration: Registration) => Option.filter(Option.fromUndefinedOr(registered.get(registration.clientId)), (held) => rows.isSame(held.registration, registration));
 
@@ -131,6 +145,8 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
       return yield* state._tag === "Open" ? Effect.succeed(state.sql) : Effect.fail(closedBy(state._tag === "Closed" ? state.cause : neverProvisioned));
     });
 
+    const provisionedOnce = Effect.suspend(() => (state._tag === "Closed" && attempts !== attemptsAtArrival ? Effect.void : opening(true)));
+
     const readIn = (sql: SqlClient.SqlClient) => Effect.suspend(() => (memory === undefined ? reread(sql) : Effect.succeed(memory)));
 
     const written = <A, E>(sql: SqlClient.SqlClient, change: Change<A, E>) =>
@@ -185,7 +201,7 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
     const hasRights = ({ fenced, rights }: rows.Registered) => !fenced && rights !== undefined;
 
     const issuer: Issuer = {
-      provisioned: alone(Effect.asVoid(Effect.andThen(opening(true), open))),
+      provisioned: alone(Effect.asVoid(Effect.andThen(provisionedOnce, open))),
       onEnd: (listener) => Effect.acquireRelease(Effect.sync(() => void listeners.add(listener)), () => Effect.sync(() => void listeners.delete(listener))),
       bind: (binding) =>
         alone(
@@ -198,7 +214,8 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
       registered: Effect.map(current, ({ registered }) => [...registered.values()]),
       find: (registration) => Effect.map(current, (held) => heldIn(held, registration)),
       held: (registration) => (memory === undefined ? Option.none() : heldIn(memory, registration)),
-      register: (registration) => Effect.flatMap(alone(requested((sql, now) => rows.register(sql, registration, now))), Option.match({ onNone: () => Effect.fail(closedBy(undefined)), onSome: Effect.succeed })),
+      register: (registration) => Effect.flatMap(alone(requested((sql, now) => rows.register(sql, registration, now))), registering),
+      usable: (registration) => Effect.map(admitted, (held) => Option.filter(heldIn(held, registration), ({ fenced }) => !fenced)),
       start: (exchange) => alone(requested((sql, now) => rows.start(sql, exchange, now))),
       receiptOf: (code) => alone(Effect.flatMap(ready, (sql) => Effect.mapError(rows.receiptOf(sql, code, clock.currentTimeMillisUnsafe()), closedBy))),
       rotate: (refresh, inStep = () => Effect.void) =>

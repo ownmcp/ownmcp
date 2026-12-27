@@ -9,7 +9,7 @@ import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope } fr
 import { stores } from "../../src/daemon.ts";
 import { registrationsFile, registrationsMarker } from "../../src/mirror-layout.ts";
 import { unauthorized, unavailable } from "../../src/tailscale-route/checks.ts";
-import { type AccessEnd, IssuerUnavailable, makeIssuer } from "../../src/tailscale-route/issuer/issuer.ts";
+import { type AccessEnd, IssuerUnavailable, makeIssuer, type RegistrationsFull } from "../../src/tailscale-route/issuer/issuer.ts";
 import { scratch } from "../harness.ts";
 import { fileCredentials, keyFile, servicesAt } from "../mirror-start.ts";
 import { type CommitFailure, enrolled, enrolmentOf, fixtureRecipes, fixtureSite, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../platform-engine.ts";
@@ -285,7 +285,7 @@ describe("one step for the store and its memory", () => {
       verify: ({ headers }) =>
         issuer.verify((headers.authorization ?? "").replace("Bearer ", "")).pipe(
           Effect.mapError(() => unavailable),
-          Effect.flatMap(Option.match({ onNone: () => Effect.fail(unauthorized), onSome: Effect.succeed })),
+          Effect.flatMap(Option.match({ onNone: () => Effect.fail(unauthorized(origin)), onSome: Effect.succeed })),
           Effect.tap(() => Effect.sync(() => void (seen += 1))),
         ),
       isCurrent: issuer.isCurrent,
@@ -486,7 +486,7 @@ describe("the owner of this process", () => {
     const bearer = Option.getOrThrow(await first.run(first.issuer.verify(accessOf("A"))));
     await first.stop();
     const { issuer, run, bind, exchange, passes } = await issuerAt(root, {}, time);
-    const requests: ReadonlyArray<Effect.Effect<unknown, IssuerUnavailable>> = [
+    const requests: ReadonlyArray<Effect.Effect<unknown, IssuerUnavailable | RegistrationsFull>> = [
       issuer.verify(accessOf("A")),
       issuer.rotate({ registration: registrations.A, refresh: refreshOf("A"), next: secrets("A", 1) }),
       issuer.start(exchange("A", { ...secrets("A", 2), code: "secret-code-next" })),

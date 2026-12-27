@@ -149,7 +149,7 @@ export const makeRegistries = ({ origin, frontOf, isCurrent, bodyWithin }: Optio
     const answer = (request: HttpServerRequest.HttpServerRequest, bearer: Bearer): Answer =>
       Effect.gen(function* () {
         const scope = yield* Scope.fork(yield* Effect.scope);
-        const lost = Effect.sync(() => (isCurrent(bearer) ? unavailable : unauthorized));
+        const lost = Effect.sync(() => (isCurrent(bearer) ? unavailable : unauthorized(origin, "invalid_token")));
         const { issuer, clientId } = bearer.registration;
         const taken = yield* Effect.suspend(() =>
           !stopped && isCurrent(bearer)
