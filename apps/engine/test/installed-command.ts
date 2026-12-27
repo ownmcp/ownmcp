@@ -95,7 +95,7 @@ const besideStandInEngine = async (layout: Layout) => {
 
 const reportedBy = (layout: Layout, registry?: unknown) => {
   const folder = fs.realpathSync.native(layout.guides);
-  return JSON.stringify({ version, command: fs.realpathSync.native(layout.command), guides: { local: path.join(folder, "local.txt"), leaveClient: path.join(folder, "leave-client.txt"), startFresh: path.join(folder, "start-fresh.txt") }, registry });
+  return JSON.stringify({ version, command: fs.realpathSync.native(layout.command), guides: { local: path.join(folder, "local.txt"), leaveClient: path.join(folder, "leave-client.txt"), startFresh: path.join(folder, "start-fresh.txt"), signedOut: path.join(folder, "signed-out.txt") }, registry });
 };
 
 const registryIn = (stdout: string) => {

@@ -67,4 +67,4 @@ Ask the assistant to show your LinkedIn profile through OwnMCP. Setup is finishe
 
 ## Help and removal
 
-If something does not work, read repair.txt. It has the first repair for OwnMCP on this system. In the installed copy it is one folder above this guide. To disconnect an assistant, read leave-client.txt next to this guide.
+If something does not work, read repair.txt. It has the first repair for OwnMCP on this system. In the installed copy it is one folder above this guide. If an account is signed out, read signed-out.txt next to this guide. To disconnect an assistant, read leave-client.txt next to this guide.

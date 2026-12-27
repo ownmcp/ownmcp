@@ -90,6 +90,9 @@
               },
               "startFresh": {
                 "type": "string"
+              },
+              "signedOut": {
+                "type": "string"
               }
             },
             "additionalProperties": false
