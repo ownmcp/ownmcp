@@ -13,15 +13,15 @@ type Row = { readonly site: string; readonly label?: string };
 
 type Step = (at: { readonly registry: AccountRegistry; readonly accounts: ReadonlyArray<string>; readonly names: Map<string, string>; readonly recipeArrives: Effect.Effect<unknown>; readonly storage: { reads: boolean; names: boolean }; readonly opens: Effect.Effect<unknown>; readonly shell: { answers: boolean } }) => Effect.Effect<unknown, unknown>;
 
-const signedOut = (at: number): Step => ({ registry, accounts }) => registry.apply(accounts[at] ?? "", { _tag: "SignedOutSeen", connection: 1 });
+const signedOut = (at: number, connection = 1): Step => ({ registry, accounts }) => registry.apply(accounts[at] ?? "", { _tag: "SignedOutSeen", connection });
 
 const checkpoint = (at: number): Step => ({ registry, accounts }) => registry.apply(accounts[at] ?? "", { _tag: "CheckpointSeen", connection: 1 });
 
-const signedIn = (at: number): Step => ({ registry, accounts }) => registry.connect(accounts[at] ?? "", 1, "several");
+const signedIn = (at: number, connection = 1): Step => ({ registry, accounts }) => registry.connect(accounts[at] ?? "", connection, "several");
 
 const disconnected = (at: number): Step => ({ registry, accounts }) => registry.apply(accounts[at] ?? "", { _tag: "Disconnect" });
 
-const listsAfter = (rows: ReadonlyArray<Row>, steps: ReadonlyArray<Step>, before: ReadonlyArray<Step> = []) => {
+const needsAfter = (rows: ReadonlyArray<Row>, steps: ReadonlyArray<Step>, before: ReadonlyArray<Step> = []) => {
   const root = scratch("need");
   const accounts = rows.map(freshSelector);
   const names = new Map([["linkedin", "LinkedIn"], ["github", "GitHub"]]);
@@ -50,14 +50,16 @@ const listsAfter = (rows: ReadonlyArray<Row>, steps: ReadonlyArray<Step>, before
       Layer.effect(Recipes)(Effect.map(Recipes, (recipes) => ({ ...recipes, changes: Stream.fromPubSub(arrivals) }))).pipe(Layer.provide(layerNoRecipes)),
       Layer.succeed(Installed)({ known, ever: Effect.succeed([]), integrationOf: () => Option.none(), formerly: (site) => Option.map(Option.fromUndefinedOr(names.get(site)), (name) => ({ name, tools: [] })), usable: () => [], withoutAccounts: () => [] }),
       Layer.succeed(FenceStore)({ open: Effect.succeed(true), opened: open.await, use: () => Effect.fail<CatalogError>({ _tag: "StoreRefused" }) }),
-      Layer.succeed(ShellControl)({ ...standIn.shell, need: (list) => Effect.andThen(standIn.shell.need(list), shell.answers ? Effect.void : Effect.fail({ _tag: "OutcomeUnknown" } as const)) }),
+      Layer.succeed(ShellControl)({ ...standIn.shell, need: (needs) => Effect.andThen(standIn.shell.need(needs), shell.answers ? Effect.void : Effect.fail({ _tag: "OutcomeUnknown" } as const)) }),
     );
     yield* Layer.build(Layer.provide(layerNeeds, services));
     yield* Effect.sleep("100 millis");
     yield* Effect.forEach(steps, (step) => Effect.andThen(step(at), Effect.sleep("100 millis")));
   });
-  return Effect.runPromise(Effect.scoped(Effect.provide(program, layerAccountRegistry(root)))).then(() => standIn.needs.map((list) => list.map(({ account, link, title }) => [accounts.indexOf(account), link === `ownmcp://accounts/${account}`, title])));
+  return Effect.runPromise(Effect.scoped(Effect.provide(program, layerAccountRegistry(root)))).then(() => standIn.needs.map(({ connected, ...needs }) => ({ connected, list: needs.accounts.map(({ account, link, title }) => [accounts.indexOf(account), link === `ownmcp://accounts/${account}`, title]) })));
 };
+
+const listsAfter = (...given: Parameters<typeof needsAfter>) => needsAfter(...given).then((needs) => needs.map(({ list }) => list));
 
 const out = (at: number, words: string) => [at, true, `You are signed out of ${words}`];
 
@@ -100,4 +102,13 @@ test("a title gets the label of its account once the keyring opens", async () =>
   const keyring = (isOpen: boolean): Step => ({ storage, opens }) => Effect.andThen(Effect.sync(() => void (storage.names = isOpen)), isOpen ? opens : Effect.void);
   const rows = [{ site: "linkedin", label: "Work" }, { site: "linkedin", label: "Home" }];
   expect(await listsAfter(rows, [keyring(true)], [signedOut(1), keyring(false)])).toEqual([[out(1, "LinkedIn (LinkedIn 2)")], [out(1, "LinkedIn (Home)")]]);
+});
+
+test("the desktop app learns when the first account is connected and when the last one is gone", async () => {
+  expect(await needsAfter([{ site: "linkedin" }, { site: "github" }], [signedIn(0, 2), signedIn(1, 2), signedOut(0, 3), disconnected(1), disconnected(0)], [disconnected(0), disconnected(1)])).toEqual([
+    { connected: false, list: [] },
+    { connected: true, list: [] },
+    { connected: true, list: [out(0, "LinkedIn")] },
+    { connected: false, list: [] },
+  ]);
 });

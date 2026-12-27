@@ -144,7 +144,7 @@ test("an engine started without the desktop app answers the setting with Desktop
 test("a supervised engine sends the desktop app the list of accounts in need after its start", async () => {
   const shell = await desktopShell({ enabled: false, onSet: "apply" });
   for (const deadline = Date.now() + 10_000; shell.needs.length === 0 && Date.now() < deadline; ) await Bun.sleep(20);
-  expect(shell.needs).toEqual([{ accounts: [] }]);
+  expect(shell.needs).toEqual([{ accounts: [], connected: false }]);
 });
 
 describe("the Start at login setting of a supervised engine", () => {

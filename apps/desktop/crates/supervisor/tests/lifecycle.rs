@@ -51,7 +51,7 @@ impl ownmcp_control::Registry for Off {
 }
 
 impl ownmcp_control::Needs for Off {
-    fn need(&self, _: Vec<ownmcp_control::generated::AccountInNeed>) {}
+    fn need(&self, _: Vec<ownmcp_control::generated::AccountInNeed>, _: bool) {}
 }
 
 struct Scratch(PathBuf);
