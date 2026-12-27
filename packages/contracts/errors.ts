@@ -138,7 +138,7 @@ const engineText = (text: string): ReadonlyArray<Detail> => [{ origin: "core", t
 export const accountLink = (selector: string) => `ownmcp://accounts/${encodeURIComponent(selector)}`;
 
 const onlyAtTheDevice = ({ account }: { readonly account?: string }) => [
-  ...engineText("Only a new sign-in by the user at the device ends this."),
+  ...engineText("Only a new sign-in by the user in OwnMCP on the device ends this. Until then, a new try ends the same way. Stored messages stay readable."),
   ...(account === undefined ? [] : engineText(`This link opens the account in the OwnMCP app on the device: ${accountLink(account)}`)),
 ];
 
@@ -166,7 +166,7 @@ const storeReasons: { readonly [R in NonNullable<Member<"StoreRefused">["reason"
 
 const missingFiles: { readonly [S in StoreName]: string } = {
   journal: "The file storage/dispatch.sqlite is missing. OwnMCP records there what it sent, so without it OwnMCP cannot say whether an earlier message was sent.",
-  settings: "The file storage/settings.sqlite is missing. OwnMCP keeps the limits and working times of the accounts there.",
+  settings: "The file storage/settings.sqlite is missing. OwnMCP keeps the limits and active times of the accounts there.",
   accounts: "The file fence/fence.db is missing. OwnMCP keeps there which sign-in and which stored data belong to each account.",
   account_list: "The file accounts.sqlite is missing. OwnMCP keeps there which accounts are on this device.",
 };
@@ -209,7 +209,7 @@ export const catalog = {
   },
   OutsideSchedule: {
     code: "outside_schedule",
-    summary: "The call is outside the working times of its action class.",
+    summary: "The call is outside the active times of its action class.",
     details: (error) => ("reason" in error ? engineText(reasons[error.reason]) : []),
     next: (error) => ("reason" in error ? askTheUser() : waitUntil(error.opensAt)),
   },
@@ -226,7 +226,7 @@ export const catalog = {
     next: repairIntegration,
   },
   OutcomeUnknown: { code: "outcome_unknown", summary: "The call may have taken effect, but its result is not available.", next: checkOutcome },
-  AnswerUnreadable: { code: "answer_unreadable", summary: "This copy of OwnMCP cannot read the engine's answer. This happens when OwnMCP was updated while it was open. Quit OwnMCP and open it again.", next: askTheUser },
+  AnswerUnreadable: { code: "answer_unreadable", summary: "This copy of OwnMCP cannot read the engine's answer. This was a read, so nothing was changed. It can happen when OwnMCP was updated while it was open. Quit OwnMCP and open it again.", next: askTheUser },
   EngineStopped: { code: "engine_stopped", summary: "OwnMCP stopped or restarted before it answered. This call only reads, so it changed nothing and a new try is safe.", next: callAgain },
   AttemptRejected: {
     code: "attempt_rejected",

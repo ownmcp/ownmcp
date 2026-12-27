@@ -287,7 +287,7 @@ export const AssistantNoDeps = Html.component({
                     h.div.class("flex min-h-14 items-center gap-3 px-4 py-2").children(
                       h.div.class("flex min-w-0 grow flex-col").children(
                         h.label.class("truncate text-sm leading-5 font-medium").attr("for", "desktop-control").children("Change OwnMCP settings"),
-                        h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children("Start sign-ins, pause or disconnect accounts, and set limits or working times when you ask it to"),
+                        h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children("Start sign-ins, pause or remove accounts, and set limits or active times at any time. OwnMCP does not ask you first."),
                       ),
                       Switch(h, {
                         props: { checked: profile.desktopControl, disabled: model.pending },
@@ -297,7 +297,7 @@ export const AssistantNoDeps = Html.component({
                   ),
                 ),
           ),
-      waitingOrFailure(h, name === null || access === null ? waiting : null, failure),
+      waitingOrFailure(h, { loaded: name !== null && access !== null, waiting, failure }),
     );
   },
 });

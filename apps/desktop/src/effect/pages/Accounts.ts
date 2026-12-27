@@ -309,7 +309,7 @@ export const AccountsNoDeps = Html.component({
             : shown.length === 0
               ? empty(h, known, waiting !== null, AccountsMessage.ClickedAdd())
               : h.ul.attr("role", "list").class("bg-background @container divide-y overflow-hidden rounded-[10px] border").children(shown.map((line) => row(known, line))),
-          waitingOrFailure(h, accounts === null ? waiting : null, (explainsList(stores) ? null : unread) ?? refusal?.text ?? null),
+          waitingOrFailure(h, { loaded: accounts !== null, waiting, failure: (explainsList(stores) ? null : unread) ?? refusal?.text ?? null }),
           chosen === undefined
             ? null
             : RemovalContent(h, dialog, {

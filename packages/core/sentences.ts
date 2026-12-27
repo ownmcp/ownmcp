@@ -40,8 +40,8 @@ export const sentences = {
   },
   OutsideSchedule: (error, wording) =>
     "opensAt" in error
-      ? `This is outside the working times set for this kind of action. ${at(error.opensAt.until, wording)}`
-      : "The current working times leave no time for this action to run. An assistant that may change OwnMCP settings can update them.",
+      ? `This is outside the active times set for this kind of action. ${at(error.opensAt.until, wording)}`
+      : "The current active times leave no time for this action to run. An assistant that may change OwnMCP settings can update them.",
   OriginDenied: () => "OwnMCP stopped this tool from reaching a site it is not made for. An OwnMCP update can fix this.",
   StoreLocked: ({ keyringLocked }, { again }) => (keyringLocked === true ? `Your device's keychain or keyring is locked, so unlock it first. ${again}` : unopenedData),
   StoreMissing: () => "A file with your OwnMCP data is missing from your device. If you moved it, put it back, then quit OwnMCP and open it again.",

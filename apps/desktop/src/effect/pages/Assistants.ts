@@ -151,7 +151,7 @@ export const Assistants = Html.component({
                 );
               }),
             ),
-      waitingOrFailure(h, model.rows === null ? h.props.waiting : null, model.failure),
+      waitingOrFailure(h, { loaded: model.rows !== null, waiting: h.props.waiting, failure: model.failure }),
     );
   },
 });

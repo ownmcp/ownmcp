@@ -333,7 +333,7 @@ const AccountRequest = Schema.Struct({ account: AccountSelector });
 
 export const accountPause = action("account pause", {
   description:
-    "Pauses one account and returns it with its state. Until account resume no tool of its site runs on it, and a call ends with the error AccountPaused. A repeated write still returns its receipt. The account keeps its place in every list, its grants and its stored data, and its limits and working times can still change. Requests that are already at the site end first, within 60 seconds.",
+    "Pauses one account and returns it with its state. Until account resume no tool of its site runs on it, and a call ends with the error AccountPaused. A repeated write still returns its receipt. The account keeps its place in every list, its grants and its stored data, and its limits and active times can still change. Requests that are already at the site end first, within 60 seconds.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",
@@ -354,7 +354,7 @@ export const accountResume = action("account resume", {
 
 export const accountDisconnect = action("account disconnect", {
   description:
-    "Disconnects one account and returns it with its state. Requests that are already at the site have 5 seconds to end, then the browser of the account and its sign-in window close. A read that still runs ends with AccountDisconnected. A write that ends in this time answers as usual, a later one with OutcomeUnknown, and attempt show says what became of it. From then on no tool runs on the account, and a call on it ends with the error AccountDisconnected. Its stored data, its grants, its limits and working times stay. A call on a disconnected account changes nothing. The tools of a site with no connected account leave the tool list.",
+    "Disconnects one account and returns it with its state. Requests that are already at the site have 5 seconds to end, then the browser of the account and its sign-in window close. A read that still runs ends with AccountDisconnected. A write that ends in this time answers as usual, a later one with OutcomeUnknown, and attempt show says what became of it. From then on no tool runs on the account, and a call on it ends with the error AccountDisconnected. Its stored data, its grants, its limits and active times stay. A call on a disconnected account changes nothing. The tools of a site with no connected account leave the tool list.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",
@@ -421,7 +421,7 @@ export const integrationActions = action("integration actions", {
 });
 
 export const attemptShow = action("attempt show", {
-  description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform. journalSince says that OwnMCP started a new journal at that time. A write from before it is unknown here and may have reached the site, so ask the user before you send it again.",
+  description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform. journalSince is the time when OwnMCP started a new journal. A write from before that time has the state absent here, but it may have reached the site. With journalSince, absent does not mean never sent, so ask the user before you send it again.",
   effect: "read",
   audience: "client",
   mcp: "client",
@@ -432,7 +432,7 @@ export const attemptShow = action("attempt show", {
 
 export const attemptList = action("attempt list", {
   description:
-    "Lists the caller's writes of one tool on one account, newest first, each with its attempt id and state, at most limit of them (20 when limit is absent). The caller needs its current write grant for the tool and account, and the read sends nothing to a platform. journalSince says that OwnMCP started a new journal at that time. A write from before it is unknown here and may have reached the site, so ask the user before you send it again.",
+    "Lists the caller's writes of one tool on one account, newest first, each with its attempt id and state, at most limit of them (20 when limit is absent). The caller needs its current write grant for the tool and account, and the read sends nothing to a platform. journalSince is the time when OwnMCP started a new journal. A write from before that time is missing from this list, but it may have reached the site, so ask the user before you send it again.",
   effect: "read",
   audience: "client",
   mcp: "client",
@@ -482,7 +482,7 @@ export const catalogCall = action("catalog call", {
 
 export const scheduleShow = action("schedule show", {
   description:
-    "Returns the working times of one account with their revisions and, per rule, its next opening and closing from the instant from (now when absent) in the rule's zone. With classes it also returns the joint openings of those classes from from until until (seven days later when absent, at most 366 days) and the admission decision at from.",
+    "Returns the active times of one account with their revisions and, per rule, its next opening and closing from the instant from (now when absent) in the rule's zone. With classes it also returns the joint openings of those classes from from until until (seven days later when absent, at most 366 days) and the admission decision at from.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -493,7 +493,7 @@ export const scheduleShow = action("schedule show", {
 
 export const scheduleSet = action("schedule set", {
   description:
-    "Changes the working times of one account in one of three forms: one rule with its revision, the ordered list of rules with the aggregate revision, or a restore of a rule's earlier value by the id of the change that replaced it.",
+    "Changes the active times of one account in one of three forms: one rule with its revision, the ordered list of rules with the aggregate revision, or a restore of a rule's earlier value by the id of the change that replaced it.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",
@@ -504,7 +504,7 @@ export const scheduleSet = action("schedule set", {
 });
 
 export const scheduleOff = action("schedule off", {
-  description: "Turns the working times of one account off with the aggregate revision and keeps its rules and closed dates.",
+  description: "Turns the active times of one account off with the aggregate revision and keeps its rules and closed dates.",
   effect: "write",
   audience: "owner",
   mcp: "desktopControl",
@@ -539,7 +539,7 @@ export const limitSet = action("limit set", {
 
 export const settingsExport = action("settings export", {
   description:
-    "Returns the limits and working times that someone set on the connected accounts, as one JSON object for settings import. Each account has its selector, integration and label. The object holds no sign-in, grant, client, history or path. A limit or schedule that nobody changed is left out. An account whose integration is not loaded is listed without limits and schedule.",
+    "Returns the limits and active times that someone set on the connected accounts, as one JSON object for settings import. Each account has its selector, integration and label. The object holds no sign-in, grant, client, history or path. A limit or schedule that nobody changed is left out. An account whose integration is not loaded is listed without limits and schedule.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -550,7 +550,7 @@ export const settingsExport = action("settings export", {
 
 export const settingsImport = action("settings import", {
   description:
-    "Sets limits and working times from the JSON object that settings export returns, on the accounts with the same selectors. The answer says for each limit and schedule whether it was applied, unchanged, skipped or refused. An imported schedule replaces the current one without an undo. Run settings export first to keep the old state. An object with another format, a newer version, an unknown field or an account named twice changes nothing.",
+    "Sets limits and active times from the JSON object that settings export returns, on the accounts with the same selectors. The answer says for each limit and schedule whether it was applied, unchanged, skipped or refused. An imported schedule replaces the current one without an undo. Run settings export first to keep the old state. An object with another format, a newer version, an unknown field or an account named twice changes nothing.",
   effect: "write",
   audience: "owner",
   mcp: "none",
@@ -561,7 +561,7 @@ export const settingsImport = action("settings import", {
 
 export const activityList = action("activity list", {
   description:
-    "Lists the committed changes of the limits and working times of one account, newest first, at most limit of them (20 when limit is absent), and the cursor of the next page, which is null on the last one. A change with retained history has its values before and after and says whether it is the current one of its setting. A limit set or schedule set takes its change id as reverses to restore the value before it. An assistant sees which changes the owner, itself or another assistant made, the last without a name.",
+    "Lists the committed changes of the limits and active times of one account, newest first, at most limit of them (20 when limit is absent), and the cursor of the next page, which is null on the last one. A change with retained history has its values before and after and says whether it is the current one of its setting. A limit set or schedule set takes its change id as reverses to restore the value before it. An assistant sees which changes the owner, itself or another assistant made, the last without a name.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
@@ -652,7 +652,7 @@ export const nouns = {
   attempt: "Shows what happened to an earlier write.",
   tool: "Runs a tool on one of the accounts.",
   catalog: "Lists and runs the tools the app can use.",
-  schedule: "Shows and sets the working times of an account.",
+  schedule: "Shows and sets the active times of an account.",
   limit: "Shows and sets the limits of an account.",
   activity: "Lists what changed on this device.",
   storage: "Shows how much space OwnMCP uses and frees some of it.",

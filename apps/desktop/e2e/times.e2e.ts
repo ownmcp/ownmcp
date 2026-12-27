@@ -275,7 +275,7 @@ test.describe("the hint", () => {
       field.focus();
     });
     await page.keyboard.press("ControlOrMeta+v");
-    await expect(page.locator("textarea")).toHaveValue("Let LinkedIn work on weekdays from 9 to 5");
+    await expect(page.locator("textarea")).toHaveValue("In OwnMCP, only use LinkedIn on weekdays from 9 to 5");
   });
 
   test("leaves with an account that was disconnected elsewhere, and focus goes to the sentence in place of the switch", async ({ page }) => {

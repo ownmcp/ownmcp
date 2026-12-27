@@ -23,7 +23,6 @@ Put the name of your assistant in place of claude-code and run this command:
     ownmcp client undo --client claude-code
 
 - claude-code: Claude Code
-- grok-build: Grok Build editor
 - codex-cli: Codex in the terminal
 - codex-desktop: Codex in the ChatGPT desktop app
 

@@ -235,7 +235,7 @@ describe("what the command line says about a missing store", () => {
         "",
         "  The record of what was sent. A message that was already sent can be sent a second time once the limits are free again.",
         "  The count of used limits. Every limit then counts as used up until it resets, and nothing is sent in the first hour.",
-        "    site (a1): message until 2026-12-14 00:00 UTC, all actions of a day until 2026-12-10 10:01 UTC",
+        "    site (a1): message until 2026-12-14 00:00 UTC, all actions together until 2026-12-10 10:01 UTC",
         "  How long a site asked OwnMCP to wait.",
         "  The guard against sending the same content again within 10 minutes.",
         "  All stored answers. OwnMCP reads them from the site again.",

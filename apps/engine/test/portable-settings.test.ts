@@ -149,7 +149,7 @@ describe("settings export and settings import", () => {
     ]);
   });
 
-  test("switch the working times off with a file that says so, and keep them off in the next export", async () => {
+  test("switch the active times off with a file that says so, and keep them off in the next export", async () => {
     const target = await engineWith([enrolled("a")]);
     await scheduleTo(target, "a", [monday]);
     const off = { on: false, closedDates: [], rules: [monday] };

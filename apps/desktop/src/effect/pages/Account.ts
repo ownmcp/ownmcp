@@ -346,7 +346,7 @@ export const AccountNoDeps = Html.component({
                 ),
               ),
             ),
-        waitingOrFailure(h, found === null ? waiting : null, (explainsList(stores) ? null : unread) ?? refusal?.text ?? stoppedLine(seen)),
+        waitingOrFailure(h, { loaded: found !== null, waiting, failure: (explainsList(stores) ? null : unread) ?? refusal?.text ?? stoppedLine(seen) }),
         use === null || site === null || !allOpen(stores) ? null : Hint(h, { key: "hint", props: { sentence: accountCopy.hint(site.label) } }),
         account === null || state === null
           ? null

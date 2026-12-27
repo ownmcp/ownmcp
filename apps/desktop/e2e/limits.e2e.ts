@@ -149,7 +149,7 @@ test.describe("what a person sees", () => {
     await open(page);
     await expect(limit(page, "Messages").row).toBeVisible();
     await enter(page, "stopped");
-    await expect(page.getByRole("alert")).toHaveText(["This page cannot load while the engine is stopped. Open Settings to restart it."]);
+    await expect(page.getByRole("alert")).toHaveText(["The engine is stopped, so this page may be out of date and changes do not work. Open Settings to restart the engine."]);
   });
 });
 
