@@ -313,13 +313,15 @@ const conflict: CatalogError = { _tag: "SettingsConflict", read: "client access"
 
 const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }] });
 
+export const unknownAssistant: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "OwnMCP holds no access for this assistant." }] };
+
 export const unknownPrincipal = (principal: GrantPrincipal): CatalogError => {
   switch (principal.entry) {
     case "stdio":
       return unknownProfile(principal.profile);
     case "desktop":
     case "tailscale":
-      return { _tag: "InputInvalid", details: [{ origin: "core", text: "OwnMCP holds no access for this assistant." }] };
+      return unknownAssistant;
   }
 };
 

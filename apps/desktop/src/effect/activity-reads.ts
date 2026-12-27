@@ -158,6 +158,7 @@ const deviceKinds: { readonly [A in DeviceAttempt["action"]]: Kind } = {
   "settings set": "device",
   "client group": "device",
   "client grant": "assistant",
+  "client remove": "assistant",
   "client connect": "assistant",
   "client undo": "assistant",
   "account pause": "pause",

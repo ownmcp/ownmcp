@@ -88,6 +88,7 @@ describe("the audience of each action", () => {
       "client group": owner,
       "client access": owner,
       "client grant": owner,
+      "client remove": owner,
       "client detect": owner,
       "client setup": owner,
       "client connect": owner,

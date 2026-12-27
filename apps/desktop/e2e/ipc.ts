@@ -520,7 +520,7 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "storage reclaim":
       return reclaimed(payload);
     case "client list":
-      return { profiles: window.ownmcpShell.profiles };
+      return { profiles: window.ownmcpShell.profiles, registrations: [] };
     case "client detect":
       return { clients: window.ownmcpShell.found };
     case "client setup":
