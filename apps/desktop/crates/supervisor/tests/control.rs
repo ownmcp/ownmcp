@@ -51,6 +51,10 @@ impl ownmcp_control::Registry for Entry {
     fn refresh(&self) {}
 }
 
+impl ownmcp_control::Needs for Entry {
+    fn need(&self, _: Vec<ownmcp_control::generated::AccountInNeed>) {}
+}
+
 static ONE_ENGINE: Mutex<()> = Mutex::new(());
 
 struct Desktop {

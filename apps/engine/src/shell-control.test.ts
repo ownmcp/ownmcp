@@ -16,7 +16,7 @@ type Request = { readonly method: string; readonly id?: unknown; readonly params
 
 type Reply = (id: unknown) => object;
 
-type Shell = { readonly enabled: boolean; readonly onSet: "apply" | "refuse" | "exit" | "unverified" | "reverse" | "hold" | { readonly reply: Reply }; readonly onShow?: Reply };
+type Shell = { readonly enabled: boolean; readonly onSet: "apply" | "refuse" | "exit" | "unverified" | "reverse" | "hold" | { readonly reply: Reply }; readonly onShow?: Reply; readonly onNeed?: Reply };
 
 type Corpus = { readonly malformed: { readonly result: readonly unknown[]; readonly cause: readonly unknown[]; readonly unmarked: readonly unknown[] } };
 
@@ -78,6 +78,7 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
   let shell = initial;
   const received: string[] = [];
   const shown: unknown[] = [];
+  const needs: unknown[] = [];
   const held: Request[] = [];
   const reply = async (frame: object) => {
     void child.stdin.write(`${JSON.stringify(frame)}\n`);
@@ -86,6 +87,10 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
   const answer = async (request: Request) => {
     if (request.method === "@effect/rpc/Ping") return reply({ jsonrpc: "2.0", method: "@effect/rpc/Pong" });
     if (request.method.startsWith("registry.")) return reply({ jsonrpc: "2.0", id: request.id, result: { line: 1, running: false, failure: "offline" } });
+    if (request.method === "accounts.need") {
+      needs.push(request.params);
+      return reply(shell.onNeed?.(request.id) ?? { jsonrpc: "2.0", id: request.id, result: { held: 0 } });
+    }
     received.push(request.method);
     if (shell.onSet === "reverse") {
       held.push(request);
@@ -114,7 +119,7 @@ const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
   const scope = await Effect.runPromise(Scope.make());
   scopes.push(scope);
   const client = await within(Effect.runPromise(connectRpc(endpointAt(ready.slice("ready ".length))).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
-  return { client, received, shown, setting: () => shell.enabled, change: (next: Shell) => void (shell = next), exited: child.exited, kill: () => child.kill("SIGKILL") };
+  return { client, received, shown, needs, setting: () => shell.enabled, change: (next: Shell) => void (shell = next), exited: child.exited, kill: () => child.kill("SIGKILL") };
 };
 
 const unsupervised = async (env = isolatedEnvironment()) => {
@@ -134,6 +139,12 @@ test("an engine started without the desktop app answers the setting with Desktop
   const client = await unsupervised();
   const answers = await within(Effect.runPromise(Effect.all([Effect.flip(client["settings show"]({})), Effect.flip(client["settings set"]({ autostart: true }))])));
   expect(answers).toEqual([{ _tag: "DesktopAppNotRunning" }, { _tag: "DesktopAppNotRunning" }]);
+});
+
+test("a supervised engine sends the desktop app the list of accounts in need after its start", async () => {
+  const shell = await desktopShell({ enabled: false, onSet: "apply" });
+  for (const deadline = Date.now() + 10_000; shell.needs.length === 0 && Date.now() < deadline; ) await Bun.sleep(20);
+  expect(shell.needs).toEqual([{ accounts: [] }]);
 });
 
 describe("the Start at login setting of a supervised engine", () => {

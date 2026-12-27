@@ -57,6 +57,30 @@
       ],
       "additionalProperties": false
     },
+    "AccountInNeed": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "account",
+        "link",
+        "title",
+        "text"
+      ],
+      "additionalProperties": false
+    },
     "AutostartShowParams": {
       "type": "object",
       "additionalProperties": false
@@ -363,6 +387,108 @@
       "$ref": "#/definitions/RegistryState"
     },
     "RegistryRefreshCause": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Fail"
+                ]
+              },
+              "error": {
+                "anyOf": [
+                  {
+                    "not": {}
+                  }
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "error"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Die"
+                ]
+              },
+              "defect": {}
+            },
+            "required": [
+              "_tag",
+              "defect"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Interrupt"
+                ]
+              },
+              "fiberId": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "fiberId"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "AccountsNeedParams": {
+      "type": "object",
+      "properties": {
+        "accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AccountInNeed"
+          }
+        }
+      },
+      "required": [
+        "accounts"
+      ],
+      "additionalProperties": false
+    },
+    "AccountsNeedResult": {
+      "type": "object",
+      "properties": {
+        "held": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "held"
+      ],
+      "additionalProperties": false
+    },
+    "AccountsNeedCause": {
       "type": "array",
       "items": {
         "anyOf": [

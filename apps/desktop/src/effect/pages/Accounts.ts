@@ -1,3 +1,4 @@
+import { needsPerson } from "@ownmcp/contracts/need";
 import { CheckedStore } from "@ownmcp/contracts/storage";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
@@ -5,7 +6,7 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { changeAccount } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
-import { needsPerson, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
+import { nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
 import { known as knowns, note, now, readAccounts, readAgain } from "../accounts.ts";
 import { failureText, places, resuming } from "../catalog.ts";
 import { connectCopy, rowText, stepWord } from "../connect-copy.ts";

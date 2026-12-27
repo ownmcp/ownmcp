@@ -1,3 +1,73 @@
+///`AccountInNeed`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AccountInNeed {
+    pub account: ::std::string::String,
+    pub link: ::std::string::String,
+    pub text: ::std::string::String,
+    pub title: ::std::string::String,
+}
+///`AccountsNeedCause`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct AccountsNeedCause(pub ::std::vec::Vec<AccountsNeedCauseItem>);
+impl ::std::ops::Deref for AccountsNeedCause {
+    type Target = ::std::vec::Vec<AccountsNeedCauseItem>;
+    fn deref(&self) -> &::std::vec::Vec<AccountsNeedCauseItem> {
+        &self.0
+    }
+}
+impl ::std::convert::From<AccountsNeedCause> for ::std::vec::Vec<AccountsNeedCauseItem> {
+    fn from(value: AccountsNeedCause) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<AccountsNeedCauseItem>> for AccountsNeedCause {
+    fn from(value: ::std::vec::Vec<AccountsNeedCauseItem>) -> Self {
+        Self(value)
+    }
+}
+///`AccountsNeedCauseItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(tag = "_tag", deny_unknown_fields)]
+pub enum AccountsNeedCauseItem {
+    Fail { error: AccountsNeedCauseItemError },
+    Die { defect: ::serde_json::Value },
+    Interrupt {
+        #[serde(
+            rename = "fiberId",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        fiber_id: ::std::option::Option<f64>,
+    },
+}
+///`AccountsNeedCauseItemError`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(deny_unknown_fields)]
+pub enum AccountsNeedCauseItemError {}
+///`AccountsNeedParams`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AccountsNeedParams {
+    pub accounts: ::std::vec::Vec<AccountInNeed>,
+}
+///`AccountsNeedResult`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AccountsNeedResult {
+    pub held: i64,
+}
 ///`AutostartSetCause`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(transparent)]

@@ -41,6 +41,7 @@ import { lineOf } from "./log.ts";
 import { SessionTransport, writeGrace } from "./session.ts";
 import { type FenceStore, layerPlatform } from "./platform.ts";
 import { layerProfiles } from "./profiles.ts";
+import { layerNeeds } from "./need.ts";
 import { layerSavedAccounts } from "./saved-accounts.ts";
 import { layerSettings } from "./settings.ts";
 import { layerRecipeChanges, type RecipeFollower } from "./recipe-changes.ts";
@@ -151,7 +152,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
   });
 
 export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment, follow: RecipeFollower = followRegistry) =>
-  Layer.merge(layerActions, layerPlatformDispatcher).pipe(
+  Layer.mergeAll(layerActions, layerPlatformDispatcher, layerNeeds).pipe(
     Layer.provideMerge(Layer.mergeAll(layerProfiles(path.join(place.installation, "profiles.json")), layerDeviceActivity(path.join(place.installation, "activity.json")), Layer.provideMerge(Layer.merge(layerAccountData, layerRecipeChanges(follow)), layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),

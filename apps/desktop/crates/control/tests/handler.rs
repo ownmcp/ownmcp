@@ -1,8 +1,11 @@
-use ownmcp_control::generated::{AutostartSetCause, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowParams, AutostartShowResult};
+use ownmcp_control::generated::{
+    AccountInNeed, AccountsNeedCause, AccountsNeedParams, AccountsNeedResult, AutostartSetCause, AutostartSetParams, AutostartSetResult, AutostartShowCause,
+    AutostartShowParams, AutostartShowResult,
+};
 use ownmcp_control::generated::{
     RegistryRefreshCause, RegistryRefreshParams, RegistryRefreshResult, RegistryShowCause, RegistryShowParams, RegistryShowResult, RegistryState,
 };
-use ownmcp_control::{Autostart, Registry, answer};
+use ownmcp_control::{Autostart, Needs, Registry, answer};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -19,6 +22,7 @@ struct Entry {
     registry: Option<RegistryState>,
     shows: Cell<usize>,
     refreshes: Cell<usize>,
+    needs: RefCell<Vec<Value>>,
 }
 
 impl Autostart for Entry {
@@ -61,9 +65,15 @@ impl Registry for Entry {
     }
 }
 
+impl Needs for Entry {
+    fn need(&self, accounts: Vec<AccountInNeed>) {
+        self.needs.borrow_mut().push(json!({ "accounts": accounts }));
+    }
+}
+
 impl Entry {
     fn dispatches(&self) -> usize {
-        self.reads.get() + self.writes.borrow().len() + self.shows.get() + self.refreshes.get()
+        self.reads.get() + self.writes.borrow().len() + self.shows.get() + self.refreshes.get() + self.needs.borrow().len()
     }
 }
 
@@ -149,12 +159,19 @@ fn the_shell_dispatches_exactly_the_parameters_that_its_draft_7_roots_admit() {
         assert!(answered_as_recorded, "{} {}: {answered}", case.method, case.params);
         let admitted = |methods: &[&str]| usize::from(case.admitted && methods.contains(&case.method.as_str()));
         assert_eq!(
-            (entry.reads.get(), entry.writes.borrow().clone(), entry.shows.get(), entry.refreshes.get()),
+            (
+                entry.reads.get(),
+                entry.writes.borrow().clone(),
+                entry.shows.get(),
+                entry.refreshes.get(),
+                entry.needs.borrow().clone()
+            ),
             (
                 admitted(&["autostart.show", "autostart.set"]),
                 written,
                 admitted(&["registry.show", "registry.refresh"]),
-                admitted(&["registry.refresh"])
+                admitted(&["registry.refresh"]),
+                vec![case.params.clone(); admitted(&["accounts.need"])]
             ),
             "{} {}",
             case.method,
@@ -319,7 +336,7 @@ fn the_generated_module_reports_where_its_raw_decode_differs_from_the_draft_7_ro
         accepted,
     } = cases();
     let (show, set) = ("autostart.show", "autostart.set");
-    let (state, refresh) = ("registry.show", "registry.refresh");
+    let (state, refresh, need) = ("registry.show", "registry.refresh", "accounts.need");
     let differences = [
         differs::<AutostartShowParams>("AutostartShowParams", inputs(&admission, show)),
         differs::<AutostartSetParams>("AutostartSetParams", inputs(&admission, set)),
@@ -339,6 +356,9 @@ fn the_generated_module_reports_where_its_raw_decode_differs_from_the_draft_7_ro
         differs::<RegistryRefreshResult>("RegistryRefreshResult", results(&replies, refresh).chain(each(&malformed.result, false))),
         differs::<RegistryShowCause>("RegistryShowCause", each(&malformed.cause, false).chain(each(&accepted.cause, true))),
         differs::<RegistryRefreshCause>("RegistryRefreshCause", each(&malformed.cause, false).chain(each(&accepted.cause, true))),
+        differs::<AccountsNeedParams>("AccountsNeedParams", inputs(&admission, need)),
+        differs::<AccountsNeedResult>("AccountsNeedResult", results(&replies, need).chain(each(&malformed.result, false))),
+        differs::<AccountsNeedCause>("AccountsNeedCause", each(&malformed.cause, false).chain(each(&accepted.cause, true))),
     ]
     .concat();
     let mut diagnostic = std::io::stderr().lock();

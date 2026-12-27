@@ -50,6 +50,10 @@ impl ownmcp_control::Registry for Off {
     fn refresh(&self) {}
 }
 
+impl ownmcp_control::Needs for Off {
+    fn need(&self, _: Vec<ownmcp_control::generated::AccountInNeed>) {}
+}
+
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {

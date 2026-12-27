@@ -11,7 +11,7 @@ import { Principal, Profiles, stdio } from "./profiles.ts";
 
 const byText = Order.String;
 
-const byNumber = Order.combine(
+export const byNumber = Order.combine(
   Order.mapInput(byText, ({ integration }: Known) => integration),
   Order.mapInput(Order.Number, ({ number }: Known) => number),
 );
@@ -24,14 +24,17 @@ export const visibleTo = (known: ReadonlyArray<Known>) =>
     return known.filter(({ account, integration }) => resourceLevel(grant, { kind: "account", account, integration }) !== "none");
   });
 
+export const siteOf = ({ formerly }: Installed, integration: string) => Option.match(formerly(integration), { onNone: () => integration, onSome: ({ name }) => name });
+
+export const labelOf = (installed: Installed, { integration, number, label }: Known) => label ?? `${siteOf(installed, integration)} ${number}`;
+
 const longestLook = "500 millis";
 
 export const listAccounts = Effect.gen(function* () {
   yield* Effect.timeoutOption(Effect.ignore(resumed), longestLook);
   const installed = yield* Installed;
-  const nameOf = (integration: string) => Option.match(installed.formerly(integration), { onNone: () => integration, onSome: ({ name }) => name });
   const known = yield* visibleTo(yield* installed.known);
-  const accounts = known.toSorted(byNumber).map(({ account, integration, number, placement, state, label }) => ({ selector: account, label: label ?? `${nameOf(integration)} ${number}`, integration, executionPlacement: placement, state, integrationInstalled: Option.isSome(installed.integrationOf(integration)) }));
+  const accounts = known.toSorted(byNumber).map((held) => ({ selector: held.account, label: labelOf(installed, held), integration: held.integration, executionPlacement: held.placement, state: held.state, integrationInstalled: Option.isSome(installed.integrationOf(held.integration)) }));
   const [first, ...others] = (yield* Principal)._tag === "Owner" ? yield* (yield* Connects).running : [];
   return { accounts, ...(first === undefined ? {} : { attempts: [first, ...others] }) } satisfies AccountList;
 });
