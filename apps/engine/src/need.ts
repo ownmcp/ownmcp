@@ -13,9 +13,9 @@ const accountNeeds = Effect.gen(function* () {
   const accounts = known.toSorted(byNumber).flatMap((held): ReadonlyArray<AccountInNeed> => {
     const { account, integration, state } = held;
     if (!needsPerson(state)) return [];
-    const isOneOfSeveral = known.some((other) => other.integration === integration && other.account !== account);
     const { title, text } = needWords[state](siteOf(installed, integration));
-    return [{ account, link: accountLink(account), title: isOneOfSeveral ? `${title} (${labelOf(installed, held).trim().replaceAll(/\s+/gu, " ")})` : title, text }];
+    const name = labelOf(installed, held).trim().replaceAll(/\s+/gu, " ");
+    return [{ account, link: accountLink(account), name, title, text: `${name}: ${text}` }];
   });
   return { accounts, connected: known.some(({ state }) => state !== "disconnected" && state !== "deleting") } satisfies AccountNeeds;
 });

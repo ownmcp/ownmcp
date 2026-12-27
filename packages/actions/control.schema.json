@@ -66,6 +66,9 @@
         "link": {
           "type": "string"
         },
+        "name": {
+          "type": "string"
+        },
         "title": {
           "type": "string"
         },
@@ -76,6 +79,7 @@
       "required": [
         "account",
         "link",
+        "name",
         "title",
         "text"
       ],

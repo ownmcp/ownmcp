@@ -41,7 +41,7 @@ impl Held {
     pub fn menu_text(&self) -> Option<String> {
         match self.list().as_deref() {
             None | Some([]) => None,
-            Some([one]) => Some(one.title.replace('&', "&&")),
+            Some([one]) => Some(format!("{} ({})", one.title, one.name).replace('&', "&&")),
             Some(several) => Some(format!("{} accounts need a sign-in", several.len())),
         }
     }
@@ -110,6 +110,7 @@ mod tests {
         AccountInNeed {
             account: account.to_owned(),
             link: format!("ownmcp://accounts/{account}"),
+            name: format!("R&D {account}"),
             title: title.to_owned(),
             text: "Sign in again.".to_owned(),
         }
@@ -138,7 +139,7 @@ mod tests {
     fn an_account_that_needs_the_person_when_the_app_starts_is_not_told() {
         let held = Held::default();
         assert_eq!([told(&held, &["a"], false), told(&held, &["a"], false)], [Vec::<String>::new(), vec![]]);
-        assert_eq!(held.menu_text().as_deref(), Some("You are signed out of LinkedIn"));
+        assert_eq!(held.menu_text().as_deref(), Some("You are signed out of LinkedIn (R&&D a)"));
     }
 
     #[test]
@@ -155,7 +156,7 @@ mod tests {
         told(&held, &["a"], false);
         let change = held.replace(vec![needing("a", "LinkedIn wants to confirm that it is you")], false);
         assert!(change.told.is_empty() && change.fine.is_empty(), "other words count as another need");
-        assert_eq!(held.menu_text().as_deref(), Some("LinkedIn wants to confirm that it is you"));
+        assert_eq!(held.menu_text().as_deref(), Some("LinkedIn wants to confirm that it is you (R&&D a)"));
     }
 
     #[test]
@@ -169,14 +170,14 @@ mod tests {
     }
 
     #[test]
-    fn an_ampersand_in_a_title_marks_no_key_in_the_menu() {
+    fn an_ampersand_in_a_title_or_a_name_marks_no_key_in_the_menu() {
         let held = Held::default();
         held.replace(vec![needing("a", "You are signed out of R&D")], false);
-        assert_eq!(held.menu_text().as_deref(), Some("You are signed out of R&&D"));
+        assert_eq!(held.menu_text().as_deref(), Some("You are signed out of R&&D (R&&D a)"));
     }
 
     #[test]
-    fn a_title_stays_text_inside_markup() {
+    fn a_name_stays_text_inside_markup() {
         assert_eq!(escaped(r#"R&D <b>"new"</b>"#), "R&amp;D &lt;b&gt;&quot;new&quot;&lt;/b&gt;");
     }
 
@@ -249,7 +250,7 @@ mod tests {
             words,
             [
                 None,
-                Some("You are signed out of LinkedIn".to_owned()),
+                Some("You are signed out of LinkedIn (R&&D a)".to_owned()),
                 Some("2 accounts need a sign-in".to_owned()),
                 None
             ]
