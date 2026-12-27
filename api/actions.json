@@ -455,6 +455,34 @@
                   "entry"
                 ],
                 "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "entry": {
+                    "type": "string",
+                    "enum": [
+                      "tailscale"
+                    ]
+                  },
+                  "issuer": {
+                    "type": "string",
+                    "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                  },
+                  "clientId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{22}$"
+                  },
+                  "profile": {
+                    "not": {}
+                  }
+                },
+                "required": [
+                  "entry",
+                  "issuer",
+                  "clientId"
+                ],
+                "additionalProperties": false
               }
             ]
           }
@@ -507,6 +535,34 @@
                     },
                     "required": [
                       "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
                     ],
                     "additionalProperties": false
                   }
@@ -720,6 +776,34 @@
                     },
                     "required": [
                       "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
                     ],
                     "additionalProperties": false
                   }
@@ -1034,6 +1118,34 @@
                     },
                     "required": [
                       "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
                     ],
                     "additionalProperties": false
                   }
@@ -3213,6 +3325,34 @@
                       "entry"
                     ],
                     "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
                   }
                 ]
               }
@@ -3291,6 +3431,34 @@
                     },
                     "required": [
                       "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
                     ],
                     "additionalProperties": false
                   }
@@ -3377,6 +3545,34 @@
                       "entry"
                     ],
                     "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
+                    ],
+                    "additionalProperties": false
                   }
                 ]
               },
@@ -3458,6 +3654,34 @@
                     },
                     "required": [
                       "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
                     ],
                     "additionalProperties": false
                   }
@@ -3551,6 +3775,34 @@
                     },
                     "required": [
                       "entry"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "tailscale"
+                        ]
+                      },
+                      "issuer": {
+                        "type": "string",
+                        "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                      },
+                      "clientId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{22}$"
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "issuer",
+                      "clientId"
                     ],
                     "additionalProperties": false
                   }
@@ -9578,6 +9830,31 @@
                             "kind": {
                               "type": "string",
                               "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
                                 "otherAssistant"
                               ]
                             }
@@ -9738,6 +10015,31 @@
                             "kind": {
                               "type": "string",
                               "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
                                 "otherAssistant"
                               ]
                             }
@@ -9864,6 +10166,31 @@
                           "required": [
                             "kind",
                             "profile"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         },
@@ -10163,6 +10490,31 @@
                             "kind": {
                               "type": "string",
                               "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
                                 "otherAssistant"
                               ]
                             }
@@ -10273,6 +10625,31 @@
                           "required": [
                             "kind",
                             "profile"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         },
@@ -11041,6 +11418,31 @@
                             "profile"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -11181,6 +11583,31 @@
                           "required": [
                             "kind",
                             "profile"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         }
@@ -11326,6 +11753,31 @@
                             "profile"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -11372,6 +11824,34 @@
                           },
                           "required": [
                             "entry"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "entry": {
+                              "type": "string",
+                              "enum": [
+                                "tailscale"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            },
+                            "profile": {
+                              "not": {}
+                            }
+                          },
+                          "required": [
+                            "entry",
+                            "issuer",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         }
@@ -11498,6 +11978,31 @@
                           "required": [
                             "kind",
                             "profile"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         }
@@ -11684,6 +12189,31 @@
                             "profile"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -11863,6 +12393,31 @@
                             "profile"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -12009,6 +12564,31 @@
                           "required": [
                             "kind",
                             "profile"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         }
@@ -12159,6 +12739,31 @@
                             "profile"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -12305,6 +12910,31 @@
                           "required": [
                             "kind",
                             "profile"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         }
@@ -12490,6 +13120,31 @@
                             "profile"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -12646,6 +13301,31 @@
                           "required": [
                             "kind",
                             "profile"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         }
@@ -12805,6 +13485,31 @@
                           "required": [
                             "kind",
                             "profile"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "registration"
+                              ]
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                            },
+                            "clientId": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{22}$"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "issuer",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         }
@@ -13003,6 +13708,49 @@
                         },
                         "profile": {
                           "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "tailscale"
+                          ]
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "pattern": "^https:\\/\\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.ts\\.net(?::[1-9][0-9]{0,4})?$"
+                        },
+                        "clientId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{22}$"
+                        },
+                        "profile": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "entry",
+                        "issuer",
+                        "clientId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "entry": {
+                          "type": "string",
+                          "enum": [
+                            "unknown"
+                          ]
                         }
                       },
                       "required": [

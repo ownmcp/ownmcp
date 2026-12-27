@@ -1,7 +1,7 @@
 import { ConnectRequest } from "@ownmcp/actions/clients";
 import { ClientProfile } from "@ownmcp/actions/registry";
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { GrantAccess, GrantSave, Level, Principal } from "@ownmcp/contracts/grant";
+import { GrantAccess, GrantSave, Level, LocalPrincipal } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
@@ -14,7 +14,7 @@ import { accessReads, accountRows, accountsOf, Changed, changedLine, DraftModel,
 import { StateBadge } from "../account-state.ts";
 import { nameOf } from "../assistant-programs.ts";
 import { clientOf, ListedProfile, readAssistants, SetupBadge, Standing, standingOf, useLine } from "../assistant-state.ts";
-import { failureText, places } from "../catalog.ts";
+import { failureText, type Place, places } from "../catalog.ts";
 import { Logo, ProgramLogo } from "../logo.ts";
 import { Button } from "../ui/button.ts";
 import { DropdownMenu } from "../ui/dropdown-menu.ts";
@@ -91,7 +91,16 @@ class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
   );
 }
 
-export const accessPlace = (principal: Principal) => (principal.entry === "desktop" ? places.appAccess : places.assistant);
+type Holder = { readonly id: string; readonly app: null; readonly place: Place } | { readonly id: null; readonly app: typeof desktopCopy; readonly place: Place };
+
+export const holderOf = (principal: LocalPrincipal): Holder => {
+  switch (principal.entry) {
+    case "stdio":
+      return { id: principal.profile, app: null, place: places.assistant };
+    case "desktop":
+      return { id: null, app: desktopCopy, place: places.appAccess };
+  }
+};
 
 const levels = (["readWrite", "read", "none"] as const).map((value) => ({ value, label: levelWord[value] }));
 
@@ -107,7 +116,7 @@ const lost = ({ profile, standing }: Shown) => {
 
 export const AssistantNoDeps = Html.component({
   name: "Assistant",
-  props: Schema.Struct({ principal: Principal, waiting: Schema.NullOr(Schema.String), every: Schema.Number, connecting: Schema.Boolean }),
+  props: Schema.Struct({ principal: LocalPrincipal, waiting: Schema.NullOr(Schema.String), every: Schema.Number, connecting: Schema.Boolean }),
   model: Schema.Struct({
     shown: Schema.NullOr(Shown),
     failure: Schema.NullOr(Schema.String),
@@ -129,7 +138,10 @@ export const AssistantNoDeps = Html.component({
     return AssistantMessage.match(message, {
       Read: ({ shown, at }) => $.evolve({ shown, failure: null, unread: null, now: at }).emit(AssistantEvents.Named(namedIn(shown))),
       Failed: ({ failure, at }) => $.evolve({ unread: failure, now: at }).emit(AssistantEvents.Named(namedIn(held))),
-      Toggled: ({ desktopControl }) => ($.props.principal.entry === "stdio" ? $.evolve({ pending: true }).run(GroupClient.make({ id: $.props.principal.profile, desktopControl })) : $),
+      Toggled: ({ desktopControl }) => {
+        const { id } = holderOf($.props.principal);
+        return id === null ? $ : $.evolve({ pending: true }).run(GroupClient.make({ id, desktopControl }));
+      },
       Grouped: ({ profile, failure, at }) =>
         profile === null || held === null
           ? $.evolve({ failure, unread: null, pending: false, now: at })
@@ -157,22 +169,23 @@ export const AssistantNoDeps = Html.component({
       ClickedConnect: ({ client }) => (held === null ? $ : $.emit(AssistantEvents.AskedConnect({ client, profile: held.profile.id }))),
     });
   },
-  subscriptions: ({ props: { principal, every } }) => [
-    ...(principal.entry === "stdio"
-      ? [
-          Subscription.make(
-            `profile ${principal.profile} ${every}`,
-            rereading(shownOf(principal.profile), places.assistant, every).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.Read({ shown: read.answer, at: read.at })))),
-          ),
-        ]
-      : []),
-    Subscription.make(
-      `access ${principal.profile ?? principal.entry}`,
-      accessReads(principal, accessPlace(principal)).pipe(
-        Stream.map((read) => ("failure" in read ? AssistantMessage.AccessFailed(read) : AssistantMessage.AccessRead({ snapshot: read.answer }))),
+  subscriptions: ({ props: { principal, every } }) => {
+    const { id, place } = holderOf(principal);
+    return [
+      ...(id === null
+        ? []
+        : [
+            Subscription.make(
+              `profile ${id} ${every}`,
+              rereading(shownOf(id), place, every).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.Read({ shown: read.answer, at: read.at })))),
+            ),
+          ]),
+      Subscription.make(
+        `access ${id ?? principal.entry}`,
+        accessReads(principal, place).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.AccessFailed(read) : AssistantMessage.AccessRead({ snapshot: read.answer })))),
       ),
-    ),
-  ],
+    ];
+  },
   view: (h, model) => {
     const { principal, waiting, connecting } = h.props;
     const { shown } = model;
@@ -180,7 +193,8 @@ export const AssistantNoDeps = Html.component({
     const access = model.access;
     const editing = access !== null && dirty(access.draft);
     const failure = model.unread ?? model.accessUnread ?? model.failure ?? model.accessFailure;
-    const name = principal.entry === "desktop" ? desktopCopy.name : profile === null ? null : nameOf(profile);
+    const { app } = holderOf(principal);
+    const name = app !== null ? app.name : profile === null ? null : nameOf(profile);
     const actions = editing
       ? h.div.class("flex shrink-0 items-center gap-2").children(
           Button(h, { variant: "outline", props: { disabled: model.saving }, onPress: AssistantMessage.Cancelled() }).children("Cancel"),

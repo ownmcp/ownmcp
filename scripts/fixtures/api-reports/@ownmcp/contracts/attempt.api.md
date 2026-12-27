@@ -57,6 +57,11 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly entry: Schema.Literal<"desktop">;
         readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
     }>]>]>;
     readonly state: Schema.Literal<"pending">;
 }>, Schema.Struct<{
@@ -69,6 +74,11 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly entry: Schema.Literal<"desktop">;
         readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
     }>]>]>;
     readonly state: Schema.Literal<"not_sent">;
     readonly retry: Schema.Literals<readonly ["as_is", "never"]>;
@@ -82,6 +92,11 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly entry: Schema.Literal<"desktop">;
         readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
     }>]>]>;
     readonly state: Schema.Literal<"maybe_committed">;
     readonly retry: Schema.Literal<"check_first">;
@@ -96,6 +111,11 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly entry: Schema.Literal<"desktop">;
         readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
     }>]>]>;
     readonly state: Schema.Literal<"committed">;
     readonly receipt: Schema.String;
@@ -111,6 +131,11 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly entry: Schema.Literal<"desktop">;
         readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
     }>]>]>;
     readonly state: Schema.Literal<"rejected">;
     readonly retry: Schema.Literals<readonly ["as_is", "never"]>;
@@ -131,6 +156,11 @@ export const AttemptWriter: Schema.Union<readonly [Schema.Struct<{
 }>, Schema.Struct<{
     readonly entry: Schema.Literal<"desktop">;
     readonly profile: Schema.optionalKey<Schema.Never>;
+}>, Schema.Struct<{
+    readonly profile: Schema.optionalKey<Schema.Never>;
+    readonly issuer: Schema.String;
+    readonly clientId: Schema.String;
+    readonly entry: Schema.Literal<"tailscale">;
 }>]>]>;
 
 // @public (undocumented)
@@ -161,7 +191,14 @@ export const ListedWrite: Schema.Struct<{
     }>, Schema.Struct<{
         readonly entry: Schema.Literal<"desktop">;
         readonly profile: Schema.optionalKey<Schema.Never>;
-    }>]>]>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
+    }>]>, Schema.Struct<{
+        readonly entry: Schema.Literal<"unknown">;
+    }>]>;
     readonly at: Schema.DateTimeUtcFromString;
     readonly settledAt: Schema.NullOr<Schema.DateTimeUtcFromString>;
     readonly state: Schema.Literals<readonly ["pending", "not_sent", "maybe_committed", "committed", "rejected"]>;
@@ -169,6 +206,27 @@ export const ListedWrite: Schema.Struct<{
 
 // @public (undocumented)
 export type ListedWrite = typeof ListedWrite.Type;
+
+// @public (undocumented)
+export const ScopeWriter: Schema.Union<readonly [Schema.Struct<{
+    readonly entry: Schema.Literal<"owner">;
+}>, Schema.Union<readonly [Schema.Struct<{
+    readonly entry: Schema.Literal<"stdio">;
+    readonly profile: Schema.String;
+}>, Schema.Struct<{
+    readonly entry: Schema.Literal<"desktop">;
+    readonly profile: Schema.optionalKey<Schema.Never>;
+}>, Schema.Struct<{
+    readonly profile: Schema.optionalKey<Schema.Never>;
+    readonly issuer: Schema.String;
+    readonly clientId: Schema.String;
+    readonly entry: Schema.Literal<"tailscale">;
+}>]>, Schema.Struct<{
+    readonly entry: Schema.Literal<"unknown">;
+}>]>;
+
+// @public (undocumented)
+export type ScopeWriter = typeof ScopeWriter.Type;
 
 // @public (undocumented)
 export const WriteList: Schema.Struct<{
@@ -196,7 +254,14 @@ export const WritePage: Schema.Struct<{
         }>, Schema.Struct<{
             readonly entry: Schema.Literal<"desktop">;
             readonly profile: Schema.optionalKey<Schema.Never>;
-        }>]>]>;
+        }>, Schema.Struct<{
+            readonly profile: Schema.optionalKey<Schema.Never>;
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly entry: Schema.Literal<"tailscale">;
+        }>]>, Schema.Struct<{
+            readonly entry: Schema.Literal<"unknown">;
+        }>]>;
         readonly at: Schema.DateTimeUtcFromString;
         readonly settledAt: Schema.NullOr<Schema.DateTimeUtcFromString>;
         readonly state: Schema.Literals<readonly ["pending", "not_sent", "maybe_committed", "committed", "rejected"]>;

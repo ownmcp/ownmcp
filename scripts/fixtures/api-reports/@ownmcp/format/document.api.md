@@ -285,7 +285,7 @@ export const probePartsOf: (input: CompiledRecipe, origin: string) => {
             readonly value: string;
         } | {
             readonly from: "role";
-            readonly role: "read" | "operation" | "lookup" | "list" | "detail" | "live" | "token" | "write";
+            readonly role: "read" | "operation" | "write" | "lookup" | "list" | "detail" | "live" | "token";
             readonly field: string;
         } | {
             readonly from: "binding";

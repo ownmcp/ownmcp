@@ -2,6 +2,7 @@ import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { ActivityChange, ActivityPage, MadeBy } from "@ownmcp/contracts/settings";
 import { Effect, Option, Schema } from "effect";
 import type { SqlClient } from "effect/sql";
+import { registrationIn } from "./grant.ts";
 import { type LimitChangeRow, limitReceipt } from "./limit-store.ts";
 import type { Rule } from "./schedule.ts";
 import { type Actor, type InputInvalid, localOwner, type ScheduleChangeRow, scheduleReceipt } from "./schedule-store.ts";
@@ -48,9 +49,15 @@ const expired: CursorExpired = { _tag: "CursorExpired" };
 
 const same = (one: Actor, other: Actor) => one.principal === other.principal && one.entry === other.entry;
 
-const madeBy = (reader: Actor, { principal, entry }: Actor): MadeBy => {
-  if (entry === localOwner.entry) return { kind: "owner" };
-  return reader.entry === localOwner.entry || same(reader, { principal, entry }) ? { kind: "assistant", profile: principal } : { kind: "otherAssistant" };
+const named = ({ principal, entry }: Actor): MadeBy => {
+  const registration = entry === "tailscale" ? registrationIn(principal) : undefined;
+  if (registration !== undefined) return { kind: "registration", ...registration };
+  return entry === "stdio" ? { kind: "assistant", profile: principal } : { kind: "otherAssistant" };
+};
+
+const madeBy = (reader: Actor, writer: Actor): MadeBy => {
+  if (writer.entry === localOwner.entry) return { kind: "owner" };
+  return reader.entry === localOwner.entry || same(reader, writer) ? named(writer) : { kind: "otherAssistant" };
 };
 
 const limitChange = (reader: Actor, stamp: string, row: LimitRow): ActivityChange => {

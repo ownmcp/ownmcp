@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { Registration } from "./grant.ts";
 import { ActionClass, CalendarDate, Rule } from "./schedule.ts";
 
 export const LimitKey = Schema.Literals(["class", "route", "day"]);
@@ -86,6 +87,7 @@ export type LimitSet = typeof LimitSet.Type;
 const MadeBy = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("owner") }),
   Schema.Struct({ kind: Schema.Literal("assistant"), profile: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("registration"), ...Registration.fields }),
   Schema.Struct({ kind: Schema.Literal("otherAssistant") }),
 ]);
 

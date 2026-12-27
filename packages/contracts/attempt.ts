@@ -30,6 +30,10 @@ export const AttemptWriter = Schema.Union([Schema.Struct({ entry: Schema.Literal
 
 export type AttemptWriter = typeof AttemptWriter.Type;
 
+export const ScopeWriter = Schema.Union([...AttemptWriter.members, Schema.Struct({ entry: Schema.Literal("unknown") })]);
+
+export type ScopeWriter = typeof ScopeWriter.Type;
+
 const written = { principal: AttemptWriter };
 
 const settled = { ...written, settledAt: Schema.DateTimeUtcFromString };
@@ -49,7 +53,7 @@ export const ListedWrite = Schema.Struct({
   tool: Schema.NullOr(Schema.String),
   account: Schema.String,
   integration: Schema.NullOr(Schema.String),
-  by: AttemptWriter,
+  by: ScopeWriter,
   at: Schema.DateTimeUtcFromString,
   settledAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   state: WriteState,

@@ -1,6 +1,7 @@
 import type { ListedWrite } from "@ownmcp/contracts/attempt";
 import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
 import type { StoreName } from "@ownmcp/contracts/errors";
+import type { Principal } from "@ownmcp/contracts/grant";
 import type { ActivityChange, LimitRow } from "@ownmcp/contracts/settings";
 import { actionTitle } from "./access/actions.ts";
 import { amountText } from "./limits.ts";
@@ -20,6 +21,7 @@ export type Told = { readonly sentence: string; readonly word: string | null; re
 export const activityCopy = {
   you: "You",
   goneAssistant: { heading: "An assistant that is no longer on this device", inSentence: "an assistant that is no longer on this device" },
+  unnamedAssistant: { heading: "An assistant", inSentence: "an assistant" },
   goneAccount: "an account that is no longer on this device",
   removedAccount: "An account that is no longer on this device",
   everyAccount: "Show the activity of all accounts",
@@ -134,6 +136,17 @@ const signIn = ({ target, outcome }: Extract<DeviceAttempt, { readonly action: "
   return deed("Started", "start", `a sign-in${to}`);
 };
 
+const holderOf = (principal: Principal, names: Names): string => {
+  switch (principal.entry) {
+    case "stdio":
+      return names.assistant(principal.profile);
+    case "desktop":
+      return "this app";
+    case "tailscale":
+      return activityCopy.unnamedAssistant.inSentence;
+  }
+};
+
 const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
   switch (attempt.action) {
     case "settings set":
@@ -141,7 +154,7 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
     case "client group":
       return switched(attempt.wanted, `${quoted("Change OwnMCP settings")} for ${names.assistant(attempt.target)}`);
     case "client grant":
-      return deed("Changed", "change", `what ${attempt.target.entry === "stdio" ? names.assistant(attempt.target.profile) : "this app"} can use`);
+      return deed("Changed", "change", `what ${holderOf(attempt.target, names)} can use`);
     case "client connect":
       return byHand(attempt) ? deed("Showed", "show", `how to connect ${names.program(attempt.target)}`) : deed("Connected", "connect", names.program(attempt.target));
     case "client undo":

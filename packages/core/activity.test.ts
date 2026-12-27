@@ -3,10 +3,11 @@ import { copyFileSync, existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Deferred, Effect, Fiber } from "effect";
+import { Deferred, Effect, Fiber, Result } from "effect";
 import { TestClock } from "effect/testing";
 import type { ActivityChange } from "@ownmcp/contracts/settings";
 import type { ActivityRequest } from "./activity.ts";
+import { registrationOf, scopeOf } from "./grant.ts";
 import type { LimitTarget } from "./limit-store.ts";
 import { makeHarness } from "./recorder.ts";
 import { type Actor, localOwner } from "./schedule-store.ts";
@@ -171,6 +172,28 @@ describe("activity", () => {
     expect(seen.owner.by).toEqual([{ kind: "owner" }, { kind: "assistant", profile: "writer" }, { kind: "assistant", profile: "planner" }, { kind: "assistant", profile: "local-user" }]);
     expect(seen.writer.by).toEqual([{ kind: "owner" }, { kind: "assistant", profile: "writer" }, { kind: "otherAssistant" }, { kind: "otherAssistant" }]);
     expect(["planner", "local-user"].filter((profile) => seen.writer.text.includes(profile))).toEqual([]);
+  });
+
+  test("a registration is named to the owner and to itself, and is another assistant to every other reader", async () => {
+    const registration = (letter: string) => ({ issuer: "https://studio.tail1234.ts.net", clientId: letter.repeat(22) });
+    const registered = (letter: string): Actor => ({ principal: scopeOf(Result.getOrThrow(registrationOf(registration(letter)))), entry: "tailscale" });
+    const seen = await run((stores) =>
+      Effect.gen(function* () {
+        yield* limitTo(stores, messages, 7, registered("A"));
+        yield* limitTo(stores, messages, 8, assistant("claude"));
+        yield* limitTo(stores, messages, 9, { principal: "claude", entry: "tailscale" });
+        const by = (reader: Actor) => Effect.map(read(stores, {}, reader), (page) => ({ by: page.changes.map((change) => change.by).toReversed(), text: JSON.stringify(page.changes) }));
+        return { owner: yield* by(localOwner), itself: yield* by(registered("A")), other: yield* by(registered("B")), profile: yield* by(assistant("claude")) };
+      }),
+    );
+    const [named, claude, unnamed] = [{ kind: "registration" as const, ...registration("A") }, { kind: "assistant" as const, profile: "claude" }, { kind: "otherAssistant" as const }];
+    expect({ owner: seen.owner.by, itself: seen.itself.by, other: seen.other.by, profile: seen.profile.by }).toEqual({
+      owner: [named, claude, unnamed],
+      itself: [named, unnamed, unnamed],
+      other: [unnamed, unnamed, unnamed],
+      profile: [unnamed, claude, unnamed],
+    });
+    expect([seen.other, seen.profile].filter(({ text }) => text.includes("tail1234") || text.includes("A".repeat(22)))).toEqual([]);
   });
 
   test("a cursor serves only its account, its reader and its settings file, and a damaged one is invalid", async () => {

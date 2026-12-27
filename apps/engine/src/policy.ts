@@ -1,7 +1,7 @@
 import type { Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import type { LookupFailure } from "@ownmcp/core/attempt";
 import { region } from "@ownmcp/core/dispatcher";
-import { type Authorities, type CurrentTool, type Fenced, grantDenied, type GrantDenied, idOf, managesAccount, owner, type Principal, profileOf, scopeOf } from "@ownmcp/core/grant";
+import { type Authorities, type CurrentTool, type Fenced, grantDenied, type GrantDenied, idOf, managesAccount, owner, type Principal, profileOf, registrationOf, scopeOf } from "@ownmcp/core/grant";
 import { Effect, Result } from "effect";
 import { inventory } from "./accounts.ts";
 import { Accounts, PlatformTools, type Written, WrittenTools } from "./admission.ts";
@@ -18,13 +18,24 @@ export const principalFor = (caller: Caller): Result.Result<Principal, GrantDeni
       return profileOf(caller.profile);
     case "Desktop":
       return Result.succeed({ _tag: "desktop" });
+    case "Registration":
+      return registrationOf(caller);
     default:
       caller satisfies never;
       return Result.fail(grantDenied);
   }
 };
 
-const grantHolder = (acting: Granted): GrantPrincipal => (acting._tag === "desktop" ? { entry: "desktop" } : stdio(acting.profile));
+const grantHolder = (acting: Granted): GrantPrincipal => {
+  switch (acting._tag) {
+    case "desktop":
+      return { entry: "desktop" };
+    case "profile":
+      return stdio(acting.profile);
+    case "registration":
+      return { entry: "tailscale", issuer: acting.issuer, clientId: acting.clientId };
+  }
+};
 
 const refused: Fenced = () => Effect.fail(grantDenied);
 
@@ -56,7 +67,22 @@ const fencedOver = (caller: Caller, over: Effect.Effect<Held, never, Accounts | 
 
 const owned: Connection = { open: () => true, during: () => (work) => work };
 
-export const connectionFor = (caller: Caller): Effect.Effect<Connection> => (caller._tag === "Profile" ? Profiles.use(({ connectionOf }) => connectionOf(caller.profile)) : Effect.succeed(owned));
+const closed: Connection = { open: () => false, during: (refused) => () => Effect.fail(refused) };
+
+export const connectionFor = (caller: Caller): Effect.Effect<Connection> => {
+  switch (caller._tag) {
+    case "Owner":
+    case "Desktop":
+      return Effect.succeed(owned);
+    case "Profile":
+      return Profiles.use(({ connectionOf }) => connectionOf(caller.profile));
+    case "Registration":
+      return Effect.succeed(closed);
+    default:
+      caller satisfies never;
+      return Effect.succeed(closed);
+  }
+};
 
 export const fencedFor = (caller: Caller) => fencedOver(caller, present);
 

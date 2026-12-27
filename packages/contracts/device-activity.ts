@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { DataDeletion } from "./account-data.ts";
 import { StoreName } from "./errors.ts";
-import { AccountState, Principal } from "./grant.ts";
+import { AccountState, Principal, Registration } from "./grant.ts";
 
 export const faceHeader = "ownmcp-face";
 
@@ -12,6 +12,7 @@ export type Face = typeof Face.Type;
 export const AttemptedBy = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("owner"), face: Schema.NullOr(Face) }),
   Schema.Struct({ kind: Schema.Literal("assistant"), profile: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("registration"), ...Registration.fields }),
 ]);
 
 export type AttemptedBy = typeof AttemptedBy.Type;

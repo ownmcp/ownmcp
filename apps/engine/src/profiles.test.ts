@@ -4,7 +4,7 @@ import promises from "node:fs/promises";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
-import { DateTime, Deferred, Effect, Fiber, Layer, Option, Result, Stream } from "effect";
+import { DateTime, Deferred, Effect, Fiber, Layer, Logger, Option, Result, Stream } from "effect";
 import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
@@ -479,6 +479,56 @@ describe("grant storage", () => {
       written: ["default", "work"],
       afterDamage: { default: closedGrant(stdio("default")), work: closedGrant(stdio("work")) },
     });
+  });
+
+  const registered = (letter: string): Grant => ({ ...granted("work"), principal: { entry: "tailscale", issuer: "https://studio.tail1234.ts.net", clientId: letter.repeat(22) } });
+
+  const saved = (file: string): { readonly profiles: ReadonlyArray<object>; readonly grants: ReadonlyArray<Grant> } => JSON.parse(fs.readFileSync(file, "utf8"));
+
+  test("a stored profile, its grant and the grant of the desktop stay as they are after a start and a save", async () => {
+    const first = { id: "default", label: "first-assistant", usedAt: "2026-12-01T09:30:00.000Z", desktopControl: true };
+    const work = { id: "work", desktopControl: false, disconnected: true };
+    const ofDesktop: Grant = { ...granted("work"), principal: { entry: "desktop" } };
+    const stored = {
+      profiles: [first, work],
+      grants: [granted("default"), granted("work"), ofDesktop],
+      chosen: { "claude-code": "default" },
+      connected: { "claude-code": ["default"] },
+    };
+    const file = storeWith(stored);
+    const held = await opened(file, Effect.flatMap(Profiles, (profiles) => Effect.tap(Effect.all([profiles.grant(stdio("default")), profiles.grant({ entry: "desktop" })]), profiles.setGroup("work", true))));
+    expect({ held, saved: saved(file) }).toEqual({ held: [granted("default"), ofDesktop], saved: { ...stored, profiles: [first, { ...work, desktopControl: true }] } });
+  });
+
+  test("the grant of a registration stays in the file unchanged and opens nothing", async () => {
+    const grant = registered("A");
+    const file = storeWith({ ...withoutGrants, grants: [granted("work"), grant] });
+    const held = await opened(
+      file,
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        yield* profiles.setGroup("work", true);
+        const [streamed] = yield* Stream.runCollect(Stream.take(profiles.grants(grant.principal), 1));
+        return { grant: yield* profiles.grant(grant.principal), streamed };
+      }),
+    );
+    expect({ held, saved: saved(file).grants }).toEqual({ held: { grant: closedGrant(grant.principal), streamed: closedGrant(grant.principal) }, saved: [closedGrant(stdio("default")), granted("work"), grant] });
+  });
+
+  test("the rows of a missing profile and the repeated rows are left out with one line for each kind that has their number and no name", async () => {
+    const lines: Array<string> = [];
+    const logger = Logger.layer([Logger.make(({ message }) => void lines.push(String(message)))]);
+    const read = (grants: ReadonlyArray<Grant>) => {
+      const file = storeWith({ ...withoutGrants, grants });
+      return Effect.runPromise(
+        Effect.flatMap(Profiles, (profiles) => Effect.andThen(profiles.setGroup("work", true), profiles.grant(stdio("work")))).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provide(accountsOf([])), Layer.provideMerge(logger)))),
+      ).then((work) => ({ work, rows: saved(file).grants.length, lines: lines.splice(0).map((line) => line.replace(file, "")) }));
+    };
+    const repeated = { ...registered("A"), entries: [] };
+    const left = await read([granted("ghost"), granted("work"), closedGrant(stdio("work")), granted("phantom"), registered("A"), registered("B"), repeated, repeated]);
+    const whole = await read([granted("work"), registered("A"), registered("B")]);
+    expect({ left: { ...left, lines: left.lines.map((line) => line.match(/\d+/gu)) }, whole }).toEqual({ left: { work: granted("work"), rows: 4, lines: [["2"], ["3"]] }, whole: { work: granted("work"), rows: 4, lines: [] } });
+    expect(left.lines.filter((line) => /ghost|phantom|work|tail1234|AAAA|BBBB/u.test(line))).toEqual([]);
   });
 
   test("a grant for an unknown profile is refused, and a grant whose save fails leaves the held grant unchanged", async () => {
