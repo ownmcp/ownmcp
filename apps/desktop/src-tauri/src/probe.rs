@@ -235,8 +235,9 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
                 .map(|(account, label)| ownmcp_control::generated::AccountInNeed {
                     link: format!("{}/{account}", crate::need::ACCOUNTS),
                     account,
-                    title: format!("You are signed out of R&D ({label})"),
-                    text: "Sign in to R&D <again>.".to_owned(),
+                    title: "You are signed out of R&D".to_owned(),
+                    text: format!("{label}: Sign in to R&D <again>."),
+                    name: label,
                 })
                 .collect(),
             connected,

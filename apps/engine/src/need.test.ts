@@ -56,29 +56,29 @@ const needsAfter = (rows: ReadonlyArray<Row>, steps: ReadonlyArray<Step>, before
     yield* Effect.sleep("100 millis");
     yield* Effect.forEach(steps, (step) => Effect.andThen(step(at), Effect.sleep("100 millis")));
   });
-  return Effect.runPromise(Effect.scoped(Effect.provide(program, layerAccountRegistry(root)))).then(() => standIn.needs.map(({ connected, ...needs }) => ({ connected, list: needs.accounts.map(({ account, link, title }) => [accounts.indexOf(account), link === `ownmcp://accounts/${account}`, title]) })));
+  return Effect.runPromise(Effect.scoped(Effect.provide(program, layerAccountRegistry(root)))).then(() => standIn.needs.map(({ connected, ...needs }) => ({ connected, list: needs.accounts.map(({ account, link, name, title, text }) => [accounts.indexOf(account), link === `ownmcp://accounts/${account}`, name, title, text]) })));
 };
 
 const listsAfter = (...given: Parameters<typeof needsAfter>) => needsAfter(...given).then((needs) => needs.map(({ list }) => list));
 
-const out = (at: number, words: string) => [at, true, `You are signed out of ${words}`];
+const out = (at: number, site: string, name = `${site} 1`) => [at, true, name, `You are signed out of ${site}`, `${name}: Sign in again so that assistants and apps can reach ${site}.`];
 
 test("the desktop app gets the list once after the start of the engine, also an empty one, and once per change", async () => {
-  expect(await listsAfter([{ site: "linkedin" }], [signedOut(0), signedOut(0), checkpoint(0), signedIn(0), signedIn(0)])).toEqual([[], [out(0, "LinkedIn")], [[0, true, "LinkedIn wants to confirm that it is you"]], []]);
+  expect(await listsAfter([{ site: "linkedin" }], [signedOut(0), signedOut(0), checkpoint(0), signedIn(0), signedIn(0)])).toEqual([[], [out(0, "LinkedIn")], [[0, true, "LinkedIn 1", "LinkedIn wants to confirm that it is you", "LinkedIn 1: Confirm it in OwnMCP so that assistants and apps can reach LinkedIn."]], []]);
 });
 
 test("an account that needs a person before the start is on the first list", async () => {
   expect(await listsAfter([{ site: "linkedin" }], [], [signedOut(0)])).toEqual([[out(0, "LinkedIn")]]);
 });
 
-test("the title has the label of an account on one line, but only while its site has several, and a disconnected account is on no list", async () => {
-  const rows = [{ site: "linkedin", label: " Work\n <b>new</b>" }, { site: "github", label: "Code" }, { site: "linkedin" }];
+test("the text starts with the name of the account on one line, the titles of one site are equal, and a disconnected account is on no list", async () => {
+  const rows = [{ site: "linkedin", label: " \"R&D\"\n <b>new</b>" }, { site: "github", label: "Code" }, { site: "linkedin" }];
   expect(await listsAfter(rows, [signedOut(1), signedOut(2), signedOut(0), disconnected(0)])).toEqual([
     [],
-    [out(1, "GitHub")],
-    [out(1, "GitHub"), out(2, "LinkedIn (LinkedIn 2)")],
-    [out(1, "GitHub"), out(0, "LinkedIn (Work <b>new</b>)"), out(2, "LinkedIn (LinkedIn 2)")],
-    [out(1, "GitHub"), out(2, "LinkedIn (LinkedIn 2)")],
+    [out(1, "GitHub", "Code")],
+    [out(1, "GitHub", "Code"), out(2, "LinkedIn", "LinkedIn 2")],
+    [out(1, "GitHub", "Code"), out(0, "LinkedIn", '"R&D" <b>new</b>'), out(2, "LinkedIn", "LinkedIn 2")],
+    [out(1, "GitHub", "Code"), out(2, "LinkedIn", "LinkedIn 2")],
   ]);
 });
 
@@ -98,10 +98,10 @@ test("a recipe with another name for the site changes the words on the list", as
   expect(await listsAfter([{ site: "linkedin" }], [signedOut(0), renamed])).toEqual([[], [out(0, "LinkedIn")], [out(0, "LinkedIn Jobs")]]);
 });
 
-test("a title gets the label of its account once the keyring opens", async () => {
+test("a text gets the label of its account once the keyring opens", async () => {
   const keyring = (isOpen: boolean): Step => ({ storage, opens }) => Effect.andThen(Effect.sync(() => void (storage.names = isOpen)), isOpen ? opens : Effect.void);
   const rows = [{ site: "linkedin", label: "Work" }, { site: "linkedin", label: "Home" }];
-  expect(await listsAfter(rows, [keyring(true)], [signedOut(1), keyring(false)])).toEqual([[out(1, "LinkedIn (LinkedIn 2)")], [out(1, "LinkedIn (Home)")]]);
+  expect(await listsAfter(rows, [keyring(true)], [signedOut(1), keyring(false)])).toEqual([[out(1, "LinkedIn", "LinkedIn 2")], [out(1, "LinkedIn", "Home")]]);
 });
 
 test("the desktop app learns when the first account is connected and when the last one is gone", async () => {

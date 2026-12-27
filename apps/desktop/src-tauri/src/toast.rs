@@ -50,8 +50,9 @@ mod tests {
         let need = AccountInNeed {
             account: "a1".to_owned(),
             link: "ownmcp://accounts/a1?x=1&y=2".to_owned(),
-            title: "You are signed out of R&D (\"<b>Work</b>\")".to_owned(),
-            text: "Sign in again.".to_owned(),
+            name: "\"<b>Work</b>\" & 'Home'".to_owned(),
+            title: "You are signed out of R&D".to_owned(),
+            text: "\"<b>Work</b>\" & 'Home': Sign in again.".to_owned(),
         };
         let content = XmlDocument::new().unwrap();
         content.LoadXml(&HSTRING::from(document(&need))).unwrap();

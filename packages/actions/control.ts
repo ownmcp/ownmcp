@@ -20,6 +20,7 @@ export type RegistryState = typeof RegistryState.Type;
 export const AccountInNeed = Schema.Struct({
   account: Schema.String,
   link: Schema.String,
+  name: Schema.String,
   title: Schema.String,
   text: Schema.String,
 }).annotate({ identifier: "AccountInNeed" });
@@ -43,6 +44,6 @@ export const control = RpcGroup.make(
   Rpc.make("registry.refresh", { payload: NoParameters, success: RegistryState }).annotate(OpenRpc.Description, "Starts a run when none is running, and returns the same answer as registry.show at once."),
   Rpc.make("accounts.need", { payload: AccountNeeds, success: Schema.Struct({ held: Schema.Int }) }).annotate(
     OpenRpc.Description,
-    "Replaces the list of accounts that need the person, each with its selector, the link to its page and the words to show, says whether any account is connected, and returns how many the shell holds.",
+    "Replaces the list of accounts that need the person, each with its selector, the link to its page, its name on one line and the words to show, says whether any account is connected, and returns how many the shell holds.",
   ),
 ).annotateRpcs(Rpc.ParseOptions, { onExcessProperty: "error" });
