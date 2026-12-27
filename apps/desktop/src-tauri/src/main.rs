@@ -9,6 +9,8 @@ mod commands;
 mod accessibility;
 mod activity;
 mod bridge;
+#[cfg(target_os = "macos")]
+mod center;
 mod claude;
 #[cfg(feature = "update-drill")]
 mod drill;
@@ -29,6 +31,8 @@ mod toast;
 mod update;
 
 use bridge::Bridge;
+#[cfg(target_os = "macos")]
+use center::ask;
 use links::{Delivery, Links, Place};
 use ownmcp_control::generated::{AccountInNeed, RegistryState};
 use ownmcp_control::{Autostart, Needs, Registry};
@@ -84,8 +88,8 @@ impl Registry for Shell {
 }
 
 impl Needs for Shell {
-    fn need(&self, accounts: Vec<AccountInNeed>) {
-        take_needs(&self.app, accounts);
+    fn need(&self, accounts: Vec<AccountInNeed>, connected: bool) {
+        take_needs(&self.app, accounts, connected);
     }
 }
 
@@ -104,7 +108,10 @@ fn take_notices_back(app: &AppHandle) {
     }
 }
 
-fn take_needs(app: &AppHandle, accounts: Vec<AccountInNeed>) {
+#[cfg(not(target_os = "macos"))]
+const fn ask() {}
+
+fn take_needs(app: &AppHandle, accounts: Vec<AccountInNeed>, connected: bool) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let in_front = handle.get_webview_window(WINDOW).is_some_and(|window| {
@@ -119,6 +126,9 @@ fn take_needs(app: &AppHandle, accounts: Vec<AccountInNeed>) {
         apply(&handle);
         if let Some(notices) = handle.try_state::<Notices>() {
             let _ = notices.0.send(change);
+        }
+        if handle.state::<need::Question>().hear(connected, in_front) {
+            ask();
         }
     });
 }
@@ -1079,6 +1089,7 @@ fn main() {
         .manage(Owner::default())
         .manage(Links::default())
         .manage(need::Held::default())
+        .manage(need::Question::default())
         .manage(Shown::default())
         .manage(Bridge::default())
         .manage(Front(Box::new(may_come_to_front)))
@@ -1104,6 +1115,11 @@ fn main() {
             }
             #[cfg(windows)]
             app.manage(Notices(toast::start(&app.config().identifier)));
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                app.manage(Notices(center::start(move |link| receive(&handle, [link]))));
+            }
             app.manage(Presence::default());
             app.manage(Phases::new(app.package_info().version.to_string()));
             let supervisor = supervise(app.handle())?;
@@ -1126,12 +1142,14 @@ fn main() {
             eprintln!("started");
             Ok(())
         }))
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 window.state::<Background>().0.store(true, Ordering::SeqCst);
                 present(window.app_handle(), false);
             }
+            WindowEvent::Focused(true) if window.state::<need::Question>().comes_to_front() => ask(),
+            _ => {}
         })
         .build(tauri::generate_context!());
     let app = match app {

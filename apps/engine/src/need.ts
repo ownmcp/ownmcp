@@ -1,4 +1,4 @@
-import type { AccountInNeed } from "@ownmcp/actions/control";
+import type { AccountInNeed, AccountNeeds } from "@ownmcp/actions/control";
 import { accountLink } from "@ownmcp/contracts/errors";
 import { needsPerson, needWords } from "@ownmcp/contracts/need";
 import { Effect, Layer, Stream } from "effect";
@@ -7,16 +7,17 @@ import { byNumber, labelOf, siteOf } from "./catalog-actions.ts";
 import { FenceStore } from "./platform.ts";
 import { ShellControl } from "./supervised.ts";
 
-export const accountsInNeed = Effect.gen(function* () {
+const accountNeeds = Effect.gen(function* () {
   const installed = yield* Installed;
   const known = yield* installed.known;
-  return known.toSorted(byNumber).flatMap((held): ReadonlyArray<AccountInNeed> => {
+  const accounts = known.toSorted(byNumber).flatMap((held): ReadonlyArray<AccountInNeed> => {
     const { account, integration, state } = held;
     if (!needsPerson(state)) return [];
     const isOneOfSeveral = known.some((other) => other.integration === integration && other.account !== account);
     const { title, text } = needWords[state](siteOf(installed, integration));
     return [{ account, link: accountLink(account), title: isOneOfSeveral ? `${title} (${labelOf(installed, held).trim().replaceAll(/\s+/gu, " ")})` : title, text }];
   });
+  return { accounts, connected: known.some(({ state }) => state !== "disconnected" && state !== "deleting") } satisfies AccountNeeds;
 });
 
 const tellShell = Effect.gen(function* () {
@@ -27,10 +28,10 @@ const tellShell = Effect.gen(function* () {
   const { opened } = yield* FenceStore;
   let told: string | undefined;
   const tell = Effect.gen(function* () {
-    const accounts = yield* accountsInNeed;
-    const next = JSON.stringify(accounts);
+    const needs = yield* accountNeeds;
+    const next = JSON.stringify(needs);
     if (next === told) return;
-    yield* need(accounts);
+    yield* need(needs);
     told = next;
   });
   yield* Stream.runForEach(Stream.merge(Stream.merge(registry.changes, recipes.changes), Stream.fromEffect(opened)), () => Effect.ignore(tell));

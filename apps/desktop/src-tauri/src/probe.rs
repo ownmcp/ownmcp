@@ -73,7 +73,7 @@ enum Step {
     Windows,
     Quit,
     Gate(String),
-    Need(Vec<(String, String)>),
+    Need(Vec<(String, String)>, bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +123,7 @@ fn step(line: &[u8]) -> Option<Step> {
         b"tray" => Some(Step::Tray),
         b"windows" => Some(Step::Windows),
         b"quit" => Some(Step::Quit),
+        b"connected" => Some(Step::Need(Vec::new(), true)),
         _ => {
             if let Some(name) = line.strip_prefix(b"gate ") {
                 let name = std::str::from_utf8(name).ok()?;
@@ -131,7 +132,10 @@ fn step(line: &[u8]) -> Option<Step> {
             if let Some(needs) = line.strip_prefix(b"need") {
                 let needs = std::str::from_utf8(needs).ok()?.split_terminator(',');
                 let named = needs.map(|need| need.trim().split_once('=').map(|(account, label)| (account.to_owned(), label.to_owned())));
-                return named.collect::<Option<_>>().map(Step::Need);
+                return named.collect::<Option<Vec<_>>>().map(|needs| {
+                    let connected = !needs.is_empty();
+                    Step::Need(needs, connected)
+                });
             }
             if let Some(point) = line.strip_prefix(b"hit ") {
                 let (x, y) = std::str::from_utf8(point).ok()?.split_once(' ')?;
@@ -224,7 +228,7 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
         Step::Settings => crate::go_to(app, crate::links::Place::Settings),
         Step::Windows => eprintln!("driver windows {}", app.webview_windows().len()),
         Step::Quit => app.exit(0),
-        Step::Need(needs) => crate::take_needs(
+        Step::Need(needs, connected) => crate::take_needs(
             app,
             needs
                 .into_iter()
@@ -235,6 +239,7 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
                     text: "Sign in to R&D <again>.".to_owned(),
                 })
                 .collect(),
+            connected,
         ),
         Step::Gate(name) => page(app, &format!("void window.__OWNMCP_GATE__?.run(\"{name}\")")),
         Step::Tray => {

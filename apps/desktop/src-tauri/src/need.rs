@@ -4,7 +4,6 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub const ACCOUNTS: &str = "ownmcp://accounts";
 
 #[derive(Default)]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub struct Change {
     pub told: Vec<AccountInNeed>,
     pub fine: Vec<String>,
@@ -48,6 +47,45 @@ impl Held {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Asking {
+    #[default]
+    Unneeded,
+    Due,
+    Asked,
+}
+
+#[derive(Default)]
+pub struct Question(Mutex<Asking>);
+
+impl Question {
+    fn asks(&self, next: impl FnOnce(Asking) -> Asking) -> bool {
+        let mut asking = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = *asking;
+        *asking = next(before);
+        before != Asking::Asked && *asking == Asking::Asked
+    }
+
+    pub fn hear(&self, connected: bool, in_front: bool) -> bool {
+        self.asks(|before| match before {
+            Asking::Asked => Asking::Asked,
+            _ if !connected => Asking::Unneeded,
+            _ if in_front => Asking::Asked,
+            _ => Asking::Due,
+        })
+    }
+
+    pub fn comes_to_front(&self) -> bool {
+        self.asks(|before| if before == Asking::Due { Asking::Asked } else { before })
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn link_or_accounts(link: Option<String>) -> String {
+    link.filter(|link| link.starts_with(crate::links::SCHEME))
+        .unwrap_or_else(|| ACCOUNTS.to_owned())
+}
+
 pub const fn is_in_front(visible: bool, minimized: bool, focused: bool) -> bool {
     visible && !minimized && focused
 }
@@ -66,7 +104,7 @@ pub fn escaped(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{AccountInNeed, Held, escaped, is_in_front};
+    use super::{ACCOUNTS, AccountInNeed, Held, Question, escaped, is_in_front, link_or_accounts};
 
     fn needing(account: &str, title: &str) -> AccountInNeed {
         AccountInNeed {
@@ -140,6 +178,48 @@ mod tests {
     #[test]
     fn a_title_stays_text_inside_markup() {
         assert_eq!(escaped(r#"R&D <b>"new"</b>"#), "R&amp;D &lt;b&gt;&quot;new&quot;&lt;/b&gt;");
+    }
+
+    #[test]
+    fn the_question_comes_at_once_in_front_of_the_person() {
+        let question = Question::default();
+        assert_eq!(
+            [question.hear(true, true), question.comes_to_front(), question.hear(true, true)],
+            [true, false, false]
+        );
+    }
+
+    #[test]
+    fn the_question_waits_for_the_window_and_comes_once() {
+        let question = Question::default();
+        assert_eq!(
+            [question.hear(true, false), question.comes_to_front(), question.comes_to_front()],
+            [false, true, false]
+        );
+        assert_eq!([question.hear(true, false), question.comes_to_front()], [false; 2]);
+    }
+
+    #[test]
+    fn no_question_comes_before_an_account_is_connected() {
+        let question = Question::default();
+        assert_eq!([question.comes_to_front(), question.hear(false, true), question.comes_to_front()], [false; 3]);
+        assert!(question.hear(true, true), "the first connected account brought no question");
+    }
+
+    #[test]
+    fn no_question_waits_after_the_last_account_is_gone() {
+        let question = Question::default();
+        assert_eq!([question.hear(true, false), question.hear(false, false)], [false; 2]);
+        assert!(!question.comes_to_front(), "the question came without a connected account");
+    }
+
+    #[test]
+    fn a_pressed_notice_without_a_link_of_ours_opens_the_accounts() {
+        let links = [Some("ownmcp://accounts/a%2Fb"), Some("https://example.com"), Some(""), None];
+        assert_eq!(
+            links.map(|link| link_or_accounts(link.map(str::to_owned))),
+            ["ownmcp://accounts/a%2Fb", ACCOUNTS, ACCOUNTS, ACCOUNTS]
+        );
     }
 
     #[test]

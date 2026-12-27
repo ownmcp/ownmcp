@@ -743,7 +743,7 @@ mod tests {
     }
 
     impl Needs for Off {
-        fn need(&self, _: Vec<AccountInNeed>) {}
+        fn need(&self, _: Vec<AccountInNeed>, _: bool) {}
     }
 
     #[cfg(unix)]
