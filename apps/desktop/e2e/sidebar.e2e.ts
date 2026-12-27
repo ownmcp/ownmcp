@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, resize, settle, test } from "./fixture.ts";
-import { closing, signOut } from "./shell.ts";
+import { account, enroll, reread, set } from "./accounts.ts";
+import { expect, resize, running, settle, test } from "./fixture.ts";
+import { closing } from "./shell.ts";
 
 const wide = { width: 1120, height: 720 };
 const narrow = { width: 600, height: 720 };
@@ -24,6 +25,8 @@ const shell = (page: Page) => ({
   edge: page.getByRole("separator", { name: "Sidebar width" }),
   backdrop: page.locator('[data-slot="sidebar-backdrop"]'),
   dot: page.locator('[data-slot="sidebar-attention"]'),
+  count: page.locator('[data-slot="sidebar-menu-badge"]'),
+  accounts: page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Accounts", exact: true }),
 });
 
 const toggle = async (page: Page) => {
@@ -516,27 +519,85 @@ test.describe("the edge", () => {
   });
 });
 
-test.describe("the signed-out dot", () => {
-  test("the closed opener shows a dot only while an account is signed out, and names the count", async ({ page }) => {
-    const { opener, dot } = shell(page);
-    await toggle(page);
-    const seen: Array<[boolean, string | null]> = [];
-    for (const count of [0, 1, 2, 0]) {
-      await signOut(page, count);
-      await settle(page);
-      seen.push([(await dot.count()) === 1 && (await dot.isVisible()), await opener.getAttribute("aria-label")]);
+const states = ["signedOut", "checkpoint"] as const;
+
+const fine = [account("fine", "fine", "linkedin", "active"), account("paused", "paused", "linkedin", "paused"), account("left", "left", "whatsapp", "disconnected")];
+
+const needing = async (page: Page, count: number) => {
+  await enroll(page, [...fine, ...Array.from({ length: count }, (_, at) => account(`need-${at}`, `need-${at}`, "linkedin", states[at % 2] ?? "signedOut"))]);
+  await reread(page);
+};
+
+test.describe("the accounts that need a sign-in", () => {
+  test("have their number beside Accounts on every page, as many as Activity has entries", async ({ page }) => {
+    const { accounts, count } = shell(page);
+    await page.goto("/settings");
+    await enroll(page, fine);
+    await running(page);
+    await needing(page, 2);
+    for (const name of ["Settings", "Assistants", "Inbox", "Accounts", "Activity"]) {
+      await page.getByRole("link", { name, exact: true }).click();
+      await expect(page.locator("h1")).toHaveText(name);
+      await expect(count.locator("[aria-hidden=true]")).toHaveText(["", "2"]);
+      await expect(accounts).toHaveAccessibleDescription("2 accounts need a sign-in");
     }
-    expect(seen).toEqual([
-      [false, "Sidebar"],
-      [true, "Sidebar, 1 account signed out"],
-      [true, "Sidebar, 2 accounts signed out"],
-      [false, "Sidebar"],
-    ]);
+    await expect(page.locator("[data-part=needs]").getByRole("listitem")).toHaveCount(2);
   });
 
-  test("the dot sits on the opener's top right corner", async ({ page }) => {
+  test("lose the number once they are fine again, and while the accounts do not load", async ({ page }) => {
+    const { accounts, count } = shell(page);
+    await running(page);
+    await needing(page, 1);
+    await expect(accounts).toHaveAccessibleDescription("1 account needs a sign-in");
+    await set(page, { accountsFailing: { _tag: "OutcomeUnknown" } });
+    await reread(page);
+    await expect(count).toHaveCount(0);
+    await set(page, { accountsFailing: null });
+    await reread(page);
+    await expect(count).toHaveCount(1);
+    await needing(page, 0);
+    await expect(count).toHaveCount(0);
+    await expect(accounts).toHaveAccessibleDescription("");
+  });
+
+  test("put a dot on the closed opener, which names the number", async ({ page }) => {
+    const { opener, dot } = shell(page);
+    await running(page);
     await toggle(page);
-    await signOut(page, 1);
+    for (const [count, name] of [
+      [0, "Sidebar"],
+      [1, "Sidebar, 1 account needs a sign-in"],
+      [2, "Sidebar, 2 accounts need a sign-in"],
+      [0, "Sidebar"],
+    ] as const) {
+      await needing(page, count);
+      await expect(opener).toHaveAccessibleName(name);
+      await expect(dot).toHaveCount(count === 0 ? 0 : 1);
+    }
+  });
+
+  for (const size of [wide, narrow])
+    test(`leave the opener with the dot to open the sidebar alone at ${size.width} px`, async ({ page }) => {
+      const { opener, dot, count } = shell(page);
+      await page.goto("/settings");
+      await running(page);
+      if (size === wide) await toggle(page);
+      else await resize(page, size);
+      await needing(page, 1);
+      await expect(dot).toBeVisible();
+      await toggle(page);
+      await expect(opener).toHaveAttribute("aria-expanded", "true");
+      await expect(count).toBeVisible();
+      await expect(dot).toHaveCount(0);
+      await expect(opener).toHaveAttribute("aria-label", "Sidebar");
+      await expect(page).toHaveURL(/\/settings$/u);
+    });
+
+  test("have the dot on the opener's top right corner", async ({ page }) => {
+    await running(page);
+    await toggle(page);
+    await needing(page, 1);
+    await expect(shell(page).dot).toBeVisible();
     await settle(page);
     const [dot, opener] = [await box(shell(page).dot), await box(shell(page).opener)];
     expect(dot.x).toBeGreaterThanOrEqual(opener.x + opener.width / 2);
@@ -545,10 +606,12 @@ test.describe("the signed-out dot", () => {
     expect(dot.y + dot.height).toBeLessThanOrEqual(opener.y + opener.height / 2);
   });
 
-  test("the dot fades in once the docked or the floating sidebar has closed", async ({ page }) => {
-    const { container, dot } = shell(page);
+  test("fade the dot in once the docked or the floating sidebar has closed", async ({ page }) => {
+    const { container, dot, count } = shell(page);
     const sheet = page.locator('[data-slot="sidebar"][data-mobile="true"]');
-    await signOut(page, 1);
+    await running(page);
+    await needing(page, 1);
+    await expect(count).toBeVisible();
     await toggle(page);
     expect([await style(dot, "animation-delay"), await style(container, "transition-duration")]).toEqual(["0.32s", "0.32s"]);
     await resize(page, narrow);
@@ -556,13 +619,5 @@ test.describe("the signed-out dot", () => {
     const closes = await style(sheet, "transition-duration");
     await page.keyboard.press("Escape");
     expect([await style(dot, "animation-delay"), closes]).toEqual(["0.2s", "0.2s"]);
-  });
-
-  test("the open sidebar shows no dot", async ({ page }) => {
-    const { opener, dot } = shell(page);
-    await signOut(page, 2);
-    await settle(page);
-    await expect(dot).toHaveCount(0);
-    await expect(opener).toHaveAttribute("aria-label", "Sidebar");
   });
 });

@@ -35,6 +35,8 @@ export const StoreName = Schema.Literals(["journal", "settings", "accounts", "ac
 
 export type StoreName = typeof StoreName.Type;
 
+const Named = { account: Schema.optionalKey(Schema.String) };
+
 const Unpaused = { accountRuns: Schema.optionalKey(Schema.Literal(true)) };
 
 export const NextAction = Schema.Union([
@@ -58,7 +60,7 @@ export const CatalogError = Schema.Union([
   Schema.TaggedStruct("OutsideSchedule", { opensAt: Schema.Struct(Deadline) }),
   Schema.TaggedStruct("OutsideSchedule", { reason: Schema.Literals(["noRule", "noJointOpening"]) }),
   Schema.TaggedUnion({
-    SignedOut: {},
+    SignedOut: Named,
     InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)), profile: Schema.optionalKey(ClosedProfile), alsoEnds: Schema.optionalKey(Schema.Array(Schema.String)), read: Schema.optionalKey(SettingsRead), reason: Schema.optionalKey(InputInvalidReason) },
     Cooldown: { ...Deadline, attempted: Schema.optionalKey(Schema.Literal(true)) },
     OriginDenied: {},
@@ -91,7 +93,7 @@ export const CatalogError = Schema.Union([
     UnicodeUnavailable: {},
     CarrierUnavailable: {},
     StoreRefused: { reason: Schema.optionalKey(Schema.Literals(["key_missing", "key_malformed", "unreadable", "newer_version", "installation_unreadable"])), ...Unpaused },
-    AccountCheckpoint: {},
+    AccountCheckpoint: Named,
     RequestDenied: {},
     NameInUse: {},
     InvalidConfig: { reason: Schema.Literals(["malformed", "duplicate_key", "unsupported_syntax"]) },
@@ -135,7 +137,12 @@ const readCurrentSettings = ({ read }: { readonly read: SettingsRead }): NextAct
 
 const engineText = (text: string): ReadonlyArray<Detail> => [{ origin: "core", text }];
 
-const onlyAtTheDevice = () => engineText("Only a new sign-in by the user at the device ends this.");
+export const accountLink = (selector: string) => `ownmcp://accounts/${encodeURIComponent(selector)}`;
+
+const onlyAtTheDevice = ({ account }: { readonly account?: string }) => [
+  ...engineText("Only a new sign-in by the user at the device ends this."),
+  ...(account === undefined ? [] : engineText(`This link opens the account in the OwnMCP app on the device: ${accountLink(account)}`)),
+];
 
 const reasons = {
   shareExpired: "Share expired.",

@@ -2,7 +2,6 @@ import { Effect } from "effect";
 import { engine } from "$lib/shell.ts";
 import { feed } from "./inbox/feed.ts";
 import { items } from "#fixtures";
-import { setSignedOut } from "./attention.ts";
 import { frame, installHook, until, type Checks, type Report } from "./gate-hook.ts";
 import { loadSaved } from "./saved.ts";
 
@@ -362,4 +361,4 @@ const checks: Checks = {
   },
 };
 
-export const installGate = () => installHook(checks, { signedOut: setSignedOut });
+export const installGate = () => installHook(checks);

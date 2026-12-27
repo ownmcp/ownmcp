@@ -1,9 +1,10 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
+import { accountLink } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { LimitShown } from "@ownmcp/contracts/settings";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { type ConnectEngine, connectedAs, connectEngineAt } from "../test/connect-engine.ts";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { type Disk, onDisk } from "../test/full-disk.ts";
@@ -21,6 +22,8 @@ afterEach(async () => {
 });
 
 const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
+
+const noAccount: Grant = { ...everyAccount, selection: { kind: "namedAccounts" } };
 
 const guards = { "auth.checkpoint": [{ location: "/checkpoint/challenge" }, { text: "Verify it is you" }], "auth.signedOut": [{ location: "/login" }] };
 
@@ -135,6 +138,28 @@ describe("an account whose site shows a security check or a login page", () => {
       ended: { value: Array(5).fill(mark), requests: [], starts: 0 },
       state: mark === "SignedOut" ? "signedOut" : "checkpoint",
     });
+  });
+
+  test.each(["AccountCheckpoint", "SignedOut"] as const)("is %s with a link to the account for a caller with the right to it, and without that right an assistant gets the answer for an account that does not exist", async (mark) => {
+    const { account, engine, probed } = await worldOf("link");
+    const { target } = engine();
+    const { called } = await assistantAt(target);
+    const asked = async (args: { readonly [key: string]: string }) => (await called("whoami", args)).result;
+    const link = accountLink(account);
+    const nowhere = "00000000-0000-4000-8000-000000000000";
+
+    await grantOver(target, noAccount, [account]);
+    const refusals = [await asked({ account }), await asked({ account: nowhere })];
+    await probed(signs[mark]);
+    refusals.push(await asked({ account }), await asked({ account: nowhere }));
+    const unnamed = JSON.stringify(await asked({}));
+    for (const refusal of refusals) expect(refusal).toEqual(refusals[0]);
+    expect(refusals[0]).toMatchObject({ isError: true, _meta: { "ownmcp/error": { class: "GrantDenied" } } });
+    for (const hidden of [account, "ownmcp://"]) expect(JSON.stringify(refusals[0]) + unnamed).not.toContain(hidden);
+
+    await grantOver(target, everyAccount, [account]);
+    for (const answer of [await asked({ account }), await asked({})]) expect(JSON.stringify(answer)).toContain(link);
+    expect(await actionOver(target, "tool call", { tool: "whoami", account, input: {} })).toEqual(Result.fail({ _tag: mark, account }));
   });
 
   test("keeps its mark after a restart, after a day, and after a pause and a resume, which names the check", async () => {

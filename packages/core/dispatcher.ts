@@ -787,6 +787,8 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const write = (tool: string, binding: WriteBinding, input: Json, admittedAs: (claim: string) => void): Effect.Effect<Dispatched, ToolResultError, Digest.Digest> =>
       Effect.catchTag(attempted(tool, binding, input, admittedAs), "Unsent", () => write(tool, binding, input, admittedAs));
 
+    const named = (error: ToolResultError): ToolResultError => (error._tag === "SignedOut" || error._tag === "AccountCheckpoint" ? { ...error, account: session.account } : error);
+
     const dispatcherOf: DispatcherOf = (bindings) => ({
       dispatch: ({ tool, input }) => {
         const binding: Binding | undefined = Object.hasOwn(bindings, tool) ? bindings[tool] : undefined;
@@ -803,7 +805,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
             ),
           );
         });
-        return Effect.provideContext(Effect.andThen(verified(tool, effect), isWrite(binding) ? running : Effect.andThen(unpaused, running)), context);
+        return Effect.mapError(Effect.provideContext(Effect.andThen(verified(tool, effect), isWrite(binding) ? running : Effect.andThen(unpaused, running)), context), named);
       },
     });
     return dispatcherOf;

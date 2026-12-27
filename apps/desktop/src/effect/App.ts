@@ -1,5 +1,5 @@
 import { ConnectRequest } from "@ownmcp/actions/clients";
-import { Effect, Option, Queue, Schema, Stream } from "effect";
+import { Effect, Option, Queue, Result, Schema, Stream } from "effect";
 import { Command, Component, Head, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlHead } from "effect/ui/html";
 import { minute, waitingText } from "$lib/current.ts";
@@ -9,16 +9,16 @@ import { deviceName, enginePhases, linksApplied, listenForLinks, shown } from "$
 import { desktop, stdio } from "./access/contract.ts";
 import { desktopCopy } from "./access/copy.ts";
 import { accountCopy } from "./account-copy.ts";
+import { known as knowns, readAccounts } from "./accounts.ts";
 import { appById, installedApps } from "./apps.ts";
 import { ConnectDialog, often } from "./assistant-connect.ts";
 import { ConnectAssistant, connectionChanges } from "./assistant-connect-run.ts";
 import { DisconnectDialog, disconnectLabel } from "./assistant-disconnect.ts";
 import { disconnections, ForgetDisconnection, Running } from "./assistant-disconnect-run.ts";
 import { programOf } from "./assistant-programs.ts";
-import { signedOutCounts } from "./attention.ts";
 import { listCatalog, listedIn } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
-import { Target } from "./connecting.ts";
+import { inNeed, Target } from "./connecting.ts";
 import { AccountPageMenu, Entry as AccountEntry, Offer } from "./deletion.ts";
 import { AtSignIcon, HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
 import { Account } from "./pages/Account.ts";
@@ -53,6 +53,7 @@ import {
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
@@ -64,7 +65,7 @@ import {
 const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute, location: Schema.String },
   ChangedSidebar: { open: Schema.Boolean },
-  FollowedLink: { location: Schema.String, replace: Schema.Boolean },
+  FollowedLink: { location: Schema.String, account: Schema.NullOr(Schema.String), replace: Schema.Boolean },
   NamedAssistant: { label: Schema.NullOr(Schema.String), leaves: Schema.NullOr(Leaves) },
   NamedAccount: { label: Schema.NullOr(Schema.String), offers: Schema.Array(Offer), renews: Schema.NullOr(Target) },
   PickedSignIn: { target: Target },
@@ -75,7 +76,7 @@ const AppMessage = UiSchema.TaggedEnum({
   ChoseOpenLink: {},
   Focused: {},
   MovedEdge: { width: Schema.Number, done: Schema.Boolean },
-  CountedSignedOut: { count: Schema.Number },
+  CountedNeeds: { count: Schema.Number },
   NamedDevice: { name: Schema.String },
   ChangedEngine: { phase: Schema.String },
   ListedAssistants: { any: Schema.Boolean },
@@ -118,6 +119,21 @@ class Navigate extends Command.Service<Navigate>()("ownmcp/Navigate", {
   success: Router.Outcome,
 }) {
   static readonly layer = this.toLayer(Effect.map(Router.Router, (router) => ({ href, replace }: { readonly href: string; readonly replace: boolean }) => router.navigate(href, { replace })));
+}
+
+class LeaveUnknownAccount extends Command.Service<LeaveUnknownAccount>()("ownmcp/LeaveUnknownAccount", { args: { selector: Schema.String }, success: Schema.Boolean }) {
+  static readonly layer = this.toLayer(
+    Effect.map(Router.Router, (router) => ({ selector }: { readonly selector: string }) =>
+      Effect.gen(function* () {
+        yield* Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running"));
+        const read = yield* Effect.result(readAccounts);
+        const unknown = Result.isSuccess(read) && !read.success.accounts.some((held) => held.selector === selector);
+        const leaves = unknown && pathOf(router.location().url) === AppRoute.Account.href({ params: { selector } });
+        if (leaves) yield* router.navigate(AppRoute.Accounts.href(), { replace: true });
+        return leaves;
+      }),
+    ),
+  );
 }
 
 const named = (route: AppRoute) => route._tag === "Account" || route._tag === "Assistant" || route._tag === "AssistantIntegration" || route._tag === "AccessIntegration";
@@ -180,7 +196,7 @@ const links = Stream.callback<typeof AppMessage.Type>((queue) => {
           const query = path.indexOf("?");
           const location = AppRoute.print(route) + (route._tag === "Tool" && query >= 0 ? path.slice(query) : "");
           commits.go(location, named(route) ? undefined : titleOf(route, location, null));
-          Queue.offerUnsafe(queue, AppMessage.FollowedLink({ location, replace }));
+          Queue.offerUnsafe(queue, AppMessage.FollowedLink({ location, account: route._tag === "Account" ? route.params.selector : null, replace }));
         });
       },
       committed: commits.committed,
@@ -208,7 +224,11 @@ const appEntries = (): ReadonlyArray<Entry> => [
   ...installedApps.map((app) => ({ tag: `app:${app.id}`, label: app.name, icon: LayoutGridIcon, href: AppRoute.OpenApp.href({ params: { id: app.id } }), app: app.id })),
 ];
 
-const signedOutName = (count: number) => (count === 0 ? "Sidebar" : `Sidebar, ${count} ${count === 1 ? "account" : "accounts"} signed out`);
+const needing = (count: number) => (count === 1 ? "1 account needs a sign-in" : `${count} accounts need a sign-in`);
+
+const needsId = "accounts-in-need";
+
+const openerName = (count: number) => (count === 0 ? "Sidebar" : `Sidebar, ${needing(count)}`);
 
 const strays = (route: AppRoute, location: string) => route._tag === "NotFound" || (route._tag === "Tool" && inputsOf(location) === undefined);
 
@@ -268,7 +288,7 @@ export const App = Html.component({
     apps: SavedView.fields.apps,
     visit: Schema.Number,
     width: Schema.Number,
-    signedOut: Schema.Number,
+    needs: Schema.Number,
     device: Schema.String,
     waiting: Schema.NullOr(Schema.String),
     hasAssistants: Schema.Boolean,
@@ -297,7 +317,7 @@ export const App = Html.component({
       apps: $.props.apps,
       visit: 0,
       width: clampWidth($.props.width),
-      signedOut: 0,
+      needs: 0,
       device: "",
       waiting: null,
       hasAssistants: false,
@@ -324,9 +344,10 @@ export const App = Html.component({
           $.model.route._tag === "OpenApp" ? { ...$.model, apps: { ...$.model.apps, [$.model.route.params.id]: open } } : { ...$.model, sidebar: open };
         return $.evolve({ sidebar: next.sidebar, apps: next.apps }).run(persist(next));
       },
-      FollowedLink: ({ location, replace }) => {
+      FollowedLink: ({ location, account, replace }) => {
         const focus = HtmlCommand.focus(Heading, () => AppMessage.Focused());
-        const visited = $.evolve({ visit: $.model.visit + 1 });
+        const opened = $.evolve({ visit: $.model.visit + 1 });
+        const visited = account === null ? opened : opened.run(LeaveUnknownAccount.make({ selector: account }).pipe(Command.asNoop));
         if (location === $.model.location) return visited.run(focus);
         const samePage = pathOf(location) === pathOf($.model.location);
         const navigate = Navigate.make({ href: location, replace: replace || samePage }).pipe(Command.asNoop);
@@ -349,7 +370,7 @@ export const App = Html.component({
         const next = { ...$.model, width: clampWidth(width) };
         return done ? $.evolve({ width: next.width }).run(persist(next)) : $.evolve({ width: next.width });
       },
-      CountedSignedOut: ({ count }) => $.evolve({ signedOut: count }),
+      CountedNeeds: ({ count }) => $.evolve({ needs: count }),
       NamedDevice: ({ name }) => $.evolve({ device: name }),
       ChangedEngine: ({ phase }) => $.evolve({ waiting: waitingText(phase) }),
       ListedAssistants: ({ any }) => $.evolve({ hasAssistants: any }),
@@ -370,7 +391,7 @@ export const App = Html.component({
     });
   },
   subscriptions: ({ model }) => [Router.subscription(AppRoute, model.route, (route, location) => AppMessage.ChangedRoute({ route, location: location.url })), Subscription.make("links", links),
-    Subscription.make("signedOut", Stream.map(signedOutCounts, (count) => AppMessage.CountedSignedOut({ count }))),
+    Subscription.make("needs", Stream.map(knowns, (known) => AppMessage.CountedNeeds({ count: inNeed(known).length }))),
     Subscription.make("device", Stream.fromEffect(Effect.map(Effect.promise(() => deviceName().catch(() => "")), (name) => AppMessage.NamedDevice({ name })))),
     Subscription.make("engine", Stream.map(enginePhases, (phase) => AppMessage.ChangedEngine({ phase }))),
     Subscription.make("connecting", Stream.map(connectionChanges, (connection) => AppMessage.ChangedConnection({ connecting: connection?.step === "connecting" }))),
@@ -390,12 +411,19 @@ export const App = Html.component({
         .key(item.tag)
         .children(
           SidebarMenuButton(h, {
-            element: (location === item.href ? openLink : link)(h.a).attrs({ href: item.href, "aria-current": section === item.tag ? "page" : undefined, "data-app": item.app }),
+            element: (location === item.href ? openLink : link)(h.a).attrs({ href: item.href, "aria-current": section === item.tag ? "page" : undefined, "data-app": item.app, "aria-describedby": item.tag === "Accounts" && model.needs > 0 ? needsId : undefined }),
             isActive: section === item.tag,
           }).children(
             Icon(h, item.icon),
             h.span.children(item.label),
           ),
+          item.tag === "Accounts" && model.needs > 0
+            ? SidebarMenuBadge(h, { class: "gap-1.5" }).children(
+                h.span.class("size-1.5 rounded-full bg-destructive").attr("aria-hidden", "true"),
+                h.span.attr("aria-hidden", "true").children(String(model.needs)),
+                h.span.class("sr-only").attr("id", needsId).children(needing(model.needs)),
+              )
+            : null,
         );
     return SidebarProvider(h, {
       props: { open: sidebarOpen(model), closeOn: model.visit },
@@ -456,12 +484,12 @@ export const App = Html.component({
                 SidebarTrigger(h, sidebar, {
                   class: "relative",
                   mark:
-                    shown || model.signedOut === 0
+                    shown || model.needs === 0
                       ? null
                       : h.span
                           .class(cn("pointer-events-none absolute top-0 right-0 size-2 rounded-full bg-destructive ring-2 ring-background animate-in fade-in-0 fill-mode-[backwards] motion-reduce:animate-none", sidebar.isMobile ? "delay-200" : "delay-(--sidebar-duration)"))
                           .attrs({ "data-slot": "sidebar-attention", "aria-hidden": "true" }),
-                }).attrs({ "aria-label": signedOutName(shown ? 0 : model.signedOut), "aria-controls": "sidebar" }),
+                }).attrs({ "aria-label": openerName(shown ? 0 : model.needs), "aria-controls": "sidebar" }),
                 Separator(h, { orientation: "vertical", class: "data-[orientation=vertical]:h-4 self-center" }),
                 parent !== null
                   ? h.div.class("-mr-0.5 flex shrink-0 items-center gap-1.5 pl-2 text-sm").children(
@@ -554,4 +582,4 @@ export const App = Html.component({
       },
     });
   },
-}).pipe(Component.provide([ConnectAssistant.layer, ForgetDisconnection.layer, KeepFocus.layer, SaveView.layer, Navigate.layer]));
+}).pipe(Component.provide([ConnectAssistant.layer, ForgetDisconnection.layer, KeepFocus.layer, SaveView.layer, Navigate.layer, LeaveUnknownAccount.layer]));

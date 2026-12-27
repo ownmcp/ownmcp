@@ -2,7 +2,7 @@ import { type AccountConnectState, ConnectAttemptId, ConnectPhase, type RunningC
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { AccountList, AccountState, IntegrationList } from "@ownmcp/contracts/grant";
 import { DateTime, Schema } from "effect";
-import { removable } from "./account-state.ts";
+import { needsPerson, removable } from "./account-state.ts";
 
 const Attempt = Schema.NullOr(ConnectAttemptId);
 
@@ -182,6 +182,9 @@ export const read = (known: Known, { accounts, asked, attempts, sites }: Listed)
   const listed = attempts.reduce(adopted, { ...known, accounts, asked, sites: sites ?? known.sites, unread: null, behind: false });
   return settled(listed.signIns.reduce(caughtUp, listed));
 };
+
+export const inNeed = ({ accounts, unread }: Known) =>
+  accounts === null || unread !== null ? [] : accounts.flatMap((held) => (needsPerson(held.state) ? [{ ...held, state: held.state }] : []));
 
 export const unread = (known: Known, why: Known["unread"]): Known => ({ ...known, unread: why });
 

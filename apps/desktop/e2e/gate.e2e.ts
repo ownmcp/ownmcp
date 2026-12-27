@@ -1,6 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
+import { account, enroll, lists, set } from "./accounts.ts";
 import { resize, settle } from "./fixture.ts";
 
 const mockedShell = async () => {
@@ -379,6 +380,64 @@ for (const link of ["ownmcp://tool/linkedin/search_people?keywords=effect", "own
     await expect(page.locator("h1")).toHaveText("Settings");
   });
 }
+
+const follows = async (page: Page, accounts: Parameters<typeof enroll>[1], link: string, location: string) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await expect.poll(() => lists(page)).toBeGreaterThan(0);
+  await enroll(page, accounts);
+  await deliver(page, link, location);
+};
+
+const signInsAsked = (page: Page) => page.evaluate(() => window.ownmcpShell.requests.filter((sent) => sent === "account connect"));
+
+for (const state of ["signedOut", "active"] as const)
+  test(`a link to an account that came since the last read and is ${state} opens its page and starts no sign-in`, async ({ page }) => {
+    const before = [account("other", "sam-lee", "linkedin", "active")];
+    await follows(page, [...before, account("alex", "alex-morgan", "whatsapp", state)], "ownmcp://accounts/alex", "/accounts/alex");
+    await expect(page.locator("h1")).toHaveText("WhatsApp");
+    await expect(page.locator("[data-sign-in=alex]").getByText("You are signed out of WhatsApp", { exact: true })).toHaveCount(state === "signedOut" ? 1 : 0);
+    await settle(page);
+    await expect(page).toHaveURL(/\/accounts\/alex$/u);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await signInsAsked(page)).toEqual([]);
+  });
+
+test("a link to an account this device does not have opens the list in place of its page", async ({ page }) => {
+  await follows(page, [account("alex", "alex-morgan", "linkedin", "active")], "ownmcp://accounts/nobody", "/accounts");
+  await expect(page.locator("h1")).toHaveText("Accounts");
+  await page.goBack();
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
+});
+
+test("a link to an account stays on its page while the accounts do not load", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await expect.poll(() => lists(page)).toBeGreaterThan(0);
+  await set(page, { accountsFailing: { _tag: "OutcomeUnknown" } });
+  const before = await lists(page);
+  await deliver(page, "ownmcp://accounts/alex", "/accounts/alex");
+  await expect.poll(() => lists(page)).toBeGreaterThan(before);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await settle(page);
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts/alex");
+});
+
+test("a link that starts the app opens the page of the account once the engine runs", async ({ page }) => {
+  await page.addInitScript(() => {
+    const { access } = window.ownmcpShell;
+    window.ownmcpShell.access = { ...access, accounts: [{ selector: "alex", label: "alex-morgan", integration: "linkedin", state: "checkpoint" }] };
+    window.ownmcpShell.links = [[1, "ownmcp://accounts/alex"]];
+  });
+  await load(page, "/");
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts/alex");
+  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await expect(page.locator("[data-sign-in=alex]").getByText("LinkedIn wants to confirm that it is you", { exact: true })).toBeVisible();
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/accounts/alex");
+  expect(await signInsAsked(page)).toEqual([]);
+});
 
 test("a shell link opens a tool the desktop grant lists with its fields as the draft and calls nothing, also on replay", async ({ page }) => {
   await listenForLinks(page);

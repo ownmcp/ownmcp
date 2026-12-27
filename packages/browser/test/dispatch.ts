@@ -336,7 +336,7 @@ describe("the dispatcher over the Chrome executor", () => {
 
   test("a write whose account signs out after the page prepared it sends nothing, and the same intent id sends once after the sign-in", async () => {
     const signOut = ({ page }: Parts) => Effect.asVoid(Effect.orDie(page.evaluate(`fetch("/session", { method: "DELETE" }).then((response) => response.status)`)));
-    expect(await run(stoppedAfterPrepare(signOut, ({ page }) => Effect.asVoid(Effect.orDie(signIn(page, "a")))))).toEqual(sentByTheRepeat({ _tag: "SignedOut" }));
+    expect(await run(stoppedAfterPrepare(signOut, ({ page }) => Effect.asVoid(Effect.orDie(signIn(page, "a")))))).toEqual(sentByTheRepeat({ _tag: "SignedOut", account: session.account }));
   }, 60_000);
 
   test("a write whose page moves to another origin after it prepared the write sends nothing to either, and the same intent id sends once from a page of the account", async () => {
