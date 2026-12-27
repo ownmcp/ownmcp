@@ -1,0 +1,176 @@
+import type { Marker, Range } from "@ownmcp/core/redact";
+import { createHmac, randomBytes, randomInt } from "node:crypto";
+import { isWord } from "./plain.ts";
+import { releasedIn } from "./released.ts";
+import { decodings } from "./typed.ts";
+
+export interface Marks {
+  readonly of: (value: string) => string;
+  readonly clear: () => void;
+}
+
+const bound = 65_536;
+
+const letters = "bcdfghjklmnpqrstvwxz";
+
+const session = () => Array.from({ length: 5 }, () => letters[randomInt(letters.length)]).join("");
+
+export const makeMarks = (label = session(), limit = bound): Marks => {
+  const key = randomBytes(32);
+  const numbers = new Map<string, number>();
+  let open = true;
+  return {
+    of: (value) => {
+      if (!open) return label;
+      const digest = createHmac("sha256", key).update(value).digest("base64");
+      const number = numbers.get(digest) ?? (numbers.size < limit ? numbers.size + 1 : undefined);
+      if (number === undefined) return label;
+      numbers.set(digest, number);
+      return `${label}:${number}`;
+    },
+    clear: () => {
+      open = false;
+      key.fill(0);
+      numbers.clear();
+    },
+  };
+};
+
+const floor = 8;
+
+const longest = 4096;
+
+const own = /^\[(?:(?:redacted|value):[a-z]+(?::[a-z]+)?(?::\d+)*|typed|protected)\]$/u;
+
+const readOf = (written: string) => {
+  const read = decodings(written) ?? [];
+  return (read.find(({ text }) => !/[%\\&]/u.test(text)) ?? read[0])?.text ?? written;
+};
+
+export const markerOf = (marks: Marks, isNamed: (value: string) => boolean): Marker => (rule, written) => {
+  if (own.test(written)) return written;
+  if (rule === "header" || rule === "shape" || written.length > longest) return `[redacted:${rule}]`;
+  const read = readOf(written);
+  const value = /^".*"$/su.test(read) ? read.slice(1, -1) : read;
+  return value.length < floor || (rule === "known" && !isNamed(value)) ? `[redacted:${rule}]` : `[redacted:${rule}:${marks.of(value)}]`;
+};
+
+const nameFloor = 16;
+
+const nameDigits = 3;
+
+const nested = "%(?:25)*";
+
+const later = `${nested}[89abAB][\\da-fA-F]`;
+
+const host = String.raw`(?::|${nested}3[aA])(?:\\*\/|${nested}2[fF]){2}[A-Za-z\d.-]+(?![\w.@-]|:[^\s/?#"'<>@]*@)|(?<![^\s"'(=])(?:\\*\/){2}[A-Za-z\d-]+(?:\.[A-Za-z\d-]+)+(?![\w.@-])`;
+
+const escape = String.raw`${nested}(?:[0-7][\da-fA-F]|[cdCD][\da-fA-F]${later}|[eE][\da-fA-F]${later}${later}|[fF][0-4]${later}${later}${later})|\\+(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|["\\/bfnrt])|&(?:amp;)*(?:#x?[\da-fA-F]{1,7}|[a-z]{2,8});`;
+
+const power = String.raw`(?<![\w.])\d+(?:\.\d+[eE][+ -]?|[eE][+-])\d+(?!\w)`;
+
+const time = String.raw`(?<![\w-])\d{4}-?\d{2}-?\d{2}T\d{2}(?:(?::|${nested}3[aA])?\d{2}){1,2}(?:[.,]\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?(?!\w)`;
+
+const words = new RegExp(String.raw`${host}|${time}|${escape}|${power}|([A-Za-z\d]+(?:[_-]+[A-Za-z\d]+)*)`, "gu");
+
+const identifier = /(?<![\da-f])[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}(?![\da-f])/giu;
+
+const ordinary = /^(?:(?:[a-z]+|[a-z]*[A-Z][a-z]*)\d{1,3}|\d{8}T\d{4,6}Z?|v\d+|\d{1,4}[a-z]{1,3}|\d{1,2}T\d{1,2}|\d{1,2}Z)$/u;
+
+const isMixed = (run: string) => /\d/u.test(run) && /[A-Za-z]/u.test(run);
+
+const isOpaque = (run: string) => (isMixed(run) ? !ordinary.test(run) : /[a-z]/u.test(run) && /[A-Z]/u.test(run) && !isWord(run));
+
+interface Run {
+  readonly text: string;
+  readonly at: number;
+}
+
+const tokenIn = (word: string, from: number): ReadonlyArray<Run> => {
+  const segments = [...word.matchAll(/[A-Za-z\d]+/gu)];
+  const opaque = segments.filter(({ 0: run }) => isOpaque(run));
+  if (!opaque.some(({ 0: run }) => isMixed(run))) return [];
+  const taken = opaque.length > 1 ? segments.filter(({ 0: run }) => isOpaque(run) || isMixed(run)) : opaque;
+  const [first, last] = [taken[0], taken.at(-1)];
+  if (first === undefined || last === undefined) return [];
+  const text = word.slice(first.index, last.index + last[0].length);
+  return text.length < floor ? [] : [{ text, at: from + first.index }];
+};
+
+const runsIn = (word: string): ReadonlyArray<Run> => {
+  const runs: Array<Run> = [];
+  let at = 0;
+  for (const { 0: text, index } of word.matchAll(identifier)) {
+    runs.push(...tokenIn(word.slice(at, index), at), { text, at: index });
+    at = index + text.length;
+  }
+  return [...runs, ...tokenIn(word.slice(at), at)];
+};
+
+const nameAfter = /[\w[\].-]{0,128}(?:\\*"[ \t]*:|=(?![=&"'\s<>,;:)\]}|]|$))/uy;
+
+const namedBefore = /=[\w[\].-]{0,128}$/u;
+
+const isName = (text: string, start: number, end: number) => {
+  if (text[start - 1] === "/") return false;
+  nameAfter.lastIndex = end;
+  return nameAfter.test(text) && (text[nameAfter.lastIndex - 1] === ":" || !namedBefore.test(text.slice(Math.max(0, start - 129), start)));
+};
+
+const isLongName = (run: string) => run.length >= nameFloor && (run.match(/\d/gu)?.length ?? 0) >= nameDigits;
+
+const candidatesIn = (text: string) =>
+  [...text.matchAll(words)].flatMap(({ 1: word, index }) => {
+    if (word === undefined || word.length < floor) return [];
+    return runsIn(word)
+      .map(({ text: run, at }) => ({ run, start: index + at, end: index + at + run.length }))
+      .filter(({ run, start, end }) => isLongName(run) || !isName(text, start, end));
+  });
+
+const base64 = /(?<![\w+/=.:%-])(?!\/)[A-Za-z\d+/]{8,}={0,2}(?![\w+/=-])/gu;
+
+const pieceFloor = 4;
+
+const isBase64 = (run: string) => {
+  const pieces = run.replace(/=+$/u, "").split(/[+/]/u);
+  if (!isMixed(run) || (pieces.length === 1 && !run.endsWith("="))) return false;
+  return (run.endsWith("=") && run.length % 4 === 0) || pieces.every((piece) => piece.length < pieceFloor || isOpaque(piece));
+};
+
+const base64In = (text: string) =>
+  [...text.matchAll(base64)].flatMap(({ 0: whole, index }) => {
+    const run = whole.replace(/=+$/u, "");
+    return isBase64(whole) && (whole !== run || !isName(text, index, index + run.length)) ? [{ run, start: index, end: index + run.length }] : [];
+  });
+
+interface Found extends Range {
+  readonly run: string;
+}
+
+const byPlace = (left: Range, right: Range) => left.start - right.start || right.end - left.end;
+
+const foundIn = (text: string, also: ReadonlyArray<RegExp>): ReadonlyArray<Found> | undefined => {
+  const read = decodings(text);
+  if (read === undefined) return undefined;
+  const released = read.flatMap(({ text: level, original }) => releasedIn(level, also).map(original)).toSorted(byPlace);
+  const found = read.flatMap(({ text: level, original }) => [...candidatesIn(level), ...base64In(level)].map(({ run, start, end }) => ({ run, ...original({ start, end }) }))).toSorted(byPlace);
+  let [next, reach] = [0, 0];
+  return found.filter(({ start, end }) => {
+    for (; (released[next]?.start ?? Infinity) <= start; next += 1) reach = Math.max(reach, released[next]?.end ?? 0);
+    return end > reach;
+  });
+};
+
+export const isUnmarked = (text: string) => foundIn(text, [])?.length === 0;
+
+export const withMarks = (text: string, marks: Marks, also: ReadonlyArray<RegExp> = []): string | undefined => {
+  const found = foundIn(text, also);
+  if (found === undefined) return undefined;
+  const copies: Array<string> = [];
+  let at = 0;
+  for (const { run, start, end } of found) {
+    if (start >= at) copies.push(text.slice(at, start), `[value:${marks.of(run)}]`);
+    at = Math.max(at, end);
+  }
+  return copies.join("") + text.slice(at);
+};

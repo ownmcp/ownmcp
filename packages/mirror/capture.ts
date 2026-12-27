@@ -43,7 +43,15 @@ export class CaptureRefused extends Schema.TaggedError<CaptureRefused>()("Captur
 
 export class CaptureLost extends Schema.TaggedError<CaptureLost>()("CaptureLost", { cause: Schema.Literals(["closed", "unreadable", "diskFull"]) }) {}
 
-export type RecordedBody = { readonly state: "present"; readonly text: RedactedText } | { readonly state: "absent" | "unavailable" };
+const WithheldState = Schema.Literals(["absent", "overLimit", "unsupported", "invalid", "unavailable", "incomplete"]);
+type WithheldState = typeof WithheldState.Type;
+
+export type RecordedBody = { readonly state: "complete" | "cut"; readonly text: RedactedText } | { readonly state: WithheldState };
+
+const Evidence = Schema.Literals(["batch", "body-unavailable", "listener", "navigation-traffic", "unlinked"]);
+export type RecordedEvidence = typeof Evidence.Type;
+
+const Closed = Schema.Literals(["ended", "left", "lost"]);
 
 export type RecordedAction =
   | { readonly kind: "navigate"; readonly address: RedactedText }
@@ -51,15 +59,24 @@ export type RecordedAction =
   | { readonly kind: "click" | "press" | "wait" | "snapshot"; readonly target: RedactedJson };
 
 export interface RecordedRequest {
+  readonly reference: number;
+  readonly evidence: RecordedEvidence;
+  readonly positions?: number;
   readonly method: RedactedText;
-  readonly address: RedactedText;
+  readonly address: RedactedText | null;
   readonly status: number | null;
-  readonly headers: RedactedJson;
+  readonly headers: RedactedJson | null;
   readonly sent: RecordedBody;
   readonly received: RecordedBody;
 }
 
-export type KeptBody = { readonly state: "present"; readonly text: string } | { readonly state: "absent" | "unavailable" | "cut" };
+export interface RecordedObserved {
+  readonly sockets: { readonly sent: number; readonly received: number };
+  readonly excluded: number;
+  readonly closed: typeof Closed.Type;
+}
+
+export type KeptBody = { readonly state: "complete" | "cut"; readonly text: string } | { readonly state: WithheldState };
 
 export interface CaptureEntry {
   readonly at: number;
@@ -81,6 +98,8 @@ export interface Recording {
   readonly id: string;
   readonly action: (action: RecordedAction) => Effect.Effect<void, CaptureLost>;
   readonly request: (request: RecordedRequest) => Effect.Effect<void, CaptureLost>;
+  readonly observed: (observed: RecordedObserved) => Effect.Effect<void, CaptureLost>;
+  readonly stopped: Effect.Effect<void>;
   readonly end: Effect.Effect<void, CaptureLost>;
 }
 
@@ -131,11 +150,11 @@ const actionDetail = (action: RecordedAction) => {
 
 const sizeOf = (text: string) => Buffer.byteLength(text);
 
-const bodySize = (body: RecordedBody) => (body.state === "present" ? sizeOf(body.text) : 0);
+const bodySize = (body: RecordedBody) => ("text" in body ? sizeOf(body.text) : 0);
 
 type Written = { readonly state: KeptBody["state"]; readonly text: string | null };
 
-const whole = (body: RecordedBody): Written => ({ state: body.state, text: body.state === "present" ? body.text : null });
+const whole = (body: RecordedBody): Written => ({ state: body.state, text: "text" in body ? body.text : null });
 
 const refusedBy = (error: unknown): CaptureCause | undefined => {
   if (error instanceof CaptureLost) return error.cause === "diskFull" ? "diskFull" : "unreadable";
@@ -145,22 +164,40 @@ const refusedBy = (error: unknown): CaptureCause | undefined => {
   return undefined;
 };
 
+const BodyState = Schema.Union([Schema.Literals(["complete", "cut"]), WithheldState]);
+
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+const RequestDetail = Schema.Struct({
+  reference: Count,
+  evidence: Evidence,
+  positions: Schema.optionalKey(Count),
+  method: Schema.String,
+  address: Schema.NullOr(Schema.String),
+  status: Schema.NullOr(Schema.Number),
+  headers: Schema.Unknown,
+});
+
+const ObservedDetail = Schema.Struct({ sockets: Schema.Struct({ sent: Count, received: Count }), excluded: Count, closed: Closed });
+
+const details: { readonly [kind: string]: (detail: unknown) => unknown } = { request: Schema.decodeUnknownSync(RequestDetail), observed: Schema.decodeUnknownSync(ObservedDetail) };
+
 const EntryRow = Schema.Struct({
   at: Schema.Number,
   kind: Schema.String,
   detail: Schema.fromJsonString(Schema.Unknown),
-  sentState: Schema.NullOr(Schema.Literals(["present", "absent", "unavailable", "cut"])),
+  sentState: Schema.NullOr(BodyState),
   sent: Schema.NullOr(Schema.String),
-  receivedState: Schema.NullOr(Schema.Literals(["present", "absent", "unavailable", "cut"])),
+  receivedState: Schema.NullOr(BodyState),
   received: Schema.NullOr(Schema.String),
 });
 const decodeEntry = Schema.decodeUnknownSync(EntryRow);
 
-const kept = (state: KeptBody["state"], text: string | null): KeptBody => (state === "present" ? { state, text: text ?? "" } : { state });
+const kept = (state: KeptBody["state"], text: string | null): KeptBody => (state === "complete" || state === "cut" ? { state, text: text ?? "" } : { state });
 
 const entryOf = (row: object): CaptureEntry => {
   const { at, kind, detail, sentState, sent, receivedState, received } = decodeEntry(row);
-  return { at, kind, detail, ...(sentState === null ? {} : { sent: kept(sentState, sent) }), ...(receivedState === null ? {} : { received: kept(receivedState, received) }) };
+  return { at, kind, detail: details[kind]?.(detail) ?? detail, ...(sentState === null ? {} : { sent: kept(sentState, sent) }), ...(receivedState === null ? {} : { received: kept(receivedState, received) }) };
 };
 
 export const makeCaptures = (options: CaptureOptions) =>
@@ -298,7 +335,7 @@ export const makeCaptures = (options: CaptureOptions) =>
             if (cost > room.left) return Effect.sync(() => void uncounted++);
             const placed = (body: RecordedBody): Written => {
               const size = bodySize(body);
-              if (captureLimits.capture - room.left + cost + size > captureLimits.bodies) return body.state === "present" ? { state: "cut", text: null } : whole(body);
+              if (captureLimits.capture - room.left + cost + size > captureLimits.bodies) return "text" in body ? { state: "cut", text: null } : whole(body);
               cost += size;
               return whole(body);
             };
@@ -308,14 +345,19 @@ export const makeCaptures = (options: CaptureOptions) =>
             return written(cost, Effect.andThen(insert, sql`UPDATE capture SET bytes = bytes + ${cost} WHERE id = ${id}`));
           });
 
+        const stopped = yield* Latch.make(false);
+        yield* Scope.addFinalizer(own, stopped.open);
         const opened = yield* Clock.currentTimeMillis;
         yield* inTurn(written(captureLimits.row, sql`INSERT INTO capture (id, opened, bytes) VALUES (${id}, ${opened}, ${captureLimits.row})`));
 
         return {
           id,
           action: (action) => Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, action.kind, actionDetail(action)))),
-          request: ({ method, address, status, headers, sent, received }) =>
-            Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, "request", JSON.stringify({ method, address, status, headers }), { sent, received }))),
+          request: ({ sent, received, reference, evidence, positions, method, address, status, headers }) =>
+            Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, "request", JSON.stringify({ reference, evidence, positions, method, address, status, headers }), { sent, received }))),
+          observed: ({ sockets: { sent, received }, excluded, closed }) =>
+            Effect.flatMap(Clock.currentTimeMillis, (at) => inTurn(entry(at, "observed", JSON.stringify({ sockets: { sent, received }, excluded, closed })))),
+          stopped: stopped.await,
           end: Effect.flatMap(Clock.currentTimeMillis, (at) =>
             Effect.andThen(
               inTurn(Effect.andThen(written(0, sql`UPDATE capture SET ended = ${at}, uncounted = ${uncounted} WHERE id = ${id}`), Effect.sync(() => void (ended = true)))),

@@ -8,6 +8,7 @@
     "test": "bun test --timeout 60000"
   },
   "exports": {
+    "./authoring/recorder": "./authoring/recorder.ts",
     "./display": "./display.ts",
     "./errors": "./errors.ts",
     "./executor": "./executor.ts",
