@@ -7,6 +7,10 @@ export const journalFile = (installation: string) => path.join(installation, "st
 
 export const settingsFile = (installation: string) => path.join(installation, "storage", "settings.sqlite");
 
+export const registrationsFile = (installation: string) => path.join(installation, "storage", "registrations.sqlite");
+
+export const registrationsMarker = (installation: string) => path.join(installation, "registrations");
+
 export const mirrorLayout = (installation: string) => {
   const root = path.join(installation, "mirror");
   return {

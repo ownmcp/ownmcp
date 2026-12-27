@@ -22,7 +22,7 @@ import { ClientConfigurator, type Configurator, leftBecause, programFor } from "
 import { installedClients } from "./clients/detect.ts";
 import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
-import { readingWrites } from "./policy.ts";
+import { hasDesktopControl, readingWrites } from "./policy.ts";
 import { exportSettings, importSettings } from "./portable-settings.ts";
 import { type ActionCaller, actionCaller, desktop, type Entries, opensNothing, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
@@ -101,6 +101,8 @@ const attemptedBy = Principal.use((principal): Effect.Effect<AttemptedBy> => {
       return Effect.map(CallerFace, (face) => ({ kind: "owner", face }));
     case "Profile":
       return Effect.succeed({ kind: "assistant", profile: principal.profile });
+    case "Registration":
+      return Effect.succeed({ kind: "registration", issuer: principal.issuer, clientId: principal.clientId });
   }
 });
 
@@ -114,27 +116,34 @@ const managedOf = ({ state, reason }: Extract<Connected | Disconnected, { readon
 
 const distinct = (ids: ReadonlyArray<string>) => new Set(ids).size;
 
-const groupFor = (principal: ActionCaller, selected: string | undefined): Effect.Effect<{ readonly id: string; readonly given: boolean }, CatalogError> => {
-  switch (principal._tag) {
-    case "Owner":
-      return Effect.succeed({ id: selected ?? defaultProfile, given: selected !== undefined });
-    case "Profile":
-      return selected === undefined || selected === principal.profile
-        ? Effect.succeed({ id: principal.profile, given: false })
-        : Effect.fail({ _tag: "InputInvalid", details: [{ origin: "core", text: "An MCP client reads the group of its own profile only." }], paths: ["/effectiveFor/profile"] });
-  }
-};
-
-const groupEffective = (selected: string | undefined) =>
+const profileGroup = (id: string, given: boolean) =>
   Effect.gen(function* () {
-    const { id, given } = yield* groupFor(yield* Principal, selected);
     const profiles = yield* Profiles;
     const profile = yield* profiles.find(id);
     if (Option.isNone(profile)) {
       return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }], paths: given ? ["/effectiveFor/profile"] : [] });
     }
-    return profile.value.desktopControl ? { state: "available" as const } : { state: "blocked" as const, source: "group_off" as const };
+    return profile.value.desktopControl;
   });
+
+const ownGroupOnly: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "An MCP client reads the group of its own profile only." }], paths: ["/effectiveFor/profile"] };
+
+const groupOf = (caller: ActionCaller, selected: string | undefined): Effect.Effect<boolean, CatalogError> => {
+  switch (caller._tag) {
+    case "Owner":
+      return profileGroup(selected ?? defaultProfile, selected !== undefined);
+    case "Profile":
+      return selected === undefined || selected === caller.profile ? profileGroup(caller.profile, false) : Effect.fail(ownGroupOnly);
+    case "Registration":
+      return selected === undefined ? hasDesktopControl(caller) : Effect.fail(ownGroupOnly);
+  }
+};
+
+const groupEffective = (selected: string | undefined) =>
+  Effect.map(
+    Effect.flatMap(Principal, (caller) => groupOf(caller, selected)),
+    (isOn) => (isOn ? { state: "available" as const } : { state: "blocked" as const, source: "group_off" as const }),
+  );
 
 const unknownAt = (principal: GrantPrincipal): string => {
   switch (principal.entry) {
@@ -179,14 +188,21 @@ const handlers = {
     Effect.gen(function* () {
       const profiles = yield* Profiles;
       const caller = yield* Principal;
-      if (caller._tag !== "Owner") return { profiles: Option.toArray(yield* profiles.find(caller.profile)).map(({ answeredAt: _answeredAt, ...profile }) => profile) };
-      const programsOf = yield* profiles.programsOf;
-      return {
-        profiles: (yield* profiles.all).map((profile) => {
-          const programs = programsOf(profile.id);
-          return programs.length === 0 ? profile : { ...profile, programs };
-        }),
-      };
+      switch (caller._tag) {
+        case "Registration":
+          return { profiles: [] };
+        case "Profile":
+          return { profiles: Option.toArray(yield* profiles.find(caller.profile)).map(({ answeredAt: _answeredAt, ...profile }) => profile) };
+        case "Owner": {
+          const programsOf = yield* profiles.programsOf;
+          return {
+            profiles: (yield* profiles.all).map((profile) => {
+              const programs = programsOf(profile.id);
+              return programs.length === 0 ? profile : { ...profile, programs };
+            }),
+          };
+        }
+      }
     }),
   "client group": ({ id, desktopControl }) =>
     recorded(

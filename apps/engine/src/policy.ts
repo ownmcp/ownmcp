@@ -1,12 +1,13 @@
-import type { Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import type { Grant } from "@ownmcp/contracts/grant";
 import type { LookupFailure } from "@ownmcp/core/attempt";
 import { region } from "@ownmcp/core/dispatcher";
 import { type Authorities, type CurrentTool, type Fenced, grantDenied, type GrantDenied, idOf, managesAccount, owner, type Principal, profileOf, registrationOf, scopeOf } from "@ownmcp/core/grant";
-import { Effect, Result } from "effect";
+import { Effect, Option, Result } from "effect";
 import { inventory } from "./accounts.ts";
 import { Accounts, PlatformTools, type Written, WrittenTools } from "./admission.ts";
 import { AuthorityGate } from "./gate.ts";
-import { type Caller, type Connection, Profiles, stdio } from "./profiles.ts";
+import { type Assistant, type Caller, type Connection, Profiles, stdio } from "./profiles.ts";
+import { Registrations } from "./registrations.ts";
 
 type Granted = Exclude<Principal, { readonly _tag: "owner" }>;
 
@@ -26,14 +27,36 @@ export const principalFor = (caller: Caller): Result.Result<Principal, GrantDeni
   }
 };
 
-const grantHolder = (acting: Granted): GrantPrincipal => {
-  switch (acting._tag) {
-    case "desktop":
-      return { entry: "desktop" };
-    case "profile":
-      return stdio(acting.profile);
-    case "registration":
-      return { entry: "tailscale", issuer: acting.issuer, clientId: acting.clientId };
+const grants = Effect.gen(function* () {
+  const profiles = yield* Profiles;
+  const registrations = yield* Registrations;
+  return (acting: Granted): Effect.Effect<Grant> => {
+    switch (acting._tag) {
+      case "desktop":
+        return profiles.grant({ entry: "desktop" });
+      case "profile":
+        return profiles.grant(stdio(acting.profile));
+      case "registration":
+        return registrations.grant(acting);
+    }
+  };
+});
+
+export const grantOf = (caller: Assistant): Effect.Effect<Grant> => {
+  switch (caller._tag) {
+    case "Profile":
+      return Profiles.use(({ grant }) => grant(stdio(caller.profile)));
+    case "Registration":
+      return Registrations.use(({ grant }) => grant(caller));
+  }
+};
+
+export const hasDesktopControl = (caller: Assistant): Effect.Effect<boolean> => {
+  switch (caller._tag) {
+    case "Profile":
+      return Profiles.use(({ find }) => Effect.map(find(caller.profile), Option.exists(({ desktopControl }) => desktopControl)));
+    case "Registration":
+      return Registrations.use(({ find }) => Effect.map(find(caller), Option.exists(({ desktopControl }) => desktopControl)));
   }
 };
 
@@ -55,13 +78,13 @@ const fencedOver = (caller: Caller, over: Effect.Effect<Held, never, Accounts | 
     const principal = principalFor(caller);
     if (Result.isFailure(principal)) return refused;
     const gate = yield* AuthorityGate;
-    const profiles = yield* Profiles;
+    const grantFor = yield* grants;
     const held = Effect.provideContext(over, yield* Effect.context<Accounts | PlatformTools>());
     const acting = principal.success;
     const read: Effect.Effect<Authorities> =
       acting._tag === "owner"
         ? Effect.map(held, (current) => ({ ...current, principal: acting }))
-        : Effect.map(Effect.all({ grant: profiles.grant(grantHolder(acting)), current: held }), ({ grant, current }) => ({ ...current, principal: acting, grant }));
+        : Effect.map(Effect.all({ grant: grantFor(acting), current: held }), ({ grant, current }) => ({ ...current, principal: acting, grant }));
     return region(gate.holding, read);
   });
 

@@ -226,7 +226,7 @@ const reasonOf = (file: string, cause: unknown): Effect.Effect<CheckedStore["rea
   return Effect.map(creationLimitOf(file, cause), (limit) => (limit === undefined ? null : "storage_full"));
 };
 
-const opensLater = (file: string, cause: unknown) => {
+export const opensLater = (file: string, cause: unknown) => {
   if (cause === undefined) return Effect.succeed(false);
   if (isStoreMissing(cause)) return Effect.succeed(identityOf(file)._tag !== "Absent");
   return cause instanceof Lock || isStorageFull(cause) || cannotOpen(cause) ? Effect.succeed(true) : Effect.map(creationLimitOf(file, cause), (limit) => limit !== undefined);

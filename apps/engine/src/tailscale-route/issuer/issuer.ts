@@ -1,0 +1,232 @@
+import path from "node:path";
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { Grant, Registration } from "@ownmcp/contracts/grant";
+import { classOf } from "@ownmcp/core/log";
+import { fullOf } from "@ownmcp/mirror/storage-authority";
+import { StoreRefused } from "@ownmcp/mirror/store";
+import { Cause, Clock, Context, Data, Effect, Equal, Exit, Layer, Option, Scope, Semaphore } from "effect";
+import { type SqlClient, SqlError } from "effect/sql";
+import { type BuiltServices, described, type MirrorPlace, storeLockedBy } from "../../daemon.ts";
+import { registrationsFile } from "../../mirror-layout.ts";
+import { opensLater } from "../../platform.ts";
+import type { Bearer } from "../registries.ts";
+import * as rows from "./rows.ts";
+import { type IssuerPlace, openedStore } from "./store.ts";
+
+export type AccessEnd = { readonly registration: Registration; readonly ended: "token" | "family" | "registration" };
+
+export type OnEnd = (end: AccessEnd) => Effect.Effect<void>;
+
+export class IssuerUnavailable extends Data.TaggedError("IssuerUnavailable")<{ readonly refusal: CatalogError; readonly cause?: unknown }> {}
+
+type Changed<E = never> = Effect.Effect<Option.Option<rows.Registered>, IssuerUnavailable | E>;
+
+export type Issuer = {
+  readonly provisioned: Effect.Effect<void, IssuerUnavailable>;
+  readonly onEnd: (listener: OnEnd) => Effect.Effect<void, never, Scope.Scope>;
+  readonly bind: (binding: rows.OwnerBinding) => Effect.Effect<boolean, IssuerUnavailable>;
+  readonly registered: Effect.Effect<ReadonlyArray<rows.Registered>, IssuerUnavailable>;
+  readonly find: (registration: Registration) => Changed;
+  readonly held: (registration: Registration) => Option.Option<rows.Registered>;
+  readonly register: (registration: rows.NewRegistration) => Effect.Effect<Registration, IssuerUnavailable>;
+  readonly start: (exchange: rows.Exchange) => Effect.Effect<rows.Started, IssuerUnavailable>;
+  readonly receiptOf: (code: string) => Effect.Effect<Option.Option<rows.Receipt>, IssuerUnavailable>;
+  readonly rotate: (refresh: rows.Refresh, inStep?: (rotated: rows.Rotated) => Effect.Effect<void>) => Effect.Effect<rows.Rotated, IssuerUnavailable>;
+  readonly revoke: (registration: Registration, token: string) => Effect.Effect<rows.Revoked, IssuerUnavailable>;
+  readonly close: (registration: Registration, family?: string) => Effect.Effect<boolean, IssuerUnavailable>;
+  readonly verify: (access: string) => Effect.Effect<Option.Option<Bearer>, IssuerUnavailable>;
+  readonly isCurrent: (bearer: Bearer) => boolean;
+  readonly regrant: <E>(registration: Registration, next: (saved: Grant) => Effect.Effect<Grant, E>) => Changed<E>;
+  readonly turn: (registration: Registration, switches: rows.Switches) => Changed;
+  readonly note: (registration: Registration, event: "used" | "answered") => Changed;
+  readonly remove: (registration: Registration) => Changed;
+};
+
+type Change<A, E> = (sql: SqlClient.SqlClient, now: number) => Effect.Effect<A, E>;
+
+type State = { readonly _tag: "Unprovisioned" } | { readonly _tag: "Closed"; readonly cause: unknown } | { readonly _tag: "Open"; readonly sql: SqlClient.SqlClient };
+
+const closedBy = (cause: unknown) => new IssuerUnavailable({ refusal: storeLockedBy(cause), cause });
+
+const outcomeUnknown: CatalogError = { _tag: "OutcomeUnknown" };
+
+const notSaved: CatalogError = { _tag: "NotSaved" };
+
+const neverProvisioned = new StoreRefused({ reason: "StoreMissing", detail: "no store of the registrations was made yet" });
+
+const endsBetween = (before: rows.Memory, after: rows.Memory, now: number): ReadonlyArray<AccessEnd> =>
+  [...before.registered.values()].flatMap((held): ReadonlyArray<AccessEnd> => {
+    const { registration } = held;
+    const next = after.registered.get(registration.clientId);
+    if (next === undefined || (next.fenced && !held.fenced)) return [{ registration, ended: "registration" }];
+    if (held.family !== undefined && next.family !== held.family) return [{ registration, ended: "family" }];
+    const hasLost = [...before.bearers.values()].some((bearer) => rows.isSame(bearer.registration, registration) && bearer.expiresAt > now && !after.bearers.has(bearer.token));
+    return hasLost ? [{ registration, ended: "token" }] : [];
+  });
+
+const heldIn = ({ registered }: rows.Memory, registration: Registration) => Option.filter(Option.fromUndefinedOr(registered.get(registration.clientId)), (held) => rows.isSame(held.registration, registration));
+
+export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.Effect<Issuer, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const lifetime = yield* Effect.scope;
+    const clock = yield* Clock.Clock;
+    const lock = Semaphore.makeUnsafe(1);
+    const listeners = new Set<OnEnd>();
+    let state: State = { _tag: "Unprovisioned" };
+    let last = rows.nothingHeld;
+    let memory: rows.Memory | undefined = last;
+    let owner: rows.OwnerBinding | undefined;
+    let isCompared = false;
+    let attempts = 0;
+    let attemptsAtArrival = 0;
+
+    const alone = <A, E>(step: Effect.Effect<A, E>) =>
+      Effect.suspend(() => {
+        const arrived = attempts;
+        const entered = Effect.suspend(() => {
+          attemptsAtArrival = arrived;
+          return step;
+        });
+        return lock.withPermit(Effect.uninterruptible(entered));
+      });
+
+    const told = (end: AccessEnd) =>
+      Effect.forEach([...listeners], (listener) => Effect.catchCause(listener(end), (cause) => Effect.logError(`The end of an access was not carried out: ${classOf(Cause.squash(cause))}`)), { discard: true });
+
+    const reread = (sql: SqlClient.SqlClient) =>
+      Effect.gen(function* () {
+        const read = yield* Effect.onError(Effect.mapError(rows.readMemory(sql), closedBy), () => Effect.sync(() => void (memory = undefined)));
+        const ends = endsBetween(last, read, clock.currentTimeMillisUnsafe());
+        memory = read;
+        last = read;
+        yield* Effect.forEach(ends, told, { discard: true });
+        return read;
+      });
+
+    const opening = (provisioning: boolean) =>
+      Effect.gen(function* () {
+        if (state._tag === "Open") return;
+        const scope = yield* Scope.fork(lifetime);
+        const opened = yield* Effect.exit(Scope.provide(openedStore(place, services, provisioning), scope));
+        attempts += 1;
+        if (Exit.isSuccess(opened) && Option.isSome(opened.value)) {
+          state = { _tag: "Open", sql: opened.value.value };
+          yield* reread(opened.value.value);
+          return;
+        }
+        yield* Scope.close(scope, Exit.void);
+        if (Exit.isSuccess(opened)) {
+          state = { _tag: "Unprovisioned" };
+          memory = rows.nothingHeld;
+          return;
+        }
+        const cause = Cause.squash(opened.cause);
+        state = { _tag: "Closed", cause };
+        memory = undefined;
+        return yield* closedBy(cause);
+      });
+
+    const store = Effect.gen(function* () {
+      if (state._tag === "Closed" && attempts === attemptsAtArrival && (yield* opensLater(registrationsFile(place.installation), state.cause))) yield* opening(false);
+      return yield* state._tag === "Open" ? Effect.succeed(state.sql) : Effect.fail(closedBy(state._tag === "Closed" ? state.cause : neverProvisioned));
+    });
+
+    const readIn = (sql: SqlClient.SqlClient) => Effect.suspend(() => (memory === undefined ? reread(sql) : Effect.succeed(memory)));
+
+    const written = <A, E>(sql: SqlClient.SqlClient, change: Change<A, E>) =>
+      Effect.gen(function* () {
+        yield* readIn(sql);
+        let isWritten = false;
+        const changed = Effect.tap(change(sql, clock.currentTimeMillisUnsafe()), () => Effect.sync(() => void (isWritten = true)));
+        const committed = yield* Effect.exit(sql.withTransaction(changed));
+        const read = yield* Effect.exit(reread(sql));
+        const refusalOf = (cause: unknown) => (isWritten ? outcomeUnknown : (fullOf("the registrations", path.dirname(registrationsFile(place.installation)), cause) ?? notSaved));
+        const result = yield* Effect.catchIf(committed, SqlError.isSqlError, (cause) => Effect.fail(new IssuerUnavailable({ refusal: refusalOf(cause), cause })));
+        return { result, read };
+      });
+
+    const compared = (sql: SqlClient.SqlClient) =>
+      Effect.gen(function* () {
+        if (isCompared) return false;
+        const binding = owner;
+        if (binding === undefined) return yield* closedBy(undefined);
+        const { result } = yield* written(sql, (within) => rows.bind(within, binding));
+        isCompared = true;
+        return result;
+      });
+
+    const ready = Effect.tap(store, compared);
+
+    const open = Effect.tap(store, (sql) => Effect.exit(compared(sql)));
+
+    const settled = Effect.gen(function* () {
+      const sql = yield* Effect.exit(open);
+      const held: rows.Memory = memory ?? (yield* Effect.flatMap(sql, readIn));
+      return { sql, held };
+    });
+
+    const current = Effect.suspend(() => (memory === undefined ? alone(Effect.map(settled, ({ held }) => held)) : Effect.succeed(memory)));
+
+    const admitted = Effect.suspend(() => (memory === undefined || !isCompared ? alone(Effect.flatMap(ready, readIn)) : Effect.succeed(memory)));
+
+    const requested = <A, E>(change: Change<A, E>) => Effect.map(Effect.flatMap(ready, (sql) => written(sql, change)), ({ result }) => result);
+
+    const altered = <E>(registration: Registration, isOpen: (held: rows.Registered) => boolean, change: (sql: SqlClient.SqlClient, held: rows.Registered, now: number) => Effect.Effect<unknown, E>) =>
+      alone(
+        Effect.gen(function* () {
+          const { sql, held } = yield* settled;
+          const before = Option.filter(heldIn(held, registration), isOpen);
+          if (Option.isNone(before)) return Option.none();
+          const { read } = yield* written(yield* sql, (within, now) => change(within, before.value, now));
+          return heldIn(yield* Effect.mapError(read, ({ cause }) => new IssuerUnavailable({ refusal: outcomeUnknown, cause })), registration);
+        }),
+      );
+
+    const hasRights = ({ fenced, rights }: rows.Registered) => !fenced && rights !== undefined;
+
+    const issuer: Issuer = {
+      provisioned: alone(Effect.asVoid(Effect.andThen(opening(true), open))),
+      onEnd: (listener) => Effect.acquireRelease(Effect.sync(() => void listeners.add(listener)), () => Effect.sync(() => void listeners.delete(listener))),
+      bind: (binding) =>
+        alone(
+          Effect.suspend(() => {
+            isCompared &&= Equal.equals(owner, binding);
+            owner = binding;
+            return Effect.flatMap(store, compared);
+          }),
+        ),
+      registered: Effect.map(current, ({ registered }) => [...registered.values()]),
+      find: (registration) => Effect.map(current, (held) => heldIn(held, registration)),
+      held: (registration) => (memory === undefined ? Option.none() : heldIn(memory, registration)),
+      register: (registration) => Effect.flatMap(alone(requested((sql, now) => rows.register(sql, registration, now))), Option.match({ onNone: () => Effect.fail(closedBy(undefined)), onSome: Effect.succeed })),
+      start: (exchange) => alone(requested((sql, now) => rows.start(sql, exchange, now))),
+      receiptOf: (code) => alone(Effect.flatMap(ready, (sql) => Effect.mapError(rows.receiptOf(sql, code, clock.currentTimeMillisUnsafe()), closedBy))),
+      rotate: (refresh, inStep = () => Effect.void) =>
+        alone(Effect.tap(requested((sql, now) => rows.rotate(sql, refresh, now)), inStep)),
+      revoke: (registration, token) => alone(requested((sql) => rows.revoke(sql, registration, token))),
+      close: (registration, family) => alone(Effect.map(Effect.flatMap(open, (sql) => written(sql, (within) => rows.close(within, registration, family))), ({ result }) => result)),
+      verify: (access) => Effect.map(admitted, ({ bearers }) => Option.filter(Option.fromUndefinedOr(bearers.get(rows.digestOf(access))), issuer.isCurrent)),
+      isCurrent: ({ registration, family, generation, token }) => {
+        const held = memory?.bearers.get(token);
+        return isCompared && held !== undefined && rows.isSame(held.registration, registration) && held.family === family && held.generation === generation && clock.currentTimeMillisUnsafe() < held.expiresAt;
+      },
+      regrant: (registration, next) => altered(registration, hasRights, (sql, { rights }) => (rights === undefined ? Effect.void : Effect.flatMap(next(rights.grant), (grant) => rows.regrant(sql, registration, grant)))),
+      turn: (registration, switches) => altered(registration, hasRights, (sql) => rows.turn(sql, registration, switches)),
+      note: (registration, event) => altered(registration, () => true, (sql, _, now) => rows.note(sql, registration, event, now)),
+      remove: (registration) =>
+        alone(
+          Effect.gen(function* () {
+            const { sql, held } = yield* settled;
+            const before = Option.filter(heldIn(held, registration), ({ rights }) => rights !== undefined);
+            if (Option.isSome(before)) yield* written(yield* sql, (within) => rows.remove(within, registration));
+            return before;
+          }),
+        ),
+    };
+    yield* Effect.catch(alone(opening(false)), ({ cause }) => Effect.logWarning(`The registrations of the private network route cannot be read, so the route stays closed: ${described(cause)}.`));
+    return issuer;
+  });
+
+export class IssuerStore extends Context.Service<IssuerStore, Issuer>()("ownmcp/engine/IssuerStore") {}
+
+export const layerIssuer = (place: MirrorPlace) => Layer.effect(IssuerStore)(makeIssuer(place, Layer.build(place.journalServices)));

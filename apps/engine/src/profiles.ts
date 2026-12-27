@@ -58,6 +58,8 @@ type Held = {
 
 export const stdio = (profile: string): GrantPrincipal => ({ entry: "stdio", profile });
 
+export const tailscale = ({ issuer, clientId }: Registration): GrantPrincipal => ({ entry: "tailscale", issuer, clientId });
+
 export const closedGrant = (principal: GrantPrincipal): Grant => ({ principal, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [] });
 
 export const freshGrant = (principal: GrantPrincipal): Grant => ({ principal, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] });
@@ -305,13 +307,13 @@ const encodeGrant = Schema.encodeSync(Schema.toCodecJson(Grant));
 
 export const revisionOf = (grant: Grant) => createHash("sha256").update(JSON.stringify(encodeGrant(grant))).digest("base64url");
 
-const accessOf = (grant: Grant): GrantAccess => ({ grant, revision: revisionOf(grant) });
+export const accessOf = (grant: Grant): GrantAccess => ({ grant, revision: revisionOf(grant) });
 
 const conflict: CatalogError = { _tag: "SettingsConflict", read: "client access" };
 
 const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }] });
 
-const unknownPrincipal = (principal: GrantPrincipal): CatalogError => {
+export const unknownPrincipal = (principal: GrantPrincipal): CatalogError => {
   switch (principal.entry) {
     case "stdio":
       return unknownProfile(principal.profile);
@@ -332,13 +334,26 @@ const newToolsUnnamed = (integrations: ReadonlyArray<string>): CatalogError => (
   paths: ["/grant/newTools"],
 });
 
+export const regrantOf = (saved: Grant, request: GrantSave, inventory: Effect.Effect<Inventory, CatalogError>): Effect.Effect<Grant, CatalogError> =>
+  Effect.gen(function* () {
+    const { entries } = request.grant;
+    if (firstOfEach(entries).length < entries.length) return yield* Effect.fail(twoEntries);
+    if (revisionOf(saved) !== request.expectedRevision) return yield* Effect.fail(conflict);
+    const current = yield* inventory;
+    const next = committed(saved, request, current);
+    const unnamed = unnamedIn(saved, next, current.uninstalled);
+    return unnamed.length > 0 ? yield* Effect.fail(newToolsUnnamed(unnamed)) : next;
+  });
+
 const unsaved: CatalogError = { _tag: "NotSaved" };
 
 const endedMeanwhile: CatalogError = { _tag: "ConnectionEnded" };
 
-export type ActionCaller = { readonly _tag: "Owner" } | { readonly _tag: "Profile"; readonly profile: string };
+export type Assistant = { readonly _tag: "Profile"; readonly profile: string } | ({ readonly _tag: "Registration" } & Registration);
 
-export type Caller = ActionCaller | { readonly _tag: "Desktop" } | ({ readonly _tag: "Registration" } & Registration);
+export type ActionCaller = { readonly _tag: "Owner" } | Assistant;
+
+export type Caller = ActionCaller | { readonly _tag: "Desktop" };
 
 export class Principal extends Context.Service<Principal, ActionCaller>()("ownmcp/engine/Principal") {}
 
@@ -350,7 +365,7 @@ export const desktop: Caller = { _tag: "Desktop" };
 
 export const actingAs = (profile: string): ActionCaller => ({ _tag: "Profile", profile });
 
-const isActionCaller = (caller: Caller): caller is ActionCaller => caller._tag === "Owner" || caller._tag === "Profile";
+const isActionCaller = (caller: Caller): caller is ActionCaller => caller._tag === "Owner" || caller._tag === "Profile" || caller._tag === "Registration";
 
 export const actionCaller = Principal.use((caller: Caller) => (isActionCaller(caller) ? Effect.succeed(caller) : Effect.fail(grantDenied)));
 
@@ -530,17 +545,9 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
     save: (request, inventory) =>
       gate.changing(
         commit((state) => {
-          const { principal, entries } = request.grant;
+          const { principal } = request.grant;
           if (!admits(state, principal)) return Effect.fail(unknownPrincipal(principal));
-          if (firstOfEach(entries).length < entries.length) return Effect.fail(twoEntries);
-          const saved = grantOf(state, principal) ?? closedGrant(principal);
-          if (revisionOf(saved) !== request.expectedRevision) return Effect.fail(conflict);
-          return Effect.flatMap(inventory, (current) => {
-            const next = committed(saved, request, current);
-            const unnamed = unnamedIn(saved, next, current.uninstalled);
-            if (unnamed.length > 0) return Effect.fail(newToolsUnnamed(unnamed));
-            return Effect.succeed([accessOf(next), { ...state, grants: [...state.grants.filter((other) => !holds(other, principal)), next] }] as const);
-          });
+          return Effect.map(regrantOf(grantOf(state, principal) ?? closedGrant(principal), request, inventory), (next) => [accessOf(next), { ...state, grants: [...state.grants.filter((other) => !holds(other, principal)), next] }] as const);
         }),
       ),
   };

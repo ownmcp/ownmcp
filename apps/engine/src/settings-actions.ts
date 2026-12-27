@@ -1,6 +1,6 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { ActivityList, LimitChange, LimitSet, LimitShown, ScheduleChange, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
-import { grantDenied, managesAccount, type Resource } from "@ownmcp/core/grant";
+import { grantDenied, managesAccount, registrationOf, type Resource, scopeOf } from "@ownmcp/core/grant";
 import { admit, type Classes, type OutsideSchedule, type Open, type Rule, type Schedule, windows } from "@ownmcp/core/schedule";
 import { type Actor, localOwner, type Off } from "@ownmcp/core/schedule-store";
 import { dataVersion, offsetAt, offsetChanges, supportedRange, type TimeOutOfRange, type TimeZone } from "@ownmcp/core/time";
@@ -8,7 +8,8 @@ import { Clock, DateTime, Effect, Option, Result } from "effect";
 import type { SqlError } from "effect/sql";
 import { accountsRead } from "./accounts.ts";
 import { Accounts } from "./admission.ts";
-import { Principal, Profiles, stdio } from "./profiles.ts";
+import { grantOf, hasDesktopControl } from "./policy.ts";
+import { type Assistant, Principal } from "./profiles.ts";
 import { SettingsStores, type Stores } from "./settings.ts";
 
 export const unknownAccount = (account: string, path = "/account"): CatalogError => ({
@@ -17,6 +18,15 @@ export const unknownAccount = (account: string, path = "/account"): CatalogError
   paths: [path],
 });
 
+const actorOf = (caller: Assistant): Effect.Effect<Actor, CatalogError> => {
+  switch (caller._tag) {
+    case "Profile":
+      return Effect.succeed({ principal: caller.profile, entry: "stdio" });
+    case "Registration":
+      return Effect.map(Effect.fromResult(registrationOf(caller)), (registration) => ({ principal: scopeOf(registration), entry: "tailscale" }));
+  }
+};
+
 export const authorizedAmong = <E>(resources: Effect.Effect<ReadonlyArray<Resource>, E>, account: string) =>
   Effect.gen(function* () {
     const principal = yield* Principal;
@@ -24,12 +34,8 @@ export const authorizedAmong = <E>(resources: Effect.Effect<ReadonlyArray<Resour
       if (!(yield* resources).some((held) => held.kind === "account" && held.account === account)) return yield* Effect.fail(unknownAccount(account));
       return localOwner;
     }
-    const profiles = yield* Profiles;
-    const profile = yield* profiles.find(principal.profile);
-    const grant = yield* profiles.grant(stdio(principal.profile));
-    if (Option.isNone(profile) || !profile.value.desktopControl || !managesAccount(grant, yield* resources, account)) return yield* Effect.fail(grantDenied);
-    const client: Actor = { principal: principal.profile, entry: "stdio" };
-    return client;
+    if (!(yield* hasDesktopControl(principal)) || !managesAccount(yield* grantOf(principal), yield* resources, account)) return yield* Effect.fail(grantDenied);
+    return yield* actorOf(principal);
   });
 
 const authorized = (account: string) =>
