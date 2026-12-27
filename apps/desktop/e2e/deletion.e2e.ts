@@ -309,9 +309,11 @@ test.describe("one click", () => {
       await set(page, { recorded, holding: ["account delete-data"], deletion: { state: "deleting", classes: [part("browser"), part("mirror", "locked"), { name: "capture", result: "erased" }] } });
       await confirm.click();
       await expect(data).toContainText(parts.map((label) => `${label}Deleting`).join(""));
+      await expect(data.getByText("Recordings", { exact: true })).toHaveCount(recorded.length);
       await release(page);
       await expect(use).toContainText("Your keyring is locked");
       await expect(data).toContainText(parts.map((label) => `${label}${label === "Saved messages and profiles" ? "Still on this device" : "Deleted"}`).join(""));
+      await expect(data.getByText("Recordings", { exact: true })).toHaveCount(recorded.length);
       expect(await sent(page)).toEqual({ disconnects: [], deletions: [request] });
     });
   }
