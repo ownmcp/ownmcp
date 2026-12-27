@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-export const DataClass = Schema.Literals(["browser", "mirror"]);
+export const DataClass = Schema.Literals(["browser", "mirror", "capture"]);
 
 export type DataClass = typeof DataClass.Type;
 

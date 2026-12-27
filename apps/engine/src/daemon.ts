@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
 import { catalog, type CatalogError, type StoreName, type ToolResultError, toRefusal } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
@@ -10,6 +10,7 @@ import type { PublishedTool } from "@ownmcp/core/catalog";
 import { limitMigrations } from "@ownmcp/core/limit-store";
 import { scheduleMigrations } from "@ownmcp/core/schedule-store";
 import { type Front, openConnection, refuseConnection, useInterval } from "@ownmcp/front/server";
+import { type Captures, makeCaptures } from "@ownmcp/mirror/capture";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, isMalformed, isUnreadable, keyFor, newKeyFor, removedWith } from "@ownmcp/mirror/credential";
 import { keyringLocked, StoreLocked } from "@ownmcp/mirror/gate";
@@ -96,7 +97,7 @@ export interface MirrorPlace {
 
 export type BuiltServices = Effect.Effect<Context.Context<JournalServices>, unknown, Scope.Scope>;
 
-export type StartedMirror = { readonly _tag: "Started"; readonly fence: Fence; readonly handles: Handles; readonly storage: Storage; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
+export type StartedMirror = { readonly _tag: "Started"; readonly fence: Fence; readonly handles: Handles; readonly storage: Storage; readonly captures: Captures; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
 
 export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly cause: unknown } | StartedMirror;
 
@@ -139,12 +140,13 @@ export const reclaimSecret = Effect.map(keyFor(fenceKind.ref, "retained"), (key)
 export const storageAt = (handles: Handles, fence: Fence, installation: string) =>
   Effect.map(reclaimSecret, (secret) => makeStorage({ handles, fence, installation, layout: mirrorLayout(installation), secret }));
 
-const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Storage, installation: string, registry: AccountRegistry) =>
+const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Storage, captures: Captures, installation: string, registry: AccountRegistry) =>
   Effect.gen(function* () {
     const { directoryOf, fileOf } = mirrorLayout(installation);
     const credentials = yield* Credentials;
     const removeCredential = removedWith(credentials);
-    const { finish } = (yield* deletionsAt(installation))(handles, fence, credentials, registry);
+    const { finish } = (yield* deletionsAt(installation))(handles, fence, credentials, registry, captures);
+    yield* Effect.exit(captures.recover);
     for (const account of yield* fence.erasures) yield* Effect.exit(finish(account));
     yield* Effect.exit(makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf, fileOf, growth, removeCredential: (ref) => Effect.orDie(removeCredential(ref)) }).recovered);
     yield* Effect.exit(storage.recovered);
@@ -153,7 +155,13 @@ const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Stor
 
 const hasFence = (installation: string) => Effect.sync(() => lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined);
 
-export const hasAccounts = ({ known }: Pick<AccountRegistry, "known">) => Effect.match(known, { onFailure: () => true, onSuccess: (rows) => rows.length > 0 });
+const hasCaptures = (installation: string) => Effect.sync(() => {
+  const { captures } = mirrorLayout(installation);
+  return existsSync(captures) && readdirSync(captures, { recursive: true, withFileTypes: true }).some((entry) => entry.isFile());
+});
+
+export const hasAccounts = ({ known }: Pick<AccountRegistry, "known">, installation: string) =>
+  Effect.flatMap(Effect.match(known, { onFailure: () => true, onSuccess: (rows) => rows.length > 0 }), (held) => (held ? Effect.succeed(true) : hasCaptures(installation)));
 
 const registerMissing = storeMissing("accounts");
 
@@ -172,7 +180,7 @@ const tellingLostKeys = (acquire: ReturnType<Stores["mirror"]>): typeof acquire 
 const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltServices, check: FenceCheck | undefined) =>
   Effect.gen(function* () {
     const fresh = !(yield* hasFence(place.installation));
-    if (fresh && (yield* hasAccounts(registry))) return yield* Effect.fail(registerMissing);
+    if (fresh && (yield* hasAccounts(registry, place.installation))) return yield* Effect.fail(registerMissing);
     const services: Context.Context<MirrorServices> = Context.merge(yield* shared, yield* Layer.build(place.unicode));
     return yield* Effect.provideContext(
       Effect.gen(function* () {
@@ -184,7 +192,8 @@ const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltSer
         const growth = yield* volumeGrowth([place.installation]);
         const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: tellingLostKeys(place.stores.mirror(layout.fileOf, growth, check)) });
         const storage = yield* storageAt(handles, fence, place.installation);
-        return { _tag: "Started", fence, handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation, registry) } satisfies StartedMirror;
+        const captures = yield* makeCaptures({ directory: layout.captures, fence, growth });
+        return { _tag: "Started", fence, handles, storage, captures, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, captures, place.installation, registry) } satisfies StartedMirror;
       }),
       services,
     );
@@ -227,7 +236,7 @@ export const layerMirror = (place: MirrorPlace, check?: FenceCheck, shared: Buil
       const current = Effect.gen(function* () {
         const there = yield* Effect.exit(hasFence(place.installation));
         if (Exit.isFailure(there) || there.value) return state;
-        return state._tag === "Started" || (yield* hasAccounts(registry)) ? unavailableFor(registerMissing) : absent;
+        return state._tag === "Started" || (yield* hasAccounts(registry, place.installation)) ? unavailableFor(registerMissing) : absent;
       });
       const ensure = one.withPermits(1)(
         Effect.uninterruptible(

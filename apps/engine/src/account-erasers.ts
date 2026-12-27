@@ -4,8 +4,9 @@ import { ProfileHeld } from "@ownmcp/browser/errors";
 import { processTable } from "@ownmcp/browser/processes";
 import { accountLayout, type ProcessTable } from "@ownmcp/browser/profile";
 import type { ClassResult } from "@ownmcp/contracts/account-data";
+import type { Captures } from "@ownmcp/mirror/capture";
 import { type CredentialRef, type Credentials, removedWith } from "@ownmcp/mirror/credential";
-import { type ClassEraser, ClassErasers, ClassHeld, type ClassOutcome, heldBy, makeEraser } from "@ownmcp/mirror/erase";
+import { type ClassEraser, ClassErasers, ClassHeld, type ClassOutcome, heldBy, makeEraser, mirrorClass } from "@ownmcp/mirror/erase";
 import type { Fence } from "@ownmcp/mirror/fence";
 import { StoreLocked } from "@ownmcp/mirror/gate";
 import type { Handles } from "@ownmcp/mirror/lifetime";
@@ -18,6 +19,8 @@ import { journalFile, mirrorLayout, settingsFile } from "./mirror-layout.ts";
 import { isDisconnected } from "./publication-rule.ts";
 
 export const browserClass = "browser";
+
+export const captureClass = "capture";
 
 export const EraserTable = Context.Reference<ProcessTable>("ownmcp/engine/EraserTable", { defaultValue: () => processTable() });
 
@@ -46,6 +49,15 @@ const browserEraser = (installation: string, fence: Fence, table: ProcessTable):
   };
 };
 
+const captureEraser = (fence: Fence, captures: Captures): ClassEraser => {
+  const ownerOf = (account: string) => ({ _tag: "Account", account }) as const;
+  return {
+    name: captureClass,
+    erase: ({ account }) => Effect.mapError(captures.erase(ownerOf(account)), (error) => (error instanceof ClassHeld ? error : new ClassHeld({ cause: "fileError" }))),
+    present: ({ account }) => Effect.map(Effect.orDie(fence.capturesOf(ownerOf(account))), ({ length }) => length > 0),
+  };
+};
+
 const resultOf = (outcome: ClassOutcome): ClassResult => (outcome._tag === "Erased" ? { name: outcome.name, result: "erased" } : { name: outcome.name, result: "held", cause: outcome.cause });
 
 export const deletionsAt = (installation: string) =>
@@ -54,13 +66,13 @@ export const deletionsAt = (installation: string) =>
     const setAside = () => [...new Set([journalFile(installation), settingsFile(installation)].map((file) => path.dirname(file)))].flatMap(setAsideIn);
     const table = yield* EraserTable;
     const added = yield* ClassErasers;
-    return (handles: Handles, fence: Fence, credentials: Credentials["Service"], registry: Pick<AccountRegistry, "apply" | "known">) => {
+    return (handles: Handles, fence: Fence, credentials: Credentials["Service"], registry: Pick<AccountRegistry, "apply" | "known">, captures: Captures) => {
       const removeCredential = (ref: CredentialRef) =>
         Effect.flatMap(credentials.keyring, (keyring) => (keyring._tag === "Ready" ? removedWith(credentials)(ref) : Effect.fail(new StoreLocked({ cause: keyring.cause }))));
       const besides = (account: string) =>
         Effect.match(registry.known, { onFailure: () => () => [], onSuccess: (rows) => (rows.every((row) => row.account === account || row.held?._tag === "Erased") ? setAside : () => []) });
       const eraserOver = (pending: Fence["pending"]) =>
-        makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, besides, classes: [browserEraser(installation, fence, table), ...added] });
+        makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, besides, classes: [browserEraser(installation, fence, table), captureEraser(fence, captures), ...added] });
       const pendingOf = (account: string) => Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
       const { erase, left, names } = eraserOver(fence.pending);
       const erasedFor = (account: string, classes: ReadonlyArray<string>) =>
@@ -70,7 +82,7 @@ export const deletionsAt = (installation: string) =>
           const outcomes = yield* erase(account, takesAll ? [...new Set([...classes, ...names])] : classes);
           return outcomes.map(resultOf).filter(({ name, result }) => classes.includes(name) || result === "held");
         });
-      const isEnding = (account: string) => Effect.map(fence.selectionsOf(account), (selections) => selections.some((selection) => names.every((name) => selection.includes(name))));
+      const isEnding = (account: string) => Effect.map(fence.selectionsOf(account), (selections) => selections.some((selection) => [browserClass, mirrorClass].every((name) => selection.includes(name))));
 
       const closed = (account: string) =>
         Effect.gen(function* () {

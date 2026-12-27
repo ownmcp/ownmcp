@@ -411,7 +411,7 @@ export const makeCaptures = (options: CaptureOptions) =>
         }),
       );
 
-    const finish = alone(Effect.flatMap(fence.captures, (rows) => Effect.asVoid(Effect.result(removedRows(rows.filter(({ state }) => state === "deleting"))))));
+    const finish = alone(Effect.flatMap(fence.captures, (rows) => Effect.isSuccess(removedRows(rows.filter(({ state }) => state === "deleting")))));
 
     const recover = Effect.andThen(alone(fence.capturesAbandoned), finish);
 

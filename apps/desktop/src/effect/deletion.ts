@@ -25,7 +25,7 @@ const copy = {
   entry: "Delete data on this device",
   title: { connected: "Remove this account and delete its data?", removed: "Delete the data of this account?" },
   deleted: "Deleted",
-  deletedText: (size: string | null) => `Saved messages and profiles, and the sign-in${size === null ? "" : `: ${size} on this device`}. This cannot be undone.`,
+  deletedText: (size: string | null, recordings: boolean) => `Saved messages and profiles${recordings ? ", recordings" : ""}, and the sign-in${size === null ? "" : `: ${size} on this device`}. This cannot be undone.`,
   staysText: (site: string | null) => `Your account on ${site ?? "the site"}. OwnMCP also keeps the limits and active times of this account, a record of what was changed with it, and which assistants could use it. None of this comes back with a new sign-in.`,
   later: "Later",
   laterText: "The account leaves the list. If you sign in again, it starts as a new account. Limits already used on this site still count until they reset.",
@@ -36,7 +36,7 @@ const copy = {
   runningText: "This can take about 25 seconds. It goes on when you leave this page.",
   again: "Try again",
   data: "Data on this device",
-  parts: { mirror: "Saved messages and profiles", browser: "Sign-in and browser", other: "Other data" },
+  parts: { mirror: "Saved messages and profiles", browser: "Sign-in and browser", capture: "Recordings", other: "Other data" },
   part: { running: "Deleting", gone: "Deleted", there: "Still on this device" },
   retried: "OwnMCP also tries again by itself every 30 seconds.",
   gone: "The data of this account is deleted",
@@ -108,7 +108,7 @@ export const AccountPageMenu = <Msg>(
 export const DeletionContent = <Msg>(
   h: Html.H<Msg>,
   dialog: DialogParts,
-  { label, site, connected, bytes, waits, onDelete }: { readonly label: string; readonly site: typeof Site.Type | null; readonly connected: boolean; readonly bytes: Bytes | null; readonly waits: boolean; readonly onDelete: NoInfer<Msg> },
+  { label, site, connected, bytes, recordings, waits, onDelete }: { readonly label: string; readonly site: typeof Site.Type | null; readonly connected: boolean; readonly bytes: Bytes | null; readonly recordings: boolean; readonly waits: boolean; readonly onDelete: NoInfer<Msg> },
 ) => {
   const form = connected ? "connected" : "removed";
   const fact = (name: string, text: string) => [h.dt.class("font-medium").children(name), h.dd.class("text-muted-foreground").children(text)];
@@ -123,7 +123,7 @@ export const DeletionContent = <Msg>(
       { key: "facts", label: copy.title[form] },
       h.dl.class("grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 leading-5").children(
         ...(connected ? fact(accountCopy.ends, accountCopy.endsText) : []),
-        ...fact(copy.deleted, copy.deletedText(typeof bytes === "number" && bytes > 0 ? sizeText(bytes) : null)),
+        ...fact(copy.deleted, copy.deletedText(typeof bytes === "number" && bytes > 0 ? sizeText(bytes) : null, recordings)),
         ...fact(accountCopy.stays, copy.staysText(site?.label ?? null)),
         ...fact(copy.later, copy.laterText),
       ),
@@ -193,11 +193,11 @@ export const DeletionRow = <Msg>(h: Html.H<Msg>, seen: Seen, { waits, onAgain }:
   );
 };
 
-const partName = (name: string) => (name === "mirror" || name === "browser" ? copy.parts[name] : copy.parts.other);
+const partName = (name: string) => (name === "mirror" || name === "browser" || name === "capture" ? copy.parts[name] : copy.parts.other);
 
 export const DataParts = <Msg>(h: Html.H<Msg>, { state, deletion }: Seen) => {
   const running = deletion?.step === "deleting";
-  const known = running ? [{ name: "mirror", result: "running" }, { name: "browser", result: "running" }].map((part) => deletion.before.find(({ name, result }) => name === part.name && result === "erased") ?? part) : deletion?.step === "answered" ? deletion.classes : [];
+  const known = running ? ["mirror", "browser", ...(deletion.recordings ? ["capture"] : [])].map((name) => ({ name, result: "running" })).map((part) => deletion.before.find(({ name, result }) => name === part.name && result === "erased") ?? part) : deletion?.step === "answered" ? deletion.classes : [];
   if (known.length === 0) return null;
   const rows = messagesFirst(known);
   return h.section.key("data").attrs({ "aria-labelledby": "account-data", "data-part": "data" }).class("flex flex-col gap-2").children(

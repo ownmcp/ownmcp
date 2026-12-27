@@ -169,6 +169,8 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
       return signIn(attempt, names);
     case "account delete-data":
       return deed("Deleted", "delete", `the data of ${accountOn(names.siteOf(attempt.target))}`);
+    case "capture delete":
+      return deed("Deleted", "delete", attempt.target === null ? "the recordings of a site" : `the recordings of ${accountOn(names.siteOf(attempt.target))}`);
     case "storage reclaim":
       return deed("Cleared", "clear", "temporary files");
     case "storage renew":
@@ -182,6 +184,7 @@ const endOf = (attempt: DeviceAttempt): string | null => {
   const { action, outcome } = attempt;
   if (outcome.kind === "unknown" || (action === "client connect" && "state" in outcome && outcome.state === "unresolved")) return activityCopy.unclear;
   if (outcome.kind === "failed" || outcome.kind === "refused" || endedUnstarted(attempt)) return activityCopy.unfinished;
+  if (action === "capture delete" && outcome.kind === "returned" && outcome.state === "held") return activityCopy.unfinished;
   return ("held" in outcome && outcome.held.length > 0) || ("remaining" in outcome && outcome.remaining > 0) ? activityCopy.unfinished : null;
 };
 

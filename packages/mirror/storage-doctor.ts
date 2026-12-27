@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import { selected } from "./rotation.ts";
@@ -23,6 +23,14 @@ const isPresent = (root: string) => {
   }
 };
 
+const namesIn = (directory: string) => {
+  try {
+    return new Map(readdirSync(directory).map((name) => [name, name]));
+  } catch {
+    return new Map<string, string>();
+  }
+};
+
 const holdsSetAside = (directory: string) => {
   try {
     return setAsideIn(directory).length > 0;
@@ -42,6 +50,10 @@ export const installedRoots = (installation: string, profiles: ReadonlyArray<Acc
     for (const kind of plainKinds) {
       const root = path.join(installation, kind);
       if (isPresent(root)) roots.push({ kind, path: root });
+    }
+    for (const owned of ["account", "site"]) {
+      const root = path.join(installation, "capture", owned);
+      if (isPresent(root)) roots.push({ kind: "capture", path: root, ...(owned === "account" ? { accounts: namesIn(root) } : {}) });
     }
     if (holdsSetAside(kept)) roots.push({ kind: "kept", path: kept, holds: isSetAside });
     return roots;

@@ -13,7 +13,7 @@ import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
 import { canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
 import { CopyButton, CopyText } from "../copy.ts";
 import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, offersRetry, seenIn, stoppedLine, withActivity } from "../deletion.ts";
-import { DeleteData, Deletion, deletionOf, storedBytes } from "../deletion-run.ts";
+import { DeleteData, Deletion, deletionOf, hasRecordings, storedBytes } from "../deletion-run.ts";
 import { Hint } from "../hint.ts";
 import { AtSignIcon } from "../icons.ts";
 import { Limits } from "../limits.ts";
@@ -52,6 +52,7 @@ const AccountMessage = UiSchema.TaggedEnum({
   ClickedAgain: {},
   ReadForAgain: { found: Schema.NullOr(Found), known: Known, focused: Part },
   ChangedDeletion: { deletion: Schema.NullOr(Deletion), focused: Part },
+  Recorded: { recordings: Schema.Boolean },
   Sized: { bytes: Schema.NullOr(Bytes) },
   Dismissed: {},
   Waited: {},
@@ -81,6 +82,7 @@ const Model = Schema.Struct({
   late: Schema.Boolean,
   deletion: Schema.NullOr(Deletion),
   bytes: Schema.NullOr(Bytes),
+  recordings: Schema.Boolean,
   copied: Schema.NullOr(Schema.Boolean),
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
 });
@@ -202,7 +204,7 @@ export const AccountNoDeps = Html.component({
   message: AccountMessage,
   events: AccountEvents,
 }).make({
-  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, deletion: null, bytes: null, stores: null }),
+  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, deletion: null, bytes: null, recordings: false, stores: null }),
   update: ($, message) => {
     const { found: before, unread, refusal, pending } = $.model;
     const refocused = (focused: string | null, change: Partial<Model>) => {
@@ -250,6 +252,7 @@ export const AccountNoDeps = Html.component({
         const changed = refocused(focused, { deletion });
         return deletion?.step === "stopped" && !deletion.over ? changed.run(ReadAgain.make({ selector: $.props.selector })) : changed;
       },
+      Recorded: ({ recordings }) => $.evolve({ recordings }),
       Sized: ({ bytes }) => $.evolve({ bytes }),
       Dismissed: () => $.evolve({}).emit(AccountEvents.Dismissed()),
       Waited: () => $.evolve({ late: true }),
@@ -272,6 +275,7 @@ export const AccountNoDeps = Html.component({
     Subscription.make("stores", Stream.map(sharedStores, ({ stores }) => AccountMessage.SawStores({ stores, focused: focusedPart() }))),
     Subscription.make(`deletion ${selector}`, Stream.map(deletionOf(selector), (deletion) => AccountMessage.ChangedDeletion({ deletion, focused: focusedPart() }))),
     ...(asking && entry !== "remove" ? [Subscription.make(`size ${selector}`, Stream.map(Stream.fromEffect(storedBytes(selector)), (bytes) => AccountMessage.Sized({ bytes })))] : []),
+    ...(asking && entry !== "remove" ? [Subscription.make(`recordings ${selector}`, Stream.map(Stream.fromEffect(hasRecordings(selector)), (recordings) => AccountMessage.Recorded({ recordings })))] : []),
     Subscription.make(
       `account ${selector}`,
       Stream.map(knowns, (known) => messageOf(known, selector)),
@@ -280,7 +284,7 @@ export const AccountNoDeps = Html.component({
     ...(pending === "disconnect" && !late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
   ],
   view: (h, model) => {
-    const { found, known, unread, refusal, pending, late, copied, bytes, stores } = model;
+    const { found, known, unread, refusal, pending, late, copied, bytes, recordings, stores } = model;
     const { waiting, asking, entry } = h.props;
     const seen = seenBy(model);
     const { account, state } = seen;
@@ -352,7 +356,7 @@ export const AccountNoDeps = Html.component({
           ? null
           : entry === "remove"
             ? RemovalContent(h, dialog, { label: account.label, site, waits: waiting !== null, onRemove: AccountMessage.ClickedRemove() })
-            : DeletionContent(h, dialog, { label: account.label, site, connected: entry === "removeAndDelete", bytes, waits: waiting !== null, onDelete: AccountMessage.ClickedDelete({ entry }) }),
+            : DeletionContent(h, dialog, { label: account.label, site, connected: entry === "removeAndDelete", bytes, recordings, waits: waiting !== null, onDelete: AccountMessage.ClickedDelete({ entry }) }),
       );
     };
     return h.div.class("contents").children(
