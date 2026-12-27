@@ -39,7 +39,7 @@ export const AutostartAttempt = Schema.Struct({
 
 const ended = <S extends Schema.Top>(end: S) => Schema.Union([end, Failed, Unknown]);
 
-export const GroupAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("client group"), target: Schema.String, wanted: Schema.Boolean, outcome: ended(Observed) });
+export const GroupAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("client group"), target: Schema.String, registration: Schema.optionalKey(Schema.Literal(true)), wanted: Schema.Boolean, outcome: ended(Observed) });
 
 export const GrantAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("client grant"), target: Principal, outcome: ended(Schema.Struct({ kind: Schema.Literal("saved") })) });
 
@@ -102,9 +102,16 @@ export const ReclaimAttempt = Schema.Struct({
 
 export const RenewalAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("storage renew"), target: StoreName, outcome: ended(Schema.Struct({ kind: Schema.Literal("renewed") })) });
 
+export const RemovalAttempt = Schema.Struct({
+  ...attemptFields,
+  action: Schema.Literal("client remove"),
+  target: Schema.Struct({ clientId: Registration.fields.clientId, name: Schema.optionalKey(Schema.String) }),
+  outcome: ended(Schema.Struct({ kind: Schema.Literal("removed") })),
+});
+
 export type AutostartAttempt = typeof AutostartAttempt.Type;
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt]);
+export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, CaptureDeletionAttempt, ReclaimAttempt, RenewalAttempt, RemovalAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
 

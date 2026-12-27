@@ -152,9 +152,11 @@ const deedOf = (attempt: DeviceAttempt, names: Names): Deed => {
     case "settings set":
       return switched(attempt.wanted, quoted("Open at login"));
     case "client group":
-      return switched(attempt.wanted, `${quoted("Change OwnMCP settings")} for ${names.assistant(attempt.target)}`);
+      return switched(attempt.wanted, `${quoted("Change OwnMCP settings")} for ${attempt.registration === true ? activityCopy.unnamedAssistant.inSentence : names.assistant(attempt.target)}`);
     case "client grant":
       return deed("Changed", "change", `what ${holderOf(attempt.target, names)} can use`);
+    case "client remove":
+      return deed("Removed", "remove", activityCopy.unnamedAssistant.inSentence);
     case "client connect":
       return byHand(attempt) ? deed("Showed", "show", `how to connect ${names.program(attempt.target)}`) : deed("Connected", "connect", names.program(attempt.target));
     case "client undo":

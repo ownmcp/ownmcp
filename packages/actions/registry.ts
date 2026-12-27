@@ -4,7 +4,7 @@ import { CaptureDelete, CaptureDeletion } from "@ownmcp/contracts/capture";
 import { AccountConnectRequest, AccountConnectState, AccountSelector } from "@ownmcp/contracts/connect";
 import { DeviceAttempts } from "@ownmcp/contracts/device-activity";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
-import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, IntegrationList, Principal as GrantPrincipal, RegistryShown } from "@ownmcp/contracts/grant";
+import { AccountChange, AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, IntegrationList, Principal as GrantPrincipal, Registration, RegistryShown } from "@ownmcp/contracts/grant";
 import { PortableSettings, SettingsImported } from "@ownmcp/contracts/portable-settings";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
@@ -232,29 +232,42 @@ export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.option
 
 export type ClientProfile = typeof ClientProfile.Type;
 
+export const ClientRegistration = Schema.Struct({
+  ...Registration.fields,
+  name: Schema.String,
+  registeredAt: Schema.DateTimeUtcFromString,
+  signedInAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
+  usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
+  answeredAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
+  desktopControl: Schema.Boolean,
+  disconnected: Schema.optionalKey(Schema.Literal(true)),
+});
+
+export type ClientRegistration = typeof ClientRegistration.Type;
+
 export const clientList = action("client list", {
   description:
-    "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use and its desktop-control switch, and for the owner the assistant programs that client connect gave it to and answeredAt, the last time a read or a confirmed write on an account succeeded.",
+    "Lists client profiles: every profile of this device for the owner, and for a client its own profile alone. Each profile has its label, its last use and its desktop-control switch, and for the owner the assistant programs that client connect gave it to and answeredAt, the last time a read or a confirmed write on an account succeeded. registrations lists the assistants that registered over the private network in the same way: every one for the owner, and for such an assistant itself alone. Each has its issuer and clientId, the name it gave, the time it registered, the start of its last sign-in, its last use and its desktop-control switch. disconnected marks one that a change of the owner closed for good. registrations is absent while they cannot be read.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
   payload: Schema.Struct({}),
-  success: Schema.Struct({ profiles: Schema.Array(Schema.Struct({ ...ClientProfile.fields, programs: Schema.optionalKey(Schema.Array(Schema.String)) })) }),
+  success: Schema.Struct({ profiles: Schema.Array(Schema.Struct({ ...ClientProfile.fields, programs: Schema.optionalKey(Schema.Array(Schema.String)) })), registrations: Schema.optionalKey(Schema.Array(ClientRegistration)) }),
   error: CatalogError,
 });
 
 export const clientGroup = action("client group", {
-  description: "Turns the desktop-control tools on or off for one client profile and returns the profile.",
+  description: "Turns the desktop-control tools on or off for one client profile, named by id, or for one registration, named by its clientId, and returns the profile or the registration. Exactly one of id and registration is given. This version keeps them off for a registration.",
   effect: "write",
   audience: "owner",
   mcp: "none",
-  payload: Schema.Struct({ id: ProfileId, desktopControl: Schema.Boolean }),
-  success: ClientProfile,
+  payload: Schema.Struct({ id: Schema.optionalKey(ProfileId), registration: Schema.optionalKey(Registration.fields.clientId), desktopControl: Schema.Boolean }),
+  success: Schema.Union([ClientProfile, ClientRegistration]),
   error: CatalogError,
 });
 
 export const clientAccess = action("client access", {
-  description: "Returns the saved grant of one client profile or of the desktop with its revision, which client grant takes as expectedRevision.",
+  description: "Returns the saved grant of one client profile, of one registration or of the desktop with its revision, which client grant takes as expectedRevision.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -265,13 +278,23 @@ export const clientAccess = action("client access", {
 
 export const clientGrant = action("client grant", {
   description:
-    "Replaces the grant of one client profile or of the desktop against the revision that client access returned, and returns the saved grant with its new revision. edit names, per account or connection, the new tools the user accepted, and the accounts that leave the selection.",
+    "Replaces the grant of one client profile, of one registration or of the desktop against the revision that client access returned, and returns the saved grant with its new revision. edit names, per account or connection, the new tools the user accepted, and the accounts that leave the selection.",
   effect: "write",
   audience: "owner",
   mcp: "none",
   revisionRead: "client access",
   payload: GrantSave,
   success: GrantAccess,
+  error: CatalogError,
+});
+
+export const clientRemove = action("client remove", {
+  description: "Removes one registration, named by its clientId, and returns it as it was. Its tokens and its grant end at once. The assistant has to register and sign in again.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({ registration: Registration.fields.clientId }),
+  success: ClientRegistration,
   error: CatalogError,
 });
 
@@ -585,7 +608,7 @@ export const activityList = action("activity list", {
 
 export const activityDevice = action("activity device", {
   description:
-    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, capture delete with an account or a site, storage reclaim and storage renew with a store. For a site, capture delete has the target null. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
+    "Lists the calls that change this device, newest first, for the owner: the newest 100 of the owner and of each assistant. They are settings set, client group, client grant, client remove, client connect, client undo, account pause, account resume, account disconnect, account connect in its forms start and cancel, account delete-data, capture delete with an account or a site, storage reclaim and storage renew with a store. For a site, capture delete has the target null. Each one has its time, its caller, its target and its outcome. An outcome of kind failed names the error that the call returned, and part of the change may have been made. The outcome is unknown when no answer arrived or none has arrived yet. The owner's calls name the interface or the command line as the caller reports it, or null.",
   effect: "read",
   audience: "owner",
   mcp: "none",
@@ -648,7 +671,7 @@ export const storageRenew = action("storage renew", {
   report: renewalReport,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

@@ -43,13 +43,17 @@ const limit = { change: "limit-first", account: "alex", before: "r-1", after: "r
 
 const grant = { id: "grant-second", at, by: { kind: "registration", ...second }, action: "client grant", target: { entry: "tailscale", ...first }, outcome: { kind: "saved" } };
 
+const turned = { id: "switch-first", at, by: { kind: "owner", face: "interface" }, action: "client group", target: first.clientId, registration: true, wanted: false, outcome: { kind: "observed", value: false } };
+
+const removed = { id: "removal-first", at, by: { kind: "owner", face: "interface" }, action: "client remove", target: { clientId: first.clientId, name: "Claude" }, outcome: { kind: "removed" } };
+
 const read = async () => {
   engineAnswers({
     "activity writes": { writes: [write("write-owner", { entry: "owner" }), write("write-first", { entry: "tailscale", ...first }), write("write-second", { entry: "tailscale", ...second }), write("write-unknown", { entry: "unknown" })], cursor: null },
     "activity list": { changes: [limit], cursor: null },
-    "activity device": { attempts: [grant] },
+    "activity device": { attempts: [grant, turned, removed] },
     "account list": { accounts: [{ selector: "alex", label: "alex", integration: "linkedin", executionPlacement: "device", integrationInstalled: true, state: "active" }] },
-    "client list": { profiles: [] },
+    "client list": { profiles: [], registrations: [] },
     "integration list": { integrations: [] },
     "limit show": { account: "alex", limits: [] },
   });
@@ -64,7 +68,7 @@ describe("the activity of a registration", () => {
     const { heading } = activityCopy.unnamedAssistant;
     expect({ seen, unread: known.unread }).toEqual({
       seen: [
-        { heading: activityCopy.you, entries: ["write-owner"] },
+        { heading: activityCopy.you, entries: ["write-owner", turned.id, removed.id] },
         { heading, entries: ["write-first", "limit-first"] },
         { heading, entries: ["write-second", "grant-second"] },
         { heading, entries: ["write-unknown"] },
@@ -73,8 +77,12 @@ describe("the activity of a registration", () => {
     });
   });
 
-  test("tells of a change to its access as that of an assistant", async () => {
+  test("tells of a change to its access, of its switch and of its removal as those of an assistant", async () => {
     const { rows } = await read();
-    expect(rows.find(({ id }) => id === grant.id)?.sentence).toBe(`Changed what ${activityCopy.unnamedAssistant.inSentence} can use`);
+    expect([grant, turned, removed].map((attempt) => rows.find(({ id }) => id === attempt.id)).map((row) => [row?.kind, row?.sentence])).toEqual([
+      ["assistant", "Changed what an assistant can use"],
+      ["device", "Turned off “Change OwnMCP settings” for an assistant"],
+      ["assistant", "Removed an assistant"],
+    ]);
   });
 });
