@@ -2652,7 +2652,7 @@ describe("a Chrome that stands still", () => {
 
   const chromeOf = (watch: AccountEngine["watch"]) => {
     const { pid, chrome } = lastOf(watch.watched());
-    return { pid, step: Effect.runPromise(Effect.map(chrome.stopped, ({ step }) => step)), stopped: () => watch.watched().some((each) => each.pid === pid && each.stopped) };
+    return { pid, end: Effect.runPromise(chrome.stopped), stopped: () => watch.watched().some((each) => each.pid === pid && each.stopped) };
   };
 
   test("that goes on after 30 seconds keeps its place, and the next whoami of a comes from it", async () => {
@@ -2676,31 +2676,31 @@ describe("a Chrome that stands still", () => {
   test("for longer is killed without a person, leaves no process, and the next whoami of a comes from a new one", async () => {
     const observed = await withQuestions(async ({ time, watch, whoami }) => {
       await whoami();
-      const { pid, step } = chromeOf(watch);
+      const { pid, end } = chromeOf(watch);
       const { all } = await processesOf(pid);
       return await standing([pid], async () => {
         const reading = whoami();
         await meetsSilence(time);
         const during = await reading;
         await silentFor(time);
-        const stoppedAt = await step;
-        return { during, stoppedAt, left: all.filter(alive), next: await whoami(), starts: watch.watched().length };
+        const { step: stoppedAt, resolved } = await end;
+        return { during, stoppedAt, resolved, left: await running(all), next: await whoami(), starts: watch.watched().length };
       });
     });
-    expect(observed).toEqual({ during: unavailable, stoppedAt: 3, left: [], next: { id: "a" }, starts: 2 });
+    expect(observed).toEqual({ during: unavailable, stoppedAt: 3, resolved: true, left: [], next: { id: "a" }, starts: 2 });
   }, 120_000);
 
   test("in its network process alone costs the read that meets it, and the reads after its end come from a new one", async () => {
     const observed = await withQuestions(async ({ time, watch, whoami }) => {
       await whoami();
-      const { pid, step } = chromeOf(watch);
+      const { pid, end } = chromeOf(watch);
       return await standing(await networkOf({ pid }), async () => {
         const reading = whoami();
         await time.waits(pageQuestion);
         time.skip(60_001);
         const during = await reading;
         await silentFor(time);
-        await step;
+        await end;
         return { during, next: await whoami(), starts: watch.watched().length };
       });
     });
@@ -2723,7 +2723,7 @@ describe("a Chrome that stands still", () => {
         time.skip(14_000);
         const answer = await sent;
         const took = time.now() - begun;
-        const left = all.filter(alive);
+        const left = await running(all);
         goesOn(held);
         await Bun.sleep(1_000);
         return { answer, inTime: took >= 60_000 && took <= 65_000, left, held: held.length > 0, delivered: await delivered(site), next: await whoami(), starts: watch.watched().length };
@@ -2933,7 +2933,7 @@ describe("a Chrome that stands still", () => {
     const observed = await withQuestions(
       async ({ lease, time, watch, whoami }, site) => {
         await whoami();
-        const { pid, step, stopped } = chromeOf(watch);
+        const { pid, end, stopped } = chromeOf(watch);
         const scope = await run(Scope.make());
         await Effect.runPromise(Scope.provide(lease.window("a", site.origin), scope));
         const inWindow = lastOf(watch.watched());
@@ -2950,7 +2950,7 @@ describe("a Chrome that stands still", () => {
         await evaluateIn(inWindow, inWindow.made.at(-1) ?? "", `void (document.cookie = "fresh=1; max-age=86400")`);
         closing = true;
         await run(Scope.close(scope, Exit.void));
-        const killed = (await step) === 3;
+        const killed = (await end).step === 3;
         const next = await whoami();
         const after = lastOf(watch.watched());
         return { open, held, killed, next, saved: String(await evaluateIn(after, after.made[0] ?? "", "document.cookie")).includes("fresh=1") };
