@@ -99,7 +99,8 @@ export const line: Line = {
     "apps/engine": {
       imports: {
         ...workspace("actions", "browser", "contracts", "core", "format", "front", "icu", "mirror", "protocol", "views"),
-        ...effect("", "ai", "cli", "devtools", "net", "process", "reactivity", "rpc", "socket", "sql"),
+        ...effect("", "ai", "cli", "devtools", "http", "net", "process", "reactivity", "rpc", "socket", "sql"),
+        "@effect/platform-bun/BunHttpServer": "4.2.0",
         "@effect/platform-bun/BunServices": "4.2.0",
         "clockworktz/tzdb": "1.0.2",
       },
@@ -121,7 +122,7 @@ export const line: Line = {
       imports: { ...workspace("contracts", "format"), ...effect("", "crypto", "sql"), canonicalize: "5.1.0", clockworktz: "1.0.2", "clockworktz/tzdb": "1.0.2" },
     },
     "packages/format": { ...none, imports: { ...workspace("contracts"), ...effect("", "crypto") }, fileBuiltins: { "node:crypto": ["packages/format/registry.ts"] } },
-    "packages/front": { ...none, imports: { ...workspace("contracts", "core"), ...effect("", "ai") } },
+    "packages/front": { ...none, imports: { ...workspace("contracts", "core"), ...effect("", "ai", "http") } },
     "packages/icu": { ...none, imports: {}, builtins: ["bun:ffi", "node:crypto", "node:fs", "node:fs/promises", "node:os", "node:path", "node:zlib"] },
     "packages/mirror": {
       ...none,
