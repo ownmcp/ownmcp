@@ -27,6 +27,8 @@ export const activityCopy = {
   oneAccount: "One account",
   goneText: "This account is no longer in OwnMCP.",
   goneKept: "This account is no longer in OwnMCP. What was sent with it stays in this list.",
+  openAccount: "Open account",
+  openAccountOf: (label: string) => `Open account: ${label}`,
   running: "Running",
   unclear: "Unclear",
   notDone: "Not done",

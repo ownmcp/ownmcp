@@ -1,7 +1,7 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { DateTime } from "effect";
 import { mac } from "$lib/platform.ts";
-import type { NextStep } from "./account-state.ts";
+import type { NeedState, NextStep } from "./account-state.ts";
 import { failureText, places, timeOf } from "./catalog.ts";
 import type { SignIn } from "./connecting.ts";
 
@@ -60,6 +60,11 @@ export const connectCopy = {
   show: "Show the window",
   forget: "Remove this row",
   dismiss: "Dismiss",
+};
+
+export const needWords: { readonly [S in NeedState]: (site: string) => { readonly title: string; readonly text: string } } = {
+  signedOut: (site) => ({ title: connectCopy.signedOutTitle(site), text: connectCopy.signedOutText(site) }),
+  checkpoint: (site) => ({ title: connectCopy.checkTitle(site), text: connectCopy.checkText(site) }),
 };
 
 const minute = 60_000;

@@ -5,10 +5,10 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { changeAccount, Site } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
-import { inUse, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
+import { inUse, needsPerson, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
 import { known as knowns, note, now, readAccounts, readAgain } from "../accounts.ts";
 import { failureText, places } from "../catalog.ts";
-import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
+import { connectCopy, endTitle, needWords, rowText, stepWord } from "../connect-copy.ts";
 import { canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
 import { CopyButton, CopyText } from "../copy.ts";
 import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, offersRetry, seenIn, stoppedLine, withActivity } from "../deletion.ts";
@@ -172,8 +172,7 @@ const signInRow = (h: Html.H<typeof AccountMessage.Type>, known: Known, account:
   const { site } = named;
   const words = () => {
     if (signIn !== null) return { title: isRunning(signIn) ? connectCopy.runningTitle(site) : endTitle(signIn, site), text: rowText(signIn, named) };
-    if (next === "signIn") return { title: connectCopy.signedOutTitle(site), text: connectCopy.signedOutText(site) };
-    return next === "open" ? { title: connectCopy.checkTitle(site), text: connectCopy.checkText(site) } : { title: accountCopy.unusable, text: null };
+    return needsPerson(state) ? needWords[state](site) : { title: accountCopy.unusable, text: null };
   };
   const step = () => {
     if (signIn === null) return next === null ? null : { word: stepWord(next, site), onPress: AccountMessage.ClickedSignIn({ target }) };
