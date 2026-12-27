@@ -19,7 +19,7 @@ const shellSyntax = [
 const imageOnly = "Draw an image with Image of apps/desktop/src/effect/ui/image.ts, which requires its alt text.";
 
 export default defineConfig(
-  { ignores: ["apps/desktop/src/effect/ui/**", "apps/desktop/dist/**", "apps/desktop/target/**", "apps/desktop/src-tauri/gen/**"] },
+  { ignores: ["scratch/**", "apps/desktop/src/effect/ui/**", "apps/desktop/dist/**", "apps/desktop/target/**", "apps/desktop/src-tauri/gen/**"] },
   {
     files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
     languageOptions: { parser: tseslint.parser },
