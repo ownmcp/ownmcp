@@ -2906,7 +2906,8 @@
                 "type": "string",
                 "enum": [
                   "browser",
-                  "mirror"
+                  "mirror",
+                  "capture"
                 ]
               }
             ],
@@ -2915,7 +2916,8 @@
               "type": "string",
               "enum": [
                 "browser",
-                "mirror"
+                "mirror",
+                "capture"
               ]
             },
             "uniqueItems": true
@@ -3003,6 +3005,134 @@
           "account",
           "state",
           "classes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "capture delete": {
+      "effect": "write",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "maxLength": 12
+          },
+          "site": {
+            "type": "string",
+            "maxLength": 261
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "deletion": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "string",
+                    "enum": [
+                      "erased"
+                    ]
+                  }
+                },
+                "required": [
+                  "result"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "string",
+                    "enum": [
+                      "held"
+                    ]
+                  },
+                  "cause": {
+                    "type": "string",
+                    "enum": [
+                      "locked",
+                      "inUse",
+                      "fileError",
+                      "unknownClass",
+                      "rotationOpen"
+                    ]
+                  }
+                },
+                "required": [
+                  "result",
+                  "cause"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owners": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "account": {
+                      "type": "string"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "opens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "account",
+                    "bytes",
+                    "opens"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "site": {
+                      "type": "string"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "opens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "site",
+                    "bytes",
+                    "opens"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "deletion",
+          "owners"
         ],
         "additionalProperties": false
       }
@@ -13337,6 +13467,156 @@
                     "action": {
                       "type": "string",
                       "enum": [
+                        "capture delete"
+                      ]
+                    },
+                    "target": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "returned"
+                              ]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "erased",
+                                "held"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "failed"
+                              ]
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "error"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "by",
+                    "action",
+                    "target",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "owner"
+                              ]
+                            },
+                            "face": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "interface",
+                                    "command"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "face"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "assistant"
+                              ]
+                            },
+                            "profile": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "profile"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
                         "storage reclaim"
                       ]
                     },
@@ -13970,7 +14250,8 @@
                           "profile",
                           "staging",
                           "media",
-                          "kept"
+                          "kept",
+                          "capture"
                         ]
                       },
                       "files": {

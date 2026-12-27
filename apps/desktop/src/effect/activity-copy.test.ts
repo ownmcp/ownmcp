@@ -74,6 +74,8 @@ describe("an action on this device", () => {
     [{ action: "account connect", by: { kind: "assistant", profile: "claude" }, target: { account: "alex" }, outcome: returned("cancelled") }, "Tried to start a sign-in to LinkedIn", "Did not finish"],
     [{ action: "account connect", target: { attempt: "a-1" }, outcome: returned("cancelled") }, "Cancelled a sign-in", null],
     [{ action: "account delete-data", target: "alex", asked: ["mirror"], outcome: { ...returned("deleting"), held: ["mirror"] } }, "Tried to delete the data of the LinkedIn account", "Did not finish"],
+    [{ action: "capture delete", target: "alex", outcome: returned("erased") }, "Deleted the recordings of the LinkedIn account", null],
+    [{ action: "capture delete", target: null, outcome: returned("held") }, "Tried to delete the recordings of a site", "Did not finish"],
     [{ action: "client group", target: "chatgpt", wanted: true, outcome: { kind: "observed", value: true } }, "Turned on “Change OwnMCP settings” for ChatGPT", null],
     [{ action: "client grant", target: { entry: "desktop" }, outcome: { kind: "saved" } }, "Changed what this app can use", null],
     [{ action: "client connect", target: "codex-cli", profile: "codex", outcome: { ...returned("client_managed"), reason: "shared_file" } }, "Showed how to connect Codex", null],

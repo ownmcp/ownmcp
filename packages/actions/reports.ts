@@ -152,8 +152,10 @@ export const deletionReport = ({ state, classes }: DataDeletion) => {
 
 const ownerText = (owner: CaptureOwner) => `  ${"account" in owner ? owner.account : owner.site}: ${Math.ceil(owner.bytes / 1024)} KB${owner.opens ? "" : ", and OwnMCP cannot open its file"}`;
 
+const captureCommands = [["--account", "ACCOUNT"], ["--site", "SITE"]].map((owner) => `  ${commandLine(["ownmcp", "capture", "delete", ...owner])}`).join("\n");
+
 export const captureReport = ({ deletion, owners }: CaptureDeletion, { account, site }: CaptureDelete) => {
-  if (deletion === null) return owners.length === 0 ? "This device has no recordings." : paragraphs("Recordings on this device:", owners.map(ownerText).join("\n"), "To delete the recordings of one of them:", run(["ownmcp", "capture", "delete", "--account", "<account>"]), run(["ownmcp", "capture", "delete", "--site", "<site>"]));
+  if (deletion === null) return owners.length === 0 ? "This device has no recordings." : paragraphs("Recordings on this device:", owners.map(ownerText).join("\n"), "To delete the recordings of one of them, run one of these commands with its name:", captureCommands);
   const name = account ?? site ?? "";
   return deletion.result === "erased" ? `This device has no recordings of ${name} any more.` : paragraphs(`Not deleted yet: the recordings of ${name}. ${heldBecause[deletion.cause]}`, nextTry);
 };

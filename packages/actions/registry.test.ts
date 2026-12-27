@@ -98,6 +98,7 @@ describe("the audience of each action", () => {
       "account disconnect": desktop,
       "account connect": desktop,
       "account delete-data": owner,
+      "capture delete": owner,
       "integration list": desktop,
       "integration refresh": owner,
       "integration actions": owner,
@@ -129,6 +130,6 @@ describe("the audience of each action", () => {
   });
 
   test("F9: the command line holds a command for every action outside catalog list and catalog call", () => {
-    expect(actionCommands(actions, () => Effect.void).map(({ name }) => name)).toEqual(["schema", "status", "settings", "client", "account", "integration", "attempt", "tool", "schedule", "limit", "activity", "storage"]);
+    expect(actionCommands(actions, () => Effect.void).map(({ name }) => name)).toEqual(["schema", "status", "settings", "client", "account", "capture", "integration", "attempt", "tool", "schedule", "limit", "activity", "storage"]);
   });
 });

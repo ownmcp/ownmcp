@@ -101,6 +101,30 @@ export const AutostartOutcome: Schema.Union<readonly [Schema.Struct<{
 export type AutostartOutcome = typeof AutostartOutcome.Type;
 
 // @public (undocumented)
+export const CaptureDeletionAttempt: Schema.Struct<{
+    readonly action: Schema.Literal<"capture delete">;
+    readonly target: Schema.NullOr<Schema.String>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["erased", "held"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>]>;
+}>;
+
+// @public (undocumented)
 export const ConnectAttempt: Schema.Struct<{
     readonly action: Schema.Literal<"client connect">;
     readonly target: Schema.String;
@@ -443,6 +467,27 @@ export const DeviceAttempt: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"registration">;
     }>]>;
 }>, Schema.Struct<{
+    readonly action: Schema.Literal<"capture delete">;
+    readonly target: Schema.NullOr<Schema.String>;
+    readonly outcome: Schema.Union<readonly [Schema.Struct<{
+        readonly state: Schema.Literals<readonly ["erased", "held"]>;
+        readonly kind: Schema.Literal<"returned">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"failed">;
+        readonly error: Schema.String;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"unknown">;
+    }>]>;
+    readonly id: Schema.String;
+    readonly at: Schema.DateTimeUtcFromString;
+    readonly by: Schema.Union<readonly [Schema.Struct<{
+        readonly kind: Schema.Literal<"owner">;
+        readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"assistant">;
+        readonly profile: Schema.String;
+    }>]>;
+}>, Schema.Struct<{
     readonly action: Schema.Literal<"storage reclaim">;
     readonly target: Schema.Null;
     readonly asked: Schema.Int;
@@ -778,6 +823,27 @@ export const DeviceAttempts: Schema.Struct<{
             readonly issuer: Schema.String;
             readonly clientId: Schema.String;
             readonly kind: Schema.Literal<"registration">;
+        }>]>;
+    }>, Schema.Struct<{
+        readonly action: Schema.Literal<"capture delete">;
+        readonly target: Schema.NullOr<Schema.String>;
+        readonly outcome: Schema.Union<readonly [Schema.Struct<{
+            readonly state: Schema.Literals<readonly ["erased", "held"]>;
+            readonly kind: Schema.Literal<"returned">;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"failed">;
+            readonly error: Schema.String;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"unknown">;
+        }>]>;
+        readonly id: Schema.String;
+        readonly at: Schema.DateTimeUtcFromString;
+        readonly by: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"owner">;
+            readonly face: Schema.NullOr<Schema.Literals<readonly ["interface", "command"]>>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"assistant">;
+            readonly profile: Schema.String;
         }>]>;
     }>, Schema.Struct<{
         readonly action: Schema.Literal<"storage reclaim">;
