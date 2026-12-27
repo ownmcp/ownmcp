@@ -1,7 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
-import { account, enroll, lists, set } from "./accounts.ts";
+import { account as held, enroll, lists, set } from "./accounts.ts";
 import { resize, settle } from "./fixture.ts";
 
 const mockedShell = async () => {
@@ -394,8 +394,8 @@ const signInsAsked = (page: Page) => page.evaluate(() => window.ownmcpShell.requ
 
 for (const state of ["signedOut", "active"] as const)
   test(`a link to an account that came since the last read and is ${state} opens its page and starts no sign-in`, async ({ page }) => {
-    const before = [account("other", "sam-lee", "linkedin", "active")];
-    await follows(page, [...before, account("alex", "alex-morgan", "whatsapp", state)], "ownmcp://accounts/alex", "/accounts/alex");
+    const before = [held("other", "sam-lee", "linkedin", "active")];
+    await follows(page, [...before, held("alex", "alex-morgan", "whatsapp", state)], "ownmcp://accounts/alex", "/accounts/alex");
     await expect(page.locator("h1")).toHaveText("WhatsApp");
     await expect(page.locator("[data-sign-in=alex]").getByText("You are signed out of WhatsApp", { exact: true })).toHaveCount(state === "signedOut" ? 1 : 0);
     await settle(page);
@@ -405,7 +405,7 @@ for (const state of ["signedOut", "active"] as const)
   });
 
 test("a link to an account this device does not have opens the list in place of its page", async ({ page }) => {
-  await follows(page, [account("alex", "alex-morgan", "linkedin", "active")], "ownmcp://accounts/nobody", "/accounts");
+  await follows(page, [held("alex", "alex-morgan", "linkedin", "active")], "ownmcp://accounts/nobody", "/accounts");
   await expect(page.locator("h1")).toHaveText("Accounts");
   await page.goBack();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");

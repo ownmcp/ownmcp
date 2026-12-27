@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { accountLink } from "@ownmcp/contracts/errors";
+import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { LimitShown } from "@ownmcp/contracts/settings";
 import type { CompiledRecipe } from "@ownmcp/format/document";
@@ -11,8 +11,8 @@ import { type Disk, onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
 import { actionOver, callAction, grantOver, integration, shifted } from "../test/platform-engine.ts";
 import { type PageAnswer, probedBrowser, type ProbedBrowser } from "../test/probed-browser.ts";
-import { answerOf, assistantAt, closeAll, gate, inRegistry, until } from "../test/registered-accounts.ts";
-import { registryFile } from "./account-registry.ts";
+import { answerOf, assistantAt, closeAll, gate, grantedIn, inRegistry, joinedIn, startedAt, until } from "../test/registered-accounts.ts";
+import { freshSelector, registryFile } from "./account-registry.ts";
 
 const engines: Array<ConnectEngine> = [];
 
@@ -22,8 +22,6 @@ afterEach(async () => {
 });
 
 const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
-
-const noAccount: Grant = { ...everyAccount, selection: { kind: "namedAccounts" } };
 
 const guards = { "auth.checkpoint": [{ location: "/checkpoint/challenge" }, { text: "Verify it is you" }], "auth.signedOut": [{ location: "/login" }] };
 
@@ -140,26 +138,26 @@ describe("an account whose site shows a security check or a login page", () => {
     });
   });
 
-  test.each(["AccountCheckpoint", "SignedOut"] as const)("is %s with a link to the account for a caller with the right to it, and without that right an assistant gets the answer for an account that does not exist", async (mark) => {
-    const { account, engine, probed } = await worldOf("link");
-    const { target } = engine();
+  test.each([
+    ["AccountCheckpoint", "checkpoint"],
+    ["SignedOut", "signed_out"],
+  ] as const)("is %s with a link to the account for an assistant with the right to it, and without that right the answer is the one for an account that does not exist", async (mark, column) => {
+    const root = scratch("signed-out-link");
+    const [granted = "", hidden = "", fine = ""] = await joinedIn(root, 3);
+    grantedIn(root, { [granted]: "readWrite" });
+    const db = new Database(registryFile(root));
+    db.query(`UPDATE account SET ${column} = 1 WHERE selector IN (?, ?)`).run(granted, hidden);
+    db.close();
+    const { target } = await startedAt(root, () => Effect.die(new Error("No browser starts here.")));
     const { called } = await assistantAt(target);
     const asked = async (args: { readonly [key: string]: string }) => (await called("whoami", args)).result;
-    const link = accountLink(account);
-    const nowhere = "00000000-0000-4000-8000-000000000000";
-
-    await grantOver(target, noAccount, [account]);
-    const refusals = [await asked({ account }), await asked({ account: nowhere })];
-    await probed(signs[mark]);
-    refusals.push(await asked({ account }), await asked({ account: nowhere }));
-    const unnamed = JSON.stringify(await asked({}));
-    for (const refusal of refusals) expect(refusal).toEqual(refusals[0]);
-    expect(refusals[0]).toMatchObject({ isError: true, _meta: { "ownmcp/error": { class: "GrantDenied" } } });
-    for (const hidden of [account, "ownmcp://"]) expect(JSON.stringify(refusals[0]) + unnamed).not.toContain(hidden);
-
-    await grantOver(target, everyAccount, [account]);
-    for (const answer of [await asked({ account }), await asked({})]) expect(JSON.stringify(answer)).toContain(link);
-    expect(await actionOver(target, "tool call", { tool: "whoami", account, input: {} })).toEqual(Result.fail({ _tag: mark, account }));
+    const [named, unnamed, refused, ...others] = [await asked({ account: granted }), await asked({}), await asked({ account: hidden }), await asked({ account: fine }), await asked({ account: freshSelector() })];
+    expect({ named, unnamed }).toEqual({ named: toToolResult({ _tag: mark, account: granted }), unnamed: toToolResult({ _tag: mark, account: granted }) });
+    expect([refused, ...others]).toEqual([refused, refused, refused]);
+    expect(refused).toMatchObject({ isError: true, _meta: { [errorMeta]: { class: "GrantDenied" } } });
+    expect(JSON.stringify([named, unnamed, refused])).not.toContain(hidden);
+    expect(JSON.stringify(refused)).not.toContain("ownmcp://");
+    expect(await actionOver(target, "tool call", { tool: "whoami", account: granted, input: {} })).toEqual(Result.fail({ _tag: mark, account: granted }));
   });
 
   test("keeps its mark after a restart, after a day, and after a pause and a resume, which names the check", async () => {

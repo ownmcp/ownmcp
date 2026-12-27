@@ -35,8 +35,6 @@ export const StoreName = Schema.Literals(["journal", "settings", "accounts", "ac
 
 export type StoreName = typeof StoreName.Type;
 
-const Named = { account: Schema.optionalKey(Schema.String) };
-
 const Unpaused = { accountRuns: Schema.optionalKey(Schema.Literal(true)) };
 
 export const NextAction = Schema.Union([
@@ -60,7 +58,7 @@ export const CatalogError = Schema.Union([
   Schema.TaggedStruct("OutsideSchedule", { opensAt: Schema.Struct(Deadline) }),
   Schema.TaggedStruct("OutsideSchedule", { reason: Schema.Literals(["noRule", "noJointOpening"]) }),
   Schema.TaggedUnion({
-    SignedOut: Named,
+    SignedOut: { account: Schema.optionalKey(Schema.String) },
     InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)), profile: Schema.optionalKey(ClosedProfile), alsoEnds: Schema.optionalKey(Schema.Array(Schema.String)), read: Schema.optionalKey(SettingsRead), reason: Schema.optionalKey(InputInvalidReason) },
     Cooldown: { ...Deadline, attempted: Schema.optionalKey(Schema.Literal(true)) },
     OriginDenied: {},
@@ -93,7 +91,7 @@ export const CatalogError = Schema.Union([
     UnicodeUnavailable: {},
     CarrierUnavailable: {},
     StoreRefused: { reason: Schema.optionalKey(Schema.Literals(["key_missing", "key_malformed", "unreadable", "newer_version", "installation_unreadable"])), ...Unpaused },
-    AccountCheckpoint: Named,
+    AccountCheckpoint: { account: Schema.optionalKey(Schema.String) },
     RequestDenied: {},
     NameInUse: {},
     InvalidConfig: { reason: Schema.Literals(["malformed", "duplicate_key", "unsupported_syntax"]) },
