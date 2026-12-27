@@ -12,6 +12,7 @@ import {
   accounts,
   applies,
   type Conversation,
+  counters,
   type Counts,
   type HeldOperation,
   type Hold,
@@ -245,6 +246,38 @@ const loginFinish = (state: State, csrf: CsrfOptions, { searchParams }: URL) =>
     return withSetCookies(page, [`${sessionCookie}=${id}; Path=/; HttpOnly; SameSite=Lax${lasting}`, csrfSetCookie(csrf, session.csrf)]);
   });
 
+const typingPage = document(
+  "Typing",
+  `<input id="search" aria-label="Search"><button onclick="step()">Count both</button><script>
+const json = { "content-type": "application/json" };
+document.querySelector("#search").addEventListener("input", ({ target: { value } }) => {
+  const ask = (path, options) => fetch(path, options).then((response) => response.json());
+  ask("/typing/query?lang=en&q=" + encodeURIComponent(value));
+  ask("/typing/path/" + encodeURIComponent(value));
+  ask("/typing/json", { method: "POST", headers: json, body: JSON.stringify({ text: value }) });
+  ask("/typing/form", { method: "POST", body: new URLSearchParams({ lang: "en", q: value }) });
+});
+const step = () => fetch("/api/batch", { method: "POST", headers: json, body: JSON.stringify([{ raise: "counter-one" }, { raise: "counter-two" }]) });
+</script>`,
+);
+
+const Typed = Schema.fromJsonString(Schema.Struct({ text: Schema.String }));
+const decodeTyped = Schema.decodeUnknownOption(Typed);
+const Batch = Schema.fromJsonString(Schema.NonEmptyArray(Schema.Struct({ raise: Schema.Literals(counters) })));
+const decodeBatch = Schema.decodeUnknownOption(Batch);
+
+const asked = (text: string | null | undefined) => (text === null || text === undefined ? failure(400, "invalid-body") : HttpServerResponse.jsonUnsafe({ asked: text, hits: [] }, { headers: uncached }));
+
+const batched = (state: State, body: string) => {
+  const batch = decodeBatch(body);
+  if (Option.isNone(batch)) return Effect.succeed(failure(400, "invalid-body"));
+  return Effect.map(Effect.forEach(batch.value, ({ raise }) => Effect.map(state.raise(raise), (raised) => ({ raise, raised }))), (results) => HttpServerResponse.jsonUnsafe(results, { headers: uncached }));
+};
+
+const largest = 8 * 1024 * 1024 + 1;
+
+const large = (bytes: number | undefined) => (bytes === undefined ? failure(400, "invalid-size") : HttpServerResponse.text("\u0001".repeat(bytes), { headers: uncached }));
+
 const seen = (state: State, cookies: CookieJar) =>
   Effect.flatMap(state.session(cookies[sessionCookie]), (session) => Effect.as(Option.isSome(session) ? state.request("seen") : Effect.void, HttpServerResponse.empty({ status: 204 })));
 
@@ -477,6 +510,13 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string, signedOut
     HttpRouter.route("GET", "/open/connect", counted(state, "page", () => Effect.succeed(connectPage))),
     HttpRouter.route("GET", "/open/connect/popup", counted(state, "page", () => Effect.succeed(connectPopup))),
     HttpRouter.route("GET", "/open/connect/finish", counted(state, "session", () => connectFinish(state))),
+    HttpRouter.route("GET", "/typing", counted(state, "page", () => Effect.succeed(typingPage))),
+    HttpRouter.route("GET", "/typing/query", counted(state, "typing", (request) => Effect.succeed(asked(located(request).searchParams.get("q"))))),
+    HttpRouter.route("GET", "/typing/path/:text", counted(state, "typing", () => Effect.map(pathParam("text"), asked))),
+    HttpRouter.route("POST", "/typing/json", counted(state, "typing", (request) => Effect.map(bodyOf(request), (body) => asked(Option.getOrUndefined(decodeTyped(body))?.text)))),
+    HttpRouter.route("POST", "/typing/form", counted(state, "typing", (request) => Effect.map(bodyOf(request), (body) => asked(new URLSearchParams(body).get("q"))))),
+    HttpRouter.route("POST", "/api/batch", counted(state, "batch", (request) => Effect.flatMap(bodyOf(request), (body) => batched(state, body)))),
+    HttpRouter.route("*", "/large/:bytes", counted(state, "large", () => Effect.map(pathParam("bytes"), (bytes) => large(count(bytes, 0, largest))))),
     HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),
     HttpRouter.route(
       "GET",
