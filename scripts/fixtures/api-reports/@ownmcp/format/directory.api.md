@@ -113,6 +113,7 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AnswerUnreadable" | "EngineStopped" | "AttemptRejected" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "IntegrationUnavailable" | "ResultTooLarge" | "DesktopAppNotRunning" | "InstallationUnavailable" | "AssistantDisconnected" | "AccountPaused" | "AccountDisconnected" | "AccountRequired" | "CursorExpired" | "SettingRefused" | "StorageFull" | "StoreLocked" | "StoreMissing" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "InstalledCommandFailed" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "ConnectionEnded" | "AccountIdentityMismatch" | "AccountIdentityUnverified" | "AccountLimitReached" | "BrowserMissing" | "ReceiptUnavailable" | "SettingsConflict" | "SettingHistoryUnavailable" | "NotSaved";
                     readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
                 };
+                readonly follow?: true;
                 readonly input?: Json_2;
                 readonly binding?: {
                     readonly account?: string;
@@ -122,7 +123,6 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                 };
                 readonly tool?: string;
                 readonly continuation?: string;
-                readonly follow?: true;
             }[];
             readonly continuation?: string;
             readonly cookies?: {

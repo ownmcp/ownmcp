@@ -1,8 +1,8 @@
-import type { AttemptRecord, AttemptRequest, AttemptState, AttemptWriter, JournalStart } from "@ownmcp/contracts/attempt";
+import type { AttemptRecord, AttemptRequest, AttemptState, JournalStart, ScopeWriter } from "@ownmcp/contracts/attempt";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { DateTime, Effect, Option, Result } from "effect";
 import { tooLarge } from "./dispatcher.ts";
-import { type Authorities, type Authority, authorize, type Call, desktopScope, type Fenced, grantDenied, type GrantDenied, idOf, isWrite, ownerScope, type Scope, scopeOf, type Unlisted } from "./grant.ts";
+import { type Authorities, type Authority, authorize, type Call, desktopScope, type Fenced, grantDenied, type GrantDenied, idOf, isWrite, ownerScope, profileOf, registrationIn, type Scope, scopeOf, type Unlisted } from "./grant.ts";
 import type { ListedAttempt, StoredAttempt } from "./journal.ts";
 
 export type { AttemptRecord, ListedAttempt };
@@ -30,14 +30,17 @@ export const recordOf = (stored: Option.Option<StoredAttempt>): Effect.Effect<Op
     onSome: (attempt) => (attempt.state === "incomplete" ? Effect.fail(outcomeUnknown) : Effect.succeed(Option.some(attempt))),
   });
 
-export const writerOf = (scope: string): AttemptWriter => {
+export const writerOf = (scope: string): ScopeWriter => {
   if (scope === ownerScope) return { entry: "owner" };
   if (scope === desktopScope) return { entry: "desktop" };
-  return { entry: "stdio", profile: scope };
+  const registration = registrationIn(scope);
+  if (registration !== undefined) return { entry: "tailscale", ...registration };
+  return Result.isSuccess(profileOf(scope)) ? { entry: "stdio", profile: scope } : { entry: "unknown" };
 };
 
 const stateOf = (scope: Scope, { record, settledAt }: Found): Result.Result<AttemptState, LookupFailure> => {
   const principal = writerOf(scope);
+  if (principal.entry === "unknown") return Result.fail(outcomeUnknown);
   if (record.state === "pending") return Result.succeed({ ...record, principal });
   if (settledAt === null) return Result.fail(outcomeUnknown);
   const stated = { principal, settledAt: DateTime.makeUnsafe(settledAt) };

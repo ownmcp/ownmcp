@@ -68,6 +68,11 @@ export const Grant: Schema.Struct<{
     }>, Schema.Struct<{
         readonly entry: Schema.Literal<"desktop">;
         readonly profile: Schema.optionalKey<Schema.Never>;
+    }>, Schema.Struct<{
+        readonly profile: Schema.optionalKey<Schema.Never>;
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly entry: Schema.Literal<"tailscale">;
     }>]>;
     readonly selection: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"allAccounts">;
@@ -104,6 +109,11 @@ export const GrantAccess: Schema.Struct<{
         }>, Schema.Struct<{
             readonly entry: Schema.Literal<"desktop">;
             readonly profile: Schema.optionalKey<Schema.Never>;
+        }>, Schema.Struct<{
+            readonly profile: Schema.optionalKey<Schema.Never>;
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly entry: Schema.Literal<"tailscale">;
         }>]>;
         readonly selection: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"allAccounts">;
@@ -169,6 +179,11 @@ export const GrantSave: Schema.Struct<{
         }>, Schema.Struct<{
             readonly entry: Schema.Literal<"desktop">;
             readonly profile: Schema.optionalKey<Schema.Never>;
+        }>, Schema.Struct<{
+            readonly profile: Schema.optionalKey<Schema.Never>;
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly entry: Schema.Literal<"tailscale">;
         }>]>;
         readonly selection: Schema.Union<readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"allAccounts">;
@@ -280,7 +295,7 @@ export const Level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
 export type Level = typeof Level.Type;
 
 // @public (undocumented)
-export const Principal: Schema.Union<readonly [Schema.Struct<{
+export const LocalPrincipal: Schema.Union<readonly [Schema.Struct<{
     readonly entry: Schema.Literal<"stdio">;
     readonly profile: Schema.String;
 }>, Schema.Struct<{
@@ -289,7 +304,33 @@ export const Principal: Schema.Union<readonly [Schema.Struct<{
 }>]>;
 
 // @public (undocumented)
+export type LocalPrincipal = typeof LocalPrincipal.Type;
+
+// @public (undocumented)
+export const Principal: Schema.Union<readonly [Schema.Struct<{
+    readonly entry: Schema.Literal<"stdio">;
+    readonly profile: Schema.String;
+}>, Schema.Struct<{
+    readonly entry: Schema.Literal<"desktop">;
+    readonly profile: Schema.optionalKey<Schema.Never>;
+}>, Schema.Struct<{
+    readonly profile: Schema.optionalKey<Schema.Never>;
+    readonly issuer: Schema.String;
+    readonly clientId: Schema.String;
+    readonly entry: Schema.Literal<"tailscale">;
+}>]>;
+
+// @public (undocumented)
 export type Principal = typeof Principal.Type;
+
+// @public (undocumented)
+export const Registration: Schema.Struct<{
+    readonly issuer: Schema.String;
+    readonly clientId: Schema.String;
+}>;
+
+// @public (undocumented)
+export type Registration = typeof Registration.Type;
 
 // @public (undocumented)
 export const RegistryShown: Schema.Struct<{

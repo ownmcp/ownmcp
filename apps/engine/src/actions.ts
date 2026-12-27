@@ -1,7 +1,8 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { AccountConnectRequest, AccountConnectState } from "@ownmcp/contracts/connect";
+import type { AttemptedBy } from "@ownmcp/contracts/device-activity";
 import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
-import type { AccountChange } from "@ownmcp/contracts/grant";
+import type { AccountChange, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
@@ -93,9 +94,13 @@ const usedByHand = (profiles: ReadonlyArray<ClientProfile>, ended: ReadonlyArray
   );
 };
 
-const attemptedBy = Effect.gen(function* () {
-  const principal = yield* Principal;
-  return principal._tag === "Owner" ? { kind: "owner" as const, face: yield* CallerFace } : { kind: "assistant" as const, profile: principal.profile };
+const attemptedBy = Principal.use((principal): Effect.Effect<AttemptedBy> => {
+  switch (principal._tag) {
+    case "Owner":
+      return Effect.map(CallerFace, (face) => ({ kind: "owner", face }));
+    case "Profile":
+      return Effect.succeed({ kind: "assistant", profile: principal.profile });
+  }
 });
 
 const recorded = <A, R, O>(change: Effect.Effect<A, CatalogError, R>, outcomeOf: (result: Result.Result<A, CatalogError>) => O, attempted: (outcome: O | Unknown) => Attempted) =>
@@ -108,14 +113,20 @@ const managedOf = ({ state, reason }: Extract<Connected | Disconnected, { readon
 
 const distinct = (ids: ReadonlyArray<string>) => new Set(ids).size;
 
+const groupFor = (principal: ActionCaller, selected: string | undefined): Effect.Effect<{ readonly id: string; readonly given: boolean }, CatalogError> => {
+  switch (principal._tag) {
+    case "Owner":
+      return Effect.succeed({ id: selected ?? defaultProfile, given: selected !== undefined });
+    case "Profile":
+      return selected === undefined || selected === principal.profile
+        ? Effect.succeed({ id: principal.profile, given: false })
+        : Effect.fail({ _tag: "InputInvalid", details: [{ origin: "core", text: "An MCP client reads the group of its own profile only." }], paths: ["/effectiveFor/profile"] });
+  }
+};
+
 const groupEffective = (selected: string | undefined) =>
   Effect.gen(function* () {
-    const principal = yield* Principal;
-    if (principal._tag === "Profile" && selected !== undefined && selected !== principal.profile) {
-      return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "An MCP client reads the group of its own profile only." }], paths: ["/effectiveFor/profile"] });
-    }
-    const given = principal._tag === "Owner" && selected !== undefined;
-    const id = principal._tag === "Profile" ? principal.profile : (selected ?? defaultProfile);
+    const { id, given } = yield* groupFor(yield* Principal, selected);
     const profiles = yield* Profiles;
     const profile = yield* profiles.find(id);
     if (Option.isNone(profile)) {
@@ -123,6 +134,16 @@ const groupEffective = (selected: string | undefined) =>
     }
     return profile.value.desktopControl ? { state: "available" as const } : { state: "blocked" as const, source: "group_off" as const };
   });
+
+const unknownAt = (principal: GrantPrincipal): string => {
+  switch (principal.entry) {
+    case "stdio":
+      return "/principal/profile";
+    case "desktop":
+    case "tailscale":
+      return "/principal";
+  }
+};
 
 const changedAccount = endedOrFailed(({ state }: AccountChange) => ({ kind: "returned" as const, state }));
 
@@ -178,14 +199,14 @@ const handlers = {
   "client access": ({ principal }) =>
     Effect.gen(function* () {
       const profiles = yield* Profiles;
-      return yield* profiles.access(principal).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/principal/profile"] } : error)));
+      return yield* profiles.access(principal).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: [unknownAt(principal)] } : error)));
     }),
   "client grant": (request) =>
     recorded(
       Effect.gen(function* () {
         const profiles = yield* Profiles;
         const current = Effect.provideContext(inventory, yield* Effect.context<Accounts | PlatformTools>());
-        return yield* profiles.save(request, current).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: ["/grant/principal/profile"], ...error } : error)));
+        return yield* profiles.save(request, current).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: [`/grant${unknownAt(request.grant.principal)}`], ...error } : error)));
       }),
       endedOrFailed(() => ({ kind: "saved" as const })),
       (outcome) => ({ action: "client grant", target: request.grant.principal, outcome }),

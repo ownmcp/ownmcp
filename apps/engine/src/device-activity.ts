@@ -22,7 +22,16 @@ export const CallerFace = Context.Reference<Face | null>("ownmcp/engine/CallerFa
 
 export const attemptsPerCaller = 100;
 
-const callerOf = (by: AttemptedBy) => (by.kind === "owner" ? "owner" : `assistant:${by.profile}`);
+const callerOf = (by: AttemptedBy): string => {
+  switch (by.kind) {
+    case "owner":
+      return "owner";
+    case "assistant":
+      return `assistant:${by.profile}`;
+    case "registration":
+      return `registration:${by.issuer}/${by.clientId}`;
+  }
+};
 
 const kept = (attempts: ReadonlyArray<DeviceAttempt>) => {
   const counts = new Map<string, number>();

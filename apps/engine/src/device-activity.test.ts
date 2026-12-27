@@ -70,6 +70,20 @@ describe("the record of device changes", () => {
     expect({ loop: [loop.length, loop.some(({ wanted }) => wanted)], rest: value.slice(attemptsPerCaller).map(({ by }) => by) }).toEqual({ loop: [100, false], rest: [assistant("other"), command] });
   });
 
+  test("keeps the newest attempts of each registration, so one in a loop pushes out neither those of the owner nor those of another registration", async () => {
+    const registration = (letter: string): AttemptedBy => ({ kind: "registration", issuer: "https://studio.tail1234.ts.net", clientId: letter.repeat(22) });
+    const { value } = await opened(fresh(), (activity) =>
+      Effect.gen(function* () {
+        yield* autostart(activity, command, true, Effect.succeed(true));
+        yield* autostart(activity, registration("B"), true, Effect.succeed(true));
+        for (const wanted of [true, ...Array.from({ length: attemptsPerCaller }, () => false)]) yield* autostart(activity, registration("A"), wanted, Effect.succeed(wanted));
+        return yield* shown(activity);
+      }),
+    );
+    const loop = value.slice(0, attemptsPerCaller);
+    expect({ loop: loop.filter(({ by, wanted }) => Bun.deepEquals(by, registration("A")) && !wanted).length, rest: value.slice(attemptsPerCaller).map(({ by }) => by) }).toEqual({ loop: attemptsPerCaller, rest: [registration("B"), command] });
+  });
+
   test("a record that cannot be written changes the setting, answers the caller and warns", async () => {
     const folder = path.join(scratch("device-activity"), "folder");
     const asked: boolean[] = [];

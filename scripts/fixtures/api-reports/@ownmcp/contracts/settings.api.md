@@ -29,6 +29,10 @@ export const ActivityChange: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
     }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>, Schema.Struct<{
         readonly kind: Schema.Literal<"otherAssistant">;
     }>]>;
     readonly reverses: Schema.NullOr<Schema.String>;
@@ -48,6 +52,10 @@ export const ActivityChange: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"otherAssistant">;
     }>]>;
@@ -89,6 +97,10 @@ export const ActivityChange: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
     }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>, Schema.Struct<{
         readonly kind: Schema.Literal<"otherAssistant">;
     }>]>;
     readonly reverses: Schema.NullOr<Schema.String>;
@@ -108,6 +120,10 @@ export const ActivityChange: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
     }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
+    }>, Schema.Struct<{
         readonly kind: Schema.Literal<"otherAssistant">;
     }>]>;
     readonly reverses: Schema.NullOr<Schema.String>;
@@ -126,6 +142,10 @@ export const ActivityChange: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"assistant">;
         readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly issuer: Schema.String;
+        readonly clientId: Schema.String;
+        readonly kind: Schema.Literal<"registration">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"otherAssistant">;
     }>]>;
@@ -169,6 +189,10 @@ export const ActivityPage: Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
         }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
+        }>, Schema.Struct<{
             readonly kind: Schema.Literal<"otherAssistant">;
         }>]>;
         readonly reverses: Schema.NullOr<Schema.String>;
@@ -188,6 +212,10 @@ export const ActivityPage: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"otherAssistant">;
         }>]>;
@@ -229,6 +257,10 @@ export const ActivityPage: Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
         }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
+        }>, Schema.Struct<{
             readonly kind: Schema.Literal<"otherAssistant">;
         }>]>;
         readonly reverses: Schema.NullOr<Schema.String>;
@@ -248,6 +280,10 @@ export const ActivityPage: Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
         }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
+        }>, Schema.Struct<{
             readonly kind: Schema.Literal<"otherAssistant">;
         }>]>;
         readonly reverses: Schema.NullOr<Schema.String>;
@@ -266,6 +302,10 @@ export const ActivityPage: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"assistant">;
             readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly issuer: Schema.String;
+            readonly clientId: Schema.String;
+            readonly kind: Schema.Literal<"registration">;
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"otherAssistant">;
         }>]>;

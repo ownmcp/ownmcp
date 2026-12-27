@@ -158,6 +158,19 @@ describe("the attempt writer and settle time", () => {
     expect(scopes.map(writerOf)).toEqual([{ entry: "owner" }, { entry: "desktop" }, { entry: "stdio", profile: "default" }, { entry: "stdio", profile: "local" }, { entry: "stdio", profile: "local-user" }]);
   });
 
+  test("names each kind of principal as the writer of its own scope, and a scope of none of them as unknown", () => {
+    const issuer = "https://studio.tail1234.ts.net";
+    const principals: ReadonlyArray<Grant["principal"]> = [
+      { entry: "desktop" },
+      { entry: "stdio", profile: "tailscale" },
+      { entry: "tailscale", issuer, clientId: "A".repeat(22) },
+      { entry: "tailscale", issuer: `${issuer}:8443`, clientId: "_-".repeat(11) },
+    ];
+    expect(principals.map((principal) => writerOf(scopeOf(principalIn(principal))))).toEqual([...principals]);
+    const strange = [`tailscale/${issuer}`, `tailscale/${issuer}/short`, `tailscale/${issuer}/path/${"A".repeat(22)}`, `tailscale/${"A".repeat(22)}`, `${issuer}/${"A".repeat(22)}`, "tailscale/", "local-user/other", "Claude", ""];
+    expect(strange.map(writerOf)).toEqual(strange.map(() => ({ entry: "unknown" })));
+  });
+
   test("reports the time a write settled at a read one day later, and an outcome without a settle time as OutcomeUnknown", async () => {
     const request = { tool: send.name, account: "a1", intentId: "k1" };
     const read = (settled: Scope) => Effect.map(Effect.result(readAttempt(reading(current(owner, "readWrite")), request, journalOf([[settled, committed]]).journal)), outcome);
@@ -217,6 +230,22 @@ describe("the attempt read under the current authority", () => {
       { ...committed, receipt: "r-local-user/local", principal: { entry: "owner" } as const, settledAt: DateTime.makeUnsafe(settledAt) },
       ...["local", "local-user", "default"].map((profile) => stated({ ...committed, receipt: `r-${profile}` }, { entry: "stdio", profile })),
     ]);
+  });
+});
+
+describe("the attempt of a registration", () => {
+  const issuer = "https://studio.tail1234.ts.net";
+  const first = { entry: "tailscale", issuer, clientId: "A".repeat(22) } as const;
+  const second = { entry: "tailscale", issuer, clientId: "B".repeat(22) } as const;
+  const named = { entry: "stdio", profile: "claude" } as const;
+
+  test("T4: is read by that registration alone, and is absent for another one and for a stdio profile, by intent and by handle", () => {
+    const { journal } = journalOf([[{ principal: principalIn(first), account: "a1", integration: "site", tool: send.name, intentId: "k1", attemptId: "h1" }, committed]]);
+    const read = (principal: Grant["principal"]) =>
+      [{ tool: send.name, account: "a1", intentId: "k1" }, { attemptId: "h1" }].map((request) => outcome(run(readAttempt(reading(current(principal, "readWrite")), request, journal))));
+    const own = { ...committed, principal: first, settledAt: DateTime.makeUnsafe(settledAt) };
+    const absent = { state: "absent" as const };
+    expect({ first: read(first), second: read(second), named: read(named) }).toEqual({ first: [own, own], second: [absent, absent], named: [absent, absent] });
   });
 });
 
