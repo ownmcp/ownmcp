@@ -559,7 +559,7 @@ describe("the dispatcher over the proof exchange", () => {
 
   test("a write whose proof is redirected to a declared checkpoint after the dispatch marker settles as rejected AccountCheckpoint with no mutation", async () => {
     const held = await written({ moved: { to: challenge } }, probeAt(origin, located));
-    const checkpoint: ToolResultError = { _tag: "AccountCheckpoint" };
+    const checkpoint: ToolResultError = { _tag: "AccountCheckpoint", account: session.account };
     expect({ first: held.first, claims: held.claims, mutations: held.mutations }).toEqual({ first: checkpoint, claims: [["settled", "rejected"]], mutations: 0 });
   });
 
@@ -583,7 +583,7 @@ describe("the dispatcher over the proof exchange", () => {
       signedOut: await outcomeOf(reply(401, { error: "signed-out" })),
       redirected: await outcomeOf({ kind: "redirected" }),
       pipeLost: await outcomeOf("pipeLost"),
-    }).toEqual({ signedOut: once({ _tag: "SignedOut" }), redirected: once({ _tag: "Redirected" }), pipeLost: once({ _tag: "SessionUnavailable" }) });
+    }).toEqual({ signedOut: once({ _tag: "SignedOut", account: session.account }), redirected: once({ _tag: "Redirected" }), pipeLost: once({ _tag: "SessionUnavailable" }) });
   });
 
   const lostKinds: ReadonlyArray<PageOutcome> = [{ kind: "failed", message: "Failed to fetch" }, { kind: "timeout" }];

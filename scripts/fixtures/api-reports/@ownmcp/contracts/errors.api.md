@@ -8,11 +8,16 @@ import { DateTime } from 'effect';
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const accountLink: (selector: string) => string;
+
+// @public (undocumented)
 export const catalog: {
     readonly SignedOut: {
         readonly code: "signed_out";
         readonly summary: "The account is signed out at the device.";
-        readonly details: () => readonly {
+        readonly details: (input: {
+            readonly account?: string;
+        }) => {
             readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
             readonly text: string;
         }[];
@@ -406,7 +411,9 @@ export const catalog: {
     readonly AccountCheckpoint: {
         readonly code: "account_checkpoint";
         readonly summary: "The site holds the account at a security check that the user passes at the device.";
-        readonly details: () => readonly {
+        readonly details: (input: {
+            readonly account?: string;
+        }) => {
             readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
             readonly text: string;
         }[];
@@ -542,7 +549,9 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
 }>, Schema.TaggedStruct<"OutsideSchedule", {
     readonly reason: Schema.Literals<readonly ["noRule", "noJointOpening"]>;
 }>, Schema.TaggedUnion<{
-    readonly SignedOut: Schema.TaggedStruct<"SignedOut", {}>;
+    readonly SignedOut: Schema.TaggedStruct<"SignedOut", {
+        readonly account: Schema.optionalKey<Schema.String>;
+    }>;
     readonly InputInvalid: Schema.TaggedStruct<"InputInvalid", {
         readonly details: Schema.NonEmptyArray<Schema.Struct<{
             readonly origin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
@@ -615,7 +624,9 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
         readonly accountRuns: Schema.optionalKey<Schema.Literal<true>>;
         readonly reason: Schema.optionalKey<Schema.Literals<readonly ["key_missing", "key_malformed", "unreadable", "newer_version", "installation_unreadable"]>>;
     }>;
-    readonly AccountCheckpoint: Schema.TaggedStruct<"AccountCheckpoint", {}>;
+    readonly AccountCheckpoint: Schema.TaggedStruct<"AccountCheckpoint", {
+        readonly account: Schema.optionalKey<Schema.String>;
+    }>;
     readonly RequestDenied: Schema.TaggedStruct<"RequestDenied", {}>;
     readonly NameInUse: Schema.TaggedStruct<"NameInUse", {}>;
     readonly InvalidConfig: Schema.TaggedStruct<"InvalidConfig", {

@@ -6,7 +6,9 @@ import type { Shell } from "./shell.ts";
 type Commands = Shell["commands"];
 
 declare global {
-  interface Window extends Commands {}
+  interface Window extends Commands {
+    openLink: (link: string) => void;
+  }
 }
 
 type Payload = { readonly id: number; readonly incoming: Channel<ArrayBuffer>; readonly listener: Channel<unknown> };
@@ -15,6 +17,7 @@ type Internals = { invoke: (command: string, payload: Payload | Uint8Array, opti
 
 const following = new Set<number>();
 let followed = 0;
+let linked = 0;
 
 const follow = async (id: number, listener: Payload["listener"]) => {
   for (let seen = await window.engineState(null); following.has(id); seen = await window.engineState(seen.at)) listener.onmessage(seen.state satisfies EngineState | undefined);
@@ -31,6 +34,7 @@ const pump = async (id: number, incoming: Payload["incoming"]) => {
 const answer = async (command: string, { id, incoming, listener }: Payload) => {
   switch (command) {
     case "links":
+      window.openLink = (link) => listener.onmessage([1, [[++linked, link]]]);
       listener.onmessage([1, []]);
       return null;
     case "phases":

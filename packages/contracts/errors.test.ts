@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DateTime, Exit, Schema } from "effect";
-import { catalog, CatalogError, ErrorMeta, errorMeta, InputInvalidReason, invalidInput, type ToolResultError, toToolResult } from "./errors.ts";
+import { accountLink, catalog, CatalogError, ErrorMeta, errorMeta, InputInvalidReason, invalidInput, type ToolResultError, toToolResult } from "./errors.ts";
 
 type Equals<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Holds<T extends true> = T;
@@ -398,6 +398,21 @@ describe("the storage, network, session and settings classes", () => {
       ],
       distinct: 4,
     });
+  });
+});
+
+describe("an account that needs a new sign-in", () => {
+  const link = 'Engine diagnostic: "This link opens the account in the OwnMCP app on the device: ownmcp://accounts/a%2Fb"';
+
+  test.each(["SignedOut", "AccountCheckpoint"] as const)("is named by %s as a link in the text alone, and an answer without the account has no link", (_tag) => {
+    const decode = Schema.decodeUnknownSync(CatalogError);
+    const [plain, named] = [decode({ _tag }), decode({ _tag, account: "a/b" })];
+    expect([plain, named]).toEqual([{ _tag }, { _tag, account: "a/b" }]);
+    const [before, after] = [toToolResult({ _tag }), toToolResult({ _tag, account: "a/b" })];
+    expect(before.content[0].text).not.toContain("ownmcp://");
+    expect(after.content[0].text.split("\n").filter((line) => !before.content[0].text.split("\n").includes(line))).toEqual([link]);
+    expect(after._meta).toEqual(before._meta);
+    expect(link).toContain(accountLink("a/b"));
   });
 });
 

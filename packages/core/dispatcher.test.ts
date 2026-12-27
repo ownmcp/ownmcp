@@ -293,6 +293,30 @@ describe("the current authority at the four points of a dispatch", () => {
     expect(observed).toEqual({ outcome: denied, operations: ["conversation.live", "csrf.token"], mutations: 0, claims: [["released", "not_sent"]] });
   });
 
+  test.each([
+    ["conversation_read", {}, "conversation.read"],
+    ["message_send", { text: "hello" }, "csrf.token"],
+  ] as const)("a sign-out or a check that %s finds names the account, and a grant revoked in the same reply hides it", async (tool, input, operation) => {
+    const found = (error: "SignedOut" | "AccountCheckpoint", revokes: boolean) => {
+      const { answer, bound } = revoking(
+        ({ request }) => revokes && request.operation === operation,
+        site(({ request }) => (request.operation === operation ? new ProofFailed({ failure: new Rejected({ operation: "session", error }) }) : undefined)),
+      );
+      return fresh((journal) =>
+        Effect.gen(function* () {
+          const dispatcher = yield* dispatcherOf(journal, makeOrigin(answer).executor, {}, bound);
+          return yield* Effect.flip(dispatcher.dispatch({ tool, input }));
+        }),
+      );
+    };
+    expect([await found("SignedOut", false), await found("AccountCheckpoint", false), await found("SignedOut", true), await found("AccountCheckpoint", true)]).toEqual([
+      { _tag: "SignedOut", account: session.account },
+      { _tag: "AccountCheckpoint", account: session.account },
+      { _tag: "GrantDenied" },
+      { _tag: "GrantDenied" },
+    ]);
+  });
+
   test("D3: a grant revoked in the reply of the write keeps the settlement, withholds the result and answers that the outcome is unknown", async () => {
     const { answer, bound } = revoking(({ effect }) => effect === "write");
     const observed = await staged(
