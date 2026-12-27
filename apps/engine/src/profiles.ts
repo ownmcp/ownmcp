@@ -11,7 +11,7 @@ import { Context, Data, DateTime, Effect, Layer, Option, Schema, Semaphore, Stre
 import type { Inventory } from "./accounts.ts";
 import { Accounts } from "./admission.ts";
 import { AuthorityGate, makeGate } from "./gate.ts";
-import { isAbsent, replaceFile } from "./staged-file.ts";
+import { copyOf, isAbsent, keepCopy, replaceFile } from "./staged-file.ts";
 import { during, idleTurn, quietWithin, type Turn } from "./turn.ts";
 
 export type Connection = { readonly open: () => boolean; readonly during: <F>(refused: F) => <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | F, R> };
@@ -550,11 +550,11 @@ export const Profiles = Context.Reference<Profiles>("ownmcp/engine/Profiles", {
   defaultValue: () => make(Effect.runSync(SubscriptionRef.make(initial)), () => Effect.void, Context.get(Context.empty(), AuthorityGate)),
 });
 
-class StoreUnread extends Data.TaggedError("StoreUnread")<{ readonly absent: boolean }> {}
+class StoreUnread extends Data.TaggedError("StoreUnread")<{ readonly absent: boolean; readonly bytes?: Uint8Array }> {}
 
 const loaded = (file: string, inventory: Effect.Effect<ReadonlyArray<Resource>>) =>
-  Effect.tryPromise({ try: () => fs.readFile(file, "utf8"), catch: (cause) => new StoreUnread({ absent: isAbsent(cause) }) }).pipe(
-    Effect.flatMap((text) => Effect.mapError(decodeStored(text), () => new StoreUnread({ absent: false }))),
+  Effect.tryPromise({ try: () => fs.readFile(file), catch: (cause) => new StoreUnread({ absent: isAbsent(cause) }) }).pipe(
+    Effect.flatMap((bytes) => Effect.mapError(decodeStored(bytes.toString()), () => new StoreUnread({ absent: false, bytes }))),
     Effect.flatMap(({ profiles, grants = [], ...kept }) => {
       const legacy = grants.some(isLegacy);
       return Effect.gen(function* () {
@@ -564,27 +564,34 @@ const loaded = (file: string, inventory: Effect.Effect<ReadonlyArray<Resource>>)
           grants.map((grant) => (isLegacy(grant) ? migrated(grant, current) : grant)),
         );
         for (const [rows, count] of Object.entries(dropped)) if (count > 0) yield* Effect.logWarning(`Left out of the client profiles in ${file}, ${rows}: ${count}.`);
-        return { held: { ...kept, ...held }, migrated: legacy };
+        return { held: { ...kept, ...held }, migrated: legacy, unread: false };
       });
     }),
     Effect.catchTag("StoreUnread", (unread) =>
       unread.absent
-        ? Effect.succeed({ held: initial, migrated: false })
-        : Effect.as(Effect.logWarning(`The client profiles in ${file} cannot be read, so desktop control starts off for every profile.`), { held: closed, migrated: false }),
+        ? Effect.succeed({ held: initial, migrated: false, unread: false })
+        : Effect.as(Effect.logWarning(`The client profiles in ${file} cannot be read, so desktop control starts off for every profile. The next change first copies the file to ${copyOf(file, unread.bytes)}.`), { held: closed, migrated: false, unread: true }),
     ),
   );
 
-const saved = (file: string) => (state: Held) =>
-  Effect.mapError(encodeStored(state), () => unsaved).pipe(
-    Effect.flatMap((text) => Effect.mapError(replaceFile(file, text), ({ cause }) => fullOf("the client profiles", path.dirname(file), cause) ?? unsaved)),
-  );
+const saving = (file: string, unread: boolean) => {
+  let uncopied = unread;
+  return (state: Held) =>
+    Effect.gen(function* () {
+      const text = yield* Effect.mapError(encodeStored(state), () => unsaved);
+      const copying = uncopied ? keepCopy(file) : Effect.void;
+      yield* Effect.mapError(Effect.andThen(copying, replaceFile(file, text)), ({ cause }) => fullOf("the client profiles", path.dirname(file), cause) ?? unsaved);
+      uncopied = false;
+    });
+};
 
 export const layerProfiles = (file: string) =>
   Layer.effectContext(
     Effect.gen(function* () {
-      const { held, migrated } = yield* loaded(file, (yield* Accounts).current);
-      if (migrated) yield* Effect.catch(saved(file)(held), () => Effect.logWarning(`The migrated client grants in ${file} cannot be saved, so the next start migrates them again.`));
+      const { held, migrated, unread } = yield* loaded(file, (yield* Accounts).current);
+      const save = saving(file, unread);
+      if (migrated) yield* Effect.catch(save(held), () => Effect.logWarning(`The migrated client grants in ${file} cannot be saved, so the next start migrates them again.`));
       const gate = makeGate();
-      return Context.make(Profiles, make(yield* SubscriptionRef.make(held), saved(file), gate)).pipe(Context.add(AuthorityGate, gate));
+      return Context.make(Profiles, make(yield* SubscriptionRef.make(held), save, gate)).pipe(Context.add(AuthorityGate, gate));
     }),
   );
