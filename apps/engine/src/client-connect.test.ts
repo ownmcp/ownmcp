@@ -11,12 +11,12 @@ import { claudeOn, configuratorIn, definition, destinationIn, installationOf, in
 import { noEdit } from "../test/grants.ts";
 import { onDisk } from "../test/full-disk.ts";
 import { scratch } from "../test/harness.ts";
+import { windowsPlacesHere } from "../test/windows-places.ts";
 import { layerActionsFor } from "./actions.ts";
 import { ClientConfigurator, type Configurator, type Point } from "./clients/configurator.ts";
 import { unsupportedBy } from "./clients/layer.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
 import { type ActionCaller, actingAs, closedGrant, type Entries, freshGrant, layerProfiles, owner, Profiles, stdio } from "./profiles.ts";
-import { system } from "./system.ts";
 
 const store = () => path.join(scratch("client-connect"), "profiles.json");
 
@@ -239,9 +239,10 @@ describe("client connect", () => {
     });
   });
 
-  describe.skipIf(system !== "win32")("the settings file of the Claude app from the MSIX", () => {
+  describe("the settings file of the Claude app from the MSIX", () => {
+    windowsPlacesHere();
     const claude = definition("claude-desktop");
-    const options: Options = { on: claudeOn, qualified: false };
+    const options: Options = { on: "win32", qualified: false };
     const yesterday = new Date(Date.now() - 86_400_000).toISOString();
     const own = "claude-desktop";
 
@@ -250,7 +251,7 @@ describe("client connect", () => {
     const prepared = (label: string, { exe, msix, used = true }: { readonly exe?: Hand; readonly msix?: Hand; readonly used?: boolean }) => {
       const where = rootIn(label);
       const [read = ""] = readOnlySettingsIn(where);
-      const written = destinationIn(where, claude, claudeOn);
+      const written = destinationIn(where, claude, "win32");
       const textOf = ({ profile, program = where.command, text }: Hand) =>
         text ?? `\uFEFF{\n  // by hand\n  "mcpServers": ${JSON.stringify({ other: { command: "other" }, ownmcp: { command: program, args: [...(profile === undefined ? [] : ["--client-profile", profile]), "--installation", installationOf(where)] } })}\n}`;
       for (const [file, hand] of [[written, exe], [read, msix]] as const) {
@@ -325,7 +326,7 @@ describe("client connect", () => {
       const { where, read, written, untouched } = prepared("msix-beside", { msix: { text: "" }, ...(reason === "shared_file" ? { exe: { profile: own } } : {}) });
       fs.writeFileSync(read, textIn(where));
       const before = fs.readFileSync(read);
-      const destination = reason === "extension" ? installExtension(where, JSON.stringify({ server: { mcp_config: { command: where.command, args: ["--client-profile", own, "--installation", installationOf(where)] } } })) : written;
+      const destination = reason === "extension" ? installExtension(where, JSON.stringify({ server: { mcp_config: { command: where.command, args: ["--client-profile", own, "--installation", installationOf(where)] } } }), 0, "win32") : written;
       const { answer, ended } = await onDevice(where, undoOf, undefined, options);
       expect({ answer, ended, same: fs.readFileSync(read).equals(before), recorded: untouched().recorded }).toEqual({
         answer: expect.objectContaining({ state: "client_managed", reason, destination, step: expect.objectContaining({ kind: "remove" }), alsoLeft }),

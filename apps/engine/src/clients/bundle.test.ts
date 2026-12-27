@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { Effect, Option } from "effect";
 import { manifestIn, memberIn } from "../../test/client-entry.ts";
-import { claudeOn as on, connectIn, definition, destinationIn, extensionPlaces, installationOf, installExtension as install, type Options, outcomeOf, prepareDirectory, reconcileIn, type Root, rootIn, undoIn, using } from "../../test/configurator-fixture.ts";
+import { claudeOn as on, connectIn, definition, destinationIn, extensionPlacesOn, installationOf, installExtension as install, type Options, outcomeOf, prepareDirectory, reconcileIn, type Root, rootIn, undoIn, using } from "../../test/configurator-fixture.ts";
+import { windowsPlacesHere } from "../../test/windows-places.ts";
 import { system } from "../system.ts";
 import { bundleIn } from "./bundle.ts";
 import type { Point } from "./configurator.ts";
@@ -13,20 +14,20 @@ const claude = definition("claude-desktop");
 
 const options: Options = { on, qualified: false };
 
-const places = extensionPlaces.map((_, index) => index);
+const places = extensionPlacesOn(on).map((_, index) => index);
 
 const connect = (where: Root, more: Options = {}) => connectIn(where, "claude-desktop", { ...options, ...more });
 
-const undo = (where: Root) => undoIn(where, "claude-desktop", options);
+const undo = (where: Root, asked = options) => undoIn(where, "claude-desktop", asked);
 
 const known = new Map<string, { readonly disconnected?: true }>([
   ["default", {}],
   ["closed", { disconnected: true }],
 ]);
 
-const registration = async (where: Root) => outcomeOf(await using(where, (configurator) => configurator.registration(claude, { chosen: "default", find: (profile) => Effect.succeed(Option.fromUndefinedOr(known.get(profile))) }), options));
+const registration = async (where: Root, asked = options) => outcomeOf(await using(where, (configurator) => configurator.registration(claude, { chosen: "default", find: (profile) => Effect.succeed(Option.fromUndefinedOr(known.get(profile))) }), asked));
 
-const profiles = async (where: Root) => outcomeOf(await using(where, (configurator) => configurator.profilesIn(claude), options));
+const profiles = async (where: Root, asked = options) => outcomeOf(await using(where, (configurator) => configurator.profilesIn(claude), asked));
 
 const step = (destination: string) => ({ ok: { state: "client_managed", reason: "extension", destination, step: expect.objectContaining({ kind: "add" }) } });
 
@@ -97,6 +98,10 @@ describe("the file that installs OwnMCP in the Claude app", () => {
   });
 });
 
+const launchAs = (where: Root, profile: string) => ({ command: where.command, args: ["--client-profile", profile, "--installation", installationOf(where)] });
+
+const manifestAs = (where: Root, profile: string) => JSON.stringify({ server: { mcp_config: launchAs(where, profile) } });
+
 describe("the extension of OwnMCP in the Claude app", () => {
   test.each(places)("counts as its entry in place %d, and a disconnect deletes the file and leaves the extension to the person", async (index) => {
     const where = rootIn(`extension-${index}`);
@@ -138,10 +143,6 @@ describe("the extension of OwnMCP in the Claude app", () => {
       undo: { error: { _tag: "ConfigUnreadable" } },
     });
   });
-
-  const launchAs = (where: Root, profile: string) => ({ command: where.command, args: ["--client-profile", profile, "--installation", installationOf(where)] });
-
-  const manifestAs = (where: Root, profile: string) => JSON.stringify({ server: { mcp_config: launchAs(where, profile) } });
 
   test("counts beside an entry in the settings file, and a disconnect names it once the entry is gone", async () => {
     const where = rootIn("extension-beside-entry");
@@ -210,30 +211,36 @@ describe("the extension of OwnMCP in the Claude app", () => {
     await reconcileIn(where, options);
     expect(await undo(where)).toEqual({ ok: expect.objectContaining({ state: "unresolved", observed: "absent", alsoLeft }) });
   });
+});
 
-  test.skipIf(places.length < 2).each([
+describe("the extension of OwnMCP in the two places of the Claude app on Windows", () => {
+  windowsPlacesHere();
+  const windows: Options = { on: "win32", qualified: false };
+  const installed = (where: Root, profile: string, index: number) => install(where, manifestAs(where, profile), index, "win32");
+
+  test.each([
     ["closed", "default"],
     ["default", "closed"],
   ])("reads as connected through the open profile when one place names %s and the other %s", async (first, second) => {
     const where = rootIn("extension-open");
-    install(where, manifestAs(where, first), 0);
-    install(where, manifestAs(where, second), 1);
-    expect(await registration(where)).toEqual({ ok: { state: "valid", profile: "default" } });
+    installed(where, first, 0);
+    installed(where, second, 1);
+    expect(await registration(where, windows)).toEqual({ ok: { state: "valid", profile: "default" } });
   });
 
-  test.skipIf(places.length < 2)("counts in both places when Claude is installed twice, also when OwnMCP cannot read one of them", async () => {
+  test("counts in both places when Claude is installed twice, also when OwnMCP cannot read one of them", async () => {
     const where = rootIn("extension-twice");
-    const first = install(where, manifestAs(where, "work"), 0);
-    const second = install(where, manifestAs(where, "default"), 1);
-    expect(await profiles(where)).toEqual({ ok: { named: ["work", "default"], unread: false } });
-    expect(await undo(where)).toEqual({ ok: expect.objectContaining({ reason: "extension", destination: first }) });
+    const first = installed(where, "work", 0);
+    const second = installed(where, "default", 1);
+    expect(await profiles(where, windows)).toEqual({ ok: { named: ["work", "default"], unread: false } });
+    expect(await undo(where, windows)).toEqual({ ok: expect.objectContaining({ reason: "extension", destination: first }) });
     fs.writeFileSync(first, "{");
-    expect({ profiles: await profiles(where), registration: await registration(where), undo: await undo(where) }).toEqual({
+    expect({ profiles: await profiles(where, windows), registration: await registration(where, windows), undo: await undo(where, windows) }).toEqual({
       profiles: { ok: { named: ["default"], unread: true } },
       registration: { ok: { state: "valid", profile: "default" } },
       undo: { ok: expect.objectContaining({ reason: "extension", destination: second, alsoLeft: "unreadable" }) },
     });
     fs.rmSync(second);
-    expect(await undo(where)).toEqual({ error: { _tag: "ConfigUnreadable" } });
+    expect(await undo(where, windows)).toEqual({ error: { _tag: "ConfigUnreadable" } });
   });
 });
