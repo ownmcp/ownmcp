@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -6,7 +7,7 @@ import { Duration, Effect, Exit, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { processTable, type Row } from "./processes.ts";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, LockHolders, resetProfiles, WindowsEnd, writeRecord } from "./profile.ts";
-import { longRunning, run, undeletable, withData } from "./test/support.ts";
+import { longRunning, run, undeletable, withData, withEnvironment } from "./test/support.ts";
 
 const hashes = (directory: string) => {
   const found: Record<string, string> = {};
@@ -201,6 +202,61 @@ describe("the profile checks while a Chrome process exits", () => {
       }).toEqual({ start: ["waiting", "SetupFailed"], reset: ["waiting", "SetupFailed"] });
     });
   });
+});
+
+const sleeping = async (count: number) => {
+  const children = Array.from({ length: count }, () => spawn("sleep", ["300"], { detached: true, stdio: "ignore" }));
+  const rows = await Effect.runPromise(processTable());
+  return { children, rows: children.map(({ pid }) => Option.getOrThrow(Option.fromUndefinedOr(rows.find((row) => row.pid === pid)))) };
+};
+
+const signalled = async (children: ReadonlyArray<ChildProcess>) => {
+  await Bun.sleep(300);
+  return children.map(({ signalCode }) => signalCode);
+};
+
+describe.skipIf(process.platform === "win32")("the end of a recorded Chrome and its processes", () => {
+  test("K1: a number that another process has taken since the listing gets no signal, as a member or as the leader of the group", async () => {
+    await withData(async (_, layout) => {
+      const { children, rows } = await sleeping(3);
+      try {
+        const [leader, member, taken] = rows.map((row): Row => ({ ...row, group: rows[0]?.pid, args: ["chrome", `--user-data-dir=${layout.profile}`] }));
+        if (leader === undefined || member === undefined || taken === undefined) throw new Error("three processes are listed");
+        const before = (row: Row): Row => ({ ...row, created: "an earlier start" });
+        const cleared = async (recorded: Row, listed: ReadonlyArray<Row>) => {
+          await run(writeRecord(layout, { pid: recorded.pid, created: recorded.created ?? "", profile: layout.profile }));
+          return run(clearLeftovers(layout, process.platform, Effect.succeed(listed), Duration.seconds(25), Duration.zero, Effect.succeed([])));
+        };
+        const asLeader = { cleared: await cleared(before(taken), [before(taken)]), signals: await signalled(children) };
+        const asMember = { cleared: await cleared(leader, [leader, member, before(taken)]), signals: await signalled(children) };
+        expect({ asLeader, asMember }).toEqual({
+          asLeader: { cleared: 1, signals: [null, null, null] },
+          asMember: { cleared: 3, signals: ["SIGKILL", "SIGKILL", null] },
+        });
+      } finally {
+        for (const child of children) child.kill("SIGKILL");
+      }
+    });
+  }, 60_000);
+
+  test.skipIf(process.platform !== "darwin")("K2: twelve processes are ended within 3 s on a Mac where each ps takes 300 ms", async () => {
+    await withData(async (data, layout) => {
+      const { children, rows } = await sleeping(12);
+      try {
+        const listed = rows.map((row): Row => ({ ...row, group: rows[0]?.pid, args: ["chrome", `--user-data-dir=${layout.profile}`] }));
+        await run(writeRecord(layout, { pid: listed[0]?.pid ?? 0, created: listed[0]?.created ?? "", profile: layout.profile }));
+        const slow = path.join(data, "slow");
+        mkdirSync(slow);
+        writeFileSync(path.join(slow, "ps"), '#!/bin/sh\nsleep 0.3\nexec /bin/ps "$@"\n', { mode: 0o755 });
+        const exit = await withEnvironment({ PATH: `${slow}${path.delimiter}${process.env["PATH"] ?? ""}` }, () =>
+          run(Effect.exit(clearLeftovers(layout, "darwin", Effect.succeed(listed), Duration.seconds(3), Duration.zero, Effect.succeed([])))),
+        );
+        expect({ outcome: outcomeOf(exit), signals: await signalled(children) }).toEqual({ outcome: 12, signals: children.map(() => "SIGKILL") });
+      } finally {
+        for (const child of children) child.kill("SIGKILL");
+      }
+    });
+  }, 60_000);
 });
 
 const windowsTime = (millis: number) => String((BigInt(millis) + 11_644_473_600_000n) * 10_000n);
