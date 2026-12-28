@@ -3857,3 +3857,90 @@ describe("the author chain", () => {
     ]);
   });
 });
+
+test("a summary that holds no role refuses the read and the write as an answer of the call, before a claim", async () => {
+  const observed = await fresh((journal) =>
+    Effect.gen(function* () {
+      const origin = makeOrigin(site());
+      const dispatcher = yield* makeDispatcher<typeof send | typeof read>(
+        journal,
+        settingsOf(limitsOf(), always),
+        {
+          message_send: { ...writeBinding, summary: summaryOf("message_send", "tokenThenWrite", []) },
+          conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), summary: summaryOf("conversation_read", "single", []) },
+        },
+        session,
+      ).pipe(Effect.provideService(ExecutorLease, fixedLease(origin.executor)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+      const calls = [dispatcher.dispatch({ tool: "message_send", input: { text: "hello" } }), dispatcher.dispatch({ tool: "conversation_read", input: {} })];
+      const answers = yield* Effect.forEach(calls, (call) => Effect.flip(call));
+      return { answers, sent: origin.sent().length, claims: yield* claimsOf(journal) };
+    }),
+  );
+  const refused: ToolResultError = { _tag: "RateLimited", reason: "requestAllowance" };
+  expect(observed).toEqual({ answers: [refused, refused], sent: 0, claims: [] });
+});
+
+describe("a recipe that breaks with a defect", () => {
+  const defect = new TypeError("undefined is not an object");
+  const breaking = Effect.die(defect);
+  const rejectedAttempt = { error: { class: "AttemptRejected" } };
+
+  const brokenBy = (change: (executor: Executor, reached: Deferred.Deferred<void>) => Partial<Executor>, decode: WriteBinding["task"]["write"]["decode"] = writeBinding.task.write.decode, cut = false) => {
+    const logged: Array<readonly [string, unknown]> = [];
+    return fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const reached = yield* Deferred.make<void>();
+        const call = yield* sending(journal, { ...origin.executor, ...change(origin.executor, reached) }, decode);
+        const running = yield* Effect.forkChild(call({ text: "hello" }));
+        if (cut) yield* Effect.andThen(Deferred.await(reached), Fiber.interrupt(running));
+        const exit = yield* Fiber.await(running);
+        return { answer: Exit.isSuccess(exit) ? exit.value : "interrupted", claims: yield* claimsOf(journal), mutations: origin.mutations(), logged };
+      }).pipe(Effect.provide(Logger.layer([Logger.make(({ logLevel, cause }) => void logged.push([logLevel, cause.reasons.flatMap((reason) => (Cause.isDieReason(reason) ? [reason.defect] : []))]))]))),
+    );
+  };
+
+  const inTheLog = ["Error", [defect]];
+
+  test("releases its claim before the marker, and the log holds the defect once", async () => {
+    expect<unknown>(await brokenBy(() => ({ read: () => breaking }))).toMatchObject({ answer: rejectedAttempt, claims: [["released", "not_sent"]], mutations: 0, logged: [inTheLog] });
+  });
+
+  test("releases its claim when its target throws, and the log holds the defect once", async () => {
+    const logged: Array<readonly [string, unknown]> = [];
+    const target = () => {
+      throw defect;
+    };
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const dispatcher = yield* makeDispatcher<typeof send>(journal, settingsOf(limitsOf(), always), { message_send: { ...writeBinding, task: { ...writeBinding.task, target } } }, session).pipe(
+          Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
+          Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
+        );
+        const answer = yield* callOf(dispatcher)("message_send", { text: "hello" });
+        return { answer, sent: origin.sent().length, sends: yield* ledger(journal, sends), logged };
+      }).pipe(Effect.provide(Logger.layer([Logger.make(({ logLevel, cause }) => void logged.push([logLevel, cause.reasons.flatMap((reason) => (Cause.isDieReason(reason) ? [reason.defect] : []))]))]))),
+    );
+    expect<unknown>(observed).toEqual({
+      answer: { error: { class: "AttemptRejected", code: "attempt_rejected", nextAction: { kind: "ask_before_new_attempt" } } },
+      sent: 0,
+      sends: { spent: { class: 0, route: 0, day: 0 }, history: [], claims: [["released", "not_sent"]] },
+      logged: [["Error", [defect]]],
+    });
+  });
+
+  test("leaves a write that was answered unknown, and the log holds the defect once", async () => {
+    expect<unknown>(await brokenBy(() => ({}), () => breaking)).toMatchObject({ answer: unknownOutcome, claims: [["dispatched", "maybe_committed"]], mutations: 1, logged: [inTheLog] });
+  });
+
+  test("keeps its claim when it is interrupted, also with a defect beside the interruption", async () => {
+    const waiting = (over: Effect.Effect<void>) => (executor: Executor, reached: Deferred.Deferred<void>) => ({
+      write: (request: SessionRequest) => Effect.andThen(executor.write(request), Effect.andThen(Deferred.succeed(reached, undefined), Effect.onInterrupt(Effect.never, () => over))),
+    });
+    const kept = () => ({ claims: [["dispatched", null]], mutations: 1 });
+    const both = Effect.failCause(Cause.combine(Cause.die(defect), Cause.interrupt(1)));
+    const observed = [await brokenBy(waiting(Effect.void), undefined, true), await brokenBy(waiting(breaking), undefined, true), await brokenBy(() => ({}), () => both)];
+    expect<unknown>(observed).toMatchObject([{ ...kept(), answer: "interrupted", logged: [] }, { ...kept(), answer: "interrupted", logged: [] }, { ...kept(), answer: unknownOutcome, logged: [["Error", expect.anything()]] }]);
+  });
+});

@@ -46,7 +46,7 @@ export const Cooldown = Schema.Struct({ until: Schema.Number, untilOrigin: Origi
 export type Cooldown = typeof Cooldown.Type;
 
 export class Throttled extends Schema.TaggedError<Throttled>()("Throttled", { operation: Schema.String, ...Cooldown.fields, zeroEffect: Schema.Boolean }) {}
-export class CeilingReached extends Schema.TaggedError<CeilingReached>()("CeilingReached", { operation: Schema.String, ceiling: Schema.Literals(["requests", "body"]) }) {}
+export class CeilingReached extends Schema.TaggedError<CeilingReached>()("CeilingReached", { operation: Schema.String, ceiling: Schema.Literals(["requests", "calls", "body"]) }) {}
 
 export const Sign = Schema.Literals(["signedIn", "signedOut", "unauthorized", "checkpoint"]);
 export type Sign = typeof Sign.Type;
@@ -66,19 +66,48 @@ export class RecipeWithdrawn extends Schema.TaggedError<RecipeWithdrawn>()("Reci
 
 export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
 
-export interface Executor {
-  readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
-  readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
-  readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, Admitted>;
+export class CallRefused extends Schema.TaggedError<CallRefused>()("CallRefused", { operation: Schema.String }) {}
+
+export interface Executor<Refused = never> {
+  readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure | Refused>;
+  readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused>;
+  readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused, Admitted>;
 }
 
-export class SessionExecutor extends Context.Service<SessionExecutor, Executor>()("ownmcp/core/SessionExecutor") {}
+export interface HostCall {
+  readonly operation: string;
+  readonly input: Schema.Json;
+}
+
+export type HostWriteFailure = Rejected | Throttled | ReplyLost;
+
+export interface Host {
+  readonly read: (call: HostCall & Required<Pick<SessionRequest, "account" | "unpaused">>) => Effect.Effect<Schema.Json, ExecutorFailure>;
+  readonly write: (call: HostCall & Required<Pick<SessionRequest, "account" | "notAfter">>) => Effect.Effect<Schema.Json, HostWriteFailure, Admitted>;
+}
+
+export type GateRefusal = AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | CeilingReached | CallRefused;
+
+export interface GatedHost {
+  readonly read: (call: HostCall) => Effect.Effect<Schema.Json, ExecutorFailure | CallRefused>;
+  readonly write: (call: HostCall) => Effect.Effect<Schema.Json, HostWriteFailure | GateRefusal, Admitted>;
+}
+
+export interface HostedExecutor extends Executor {
+  readonly host?: Host;
+}
+
+export interface GatedExecutor extends Executor<CallRefused> {
+  readonly host?: GatedHost;
+}
+
+export class SessionExecutor extends Context.Service<SessionExecutor, GatedExecutor>()("ownmcp/core/SessionExecutor") {}
 
 export type LeaseFailure = SessionChanged | SessionUnavailable | AccountPaused | ReplyLost;
 
-export class ExecutorLease extends Context.Service<ExecutorLease, { readonly acquire: (origin: string) => Effect.Effect<Executor, LeaseFailure, Scope.Scope> }>()("ownmcp/core/ExecutorLease") {}
+export class ExecutorLease extends Context.Service<ExecutorLease, { readonly acquire: (origin: string) => Effect.Effect<HostedExecutor, LeaseFailure, Scope.Scope> }>()("ownmcp/core/ExecutorLease") {}
 
-export const fixedLease = (executor: Executor): ExecutorLease["Service"] => ({ acquire: () => Effect.succeed(executor) });
+export const fixedLease = (executor: HostedExecutor): ExecutorLease["Service"] => ({ acquire: () => Effect.succeed(executor) });
 
 export class CommittedUnreadable extends Schema.TaggedError<CommittedUnreadable>()("CommittedUnreadable", { operation: Schema.String }) {}
 
@@ -135,7 +164,7 @@ export interface TokenThenWrite<I, T, O> {
 export const tokenThenWrite = <I, T, O, B, E, R>(
   roles: TokenThenWrite<I, T, O>,
   input: I,
-  handoff: (send: Effect.Effect<O, ExecutorFailure | DecodeFailure, Admitted | SessionExecutor>) => Effect.Effect<B, E, R>,
+  handoff: (send: Effect.Effect<O, ExecutorFailure | DecodeFailure | CallRefused, Admitted | SessionExecutor>) => Effect.Effect<B, E, R>,
 ) =>
   Effect.gen(function* () {
     const live = roles.live.request(input);

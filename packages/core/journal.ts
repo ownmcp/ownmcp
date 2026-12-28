@@ -164,6 +164,11 @@ export const journalMigrations = {
       UNIQUE (session, after)
     )`;
   }),
+  "12_unit": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE claim_role ADD COLUMN unit TEXT NOT NULL DEFAULT 'request' CHECK (unit IN ('request', 'call'))`;
+    yield* sql`ALTER TABLE history ADD COLUMN unit TEXT NOT NULL DEFAULT 'request' CHECK (unit IN ('request', 'call'))`;
+  }),
 };
 
 export const renewedAtIn = (sql: SqlClient.SqlClient) => Effect.map(sql<{ readonly at: number }>`SELECT at FROM renewal`, ([renewal]) => renewal?.at);
@@ -204,6 +209,8 @@ export interface Keys {
   readonly route: string;
 }
 
+export type Unit = "request" | "call";
+
 export interface RoleReservation extends Keys {
   readonly role: string;
   readonly operation: string;
@@ -211,6 +218,7 @@ export interface RoleReservation extends Keys {
   readonly multiplicity: number;
   readonly attempts: number;
   readonly handoffs: number;
+  readonly unit?: Unit;
 }
 
 export interface Budget {
@@ -303,6 +311,7 @@ export interface HistoryRow {
   readonly requests: number;
   readonly at: number;
   readonly result: HistoryResult;
+  readonly unit?: "call";
 }
 
 export type CaptureDisposition = "pending" | "complete" | "lost";
@@ -419,9 +428,12 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
     sql`UPDATE slot SET claim = NULL, last_use = ${now} WHERE account = ${account} AND route = ${route} AND claim = ${claim}
       AND place IN (SELECT place FROM slot WHERE account = ${account} AND route = ${route} AND claim = ${claim} ORDER BY place LIMIT ${units})`;
 
-  type RoleRow = { readonly role: string; readonly class: string; readonly class_start: number; readonly route: string; readonly class_units: number; readonly attempts: number; readonly used: number; readonly charged: number };
+  type RoleRow = { readonly role: string; readonly class: string; readonly class_start: number; readonly route: string; readonly class_units: number; readonly attempts: number; readonly used: number; readonly charged: number; readonly unit: Unit };
 
-  const rolesOf = (claim: string) => sql<RoleRow>`SELECT role, class, class_start, route, class_units, attempts, used, charged FROM claim_role WHERE claim = ${claim} ORDER BY rowid`;
+  const rolesOf = (claim: string) => sql<RoleRow>`SELECT role, class, class_start, route, class_units, attempts, used, charged, unit FROM claim_role WHERE claim = ${claim} ORDER BY rowid`;
+
+  const recorded = ({ account, operation, requests, result, unit }: Omit<HistoryRow, "at">, now: number) =>
+    sql`INSERT INTO history (account, operation, requests, at, result, unit) VALUES (${account}, ${operation}, ${requests}, ${now}, ${result}, ${unit ?? "request"})`;
 
   const accounted = (claim: string, result: HistoryResult, now: number) =>
     Effect.gen(function* () {
@@ -430,7 +442,9 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       const units = row.spent - row.charged;
       const taken = Math.min(units, row.held);
       let left = taken;
+      let calls = 0;
       for (const role of yield* rolesOf(claim)) {
+        if (role.unit === "call") calls += role.used - role.charged;
         const stamped = Math.min(role.used - role.charged, left);
         if (stamped > 0) yield* used(row.account, role.route, claim, stamped, now);
         left -= Math.max(stamped, 0);
@@ -438,7 +452,9 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }
       if (units > taken) yield* debit(row.account, "day", "", row.day_start, units - taken);
       yield* sql`UPDATE claim SET held = held - ${taken}, charged = spent WHERE id = ${claim}`;
-      yield* sql`INSERT INTO history (account, operation, requests, at, result) VALUES (${row.account}, ${row.operation}, ${units}, ${now}, ${result})`;
+      const { account, operation } = row;
+      if (units > calls) yield* recorded({ account, operation, requests: units - calls, result }, now);
+      if (calls > 0) yield* recorded({ account, operation, requests: calls, result, unit: "call" }, now);
       yield* sql`DELETE FROM history WHERE at <= ${now - historySpan}`;
     });
 
@@ -562,8 +578,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         yield* sql`INSERT INTO claim (id, account, scope, tool, operation, effect, identity, intent, repeat_of, origin, class, route, weight, requests, held, class_start, day_start, state, created_at, attempt)
           VALUES (${id}, ${account}, ${admission.scope}, ${admission.tool}, ${admission.operation}, ${admission.effect}, ${admission.identity ?? null}, ${admission.intent ?? null}, ${admission.repeatOf ?? null}, ${origin}, ${primary.class}, ${primary.route}, ${primary.weight}, ${requests}, ${requests}, ${startOf(primary.class)}, ${dayWindow.start}, 'claimed', ${now}, ${encodeAttempt(pending)})`;
         for (const role of roles) {
-          yield* sql`INSERT INTO claim_role (claim, role, operation, class, class_start, route, weight, multiplicity, class_units, attempts, handoffs)
-            VALUES (${id}, ${role.role}, ${role.operation}, ${role.class}, ${startOf(role.class)}, ${role.route}, ${role.weight}, ${role.multiplicity}, ${classUnitsOf(role)}, ${role.attempts}, ${role.handoffs})`;
+          yield* sql`INSERT INTO claim_role (claim, role, operation, class, class_start, route, weight, multiplicity, class_units, attempts, handoffs, unit)
+            VALUES (${id}, ${role.role}, ${role.operation}, ${role.class}, ${startOf(role.class)}, ${role.route}, ${role.weight}, ${role.multiplicity}, ${classUnitsOf(role)}, ${role.attempts}, ${role.handoffs}, ${role.unit ?? "request"})`;
         }
         for (const entity of scopedFences(admission.invalidates ?? [])) yield* sql`INSERT INTO invalidation (claim, entity) VALUES (${id}, ${entity})`;
         yield* at("claim");
@@ -828,14 +844,17 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        yield* sql`INSERT INTO history (account, operation, requests, at, result) VALUES (${row.account}, ${row.operation}, ${row.requests}, ${now}, ${row.result})`;
+        yield* recorded(row, now);
         yield* sql`DELETE FROM history WHERE at <= ${now - historySpan}`;
       }),
     );
 
   const extract = (account: string) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
-      sql<HistoryRow>`SELECT account, operation, requests, at, result FROM history WHERE account = ${account} AND at > ${now - historySpan} ORDER BY at, id`,
+      Effect.map(
+        sql<Omit<HistoryRow, "unit"> & { readonly unit: Unit }>`SELECT account, operation, requests, at, result, unit FROM history WHERE account = ${account} AND at > ${now - historySpan} ORDER BY at, id`,
+        (rows) => rows.map(({ unit, ...row }): HistoryRow => (unit === "call" ? { ...row, unit } : row)),
+      ),
     );
 
   const consumeDuplicate = (occurrence: Occurrence, claim: string) =>
