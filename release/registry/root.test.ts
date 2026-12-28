@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { createHash, createPublicKey, sign } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createPublicKey, sign } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { canonical, type Json } from "../tuf/metadata.ts";
-import { offlineKey, onlineKey, type Ring, ringOf, rootOf } from "./keys.fixture.ts";
-import { checkChain, join, prepare } from "./root.ts";
+import { canonical, type Json, signed } from "../tuf/metadata.ts";
+import { offlineKey, type Ring, ringOf, rootBody, rootOf, writeRoots } from "./keys.fixture.ts";
+import { checkChain, join } from "./root.ts";
 
 const now = Date.parse("2027-01-10T00:00:00Z");
 const messageOf = (work: () => unknown) => {
@@ -58,7 +58,7 @@ describe("a root", () => {
     expect(messageOf(() => checkChain([`${JSON.stringify({ signed, signatures: swapped }, null, 2)}\n`]))).toBe("The root 1 is not the text that root.ts join writes.");
   });
 
-  test("holds each key in the one form that the app accepts, also when a file has the short form of its point", () => {
+  test("is refused with a key in another form than the app accepts, such as the short form of its point", () => {
     const ring = ringOf();
     const { x = "", y = "" } = createPublicKey(ring.root[0].pem).export({ format: "jwk" });
     const point = (start: number, ...parts: readonly string[]) => Buffer.concat([Buffer.from([start]), ...parts.map((part) => Buffer.from(part, "base64url"))]);
@@ -69,11 +69,10 @@ describe("a root", () => {
       return `-----BEGIN PUBLIC KEY-----\n${(der.toString("base64").match(/.{1,64}/gu) ?? []).join("\n")}\n-----END PUBLIC KEY-----\n`;
     };
     const short = pemOf(point(((Buffer.from(y, "base64url").at(-1) ?? 0) % 2) + 2, x));
-    const pems = ring.root.map(({ pem }) => pem);
-    const long = prepare(1, { root: pems, recipes: ring.recipes.pem, freshness: ring.freshness.pem }, now);
+    const long = rootBody(1, ring, now);
     const { keys } = long as unknown as { keys: Record<string, { keyval: { public: string } }> };
-    expect({ long: pems[0] === pemOf(point(4, x, y)), same: canonical(prepare(1, { root: [short, ...pems.slice(1)], recipes: ring.recipes.pem, freshness: ring.freshness.pem }, now)) === canonical(long) }).toEqual({ long: true, same: true });
-    const [keyid = ""] = Object.keys(keys).filter((name) => keys[name]?.keyval.public === pems[0]);
+    expect(ring.root[0].pem).toBe(pemOf(point(4, x, y)));
+    const [keyid = ""] = Object.keys(keys).filter((name) => keys[name]?.keyval.public === ring.root[0].pem);
     const odd = { ...(long as object), keys: { ...keys, [keyid]: { ...keys[keyid], keyval: { public: short } } } } as Json;
     const signatures = ring.root.slice(1).map((pair) => new Uint8Array(sign("sha256", Buffer.from(canonical(odd)), pair.private)));
     expect(messageOf(() => join(odd, signatures))).toBe(`The root 1 holds the key ${keyid} in another form than the app accepts.`);
@@ -81,7 +80,7 @@ describe("a root", () => {
 
   test("is refused with an expiry date that no device can read, also when two of its keys signed it", () => {
     const ring = ringOf();
-    const body = prepare(1, { root: ring.root.map(({ pem }) => pem), recipes: ring.recipes.pem, freshness: ring.freshness.pem }, now);
+    const body = rootBody(1, ring, now);
     const joinedUntil = (expires: string) => {
       const dated = { ...(body as object), expires } as Json;
       return messageOf(() =>
@@ -95,43 +94,28 @@ describe("a root", () => {
     const odd = ["9999-12-31T23:59:59Z", "2029-02-30T00:00:00Z", "2029-01-10T00:00:00.000Z"];
     expect(["2029-01-10T00:00:00Z", ...odd].map(joinedUntil)).toEqual(["", ...odd.map(refusal)]);
   });
-
-  test("refuses a key twice and a key of another kind", () => {
-    const { root, recipes, freshness } = ringOf();
-    const pems = root.map(({ pem }) => pem);
-    const [first = "", second = ""] = pems;
-    const attempt = (keys: Parameters<typeof prepare>[1]) => messageOf(() => prepare(1, keys, now));
-    const different = "A root needs three root keys and two online keys, each of them another one.";
-    expect([
-      attempt({ root: [first, second, second], recipes: recipes.pem, freshness: freshness.pem }),
-      attempt({ root: pems, recipes: recipes.pem, freshness: recipes.pem }),
-      attempt({ root: [first, second, onlineKey().pem], recipes: recipes.pem, freshness: freshness.pem }),
-    ]).toEqual([different, different, "A key of the root role is of the kind ed25519."]);
-  });
 });
 
-test("the command writes the bytes to sign, joins the signature files and prints the SHA-256 of the DER form of each root key both times", async () => {
+test("a reviewed chain has roots that need two of three keys, and one key or the same three for each other role", () => {
+  const ring = ringOf();
+  const body = rootBody(1, ring, now);
+  const { root, timestamp } = body["roles"] as Readonly<Record<string, { readonly keyids: readonly string[]; readonly threshold: number }>>;
+  const checked = (roles: Readonly<Record<string, Json>>) => messageOf(() => checkChain([signed({ ...body, roles: { ...(body["roles"] as object), ...roles } }, [ring.root[0].signer, ring.root[1].signer])]));
+  const [keyids, online] = [root?.keyids ?? [], timestamp?.keyids ?? []];
+  expect([{}, { targets: { keyids, threshold: 2 } }].map(checked)).toEqual(["", ""]);
+  expect([{ keyids, threshold: 1 }, { keyids: keyids.slice(0, 2), threshold: 2 }, { keyids: [...keyids.slice(0, 2), ...keyids.slice(0, 1)], threshold: 2 }].map((weak) => checked({ root: weak }))).toEqual(Array.from({ length: 3 }, () => "The root 1 does not need two of three keys."));
+  expect([checked({ timestamp: { keyids: online, threshold: 2 } }), checked({ targets: { keyids, threshold: 1 } })]).toEqual(["The root 1 needs 2 of 1 keys for timestamp.", "The root 1 needs 1 of 3 keys for targets."]);
+});
+
+test("the command accepts a chain that starts with the root inside the app, and refuses another first root", async () => {
   const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-root-"));
   try {
-    const { root, recipes, freshness } = ringOf();
-    const file = (name: string) => path.join(folder, name);
-    await Promise.all([...root, recipes, freshness].map(({ pem }, index) => writeFile(file(`${index}.pem`), pem)));
-    const run = async (...args: string[]) => {
-      const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "root.ts"), ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-      const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
-      return { keys: stdout.split("\n").filter((line) => line.startsWith("Root key ")), stderr, exitCode };
-    };
-    const prepared = await run("prepare", folder, "1", ...[0, 1, 2, 3, 4].map((index) => file(`${index}.pem`)));
-    const body = await readFile(file("1.root.body"));
-    await Promise.all([root[0], root[2]].map((pair, index) => writeFile(file(`${index}.sig`), sign("sha256", body, pair.private))));
-    const joined = await run("join", folder, "1", file("0.sig"), file("1.sig"));
-    const keys = root.map(({ pem }, index) => `Root key ${index + 1}: ${createHash("sha256").update(Buffer.from(pem.replace(/-----[A-Z ]+-----|\n/gu, ""), "base64")).digest("hex")}`);
-    await mkdir(file("roots"));
-    await copyFile(file("1.root.json"), file("roots/1.root.json"));
-    const other = ringOf();
-    await writeFile(file("other.json"), rootOf(1, other, [other.root[0], other.root[1]], now));
-    expect([(await run("check", file("roots"), file("1.root.json"))).exitCode, (await run("check", file("roots"), file("other.json"))).exitCode]).toEqual([0, 1]);
-    expect({ prepared, joined, signers: signersOf(await readFile(file("1.root.json"), "utf8")) }).toEqual({ prepared: { keys, stderr: "", exitCode: 0 }, joined: { keys, stderr: "", exitCode: 0 }, signers: [root[0].signer.keyid, root[2].signer.keyid] });
+    const [ring, other] = [ringOf(), ringOf()];
+    const first = rootOf(1, ring, [ring.root[0], ring.root[1]], now);
+    await writeRoots(path.join(folder, "roots"), [first, rootOf(2, ring, [ring.root[1], ring.root[2]], now, first)]);
+    await writeRoots(path.join(folder, "other"), [rootOf(1, other, [other.root[0], other.root[1]], now)]);
+    const check = (inside: string) => Bun.spawn([process.execPath, path.join(import.meta.dir, "root.ts"), "check", path.join(folder, "roots"), path.join(folder, inside, "1.root.json")], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
+    expect([await check("roots"), await check("other")]).toEqual([0, 1]);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
