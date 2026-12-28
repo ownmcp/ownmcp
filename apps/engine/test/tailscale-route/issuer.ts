@@ -28,7 +28,7 @@ export const moving = (): Moving => {
   return { clock, later: (ms) => void (now += ms) };
 };
 
-const alone = (place: MirrorPlace) => makeIssuer(place, Layer.build(place.journalServices));
+export const alone = (place: MirrorPlace) => makeIssuer(place, Layer.build(place.journalServices));
 
 export const issuerAt = async (root: string, options: FixtureOptions = {}, time = moving(), built: (place: MirrorPlace) => Effect.Effect<Issuer, never, Scope.Scope> = alone) => {
   const fixture = platformAt(root, options);

@@ -3,13 +3,13 @@ import type { Registration } from "@ownmcp/contracts/grant";
 import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import type { ToolDefinition } from "@ownmcp/core/tool";
 import type { Front, Registry } from "@ownmcp/front/server";
-import { Context, Deferred, type Duration, Effect, Exit, Logger, Option, Schema, Scope, Stream } from "effect";
+import { Clock, Context, Deferred, type Duration, Effect, Exit, Logger, Option, Schema, Scope, Stream } from "effect";
 import { McpSchema, McpServer } from "effect/ai";
 import { HttpServerRequest } from "effect/http";
 import { unauthorized } from "../../src/tailscale-route/checks.ts";
 import { openListener } from "../../src/tailscale-route/listener.ts";
 import type { Bearer } from "../../src/tailscale-route/registries.ts";
-import type { Access } from "../../src/tailscale-route/routes.ts";
+import type { Access, OtherRoutes } from "../../src/tailscale-route/routes.ts";
 
 export const host = "secret-host.secret-net.ts.net";
 
@@ -32,6 +32,13 @@ export const within = <A>(promise: Promise<A>, ms = 5000): Promise<A> => {
     timer = setTimeout(() => reject(new Error(`No result within ${ms} ms.`)), ms);
   });
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};
+
+export const until = async (test: () => boolean) => {
+  for (let tries = 0; !test(); tries++) {
+    if (tries === 1000) throw new Error("The state was not reached.");
+    await Bun.sleep(2);
+  }
 };
 
 export const toolOf = (name: string, input: ToolDefinition["input"] = Schema.Struct({})): ToolDefinition => ({
@@ -123,6 +130,8 @@ export type RouteOptions = {
   readonly verified?: Effect.Effect<void>;
   readonly verify?: Access["verify"];
   readonly isCurrent?: Access["isCurrent"];
+  readonly routes?: OtherRoutes;
+  readonly clock?: Clock.Clock;
 };
 
 export type Route = Awaited<ReturnType<typeof openRoute>>;
@@ -135,7 +144,7 @@ export const closeRoutes = async () => {
   for (const close of closers.splice(0).reverse()) await close();
 };
 
-export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.void, verified = Effect.void, verify, isCurrent }: RouteOptions = {}) => {
+export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.void, verified = Effect.void, verify, isCurrent, routes, clock = Clock.Clock.defaultValue() }: RouteOptions = {}) => {
   const common = ["quick", "held", "held_apart"].map((name) => toolOf(name));
   const sides = { A: sideOf(tools.A ?? common), B: sideOf(tools.B ?? common) };
   const names = Object.keys(sides).filter((name): name is Name => name === "A" || name === "B");
@@ -150,7 +159,7 @@ export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.v
       verify ??
       (({ headers }) => {
         const bearer = bearers.get(headers.authorization ?? "");
-        return bearer === undefined || stale.has(nameOf(bearer.registration)) ? Effect.fail(unauthorized) : Effect.as(Effect.andThen(Effect.sync(() => verifications++), verified), bearer);
+        return bearer === undefined || stale.has(nameOf(bearer.registration)) ? Effect.fail(unauthorized(issuer)) : Effect.as(Effect.andThen(Effect.sync(() => verifications++), verified), bearer);
       }),
     isCurrent: isCurrent ?? (({ registration }) => !stale.has(nameOf(registration))),
   };
@@ -165,7 +174,7 @@ export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.v
   const scope = Scope.makeUnsafe();
   const stop = () => Effect.runPromise(Scope.close(scope, Exit.void));
   onEnd(stop);
-  const listener = await Effect.runPromise(openListener({ host, prefix, access, frontOf, ...(bodyWithin === undefined ? {} : { bodyWithin }) }).pipe(Scope.provide(scope), Effect.provide(logger)));
+  const listener = await Effect.runPromise(openListener({ host, prefix, access, frontOf, ...(routes === undefined ? {} : { routes }), ...(bodyWithin === undefined ? {} : { bodyWithin }) }).pipe(Scope.provide(scope), Effect.provideService(Clock.Clock, clock), Effect.provide(logger)));
   const registryCount = (name: Name) => listener.registrations().filter(({ clientId }) => clientId === registrations[name].clientId).length;
   const end = (name: Name, { grace = 200, refusals = 500, current = false }: { readonly grace?: number; readonly refusals?: number; readonly current?: boolean } = {}) => {
     if (!current) stale.add(name);

@@ -12,6 +12,10 @@ export const refreshLifetime = Duration.toMillis("30 days");
 
 export const repeatWindow = Duration.toMillis("60 seconds");
 
+export const protectedPending = Duration.toMillis("10 minutes");
+
+export const maxPending = 32;
+
 export type OwnerBinding = { readonly device: string; readonly node: string; readonly user: string; readonly login: string; readonly issuer: string; readonly resource: string };
 
 export type Rights = { readonly grant: Grant; readonly desktopControl: boolean; readonly recording: boolean };
@@ -33,6 +37,8 @@ export type Registered = {
 export type Memory = { readonly registered: ReadonlyMap<string, Registered>; readonly bearers: ReadonlyMap<string, Bearer> };
 
 export type NewRegistration = { readonly clientId: string; readonly name: string; readonly redirects: ReadonlyArray<string> };
+
+export type Registering = { readonly _tag: "Registered"; readonly registration: Registration } | { readonly _tag: "Full"; readonly freeAt: number } | { readonly _tag: "Unbound" };
 
 export type Secrets = { readonly access: string; readonly refresh: string };
 
@@ -161,9 +167,17 @@ export const bind = (sql: SqlClient.SqlClient, { device, node, user, login, issu
 export const register = (sql: SqlClient.SqlClient, { clientId, name, redirects }: NewRegistration, now: number) =>
   Effect.gen(function* () {
     const [bound] = yield* sql<{ readonly issuer: string }>`SELECT issuer FROM owner_binding`;
-    if (bound === undefined) return Option.none<Registration>();
+    if (bound === undefined) return { _tag: "Unbound" } satisfies Registering;
+    const pending = yield* sql<Pick<RegistrationRow, "client" | "registered_at">>`
+      SELECT client, registered_at FROM registration WHERE client NOT IN (SELECT client FROM registration_grant) ORDER BY rowid`;
+    const [oldest] = pending;
+    if (oldest !== undefined && pending.length >= maxPending) {
+      const freeAt = oldest.registered_at + protectedPending;
+      if (Math.abs(now - oldest.registered_at) < protectedPending) return { _tag: "Full", freeAt } satisfies Registering;
+      yield* sql`DELETE FROM registration WHERE client = ${oldest.client}`;
+    }
     yield* sql`INSERT INTO registration (client, issuer, name, redirects, generation, fenced, registered_at) VALUES (${clientId}, ${bound.issuer}, ${name}, ${encodeRedirects(redirects)}, 1, 0, ${now})`;
-    return Option.some<Registration>({ issuer: bound.issuer, clientId });
+    return { _tag: "Registered", registration: { issuer: bound.issuer, clientId } } satisfies Registering;
   });
 
 export const start = (sql: SqlClient.SqlClient, { registration, generation, family: bound, code, bindings, codeUntil, ...secrets }: Exchange, now: number) =>

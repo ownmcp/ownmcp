@@ -98,7 +98,7 @@ test("a request without a verified bearer gets the 401 challenge and builds no r
   const answer = await call(route, "quick", { token: "wrong" });
   expect({ status: answer.status, challenge: answer.headers.get("www-authenticate"), store: answer.headers.get("cache-control"), builds: route.sides.A.builds, registries: route.registrations() }).toEqual({
     status: 401,
-    challenge: "Bearer",
+    challenge: expect.stringMatching(/^Bearer resource_metadata="/),
     store: "no-store",
     builds: 0,
     registries: [],

@@ -9,10 +9,13 @@ export type Access = {
   readonly isCurrent: (bearer: Bearer) => boolean;
 };
 
-export const routesOf = (place: Place, { verify }: Access, { answer }: Registries) =>
+export type OtherRoutes = (router: HttpRouter.HttpRouter) => Effect.Effect<void>;
+
+export const routesOf = (place: Place, { verify }: Access, { answer }: Registries, others: OtherRoutes = () => Effect.void) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
       yield* router.addGlobalMiddleware((route) => answered(checkedAt(place)(route)));
+      yield* others(router);
       yield* router.add(
         "*",
         mcpPath,
