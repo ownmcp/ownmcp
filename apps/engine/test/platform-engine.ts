@@ -16,7 +16,7 @@ import type { LockCause } from "@ownmcp/mirror/gate";
 import type { Observation } from "@ownmcp/mirror/mirror";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { preface } from "@ownmcp/protocol/interface";
-import { Clock, Context, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
+import { Cause, Clock, Context, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { AccountRegistry, AccountSource, type Enrolled, type Integration, type Known, Recipes, unreadRegistry } from "../src/accounts.ts";
 import { Candidates, layerCandidates } from "../src/candidates.ts";
@@ -227,12 +227,16 @@ export const withSettings = <A, E>(root: string, use: (stores: SettingStores) =>
 
 export const testEndpoint = (directory: string): Endpoint => (process.platform === "win32" ? pipeOf(`ownmcp-test-${crypto.randomUUID()}`, currentUserSid()) : socketIn(directory));
 
+const shown = (part: unknown) => (part instanceof Error ? Cause.pretty(Cause.fail(part)) : String(part));
+
+const lineOf = ({ message, cause }: Logger.Options<unknown>) => [...(Array.isArray(message) ? message : [message]).map(shown), ...(cause.reasons.length === 0 ? [] : [Cause.pretty(cause)])].join("\n");
+
 export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment, clock?: Clock.Clock, follow?: RecipeFollower, instead?: ShellControl, route?: RouteDriver, toolbox = productToolbox) => {
   servesFrom(target, place.installation);
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const logs: Array<string> = [];
   const announced = Promise.withResolvers<void>();
-  const logger = Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]);
+  const logger = Logger.layer([Logger.make((options) => void logs.push(lineOf(options)))]);
   const fiber = Effect.runFork(
     Effect.scoped(
       Effect.gen(function* () {

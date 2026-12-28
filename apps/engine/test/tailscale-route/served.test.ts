@@ -7,7 +7,7 @@ import { scratch } from "../harness.ts";
 import { enrolled, enrolmentOf, fixtureSite, grantOver, integration, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../platform-engine.ts";
 import { closeRoutes, onEnd, until } from "./harness.ts";
 import { assistantOf } from "./sdk-client.ts";
-import { answerTo, breakable, claimsOf, conversation, heldGate, heldSite, levelled, message, otherOwner, outcomeOf, read, registrationOf, resultOf, running, sent, servedAt, silentClient } from "./served.ts";
+import { answerTo, breakable, claimsOf, conversation, heldGate, heldSite, levelled, message, otherOwner, outcomeOf, read, registrationOf, resultOf, routeOpenedBeside, running, sent, servedAt, silentClient } from "./served.ts";
 import { refusalOf } from "./sign-in.ts";
 
 afterEach(closeRoutes);
@@ -22,9 +22,26 @@ test("an engine without the route opens no port and makes neither the store, its
   const daemon = runDaemon(fixture.place, target, undefined, enrolmentOf(sourceWith([enrolled("a")]), scriptedLease(() => Effect.succeed(fixtureSite().executor)).lease));
   await daemon.announced;
   const answer = outcomeOf(await (await mcpAt(target, "default")).called("get_conversation", conversation));
-  await Bun.sleep(500);
+  await routeOpenedBeside();
   await daemon.stop();
-  expect({ answer, served: serve.mock.calls.length, keys: fixture.createdKeys().filter((key) => key.startsWith("issuer/")), files: [registrationsFile(root), registrationsMarker(root)].filter((file) => fs.existsSync(file)) }).toEqual({ answer: read, served: 0, keys: [], files: [] });
+  expect({ answer, served: serve.mock.calls.length, keys: fixture.createdKeys().filter((key) => key.startsWith("issuer/")), files: [registrationsFile(root), registrationsMarker(root)].filter((file) => fs.existsSync(file)) }).toEqual({ answer: read, served: 1, keys: [], files: [] });
+});
+
+test("the clock of a served engine is set forward only after the running reads, which give their own answers", async () => {
+  const site = heldSite();
+  const engine = await servedAt({ executor: site.executor });
+  await engine.switchOn();
+  const { access } = await engine.signedIn();
+  const reading = await engine.calling(access, "get_conversation", conversation);
+  await site.reach(1, 0);
+  const before = engine.time.clock.currentTimeMillisUnsafe();
+  const later = engine.time.later(61_000);
+  await Bun.sleep(0);
+  const during = engine.time.clock.currentTimeMillisUnsafe() - before;
+  site.read.open();
+  const answer = await answerTo(reading);
+  await later;
+  expect({ during, answer, after: engine.time.clock.currentTimeMillisUnsafe() - before }).toEqual({ during: 0, answer: read, after: 61_000 });
 });
 
 describe("the end of one registration", () => {
@@ -166,7 +183,7 @@ test("a refresh token that comes back after a minute ends the listen, and a new 
   const saved = await engine.action("client access", { principal: grant.principal });
   const next = await engine.refresh(id, refresh);
   const listening = await engine.listening(next.body.access_token);
-  engine.time.later(61_000);
+  await engine.time.later(61_000);
   const reused = (await engine.refresh(id, refresh)).status;
   await listening.ended();
   const again = await engine.signedIn(id);
@@ -224,7 +241,7 @@ test("a revoked access token ends nothing that runs, and a closed family ends th
   await listening.heard(1);
   const refused = (await engine.called(access, "whoami")).status;
   const next = await engine.refresh(id, refresh);
-  engine.time.later(61_000);
+  await engine.time.later(61_000);
   const reading = await engine.calling(next.body.access_token, "get_conversation", conversation);
   await site.reach(1, 0);
   const open = !listening.isEnded();
