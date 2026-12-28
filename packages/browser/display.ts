@@ -3,7 +3,7 @@ import path from "node:path";
 import { Deferred, Duration, Effect, Exit, Fiber, Option, Result, Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { SetupFailed } from "./errors.ts";
-import { canonical, identityOf, processTable, type Row } from "./processes.ts";
+import { canonical, identitiesOf, processTable, type Row } from "./processes.ts";
 import type { Layout, ProcessTable } from "./profile.ts";
 
 const screen = "1920x1080x24";
@@ -85,7 +85,7 @@ export const clearDisplay = (layout: Layout, table: ProcessTable = processTable(
   Effect.gen(function* () {
     let left = helpersIn(yield* table, layout);
     for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-      for (const row of left) if ((yield* identityOf("linux", row.pid)) === row.created) yield* Effect.ignore(Effect.try(() => process.kill(row.pid, hasLostItsNumber(row) ? "SIGKILL" : signal)));
+      for (const row of left) if ((yield* identitiesOf("linux", [row.pid])).get(row.pid) === row.created) yield* Effect.ignore(Effect.try(() => process.kill(row.pid, hasLostItsNumber(row) ? "SIGKILL" : signal)));
       for (let waited = 0; left.length > 0 && waited < Duration.toMillis(endWithin); waited += 50) {
         yield* Effect.sleep(Duration.millis(50));
         left = helpersIn(yield* processTable(), layout);
