@@ -277,15 +277,15 @@ export const processTable = (system: NodeJS.Platform = process.platform) =>
     catch: (cause) => new SetupFailed({ setup: "the process table", detail: cause instanceof Error ? cause.message : String(cause) }),
   }).pipe(Effect.timeoutOrElse({ duration: listedWithin, orElse: () => Effect.fail(new SetupFailed({ setup: "the process table", detail: `no listing within ${Duration.toSeconds(listedWithin)} s` })) }));
 
-export const identityOf = (system: NodeJS.Platform, pid: number) =>
+export const identitiesOf = (system: NodeJS.Platform, pids: ReadonlyArray<number>): Effect.Effect<ReadonlyMap<number, string | undefined>> =>
   system === "linux"
-    ? Effect.sync(() => linuxRow(pid)?.created)
+    ? Effect.sync(() => new Map(pids.map((pid) => [pid, linuxRow(pid)?.created])))
     : Effect.map(
         Effect.orElseSucceed(
-          Effect.tryPromise((signal) => listed("ps", ["-o", "lstart=", "-p", String(pid)], { env: darwinEnvironment() }, signal)),
+          Effect.tryPromise((signal) => listed("ps", ["-o", "pid=,lstart=", "-p", pids.join(",")], { env: darwinEnvironment() }, signal)),
           () => "",
         ),
-        (text) => text.trim() || undefined,
+        (text) => new Map(Array.from(text.matchAll(/^\s*(\d+)\s+(\S.*\S)\s*$/gm), ([, pid, created]) => [Number(pid), created])),
       );
 
 const pathOf = (system: NodeJS.Platform) => (system === "win32" ? path.win32 : path.posix);
