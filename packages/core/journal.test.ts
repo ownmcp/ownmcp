@@ -553,6 +553,28 @@ describe("the migration to the author chain", () => {
   });
 });
 
+describe("an author session", () => {
+  test("is open until its end, for its own account and scope alone, and one that never began is not open", async () => {
+    const mine = { account: "a", scope: scopeOf(owner) };
+    const seen = await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const [first, second] = [yield* journal.openSession(mine), yield* journal.openSession(mine)];
+              const open = yield* Effect.forEach([journal.isSessionOpen(mine, first), journal.isSessionOpen({ ...mine, account: "b" }, first), journal.isSessionOpen({ ...mine, scope: "other" }, first), journal.isSessionOpen(mine, "never")], (asked) => asked);
+              yield* journal.endSession(mine, first);
+              return { open, ended: [yield* journal.isSessionOpen(mine, first), yield* journal.isSessionOpen(mine, second)] };
+            }),
+          fresh,
+        ),
+      ),
+    );
+    expect(seen).toEqual({ open: [true, false, false, false], ended: [false, true] });
+  });
+});
+
 describe("dispatch marker and fences", () => {
   test("the marker transition happens once, commits the fence bump with it, and a read from before it is never storable", async () => {
     await scratch((file) =>
