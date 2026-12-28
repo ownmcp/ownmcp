@@ -75,7 +75,7 @@ describe("an engine session", () => {
     let pulled = 0;
     let handed = 0;
     const destroyed = Promise.withResolvers<number>();
-    const started = performance.now();
+    let firstWrite = Infinity;
     await serve({
       readable: new ReadableStream<Uint8Array>({
         pull: (controller) => {
@@ -86,12 +86,13 @@ describe("an engine session", () => {
         },
       }),
       write: (chunk) => {
+        firstWrite = Math.min(firstWrite, performance.now());
         handed += chunk.length;
         return new Promise(() => undefined);
       },
-      destroy: () => destroyed.resolve(performance.now() - started),
+      destroy: () => destroyed.resolve(performance.now() - firstWrite),
     });
-    const cutAfter = await within(destroyed.promise, 3 * grace);
+    const cutAfter = await within(destroyed.promise, 5_000);
     expect({ cutAfterGrace: cutAfter >= grace - 50, pulledFew: pulled < maxOpenRequests + 10, handedFew: handed < 64 * 1024 }).toEqual({ cutAfterGrace: true, pulledFew: true, handedFew: true });
   });
 
