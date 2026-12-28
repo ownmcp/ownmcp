@@ -1,122 +1,107 @@
 import { describe, expect, test } from "bun:test";
-import { createPublicKey, sign } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { canonical, type Json, signed } from "../tuf/metadata.ts";
-import { offlineKey, type Ring, ringOf, rootBody, rootOf, writeRoots } from "./keys.fixture.ts";
-import { checkChain, join } from "./root.ts";
+import { type Body, type Json, signed, signerOf } from "../tuf/metadata.ts";
+import { newKey, type Ring, ringOf, rootBody, rootOf, writeRoots } from "./keys.fixture.ts";
+import { checkChain, unreviewedRoot } from "./root.ts";
+import { rootsIn } from "./site.ts";
 
 const now = Date.parse("2027-01-10T00:00:00Z");
-const messageOf = (work: () => unknown) => {
+const messageOf = (...roots: readonly string[]) => {
   try {
-    work();
+    checkChain(roots);
     return "";
   } catch (error) {
     return error instanceof Error ? error.message : "";
   }
 };
-const signersOf = (text: string) => (JSON.parse(text) as { signatures: { keyid: string }[] }).signatures.map(({ keyid }) => keyid);
-
-describe("a root", () => {
-  test("needs two of its three keys and holds for two years", () => {
-    const ring = ringOf();
-    const [one, two] = ring.root;
-    const text = rootOf(1, ring, [one, two], now);
-    const { signed } = JSON.parse(text) as { signed: { expires: string; consistent_snapshot: boolean } };
-    expect({ signers: signersOf(text).toSorted(), expires: signed.expires, consistent: signed.consistent_snapshot }).toEqual({ signers: [one.signer.keyid, two.signer.keyid].toSorted(), expires: "2029-01-10T00:00:00Z", consistent: true });
-    expect([messageOf(() => rootOf(1, ring, [one], now)), messageOf(() => rootOf(1, ring, [one, one], now)), messageOf(() => rootOf(1, ring, [one, offlineKey()], now))]).toEqual(Array(3).fill("1 of its own keys signed the root 1, and it needs 2."));
-  });
-
-  test("follows the root before it and has two signatures of that root too", () => {
-    const ring = ringOf();
-    const [one, two, three] = ring.root;
-    const first = rootOf(1, ring, [one, two], now);
-    const next: Ring = { ...ring, root: [three, offlineKey(), offlineKey()] };
-    const [, fresh] = next.root;
-    expect(signersOf(rootOf(2, next, [three, fresh, one], now, first))).toHaveLength(3);
-    expect([messageOf(() => rootOf(2, next, [three, fresh], now, first)), messageOf(() => rootOf(3, next, [three, fresh, one], now, first)), messageOf(() => rootOf(2, next, [three, fresh], now))]).toEqual([
-      "1 keys of the root 1 signed the root 2, and it needs 2.",
-      "The root 3 does not follow the root 1.",
-      "The root 2 does not follow the root 0.",
-    ]);
-  });
-
-  test("is refused in a chain that starts with another root or has a changed one", () => {
-    const ring = ringOf();
-    const [one, two] = ring.root;
-    const first = rootOf(1, ring, [one, two], now);
-    const second = rootOf(2, ring, [one, two], now, first);
-    expect([[first, second], [second], [first, second.replace("2029", "2039")]].map((roots) => messageOf(() => checkChain(roots)) === "")).toEqual([true, false, false]);
-  });
-
-  test("is refused when a signature stands beside another key than its own, as a device refuses it", () => {
-    const ring = ringOf();
-    const text = rootOf(1, ring, [ring.root[0], ring.root[1]], now);
-    const { signed, signatures } = JSON.parse(text) as { signed: Json; signatures: readonly { keyid: string; sig: string }[] };
-    const swapped = signatures.map(({ sig }, index) => ({ keyid: signatures[1 - index]?.keyid, sig }));
-    expect(messageOf(() => checkChain([`${JSON.stringify({ signed, signatures: swapped }, null, 2)}\n`]))).toBe("The root 1 is not the text that root.ts join writes.");
-  });
-
-  test("is refused with a key in another form than the app accepts, such as the short form of its point", () => {
-    const ring = ringOf();
-    const { x = "", y = "" } = createPublicKey(ring.root[0].pem).export({ format: "jwk" });
-    const point = (start: number, ...parts: readonly string[]) => Buffer.concat([Buffer.from([start]), ...parts.map((part) => Buffer.from(part, "base64url"))]);
-    const pemOf = (bytes: Buffer) => {
-      const algorithm = Buffer.from("301306072a8648ce3d020106082a8648ce3d030107", "hex");
-      const body = Buffer.concat([algorithm, Buffer.from([3, bytes.length + 1, 0]), bytes]);
-      const der = Buffer.concat([Buffer.from([0x30, body.length]), body]);
-      return `-----BEGIN PUBLIC KEY-----\n${(der.toString("base64").match(/.{1,64}/gu) ?? []).join("\n")}\n-----END PUBLIC KEY-----\n`;
-    };
-    const short = pemOf(point(((Buffer.from(y, "base64url").at(-1) ?? 0) % 2) + 2, x));
-    const long = rootBody(1, ring, now);
-    const { keys } = long as unknown as { keys: Record<string, { keyval: { public: string } }> };
-    expect(ring.root[0].pem).toBe(pemOf(point(4, x, y)));
-    const [keyid = ""] = Object.keys(keys).filter((name) => keys[name]?.keyval.public === ring.root[0].pem);
-    const odd = { ...(long as object), keys: { ...keys, [keyid]: { ...keys[keyid], keyval: { public: short } } } } as Json;
-    const signatures = ring.root.slice(1).map((pair) => new Uint8Array(sign("sha256", Buffer.from(canonical(odd)), pair.private)));
-    expect(messageOf(() => join(odd, signatures))).toBe(`The root 1 holds the key ${keyid} in another form than the app accepts.`);
-  });
-
-  test("is refused with an expiry date that no device can read, also when two of its keys signed it", () => {
-    const ring = ringOf();
-    const body = rootBody(1, ring, now);
-    const joinedUntil = (expires: string) => {
-      const dated = { ...(body as object), expires } as Json;
-      return messageOf(() =>
-        join(
-          dated,
-          ring.root.slice(1).map((pair) => new Uint8Array(sign("sha256", Buffer.from(canonical(dated)), pair.private))),
-        ),
-      );
-    };
-    const refusal = (expires: string) => `An expiry date is a real date before the year 9999 in whole seconds, as 2100-01-01T00:00:00Z, and ${expires} is none.`;
-    const odd = ["9999-12-31T23:59:59Z", "2029-02-30T00:00:00Z", "2029-01-10T00:00:00.000Z"];
-    expect(["2029-01-10T00:00:00Z", ...odd].map(joinedUntil)).toEqual(["", ...odd.map(refusal)]);
-  });
-});
-
-test("a reviewed chain has roots that need two of three keys, and one key or the same three for each other role", () => {
-  const ring = ringOf();
-  const body = rootBody(1, ring, now);
-  const { root, timestamp } = body["roles"] as Readonly<Record<string, { readonly keyids: readonly string[]; readonly threshold: number }>>;
-  const checked = (roles: Readonly<Record<string, Json>>) => messageOf(() => checkChain([signed({ ...body, roles: { ...(body["roles"] as object), ...roles } }, [ring.root[0].signer, ring.root[1].signer])]));
-  const [keyids, online] = [root?.keyids ?? [], timestamp?.keyids ?? []];
-  expect([{}, { targets: { keyids, threshold: 2 } }].map(checked)).toEqual(["", ""]);
-  expect([{ keyids, threshold: 1 }, { keyids: keyids.slice(0, 2), threshold: 2 }, { keyids: [...keyids.slice(0, 2), ...keyids.slice(0, 1)], threshold: 2 }].map((weak) => checked({ root: weak }))).toEqual(Array.from({ length: 3 }, () => "The root 1 does not need two of three keys."));
-  expect([checked({ timestamp: { keyids: online, threshold: 2 } }), checked({ targets: { keyids, threshold: 1 } })]).toEqual(["The root 1 needs 2 of 1 keys for timestamp.", "The root 1 needs 1 of 3 keys for targets."]);
-});
-
-test("the command accepts a chain that starts with the root inside the app, and refuses another first root", async () => {
+const temporary = async <Value>(work: (folder: string) => Promise<Value>) => {
   const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-root-"));
   try {
-    const [ring, other] = [ringOf(), ringOf()];
-    const first = rootOf(1, ring, [ring.root[0], ring.root[1]], now);
-    await writeRoots(path.join(folder, "roots"), [first, rootOf(2, ring, [ring.root[1], ring.root[2]], now, first)]);
-    await writeRoots(path.join(folder, "other"), [rootOf(1, other, [other.root[0], other.root[1]], now)]);
-    const check = (inside: string) => Bun.spawn([process.execPath, path.join(import.meta.dir, "root.ts"), "check", path.join(folder, "roots"), path.join(folder, inside, "1.root.json")], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
-    expect([await check("roots"), await check("other")]).toEqual([0, 1]);
+    return await work(folder);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+};
+
+describe("a reviewed root", () => {
+  const ring = ringOf();
+  const next: Ring = { ...ring, root: newKey() };
+  const first = rootOf(1, ring, now);
+
+  test("has the signature of its own key, and of the key before it when that key was replaced", () => {
+    const unsigned = signed(rootBody(1, ring, now), []);
+    const [own, old] = [next.root.signer, ring.root.signer].map((signer) => signed(rootBody(2, next, now), [signer]));
+    expect([messageOf(first, rootOf(2, ring, now)), messageOf(first, rootOf(2, next, now, ring.root)), messageOf(unsigned), messageOf(first, own ?? ""), messageOf(first, old ?? "")]).toEqual([
+      "",
+      "",
+      "The key of the root 1 did not sign the root 1.",
+      "The key of the root 1 did not sign the root 2.",
+      "The key of the root 2 did not sign the root 2.",
+    ]);
+  });
+
+  test("follows the root before it", () => {
+    expect([messageOf(rootOf(2, ring, now)), messageOf(first, rootOf(3, ring, now)), messageOf(first, first)]).toEqual(["The root 2 does not follow the root 0.", "The root 3 does not follow the root 1.", "The root 1 does not follow the root 1."]);
+  });
+
+  test("is no longer good when its date or its signature was changed", () => {
+    const foreign = JSON.parse(rootOf(1, { ...ring, recipes: newKey() }, now)) as { signatures: Json };
+    const swapped = `${JSON.stringify({ ...(JSON.parse(first) as object), signatures: foreign.signatures }, null, 2)}\n`;
+    expect([messageOf(first.replace("2029", "2039")), messageOf(swapped)]).toEqual(Array(2).fill("The key of the root 1 did not sign the root 1."));
+  });
+
+  test("is the exact text of keys.ts, without a second signature, another field or characters after a signature", () => {
+    const twice = signed(rootBody(1, ring, now), [ring.root.signer, newKey().signer]);
+    expect([messageOf(twice), messageOf(JSON.stringify(JSON.parse(first))), messageOf(first.replace("{", '{\n  "foreign": 1,')), messageOf(first.replace(/(?<="sig": "[0-9a-f]{128})/u, "zz"))]).toEqual(Array(4).fill("The root 1 is not the text that keys.ts writes."));
+  });
+
+  test("names one Ed25519 key for each role, under the id of that key", () => {
+    const body = rootBody(1, ring, now);
+    const { roles, keys } = body as unknown as { readonly roles: Readonly<Record<string, { readonly keyids: readonly string[] }>>; readonly keys: Readonly<Record<string, Json>> };
+    const changed = (change: Readonly<Record<string, Json>>) => messageOf(signed({ ...body, ...change } as Body, [ring.root.signer]));
+    const [keyids, other] = [roles["root"]?.keyids ?? [], roles["timestamp"]?.keyids ?? []];
+    const curve = signerOf(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey);
+    const [mine = ""] = keyids;
+    expect([
+      changed({ roles: { ...roles, root: { keyids, threshold: 2 } } }),
+      changed({ roles: { ...roles, root: { keyids: [...keyids, ...other], threshold: 1 } } }),
+      changed({ roles: { ...roles, timestamp: { keyids: [], threshold: 1 } } }),
+      changed({ keys: { ...keys, [curve.keyid]: curve.key } }),
+      changed({ keys: { ...keys, ["a".repeat(64)]: ring.root.signer.key } }),
+      changed({ keys: { ...keys, [mine]: { ...(keys[mine] as object), note: "odd" } } }),
+    ]).toEqual([
+      "The root 1 needs 2 of 1 keys for root, and keys.ts names one key.",
+      "The root 1 needs 1 of 2 keys for root, and keys.ts names one key.",
+      "The root 1 needs 1 of 0 keys for timestamp, and keys.ts names one key.",
+      `The root 1 holds the key ${curve.keyid} in another form than keys.ts writes.`,
+      `The root 1 holds the key ${"a".repeat(64)} in another form than keys.ts writes.`,
+      `The root 1 holds the key ${mine} in another form than keys.ts writes.`,
+    ]);
+  });
+});
+
+test("a served root that the key before it signed is found, whatever its form, and any other one is not", async () => {
+  await temporary(async (folder) => {
+    const [ring, thief] = [ringOf(), ringOf()];
+    await writeRoots(folder, [rootOf(1, ring, now)]);
+    const reviewed = await rootsIn(folder);
+    const found = (text: string) => unreviewedRoot((name) => Promise.resolve(name === "metadata/2.root.json" ? new Uint8Array(Buffer.from(text)) : undefined), reviewed);
+    const stolen = rootOf(2, thief, now, ring.root);
+    const upperCase = stolen.replaceAll(/(?<="keyid": ")[0-9a-f]{64}/gu, (keyid) => keyid.toUpperCase());
+    expect(upperCase).not.toBe(stolen);
+    expect([await found(stolen), await found(JSON.stringify(JSON.parse(stolen))), await found(upperCase), await found(rootOf(2, thief, now)), await found(rootOf(3, ring, now)), await found("{")]).toEqual([2, 2, 2, undefined, undefined, undefined]);
+  });
+});
+
+test("the command accepts a chain that starts with the root inside the app, and refuses another first root", async () => {
+  await temporary(async (folder) => {
+    const ring = ringOf();
+    await writeRoots(path.join(folder, "roots"), [rootOf(1, ring, now), rootOf(2, ring, now)]);
+    await writeRoots(path.join(folder, "other"), [rootOf(1, ringOf(), now)]);
+    const check = (inside: string) => Bun.spawn([process.execPath, path.join(import.meta.dir, "root.ts"), "check", path.join(folder, "roots"), path.join(folder, inside, "1.root.json")], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
+    expect([await check("roots"), await check("other")]).toEqual([0, 1]);
+  });
 });

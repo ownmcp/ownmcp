@@ -84,7 +84,7 @@ jobs:
           git -C registry worktree add --quiet --detach ../reviewed HEAD^1
           bun ownmcp/release/registry/state.ts newest served "$ADDRESS" registry/roots "$FIRST_ROOT" served.json | tee -a "$GITHUB_OUTPUT"
           bun ownmcp/release/registry/candidate.ts registry reviewed served.json "$AGAINST" candidate | tee -a "$GITHUB_OUTPUT"
-          cat candidate/summary.md >> "$GITHUB_STEP_SUMMARY"
+          { echo "Commit $(git -C registry rev-parse HEAD)"; echo; cat candidate/summary.md; } >> "$GITHUB_STEP_SUMMARY"
           if [ "$(wc -c < "$GITHUB_STEP_SUMMARY")" -gt 1000000 ]; then
             echo "::error::This summary has more than 1,000,000 bytes. GitHub drops a summary above 1 MiB."
             exit 1

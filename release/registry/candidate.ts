@@ -278,7 +278,7 @@ if (import.meta.main) {
   }
   const { bytes, summary, before } = candidate.success;
   await mkdir(output, { recursive: true });
-  const unreadable = served !== undefined && Result.isFailure(served) ? "\nNo reviewed root vouches for the state on the host. The release was not compared with it. Find the reason before you approve.\n" : "";
+  const unreadable = served !== undefined && Result.isFailure(served) ? "\nNo reviewed root vouches for the state on the host. The release was not compared with it. Find the reason before you start a release.\n" : "";
   await Promise.all([writeFile(path.join(output, registryFile), bytes), writeFile(path.join(output, "summary.md"), `${summary}${rootSummary(roots)}${unreadable}`)]);
   for (const [id, { recipe, logo, cases }] of before) {
     const folder = path.join(output, "before", id);
