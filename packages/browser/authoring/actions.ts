@@ -4,7 +4,7 @@ import type { Cooldown } from "@ownmcp/core/executor";
 import { Clock, Duration, Effect, Option, PubSub, Schema } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
-import { type Bound, type Given, originOf, type Tab, type World } from "./binding.ts";
+import { type Bare, type Bound, type Given, originOf, type Tab, type World } from "./binding.ts";
 
 const navigationWithin = Duration.seconds(30);
 
@@ -126,6 +126,7 @@ interface PageNode {
   readonly parentNode: PageNode | null;
   readonly assignedSlot?: PageNode | null;
   readonly host?: PageNode;
+  readonly control?: PageNode | null;
   readonly defaultView?: { readonly frameElement: PageNode | null } | null;
   readonly contentWindow?: object | null;
   readonly contentDocument?: PageRoot | null;
@@ -148,6 +149,7 @@ interface PageRoot {
 }
 
 interface Held {
+  readonly bare: Bare;
   readonly role: (element: PageElement) => string | null;
   readonly name: (element: PageElement) => string | null;
   found?: PageElement | undefined;
@@ -174,13 +176,14 @@ function findInPage(this: Held, target: AuthorTarget): number {
     const name = plain(target.name);
     const holds = (element: PageElement) => {
       if (target.role !== "StaticText") return this.role(element) === target.role && plain(this.name(element) ?? "") === name;
-      for (const { nodeType, data = "" } of element.childNodes) if (nodeType === 3 && plain(data) === name) return this.role(element) !== null;
+      for (const { nodeType, data = "" } of this.bare(element).childNodes) if (nodeType === 3 && plain(data) === name) return this.role(element) !== null;
       return false;
     };
     const roots: Array<PageRoot> = [document];
     for (const root of roots) {
       for (const element of root.querySelectorAll("*")) {
-        if (element.shadowRoot !== null) roots.push(element.shadowRoot);
+        const { shadowRoot } = this.bare(element);
+        if (shadowRoot !== null) roots.push(shadowRoot);
         if (holds(element)) found.push(element);
       }
     }
@@ -191,12 +194,13 @@ function findInPage(this: Held, target: AuthorTarget): number {
 
 function fieldInPage(this: Held) {
   const takesText = ":read-write:not([type=date], [type=time], [type=datetime-local], [type=month], [type=week], [aria-disabled=true], [aria-readonly=true])";
-  return { role: this.found?.getAttribute("role")?.slice(0, 64) ?? "textbox", isEditable: this.found?.matches(takesText) === true };
+  const found = this.found === undefined ? undefined : this.bare(this.found);
+  return { role: found?.getAttribute("role")?.slice(0, 64) ?? "textbox", isEditable: found?.matches(takesText) === true };
 }
 
 function pointInPage(this: Held) {
   let place: "hidden" | "outside" = "hidden";
-  for (const { left, top, width, height } of this.found?.getClientRects() ?? []) {
+  for (const { left, top, width, height } of this.found === undefined ? [] : this.bare(this.found).getClientRects()) {
     if (width * height < 1) continue;
     const [x, y] = [Math.round(left + width / 2), Math.round(top + height / 2)];
     if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight) return { x, y, left: Math.round(scrollX), top: Math.round(scrollY) };
@@ -206,19 +210,25 @@ function pointInPage(this: Held) {
 }
 
 function hitInPage(this: Held, hit: PageNode) {
-  if ((hit.contentWindow != null && hit.contentDocument === null) || hit.localName === "embed" || hit.localName === "fencedframe") return "foreign";
-  for (let node: PageNode | null = hit; node !== null; node = node.assignedSlot ?? node.parentNode ?? node.host ?? node.defaultView?.frameElement ?? null) if (node === this.found) return "target";
+  const { contentWindow, contentDocument, localName } = this.bare(hit);
+  if ((contentWindow != null && contentDocument === null) || localName === "embed" || localName === "fencedframe") return "foreign";
+  for (let node: PageNode | null = hit; node !== null; ) {
+    const { control, assignedSlot, parentNode, host, defaultView }: PageNode = this.bare(node);
+    if (node === this.found || (control != null && control === this.found)) return "target";
+    node = assignedSlot ?? parentNode ?? host ?? defaultView?.frameElement ?? null;
+  }
   return "other";
 }
 
 function focusInPage(this: Held, root: PageRoot = document) {
   for (let active = root.activeElement; active !== null; ) {
-    if ((active.contentWindow != null && active.contentDocument === null) || active.localName === "embed" || active.localName === "fencedframe") return "foreign";
-    const inner: PageElement | null = (active.shadowRoot ?? active.contentDocument)?.activeElement ?? null;
+    const { contentWindow, contentDocument, localName, shadowRoot, attributes }: PageElement = this.bare(active);
+    if ((contentWindow != null && contentDocument === null) || localName === "embed" || localName === "fencedframe") return "foreign";
+    const inner: PageElement | null = (shadowRoot ?? contentDocument)?.activeElement ?? null;
     if (inner === null) {
       this.active = active;
       let size = 0;
-      for (const { value } of active.attributes) size += value.length;
+      for (const { value } of attributes) size += value.length;
       return size > 1_000_000 ? "foreign" : "own";
     }
     active = inner;
@@ -227,7 +237,7 @@ function focusInPage(this: Held, root: PageRoot = document) {
 }
 
 function scrollInPage(this: Held) {
-  this.found?.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  if (this.found !== undefined) this.bare(this.found).scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   return true;
 }
 

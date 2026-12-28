@@ -1,7 +1,7 @@
 import type { PageStructure } from "@ownmcp/contracts/authoring";
 import { type Custodian, establish, type Established, memoryCustodian, redact, type RedactedJson, type RedactedText } from "@ownmcp/core/redact";
 import { Effect, Schema } from "effect";
-import type { World } from "./binding.ts";
+import type { Bare, World } from "./binding.ts";
 import { markerOf, type Marks, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { isProtectedText, protectedMark } from "./protected.ts";
@@ -57,12 +57,13 @@ interface PageNode {
 }
 
 interface Names {
+  readonly bare: Bare;
   readonly role: (node: PageNode) => string | null;
   readonly name: (node: PageNode) => string | null;
 }
 
 declare const document: { readonly title: string; readonly body: PageNode | null };
-declare const getComputedStyle: (node: PageNode) => { readonly display: string };
+declare const getComputedStyle: (node: PageNode) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string };
 
 function readInPage(this: Names, limits: typeof structureLimits): typeof Read.Type {
   const nodes: Array<{ readonly depth: number; readonly role: string; readonly name: string }> = [];
@@ -83,21 +84,27 @@ function readInPage(this: Names, limits: typeof structureLimits): typeof Read.Ty
   const open = document.body === null ? [] : [{ node: document.body, depth: 1, said: "", isShown: true }];
   for (let next = open.pop(); next !== undefined; next = open.pop()) {
     const { node, depth, said, isShown } = next;
-    if (node.nodeType === 3) {
-      const text = plain(node.data ?? "");
-      if (!isShown || (text === "" && (node.data ?? "").length <= limits.characters) || text === said) continue;
+    const element = this.bare(node);
+    const { nodeType, localName, data = "" } = element;
+    if (nodeType === 3) {
+      const text = plain(data);
+      if (!isShown || (text === "" && data.length <= limits.characters) || text === said) continue;
       if (show(depth, "StaticText", text)) continue;
       break;
     }
-    if (node.nodeType !== 1 || node.matches("[aria-hidden=true], [inert]") || (node.localName !== "option" && getComputedStyle(node).display === "none")) continue;
-    const role = this.role(node) ?? (node.localName === "option" ? "option" : null);
-    const isNamed = role !== null && !silent.has(role);
-    const name = isNamed ? plain(this.name(node) ?? node.label ?? "") : said;
+    if (nodeType !== 1) continue;
+    const { display, visibility, contentVisibility } = getComputedStyle(node);
+    if (element.matches("[aria-hidden=true], [inert]") || (localName !== "option" && display === "none")) continue;
+    const isSeen = localName === "option" || visibility === "visible";
+    const role = this.role(node) ?? (localName === "option" ? "option" : null);
+    const isNamed = isSeen && role !== null && !silent.has(role);
+    const name = isNamed ? plain(this.name(node) ?? element.label ?? "") : said;
     if (isNamed && !show(depth, role, name)) break;
-    if (node.isContentEditable === true || node.matches("input, textarea")) continue;
-    const slotted = node.localName === "slot" ? node.assignedNodes?.({ flatten: true }) ?? [] : [];
-    const children = [...(slotted.length > 0 ? slotted : (node.shadowRoot ?? node).childNodes)];
-    for (const child of children.reverse()) open.push({ node: child, depth: isNamed ? depth + 1 : depth, said: name, isShown: role !== null });
+    if (contentVisibility === "hidden" || element.isContentEditable === true || element.matches("input, textarea, video, audio")) continue;
+    const slotted = localName === "slot" ? element.assignedNodes?.({ flatten: true }) ?? [] : [];
+    const all = [...(slotted.length > 0 ? slotted : (element.shadowRoot ?? element).childNodes)];
+    const children = element.matches("details:not([open])") ? all.filter(({ localName: of }) => of === "summary").slice(0, 1) : all;
+    for (const child of children.reverse()) open.push({ node: child, depth: isNamed ? depth + 1 : depth, said: name, isShown: isSeen && role !== null });
   }
   return { nodes, cut };
 }

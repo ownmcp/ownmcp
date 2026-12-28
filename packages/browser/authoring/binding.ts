@@ -55,6 +55,18 @@ export interface World {
   readonly node: (backendNodeId: number) => Effect.Effect<Given | undefined, BrowserFailure | Schema.SchemaError | Lost>;
 }
 
+export type Bare = <N extends object>(node: N) => N;
+
+function bareInPage<N extends object>(node: N): N {
+  if (Object.prototype.toString.call(node) !== "[object HTMLFormElement]") return node;
+  return new Proxy(node, {
+    get: (_, name) => {
+      const value: unknown = Reflect.get(Object.getPrototypeOf(node), name, node);
+      return typeof value === "function" ? value.bind(node) : value;
+    },
+  });
+}
+
 function heldInPage(this: { readonly [name: string]: unknown }, name: string) {
   return this[name];
 }
@@ -64,13 +76,13 @@ export const worldOf = ({ call: calls, frame, check }: Bound): Effect.Effect<Wor
     const call = (method: string, params: object, within?: Duration.Duration) => Effect.catch(calls(method, params, within), (failure) => Effect.andThen(check, Effect.fail(failure)));
     const { executionContextId } = yield* Effect.flatMap(call("Page.createIsolatedWorld", { frameId: frame }), World);
     const evaluated = (expression: string) => Effect.map(Effect.flatMap(call("Runtime.evaluate", { expression, contextId: executionContextId, includeCommandLineAPI: true }), Held), ({ result }) => result.objectId);
-    const objectId = yield* evaluated("({ role: getAccessibleRole, name: getAccessibleName })");
+    const objectId = yield* evaluated(`({ role: getAccessibleRole, name: getAccessibleName, bare: ${bareInPage.toString()} })`);
     const run = (look: Function, given: ReadonlyArray<object>, returnByValue: boolean, within?: Duration.Duration) =>
       call("Runtime.callFunctionOn", { objectId, functionDeclaration: look.toString(), arguments: given, returnByValue, awaitPromise: true }, within);
     return {
       ask: (look, answer, given = [], within) =>
         Effect.map(Effect.flatMap(run(look, given, true, within), Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value: answer }), exceptionDetails: Schema.optionalKey(Schema.Never) }))), ({ result }) => result.value),
-      named: Effect.flatMap(evaluated("document.head ?? document.documentElement"), (single) => Effect.asVoid(call("Accessibility.getPartialAXTree", { objectId: single, fetchRelatives: false }))),
+      named: Effect.flatMap(evaluated("document.head ?? document.documentElement ?? document"), (single) => Effect.asVoid(call("Accessibility.getPartialAXTree", { objectId: single, fetchRelatives: false }))),
       held: (name) => Effect.map(Effect.flatMap(run(heldInPage, [{ value: name }], false), Held), ({ result }) => ({ objectId: result.objectId })),
       node: (backendNodeId) =>
         Effect.map(Effect.flatMap(call("DOM.resolveNode", { backendNodeId, executionContextId }), Resolved), ({ object }) => (object.objectId === undefined ? undefined : { objectId: object.objectId })),

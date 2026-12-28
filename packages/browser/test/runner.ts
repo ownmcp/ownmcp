@@ -413,6 +413,10 @@ describe("an author action in Chrome", () => {
             yield* clicks({ selector: "#low" });
             yield* shows(`<button id="target" style="position:absolute;top:20px;left:20px;width:100px;height:40px">Cancel</button><button id="accept" style="position:fixed;top:0;left:0;width:300px;height:100px">Accept all</button>`);
             yield* clicks({ selector: "#target" });
+            const beneath = (id: string, kind: string) => `<div style="position:relative;width:200px;height:40px"><input id="${id}" type="${kind}" style="position:absolute;inset:0;margin:0;width:200px;height:40px"><label id="${id}-label" for="${id}" style="position:absolute;inset:0">Name</label></div>`;
+            yield* shows(beneath("dark", "checkbox") + beneath("mail", "text"));
+            yield* clicks({ selector: "#dark" });
+            yield* clicks({ selector: "#mail" });
             yield* shows(`<div style="height:900px"></div><my-button id="host"><b id="inner">Go</b></my-button><p style="height:900px"></p>`);
             yield* page.evaluate(`document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = '<button id="within"><slot></slot></button>'; 1`);
             yield* clicks({ selector: "#host" });
@@ -428,7 +432,81 @@ describe("an author action in Chrome", () => {
       }),
     );
     const refused = (cause: string) => ["notSent", "not-started", "complete", cause, "look_first", ""];
-    expect(seen).toEqual([[...works, undefined, "continue", "row10"], [...works, undefined, "continue", "low"], refused("TargetCovered"), [...works, undefined, "continue", "inner"], [...works, undefined, "continue", "inner"], [...works, undefined, "continue", ""], refused("OriginDenied"), refused("OriginDenied")]);
+    expect(seen).toEqual([[...works, undefined, "continue", "row10"], [...works, undefined, "continue", "low"], refused("TargetCovered"), [...works, undefined, "continue", "dark-label,dark"], [...works, undefined, "continue", "mail-label,mail"], [...works, undefined, "continue", "inner"], [...works, undefined, "continue", "inner"], [...works, undefined, "continue", ""], refused("OriginDenied"), refused("OriginDenied")]);
+  });
+
+  test("reads and hits a page the same when its form fields and forms take the names of the properties it reads", async () => {
+    const names = ["activeElement", "assignedNodes", "assignedSlot", "attributes", "body", "childNodes", "contentDocument", "contentWindow", "control", "data", "defaultView", "documentElement", "getAttribute", "getClientRects", "head", "host", "isContentEditable", "label", "localName", "matches", "nodeType", "parentNode", "querySelectorAll", "scrollIntoView", "shadowRoot", "shadowRoot", "title", "visibilityState"];
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        const shown = (taken: ReadonlyArray<string>) =>
+          `${taken.map((name) => `<form name="${name}" hidden></form>`).join("")}<h1>Shop</h1><button id="under" style="position:fixed;top:0;left:0;width:200px;height:40px">Under</button><div style="height:3000px"></div><form id="form" tabindex="-1" style="padding:60px">${taken.map((name) => `<input type="hidden" name="${name}">`).join("")}<p>Terms</p><button id="go" type="button">Go</button><input id="field" aria-label="Field"></form><form style="position:fixed;top:0;left:0;width:200px;height:40px;background:#eee">${taken.map((name) => `<input type="hidden" name="${name}">`).join("")}</form>`;
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const answers: Array<unknown> = [];
+            let after = own;
+            for (const taken of [[], names]) {
+              yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(shown(taken))}; window.hits = []; document.onclick = (event) => void hits.push(event.composedPath()[0].id); document.onkeydown = (event) => void hits.push(event.target.id); scrollTo(0, 0); 1`);
+              const { structure } = yield* act({ action: "snapshot" });
+              const outcomes = [];
+              for (const input of [
+                { action: "click", target: { selector: "#under" } },
+                { action: "click", target: { selector: "#form" } },
+                { action: "click", target: { role: "button", name: "Go" } },
+                { action: "click", target: { role: "StaticText", name: "Terms" } },
+                { action: "type", target: { selector: "#field" }, text: "x" },
+                { action: "press", key: "Escape" },
+                { action: "type", target: { selector: "#form" }, text: "x" },
+              ] as const) {
+                if (input.action === "press") yield* page.evaluate(`document.querySelector("#form").focus(); 1`);
+                const answer = yield* told(act({ ...input, after }));
+                if ("id" in answer) after = answer.id;
+                outcomes.push(brief(answer));
+              }
+              answers.push({ structure, told: outcomes, hits: yield* page.evaluate("hits.length"), value: yield* page.evaluate(`document.querySelector("#field").value`) });
+            }
+            return answers;
+          }),
+        );
+      }),
+    );
+    const plain = {
+      structure: {
+        cut: false,
+        elements: expect.arrayContaining([
+          { depth: 1, role: "heading", name: "Shop" },
+          expect.objectContaining({ role: "button", name: "Go" }),
+          expect.objectContaining({ role: "textbox", name: "Field" }),
+          expect.objectContaining({ role: "StaticText", name: "Terms" }),
+        ]),
+      },
+      told: [["notSent", "not-started", "complete"], ...Array.from({ length: 5 }, () => works), ["TargetMissing", "not-started"]],
+      hits: 4,
+      value: "x",
+    };
+    expect(seen).toEqual([plain, plain]);
+    expect(seen[1]).toEqual(seen[0]);
+  });
+
+  test("shows no text that the page hides, and a page without a root as an empty one", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        const hidden = `<p style="visibility:hidden">Gone <b style="visibility:visible">Back</b></p><button style="visibility:hidden">Gone</button><details><summary>More</summary><p>Gone</p></details><details open><summary>Less</summary><p>There</p></details><div hidden="until-found">Gone</div><p style="content-visibility:hidden">Gone</p><video>Gone</video>`;
+        yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(hidden)}; 1`);
+        return yield* desk(({ act }) =>
+          Effect.gen(function* () {
+            const texts = (yield* act({ action: "snapshot" })).structure?.elements.flatMap(({ role, name }) => (role === "StaticText" ? [name] : []));
+            yield* page.evaluate(`document.documentElement.remove(); 1`);
+            const looked = yield* told(act({ action: "snapshot" }));
+            const waited = yield* told(act({ action: "wait", upTo: 1, target: { role: "button", name: "Late" } }));
+            return { texts, bare: [looked, waited].map(brief) };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ texts: ["Back", "More", "Less", "There"], bare: [["observed", "sent", "complete"], ["elapsed", "sent", "complete"]] });
   });
 
   test("lets no key and no text into a frame of another origin, also one in a closed shadow root", async () => {
