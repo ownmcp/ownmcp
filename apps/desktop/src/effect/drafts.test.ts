@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { draftOf, heldSubmission, keepDraft, keepSubmission, newSubmission } from "$lib/drafts.ts";
+import { makeDrafts, newSubmission } from "$lib/drafts.ts";
 import { loadSubmissions } from "$lib/submissions.ts";
 
 const linked = [
@@ -8,10 +8,12 @@ const linked = [
 ] as const;
 
 test("a tool location without a draft shows the inputs of its link", () => {
+  const { draftOf } = makeDrafts();
   expect(draftOf("/tool/mail/send?to=a%40b.example&to=c%40d.example", linked)).toEqual(linked);
 });
 
 test("a kept draft replaces the linked inputs at its own location only", () => {
+  const { draftOf, keepDraft } = makeDrafts();
   const edited = [
     ["to", "a@b.example"],
     ["to", "e@f.example"],
@@ -29,6 +31,7 @@ test("the same message has another digest on the disk for each account and each 
     configurable: true,
   });
   try {
+    const { keepSubmission } = makeDrafts();
     for (const account of ["alex-morgan", "alex-morgan-consulting"]) keepSubmission(newSubmission("send", account, linked, { to: "a@b.example" }, `intent of ${account}`));
     keepSubmission(newSubmission("reply", "alex-morgan", linked, { to: "a@b.example" }, "intent of alex-morgan"));
     const digests = loadSubmissions().map(({ digest }) => digest);
@@ -41,6 +44,7 @@ test("the same message has another digest on the disk for each account and each 
 });
 
 test("an open write is found by its own fields only and keeps the input it was sent with", () => {
+  const { heldSubmission, keepSubmission } = makeDrafts();
   const sent = { to: ["a@b.example", "c@d.example"] };
   keepSubmission(newSubmission("send", "alex-morgan", linked, sent, "intent"));
   expect(heldSubmission("send", "alex-morgan", linked, {})).toMatchObject({ intentId: "intent", input: sent });
