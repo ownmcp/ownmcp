@@ -20,7 +20,7 @@ afterEach(async () => {
 const beforeTheIndexes = (root: string) => {
   const key = new Uint8Array(fs.readFileSync(keyFile(root, { purpose: "journal", account: "dispatch", generation: "0" })));
   const older = Effect.flatMap(open({ path: journalFile(root), key, identity: "dispatch", generation: "retained", migrations: journalMigrations }), (sql) =>
-    Effect.forEach(["DROP INDEX claim_running", "DROP INDEX claim_waiting", "DELETE FROM effect_sql_migrations WHERE name = 'open_calls'", "VACUUM"], (statement) => sql.unsafe(statement), { discard: true }),
+    Effect.forEach(["DROP INDEX claim_running", "DROP INDEX claim_waiting", "DROP TABLE author_action", "DROP TABLE author_session", "DELETE FROM effect_sql_migrations WHERE migration_id >= 10", "VACUUM"], (statement) => sql.unsafe(statement), { discard: true }),
   );
   return Effect.runPromise(older.pipe(Effect.scoped, Effect.provideService(Carrier, nativeCarrier), Effect.provide(Reactivity.layer)));
 };
