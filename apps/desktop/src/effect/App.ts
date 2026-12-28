@@ -2,7 +2,7 @@ import { ConnectRequest } from "@ownmcp/actions/clients";
 import { Effect, Option, Queue, Result, Schema, Stream } from "effect";
 import { Command, Component, Head, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlHead } from "effect/ui/html";
-import { minute, waitingText } from "$lib/current.ts";
+import { closing, minute, waitingText } from "$lib/current.ts";
 import { type Delivery, followLinks, pace } from "$lib/links.ts";
 import { mac } from "$lib/platform.ts";
 import { deviceName, enginePhases, linksApplied, listenForLinks, shown } from "$lib/shell.ts";
@@ -39,6 +39,7 @@ import { Scrolled } from "./scrolled.ts";
 import { AddButton, AskSignIn, HideSignIn, openers, SignIn } from "./sign-in.ts";
 import { storageCopy } from "./storage.ts";
 import { Button } from "./ui/button.ts";
+import { Empty, EmptyHeader, EmptyTitle } from "./ui/empty.ts";
 import { Icon, type IconData } from "./ui/icon.ts";
 import { ChevronRightIcon, InboxIcon, LayoutGridIcon, PlusIcon, SettingsIcon } from "./ui/icons.ts";
 import { cn } from "./ui/utils.ts";
@@ -525,7 +526,7 @@ export const App = Html.component({
               ),
               Separator(h),
               Scrolled(h, { location, visit: model.visit, arrivals: model.arrivals })(
-                AppRoute.match(model.route, {
+                waiting === closing ? Empty(h).attr("role", "status").children(EmptyHeader(h).children(EmptyTitle(h).children(closing))) : AppRoute.match(model.route, {
                   Inbox: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),
                   Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id, visit: model.visit } }),
                   Settings: () => Settings(h, { key: "/settings" }),
@@ -576,11 +577,11 @@ export const App = Html.component({
                   NotFound: () => null,
                 }),
               ),
-              ConnectDialog(h, { key: "connect", props: { open: model.choosing, waiting }, onEmit: { Dismissed: () => AppMessage.DismissedConnect(), Closed: () => AppMessage.ClosedDialog() } }),
-              DisconnectDialog(h, { key: "disconnect", props: { open: model.asksToLeave, client: model.leaving }, onEmit: { Ended: () => AppMessage.EndedDisconnect(), Dismissed: () => AppMessage.DismissedDisconnect(), Closed: () => AppMessage.ClosedDialog() } }),
+              ConnectDialog(h, { key: "connect", props: { open: model.choosing && waiting !== closing, waiting }, onEmit: { Dismissed: () => AppMessage.DismissedConnect(), Closed: () => AppMessage.ClosedDialog() } }),
+              DisconnectDialog(h, { key: "disconnect", props: { open: model.asksToLeave && waiting !== closing, client: model.leaving }, onEmit: { Ended: () => AppMessage.EndedDisconnect(), Dismissed: () => AppMessage.DismissedDisconnect(), Closed: () => AppMessage.ClosedDialog() } }),
             ),
           ),
-          SignIn(h, { key: "sign-in", props: { waiting: waiting !== null } }),
+          waiting === closing ? null : SignIn(h, { key: "sign-in", props: { waiting: waiting !== null } }),
         );
       },
     });

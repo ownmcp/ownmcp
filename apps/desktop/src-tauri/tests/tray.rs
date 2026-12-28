@@ -2,8 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use zbus::blocking::Connection;
@@ -412,8 +413,11 @@ fn active() -> Option<u64> {
 }
 
 fn desk() -> Desk {
+    desk_of(home::home("tray"), Path::new(SHELL))
+}
+
+fn desk_of(folder: Home, program: &Path) -> Desk {
     let screen = SCREEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let folder = home::home("tray");
     let home = folder.path();
     let rc = home.join("rc.xml");
     std::fs::write(&rc, RC).unwrap_or_else(|error| panic!("the test cannot write {}: {error}", rc.display()));
@@ -442,13 +446,8 @@ fn desk() -> Desk {
             .lines()
             .find_map(|id| id.trim().parse().ok())
     });
-    let mut child = Command::new(SHELL)
+    let mut child = shell_in(home, program)
         .arg("--background")
-        .env("HOME", home)
-        .env("XDG_DATA_HOME", home.join("data"))
-        .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
-        .env("XDG_CONFIG_HOME", home.join("config"))
-        .env("XDG_CACHE_HOME", home.join("cache"))
         .env("OWNMCP_PROBE_MODE", "driver")
         .env("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
         .stdin(Stdio::piped())
@@ -476,6 +475,17 @@ fn desk() -> Desk {
         home: folder,
         _screen: screen,
     }
+}
+
+fn shell_in(home: &Path, program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_CACHE_HOME", home.join("cache"));
+    command
 }
 
 fn row(label: &str, enabled: bool, kind: &str) -> Row {
@@ -905,5 +915,175 @@ fn a_notification_belongs_to_the_service_that_showed_it_and_goes_with_the_app() 
     assert!(
         rest.len() == 2 && [3, 6].iter().all(|id| rest.contains(&Asked::Closed(*id))),
         "notifications stay after the end of the app: {rest:?}"
+    );
+}
+
+fn engine_trees(home: &Path) -> usize {
+    let ours = format!("HOME={}", home.display());
+    let has = |pid: u32, file: &str, wanted: &str| {
+        std::fs::read(format!("/proc/{pid}/{file}")).is_ok_and(|bytes| bytes.split(|byte| *byte == 0).any(|field| field == wanted.as_bytes()))
+    };
+    let engines: HashMap<u32, u32> = std::fs::read_dir("/proc")
+        .unwrap_or_else(|error| panic!("/proc is unreadable: {error}"))
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| has(*pid, "cmdline", "--supervised") && has(*pid, "environ", &ours))
+        .filter_map(|pid| {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            Some((pid, stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()?))
+        })
+        .collect();
+    engines.values().filter(|parent| !engines.contains_key(parent)).count()
+}
+
+struct Stopping {
+    desk: Desk,
+    tray: Tray,
+    program: PathBuf,
+    most: Arc<AtomicUsize>,
+    watched: Arc<AtomicBool>,
+}
+
+impl Drop for Stopping {
+    fn drop(&mut self) {
+        self.watched.store(false, Ordering::SeqCst);
+        let _ = std::fs::remove_file(&self.program);
+        let _ = self.desk.input.write_all(b"quit\n");
+    }
+}
+
+impl Stopping {
+    fn begin(name: &str) -> Stopping {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = home::home(name);
+        let program = folder.path().join("ownmcp");
+        let engine = folder.path().join("ownmcp-engine");
+        let script = format!("#!/bin/sh\n'{ENGINE}' \"$@\"\nwhile [ ! -e \"$HOME/ended\" ] && [ -e \"$HOME/ownmcp\" ]; do sleep 0.05; done\n");
+        std::fs::copy(SHELL, &program)
+            .and_then(|_| std::fs::write(&engine, script))
+            .and_then(|()| std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)))
+            .unwrap_or_else(|error| panic!("the test cannot place a shell in {}: {error}", folder.path().display()));
+        let desk = desk_of(folder, &program);
+        let connection = zbus::blocking::connection::Builder::session()
+            .and_then(|builder| builder.method_timeout(Duration::from_secs(5)).build())
+            .unwrap_or_else(|error| panic!("the test has no session bus: {error}"));
+        let tray = Tray::find(connection, desk.pid());
+        until(COLD_START, "running engine", || (tray.state() == "Engine running").then_some(()));
+        desk.line(COLD_START, 0, |line| line.starts_with("shown /accounts"));
+        let most = Arc::new(AtomicUsize::new(0));
+        let watched = Arc::new(AtomicBool::new(true));
+        let (seen, on, home) = (Arc::clone(&most), Arc::clone(&watched), desk.home.path().to_owned());
+        std::thread::spawn(move || {
+            while on.load(Ordering::SeqCst) {
+                seen.fetch_max(engine_trees(&home), Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        tray.click(4);
+        until(FOCUS, "closing label", || (tray.state() == "Closing OwnMCP").then_some(()));
+        assert!(!desk.viewable(), "Quit showed the hidden window");
+        Stopping {
+            desk,
+            tray,
+            program,
+            most,
+            watched,
+        }
+    }
+
+    fn open(&self, argument: Option<&str>) {
+        let mut second = spawn(
+            shell_in(self.desk.home.path(), &self.program).args(argument).stderr(Stdio::null()),
+            "a second shell",
+        );
+        let status = until(FOCUS, "end of the second shell", || second.0.try_wait().ok().flatten());
+        assert_eq!(status.code(), Some(0), "the start during the stop ended with {status:?}");
+    }
+
+    fn end_the_engine(&mut self) {
+        assert_eq!(engine_trees(self.desk.home.path()), 1, "the engine ended before the test let it");
+        std::fs::write(self.desk.home.path().join("ended"), "").unwrap_or_else(|error| panic!("the test cannot end the engine: {error}"));
+        let status = until(FOCUS, "end of the first shell", || self.desk.shell.child.try_wait().ok().flatten());
+        assert_eq!(status.code(), Some(0), "the first shell ended with {status:?}");
+    }
+
+    fn stays_closed(&self) {
+        until(FOCUS, "end of every shell and engine", || {
+            let ours = format!("HOME={}", self.desk.home.path().display());
+            std::fs::read_dir("/proc")
+                .ok()?
+                .filter_map(|entry| std::fs::read(entry.ok()?.path().join("environ")).ok())
+                .all(|environ| !String::from_utf8_lossy(&environ).contains(&ours))
+                .then_some(())
+        });
+    }
+}
+
+fn opens_again(line: &str) -> bool {
+    line.starts_with("opening again")
+}
+
+#[test]
+fn two_links_during_the_stop_show_the_window_and_open_in_a_new_app_after_the_engine_has_ended() {
+    let mut stopping = Stopping::begin("closing-link");
+
+    stopping.open(Some("ownmcp://integration/github"));
+    stopping.open(Some("ownmcp://settings"));
+    until(FOCUS, "window during the stop", || stopping.desk.viewable().then_some(()));
+    assert!(
+        !stopping.desk.seen().iter().any(|line| opens_again(line)),
+        "the app opened again before the engine ended"
+    );
+    stopping.end_the_engine();
+
+    let again = stopping.desk.line(FOCUS, 0, |line| line == "opening again with 2 links");
+    let first = stopping.desk.line(COLD_START, again, |line| line.starts_with("shown "));
+    let page = stopping.desk.seen()[first].clone();
+    assert!(page.starts_with("shown /settings"), "the new app opened {page:?} and lost the link");
+    stopping.desk.line(FOCUS, again, |line| line == "window visible");
+    until(COLD_START, "engine of the new app", || {
+        (engine_trees(stopping.desk.home.path()) == 1).then_some(())
+    });
+    assert_eq!(stopping.most.load(Ordering::SeqCst), 1, "two engines ran at once");
+
+    stopping.desk.commands = 0;
+    stopping.desk.drive("quit");
+    stopping.stays_closed();
+    assert_eq!(
+        stopping.desk.seen().iter().filter(|line| opens_again(line)).count(),
+        1,
+        "the app opened again after a plain Quit"
+    );
+}
+
+#[test]
+fn open_in_the_tray_during_the_stop_shows_the_window_and_opens_the_app_again() {
+    let mut stopping = Stopping::begin("closing-tray");
+
+    stopping.tray.click(2);
+    until(FOCUS, "window during the stop", || stopping.desk.viewable().then_some(()));
+    stopping.end_the_engine();
+
+    let again = stopping.desk.line(FOCUS, 0, opens_again);
+    stopping.desk.line(COLD_START, again, |line| line == "window visible");
+    stopping.desk.commands = 0;
+    stopping.desk.drive("quit");
+    stopping.stays_closed();
+}
+
+#[test]
+fn quit_after_a_start_and_a_background_start_during_the_stop_leave_the_app_closed() {
+    let mut stopping = Stopping::begin("closing-quit");
+
+    stopping.open(None);
+    until(FOCUS, "window during the stop", || stopping.desk.viewable().then_some(()));
+    stopping.tray.click(4);
+    stopping.open(Some("--background"));
+    stopping.end_the_engine();
+
+    stopping.stays_closed();
+    assert!(
+        !stopping.desk.seen().iter().any(|line| opens_again(line)),
+        "the app opened again after Quit: {:?}",
+        stopping.desk.seen()
     );
 }

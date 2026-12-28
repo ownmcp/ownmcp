@@ -43,6 +43,7 @@ struct Queue {
     kept: Vec<Link>,
     subscriptions: u64,
     listener: Option<Listener>,
+    keeps: bool,
 }
 
 struct Listener {
@@ -64,6 +65,9 @@ impl Queue {
     }
 
     fn send(&mut self) {
+        if self.keeps {
+            return;
+        }
         let Some(listener) = &mut self.listener else { return };
         if listener.channel.send((listener.subscription, self.kept.clone())).is_ok() {
             listener.delivered = self.kept.last().map_or(listener.delivered, |(number, _)| *number);
@@ -126,6 +130,21 @@ impl Links {
 
     pub fn release(&self) -> bool {
         self.queue().listener.take().is_some()
+    }
+
+    pub fn keep(&self) {
+        self.queue().keeps = true;
+    }
+
+    pub fn kept(&self) -> Vec<String> {
+        self.queue()
+            .kept
+            .iter()
+            .filter_map(|(_, entry)| match entry {
+                Entry::Link(url) => Some(url.clone()),
+                Entry::Place { .. } => None,
+            })
+            .collect()
     }
 
     pub fn applied(&self, subscription: u64, number: u64) {
@@ -202,6 +221,20 @@ mod tests {
     const GITHUB: &str = "ownmcp://integration/github";
     const LINEAR: &str = "ownmcp://integration/linear";
     const NOTION: &str = "ownmcp://integration/notion";
+
+    #[test]
+    fn a_link_that_arrives_while_the_app_closes_stays_kept_and_reaches_no_page() {
+        let links = Links::default();
+        let (channel, seen) = recording();
+        links.listen(channel);
+        let before = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len();
+        links.keep();
+        links.place(Place::Settings);
+        links.receive([format!("{SCHEME}settings"), "https://example.com".to_owned()]);
+        links.applied(1, 2);
+        assert_eq!(links.kept(), [format!("{SCHEME}settings")]);
+        assert_eq!(seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len(), before);
+    }
 
     #[test]
     fn the_links_before_the_listener_reach_it_as_its_first_message_and_later_links_follow() {

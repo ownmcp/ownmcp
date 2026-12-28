@@ -42,7 +42,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[cfg(not(target_os = "linux"))]
 use tauri::image::Image;
@@ -61,6 +61,10 @@ const WINDOW: &str = "main";
 const BACKGROUND: &str = "--background";
 const FORWARD_DEADLINE: Duration = Duration::from_secs(5);
 const CANNOT_START: &str = "OwnMCP cannot start";
+const NO_ANSWER: &str = "OwnMCP does not respond. Restart your device, then open OwnMCP again.";
+const TELL_NO_ANSWER: &str = "--tell-no-answer";
+#[cfg(target_os = "linux")]
+const STARTED_AGAIN: &str = "OWNMCP_STARTED_AGAIN";
 
 struct Shell {
     app: AppHandle,
@@ -281,7 +285,7 @@ fn label(phase: Phase) -> &'static str {
         Phase::Restarting => "Engine restarting",
         Phase::Stopped => "The engine stopped",
         Phase::Paused => "Engine paused",
-        Phase::ShuttingDown | Phase::Ended => "Engine stopping",
+        Phase::ShuttingDown | Phase::Ended => "Closing OwnMCP",
     }
 }
 
@@ -419,6 +423,7 @@ fn present_without_the_link(app: &AppHandle) {
 }
 
 fn show(app: &AppHandle) {
+    app.state::<Closing>().opened(|| ());
     app.state::<Background>().0.store(false, Ordering::SeqCst);
     if app.state::<Shown>().0.load(Ordering::SeqCst) {
         present(app, true);
@@ -453,8 +458,8 @@ fn go_to(app: &AppHandle, place: Place) {
 
 fn receive(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
     app.state::<Background>().0.store(false, Ordering::SeqCst);
-    let queued = app.state::<Links>().receive(urls);
-    bring(app, queued);
+    let (queued, closing) = app.state::<Closing>().opened(|| app.state::<Links>().receive(urls));
+    bring(app, queued && !closing);
 }
 
 #[tauri::command]
@@ -764,6 +769,18 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let menu = Menu::default(app)?;
+    if let Some(tauri::menu::MenuItemKind::Submenu(own)) = menu.items()?.first() {
+        if let Some(system) = own.items()?.last() {
+            own.remove(system)?;
+        }
+        own.append(&MenuItem::with_id(app, "quit", "Quit OwnMCP", true, Some("CmdOrCtrl+Q"))?)?;
+    }
+    Ok(menu)
+}
+
 fn private(directory: &std::path::Path) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
@@ -795,6 +812,167 @@ impl Owner {
             *self.lease() = Lease::Released;
         }
     }
+}
+
+#[derive(Clone, Copy, Default)]
+enum Stop {
+    #[default]
+    Waiting,
+    Running,
+    Done(Retirement),
+    Left,
+}
+
+#[derive(Default)]
+struct Closing {
+    stop: Mutex<Stop>,
+    ended: Condvar,
+    reopens: AtomicBool,
+}
+
+impl Closing {
+    fn stop(&self) -> std::sync::MutexGuard<'_, Stop> {
+        self.stop.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn opened<T>(&self, take: impl FnOnce() -> T) -> (T, bool) {
+        let held = self.stop();
+        if let Stop::Left = *held {
+            drop(held);
+            loop {
+                std::thread::park();
+            }
+        }
+        let closing = !matches!(*held, Stop::Waiting);
+        if closing {
+            self.reopens.store(true, Ordering::SeqCst);
+        }
+        (take(), closing)
+    }
+
+    fn leave<T>(&self, take: impl FnOnce() -> T) -> Option<T> {
+        let mut held = self.stop();
+        *held = Stop::Left;
+        self.reopens.load(Ordering::SeqCst).then(take)
+    }
+}
+
+const STOP_WITHIN: Duration = Duration::from_secs(25);
+
+fn stop(app: &AppHandle) -> Retirement {
+    #[cfg(target_os = "linux")]
+    take_notices_back(app);
+    app.state::<Supervisor>().shutdown()
+}
+
+fn may_exit(app: &AppHandle, code: i32) -> bool {
+    let closing = app.state::<Closing>();
+    let mut held = closing.stop();
+    match *held {
+        Stop::Done(_) | Stop::Left => return true,
+        Stop::Running => closing.reopens.store(false, Ordering::SeqCst),
+        Stop::Waiting => {
+            *held = Stop::Running;
+            app.state::<Links>().keep();
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let retirement = stop(&app);
+                #[cfg(target_os = "macos")]
+                if !has_an_engine(&app) {
+                    retired(&app, &retirement);
+                    open_again(&app);
+                    std::process::exit(code)
+                }
+                let closing = app.state::<Closing>();
+                *closing.stop() = Stop::Done(retirement);
+                closing.ended.notify_all();
+                app.exit(code);
+            });
+        }
+    }
+    false
+}
+
+fn retirement(app: &AppHandle) -> Retirement {
+    let closing = app.state::<Closing>();
+    let held = closing.stop();
+    if let Stop::Waiting = *held {
+        drop(held);
+        return stop(app);
+    }
+    let (held, _) = closing
+        .ended
+        .wait_timeout_while(held, STOP_WITHIN, |stop| !matches!(stop, Stop::Done(_)))
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match *held {
+        Stop::Done(retirement) => retirement,
+        Stop::Waiting | Stop::Running | Stop::Left => Retirement::Unanswered,
+    }
+}
+
+fn has_an_engine(app: &AppHandle) -> bool {
+    let status = app.state::<Supervisor>().status();
+    status.phase != Phase::Ended || status.engine.is_some() || status.retiring.is_some()
+}
+
+fn retired(app: &AppHandle, retirement: &Retirement) {
+    match retirement {
+        Retirement::Retired(Some(pid)) => eprintln!("engine retired {pid}"),
+        Retirement::Retired(None) => eprintln!("engine retired none"),
+        Retirement::NotRetired(pid) => eprintln!("engine not retired {pid:?}"),
+        Retirement::Unanswered => eprintln!("engine not retired unanswered"),
+    }
+    app.state::<Owner>().retire(retirement);
+}
+
+#[cfg(target_os = "macos")]
+fn start_new(links: Vec<String>) -> ! {
+    let program = std::env::current_exe().unwrap_or_default();
+    let bundle = program
+        .ancestors()
+        .nth(3)
+        .filter(|bundle| bundle.extension().is_some_and(|extension| extension == "app"));
+    let mut command = match bundle {
+        Some(bundle) => {
+            let mut command = std::process::Command::new("/usr/bin/open");
+            command.args(["-n", "-g"]).arg(bundle).arg("--args");
+            command
+        }
+        None => std::process::Command::new(&program),
+    };
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    if let Err(error) = command.args(links).stdin(std::process::Stdio::null()).spawn() {
+        eprintln!("RestartFailed: {error}");
+    }
+    std::process::exit(0)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn start_new(app: &AppHandle, links: Vec<String>) -> ! {
+    app.cleanup_before_exit();
+    let mut env = app.env();
+    env.args_os.truncate(1);
+    env.args_os.extend(links.into_iter().map(Into::into));
+    tauri::process::restart(&env)
+}
+
+fn open_again(app: &AppHandle) {
+    if has_an_engine(app) {
+        if app.state::<Closing>().reopens.load(Ordering::SeqCst) {
+            tell(NO_ANSWER, 1)
+        }
+        return;
+    }
+    *app.state::<Owner>().lease() = Lease::Released;
+    tauri_plugin_single_instance::destroy(app);
+    let Some(links) = app.state::<Closing>().leave(|| app.state::<Links>().kept()) else {
+        return;
+    };
+    eprintln!("opening again with {} links", links.len());
+    #[cfg(target_os = "macos")]
+    start_new(links);
+    #[cfg(not(target_os = "macos"))]
+    start_new(app, links)
 }
 
 fn own<R: tauri::Runtime>(app: &AppHandle<R>) -> std::io::Result<()> {
@@ -945,7 +1123,7 @@ fn bound(answered: Receiver<()>) {
             std::io::stderr(),
             "ForwardFailed: the running instance did not answer within {FORWARD_DEADLINE:?}, the link may not have arrived."
         );
-        leave(4)
+        unanswered()
     }
 }
 
@@ -990,6 +1168,49 @@ fn refuse(reason: &str) -> ! {
     if background() {
         leave(1)
     }
+    tell(reason, 1)
+}
+
+#[cfg(target_os = "linux")]
+fn the_running_app_ended(error: &str) -> bool {
+    ["ServiceUnknown", "NoReply"]
+        .iter()
+        .any(|name| error.ends_with(&format!("org.freedesktop.DBus.Error.{name}")))
+}
+
+#[cfg(target_os = "linux")]
+fn start_again_if_the_running_app_ended(error: &str, started_again: bool) {
+    use std::os::unix::process::CommandExt;
+    if the_running_app_ended(error)
+        && !started_again
+        && let Ok(program) = std::env::current_exe()
+    {
+        let _error = std::process::Command::new(program)
+            .args(std::env::args_os().skip(1))
+            .env(STARTED_AGAIN, "1")
+            .exec();
+    }
+}
+
+fn unanswered() -> ! {
+    if !background()
+        && let Ok(program) = std::env::current_exe()
+        && let Ok(_teller) = std::process::Command::new(program)
+            .arg(TELL_NO_ANSWER)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+    {
+        #[cfg(windows)]
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(_teller.id());
+        }
+    }
+    leave(4)
+}
+
+fn tell(reason: &str, code: i32) -> ! {
     let message = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
         .set_title(CANNOT_START)
@@ -998,7 +1219,7 @@ fn refuse(reason: &str) -> ! {
     {
         std::thread::spawn(move || {
             message.show();
-            leave(1)
+            leave(code)
         });
         loop {
             unsafe { gtk_main_iteration() };
@@ -1007,7 +1228,7 @@ fn refuse(reason: &str) -> ! {
     #[cfg(not(target_os = "linux"))]
     {
         message.show();
-        leave(1)
+        leave(code)
     }
 }
 
@@ -1034,6 +1255,19 @@ fn or_refuse(set_up: impl FnOnce(&mut App) -> SetUp + Send + 'static) -> impl Fn
 }
 
 fn main() {
+    if std::env::args().any(|argument| argument == TELL_NO_ANSWER) {
+        #[cfg(target_os = "linux")]
+        if !has_display() {
+            leave(1)
+        }
+        tell(NO_ANSWER, 0)
+    }
+    #[cfg(target_os = "linux")]
+    let started_again = std::env::var_os(STARTED_AGAIN).is_some();
+    #[cfg(target_os = "linux")]
+    unsafe {
+        std::env::remove_var(STARTED_AGAIN)
+    }
     #[cfg(windows)]
     if explorer::starts_the_app() {
         return;
@@ -1047,6 +1281,8 @@ fn main() {
     }
     let (answered, answer) = channel();
     let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu);
     #[cfg(feature = "webview-probe")]
     let builder = builder.plugin(probe::plugin());
     let app = builder
@@ -1087,6 +1323,7 @@ fn main() {
                 .build(),
         )
         .manage(Owner::default())
+        .manage(Closing::default())
         .manage(Links::default())
         .manage(need::Held::default())
         .manage(need::Question::default())
@@ -1155,8 +1392,11 @@ fn main() {
     let app = match app {
         Ok(app) => app,
         Err(tauri::Error::PluginInitialization(plugin, message)) if plugin == "single-instance" => {
-            eprintln!("ForwardFailed: {}", without_bus_details(&message));
-            leave(4)
+            let error = without_bus_details(&message);
+            #[cfg(target_os = "linux")]
+            start_again_if_the_running_app_ended(&error, started_again);
+            eprintln!("ForwardFailed: {error}");
+            unanswered()
         }
         Err(error) => refuse(&failed(&error)),
     };
@@ -1164,18 +1404,16 @@ fn main() {
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show(app),
+        RunEvent::ExitRequested { api, code: Some(code), .. } if code != tauri::RESTART_EXIT_CODE => {
+            if !may_exit(app, code) {
+                api.prevent_exit();
+            }
+        }
         RunEvent::Exit => {
             app.state::<Presence>().generation.fetch_add(1, Ordering::SeqCst);
-            #[cfg(target_os = "linux")]
-            take_notices_back(app);
-            let retirement = app.state::<Supervisor>().shutdown();
-            match retirement {
-                Retirement::Retired(Some(pid)) => eprintln!("engine retired {pid}"),
-                Retirement::Retired(None) => eprintln!("engine retired none"),
-                Retirement::NotRetired(pid) => eprintln!("engine not retired {pid:?}"),
-                Retirement::Unanswered => eprintln!("engine not retired unanswered"),
-            }
-            app.state::<Owner>().retire(&retirement);
+            let retirement = retirement(app);
+            retired(app, &retirement);
+            open_again(app);
         }
         _ => {}
     });
@@ -1236,6 +1474,36 @@ mod tests {
         let name = format!(r"\\.\pipe\ownmcp-front-{}-{}", std::process::id(), user());
         let server = tauri::async_runtime::block_on(async { server(&name) });
         (name, server)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_start_runs_again_only_when_the_running_app_ended() {
+        let after = |error: &str| {
+            let message = format!("failed to forward arguments to the running instance: org.freedesktop.DBus.Error.{error}");
+            super::the_running_app_ended(&super::without_bus_details(&message))
+        };
+        assert!(after(
+            "ServiceUnknown: The name dev.ownmcp.desktop.SingleInstance was not provided by any .service files"
+        ));
+        assert!(after("NoReply: Message recipient disconnected from message bus without replying"));
+        assert!(!after("AccessDenied: Rejected send message, 2 matched rules"));
+    }
+
+    #[test]
+    fn a_start_counts_until_the_app_decides_whether_to_open_again_and_gets_no_answer_after_that() {
+        let closing = std::sync::Arc::new(super::Closing::default());
+        *closing.stop() = super::Stop::Running;
+        assert_eq!(closing.opened(|| "taken"), ("taken", true));
+        assert_eq!(closing.leave(|| "links"), Some("links"));
+
+        let (answer, answered) = std::sync::mpsc::channel();
+        let late = std::sync::Arc::clone(&closing);
+        std::thread::spawn(move || late.opened(|| answer.send(())));
+        assert_eq!(
+            answered.recv_timeout(std::time::Duration::from_millis(300)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        );
     }
 
     #[test]
