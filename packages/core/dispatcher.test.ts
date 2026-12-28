@@ -3879,3 +3879,44 @@ test("a summary that holds no role refuses the read and the write as an answer o
   const refused: ToolResultError = { _tag: "RateLimited", reason: "requestAllowance" };
   expect(observed).toEqual({ answers: [refused, refused], sent: 0, claims: [] });
 });
+
+describe("a recipe that breaks with a defect", () => {
+  const defect = new TypeError("undefined is not an object");
+  const breaking = Effect.die(defect);
+  const rejectedAttempt = { error: { class: "AttemptRejected" } };
+
+  const brokenBy = (change: (executor: Executor, reached: Deferred.Deferred<void>) => Partial<Executor>, decode: WriteBinding["task"]["write"]["decode"] = writeBinding.task.write.decode, cut = false) => {
+    const logged: Array<readonly [string, unknown]> = [];
+    return fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const reached = yield* Deferred.make<void>();
+        const call = yield* sending(journal, { ...origin.executor, ...change(origin.executor, reached) }, decode);
+        const running = yield* Effect.forkChild(call({ text: "hello" }));
+        if (cut) yield* Effect.andThen(Deferred.await(reached), Fiber.interrupt(running));
+        const exit = yield* Fiber.await(running);
+        return { answer: Exit.isSuccess(exit) ? exit.value : "interrupted", claims: yield* claimsOf(journal), mutations: origin.mutations(), logged };
+      }).pipe(Effect.provide(Logger.layer([Logger.make(({ logLevel, cause }) => void logged.push([logLevel, cause.reasons.flatMap((reason) => (Cause.isDieReason(reason) ? [reason.defect] : []))]))]))),
+    );
+  };
+
+  const inTheLog = ["Error", [defect]];
+
+  test("releases its claim before the marker, and the log holds the defect once", async () => {
+    expect<unknown>(await brokenBy(() => ({ read: () => breaking }))).toMatchObject({ answer: rejectedAttempt, claims: [["released", "not_sent"]], mutations: 0, logged: [inTheLog] });
+  });
+
+  test("leaves a write that was answered unknown, and the log holds the defect once", async () => {
+    expect<unknown>(await brokenBy(() => ({}), () => breaking)).toMatchObject({ answer: unknownOutcome, claims: [["dispatched", "maybe_committed"]], mutations: 1, logged: [inTheLog] });
+  });
+
+  test("keeps its claim when it is interrupted, also with a defect beside the interruption", async () => {
+    const waiting = (over: Effect.Effect<void>) => (executor: Executor, reached: Deferred.Deferred<void>) => ({
+      write: (request: SessionRequest) => Effect.andThen(executor.write(request), Effect.andThen(Deferred.succeed(reached, undefined), Effect.onInterrupt(Effect.never, () => over))),
+    });
+    const kept = { claims: [["dispatched", null]], mutations: 1 };
+    const both = Effect.failCause(Cause.combine(Cause.die(defect), Cause.interrupt(1)));
+    const observed = [await brokenBy(waiting(Effect.void), undefined, true), await brokenBy(waiting(breaking), undefined, true), await brokenBy(() => ({}), () => both)];
+    expect<unknown>(observed).toMatchObject([{ ...kept, answer: "interrupted", logged: [] }, { ...kept, answer: "interrupted", logged: [] }, { ...kept, answer: unknownOutcome, logged: [["Error", expect.anything()]] }]);
+  });
+});

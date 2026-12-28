@@ -289,7 +289,7 @@ type Charge = { readonly role: string; readonly unit: Unit; readonly units: numb
 
 type Charging = { readonly chargeOf: (operation: string) => Charge; readonly spend: (charge: Charge) => Effect.Effect<void>; readonly performed: Map<string, number> };
 
-type Hold = { readonly over: Effect.Effect<void, AccountMarked | RecipeWithdrawn | CoolingDown>; readonly heard: (reply: SessionReply) => Effect.Effect<void>; readonly cooledDown: (failure: Failure) => Effect.Effect<void> };
+type Hold = { readonly account: string; readonly over: Effect.Effect<void, AccountMarked | RecipeWithdrawn | CoolingDown>; readonly heard: (reply: SessionReply) => Effect.Effect<void>; readonly cooledDown: (failure: Failure) => Effect.Effect<void> };
 
 type Sending = {
   phase: "waiting" | "open" | "closed" | "ended";
@@ -304,7 +304,7 @@ type Sending = {
 
 type Gate = { readonly running: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, SessionExecutor>>; readonly inside: GatedExecutor; readonly sending: Sending };
 
-const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileOpen: WhileOpen, { over, heard, cooledDown }: Hold): Gate => {
+const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileOpen: WhileOpen, { account, over, heard, cooledDown }: Hold): Gate => {
   const sending: Sending = { phase: "waiting", notAfter: 0, left: undefined, refused: false, expired: false };
   const spent = new Map<string, number>();
   const totals = { request: 0, call: 0 };
@@ -360,8 +360,8 @@ const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileO
   const write = passing("request", true, requested(inner.write, true));
   const { host } = inner;
   const hosted = host === undefined ? undefined : {
-    read: passing("call", false, (call: HostCall, unpaused) => asked(call, host.read({ ...call, unpaused }))),
-    write: passing("call", true, (call: HostCall) => asked(call, host.write({ ...call, notAfter: sending.notAfter }))),
+    read: passing("call", false, (call: HostCall, unpaused) => asked(call, host.read({ ...call, account, unpaused }))),
+    write: passing("call", true, (call: HostCall) => asked(call, host.write({ ...call, account, notAfter: sending.notAfter }))),
   };
   const executorOf = (within: boolean): GatedExecutor => {
     const noting =
@@ -392,6 +392,8 @@ const failureOf = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isFailure(exit) && (Cau
 
 const readsTheReply = (failure: SendFailure): failure is WriteDecodeFailure =>
   failure._tag === "Rejected" || failure._tag === "Throttled" || failure._tag === "UpstreamChanged" || failure._tag === "Redirected" || failure._tag === "CommittedUnreadable";
+
+const brokeOnItsOwn = (cause: Cause.Cause<never>) => !Cause.hasInterrupts(cause) && !cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect instanceof SqlError.SqlError);
 
 type Verdict = { readonly _tag: "Sent"; readonly value: Json } | { readonly _tag: "Answered"; readonly failure: Failure } | { readonly _tag: "NeverLeft" } | { readonly _tag: "Unknown" };
 
@@ -471,7 +473,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const zones = yield* Zones;
     const keyOf = (keys: Keys) => JSON.stringify([keys.class, keys.route]);
     yield* bind(journal, session);
-    const context = Context.pick(ExecutorLease, Digest.Digest)(yield* Effect.context<ExecutorLease | Digest.Digest>());
+    const context = Context.pick(Digest.Digest)(yield* Effect.context<Digest.Digest>());
     const lease = yield* ExecutorLease;
     const whileOpen: WhileOpen = session.whileOpen ?? ((work) => work);
     const unpaused = Effect.mapError(whileOpen(Effect.void), catalogErrorOf);
@@ -549,6 +551,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const coolDown = (binding: Operation, cooldown: Cooldown) => Effect.orDie(journal.coolDown(session.account, binding.origin, cooldown));
 
     const holdOf = (binding: Operation): Hold => ({
+      account: session.account,
       over: Effect.andThen(unmarked, Effect.catchTag(journal.cooled(session.account, binding.origin), "SqlError", Effect.die)),
       heard: (reply) => (asksToWait(reply) ? Effect.flatMap(cooldownUntil(reply), (cooldown) => coolDown(binding, cooldown)) : Effect.void),
       cooledDown: (failure) => cooledDown(binding, failure),
@@ -693,7 +696,6 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         const marker = { set: false };
         const { inside, running, sending } = gate;
         const expired = Effect.suspend(() => {
-          sending.phase = "closed";
           sending.expired = true;
           return Effect.flatMap(Effect.orDie(journal.stateOf(claim)), (state): Effect.Effect<never, ReplyLost | Stalled> => {
             if (state !== "dispatched") return Effect.fail(new Stalled());
@@ -723,12 +725,13 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
             handed = true;
             return fenced(tool, "write", (notAfter) => whileOpen(Effect.andThen(holdOf(binding).over, handedOff(claim, sentOnce(send, notAfter), undefined, tool)))).pipe(Effect.catchTag("Expired", () => expired));
           });
-        const ran = yield* sorted(running(binding.write(content, handoff))).pipe(Effect.onError(() => kept(claim)));
+        const judged = Effect.catchCauseIf(sorted(running(binding.write(content, handoff))), brokeOnItsOwn, (cause) => Effect.as(Effect.logError(cause), Result.fail(refusedCall)));
+        const ran = yield* Effect.onError(judged, () => kept(claim));
+        if (Result.isFailure(ran)) yield* cooledDown(binding, ran.failure);
         if (!marker.set) {
           const failure = Result.isFailure(ran) ? ran.failure : refusedCall;
           const own = (yield* Effect.orDie(journal.stateOf(claim))) === "claimed";
           yield* Effect.orDie(own ? journal.release(claim, historyOf(failure)) : journal.account(claim, historyOf(failure)));
-          yield* cooledDown(binding, failure);
           return yield* own ? Effect.fail(toolErrorOf(failure, networkUnavailable)) : followed(claim);
         }
         const verdict = verdictOf(sending, Result.isSuccess(ran));
@@ -747,7 +750,6 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           return yield* Effect.fail(attemptRejected);
         }
         if (verdict._tag === "Unknown") {
-          if (Result.isFailure(ran)) yield* cooledDown(binding, ran.failure);
           yield* settled(claim, { outcome: "maybe_committed" }, "outcomeUnknown");
           return yield* Effect.fail(outcomeUnknown);
         }

@@ -51,13 +51,13 @@ const answered: Answer = { reply: Effect.succeed(JSON.stringify(created)) };
 const parsed = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 
 export const makeSite = () => {
-  const reached: Array<{ readonly side: Side; readonly step: string; readonly notAfter: number | undefined }> = [];
+  const reached: Array<{ readonly side: Side; readonly step: string; readonly account: string; readonly notAfter: number | undefined }> = [];
   let answers: Answers = {};
   let changes = 0;
-  const reply = ({ operation, notAfter, unpaused = Effect.void }: Pick<SessionRequest, "operation" | "notAfter" | "unpaused">, side: Side) =>
+  const reply = ({ account, operation, notAfter, unpaused = Effect.void }: Pick<SessionRequest, "account" | "operation" | "notAfter" | "unpaused">, side: Side) =>
     Effect.gen(function* () {
       yield* unpaused;
-      reached.push({ side, step: operation, notAfter });
+      reached.push({ side, step: operation, account, notAfter });
       const step = Object.values(steps).find((name) => name === operation);
       const { reply: replying, unchanged } = (step === undefined ? undefined : answers[step]) ?? answered;
       if (step === steps.create && unchanged !== true) changes += 1;
@@ -75,6 +75,7 @@ export const makeSite = () => {
     changes: () => changes,
     count: (step: Step) => reached.filter((call) => call.step === step).length,
     reached: () => reached.map(({ side, step }) => `${side} ${step}`),
+    accounts: () => reached.map(({ step, account }) => [step, account] as const),
     deadlines: () => reached.map(({ step, notAfter }) => [step, notAfter] as const),
   };
 };
@@ -92,8 +93,8 @@ export const callsOn: Readonly<Record<Side, Calls>> = {
     creating: Effect.flatMap(SessionExecutor, (gate) => Effect.flatMap(gate.write(requestOf(steps.create, "POST")({})), decoded(steps.create))),
   },
   host: {
-    reading: (operation) => Effect.flatMap(gatedHost, (host) => host.read({ account, operation, input: {} })),
-    creating: Effect.flatMap(gatedHost, (host) => host.write({ account, operation: steps.create, input: {} })),
+    reading: (operation) => Effect.flatMap(gatedHost, (host) => host.read({ operation, input: {} })),
+    creating: Effect.flatMap(gatedHost, (host) => host.write({ operation: steps.create, input: {} })),
   },
 };
 

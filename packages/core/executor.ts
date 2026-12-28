@@ -75,7 +75,6 @@ export interface Executor<Refused = never> {
 }
 
 export interface HostCall {
-  readonly account: string;
   readonly operation: string;
   readonly input: Schema.Json;
 }
@@ -83,8 +82,8 @@ export interface HostCall {
 export type HostWriteFailure = Rejected | Throttled | ReplyLost;
 
 export interface Host {
-  readonly read: (call: HostCall & Required<Pick<SessionRequest, "unpaused">>) => Effect.Effect<Schema.Json, ExecutorFailure>;
-  readonly write: (call: HostCall & Required<Pick<SessionRequest, "notAfter">>) => Effect.Effect<Schema.Json, HostWriteFailure, Admitted>;
+  readonly read: (call: HostCall & Required<Pick<SessionRequest, "account" | "unpaused">>) => Effect.Effect<Schema.Json, ExecutorFailure>;
+  readonly write: (call: HostCall & Required<Pick<SessionRequest, "account" | "notAfter">>) => Effect.Effect<Schema.Json, HostWriteFailure, Admitted>;
 }
 
 export type GateRefusal = AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | CeilingReached | CallRefused;

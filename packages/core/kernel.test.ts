@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Array as Rows, Clock, Deferred, Effect, Exit, Fiber, Logger, Option, type Schema, type Scope } from "effect";
+import { Array as Rows, Cause, Clock, Deferred, Effect, Exit, Fiber, Logger, Option, type Schema, type Scope } from "effect";
 import type { Digest } from "effect/crypto";
-import { AccountPaused, CallRefused, CommittedUnreadable, type Executor, type GatedExecutor, type GatedHost, type Host, type HostedExecutor, ReplyLost, Rejected, SessionExecutor, SessionUnavailable, TargetMismatch, Throttled } from "./executor.ts";
+import { AccountPaused, CallRefused, CommittedUnreadable, type Executor, ExecutorLease, type GatedExecutor, type GatedHost, type Host, type HostCall, type HostedExecutor, ReplyLost, Rejected, SessionExecutor, SessionUnavailable, TargetMismatch, Throttled } from "./executor.ts";
 import { Admitted, type Journal } from "./journal.ts";
 import { ceilings, layerDispatch, type Operation, type SendFailure } from "./kernel.ts";
 import type { Zones } from "./schedule.ts";
@@ -28,6 +28,7 @@ export type ARawHostNeverStandsInForTheGatedOne = Holds<[Host] extends [GatedHos
 export type AHostedExecutorIsNeverGivenToAProvider = Holds<[HostedExecutor] extends [Provided] ? false : true>;
 export type AnExecutorWithARawHostIsNeverGivenToAProvider = Holds<[Executor & { readonly host: Host }] extends [Provided] ? false : true>;
 export type AGatedExecutorIsGivenToAProvider = Holds<[GatedExecutor] extends [Provided] ? true : false>;
+export type AProviderNeverNamesTheAccountOfAHostCall = Holds<"account" extends keyof HostCall ? false : true>;
 
 interface Stage {
   readonly site: ReturnType<typeof makeSite>;
@@ -133,7 +134,7 @@ const until = start + 30_000;
 const kinds = failures(until);
 const named = kinds.map((failure) => ["zeroEffect" in failure ? `${failure._tag} with zeroEffect ${failure.zeroEffect}` : "ceiling" in failure ? `${failure._tag} of ${failure.ceiling}` : failure._tag, failure] as const);
 
-const hanging = ({ reached }: Stage) => ({ [steps.create]: { reply: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) } });
+const hanging = ({ reached }: Pick<Stage, "reached">) => ({ [steps.create]: { reply: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) } });
 const passing = (millis: number) => ({ reached }: Stage) => Effect.andThen(Deferred.await(reached), advance(millis));
 
 describe.each(sides)("on the %s", (side) => {
@@ -346,6 +347,19 @@ describe.each(sides)("on the %s", (side) => {
       expect<unknown>(observed).toMatchObject({ answer: unknown, attempt: { state: "maybe_committed" }, creates: 0, again: { answer: unknown, creates: 0 } });
     });
 
+    test("holds its handoff until a send that cannot be interrupted is over, also past the deadline of the region", async () => {
+      const seen: string[] = [];
+      const deaf = ({ reached }: Stage): Write => (_, handoff) =>
+        Effect.gen(function* () {
+          const send = Effect.as(Effect.andThen(Deferred.succeed(reached, undefined), Effect.sleep(ceilings.timeMs + 5_000)), created);
+          yield* Effect.exit(handoff(Effect.uninterruptible(Effect.tap(send, () => Effect.sync(() => seen.push("the send is over"))))));
+          seen.push("the handoff is over");
+          return yield* invented;
+        });
+      const observed = await tried({ write: deaf, meanwhile: (stage) => Effect.andThen(passing(ceilings.timeMs + 1)(stage), advance(5_000)) }, "without an intent id");
+      expect<unknown>({ seen, observed }).toMatchObject({ seen: ["the send is over", "the handoff is over"], observed: { answer: unknown, creates: 0 } });
+    });
+
     test("never leaves from a fork that outlives the send", async () => {
       const late = (stage: Stage): Write => (content, handoff) => {
         const closed = Deferred.makeUnsafe<void>();
@@ -407,6 +421,117 @@ describe("on the site alone", () => {
 const onJournal = <A, E>(use: (journal: Journal, site: ReturnType<typeof makeSite>) => Effect.Effect<A, E, Digest.Digest | Zones | Scope.Scope>) =>
   scratch((file) => quietly(withJournal(file, (journal) => use(journal, makeSite()), { generation: "fresh" })));
 
+describe.each(sides)("on the %s", (side) => {
+  const { creating, operationOf, provider, reading } = harnessOf(side);
+  const wait = new Throttled({ operation: steps.poll, until, untilOrigin: "provider", zeroEffect: false });
+
+  test("a wait that the provider returns holds the account, whatever the write came to", async () => {
+    const after = Effect.fail(wait);
+    const waiting: ReadonlyArray<readonly [Write, Answers]> = [
+      [provider({ send: Effect.succeed(created), after }), {}],
+      [(_, handoff) => Effect.andThen(Effect.exit(handoff(creating)), after), { [operation]: { reply: Effect.fail(denied), unchanged: true } }],
+      [(_, handoff) => Effect.andThen(Effect.exit(handoff(creating)), after), { [operation]: { reply: lost } }],
+      [provider({ after }), {}],
+      [() => after, {}],
+    ];
+    const observed = await Promise.all(
+      waiting.map(([write, answers]) =>
+        onJournal((journal, site) =>
+          Effect.gen(function* () {
+            site.answer(answers);
+            const call = yield* sessionOf(journal, site.executor, () => operationOf(write));
+            yield* call({ text: "hello" });
+            site.answer({});
+            return yield* call({ text: "another" });
+          }),
+        ),
+      ),
+    );
+    expect<unknown>(observed).toEqual(waiting.map(() => ({ error: "Cooldown" })));
+  });
+
+  test("a provider finds no lease in its context", async () => {
+    const found: boolean[] = [];
+    const looking = Effect.map(Effect.serviceOption(ExecutorLease), (lease) => void found.push(Option.isSome(lease)));
+    await onJournal((journal, site) =>
+      Effect.gen(function* () {
+        const write = operationOf((_, handoff) => Effect.andThen(looking, handoff(Effect.andThen(looking, creating))));
+        const read = readOf(() => Effect.as(looking, { value: created }), [roleOf("poll", steps.poll, unitOf(side))], { requests: 1, calls: 1, operations: {} });
+        let operations: Operation = write;
+        const call = yield* sessionOf(journal, site.executor, () => operations);
+        yield* call({ text: "hello" });
+        operations = read;
+        yield* call({}, "conversation_read");
+      }),
+    );
+    expect(found).toEqual([false, false, false]);
+  });
+
+  describe("a provider that breaks with a defect", () => {
+    const defect = new TypeError("undefined is not an object");
+    const breaking = Effect.die(defect);
+
+    const brokenBy = (write: (stage: Pick<Stage, "reached">) => Write, answers: (stage: Pick<Stage, "reached">) => Answers = () => ({}), cut = false) => {
+      const logged: Array<readonly [string, unknown]> = [];
+      return scratch((file) =>
+        run(
+          withJournal(
+            file,
+            (journal) =>
+              Effect.scoped(
+                Effect.gen(function* () {
+                  const site = makeSite();
+                  const stage = { reached: yield* Deferred.make<void>() };
+                  site.answer(answers(stage));
+                  const call = yield* sessionOf(journal, site.executor, () => operationOf(write(stage)));
+                  const running = yield* Effect.forkChild(call({ text: "hello" }));
+                  if (cut) yield* Effect.andThen(Deferred.await(stage.reached), Fiber.interrupt(running));
+                  const exit = yield* Fiber.await(running);
+                  const [claim] = yield* Effect.orDie(journal.claims);
+                  yield* advance(60_001);
+                  const { route } = yield* Effect.orDie(journal.balances(account, budgetOf(), { class: "message", route: "send" }));
+                  return { answer: Exit.isSuccess(exit) ? exit.value : "interrupted", claim: [claim?.state, claim?.outcome], attempt: yield* attemptOf(journal), creates: site.count(operation), held: route.spent, logged };
+                }),
+              ),
+            { generation: "fresh" },
+          ).pipe(Effect.provide(Logger.layer([Logger.make(({ logLevel, cause, message }) => void logged.push([logLevel, cause.reasons.length > 0 ? cause.reasons.map((reason) => (Cause.isDieReason(reason) ? reason.defect : reason._tag)) : message]))]))),
+        ),
+      );
+    };
+
+    const [asIs, inTheLog] = [{ retry: "as_is" }, ["Error", [defect]]];
+
+    test("releases the claim when nothing was handed over", async () => {
+      expect<unknown>(await brokenBy(() => () => Effect.andThen(reading(steps.lookup), breaking))).toEqual({ answer: refused, claim: ["released", "not_sent"], attempt: { state: "not_sent", ...asIs }, creates: 0, held: 0, logged: [inTheLog] });
+    });
+
+    test("settles as rejected when the write has not left", async () => {
+      expect<unknown>(await brokenBy(() => provider({ send: Effect.andThen(breaking, creating) }))).toMatchObject({ answer: refused, claim: ["settled", "rejected"], attempt: { state: "rejected", ...asIs }, creates: 0, held: 0, logged: [inTheLog, ["Warn", expect.anything()]] });
+    });
+
+    test("stays unknown when the write was answered, inside the send and after it", async () => {
+      const left = { answer: unknown, claim: ["dispatched", "maybe_committed"], attempt: { state: "maybe_committed" }, creates: 1, logged: [inTheLog] };
+      expect<unknown>([await brokenBy(() => provider({ send: Effect.andThen(creating, breaking) })), await brokenBy(() => provider({ after: breaking }))]).toMatchObject([left, left]);
+    });
+
+    test("keeps the refusal that the other side gave", async () => {
+      const observed = await brokenBy(() => (_, handoff) => Effect.andThen(Effect.exit(handoff(creating)), breaking), () => ({ [operation]: { reply: Effect.fail(denied), unchanged: true } }));
+      expect<unknown>(observed).toMatchObject({ answer: { error: "RequestDenied" }, claim: ["settled", "rejected"], attempt: { state: "rejected", retry: "never" }, creates: 1, logged: [inTheLog] });
+    });
+
+    test("keeps its claim when it is interrupted, also with a defect beside the interruption", async () => {
+      const both = Effect.failCause(Cause.combine(Cause.die(defect), Cause.interrupt(1)));
+      const kept = { claim: ["dispatched", null], attempt: { state: "pending" }, creates: 1 };
+      const observed = [
+        await brokenBy(() => provider(), hanging, true),
+        await brokenBy(() => provider({ send: Effect.onInterrupt(creating, () => breaking) }), hanging, true),
+        await brokenBy(() => provider({ after: both })),
+      ];
+      expect<unknown>(observed).toMatchObject([{ ...kept, answer: "interrupted", logged: [] }, { ...kept, answer: "interrupted", logged: [] }, { ...kept, answer: unknown, logged: [["Error", expect.anything()]] }]);
+    });
+  });
+});
+
 describe("on the host alone", () => {
   const { creating, operationOf, provider, reading, unknownOnce } = harnessOf("host");
   const wait = (zeroEffect: boolean) => new Throttled({ operation, until, untilOrigin: "provider", zeroEffect });
@@ -431,6 +556,28 @@ describe("on the host alone", () => {
 
   test("a write stays unknown when the library answers after the deadline", () =>
     unknownOnce({ write: () => provider(), answers: ({ reached }) => ({ [operation]: { reply: Effect.andThen(Deferred.succeed(reached, undefined), Effect.as(Effect.sleep(ceilings.timeMs + 5_000), JSON.stringify(created))) } }), meanwhile: passing(ceilings.timeMs + 5_000) }));
+
+  test("a read and a write carry the account of the session, also when the provider names another one", async () => {
+    const strange = { account: "account-b", input: {} };
+    const naming: Write = (_, handoff) =>
+      Effect.gen(function* () {
+        const { host } = yield* SessionExecutor;
+        if (host === undefined) return yield* Effect.die(new Error("The gate holds no host."));
+        yield* host.read({ ...strange, operation: steps.lookup });
+        return yield* handoff(Effect.flatMap(SessionExecutor, (gate) => gate.host?.write({ ...strange, operation }) ?? Effect.die(new Error("The gate holds no host."))));
+      });
+    const observed = await onJournal((journal, site) =>
+      Effect.gen(function* () {
+        let write = provider({ after: Effect.void });
+        const call = yield* sessionOf(journal, site.executor, () => operationOf(write));
+        yield* call({ text: "hello" });
+        write = naming;
+        yield* call({ text: "another" });
+        return site.accounts();
+      }),
+    );
+    expect<unknown>(observed).toEqual([[steps.lookup, account], [operation, account], [steps.lookup, account], [operation, account]]);
+  });
 
   test("a wait that the host asks for holds the account, with and without the proof that nothing happened", async () => {
     await unknownOnce({ write: () => provider(), answers: () => ({ [operation]: { reply: Effect.fail(wait(false)) } }) });
@@ -486,6 +633,27 @@ describe.each(sides)("on the %s, a fiber that outlives its operation", (side) =>
   test("neither reads nor writes after the end of a write", async () => {
     const observed = await left((forking) => operationOf((_, handoff) => Effect.tap(handoff(creating), () => forking), shape), "message_send");
     expect<unknown>(observed).toEqual({ answer: sent, refused: [true, true, true], reached: 0 });
+  });
+
+  const leftHandoff = (meanwhile: Effect.Effect<void>, send: (over: Deferred.Deferred<void>) => Send) =>
+    onJournal((journal, site) =>
+      Effect.gen(function* () {
+        const [handed, over, read] = [yield* Deferred.make<void>(), yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const leaving: Write = (_, handoff) => {
+          const late = Effect.andThen(Effect.exit(handoff(Effect.andThen(Deferred.succeed(handed, undefined), send(over)))), Effect.ensuring(Effect.exit(reading(steps.lookup)), Deferred.succeed(read, undefined)));
+          return Effect.andThen(Effect.forkDetach(late), Effect.andThen(Deferred.await(handed), invented));
+        };
+        const call = yield* sessionOf(journal, site.executor, () => operationOf(leaving));
+        const answer = yield* call({ text: "hello" });
+        yield* meanwhile;
+        yield* Deferred.succeed(over, undefined);
+        yield* Deferred.await(read);
+        return { answer, reached: site.reached() };
+      }),
+    );
+
+  test("reads nothing once the deadline of the handoff that it left behind has passed", async () => {
+    expect<unknown>(await leftHandoff(advance(ceilings.timeMs + 1), () => Effect.never)).toEqual({ answer: refused, reached: [] });
   });
 
   test("neither reads nor writes after the end of a read", async () => {
@@ -595,8 +763,9 @@ const providerFailures = [...sendFailures, new TargetMismatch({ operation })];
 
 const cutOff = "is cut off by the deadline";
 const stopped = "ends with the whole call";
-const sendEnds: ReadonlyArray<string | SendFailure> = [cutOff, stopped, "ends as it came", "ends with a value", ...sendFailures];
-const providerEnds: ReadonlyArray<string | SendFailure | TargetMismatch> = ["ends as it came", "ends with a value", ...providerFailures];
+const broken = "ends with a defect";
+const sendEnds: ReadonlyArray<string | SendFailure> = [cutOff, stopped, broken, "ends as it came", "ends with a value", ...sendFailures];
+const providerEnds: ReadonlyArray<string | SendFailure | TargetMismatch> = [broken, "ends as it came", "ends with a value", ...providerFailures];
 const endOf = (end: string | SendFailure | TargetMismatch) => (typeof end === "string" ? end : `ends with ${nameOf(end)}`);
 
 const journalRows = 200;
@@ -643,12 +812,14 @@ describe.each(sides)("every end of a write on the %s", (side) => {
             const ended = (exit: Exit.Exit<Schema.Json, SendFailure>): Effect.Effect<Schema.Json, SendFailure> => {
               if (typeof sendEnd !== "string") return Effect.fail(sendEnd);
               if (sendEnd === cutOff || sendEnd === stopped) return Effect.andThen(Deferred.succeed(waiting, undefined), Effect.never);
+              if (sendEnd === broken) return Effect.die(new Error("The provider broke."));
               return sendEnd === "ends as it came" ? exit : Effect.succeed({ text: "invented" });
             };
             const written: Write = (_, handoff) => {
               const released = Effect.andThen(Deferred.succeed(run.closed, undefined), Effect.suspend(() => (run.late === undefined ? Effect.void : Fiber.await(run.late))));
               const handed = Effect.ensuring(handoff(Effect.flatMap(Effect.exit(send(run)), ended)), released);
               if (providerEnd === "ends as it came") return handed;
+              if (providerEnd === broken) return Effect.andThen(Effect.exit(handed), Effect.die(new Error("The provider broke.")));
               return Effect.andThen(Effect.exit(handed), typeof providerEnd === "string" ? invented : Effect.fail(providerEnd));
             };
             const call = yield* sessionOf(journal, site.executor, () => bareOf(written), boundTo(name));
