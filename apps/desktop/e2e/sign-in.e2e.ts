@@ -443,6 +443,45 @@ test.describe("a hidden sign-in", () => {
     await expect(row("alex-morgan").getByRole("link")).toBeFocused();
   });
 
+  test("of a new account has one row at every moment when the list shows the account before the sign-in ends", async ({ page }) => {
+    const { row, rows, dialog, badge } = await connecting(page);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(badge("New account")).toHaveText("Signing in");
+    await page.evaluate(() => {
+      const counts = new Set<number>();
+      const look = () => void counts.add(document.querySelectorAll("[data-location] li[data-account]").length);
+      look();
+      new MutationObserver(look).observe(document, { subtree: true, childList: true });
+      Object.assign(window, { rowCounts: () => [...counts] });
+    });
+    await enroll(page, [alex("active")], oneSite);
+    await reread(page);
+    await expect(badge("alex-morgan")).toHaveText("Connected");
+    await settle(page);
+    expect(await page.evaluate(() => window.ownmcpShell.runningAttempts())).toHaveLength(1);
+    await expect(rows).toHaveCount(1);
+    await move(page, connected("linkedin-1"));
+    await settle(page);
+    await expect(row("alex-morgan")).toHaveCount(1);
+    expect(await page.evaluate(() => (window as unknown as { rowCounts: () => ReadonlyArray<number> }).rowCounts())).toEqual([1]);
+  });
+
+  test("of a new account keeps its row when the sign-in to another site ends", async ({ page }) => {
+    const { rows, step } = await open(page, []);
+    const linkedin = await startedElsewhere(page, { integration: "linkedin" });
+    await startedElsewhere(page, { integration: "whatsapp" });
+    await reread(page);
+    await expect(rows.locator("[data-slot=badge]")).toHaveText(["Signing in", "Signing in"]);
+    await enroll(page, [alex("active")]);
+    await reread(page);
+    await expect(rows.locator("[data-slot=badge]")).toHaveText(["Connected", "Signing in"]);
+    await move(page, connected("linkedin-1"), linkedin);
+    await settle(page);
+    await expect(rows.locator("[data-slot=badge]")).toHaveText(["Connected", "Signing in"]);
+    await expect(step("New account")).toHaveText("Continue");
+  });
+
   test("lets every other page load while its follow waits", async ({ page }) => {
     await page.addInitScript(() => (window.ownmcpShell.followsWithin = 25_000));
     await repairing(page);
