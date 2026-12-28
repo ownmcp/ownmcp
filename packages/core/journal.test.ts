@@ -422,24 +422,24 @@ describe("the search for open calls", () => {
   });
 });
 
-describe("the migration to the indexes of open calls", () => {
-  const fullAfter = (pages: number) => ({
-    ...carrier,
-    openExisting: (...[file, key]: Parameters<typeof carrier.openExisting>) => {
-      const connection = carrier.openExisting(file, key);
-      const first = (query: string) => {
-        const statement = carrier.prepare(connection, query);
-        try {
-          return Number(carrier.values(statement)[0]?.[0]);
-        } finally {
-          carrier.finalize(statement);
-        }
-      };
-      first(`PRAGMA max_page_count = ${first("PRAGMA page_count") + pages}`);
-      return connection;
-    },
-  });
+const fullAfter = (pages: number) => ({
+  ...carrier,
+  openExisting: (...[file, key]: Parameters<typeof carrier.openExisting>) => {
+    const connection = carrier.openExisting(file, key);
+    const first = (query: string) => {
+      const statement = carrier.prepare(connection, query);
+      try {
+        return Number(carrier.values(statement)[0]?.[0]);
+      } finally {
+        carrier.finalize(statement);
+      }
+    };
+    first(`PRAGMA max_page_count = ${first("PRAGMA page_count") + pages}`);
+    return connection;
+  },
+});
 
+describe("the migration to the indexes of open calls", () => {
   test.each([0, 1])("on a disk that is full after %s more pages keeps the old journal, and runs once there is space", async (pages) => {
     await scratch((file) =>
       runAt(
@@ -456,6 +456,62 @@ describe("the migration to the indexes of open calls", () => {
           const kept = yield* indexes(before);
           const recovered = yield* withJournal(file, (journal) => journal.recover);
           expect({ full: Exit.isFailure(full), kept, recovered, indexes: yield* indexes(journalMigrations) }).toEqual({ full: true, kept: [], recovered: { unknown: [claim], eligible: [] }, indexes: ["claim_running", "claim_waiting"] });
+        }),
+      ),
+    );
+  });
+});
+
+describe("the migration to the author chain", () => {
+  const before = migrationsBefore("11_author_chain");
+  const rowsIn = (file: string, migrations: typeof before) =>
+    withSql(file, migrations, (sql) =>
+      Effect.gen(function* () {
+        const tables = yield* sql<{ readonly name: string }>`SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'effect_sql_migrations' ORDER BY name`;
+        const rows = yield* Effect.forEach(tables, ({ name }) => Effect.map(sql.unsafe<Readonly<Record<string, unknown>>>(`SELECT rowid AS place, * FROM "${name}" ORDER BY rowid`), (found) => [name, found] as const));
+        return new Map(rows);
+      }),
+    );
+
+  const seeded = (file: string) =>
+    withJournal(
+      file,
+      (journal) =>
+        Effect.gen(function* () {
+          const admitted = (identity: string, more: Partial<Admission> = {}) => Effect.map(journal.admit(budgetOf(), writeOf({ identity, invalidates: [`conversation:${identity}`], ...more })), ({ claim }) => claim.id);
+          yield* admitted("claimed", { intent: "i-claimed" });
+          yield* journal.release(yield* admitted("released"), "sessionLost");
+          const running = yield* admitted("running", { roles: [roleOf("token", "csrf.token", { class: "read", route: "read" }, 1, 1), roleOf("write", "message.send", names, 2, 2)] });
+          yield* journal.handoff(running, Effect.void, { source: "source", place: "1" });
+          const uncertain = yield* admitted("uncertain");
+          yield* sent(journal, uncertain);
+          yield* journal.settle(uncertain, { outcome: "maybe_committed", cooldown: { until: start + hour, untilOrigin: "provider" } }, "outcomeUnknown");
+          yield* advance(hour);
+          const done = yield* admitted("committed", { intent: "i-committed" });
+          yield* committed(journal, done);
+          yield* journal.consumeDuplicate({ source: "source", place: "2" }, done);
+          const refused = yield* admitted("committed", { repeatOf: done });
+          yield* sent(journal, refused);
+          yield* journal.settle(refused, { outcome: "rejected" }, "platformRefused");
+          yield* journal.setShare("account-a", "class", "message", 1, 2);
+        }),
+      { ...fresh, migrations: before },
+    );
+
+  test.each([0, 1, 4])("keeps every row as it was, also after a disk that is full after %s more pages, and starts without a session", async (pages) => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* seeded(file);
+          const old = yield* rowsIn(file, before);
+          const full = yield* Effect.exit(withJournal(file, () => Effect.void, { carrier: fullAfter(pages) }));
+          const kept = yield* rowsIn(file, before);
+          const migrated = yield* rowsIn(file, journalMigrations);
+          const empty = [...old].flatMap(([name, rows]) => (rows.length === 0 ? [name] : []));
+          const states = [...new Set(old.get("claim")?.map(({ state, outcome }) => `${String(state)} ${String(outcome)}`))].toSorted();
+          expect({ full: Exit.isFailure(full), empty, states }).toEqual({ full: true, empty: ["renewal"], states: ["claimed null", "dispatched maybe_committed", "dispatched null", "released not_sent", "settled committed", "settled rejected"] });
+          expect(kept).toEqual(old);
+          expect(migrated).toEqual(new Map([["author_action", []], ["author_session", []], ...old]));
         }),
       ),
     );
