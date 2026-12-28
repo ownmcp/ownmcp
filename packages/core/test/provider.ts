@@ -1,7 +1,7 @@
-import { Effect, Result, type Schema } from "effect";
-import { AccountMarked, AccountPaused, CeilingReached, ConnectionReplaced, type Executor, ExecutorLease, type ExecutorFailure, fixedLease, OriginDenied, ProofFailed, RecipeWithdrawn, Redirected, ReplyLost, SessionChanged, SessionExecutor, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "../executor.ts";
-import { type Admitted, CoolingDown, type Journal, type RoleReservation } from "../journal.ts";
-import { makeSession, type Operation, type SendFailure, type Session, settingsOf, type WriteOperation } from "../kernel.ts";
+import { Effect, Result, Schema } from "effect";
+import { AccountMarked, AccountPaused, CeilingReached, ConnectionReplaced, ExecutorLease, type ExecutorFailure, fixedLease, type Host, type HostedExecutor, type HostWriteFailure, OriginDenied, ProofFailed, RecipeWithdrawn, Redirected, type Rejected, ReplyLost, SessionChanged, SessionExecutor, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "../executor.ts";
+import { type Admitted, CoolingDown, type Journal, type RoleReservation, type Unit } from "../journal.ts";
+import { makeSession, type Operation, type ReadOperation, type SendFailure, type Session, settingsOf, type WriteOperation } from "../kernel.ts";
 import { always, decoded, fixture, type LimitValues, limitsOf, requestOf, session, Text } from "./dispatch.ts";
 import { ok } from "./origin.ts";
 
@@ -36,79 +36,112 @@ export const failures = (until: number) =>
     new ProofFailed({ failure: new ReplyLost({ operation: steps.create }) }),
   ] as const satisfies ReadonlyArray<ExecutorFailure>;
 
+export const sides = ["site", "host"] as const;
+export type Side = (typeof sides)[number];
+
 export interface Answer {
-  readonly reply: Effect.Effect<SessionReply, ExecutorFailure>;
+  readonly reply: Effect.Effect<string, ExecutorFailure | Rejected>;
   readonly unchanged?: boolean;
 }
 
 export type Answers = { readonly [step in Step]?: Answer };
 
-const answered: Answer = { reply: Effect.succeed(ok(JSON.stringify(created))) };
+const answered: Answer = { reply: Effect.succeed(JSON.stringify(created)) };
+
+const parsed = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 
 export const makeSite = () => {
-  const reached: Array<{ readonly step: string; readonly notAfter: number | undefined }> = [];
+  const reached: Array<{ readonly side: Side; readonly step: string; readonly notAfter: number | undefined }> = [];
   let answers: Answers = {};
   let changes = 0;
-  const reply = (request: SessionRequest) =>
+  const reply = ({ operation, notAfter, unpaused = Effect.void }: Pick<SessionRequest, "operation" | "notAfter" | "unpaused">, side: Side) =>
     Effect.gen(function* () {
-      yield* request.unpaused ?? Effect.void;
-      reached.push({ step: request.operation, notAfter: request.notAfter });
-      const step = Object.values(steps).find((name) => name === request.operation);
+      yield* unpaused;
+      reached.push({ side, step: operation, notAfter });
+      const step = Object.values(steps).find((name) => name === operation);
       const { reply: replying, unchanged } = (step === undefined ? undefined : answers[step]) ?? answered;
       if (step === steps.create && unchanged !== true) changes += 1;
-      const answer = yield* replying;
-      yield* request.heard?.(answer) ?? Effect.void;
-      return answer;
+      return yield* replying;
     });
-  const executor: Executor = { prepare: () => Effect.void, read: reply, write: reply };
+  const replied = (request: SessionRequest) => Effect.tap(Effect.map(reply(request, "site"), ok), (answer) => request.heard?.(answer) ?? Effect.void) as Effect.Effect<SessionReply, ExecutorFailure>;
+  const host: Host = {
+    read: (call) => Effect.map(reply(call, "host"), parsed) as Effect.Effect<Json, ExecutorFailure>,
+    write: (call) => Effect.map(reply(call, "host"), parsed) as Effect.Effect<Json, HostWriteFailure>,
+  };
+  const executor: HostedExecutor = { prepare: () => Effect.void, read: replied, write: replied, host };
   return {
     executor,
     answer: (next: Answers) => void (answers = next),
     changes: () => changes,
     count: (step: Step) => reached.filter((call) => call.step === step).length,
+    reached: () => reached.map(({ side, step }) => `${side} ${step}`),
     deadlines: () => reached.map(({ step, notAfter }) => [step, notAfter] as const),
   };
 };
 
-export const reading = (step: string) => Effect.flatMap(SessionExecutor, (gate) => Effect.flatMap(gate.read(requestOf(step)({})), decoded(step)));
-export const creating: Send = Effect.flatMap(SessionExecutor, (gate) => Effect.flatMap(gate.write(requestOf(steps.create, "POST")({})), decoded(steps.create)));
+const gatedHost = Effect.flatMap(SessionExecutor, ({ host }) => (host === undefined ? Effect.die(new Error("The gate holds no host.")) : Effect.succeed(host)));
 
-export const provider =
-  ({ send = creating, after = Effect.asVoid(reading(steps.poll)) }: { readonly send?: Send; readonly after?: Effect.Effect<void, SendFailure, SessionExecutor> } = {}): Write =>
-  (_, handoff) =>
-    Effect.gen(function* () {
-      yield* reading(steps.lookup);
-      const value = yield* handoff(send);
-      yield* after;
-      return value;
-    });
+interface Calls {
+  readonly reading: (step: string) => Effect.Effect<Json, SendFailure, SessionExecutor>;
+  readonly creating: Send;
+}
+
+export const callsOn: Readonly<Record<Side, Calls>> = {
+  site: {
+    reading: (step) => Effect.flatMap(SessionExecutor, (gate) => Effect.flatMap(gate.read(requestOf(step)({})), decoded(step))),
+    creating: Effect.flatMap(SessionExecutor, (gate) => Effect.flatMap(gate.write(requestOf(steps.create, "POST")({})), decoded(steps.create))),
+  },
+  host: {
+    reading: (operation) => Effect.flatMap(gatedHost, (host) => host.read({ account, operation, input: {} })),
+    creating: Effect.flatMap(gatedHost, (host) => host.write({ account, operation: steps.create, input: {} })),
+  },
+};
 
 export const invented = Effect.succeed({ text: "invented" } as never);
 
-const roleOf = (role: string, operation: string, attempts = 1): RoleReservation => ({ role, operation, class: "message", route: "send", weight: 1, multiplicity: 1, attempts, handoffs: 1 });
+export const roleOf = (role: string, operation: string, unit?: Unit, attempts = 1): RoleReservation => ({ role, operation, class: "message", route: "send", weight: 1, multiplicity: 1, attempts, handoffs: 1, ...(unit === undefined ? {} : { unit }) });
+
+const shared = { output: Text, origin: fixture, class: "message", route: "send", weight: 1 } as const;
 
 export interface Shape {
   readonly attempts?: number;
-  readonly requests?: number;
+  readonly total?: number;
 }
 
-export const operationOf = (write: Write, { attempts = 1, requests = attempts + 2 }: Shape = {}): WriteOperation => ({
-  effect: "write",
-  output: Text,
-  operation: steps.create,
-  origin: fixture,
-  class: "message",
-  route: "send",
-  weight: 1,
-  plan: [roleOf("write", steps.create, attempts), roleOf("lookup", steps.lookup), roleOf("poll", steps.poll)],
-  bounds: { requests, operations: { [steps.lookup]: 1, [steps.create]: attempts, [steps.poll]: 1 } },
-  needs: () => [],
-  write,
-});
+export const unitOf = (side: Side) => (side === "host" ? "call" : undefined);
 
-export const sessionOf = (journal: Journal, executor: Executor, operation: () => Operation, bound: Session = session, limits: LimitValues = {}) =>
+export const kitOf = (side: Side) => {
+  const { reading, creating } = callsOn[side];
+  const unit = unitOf(side);
+
+  const provider =
+    ({ send = creating, after = Effect.asVoid(reading(steps.poll)) }: { readonly send?: Send; readonly after?: Effect.Effect<void, SendFailure, SessionExecutor> } = {}): Write =>
+    (_, handoff) =>
+      Effect.gen(function* () {
+        yield* reading(steps.lookup);
+        const value = yield* handoff(send);
+        yield* after;
+        return value;
+      });
+
+  const operationOf = (write: Write, { attempts = 1, total = attempts + 2 }: Shape = {}): WriteOperation => ({
+    ...shared,
+    effect: "write",
+    operation: steps.create,
+    plan: [roleOf("write", steps.create, unit, attempts), roleOf("lookup", steps.lookup, unit), roleOf("poll", steps.poll, unit)],
+    bounds: { requests: side === "site" ? total : 0, calls: side === "host" ? total : 0, operations: { [steps.lookup]: 1, [steps.create]: attempts, [steps.poll]: 1 } },
+    needs: () => [steps.create],
+    write,
+  });
+
+  return { reading, creating, provider, operationOf };
+};
+
+export const readOf = (read: ReadOperation["read"], plan: ReadOperation["plan"], bounds: ReadOperation["bounds"]): ReadOperation => ({ ...shared, effect: "read", operation: steps.poll, plan, bounds, read });
+
+export const sessionOf = (journal: Journal, executor: HostedExecutor, operation: () => Operation, bound: Session = session, limits: LimitValues = {}) =>
   Effect.map(makeSession(journal, settingsOf(limitsOf(limits), always), bound), (dispatcherFor) => {
     const dispatcher = dispatcherFor(() => Effect.sync(operation));
-    return (input: Json) =>
-      Effect.map(Effect.result(dispatcher.dispatch({ tool: "message_send", input })), (result): { readonly value: Json } | { readonly error: string } => (Result.isSuccess(result) ? { value: result.success.value } : { error: result.failure._tag }));
+    return (input: Json, tool = "message_send") =>
+      Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result): { readonly value: Json } | { readonly error: string } => (Result.isSuccess(result) ? { value: result.success.value } : { error: result.failure._tag }));
   }).pipe(Effect.provideService(ExecutorLease, fixedLease(executor)));

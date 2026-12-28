@@ -91,7 +91,7 @@ const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind
 export const operationOf = (binding: Binding): Result.Result<Operation, ToolResultError> => Result.map(planOf(binding), (plan) => plannedAs(binding, plan));
 
 const plannedAs = (binding: Binding, plan: Operation["plan"]): Operation => {
-  const bounds = { requests: binding.allowance.invocation, operations: binding.allowance.roles };
+  const bounds = { requests: binding.allowance.invocation, calls: 0, operations: binding.allowance.roles };
   const spent = binding.summary === undefined ? {} : { spent: spentOf(binding.summary) };
   if (isWrite(binding)) {
     const { allowance, summary, task, ...shared } = binding;

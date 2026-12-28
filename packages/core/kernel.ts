@@ -14,10 +14,13 @@ import {
   type ConnectionReplaced,
   type Cooldown,
   type DecodeFailure,
-  type Executor,
   type ExecutorFailure,
   ExecutorLease,
   type GatedExecutor,
+  type GateRefusal,
+  type HostCall,
+  type HostedExecutor,
+  type HostWriteFailure,
   type LeaseFailure,
   type Rejected,
   type RecipeWithdrawn,
@@ -32,7 +35,7 @@ import {
 } from "./executor.ts";
 import { type Authorities, authorize, type Effect as Access, Expired, type Fenced, grantDenied, type GrantDenied, isWrite as grantsWrite, type Scope, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
-import { type ActionMark, type ActionReceipt, type Admission, Admitted, type Budget, type CaptureDisposition, type Claim, type CoolingDown, type HistoryResult, type Journal, type Keys, type LimitsGone, type NamedAction, NotDispatchable, type Occurrence, type Position, type RoleReservation, type Settlement, type SpentClasses } from "./journal.ts";
+import { type ActionMark, type ActionReceipt, type Admission, Admitted, type Budget, type CaptureDisposition, type Claim, type CoolingDown, type HistoryResult, type Journal, type Keys, type LimitsGone, type NamedAction, NotDispatchable, type Occurrence, type Position, type RoleReservation, type Settlement, type SpentClasses, type Unit } from "./journal.ts";
 import { admitTask, type Balances } from "./limits.ts";
 import { type Answer, type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule, scopeFenceOf } from "./mirror-answers.ts";
 import { MirrorPages, type Paged, type PageFill, type PageRule } from "./mirror-pages.ts";
@@ -59,7 +62,7 @@ const longestWait = 86_400_000;
 
 type Json = Schema.Json;
 
-export type Bounds = { readonly requests: number; readonly operations: { readonly [operation: string]: number } };
+export type Bounds = { readonly requests: number; readonly calls: number; readonly operations: { readonly [operation: string]: number } };
 
 type Common = Pick<Admission, "operation" | "origin" | "class" | "route" | "weight"> & {
   readonly output: Schema.Codec<unknown, JsonObject>;
@@ -273,93 +276,116 @@ const screened = (request: SessionRequest, reply: SessionReply, mutation: boolea
     return reply;
   });
 
-const timed = <R>(request: SessionRequest, sending: Effect.Effect<SessionReply, ExecutorFailure, R>) =>
+const timed = <A, E, R>({ operation }: { readonly operation: string }, sending: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const begun = yield* Clock.currentTimeMillis;
     const reply = yield* Effect.timeoutOption(sending, Duration.millis(ceilings.timeMs + 1));
     const ended = yield* Clock.currentTimeMillis;
-    if (Option.isNone(reply) || ended - begun > ceilings.timeMs) return yield* new ReplyLost({ operation: request.operation });
+    if (Option.isNone(reply) || ended - begun > ceilings.timeMs) return yield* new ReplyLost({ operation });
     return reply.value;
   });
 
-type Charge = { readonly role: string; readonly units: number };
+type Charge = { readonly role: string; readonly unit: Unit; readonly units: number };
 
 type Charging = { readonly chargeOf: (operation: string) => Charge; readonly spend: (charge: Charge) => Effect.Effect<void>; readonly performed: Map<string, number> };
 
-type Hold = { readonly over: Effect.Effect<void, AccountMarked | RecipeWithdrawn | CoolingDown>; readonly heard: (reply: SessionReply) => Effect.Effect<void> };
+type Hold = { readonly over: Effect.Effect<void, AccountMarked | RecipeWithdrawn | CoolingDown>; readonly heard: (reply: SessionReply) => Effect.Effect<void>; readonly cooledDown: (failure: Failure) => Effect.Effect<void> };
 
 type Sending = {
-  phase: "waiting" | "open" | "closed";
+  phase: "waiting" | "open" | "closed" | "ended";
   notAfter: number;
-  left: boolean;
+  left: Unit | undefined;
   refused: boolean;
   expired: boolean;
   refusal?: ExecutorFailure | CallRefused;
-  reply?: Exit.Exit<SessionReply, ExecutorFailure>;
+  answer?: Exit.Exit<unknown, ExecutorFailure | HostWriteFailure>;
   value?: Exit.Exit<Json, SendFailure>;
 };
 
-type Gate = { readonly outside: GatedExecutor; readonly inside: GatedExecutor; readonly sending: Sending };
+type Gate = { readonly running: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, SessionExecutor>>; readonly inside: GatedExecutor; readonly sending: Sending };
 
-const gated = (inner: Executor, bounds: Bounds, charging: Charging, whileOpen: WhileOpen, { over, heard }: Hold): Gate => {
-  const sending: Sending = { phase: "waiting", notAfter: 0, left: false, refused: false, expired: false };
+const gated = (inner: HostedExecutor, bounds: Bounds, charging: Charging, whileOpen: WhileOpen, { over, heard, cooledDown }: Hold): Gate => {
+  const sending: Sending = { phase: "waiting", notAfter: 0, left: undefined, refused: false, expired: false };
   const spent = new Map<string, number>();
-  const seen = new WeakSet<SessionRequest>();
-  let total = 0;
-  const watched = { unpaused: Effect.andThen(whileOpen(Effect.void), over), heard };
+  const totals = { request: 0, call: 0 };
+  const ceilingOf = { request: "requests", call: "calls" } as const;
+  const seen = new WeakSet<object>();
+  const state = Effect.andThen(whileOpen(Effect.void), over);
+  const aside = (within: boolean) => !within && (sending.phase === "waiting" || sending.phase === "closed");
   const noted = (failure: ExecutorFailure | CallRefused, mutation: boolean) => {
     if (sending.phase !== "open") return;
     sending.refused = true;
-    if (mutation && !sending.left) sending.refusal ??= failure;
+    if (mutation && sending.left === undefined) sending.refusal ??= failure;
   };
-  const pass =
-    <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>, mutation: boolean, within: boolean) =>
-    (request: SessionRequest) =>
-      Effect.suspend((): Effect.Effect<SessionReply, ExecutorFailure | CallRefused, R> => {
+  const passing =
+    <C extends { readonly operation: string }, A, E extends ExecutorFailure | HostWriteFailure, R>(unit: Unit, mutation: boolean, send: (call: C, unpaused: typeof state) => Effect.Effect<A, E, R>) =>
+    (within: boolean) =>
+    (call: C) =>
+      Effect.suspend((): Effect.Effect<A, E | CeilingReached | CallRefused, R> => {
+        const { operation } = call;
         const refuse = (failure: CeilingReached | CallRefused) => {
           noted(failure, mutation);
           return Effect.fail(failure);
         };
-        const used = spent.get(request.operation) ?? 0;
-        if (total >= bounds.requests || used >= (bounds.operations[request.operation] ?? 0)) return refuse(new CeilingReached({ operation: request.operation, ceiling: "requests" }));
-        const free = mutation ? sending.phase === "open" && !sending.left && !sending.refused : !within && sending.phase !== "open";
-        if (!free) return refuse(new CallRefused({ operation: request.operation }));
-        if (mutation) sending.left = true;
-        total += 1;
-        spent.set(request.operation, used + 1);
-        const charge = charging.chargeOf(request.operation);
+        const charge = charging.chargeOf(operation);
+        const used = spent.get(operation) ?? 0;
+        if (charge.unit !== unit || totals[unit] >= bounds[ceilingOf[unit]] || used >= (bounds.operations[operation] ?? 0)) return refuse(new CeilingReached({ operation, ceiling: ceilingOf[unit] }));
+        const free = mutation ? sending.phase === "open" && sending.left === undefined && !sending.refused : aside(within);
+        if (!free) return refuse(new CallRefused({ operation }));
+        if (mutation) sending.left = unit;
+        totals[unit] += 1;
+        spent.set(operation, used + 1);
         const perform = (count: number) => void charging.performed.set(charge.role, (charging.performed.get(charge.role) ?? 0) + count);
-        const first = !seen.has(request);
+        const first = !seen.has(call);
         if (first) {
-          seen.add(request);
+          seen.add(call);
           perform(1);
         }
         let begun = false;
-        const unpaused = Effect.tap(watched.unpaused, () => Effect.sync(() => (begun = true)));
+        const unpaused = Effect.tap(state, () => Effect.sync(() => (begun = true)));
         const uncounted = Effect.suspend(() => {
           if (first) perform(-1);
           return charging.spend({ ...charge, units: -charge.units });
         });
-        const performing = Effect.tapError(timed(request, send({ ...request, ...watched, unpaused, ...(mutation ? { notAfter: sending.notAfter } : {}) })), (failure) => ((failure._tag === "AccountMarked" || failure._tag === "RecipeWithdrawn") && !begun ? uncounted : Effect.void));
-        const replied = Effect.flatMap(Effect.andThen(mutation ? Effect.void : charging.spend(charge), performing), (reply) => screened(request, reply, mutation));
-        return mutation ? Effect.onExit(replied, (exit) => Effect.sync(() => void (sending.phase === "open" && (sending.reply = exit)))) : replied;
+        const performing = Effect.tapError(send(call, unpaused), (failure) => ((failure._tag === "AccountMarked" || failure._tag === "RecipeWithdrawn") && !begun ? uncounted : Effect.void));
+        if (!mutation) return Effect.andThen(charging.spend(charge), performing);
+        return Effect.onExit(performing, (exit) => Effect.sync(() => void (sending.phase === "open" && (sending.answer = exit))));
       });
+  const requested =
+    <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>, mutation: boolean) =>
+    (request: SessionRequest, unpaused: typeof state) =>
+      Effect.flatMap(timed(request, Effect.suspend(() => send({ ...request, unpaused, heard, ...(mutation ? { notAfter: sending.notAfter } : {}) }))), (reply) => screened(request, reply, mutation));
+  const asked = <E extends ExecutorFailure | HostWriteFailure, R>(call: HostCall, answering: Effect.Effect<Json, E, R>) => Effect.tapError(timed(call, answering), cooledDown);
+  const read = passing("request", false, requested(inner.read, false));
+  const write = passing("request", true, requested(inner.write, true));
+  const { host } = inner;
+  const hosted = host === undefined ? undefined : {
+    read: passing("call", false, (call: HostCall, unpaused) => asked(call, host.read({ ...call, unpaused }))),
+    write: passing("call", true, (call: HostCall) => asked(call, host.write({ ...call, notAfter: sending.notAfter }))),
+  };
   const executorOf = (within: boolean): GatedExecutor => {
     const noting =
       (mutation: boolean) =>
       <A, E extends ExecutorFailure | CallRefused, R>(stage: Effect.Effect<A, E, R>) =>
         Effect.tapError(stage, (failure) => Effect.sync(() => noted(failure, mutation)));
+    const opened = <A, E extends ExecutorFailure | CallRefused, R>(work: Effect.Effect<A, E, R>) => noting(false)(whileOpen(Effect.andThen(over, work)));
     const prepare = (request: SessionRequest) =>
-      Effect.suspend((): Effect.Effect<void, ExecutorFailure | CallRefused> => (within || sending.phase === "open" ? Effect.fail(new CallRefused({ operation: request.operation })) : inner.prepare({ ...request, ...watched })));
-    const read = pass(inner.read, false, within);
-    const write = pass(inner.write, true, within);
+      Effect.suspend((): Effect.Effect<void, ExecutorFailure | CallRefused> => (aside(within) ? inner.prepare({ ...request, unpaused: state, heard }) : Effect.fail(new CallRefused({ operation: request.operation }))));
     return {
-      prepare: (request) => noting(false)(whileOpen(Effect.andThen(over, prepare(request)))),
-      read: (request) => noting(false)(whileOpen(Effect.andThen(over, read(request)))),
-      write: (request) => Effect.andThen(noting(true)(over), write(request)),
+      prepare: (request) => opened(prepare(request)),
+      read: (request) => opened(read(within)(request)),
+      write: (request) => Effect.andThen(noting(true)(over), write(within)(request)),
+      ...(hosted === undefined ? {} : {
+        host: {
+          read: (call) => opened(hosted.read(within)(call)),
+          write: (call): Effect.Effect<Json, HostWriteFailure | GateRefusal, Admitted> => Effect.andThen(noting(true)(state), hosted.write(within)(call)),
+        },
+      }),
     };
   };
-  return { outside: executorOf(false), inside: executorOf(true), sending };
+  const outside = executorOf(false);
+  const ended = Effect.sync(() => void (sending.phase = "ended"));
+  return { running: (work) => Effect.ensuring(Effect.provideService(work, SessionExecutor, outside), ended), inside: executorOf(true), sending };
 };
 
 const failureOf = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isFailure(exit) && (Cause.hasDies(exit.cause) || Cause.hasInterrupts(exit.cause)) ? Option.none<E>() : Exit.findErrorOption(exit));
@@ -369,25 +395,30 @@ const readsTheReply = (failure: SendFailure): failure is WriteDecodeFailure =>
 
 type Verdict = { readonly _tag: "Sent"; readonly value: Json } | { readonly _tag: "Answered"; readonly failure: Failure } | { readonly _tag: "NeverLeft" } | { readonly _tag: "Unknown" };
 
-const verdictOf = ({ left, refused, refusal, expired, reply, value }: Sending, returned: boolean): Verdict => {
-  if (!left && refusal !== undefined && refusal._tag !== "CallRefused") return { _tag: "Answered", failure: refusal };
-  if (!left) return { _tag: expired ? "Unknown" : "NeverLeft" };
-  if (reply === undefined) return { _tag: "Unknown" };
-  const failed = failureOf(reply);
-  if (Option.isSome(failed)) return { _tag: "Answered", failure: failed.value };
-  if (Exit.isFailure(reply) || refused || value === undefined) return { _tag: "Unknown" };
+const verdictOf = ({ left, refused, refusal, expired, answer, value }: Sending, returned: boolean): Verdict => {
+  if (left === undefined && refusal !== undefined && refusal._tag !== "CallRefused") return { _tag: "Answered", failure: refusal };
+  if (left === undefined) return { _tag: expired ? "Unknown" : "NeverLeft" };
+  if (answer === undefined) return { _tag: "Unknown" };
+  const failed = failureOf(answer);
+  if (Option.isSome(failed) && (left === "request" || failed.value._tag === "Rejected" || failed.value._tag === "Throttled")) return { _tag: "Answered", failure: failed.value };
+  if (Exit.isFailure(answer) || refused || value === undefined) return { _tag: "Unknown" };
   if (Exit.isSuccess(value)) return returned ? { _tag: "Sent", value: value.value } : { _tag: "Unknown" };
-  return Option.match(Option.filter(failureOf(value), readsTheReply), { onNone: (): Verdict => ({ _tag: "Unknown" }), onSome: (failure) => ({ _tag: "Answered", failure }) });
+  const decoding = left === "request" ? Option.filter(failureOf(value), readsTheReply) : Option.none();
+  return Option.match(decoding, { onNone: (): Verdict => ({ _tag: "Unknown" }), onSome: (failure) => ({ _tag: "Answered", failure }) });
 };
 
 const chargesOf = ({ plan }: Operation) => {
   const charges = new Map<string, Charge>();
-  for (const role of plan) if (!charges.has(role.operation)) charges.set(role.operation, { role: role.role, units: role.handoffs === 0 ? 1 : Math.max(1, role.attempts / role.handoffs) });
-  return (operation: string): Charge => charges.get(operation) ?? { role: "operation", units: 1 };
+  for (const role of plan) if (!charges.has(role.operation)) charges.set(role.operation, { role: role.role, unit: role.unit ?? "request", units: role.handoffs === 0 ? 1 : Math.max(1, role.attempts / role.handoffs) });
+  return (operation: string): Charge => charges.get(operation) ?? { role: "operation", unit: "request", units: 1 };
 };
 
-const carries = (bounds: Bounds, operations: ReadonlyArray<string>) =>
-  bounds.requests >= operations.length && operations.every((operation) => (bounds.operations[operation] ?? 0) >= operations.filter((named) => named === operation).length);
+const unitOf = (plan: Operation["plan"], operation: string): Unit => plan.find((role) => role.operation === operation)?.unit ?? "request";
+
+const carries = ({ bounds, plan }: Operation, operations: ReadonlyArray<string>) =>
+  bounds.requests >= operations.filter((operation) => unitOf(plan, operation) === "request").length &&
+  bounds.calls >= operations.filter((operation) => unitOf(plan, operation) === "call").length &&
+  operations.every((operation) => (bounds.operations[operation] ?? 0) >= operations.filter((named) => named === operation).length);
 
 const unroutable = Effect.fail<ToolResultError>({ _tag: "RateLimited", reason: "requestAllowance" });
 
@@ -520,6 +551,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const holdOf = (binding: Operation): Hold => ({
       over: Effect.andThen(unmarked, Effect.catchTag(journal.cooled(session.account, binding.origin), "SqlError", Effect.die)),
       heard: (reply) => (asksToWait(reply) ? Effect.flatMap(cooldownUntil(reply), (cooldown) => coolDown(binding, cooldown)) : Effect.void),
+      cooledDown: (failure) => cooledDown(binding, failure),
     });
 
     const cooledDown = (binding: Operation, failure: Failure) => {
@@ -624,7 +656,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         const claim = admitted.success.claim.id;
         return yield* leased(binding, claim, (gate, spent) =>
           Effect.gen(function* () {
-            const ran = yield* sorted(handedOff(claim, binding.read(input)).pipe(Effect.provideService(SessionExecutor, gate.outside)));
+            const ran = yield* sorted(gate.running(handedOff(claim, binding.read(input))));
             const end = yield* Clock.currentTimeMillis;
             if (Result.isSuccess(ran)) {
               yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
@@ -659,7 +691,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const dispatched = (tool: string, binding: WriteOperation, claim: string, content: Schema.JsonObject, gate: Gate, spent: () => SpentClasses | undefined) =>
       Effect.gen(function* () {
         const marker = { set: false };
-        const { inside, outside, sending } = gate;
+        const { inside, running, sending } = gate;
         const expired = Effect.suspend(() => {
           sending.phase = "closed";
           sending.expired = true;
@@ -673,12 +705,13 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         const sentOnce = (send: Effect.Effect<Json, SendFailure, Admitted | SessionExecutor>, notAfter: number) =>
           Effect.suspend(() => {
             marker.set = true;
-            if (sending.phase === "closed") return Effect.fail(refusedCall);
+            if (sending.phase !== "waiting") return Effect.fail(refusedCall);
             sending.phase = "open";
             sending.notAfter = notAfter;
             return Effect.onExit(Effect.provideService(send, SessionExecutor, inside), (exit) =>
               Effect.sync(() => {
-                if (sending.phase === "open") sending.value = exit;
+                if (sending.phase !== "open") return;
+                sending.value = exit;
                 sending.phase = "closed";
               }),
             );
@@ -690,8 +723,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
             handed = true;
             return fenced(tool, "write", (notAfter) => whileOpen(Effect.andThen(holdOf(binding).over, handedOff(claim, sentOnce(send, notAfter), undefined, tool)))).pipe(Effect.catchTag("Expired", () => expired));
           });
-        const closing = Effect.sync(() => void (sending.phase = "closed"));
-        const ran = yield* sorted(Effect.ensuring(Effect.provideService(binding.write(content, handoff), SessionExecutor, outside), closing)).pipe(Effect.onError(() => kept(claim)));
+        const ran = yield* sorted(running(binding.write(content, handoff))).pipe(Effect.onError(() => kept(claim)));
         if (!marker.set) {
           const failure = Result.isFailure(ran) ? ran.failure : refusedCall;
           const own = (yield* Effect.orDie(journal.stateOf(claim))) === "claimed";
@@ -738,7 +770,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
           yield* settled(claim, { outcome: "maybe_committed", cooldown: failure }, "cooldown");
           return yield* Effect.fail(outcomeUnknown);
         }
-        if (failure._tag === "Rejected" || failure._tag === "SessionChanged" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
+        if (failure._tag === "Rejected" || failure._tag === "SessionChanged" || (failure._tag === "CeilingReached" && failure.ceiling !== "body")) {
           const cooldown = cooldownOf(failure);
           yield* settled(claim, withSpent({ outcome: "rejected", ...(cooldown === undefined ? {} : { cooldown }) }, spent()), historyOf(failure));
           return yield* Effect.fail(toolErrorOf(failure));
@@ -757,7 +789,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
             "write",
             settings((snapshot) => {
               const budgetOf = budgetsOf(snapshot);
-              return journal.resume(claim.id, budgetOf, binding.bounds.requests, opened(binding, snapshot, budgetOf), declaredIn(snapshot.limits));
+              return journal.resume(claim.id, budgetOf, binding.bounds.requests + binding.bounds.calls, opened(binding, snapshot, budgetOf), declaredIn(snapshot.limits));
             }),
           );
           if (Result.isFailure(replenished) && replenished.failure._tag === "LimitsGone") return yield* Effect.andThen(Effect.orDie(journal.release(claim.id, historyOf(replenished.failure))), Effect.fail(new Unsent()));
@@ -791,7 +823,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         if (controls.fresh !== undefined) return yield* Effect.fail(freshOnWrite);
         const refusal = unfit(binding, content);
         if (Option.isSome(refusal)) return yield* Effect.fail(refusal.value);
-        if (binding.signedOut !== true && !carries(binding.bounds, binding.needs(content))) return yield* unroutable;
+        if (binding.signedOut !== true && !carries(binding, binding.needs(content))) return yield* unroutable;
         const admission: Admission = {
           ...admissionOf(tool, binding, "write"),
           identity: yield* identityOf(binding.canonical?.(content) ?? content),

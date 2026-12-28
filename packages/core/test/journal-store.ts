@@ -82,6 +82,14 @@ export const migrationsBefore = (name: keyof typeof journalMigrations): Migratio
 export const withSql = <A, E, R>(file: string, migrations: Migrations, use: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, R>, generation: "fresh" | "retained" = "retained") =>
   Effect.scoped(Effect.flatMap(open({ path: file, key: journalKey, identity: "dispatch", generation, migrations }), use)).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer));
 
+export const withOlderJournal = <A, E, R>(file: string, migrations: Migrations, use: (journal: Journal) => Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    yield* withSql(file, migrations, (sql) => Effect.all([sql`ALTER TABLE claim_role ADD COLUMN unit TEXT NOT NULL DEFAULT 'request'`, sql`ALTER TABLE history ADD COLUMN unit TEXT NOT NULL DEFAULT 'request'`]), "fresh");
+    const written = yield* withJournal(file, use, { migrations });
+    yield* withSql(file, migrations, (sql) => Effect.all([sql`ALTER TABLE claim_role DROP COLUMN unit`, sql`ALTER TABLE history DROP COLUMN unit`]));
+    return written;
+  });
+
 export const runAt = <A, E>(program: Effect.Effect<A, E>) => Effect.runPromise(Effect.andThen(TestClock.setTime(start), program).pipe(Effect.provide(TestClock.layer())));
 
 export const advance = (millis: number) => TestClock.adjust(millis);

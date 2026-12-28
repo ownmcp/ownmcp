@@ -8,7 +8,7 @@ import { TestClock } from "effect/testing";
 import type { Cooldown } from "./executor.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type ListedAttempt, markRenewed, type RoleReservation, type Step } from "./journal.ts";
-import { advance, budgetOf, carrier, day, hour, migrationsBefore, readOf, runAt, start, withJournal, withSql, writeOf } from "./test/journal-store.ts";
+import { advance, budgetOf, carrier, day, hour, migrationsBefore, readOf, runAt, start, withJournal, withOlderJournal, withSql, writeOf } from "./test/journal-store.ts";
 import { dataVersion, offsetAt, offsetChanges, type TimeZone } from "./time.ts";
 import { periodWindow, zonedBudget } from "./windows.ts";
 
@@ -447,10 +447,10 @@ describe("the migration to the indexes of open calls", () => {
           const before = migrationsBefore("10_open_calls");
           const indexes = (migrations: typeof before) =>
             withSql(file, migrations, (sql) => Effect.map(sql<{ readonly name: string }>`SELECT name FROM sqlite_master WHERE name IN ('claim_running', 'claim_waiting') ORDER BY name`, (rows) => rows.map(({ name }) => name)));
-          const claim = yield* withJournal(
+          const claim = yield* withOlderJournal(
             file,
+            before,
             (journal) => Effect.flatMap(journal.admit(budgetOf(), writeOf({ invalidates: ["conversation:1"] })), ({ claim: { id } }) => Effect.as(sent(journal, id), id)),
-            { ...fresh, migrations: before },
           );
           const full = yield* Effect.exit(withJournal(file, () => Effect.void, { carrier: fullAfter(pages) }));
           const kept = yield* indexes(before);
@@ -474,8 +474,9 @@ describe("the migration to the author chain", () => {
     );
 
   const seeded = (file: string) =>
-    withJournal(
+    withOlderJournal(
       file,
+      before,
       (journal) =>
         Effect.gen(function* () {
           const admitted = (identity: string, more: Partial<Admission> = {}) => Effect.map(journal.admit(budgetOf(), writeOf({ identity, invalidates: [`conversation:${identity}`], ...more })), ({ claim }) => claim.id);
@@ -495,7 +496,6 @@ describe("the migration to the author chain", () => {
           yield* journal.settle(refused, { outcome: "rejected" }, "platformRefused");
           yield* journal.setShare("account-a", "class", "message", 1, 2);
         }),
-      { ...fresh, migrations: before },
     );
 
   test.each([0, 1, 4])("keeps every row as it was, also after a disk that is full after %s more pages, and starts without a session", async (pages) => {
@@ -506,12 +506,47 @@ describe("the migration to the author chain", () => {
           const old = yield* rowsIn(file, before);
           const full = yield* Effect.exit(withJournal(file, () => Effect.void, { carrier: fullAfter(pages) }));
           const kept = yield* rowsIn(file, before);
-          const migrated = yield* rowsIn(file, journalMigrations);
+          const migrated = yield* rowsIn(file, migrationsBefore("12_unit"));
           const empty = [...old].flatMap(([name, rows]) => (rows.length === 0 ? [name] : []));
           const states = [...new Set(old.get("claim")?.map(({ state, outcome }) => `${String(state)} ${String(outcome)}`))].toSorted();
           expect({ full: Exit.isFailure(full), empty, states }).toEqual({ full: true, empty: ["renewal"], states: ["claimed null", "dispatched maybe_committed", "dispatched null", "released not_sent", "settled committed", "settled rejected"] });
           expect(kept).toEqual(old);
           expect(migrated).toEqual(new Map([["author_action", []], ["author_session", []], ...old]));
+        }),
+      ),
+    );
+  });
+
+  test("the migration to units keeps every row and reads it as requests", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const chained = migrationsBefore("12_unit");
+          yield* seeded(file);
+          const old = yield* rowsIn(file, chained);
+          const migrated = yield* rowsIn(file, journalMigrations);
+          const counted = ["claim_role", "history"];
+          expect(counted.map((name) => (old.get(name)?.length ?? 0) > 0)).toEqual([true, true]);
+          expect(migrated).toEqual(new Map([...old].map(([name, rows]) => [name, counted.includes(name) ? rows.map((row) => ({ ...row, unit: "request" })) : rows])));
+        }),
+      ),
+    );
+  });
+
+  test("an open claim from before the units resumes and is recorded as requests", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* seeded(file);
+          const observed = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              const { _tag, claim } = yield* journal.admit(budgetOf(), writeOf({ identity: "claimed", intent: "i-claimed" }));
+              yield* journal.resume(claim.id, budgetOf(), 1, () => Effect.void, () => true);
+              yield* committed(journal, claim.id);
+              return { _tag, last: (yield* journal.extract("account-a")).at(-1) };
+            }),
+          );
+          expect(observed).toEqual({ _tag: "Resumed", last: { account: "account-a", operation: "message.send", requests: 1, at: start + hour, result: "succeeded" } });
         }),
       ),
     );
@@ -1852,10 +1887,10 @@ describe("the scope fence migration", () => {
       runAt(
         Effect.gen(function* () {
           const before = migrationsBefore("6_scope_fence");
-          yield* withSql(file, before, (sql) => Effect.all([sql`ALTER TABLE cooldown ADD COLUMN until_origin TEXT`, sql`ALTER TABLE counter ADD COLUMN taken INTEGER NOT NULL DEFAULT 0`, sql`CREATE TABLE renewal (id INTEGER PRIMARY KEY, at INTEGER NOT NULL)`], { discard: true }), "fresh");
+          yield* withSql(file, before, (sql) => Effect.all([sql`ALTER TABLE cooldown ADD COLUMN until_origin TEXT`, sql`ALTER TABLE counter ADD COLUMN taken INTEGER NOT NULL DEFAULT 0`, sql`CREATE TABLE renewal (id INTEGER PRIMARY KEY, at INTEGER NOT NULL)`, sql`ALTER TABLE claim_role ADD COLUMN unit TEXT NOT NULL DEFAULT 'request'`, sql`ALTER TABLE history ADD COLUMN unit TEXT NOT NULL DEFAULT 'request'`], { discard: true }), "fresh");
           const claim = yield* withJournal(file, (journal) => Effect.map(journal.admit(budgetOf(), writeOf({ invalidates: ["message:k"] })), ({ claim }) => claim.id), { migrations: before });
           yield* withSql(file, before, (sql) =>
-            Effect.all([sql`ALTER TABLE cooldown DROP COLUMN until_origin`, sql`ALTER TABLE counter DROP COLUMN taken`, sql`DROP TABLE renewal`, sql`DELETE FROM invalidation WHERE instr(entity, ':') = 0`], { discard: true }),
+            Effect.all([sql`ALTER TABLE cooldown DROP COLUMN until_origin`, sql`ALTER TABLE counter DROP COLUMN taken`, sql`DROP TABLE renewal`, sql`ALTER TABLE claim_role DROP COLUMN unit`, sql`ALTER TABLE history DROP COLUMN unit`, sql`DELETE FROM invalidation WHERE instr(entity, ':') = 0`], { discard: true }),
           );
           const observed = yield* withJournal(file, (journal) =>
             Effect.gen(function* () {
