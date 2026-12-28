@@ -3914,9 +3914,9 @@ describe("a recipe that breaks with a defect", () => {
     const waiting = (over: Effect.Effect<void>) => (executor: Executor, reached: Deferred.Deferred<void>) => ({
       write: (request: SessionRequest) => Effect.andThen(executor.write(request), Effect.andThen(Deferred.succeed(reached, undefined), Effect.onInterrupt(Effect.never, () => over))),
     });
-    const kept = { claims: [["dispatched", null]], mutations: 1 };
+    const kept = () => ({ claims: [["dispatched", null]], mutations: 1 });
     const both = Effect.failCause(Cause.combine(Cause.die(defect), Cause.interrupt(1)));
     const observed = [await brokenBy(waiting(Effect.void), undefined, true), await brokenBy(waiting(breaking), undefined, true), await brokenBy(() => ({}), () => both)];
-    expect<unknown>(observed).toMatchObject([{ ...kept, answer: "interrupted", logged: [] }, { ...kept, answer: "interrupted", logged: [] }, { ...kept, answer: unknownOutcome, logged: [["Error", expect.anything()]] }]);
+    expect<unknown>(observed).toMatchObject([{ ...kept(), answer: "interrupted", logged: [] }, { ...kept(), answer: "interrupted", logged: [] }, { ...kept(), answer: unknownOutcome, logged: [["Error", expect.anything()]] }]);
   });
 });

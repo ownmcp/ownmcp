@@ -205,13 +205,13 @@ describe.each(sides)("on the %s", (side) => {
 
     test("is committed with the value of the send, and a repeat sends nothing", async () => {
       const observed = await Promise.all(repeats.map((repeat) => tried({ write: () => provider() }, repeat)));
-      const committed = { answer: sent, attempt: { state: "committed", value: created }, creates: 1, changes: 1, again: { answer: "receipt", creates: 1, changes: 1 } };
-      expect<unknown>(observed).toMatchObject([committed, committed, committed]);
+      const committed = () => ({ answer: { value: { ...created } }, attempt: { state: "committed", value: { ...created } }, creates: 1, changes: 1, again: { answer: "receipt", creates: 1, changes: 1 } });
+      expect<unknown>(observed).toMatchObject([committed(), committed(), committed()]);
     });
 
     test("is committed with the value of the send when the provider returns another one", async () => {
       const observed = await tried({ write: () => (content, handoff) => Effect.andThen(provider()(content, handoff), invented) }, "without an intent id");
-      expect<unknown>(observed).toMatchObject({ answer: sent, attempt: { state: "committed", value: created } });
+      expect<unknown>(observed).toMatchObject({ answer: sent, attempt: { state: "committed", value: { ...created } } });
     });
 
     test("leaves alone when the provider hands over a second send", async () => {
@@ -344,7 +344,7 @@ describe.each(sides)("on the %s", (side) => {
     test("stays unknown when the deadline of the region ends its send", async () => {
       const waiting = ({ reached }: Stage) => provider({ send: Effect.andThen(Effect.andThen(Deferred.succeed(reached, undefined), Effect.never), creating) });
       const observed = await tried({ write: waiting, meanwhile: passing(ceilings.timeMs + 1) }, "with the same intent id");
-      expect<unknown>(observed).toMatchObject({ answer: unknown, attempt: { state: "maybe_committed" }, creates: 0, again: { answer: unknown, creates: 0 } });
+      expect<unknown>(observed).toMatchObject({ answer: unknown, attempt: { state: "maybe_committed" }, creates: 0, again: { answer: { ...unknown }, creates: 0 } });
     });
 
     test("holds its handoff until a send that cannot be interrupted is over, also past the deadline of the region", async () => {
@@ -516,8 +516,8 @@ describe.each(sides)("on the %s", (side) => {
     });
 
     test("stays unknown when the write was answered, inside the send and after it", async () => {
-      const left = { answer: unknown, claim: ["dispatched", "maybe_committed"], attempt: { state: "maybe_committed" }, creates: 1, logged: [inTheLog] };
-      expect<unknown>([await brokenBy(() => provider({ send: Effect.andThen(creating, breaking) })), await brokenBy(() => provider({ after: breaking }))]).toMatchObject([left, left]);
+      const left = () => ({ answer: { ...unknown }, claim: ["dispatched", "maybe_committed"], attempt: { state: "maybe_committed" }, creates: 1, logged: [["Error", [defect]]] });
+      expect<unknown>([await brokenBy(() => provider({ send: Effect.andThen(creating, breaking) })), await brokenBy(() => provider({ after: breaking }))]).toMatchObject([left(), left()]);
     });
 
     test("keeps the refusal that the other side gave", async () => {
@@ -527,13 +527,13 @@ describe.each(sides)("on the %s", (side) => {
 
     test("keeps its claim when it is interrupted, also with a defect beside the interruption", async () => {
       const both = Effect.failCause(Cause.combine(Cause.die(defect), Cause.interrupt(1)));
-      const kept = { claim: ["dispatched", null], attempt: { state: "pending" }, creates: 1 };
+      const kept = () => ({ claim: ["dispatched", null], attempt: { state: "pending" }, creates: 1 });
       const observed = [
         await brokenBy(() => provider(), hanging, true),
         await brokenBy(() => provider({ send: Effect.onInterrupt(creating, () => breaking) }), hanging, true),
         await brokenBy(() => provider({ after: both })),
       ];
-      expect<unknown>(observed).toMatchObject([{ ...kept, answer: "interrupted", logged: [] }, { ...kept, answer: "interrupted", logged: [] }, { ...kept, answer: unknown, logged: [["Error", expect.anything()]] }]);
+      expect<unknown>(observed).toMatchObject([{ ...kept(), answer: "interrupted", logged: [] }, { ...kept(), answer: "interrupted", logged: [] }, { ...kept(), answer: unknown, logged: [["Error", expect.anything()]] }]);
     });
   });
 });
@@ -614,15 +614,15 @@ describe("on the host alone", () => {
     const observed = await onJournal((journal, site) =>
       Effect.gen(function* () {
         let prepared = false;
-        const call = yield* sessionOf(journal, site.executor, () => operationOf(prepared ? provider() : () => Effect.andThen(reading(steps.lookup), Effect.fail(unavailable))));
+        const call = yield* sessionOf(journal, site.executor, () => operationOf(prepared ? provider() : () => Effect.andThen(reading(steps.lookup), Effect.interrupt)));
         const input = { text: "hello", intentId: "intent-1" };
-        const first = yield* call(input);
+        const first = yield* Effect.exit(call(input));
         prepared = true;
         const next = yield* call(input);
-        return { first, next, history: (yield* Effect.orDie(journal.extract(account))).map(({ requests, unit }) => [requests, unit]) };
+        return { interrupted: Exit.isFailure(first) && Cause.hasInterrupts(first.cause), next, claims: (yield* Effect.orDie(journal.claims)).length, history: (yield* Effect.orDie(journal.extract(account))).map(({ requests, unit }) => [requests, unit]) };
       }),
     );
-    expect<unknown>(observed).toEqual({ first: { error: "SessionUnavailable" }, next: sent, history: [[1, "call"], [3, "call"]] });
+    expect<unknown>(observed).toEqual({ interrupted: true, next: sent, claims: 1, history: [[1, "call"], [3, "call"]] });
   });
 
   test("a wait that the host asks for holds the account, with and without the proof that nothing happened", async () => {
@@ -747,10 +747,10 @@ describe("the bound and the record of a host call", () => {
   test("neither total lends to the other", async () => {
     const tooManyCalls = await reading(readOf(reads([["host", steps.poll], ["host", steps.poll]]), plan, { ...bounds, calls: 1 }));
     const tooManyRequests = await reading(readOf(reads([["site", steps.lookup], ["site", steps.lookup]]), plan, { ...bounds, requests: 1 }));
-    const refusal = { error: "ResultTooLarge" };
+    const refusal = () => ({ error: "ResultTooLarge" });
     expect<unknown>([tooManyCalls, tooManyRequests]).toMatchObject([
-      { answers: [refusal, refusal], reached: ["host message.poll", "host message.poll"] },
-      { answers: [refusal, refusal], reached: ["site message.lookup", "site message.lookup"] },
+      { answers: [refusal(), refusal()], reached: ["host message.poll", "host message.poll"] },
+      { answers: [refusal(), refusal()], reached: ["site message.lookup", "site message.lookup"] },
     ]);
   });
 
