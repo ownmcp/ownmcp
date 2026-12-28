@@ -121,10 +121,10 @@ describe("the calls that change this device", () => {
   test("name the assistant whose storage renew is denied, with and without a store", async () => {
     const place = installation();
     fs.writeFileSync(place.profiles, JSON.stringify({ profiles: [{ id: "work", desktopControl: true }] }));
-    const answers = await served(place, (client) => Effect.all([Effect.result(client["storage renew"]({})), Effect.result(client["storage renew"]({ store: "journal" }))]), { caller: actingAs("work") });
-    expect({ answers: answers.map((answer) => (Result.isFailure(answer) ? answer.failure._tag : "answered")), listed: await recordIn(place.record) }).toEqual({
-      answers: ["GrantDenied", "GrantDenied"],
-      listed: [{ by: { kind: "assistant", profile: "work" }, action: "storage renew", target: "journal", outcome: { kind: "failed", error: "GrantDenied" } }],
+    const answers = await served(place, (client) => Effect.all([client["storage renew"]({}), client["storage renew"]({ store: "journal" }), client["storage renew"]({ store: "registrations" }), client["storage check"]({})].map((call) => Effect.match(Effect.asVoid<unknown, { readonly _tag: string }, never>(call), { onFailure: ({ _tag }) => _tag, onSuccess: () => "answered" }))), { caller: actingAs("work") });
+    expect({ answers, listed: await recordIn(place.record) }).toEqual({
+      answers: ["GrantDenied", "GrantDenied", "GrantDenied", "GrantDenied"],
+      listed: (["registrations", "journal"] as const).map((target) => ({ by: { kind: "assistant", profile: "work" }, action: "storage renew", target, outcome: { kind: "failed", error: "GrantDenied" } })),
     });
   });
 

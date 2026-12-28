@@ -31,7 +31,7 @@ export type SessionUnavailableReason = typeof SessionUnavailableReason.Type;
 
 const ReadCurrent = { read: SettingsRead };
 
-export const StoreName = Schema.Literals(["journal", "settings", "accounts", "account_list"]);
+export const StoreName = Schema.Literals(["journal", "settings", "accounts", "account_list", "registrations"]);
 
 export type StoreName = typeof StoreName.Type;
 
@@ -169,6 +169,7 @@ const missingFiles: { readonly [S in StoreName]: string } = {
   settings: "The file storage/settings.sqlite is missing. OwnMCP keeps the limits and active times of the accounts there.",
   accounts: "The file fence/fence.db is missing. OwnMCP keeps there which sign-in and which stored data belong to each account.",
   account_list: "The file accounts.sqlite is missing. OwnMCP keeps there which accounts are on this device.",
+  registrations: "The file storage/registrations.sqlite is missing. OwnMCP keeps there which assistants signed in over the private network and what each of them may do.",
 };
 
 const unpaused = ({ accountRuns }: { readonly accountRuns?: true }) => (accountRuns === undefined ? [] : engineText("The account is not paused, so assistants can still use it."));

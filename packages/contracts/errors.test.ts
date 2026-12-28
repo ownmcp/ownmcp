@@ -357,8 +357,8 @@ describe("the storage, network, session and settings classes", () => {
   });
 
   test("names the missing file to a caller, and no command that a program with a shell could run", () => {
-    const shown = (["journal", "settings", "accounts"] as const).map((store) => lines({ _tag: "StoreMissing", store }).join(" "));
-    expect(shown.map((text) => /\S+\/\S+\.(?:sqlite|db)/u.exec(text)?.[0])).toEqual(["storage/dispatch.sqlite", "storage/settings.sqlite", "fence/fence.db"]);
+    const shown = (["journal", "settings", "accounts", "registrations"] as const).map((store) => lines({ _tag: "StoreMissing", store }).join(" "));
+    expect(shown.map((text) => /\S+\/\S+\.(?:sqlite|db)/u.exec(text)?.[0])).toEqual(["storage/dispatch.sqlite", "storage/settings.sqlite", "fence/fence.db", "storage/registrations.sqlite"]);
     expect(shown.filter((text) => /renew|command/iu.test(text))).toEqual([]);
     expect(lines({ _tag: "StoreMissing", store: "account_list" }).join(" ")).toContain("accounts.sqlite");
   });

@@ -84,6 +84,31 @@ test("new settings bring back the limits of the site and leave the record alone"
   expect(await checked(engine)).toEqual({ journal: "ready", settings: "ready, new", accounts: "ready", account_list: "ready" });
 });
 
+test("a lost list of the assistants on the private network leaves the accounts in use, and a person can start a new one", async ({ page, engine }) => {
+  await engine.stop();
+  engine.hadPrivateNetwork();
+  await engine.start();
+  await page.goto("/accounts");
+  const { notice, dialog, confirm, started, badge } = view(page);
+  await expect(badge).toHaveText("Connected");
+  await page.screenshot({ path: test.info().outputPath("lost.png") });
+  await expect(notice).toContainText("The file with the assistants on your private network is missing from your device.");
+  expect(await checked(engine)).toEqual({ journal: "ready", settings: "ready", accounts: "ready", account_list: "ready", registrations: "missing" });
+  await view(page).without.click();
+  await expect(dialog).toContainText("Each assistant on your private network has to sign in again.");
+  await expect(dialog.getByText(second, { exact: true })).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("asked.png") });
+  await confirm.click();
+  await expect(started).toHaveText("OwnMCP started a new list of assistantsEach assistant on your private network has to sign in again.");
+  await expect(notice).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("started.png") });
+  expect(await checked(engine)).toEqual({ journal: "ready", settings: "ready", accounts: "ready", account_list: "ready", registrations: "ready, new" });
+  await page.goto("/activity");
+  await expect(page.getByText("Started a new list of assistants on your private network", { exact: true })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("activity.png") });
+});
+
 test("one agreement starts both files anew, one after the other", async ({ page, engine }) => {
   await without(engine, "journal", "settings");
   await page.goto("/accounts");

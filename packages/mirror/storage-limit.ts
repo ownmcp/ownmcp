@@ -84,7 +84,7 @@ const ioLimitOf = (cause: unknown, depth = 0): Limit | undefined => {
   return ioLimitOf(inner, depth + 1);
 };
 
-const writeLimitIn = (directory: string) => {
+export const writeLimitIn = (directory: string) => {
   const probe = path.join(directory, `.${crypto.randomUUID()}`);
   try {
     fs.writeFileSync(probe, new Uint8Array(4096));

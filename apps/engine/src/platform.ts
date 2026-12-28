@@ -1,4 +1,5 @@
 import { lstatSync, rmSync } from "node:fs";
+import path from "node:path";
 import type { DataDeletion } from "@ownmcp/contracts/account-data";
 import type { CatalogError, StoreName } from "@ownmcp/contracts/errors";
 import { type CheckedStore, LostState } from "@ownmcp/contracts/storage";
@@ -16,7 +17,7 @@ import type { FenceCheck, Verdict } from "@ownmcp/mirror/mirror";
 import { type StorageFull, storageFull } from "@ownmcp/mirror/storage-authority";
 import type { Captures, OwnerSummary } from "@ownmcp/mirror/capture";
 import type { ClassHeld } from "@ownmcp/mirror/erase";
-import { cannotOpen, creationLimitOf, diagnosed } from "@ownmcp/mirror/storage-limit";
+import { cannotOpen, creationLimitOf, diagnosed, writeLimitIn } from "@ownmcp/mirror/storage-limit";
 import { mirrorStore, StoreRefused } from "@ownmcp/mirror/store";
 import { UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { Cause, Context, Effect, Exit, Fiber, Layer, Option, Result, Schema, Scope, Semaphore } from "effect";
@@ -77,6 +78,12 @@ export class DeviceStores extends Context.Service<
     readonly renew: (store: StoreName) => Effect.Effect<void, CatalogError>;
   }
 >()("ownmcp/engine/DeviceStores") {}
+
+export type KeptRegistrations = { readonly seen: Effect.Effect<Option.Option<Seen>>; readonly reopen: Effect.Effect<void>; readonly renew: Effect.Effect<void, CatalogError>; readonly renewedAt: Effect.Effect<number | undefined> };
+
+export const KeptRegistrations = Context.Reference<KeptRegistrations>("ownmcp/engine/KeptRegistrations", {
+  defaultValue: () => ({ seen: Effect.succeedNone, reopen: Effect.void, renew: Effect.fail(notRenewed(noRegistrations)), renewedAt: Effect.succeed(undefined) }),
+});
 
 export const resumed = Effect.flatMap(Effect.serviceOption(DeviceStores), Option.match({ onNone: () => Effect.void, onSome: ({ resume }) => resume }));
 
@@ -148,14 +155,16 @@ type Services = Effect.Effect<Context.Context<JournalServices>, unknown, Scope.S
 
 const stillMalformed = (before: boolean, error: unknown) => isMalformed(error) || (before && error instanceof Lock);
 
+const isOfKey = (error: unknown) => isMalformed(error) || error instanceof Lock;
+
 const failsOnKey = (exit: Exit.Exit<unknown, unknown>) => Exit.isFailure(exit) && isMalformed(Cause.squash(exit.cause));
 
 const keyWith = <A, E>(services: Services, key: Effect.Effect<A, E, JournalServices>) => Effect.exit(Effect.scoped(Effect.flatMap(services, (context) => Effect.provideContext(key, context))));
 
-type Opener<S> = {
+export type Opener<S> = {
   readonly name: string;
   readonly key: Effect.Effect<unknown, unknown, JournalServices>;
-  readonly store: "journal" | "settings";
+  readonly store: "journal" | "settings" | "registrations";
   readonly create: (file: string) => Effect.Effect<void, unknown, JournalServices>;
   readonly renew: (file: string) => Effect.Effect<void, unknown, JournalServices>;
   readonly open: (file: string, generation: "retained", onDamage: () => void) => Effect.Effect<SqlClient.SqlClient, unknown, JournalServices | Scope.Scope>;
@@ -244,9 +253,11 @@ const sayingFull = (store: string, file: string) => {
     );
 };
 
-const notRenewed = (text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/store"] });
+export const noRegistrations = "No assistant signed in over the private network on this device, so there is no store to renew. Nothing was changed.";
 
-const deviceAt = <S>(opener: Opener<S>, file: string, services: Services, inUse: Effect.Effect<boolean>) =>
+export const notRenewed = (text: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: ["/store"] });
+
+export const deviceAt = <S>(opener: Opener<S>, file: string, services: Services, inUse: Effect.Effect<boolean>) =>
   Effect.gen(function* () {
     const lifetime = yield* Effect.scope;
     const missing = storeMissing(opener.store);
@@ -282,6 +293,10 @@ const deviceAt = <S>(opener: Opener<S>, file: string, services: Services, inUse:
     });
     yield* retry;
     const refusal = refusedAs(opener.name, file);
+    const failure = Effect.sync(() => {
+      const cause = Exit.isFailure(current.exit) ? Cause.squash(current.exit.cause) : missing;
+      return cause === missing ? undefined : cause;
+    });
     const reopen = Effect.gen(function* () {
       yield* retry;
       const { readiness, cause }: JournalStatus = yield* status;
@@ -292,11 +307,25 @@ const deviceAt = <S>(opener: Opener<S>, file: string, services: Services, inUse:
       yield* start(createdBy("create"));
       if (Exit.isFailure(current.exit)) return yield* refusal(Cause.squash(current.exit.cause));
     });
-    const seen = Effect.gen(function* () {
-      const held: JournalStatus = yield* status;
+    const seenAs = Effect.fnUntraced(function* (held: JournalStatus) {
       const state = failsOnKey(current.exit) ? "key_malformed" : stateOf(held);
       const restartFirst = Exit.isSuccess(current.exit) && state !== "ready";
       return { store: opener.store, file, state, reason: yield* reasonOf(file, held.cause), restartFirst, canRenew: isLost(state) && state !== "key_malformed" && !restartFirst } satisfies Seen;
+    });
+    const seen = Effect.flatMap(status, seenAs);
+    const creation = Effect.gen(function* () {
+      const cause = yield* failure;
+      if (cause === undefined) return Option.none();
+      const held: Seen = { ...(yield* seenAs({ readiness: storeStateOf(current.exit, true), cause })), canRenew: false };
+      return Option.some({ cause, seen: held, refused: refusal(cause) });
+    });
+    const recheck = Effect.gen(function* () {
+      const cause = yield* failure;
+      if (isOfKey(cause)) {
+        const exit = yield* keyWith(services, opener.key);
+        const now = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+        current = { exit: Exit.fail(isOfKey(now) ? now : missing), identity: absentFile };
+      } else if ((yield* creationLimitOf(file, cause)) !== undefined && writeLimitIn(path.dirname(file)) === undefined) current = { exit: Exit.fail(missing), identity: absentFile };
     });
     const renew = Effect.gen(function* () {
       yield* retry;
@@ -307,7 +336,7 @@ const deviceAt = <S>(opener: Opener<S>, file: string, services: Services, inUse:
       yield* start(createdBy("renew"));
       if (Exit.isFailure(current.exit)) return yield* refusal(Cause.squash(current.exit.cause));
     });
-    return { device, reopen, ensure, seen, renew };
+    return { device, reopen, ensure, seen, renew, creation, recheck };
   });
 
 const lookupIn =
@@ -411,6 +440,7 @@ export const layerPlatform = (place: MirrorPlace) =>
       const [registerFile, listFile] = [openedAt(fence), openedAt(registryFile(place.installation))];
       if (initial._tag === "Started") registerFile.opened();
       if (yield* Effect.isSuccess(registry.known)) listFile.opened();
+      const registrations = yield* KeptRegistrations;
       const settings = yield* deviceAt(settingsOpener(place), settingsFile(place.installation), services, inUse);
       const status = yield* device.status;
       if (status.readiness === "ready") yield* reconciled(registry, initial);
@@ -462,6 +492,7 @@ export const layerPlatform = (place: MirrorPlace) =>
             const closed = (yield* mirror.current)._tag === "Unavailable";
             const register = closed ? Effect.asVoid(registerOpened) : registerKeyFails ? registerRekeyed : Effect.void;
             const results = yield* Effect.forEach([register, journal.reopen, settings.reopen], (work) => Effect.result(work));
+            yield* registrations.reopen;
             yield* joined;
             const full = results.find((result) => Result.isFailure(result) && isStorageFull(result.failure));
             if (full !== undefined) yield* Effect.fromResult(full);
@@ -510,7 +541,7 @@ export const layerPlatform = (place: MirrorPlace) =>
         const reason = isStorageFull(error) ? "storage_full" : error?._tag === "StoreRefused" && error.reason === "newer_version" ? error.reason : null;
         return { store: "account_list", file: registryFile(place.installation), state: error === undefined && !restartFirst ? "ready" : lost, reason, restartFirst, canRenew: false };
       });
-      const keyed = Effect.all([journal.seen, settings.seen, registerSeen]);
+      const keyed = Effect.map(Effect.all([journal.seen, settings.seen, registerSeen, registrations.seen]), ([ofJournal, ofSettings, ofRegister, ofRegistrations]): ReadonlyArray<Seen> => [ofJournal, ofSettings, ofRegister, ...Option.toArray(ofRegistrations)]);
       const attempted = Effect.gen(function* () {
         const attempt = yield* Effect.forkIn(shared, lifetime);
         const ended = yield* Effect.timeoutOption(Fiber.await(attempt), lookLimit);
@@ -524,6 +555,7 @@ export const layerPlatform = (place: MirrorPlace) =>
         settings: Effect.orElseSucceed(settings.device.use(renewedAtIn), () => undefined),
         accounts: Effect.succeed(undefined),
         account_list: Effect.succeed(undefined),
+        registrations: registrations.renewedAt,
       };
       const look = Effect.gen(function* () {
         const before = yield* keyed;
@@ -570,10 +602,12 @@ export const layerPlatform = (place: MirrorPlace) =>
         finishCaptures: Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? Effect.catch(state.captures.finish, refusedAs("the account register", fence)) : Effect.succeed(true))),
         unfinishedCaptures: Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? state.captures.unfinished : Effect.never)),
         look,
-        renew: (store) =>
-          store === "accounts" || store === "account_list"
-            ? Effect.fail(notRenewed(`This version of OwnMCP cannot start a new ${store === "accounts" ? fence : registryFile(place.installation)}. Nothing was changed. Put the file back, for example from a backup.`))
-            : one.withPermits(1)(Effect.uninterruptible(Effect.andThen((store === "journal" ? journal : settings).renew, joined))),
+        renew: (store) => {
+          if (store === "accounts" || store === "account_list")
+            return Effect.fail(notRenewed(`This version of OwnMCP cannot start a new ${store === "accounts" ? fence : registryFile(place.installation)}. Nothing was changed. Put the file back, for example from a backup.`));
+          const renewal = store === "registrations" ? registrations.renew : Effect.andThen((store === "journal" ? journal : settings).renew, joined);
+          return one.withPermits(1)(Effect.uninterruptible(renewal));
+        },
       };
       const fences: FenceStore["Service"] = {
         open: Effect.map(mirror.current, ({ _tag }) => _tag === "Started"),

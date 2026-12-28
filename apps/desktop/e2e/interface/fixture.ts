@@ -2,7 +2,7 @@ import type { ActionName, Input, Output } from "@ownmcp/actions/registry";
 import { expect, test as base } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, existsSync, renameSync } from "node:fs";
+import { copyFileSync, existsSync, renameSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,7 +14,7 @@ import { claimedPorts } from "./ports.ts";
 import { type Shell, shellFor } from "./shell.ts";
 import type { Device, Held, Listening, Order, Person, Program, Seeds, Standstill, Start, Trouble } from "./start.ts";
 
-const files = { journal: "storage/dispatch.sqlite", settings: "storage/settings.sqlite", accounts: "fence/fence.db", account_list: "accounts.sqlite" };
+const files = { journal: "storage/dispatch.sqlite", settings: "storage/settings.sqlite", accounts: "fence/fence.db", account_list: "accounts.sqlite", registrations: "storage/registrations.sqlite" };
 
 type StoreFile = keyof typeof files;
 
@@ -85,6 +85,7 @@ export type Engine = {
   readonly keep: (store: StoreFile) => void;
   readonly lose: (store: StoreFile) => void;
   readonly putBack: (store: StoreFile) => void;
+  readonly hadPrivateNetwork: () => void;
   readonly endpoint: () => string;
   readonly installation: () => string;
   readonly home: string;
@@ -164,6 +165,7 @@ export const test = base.extend<Fixtures, { script: string; sitePort: number }>(
         keep: (store) => moved(root, store, "", ".away", copyFileSync),
         lose: (store) => moved(root, store, "", ".away"),
         putBack: (store) => moved(root, store, ".away", ""),
+        hadPrivateNetwork: () => writeFileSync(path.join(root, "registrations"), ""),
         endpoint: () => running.endpoint,
         installation: () => running.installation,
         home: path.join(device.folder, "home"),
