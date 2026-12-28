@@ -2,9 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import fs from "node:fs";
 import { journalMigrations } from "@ownmcp/core/journal";
 import { Carrier } from "@ownmcp/mirror/carrier";
-import { open } from "@ownmcp/mirror/store";
+import { migrationsTable, open } from "@ownmcp/mirror/store";
 import { Effect, Result } from "effect";
 import { Reactivity } from "effect/reactivity";
+import type { SqlClient } from "effect/sql";
 import { connectedAs, connectEngineAt, scriptedBrowser } from "../test/connect-engine.ts";
 import { scratch } from "../test/harness.ts";
 import { keyFile, nativeCarrier } from "../test/mirror-start.ts";
@@ -18,11 +19,25 @@ afterEach(async () => {
 });
 
 const beforeTheIndexes = (root: string) => {
+  const file = journalFile(root);
+  const older = `${file}.older`;
   const key = new Uint8Array(fs.readFileSync(keyFile(root, { purpose: "journal", account: "dispatch", generation: "0" })));
-  const older = Effect.flatMap(open({ path: journalFile(root), key, identity: "dispatch", generation: "retained", migrations: journalMigrations }), (sql) =>
-    Effect.forEach(["DROP INDEX claim_running", "DROP INDEX claim_waiting", "DROP TABLE author_action", "DROP TABLE author_session", "DELETE FROM effect_sql_migrations WHERE migration_id >= 10", "VACUUM"], (statement) => sql.unsafe(statement), { discard: true }),
-  );
-  return Effect.runPromise(older.pipe(Effect.scoped, Effect.provideService(Carrier, nativeCarrier), Effect.provide(Reactivity.layer)));
+  const all = Object.entries(journalMigrations);
+  const before = Object.fromEntries(all.slice(0, all.findIndex(([name]) => name === "10_open_calls")));
+  const tablesOf = (sql: SqlClient.SqlClient) => Effect.map(sql<{ readonly name: string }>`SELECT name FROM sqlite_master WHERE type = 'table' AND name <> ${migrationsTable}`, (tables) => tables.map(({ name }) => name));
+  const copied = Effect.gen(function* () {
+    const newest = yield* open({ path: file, key, identity: "dispatch", generation: "retained", migrations: journalMigrations });
+    const old = yield* open({ path: older, key, identity: "dispatch", generation: "fresh", migrations: before });
+    const kept = yield* tablesOf(newest);
+    for (const table of (yield* tablesOf(old)).filter((name) => kept.includes(name))) {
+      const columns = (yield* old<{ readonly name: string }>`SELECT name FROM pragma_table_info(${table})`).map(({ name }) => name);
+      for (const row of yield* newest<Record<string, unknown>>`SELECT * FROM ${newest(table)}`)
+        yield* old`INSERT OR REPLACE INTO ${old(table)} ${old.insert(Object.fromEntries(Object.entries(row).filter(([column]) => columns.includes(column))))}`;
+    }
+    yield* old`VACUUM`;
+  });
+  const replaced = Effect.andThen(Effect.scoped(copied), Effect.sync(() => fs.renameSync(older, file)));
+  return Effect.runPromise(replaced.pipe(Effect.provideService(Carrier, nativeCarrier), Effect.provide(Reactivity.layer)));
 };
 
 test("a disk that gets full while the journal gets its indexes answers StorageFull, sends nothing, and the same message goes out once there is space, in the same run", async () => {
