@@ -45,6 +45,7 @@ export interface RunnerOptions {
   readonly required: ReadonlyArray<string>;
   readonly custodians: Effect.Effect<ReadonlyArray<Custodian>>;
   readonly marks: Marks;
+  readonly isSessionOpen: (session: string) => Effect.Effect<boolean, StoreError>;
   readonly cools: (cooldown: Cooldown) => Effect.Effect<void, StoreError>;
 }
 
@@ -193,7 +194,7 @@ const unsent: Settlement = { outcome: "rejected", retry: "as_is" };
 const commandOf = ({ after: _, ...command }: ChangingInput): AuthorAction["command"] => ({ ...command, ...("target" in command ? { target: { ...command.target } } : {}) });
 
 export const makeRunner = (options: RunnerOptions) => {
-  const { chain, session, tab, offered, toolOf, invalidates, allows, standing, open, required, custodians, marks, cools } = options;
+  const { chain, session, tab, offered, toolOf, invalidates, allows, standing, open, required, custodians, marks, isSessionOpen, cools } = options;
 
   const allowed = (action: AuthorInput["action"]) => Effect.flatMap(allows(action), (isAllowed) => (isAllowed ? Effect.void : refuse({ _tag: "GrantDenied" })));
 
@@ -389,6 +390,7 @@ export const makeRunner = (options: RunnerOptions) => {
   const observing = (input: Exclude<AuthorInput, ChangingInput>): Effect.Effect<AuthorReceipt, AuthorFailure> =>
     Effect.scoped(
       Effect.gen(function* () {
+        if (!(yield* Effect.mapError(isSessionOpen(session), (error) => refused(causeOf(error))))) return yield* refuse({ _tag: "SessionEnded" });
         const bound = yield* Effect.mapError(bind(tab), refused);
         const live = yield* Effect.mapError(recording(input, bound), refused);
         let [hasLooked, heard]: [boolean, Heard] = [false, Effect.undefined];

@@ -922,6 +922,28 @@ describe.concurrent("the text of a page", () => {
 describe.concurrent("a look at the page", () => {
   const waiting = { action: "wait", upTo: 1, target: { selector: "#save" } } as const;
 
+  test("is refused for a session that ended or never began and for a store that cannot tell, opens nothing, and the right comes first", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        let fault: Error | undefined;
+        return yield* at({ intercept: (text) => (fault !== undefined && text.trim().startsWith("SELECT id FROM author_session") ? { when: "before", error: fault } : undefined) }, ({ act, runner, chain, session: own, browser, opens }) =>
+          Effect.gen(function* () {
+            const denied = runner({ allows: () => Effect.succeed(false) });
+            const never = runner({ session: "never" });
+            fault = noRoom();
+            const failed = yield* Effect.forEach([snapshot, waiting], (input) => told(act(input)));
+            fault = undefined;
+            yield* chain.end("page_click", own);
+            const refused = yield* Effect.forEach([act(snapshot), act(waiting), never(snapshot), denied(snapshot), denied(waiting)], told);
+            return { failed: failed.map(brief), refused: refused.map(brief), next: refused[0]?.next, opens: opens(), calls: browser.calls };
+          }),
+        );
+      }),
+    );
+    const [ended, denied] = [["SessionEnded", "not-started"], ["GrantDenied", "not-started"]];
+    expect(seen).toEqual({ failed: [["StorageFull", "diskFull", "not-started"], ["StorageFull", "diskFull", "not-started"]], refused: [ended, ended, ended, denied, denied], next: { kind: "open_session" }, opens: 0, calls: [] });
+  });
+
   test("reads nothing when its recording is deleted before, and hands over nothing when the page changes while it is read", async () => {
     const seen = await run(
       Effect.forEach([snapshot, waiting], (input) =>
