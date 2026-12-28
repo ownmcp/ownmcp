@@ -146,7 +146,7 @@ describe("the times of the last use and the last answer", () => {
     const noted = async () => registeredIn(await engine.action("client list", {}))[0];
     while ((await noted())?.answeredAt === undefined) await Bun.sleep(10);
     const first = await noted();
-    engine.time.later(5_000);
+    await engine.time.later(5_000);
     await engine.called(access, "whoami", { account: "a" });
     const whoami = expect.objectContaining({ id: "a" });
     expect({ answers, before: before._tag === "Some" ? [before.value.usedAt, before.value.answeredAt] : undefined, used: first?.usedAt !== undefined, later: await noted() }).toEqual({ answers: [whoami, whoami], before: [undefined, undefined], used: true, later: first });

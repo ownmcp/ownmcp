@@ -35,6 +35,11 @@ describe("the root test command", () => {
   });
 });
 
+test.each(["scripts/bun-pi", "./scripts/bun-pi", "./scripts/bun-pin.test.ts"])("runs the tests whose path contains %s", (part) => {
+  const child = Bun.spawnSync([process.execPath, "run", "test", part, "-t", "no such test"], { cwd: root, env: { ...process.env, BUN_OPTIONS: "", FORCE_COLOR: "0" }, timeout: 60_000, killSignal: "SIGKILL" });
+  expect(child.stderr.toString()).toContain("Searched 1 file");
+});
+
 test.each(workspaces)("the test command in %s runs the named file and fails with it", async (workspace) => {
   const file = path.join(directory, `${workspace.replaceAll(/\W/gu, "-")}.test.ts`);
   await Bun.write(file, 'import { expect, test } from "bun:test";\ntest("fails", () => expect(1).toBe(2));\n');

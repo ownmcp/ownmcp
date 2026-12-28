@@ -15,6 +15,7 @@ import { fileCredentials, keyFile, servicesAt } from "../mirror-start.ts";
 import { type CommitFailure, enrolled, enrolmentOf, fixtureRecipes, fixtureSite, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../platform-engine.ts";
 import { closeRoutes, issuer as origin, listen, onEnd, openRoute, raw, registrations, within } from "./harness.ts";
 import { accessOf, binding, issuedBy, issuerAt, moving, nameOf, refreshOf, secrets } from "./issuer.ts";
+import { routeOpenedBeside } from "./served.ts";
 
 afterEach(closeRoutes);
 
@@ -53,6 +54,7 @@ describe("the first start and a lost store", () => {
     const daemon = runDaemon(fixture.place, testEndpoint(scratch("issuer-endpoint")), undefined, enrolmentOf(sourceWith([enrolled("a")]), lease, fixtureRecipes));
     onEnd(async () => void (await daemon.stop()));
     await daemon.announced;
+    await routeOpenedBeside();
     expect({ files: registrationFiles(root), keys: fixture.createdKeys().filter((key) => key.startsWith("issuer")), logs: daemon.logs.filter((line) => line.includes("registrations")) }).toEqual({ files: [], keys: [], logs: [] });
   });
 
@@ -67,6 +69,7 @@ describe("the first start and a lost store", () => {
       const daemon = runDaemon(used, testEndpoint(scratch("issuer-endpoint")), undefined, enrolmentOf(sourceWith([]), lease, fixtureRecipes));
       onEnd(async () => void (await daemon.stop()));
       await daemon.announced;
+      await routeOpenedBeside();
       expect({ builds: builds(), files: registrationFiles(root), logs: daemon.logs.filter((line) => line.includes("registrations")) }).toEqual({ builds: { carrier: 0, credentials: 0 }, files: [], logs: [] });
     });
 

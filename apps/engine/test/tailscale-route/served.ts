@@ -15,7 +15,7 @@ import { scratch } from "../harness.ts";
 import { callAction, enrolled, enrolmentOf, errorClassOf, type FixtureOptions, fixtureSite, type McpReply, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../platform-engine.ts";
 import { gate } from "../registered-accounts.ts";
 import { host, issuer, listen, onEnd, post, prefix, raw, rpc, silenced, until, watchedTools, wideUri } from "./harness.ts";
-import { moving } from "./issuer.ts";
+import { type Moving, moving } from "./issuer.ts";
 import { owner, signInOver } from "./sign-in.ts";
 import { openStandIn } from "./stand-in.ts";
 
@@ -40,10 +40,25 @@ const drivenRoute = () => {
   return { driver, ready: ready.promise };
 };
 
+const settledSite = (site: Executor) => {
+  let running = 0;
+  const counted = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+    Effect.suspend(() => {
+      running += 1;
+      return Effect.ensuring(call, Effect.sync(() => void (running -= 1)));
+    });
+  const executor: Executor = { ...site, read: (request) => counted(site.read(request)), write: (request) => counted(site.write(request)) };
+  const settled = () =>
+    until(() => running === 0, 20_000).catch(() => {
+      throw new Error("The clock is set forward while a call to the site runs, and the call would end at its deadline.");
+    });
+  return { executor, settled };
+};
+
 export type ServedOptions = {
   readonly root?: string;
   readonly fixture?: FixtureOptions;
-  readonly time?: ReturnType<typeof moving>;
+  readonly time?: { readonly clock: Moving["clock"]; readonly later: (ms: number) => void | Promise<void> };
   readonly accounts?: ReadonlyArray<string>;
   readonly executor?: (site: Executor) => Executor;
   readonly toolbox?: Parameters<typeof runDaemon>[8];
@@ -55,7 +70,12 @@ export const servedAt = async ({ root, fixture = {}, time = moving(), accounts =
   const data = root ?? scratch("served");
   if (root === undefined) await seedAccounts(data);
   const site = fixtureSite();
-  const { lease } = scriptedLease(() => Effect.succeed(executor(site.executor)));
+  const calls = settledSite(executor(site.executor));
+  const { lease } = scriptedLease(() => Effect.succeed(calls.executor));
+  const later = async (ms: number) => {
+    await calls.settled();
+    await time.later(ms);
+  };
   const target = testEndpoint(scratch("served-endpoint"));
   const { driver, ready } = drivenRoute();
   const daemon = runDaemon(platformAt(data, fixture).place, target, undefined, enrolmentOf(sourceWith(accounts.map((account) => enrolled(account))), lease), time.clock, undefined, undefined, driver, toolbox);
@@ -87,7 +107,12 @@ export const servedAt = async ({ root, fixture = {}, time = moving(), accounts =
   const listening = (token: string) => listen(route(), "A", sentWith(token));
   const toolsOf = async (token: string): Promise<ReadonlyArray<string>> => (await rpc(post(route(), "tools/list", {}, sentWith(token)))).body.result.tools.map(({ name }: { readonly name: string }) => name).sort();
   const registriesOf = (clientId: string) => route().listener.registrations().filter((held) => held.clientId === clientId).length;
-  return { root: data, target, site, time, store, authority, logs: daemon.logs, stop, switchOn, use, rebind, route, action, called, calling, listening, toolsOf, registriesOf, local: (profile = "default") => mcpAt(target, profile), ...signInOver(() => route().port) };
+  return { root: data, target, site, time: { clock: time.clock, later }, store, authority, logs: daemon.logs, stop, switchOn, use, rebind, route, action, called, calling, listening, toolsOf, registriesOf, local: (profile = "default") => mcpAt(target, profile), ...signInOver(() => route().port) };
+};
+
+export const routeOpenedBeside = async () => {
+  const beside = await servedAt();
+  await beside.switchOn();
 };
 
 export const registrationOf = (clientId: string): Registration => ({ issuer, clientId });
