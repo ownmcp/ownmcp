@@ -7,6 +7,7 @@ import { Effect, Layer } from "effect";
 import { registryFile } from "../../../engine/src/account-registry.ts";
 import { journalIn } from "../../../engine/src/clients/layer.ts";
 import { AccountLease } from "../../../engine/src/dispatch.ts";
+import { privateOnWindows } from "../../../engine/test/configurator-fixture.ts";
 import { connectEngineAt, heldClock, scriptedBrowser } from "../../../engine/test/connect-engine.ts";
 import { mirrorLayout } from "../../../engine/src/mirror-layout.ts";
 import { gate } from "../../../engine/test/registered-accounts.ts";
@@ -77,6 +78,8 @@ const gates = () => {
     release: () => hold?.gate.open(),
   };
 };
+
+privateOnWindows(root);
 
 const device = useDevice(JSON.parse(process.argv[3] ?? ""));
 

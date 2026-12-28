@@ -63,8 +63,6 @@ test("a device without an assistant shows that none was found and what to instal
 });
 
 test.describe("with Claude Code and Codex on the device", () => {
-  test.skip(process.platform === "win32", "The stand-ins for the two programs are shell scripts.");
-
   test.use({ accounts: { Ada: "active" }, programs: ["claude-code", "codex-cli"] });
 
   test("a person connects Claude Code, opens it and reads an account with it, and each step shows in the dialog and in the list", async ({ page, engine }) => {

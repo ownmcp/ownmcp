@@ -12,6 +12,7 @@ import { destinationOf, resolve, type Surroundings } from "../src/clients/places
 import { writerIn } from "../src/clients/programs.ts";
 import { system } from "../src/system.ts";
 import { scratch } from "./harness.ts";
+import { placeProgram } from "./stand-in-program.ts";
 
 export type Variables = { readonly CODEX_HOME?: string; readonly GROK_HOME?: string; readonly CLAUDE_CONFIG_DIR?: string };
 
@@ -77,16 +78,18 @@ export const installExtension = (where: Root, manifest: string, index = 0, on = 
 
 export const prepareDirectory = (where: Root, client: LocalClient, on = system) => made(path.dirname(destinationIn(where, client, on)));
 
+const programsIn = (where: Root, id: VendorClient) => (system === "win32" && id === "codex-cli" ? path.join(where.root, "local", "Programs", "OpenAI", "Codex", "bin") : path.join(where.root, "home", ".local", "bin"));
+
 const vendorPrograms = { "claude-code": { program: "claude", build: "2.1.358" }, "codex-cli": { program: "codex", build: "0.180.0" } } as const;
 
 export type VendorClient = keyof typeof vendorPrograms;
 
 export const vendorCalls = (where: Root) => path.join(where.root, "calls");
 
-export const installVendor = (where: Root, id: VendorClient, { fault = "none", build = vendorPrograms[id].build, folder = path.join(where.root, "home", ".local", "bin") }: { readonly fault?: string; readonly build?: string; readonly folder?: string } = {}) => {
+export const installVendor = (where: Root, id: VendorClient, { fault = "none", build = vendorPrograms[id].build, folder = programsIn(where, id) }: { readonly fault?: string; readonly build?: string; readonly folder?: string } = {}) => {
   const { program } = vendorPrograms[id];
   const order = JSON.stringify({ program, build, fault, calls: vendorCalls(where) });
-  fs.writeFileSync(path.join(made(folder), program), `#!/bin/sh\nexec '${process.execPath}' '${path.join(import.meta.dir, "vendor-program.ts")}' '${order}' "$@"\n`, { mode: 0o755 });
+  placeProgram(folder, program, [process.execPath, path.join(import.meta.dir, "vendor-program.ts"), order]);
 };
 
 export type Options = { readonly qualified?: boolean; readonly unsupported?: Settings["unsupported"]; readonly qualifies?: Settings["qualifies"]; readonly reached?: (point: Point) => Effect.Effect<void>; readonly contents?: Settings["contents"]; readonly on?: System; readonly answers?: Settings["answers"]; readonly vendorWait?: number };
