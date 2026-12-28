@@ -151,6 +151,19 @@ export const journalMigrations = {
     yield* sql`CREATE INDEX claim_running ON claim (account) WHERE state = 'dispatched' AND outcome IS NULL`;
     yield* sql`CREATE INDEX claim_waiting ON claim (created_at) WHERE state = 'claimed'`;
   }),
+  "11_author_chain": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE author_session (id TEXT PRIMARY KEY, account TEXT NOT NULL, scope TEXT NOT NULL, opened_at INTEGER NOT NULL, ended_at INTEGER)`;
+    yield* sql`CREATE TABLE author_action (
+      claim TEXT PRIMARY KEY REFERENCES claim (id),
+      session TEXT NOT NULL REFERENCES author_session (id),
+      after TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      capture TEXT NOT NULL,
+      disposition TEXT NOT NULL CHECK (disposition IN ('pending', 'complete', 'lost')),
+      UNIQUE (session, after)
+    )`;
+  }),
 };
 
 export const renewedAtIn = (sql: SqlClient.SqlClient) => Effect.map(sql<{ readonly at: number }>`SELECT at FROM renewal`, ([renewal]) => renewal?.at);
@@ -179,7 +192,7 @@ export class Admitted extends Context.Service<Admitted, { readonly claim: string
 export type ClaimState = "claimed" | "dispatched" | "settled" | "released";
 export type Outcome = "committed" | "rejected" | "maybe_committed" | "not_sent";
 export type HistoryResult = "succeeded" | "platformRefused" | "cooldown" | "sessionLost" | "outcomeUnknown";
-export type Step = "class" | "route" | "day" | "claim";
+export type Step = "class" | "route" | "day" | "claim" | "position";
 
 export interface Window {
   readonly start: number;
@@ -292,6 +305,21 @@ export interface HistoryRow {
   readonly result: HistoryResult;
 }
 
+export type CaptureDisposition = "pending" | "complete" | "lost";
+
+export type ActionReceipt = { readonly id: string; readonly after: string; readonly attempt: StoredAttempt; readonly capture: { readonly id: string; readonly disposition: CaptureDisposition } };
+
+export type Position =
+  | { readonly _tag: "Recorded" | "Taken"; readonly receipt: ActionReceipt }
+  | { readonly _tag: "Free" }
+  | { readonly _tag: "Unusable"; readonly reason: "unknownSession" | "endedSession" | "unknownPredecessor" | "predecessorRunning" | "invalidRepeat" };
+
+export type SessionOwner = { readonly account: string; readonly scope: string };
+
+export type NamedAction = SessionOwner & { readonly session: string; readonly after: string; readonly tool: string; readonly fingerprint: string; readonly repeatOf?: string };
+
+export type ActionMark = { readonly origin: string; readonly capture: string; readonly invalidates: ReadonlyArray<string> };
+
 export interface JournalOptions {
   readonly at?: (step: Step) => Effect.Effect<void>;
 }
@@ -307,6 +335,10 @@ type ClaimRow = {
   readonly outcome: Outcome | null;
   readonly repeat_of: string | null;
 };
+
+type ActionRow = Pick<ClaimRow, "id" | "state" | "outcome" | "repeat_of"> & { readonly after: string; readonly fingerprint: string; readonly capture: string; readonly disposition: CaptureDisposition; readonly attempt: string };
+
+const actionReceiptOf = ({ id, after, attempt, capture, disposition }: ActionRow): ActionReceipt => ({ id, after, attempt: decodeAttempt(attempt), capture: { id: capture, disposition } });
 
 type CoolingCall = { readonly account: string; readonly origin: string } & ({ readonly effect: "read" } | ({ readonly effect: "write" } & Pick<ClaimRow, "scope" | "operation" | "identity">));
 
@@ -833,7 +865,65 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       (rows) => rows.map(({ account, entity, epoch, open }) => ({ account, entity, epoch, open: open === 1 })),
     );
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  const openSession = ({ account, scope }: SessionOwner) =>
+    Effect.gen(function* () {
+      const id = crypto.randomUUID();
+      yield* sql`INSERT INTO author_session (id, account, scope, opened_at) VALUES (${id}, ${account}, ${scope}, ${yield* Clock.currentTimeMillis})`;
+      return id;
+    });
+
+  const endSession = ({ account, scope }: SessionOwner, session: string) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.asVoid(sql`UPDATE author_session SET ended_at = ${now} WHERE id = ${session} AND account = ${account} AND scope = ${scope} AND ended_at IS NULL`));
+
+  const actionBy = (key: "claim.id" | "claim.repeat_of" | "author_action.after", value: string, session: string) =>
+    Effect.map(
+      sql<ActionRow>`SELECT claim.id, claim.state, claim.outcome, claim.repeat_of, claim.attempt, author_action.after, author_action.fingerprint, author_action.capture, author_action.disposition
+        FROM author_action JOIN claim ON claim.id = author_action.claim WHERE author_action.session = ${session} AND ${sql.literal(key)} = ${value}`,
+      ([row]) => row,
+    );
+
+  const receiptOf = (session: string, id: string) => Effect.map(actionBy("claim.id", id, session), (row) => (row === undefined ? undefined : actionReceiptOf(row)));
+
+  const chainPosition = ({ account, scope, session, after, fingerprint, repeatOf }: NamedAction): Effect.Effect<Position, SqlError.SqlError> =>
+    Effect.gen(function* () {
+      const [held] = yield* sql<{ readonly ended_at: number | null }>`SELECT ended_at FROM author_session WHERE id = ${session} AND account = ${account} AND scope = ${scope}`;
+      if (held === undefined) return { _tag: "Unusable", reason: "unknownSession" };
+      const winner = yield* actionBy("author_action.after", after, session);
+      if (winner !== undefined) return { _tag: winner.fingerprint === fingerprint && winner.repeat_of === (repeatOf ?? null) ? "Recorded" : "Taken", receipt: actionReceiptOf(winner) };
+      if (held.ended_at !== null) return { _tag: "Unusable", reason: "endedSession" };
+      if (after !== session) {
+        const predecessor = yield* actionBy("claim.id", after, session);
+        if (predecessor === undefined) return { _tag: "Unusable", reason: "unknownPredecessor" };
+        if (predecessor.outcome === null) return { _tag: "Unusable", reason: "predecessorRunning" };
+      }
+      if (repeatOf === undefined) return { _tag: "Free" };
+      const repeated = yield* actionBy("claim.id", repeatOf, session);
+      if (repeated === undefined || repeated.state !== "settled" || repeated.fingerprint !== fingerprint) return { _tag: "Unusable", reason: "invalidRepeat" };
+      const repeat = yield* actionBy("claim.repeat_of", repeatOf, session);
+      return repeat === undefined ? { _tag: "Free" } : { _tag: "Recorded", receipt: actionReceiptOf(repeat) };
+    });
+
+  const markAction = (id: string, action: NamedAction, { origin, capture, invalidates }: ActionMark) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const position = yield* chainPosition(action);
+        yield* at("position");
+        if (position._tag !== "Free") return position;
+        const now = yield* Clock.currentTimeMillis;
+        const { account, scope, session, after, tool, fingerprint, repeatOf } = action;
+        yield* sql`INSERT INTO claim (id, account, scope, tool, operation, effect, repeat_of, origin, class, route, weight, requests, class_start, day_start, state, created_at, dispatched_at, attempt)
+          VALUES (${id}, ${account}, ${scope}, ${tool}, ${tool}, 'write', ${repeatOf ?? null}, ${origin}, '', '', 1, 1, 0, 0, 'dispatched', ${now}, ${now}, ${encodeAttempt(pending)})`;
+        yield* sql`INSERT INTO author_action (claim, session, after, fingerprint, capture, disposition) VALUES (${id}, ${session}, ${after}, ${fingerprint}, ${capture}, 'pending')`;
+        for (const entity of scopedFences(invalidates)) yield* sql`INSERT INTO invalidation (claim, entity) VALUES (${id}, ${entity})`;
+        yield* bumpFences(id, account);
+        return position;
+      }),
+    );
+
+  const captureEnded = ({ account, scope }: SessionOwner, id: string, disposition: CaptureDisposition) =>
+    Effect.asVoid(sql`UPDATE author_action SET disposition = ${disposition} WHERE claim = ${id} AND disposition = 'pending' AND session IN (SELECT id FROM author_session WHERE account = ${account} AND scope = ${scope})`);
+
+  return { openSession, endSession, chainPosition, receiptOf, markAction, captureEnded, admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, accountsOf, attemptsOf, writtenTools, writesOf, renewedAt, coolDown, cooled, longestCooldown, cooldownAfter, takeOver, passedOn, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

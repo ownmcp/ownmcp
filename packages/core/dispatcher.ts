@@ -2,7 +2,7 @@ import { splitControls } from "@ownmcp/contracts/controls";
 import { CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { Attribution, Observation, RowAttribution } from "@ownmcp/contracts/result";
 import type { Period } from "@ownmcp/contracts/settings";
-import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Layer, Option, Result, Schema } from "effect";
+import { Cause, Clock, Context, DateTime, Deferred, Duration, Effect, Exit, Layer, Option, Result, Schedule as Pace, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { SqlError } from "effect/sql";
 import {
@@ -37,7 +37,7 @@ import {
 import { type Authorities, authorize, type Effect as Access, Expired, type Fenced, grantDenied, type GrantDenied, isWrite as grantsWrite, type Scope, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import { spentClasses, type ToolSummary } from "@ownmcp/format/summary";
-import { type Admission, type Admitted, type Budget, type Claim, type CoolingDown, type HistoryResult, type Journal, type Keys, type LimitsGone, NotDispatchable, type Occurrence, type RoleReservation, type Settlement, type SpentClasses } from "./journal.ts";
+import { type ActionMark, type ActionReceipt, type Admission, Admitted, type Budget, type CaptureDisposition, type Claim, type CoolingDown, type HistoryResult, type Journal, type Keys, type LimitsGone, type NamedAction, NotDispatchable, type Occurrence, type Position, type RoleReservation, type Settlement, type SpentClasses } from "./journal.ts";
 import { admitTask, type Balances } from "./limits.ts";
 import { type Answer, type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule, scopeFenceOf } from "./mirror-answers.ts";
 import { MirrorPages, type Paged, type PageFill, type PageRule } from "./mirror-pages.ts";
@@ -397,6 +397,24 @@ type BoundTools<Tools extends ToolDefinition> = NoInfer<Bindings<Tools>> & { rea
 
 export type DispatcherOf = <Tools extends ToolDefinition>(bindings: BoundTools<Tools>) => Dispatcher;
 
+const rightsOf = (session: Session) => {
+  const holds = (current: Authorities, tool: string, effect: Access) => {
+    if (scopeOf(current.principal) !== session.scope) return false;
+    const verdict = authorize(current, { tool, account: session.account });
+    return Result.isSuccess(verdict) && (effect === "read" || grantsWrite(verdict.success));
+  };
+
+  const checked = (current: Authorities, tool: string, effect: Access): Effect.Effect<void, Withdrawn> => (holds(current, tool, effect) ? Effect.void : Effect.fail(new Withdrawn()));
+
+  const verified = (tool: string, effect: Access, rights = session.authorities): Effect.Effect<void, ToolResultError> =>
+    Effect.mapError(rights((current) => checked(current, tool, effect)), (error) => (error._tag === "Expired" ? storeLocked : grantDenied));
+
+  const fenced = <A, E, R>(tool: string, effect: Access, work: (notAfter: number) => Effect.Effect<A, E, R>) =>
+    session.authorities((current, notAfter) => Effect.andThen(checked(current, tool, effect), work(notAfter))).pipe(Effect.catchTag("GrantDenied", () => Effect.fail(new Withdrawn())));
+
+  return { verified, fenced };
+};
+
 const declaredIn =
   ({ classes, routes }: Limits) =>
   (keys: Keys) =>
@@ -474,22 +492,10 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
       roles: reservationsOf(binding),
     });
 
-    const holds = (current: Authorities, tool: string, effect: Access) => {
-      if (scopeOf(current.principal) !== session.scope) return false;
-      const verdict = authorize(current, { tool, account: session.account });
-      return Result.isSuccess(verdict) && (effect === "read" || grantsWrite(verdict.success));
-    };
-
-    const checked = (current: Authorities, tool: string, effect: Access): Effect.Effect<void, Withdrawn> => (holds(current, tool, effect) ? Effect.void : Effect.fail(new Withdrawn()));
-
-    const verified = (tool: string, effect: Access, rights = session.authorities): Effect.Effect<void, ToolResultError> =>
-      Effect.mapError(rights((current) => checked(current, tool, effect)), (error) => (error._tag === "Expired" ? storeLocked : grantDenied));
+    const { verified, fenced } = rightsOf(session);
 
     const withheld = (claim: string | undefined, refused: Effect.Effect<never, ToolResultError>) =>
       claim === undefined ? refused : Effect.flatMap(Effect.orElseSucceed(journal.find(claim), () => undefined), (found) => (provedUnchanged(found) ? refused : Effect.fail(outcomeUnknown)));
-
-    const fenced = <A, E, R>(tool: string, effect: Access, work: (notAfter: number) => Effect.Effect<A, E, R>) =>
-      session.authorities((current, notAfter) => Effect.andThen(checked(current, tool, effect), work(notAfter))).pipe(Effect.catchTag("GrantDenied", () => Effect.fail(new Withdrawn())));
 
     const accepted = <A, E extends { readonly _tag: string }, R>(tool: string, effect: Access, claiming: Effect.Effect<A, E, R>) =>
       sorted(fenced(tool, effect, () => claiming).pipe(Effect.catchTag("Expired", () => Effect.fail(new Stalled()))));
@@ -813,3 +819,88 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
 
 export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, settings: Settings, bindings: BoundTools<Tools>, session: Session) =>
   Effect.map(makeSession(journal, settings, session), (dispatcherOf) => dispatcherOf<Tools>(bindings));
+
+export type { ActionReceipt, CaptureDisposition, Position, Settlement };
+
+export type AuthorAction = Pick<NamedAction, "session" | "after" | "tool" | "repeatOf"> & { readonly command: Schema.JsonObject };
+
+export type AuthorStep<R = never> = ActionMark & { readonly send: (notAfter: number) => Effect.Effect<Settlement, never, R | Admitted> };
+
+export type Acted = Exclude<Position, { readonly _tag: "Free" }> | { readonly _tag: "Won"; readonly receipt: ActionReceipt };
+
+const whileLocked = <A, E extends { readonly _tag: string }, R>(work: Effect.Effect<A, E, R>) =>
+  Effect.retry(work, { while: (error) => error instanceof SqlError.SqlError && error.reason._tag === "LockTimeoutError", times: 200, schedule: Pace.spaced(Duration.millis(10)) });
+
+const neverSent: Settlement = { outcome: "rejected", retry: "as_is" };
+
+export const makeAuthorChain = (journal: Journal, session: Session) =>
+  Effect.gen(function* () {
+    const digest = yield* Digest.Digest;
+    const { verified, fenced } = rightsOf(session);
+    const whileOpen: WhileOpen = session.whileOpen ?? ((work) => work);
+    const unmarked = session.unmarked ?? Effect.void;
+    const { account, scope } = session;
+
+    const permitted = <A, E, R>(tool: string, work: (notAfter: number) => Effect.Effect<A, E, R>) =>
+      fenced(tool, "write", work).pipe(
+        Effect.catchTag("Withdrawn", () => Effect.fail(grantDenied)),
+        Effect.catchTag("Expired", () => Effect.fail(storeLocked)),
+      );
+
+    const named = ({ command, ...action }: AuthorAction) =>
+      Effect.map(identityOf({ session: action.session, tool: action.tool, command }).pipe(Effect.provideService(Digest.Digest, digest)), (fingerprint): NamedAction => ({ ...action, account, scope, fingerprint }));
+
+    const recorded = (id: string, settlement: Settlement) =>
+      Effect.catch(whileLocked(journal.settle(id, settlement, "outcomeUnknown")), () => Effect.andThen(Effect.logError("The journal could not store the outcome of an action, so it stays unknown."), Effect.fail(outcomeUnknown)));
+
+    const dispatch = <R = never>(action: AuthorAction, { send, ...mark }: AuthorStep<R>) =>
+      Effect.gen(function* () {
+        const claim = yield* named(action);
+        const id = crypto.randomUUID();
+        let marking = false;
+
+        const own = Effect.mapError(journal.receiptOf(action.session, id), () => outcomeUnknown);
+
+        const reconciled = (cause: Cause.Cause<SqlError.SqlError>) =>
+          Effect.flatMap(own, (receipt): Effect.Effect<undefined, SqlError.SqlError | typeof outcomeUnknown> => (receipt === undefined ? Effect.failCause(cause) : Effect.as(recorded(id, neverSent), undefined)));
+
+        const handed = (notAfter: number) =>
+          Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              marking = true;
+              const position = yield* Effect.catchCause(whileLocked(journal.markAction(id, claim, mark)), reconciled);
+              if (position?._tag !== "Free") return position;
+              let started = false;
+              const sending = Effect.suspend(() => {
+                started = true;
+                return Effect.provideService(send(notAfter), Admitted, { claim: id, account });
+              });
+              const exit = yield* Effect.exit(restore(sending));
+              yield* recorded(id, Exit.isSuccess(exit) ? exit.value : started ? { outcome: "maybe_committed" } : neverSent);
+              if (Exit.isFailure(exit) && Cause.hasDies(exit.cause)) yield* Effect.logError("An action ended with a defect after its dispatch, so its outcome stays unknown.");
+              return undefined;
+            }),
+          );
+
+        const work = (notAfter: number) => Effect.flatMap(Effect.mapError(whileOpen(Effect.andThen(unmarked, Effect.result(handed(notAfter)))), catalogErrorOf), Effect.fromResult);
+        const ran = yield* Effect.result(permitted(action.tool, work));
+        if (Result.isSuccess(ran) && ran.success !== undefined) return ran.success;
+        const failed = Result.isFailure(ran) ? ran.failure : outcomeUnknown;
+        if (!marking) return yield* Effect.fail(failed);
+        const receipt = yield* own;
+        if (receipt === undefined) return yield* Effect.fail(failed);
+        if (receipt.attempt.state === "pending") return yield* Effect.fail(outcomeUnknown);
+        yield* Effect.mapError(verified(action.tool, "write", session.afterSend), () => outcomeUnknown);
+        return { _tag: "Won", receipt } satisfies Acted;
+      });
+
+    return {
+      open: (tool: string) => permitted(tool, () => journal.openSession(session)),
+      end: (tool: string, id: string) => permitted(tool, () => journal.endSession(session, id)),
+      lookup: (action: AuthorAction) => Effect.flatMap(named(action), (claim) => permitted(action.tool, () => journal.chainPosition(claim))),
+      dispatch,
+      captureEnded: (receipt: string, disposition: CaptureDisposition) => journal.captureEnded(session, receipt, disposition),
+    };
+  });
+
+export type AuthorChain = Effect.Success<ReturnType<typeof makeAuthorChain>>;
