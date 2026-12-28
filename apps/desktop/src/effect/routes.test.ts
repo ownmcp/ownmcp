@@ -41,6 +41,7 @@ describe("an ownmcp link", () => {
   test("opens a section, an integration, and a tool of the device catalog with its query as written", () => {
     const installed = ({ integration, name }: ToolLink) => integration === "mail" && name === "send";
     expect(linkPath("ownmcp://settings", noListedTools)).toBe("/settings");
+    expect(linkPath("ownmcp://settings/", noListedTools)).toBe("/settings");
     expect(linkPath("ownmcp://settings/storage", noListedTools)).toBe("/settings/storage");
     expect(linkPath("ownmcp://settings/storage?x=1", noListedTools)).toBeUndefined();
     expect(linkPath("ownmcp://integration/mail", noListedTools)).toBe("/integration/mail");
@@ -77,7 +78,9 @@ describe("an ownmcp link", () => {
       "ownmcp://tool/mail/send?to=%FF",
       "ownmcp://tool/mail/send?%E0%A4%A=1",
       "ownmcp://tool/mail/send?=1",
-      "ownmcp://settings/",
+      "ownmcp://settings//",
+      "ownmcp://settings/storage/",
+      "ownmcp://settings/?x=1",
     ])
       expect(linkPath(link, installed)).toBeUndefined();
   });
