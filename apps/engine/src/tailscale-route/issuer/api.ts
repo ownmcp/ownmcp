@@ -6,7 +6,6 @@ import type { Access, OtherRoutes } from "../routes.ts";
 import { asJson, asPage, badRequest, closed, notOwner, type Render, tooMany } from "./answers.ts";
 import { authorizeWith } from "./authorize.ts";
 import { bindingOf, loginOf, RouteOwner } from "./binding.ts";
-import { makeCodes } from "./codes.ts";
 import { documentsOf, oauthPaths } from "./discovery.ts";
 import { IssuerStore, type IssuerUnavailable } from "./issuer.ts";
 import { type LimitKey, makeLimiter } from "./limiter.ts";
@@ -45,10 +44,9 @@ export const openSignIn = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const binding = bindingOf(yield* RouteOwner);
   const limit = yield* makeLimiter;
-  const codes = makeCodes(random);
-  const token = yield* makeToken(issuer, binding, codes, random);
+  const token = makeToken(issuer, binding, random);
   const revoke = revokeWith(issuer, binding);
-  const authorize = authorizeWith(issuer, binding, codes);
+  const authorize = authorizeWith(issuer, binding, random);
   yield* Effect.exit(issuer.provisioned);
   yield* Effect.exit(issuer.bind(binding));
 
@@ -92,5 +90,5 @@ export const openSignIn = Effect.gen(function* () {
       yield* router.add("*", oauthPaths.revoke, ofOwner("owner", "POST", asJson, parsed(revoke)));
     });
 
-  return { access: { verify, isCurrent: issuer.isCurrent }, routes } satisfies SignIn;
+  return { access: { verify, standingOf: issuer.standingOf, onEnd: issuer.onEnd }, routes } satisfies SignIn;
 });

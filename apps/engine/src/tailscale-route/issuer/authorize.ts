@@ -2,11 +2,11 @@ import { Effect, Option } from "effect";
 import { HttpServerResponse } from "effect/http";
 import { scope } from "../checks.ts";
 import { asPage, unknownCallback, unknownClient } from "./answers.ts";
-import type { Codes } from "./codes.ts";
 import type { Issuer } from "./issuer.ts";
 import { isRepeated, namesResource, scopesOf, valueOf } from "./parameters.ts";
 import { isRegistered } from "./redirects.ts";
 import type { OwnerBinding } from "./rows.ts";
+import type { Random } from "./secrets.ts";
 
 const challengeShape = /^[A-Za-z0-9_-]{43}$/;
 
@@ -19,7 +19,7 @@ const errorOf = (parameters: URLSearchParams, resource: string) => {
   return scopesOf(parameters).includes(scope) ? undefined : "invalid_scope";
 };
 
-export const authorizeWith = (issuer: Issuer, binding: OwnerBinding, codes: Codes) => (parameters: URLSearchParams) =>
+export const authorizeWith = (issuer: Issuer, binding: OwnerBinding, random: Random) => (parameters: URLSearchParams) =>
   Effect.gen(function* () {
     const held = yield* issuer.usable({ issuer: binding.issuer, clientId: valueOf(parameters, "client_id") ?? "" });
     if (Option.isNone(held)) return asPage(unknownClient);
@@ -34,5 +34,5 @@ export const authorizeWith = (issuer: Issuer, binding: OwnerBinding, codes: Code
     const error = errorOf(parameters, binding.resource);
     if (error !== undefined) return returned({ error });
     const challenge = valueOf(parameters, "code_challenge") ?? "";
-    return returned({ code: yield* codes.issue({ registration, generation, family, proof: { redirect, challenge } }) });
+    return returned({ code: yield* issuer.codes.issue({ registration, generation, family, proof: { redirect, challenge } }, random) });
   });

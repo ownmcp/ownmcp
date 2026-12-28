@@ -22,7 +22,7 @@ import { heldInstallation } from "./clients/installation.ts";
 import { layerClientConfigurator } from "./clients/layer.ts";
 import { callEngine } from "./cli.ts";
 import { layerConnects } from "./connect.ts";
-import { Broken, daemonWith, type MirrorPlace, type OwnInstallation, stores } from "./daemon.ts";
+import { Broken, daemonWith, type MirrorPlace, type OwnInstallation, type RouteDriver, stores } from "./daemon.ts";
 import { layerDeviceActivity } from "./device-activity.ts";
 import { AccountLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { dataDirectory, type Endpoint } from "./endpoint.ts";
@@ -165,10 +165,10 @@ export const platformOf = (place: MirrorPlace, installation: OwnInstallation, en
 export const fencedDaemon = (
   toolbox: ProductToolbox,
   place: MirrorPlace,
-  options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment; readonly recipes?: RecipeSource; readonly follow?: RecipeFollower } = {},
+  options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment; readonly recipes?: RecipeSource; readonly follow?: RecipeFollower; readonly route?: RouteDriver } = {},
 ) =>
   Effect.flatMap(heldInstallation(place.installation), (installation) =>
-    daemonWith(withPlatformTools(toolbox), installation, options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, installation, options.enrolment ?? registered(place.installation, options.recipes), options.follow)),
+    daemonWith(withPlatformTools(toolbox), installation, options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, installation, options.enrolment ?? registered(place.installation, options.recipes), options.follow), options.route),
   ).pipe(Effect.provide(options.daemonLayer ?? Layer.empty));
 
 const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands, recipes?: RecipeSource) =>

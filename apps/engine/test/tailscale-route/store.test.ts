@@ -177,7 +177,7 @@ describe("the first start and a lost store", () => {
       verify: await refusalOf(run(Effect.result(issuer.verify(accessOf("A"))))),
       switchOn: await refusalOf(run(Effect.result(issuer.provisioned))),
     };
-    expect({ ...asked, current: issuer.isCurrent(bearer), database: fs.existsSync(registrationsFile(root)), lines: logs.length, told: logs[0]?.includes("StoreMissing") }).toEqual({ list: "StoreMissing", verify: "StoreMissing", switchOn: "StoreMissing", current: false, database: false, lines: 1, told: true });
+    expect({ ...asked, standing: issuer.standingOf(bearer), database: fs.existsSync(registrationsFile(root)), lines: logs.length, told: logs[0]?.includes("StoreMissing") }).toEqual({ list: "StoreMissing", verify: "StoreMissing", switchOn: "StoreMissing", standing: "unknown", database: false, lines: 1, told: true });
   });
 
   const losses = {
@@ -220,7 +220,7 @@ describe("one step for the store and its memory", () => {
     const { issuer, open, run, watch } = await issuerAt(rootOf(), { executed: (_, statement) => void (statement === "COMMIT" && fiber?.interruptUnsafe()) });
     await open("A");
     const bearer = Option.getOrThrow(await run(issuer.verify(accessOf("A"))));
-    const route = await openRoute({ verify: () => Effect.succeed(bearer), isCurrent: issuer.isCurrent });
+    const route = await openRoute({ verify: () => Effect.succeed(bearer), standingOf: issuer.standingOf });
     await watch(() => Effect.promise(() => route.endListens("A")));
     const listening = await listen(route);
     const revoking = Effect.withFiber<unknown, unknown>((self) => {
@@ -229,7 +229,7 @@ describe("one step for the store and its memory", () => {
     });
     const exit = await Effect.runPromiseExit(revoking);
     fiber = undefined;
-    expect({ interrupted: Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause), current: issuer.isCurrent(bearer) }).toEqual({ interrupted: true, current: false });
+    expect({ interrupted: Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause), standing: issuer.standingOf(bearer) }).toEqual({ interrupted: true, standing: "ended" });
     await listening.ended();
   });
 
@@ -269,9 +269,9 @@ describe("one step for the store and its memory", () => {
     const bearer = Option.getOrThrow(await run(issuer.verify(accessOf("B"))));
     isBroken = true;
     await run(issuer.close(registrations.A));
-    const during = { current: issuer.isCurrent(bearer), verify: Result.isFailure(await run(Effect.result(issuer.verify(accessOf("B"))))), list: Result.isFailure(await run(Effect.result(issuer.registered))) };
+    const during = { standing: issuer.standingOf(bearer), verify: Result.isFailure(await run(Effect.result(issuer.verify(accessOf("B"))))), list: Result.isFailure(await run(Effect.result(issuer.registered))) };
     isBroken = false;
-    expect({ during, after: [await passes(accessOf("B")), issuer.isCurrent(bearer), await passes(accessOf("A"))] }).toEqual({ during: { current: false, verify: true, list: true }, after: [true, true, false] });
+    expect({ during, after: [await passes(accessOf("B")), issuer.standingOf(bearer), await passes(accessOf("A"))] }).toEqual({ during: { standing: "unknown", verify: true, list: true }, after: [true, "current", false] });
   });
 
   test("the revocation of one of two access tokens refuses the call whose body is held back, and the call of the other goes on", async () => {
@@ -288,7 +288,7 @@ describe("one step for the store and its memory", () => {
           Effect.flatMap(Option.match({ onNone: () => Effect.fail(unauthorized(origin)), onSome: Effect.succeed })),
           Effect.tap(() => Effect.sync(() => void (seen += 1))),
         ),
-      isCurrent: issuer.isCurrent,
+      standingOf: issuer.standingOf,
     });
     const held = (token: string) => raw(route, "tools/call", { name: "quick", arguments: {} }, { token }, 1);
     const [first, second] = [await held(accessOf("A")), await held(accessOf("A", 1))];
@@ -501,9 +501,9 @@ describe("the owner of this process", () => {
       recording: Option.getOrThrow(await run(issuer.turn(registrations.A, { recording: true }))).rights?.recording,
       removed: Option.isSome(await run(issuer.remove(registrations.B))),
     };
-    expect({ answered, current: issuer.isCurrent(bearer), own }).toEqual({ answered: requests.map(() => false), current: false, own: { list: 2, grant: "off", recording: true, removed: true } });
+    expect({ answered, standing: issuer.standingOf(bearer), own }).toEqual({ answered: requests.map(() => false), standing: "unknown", own: { list: 2, grant: "off", recording: true, removed: true } });
     await bind();
-    expect([issuer.isCurrent(bearer), await passes(accessOf("A"))]).toEqual([true, true]);
+    expect([issuer.standingOf(bearer), await passes(accessOf("A"))]).toEqual(["current", true]);
   });
 
   test("leaves no bearer current when the write of another one fails, until one is compared", async () => {
@@ -513,9 +513,9 @@ describe("the owner of this process", () => {
     const bearer = Option.getOrThrow(await run(issuer.verify(accessOf("A"))));
     lose = "before";
     await expect(bind(other)).rejects.toBeInstanceOf(IssuerUnavailable);
-    const during = { current: issuer.isCurrent(bearer), verify: Result.isSuccess(await run(Effect.result(issuer.verify(accessOf("A"))))) };
+    const during = { standing: issuer.standingOf(bearer), verify: Result.isSuccess(await run(Effect.result(issuer.verify(accessOf("A"))))) };
     lose = undefined;
-    expect({ during, changed: await bind(), after: issuer.isCurrent(bearer) }).toEqual({ during: { current: false, verify: false }, changed: false, after: true });
+    expect({ during, changed: await bind(), after: issuer.standingOf(bearer) }).toEqual({ during: { standing: "unknown", verify: false }, changed: false, after: "current" });
   });
 });
 

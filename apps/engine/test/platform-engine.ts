@@ -20,7 +20,7 @@ import { Clock, Context, Duration, Effect, Fiber, Layer, Logger, Option, PubSub,
 import { Reactivity } from "effect/reactivity";
 import { AccountRegistry, AccountSource, type Enrolled, type Integration, type Known, Recipes, unreadRegistry } from "../src/accounts.ts";
 import { Candidates, layerCandidates } from "../src/candidates.ts";
-import { type MirrorPlace, type Stores, stores } from "../src/daemon.ts";
+import { type MirrorPlace, type RouteDriver, type Stores, stores } from "../src/daemon.ts";
 import { mirrorLayout } from "../src/mirror-layout.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
@@ -227,7 +227,7 @@ export const withSettings = <A, E>(root: string, use: (stores: SettingStores) =>
 
 export const testEndpoint = (directory: string): Endpoint => (process.platform === "win32" ? pipeOf(`ownmcp-test-${crypto.randomUUID()}`, currentUserSid()) : socketIn(directory));
 
-export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment, clock?: Clock.Clock, follow?: RecipeFollower, instead?: ShellControl) => {
+export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment, clock?: Clock.Clock, follow?: RecipeFollower, instead?: ShellControl, route?: RouteDriver, toolbox = productToolbox) => {
   servesFrom(target, place.installation);
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const logs: Array<string> = [];
@@ -237,7 +237,7 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
     Effect.scoped(
       Effect.gen(function* () {
         const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => announced.resolve() });
-        const served = fencedDaemon(productToolbox, place, { target, ...(wait === undefined ? {} : { wait }), ...(enrolment === undefined ? {} : { enrolment }), ...(follow === undefined ? {} : { follow }) }).pipe(
+        const served = fencedDaemon(toolbox, place, { target, ...(wait === undefined ? {} : { wait }), ...(enrolment === undefined ? {} : { enrolment }), ...(follow === undefined ? {} : { follow }), ...(route === undefined ? {} : { route }) }).pipe(
           Effect.provideService(SupervisorChannel, channel),
           Effect.provideService(ShellControl, instead ?? shell),
           Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), logger)),
