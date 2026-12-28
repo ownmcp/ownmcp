@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Clock, Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, type Schema, Scope, SubscriptionRef } from "effect";
+import { recipeSource } from "../../../../fixtures/site/ports.ts";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { AccountId, Operation } from "../../../../fixtures/site/state.ts";
 import { holdersOf, processTable } from "../../../../packages/browser/processes.ts";
@@ -130,7 +131,7 @@ const subject = (person: string) => atEach({ _tag: "Subject", subject: person })
 
 const enrolledAs = (account: string, person: string): Enrolled => ({ account, integration, connection: 1, paused: false, bindings: origins.map((origin) => ({ origin, subject: person })), folder: account });
 
-const recipeText = readFileSync(path.join(import.meta.dir, "..", "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8");
+const recipeText = recipeSource("recipe");
 
 const probedAt = (probe: string) =>
   Result.getOrThrow(
