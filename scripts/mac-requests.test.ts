@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
-import { retry } from "./acquisition.ts";
+import { acquisitionFailure, retry } from "./acquisition.ts";
 import { field, type Get } from "./github.ts";
 import { decide, macosTests, readCommits } from "./main-packages.ts";
 import { ci, dependencyReview, packages, platform, report } from "./required.ts";
@@ -24,6 +24,9 @@ const leaves = (conclusion: string): Step => ["Leave the test to the first Mac",
 const tester = (name: string, conclusion = "success", started = after): Listed => ({ name, conclusion, started, steps: [setUp, leaves("success"), ["Run actions/checkout", "success"], ["Test the shell", conclusion], ["Record the tested candidate", "success"], done] });
 const left = (name: string, record = "skipped", leave = leaves("failure")): Listed => ({ name, conclusion: "failure", started: after, steps: [setUp, leave, ["Run actions/checkout", "skipped"], ["Test the shell", "skipped"], ["Record the tested candidate", record], done] });
 const lost = (name: string): Listed => ({ name, conclusion: "cancelled", started: attemptStart, steps: [] });
+type Noted = Listed & { readonly notes?: readonly string[] };
+const lostBefore = (name: string): Noted => ({ ...lost(name), completed: before, notes: [] });
+const stopped = (name: string): Noted => ({ ...lost(name), notes: ["The run was canceled by @stickerdaniel."] });
 
 const succeeded = (names: readonly string[]): readonly Listed[] => names.map((name) => ({ name, conclusion: "success", started: before }));
 const besides: readonly Listed[] = ["platform", "platform 2", "platform 3"].map((call) => ({ name: `${call} / check ubuntu-latest`, conclusion: "skipped" }));
@@ -116,14 +119,16 @@ describe("the verdict on a train that asked for several Macs", () => {
 });
 
 describe("the retry of a train that asked for several Macs", () => {
-  const retried = async (requests: readonly Listed[], others = succeeded(["tested tree"])) => {
+  const retried = async (requests: readonly Noted[], others: readonly Noted[] = succeeded(["tested tree"])) => {
     const run = "repos/ownmcp/ownmcp/actions/runs/7";
+    const jobs: readonly Noted[] = [...others, ...requests, ...besides];
     const answers: Readonly<Record<string, unknown>> = {
       [run]: { id: 7, name: "platform", status: "completed", run_attempt: 2, event: "pull_request", head_sha: "a", head_repository: { full_name: "ownmcp/ownmcp" }, pull_requests: [{ head: { sha: "a" } }] },
-      [`${run}/attempts/2/jobs?per_page=100`]: jobsPage([...others, ...requests, ...besides]),
+      [`${run}/attempts/2/jobs?per_page=100`]: jobsPage(jobs),
     };
     const get: Get = async (url) => {
-      if (/^repos\/ownmcp\/ownmcp\/check-runs\/\d+\/annotations\?per_page=100$/u.test(url)) return { body: [{ annotation_level: "failure", message: "The job was not acquired by Runner of type hosted even after multiple attempts" }], next: undefined };
+      const check = /^repos\/ownmcp\/ownmcp\/check-runs\/(\d+)\/annotations\?per_page=100$/u.exec(url)?.[1];
+      if (check !== undefined) return { body: (jobs[Number(check) - 1]?.notes ?? [acquisitionFailure]).map((message) => ({ annotation_level: "failure", message })), next: undefined };
       if (!(url in answers)) throw new Error(`unexpected request ${url}`);
       return { body: answers[url], next: undefined };
     };
@@ -133,14 +138,29 @@ describe("the retry of a train that asked for several Macs", () => {
   };
   const again = ["repos/ownmcp/ownmcp/actions/runs/7/rerun-failed-jobs"];
 
-  test.each<[string, readonly Listed[], readonly string[]]>([
+  test.each<[string, readonly Noted[], readonly string[]]>([
     ["asks again when GitHub had no Mac", [lost(first), lost(second), lost(third)], again],
     ["leaves the lost Macs alone beside a green test of an earlier attempt", [tester(first, "success", before), lost(second), lost(third)], []],
     ["leaves the lost Macs alone beside a green test", [tester(first), lost(second), lost(third)], []],
     ["leaves a red test alone", [tester(first, "failure"), lost(second), lost(third)], []],
     ["leaves the Macs alone that left the test", [tester(first), left(second), lost(third)], []],
+    ["asks again when a second try of one Mac is lost beside the first results of the others", [lost(first), left(second), lostBefore(third)], again],
+    ["asks again when a second try of one Mac is lost and the others had left", [lost(first), left(second), left(third)], again],
+    ["leaves a red test alone beside a Mac that left and a lost one", [tester(first, "failure"), left(second), lost(third)], []],
+    ["leaves a broken-off test alone beside a Mac that left and a lost one", [tester(first, "cancelled"), left(second), lost(third)], []],
+    ["leaves the Macs alone when all of them left", [left(first), left(second), left(third)], []],
+    ["leaves the Macs alone when none was lost in this try", [left(first), lostBefore(second), lostBefore(third)], []],
+    ["leaves a Mac alone that a person stopped beside a lost one", [lost(first), left(second), stopped(third)], []],
   ])("%s", async (_, requests, expected) => {
     expect(await retried(requests)).toEqual([...expected]);
+  });
+
+  test.each<[string, Noted]>([
+    ["red", { name: "platform / check ubuntu-latest", conclusion: "failure" }],
+    ["stopped by a person", stopped("platform / check ubuntu-latest")],
+    ["lost in an earlier try", lostBefore("platform / check ubuntu-latest")],
+  ])("leaves the lost Mac alone beside a Linux job that was %s", async (_, job) => {
+    expect(await retried([lost(first), left(second), left(third)], [job])).toEqual([]);
   });
 
   test("asks again for another lost job beside a green test", async () => {

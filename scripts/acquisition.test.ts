@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { retry, retryAll, runOf, type Verdict } from "./acquisition.ts";
+import { acquisitionFailure, retry, retryAll, runOf, type Verdict } from "./acquisition.ts";
 import { field, type Get } from "./github.ts";
 
 const annotation = (sha: string, annotation_level: string, message: string) => ({ path: ".github", blob_href: `https://github.com/ownmcp/ownmcp/blob/${sha}/.github`, start_line: 1, start_column: null, end_line: 1, end_column: null, annotation_level, title: "", message, raw_details: "" });
@@ -189,6 +189,46 @@ describe("the look at the nightly run after another run", () => {
 
   test("leaves a nightly run alone that is red", async () => {
     expect(await after(7, "success", { lost: false })).toEqual({ posted: [], verdicts: [[7, "kept"], [nightly, "kept"]] });
+  });
+});
+
+describe("the retry of run 52249355556, whose Mac test was red and then lost its Mac", () => {
+  const id = 52249355556;
+  const notes: Readonly<Record<number, readonly string[]>> = {
+    161576946006: [acquisitionFailure, capacity],
+    161576946121: ["Process completed with exit code 1.", capacity],
+    161576946341: ["Process completed with exit code 1.", "The job platform / platform macos-latest has the test.", capacity],
+    161589006647: [acquisitionFailure, capacity],
+    161589008205: [],
+    161589008774: [],
+  };
+
+  const retried = async (attempt: 1 | 2, stoppedNow?: number) => {
+    const { jobs }: { readonly jobs: readonly { readonly id: number; readonly started_at: string; readonly completed_at: string }[] } = await Bun.file(new URL(`fixtures/lost-macs/attempt-${attempt}.json`, import.meta.url)).json();
+    const listed = jobs.map((job) => (job.id === stoppedNow ? { ...job, completed_at: "2026-12-28T08:10:00Z" } : job));
+    const posted: string[] = [];
+    const get: Get = async (url) => {
+      if (url === `repos/ownmcp/ownmcp/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`) return { body: { total_count: listed.length, jobs: listed }, next: undefined };
+      if (url === `repos/ownmcp/ownmcp/actions/runs/${id}`) return { body: { id, name: "platform", status: "completed", run_attempt: attempt, event: "pull_request", head_sha: head, head_repository: { full_name: "ownmcp/ownmcp" }, pull_requests: [{ head: { sha: head } }] }, next: undefined };
+      const check = Number(/^repos\/ownmcp\/ownmcp\/check-runs\/(\d+)\/annotations\?per_page=100$/u.exec(url)?.[1]);
+      const messages = check === stoppedNow ? ["The run was canceled by @stickerdaniel."] : notes[check];
+      if (messages === undefined) throw new Error(`unexpected request ${url}`);
+      return { body: messages.map((message) => ({ message })), next: undefined };
+    };
+    const verdict = await retry({ get, post: async (url) => posted.push(url), repo: "ownmcp/ownmcp", run: { id, attempt } });
+    return { posted, verdict };
+  };
+
+  test("leaves the first attempt alone, which has a red test", async () => {
+    expect(await retried(1)).toEqual({ posted: [], verdict: "kept" });
+  });
+
+  test("starts the second attempt again, which has no test", async () => {
+    expect(await retried(2)).toEqual({ posted: rerun(id), verdict: "rerun" });
+  });
+
+  test("leaves the second attempt alone when a person stopped one of its Macs", async () => {
+    expect(await retried(2, 161589008774)).toEqual({ posted: [], verdict: "kept" });
   });
 });
 
