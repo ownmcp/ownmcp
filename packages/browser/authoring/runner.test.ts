@@ -425,13 +425,13 @@ describe.concurrent("a changing action", () => {
               const again = yield* runner()(changing.click(cut.own));
               const calls = [...browser.calls];
               const attempt = yield* journal.receiptOf(cut.own, again.id);
-              return { id: again.id, again: brief(again), attempt: attempt?.attempt, calls, next: brief(yield* told(runner()(changing.press(again.id)))) };
+              return { id: again.id, step: again.next, again: brief(again), attempt: attempt?.attempt, calls, next: brief(yield* told(runner()(changing.press(again.id)))) };
             }),
           cut.own,
         ),
       ),
     );
-    expect(later).toEqual({ id: idOf(cut.again), again: ["OutcomeUnknown", "unknown", "complete"], attempt: { state: "maybe_committed", retry: "check_first" }, calls: [], next: ["delivered", "sent", "complete"] });
+    expect(later).toEqual({ id: idOf(cut.again), step: { kind: "check_outcome", after: idOf(cut.again) }, again: ["OutcomeUnknown", "unknown", "complete"], attempt: { state: "maybe_committed", retry: "check_first" }, calls: [], next: ["delivered", "sent", "complete"] });
   });
 
   test("whose caller goes away during the send keeps its recording, reads unknown and is not sent again", async () => {

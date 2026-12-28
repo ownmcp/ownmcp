@@ -163,6 +163,7 @@ const attemptOf = ({ attempt }: ActionReceipt): SeenAttempt => {
 
 const nextAfter = ({ outcome, change }: SeenAttempt, after: string): AuthorNext => {
   if (outcome === "running") return { kind: "look_then_open_session" };
+  if (outcome === "OutcomeUnknown") return { kind: "check_outcome", after };
   if (outcome === "delivered" && change !== "closed") return { kind: "continue", after };
   if (outcome === "navigated") return { kind: "continue", after };
   return { kind: "look_first", after };
