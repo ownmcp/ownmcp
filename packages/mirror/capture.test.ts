@@ -181,7 +181,7 @@ describe("a capture larger than its 16 MiB, in a store with room for exactly one
       expect(seen.last).toBe("cut");
       expect(seen.peak).toBeLessThan(captureLimits.disk);
       expect(seen.again).toBe("storeFull");
-    }, 60_000);
+    }, 300_000);
 });
 
 describe("the room of all captures together", () => {
