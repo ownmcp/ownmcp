@@ -474,13 +474,21 @@ describe("an author action in Chrome", () => {
         yield* page.evaluate(`document.body.innerHTML = ${html}; 1`);
         return yield* desk(({ act }) =>
           Effect.gen(function* () {
-            const { structure } = yield* act({ action: "snapshot" });
-            return { cut: structure?.cut, size: (structure?.elements.length ?? 0) <= 1500, first: structure?.elements.some(({ name }) => name === first), alive: yield* other.evaluate("1 + 1"), connected: Object.keys(Object(yield* browser.call("Browser.getVersion"))).length > 0 };
+            const looked = yield* told(act({ action: "snapshot" }));
+            const structure = "structure" in looked ? looked.structure : undefined;
+            return {
+              looked: brief(looked),
+              cut: structure?.cut,
+              size: (structure?.elements.length ?? 0) <= 1500,
+              first: structure?.elements.some(({ name }) => name === first),
+              alive: yield* Effect.isSuccess(other.evaluate("1 + 1")),
+              connected: yield* Effect.isSuccess(browser.call("Browser.getVersion")),
+            };
           }),
         );
       }),
     );
-    expect(seen).toEqual({ cut: true, size: true, first: true, alive: 2, connected: true });
+    expect(seen).toEqual({ looked: ["observed", "sent", "complete"], cut: true, size: true, first: true, alive: true, connected: true });
   });
 
   test("clicks and types on a page with 24 images of 1 MB each in their addresses", async () => {
@@ -490,9 +498,9 @@ describe("an author action in Chrome", () => {
         yield* page.evaluate(`for (let i = 0; i < 24; i++) document.body.append(Object.assign(new Image(), { src: "data:image/png;base64," + "A".repeat(1_000_000) })); 1`);
         return yield* desk(({ act, session: own }) =>
           Effect.gen(function* () {
-            const clicked = yield* act(click(own));
-            const typed = yield* act({ action: "type", after: clicked.id, target: { selector: "#note" }, text: "x" });
-            return { told: [clicked, typed].map(brief), count: yield* effects, value: yield* page.evaluate(`document.querySelector("#note").value`) };
+            const clicked = yield* told(act(click(own)));
+            const typed = yield* told(act({ action: "type", after: "id" in clicked ? clicked.id : own, target: { selector: "#note" }, text: "x" }));
+            return { told: [clicked, typed].map(brief), count: yield* effects, value: yield* Effect.orElseSucceed(page.evaluate(`document.querySelector("#note").value`), () => "gone") };
           }),
         );
       }),
