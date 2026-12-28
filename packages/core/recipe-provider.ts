@@ -1,0 +1,112 @@
+import type { ToolResultError } from "@ownmcp/contracts/errors";
+import type { RowAttribution } from "@ownmcp/contracts/result";
+import { spentClasses, type ToolSummary } from "@ownmcp/format/summary";
+import { Effect, Result, type Schema } from "effect";
+import { listPaged, listThenDetail, lookupThenRead, type Role, type SessionExecutor, single, tokenThenWrite, type WriteRole } from "./executor.ts";
+import type { Admission, RoleReservation, SpentClasses } from "./journal.ts";
+import type { Operation, ReadFailure } from "./kernel.ts";
+import type { EntityRef, MirrorRule } from "./mirror-answers.ts";
+import type { Paged, PageRule } from "./mirror-pages.ts";
+import type { JsonObject, ToolDefinition, WriteTool } from "./tool.ts";
+
+type Json = Schema.Json;
+
+export type Allowance = { readonly invocation: number; readonly roles: { readonly [operation: string]: number } };
+
+export type ReadTask =
+  | { readonly kind: "single"; readonly read: Role<Json, Json> }
+  | { readonly kind: "listPaged"; readonly list: Role<Json, Paged>; readonly pages?: PageRule }
+  | { readonly kind: "lookupThenRead"; readonly lookup: Role<Json, unknown>; readonly read: Role<unknown, Json> }
+  | { readonly kind: "listThenDetail"; readonly list: Role<Json, ReadonlyArray<unknown>>; readonly detail: Role<unknown, Json>; readonly cap: number };
+
+export type WriteTask = {
+  readonly kind: "tokenThenWrite";
+  readonly live: Role<Json, string>;
+  readonly token: Role<Json, unknown>;
+  readonly write: WriteRole<{ readonly input: Json; readonly token: unknown }, Json>;
+  readonly target: (input: Json) => string;
+};
+
+type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | "weight"> & {
+  readonly output: Schema.Codec<unknown, JsonObject>;
+  readonly allowance: Allowance;
+  readonly task: Task;
+  readonly summary?: ToolSummary;
+  readonly screen?: (input: Json) => Result.Result<void, ToolResultError>;
+  readonly signedOut?: boolean;
+};
+
+export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule; readonly rows?: (value: Json) => ReadonlyArray<RowAttribution> };
+
+export type WriteBinding = Bound<WriteTask> & {
+  readonly invalidates?: ReadonlyArray<EntityRef>;
+  readonly canonical?: (input: Json) => Schema.JsonObject;
+};
+
+export type Binding = ReadBinding | WriteBinding;
+
+export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T extends WriteTool ? T["name"] : never]: WriteBinding } & {
+  readonly [T in Tools as T extends WriteTool ? never : T["name"]]?: ReadBinding;
+};
+
+const reservationsOf = (binding: Bound<unknown>): ReadonlyArray<RoleReservation> =>
+  binding.summary === undefined
+    ? [{ role: "operation", operation: binding.operation, class: binding.class, route: binding.route, weight: binding.weight, multiplicity: 1, attempts: binding.allowance.invocation, handoffs: binding.allowance.invocation }]
+    : binding.summary.roles.map((role) => ({
+        role: role.role,
+        operation: role.operation,
+        class: role.class,
+        route: role.route,
+        weight: role.weight,
+        multiplicity: role.multiplicity,
+        attempts: role.maxOriginRequests,
+        handoffs: role.maxHandoffs,
+      }));
+
+const nothingReserved: ToolResultError = { _tag: "RateLimited", reason: "requestAllowance" };
+
+const planOf = (binding: Bound<unknown>): Result.Result<Operation["plan"], ToolResultError> => {
+  const [first, ...rest] = reservationsOf(binding);
+  return first === undefined ? Result.fail(nothingReserved) : Result.succeed([first, ...rest]);
+};
+
+const spentOf = (summary: ToolSummary) => (performed: ReadonlyMap<string, number>): SpentClasses =>
+  spentClasses(summary, new Map(summary.roles.map(({ role }) => [role, performed.get(role) ?? 0])));
+
+const readTask = (task: ReadTask, input: Json): Effect.Effect<Paged, ReadFailure, SessionExecutor> => {
+  switch (task.kind) {
+    case "single":
+      return Effect.map(single(task.read, input), (value) => ({ value }));
+    case "listPaged":
+      return listPaged(task.list, input);
+    case "lookupThenRead":
+      return Effect.map(lookupThenRead(task.lookup, task.read, input), (value) => ({ value }));
+    case "listThenDetail":
+      return Effect.map(listThenDetail(task.list, task.detail, task.cap, input), (items) => ({ value: { items } }));
+  }
+};
+
+const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind === "tokenThenWrite";
+
+export const operationOf = (binding: Binding): Result.Result<Operation, ToolResultError> => Result.map(planOf(binding), (plan) => plannedAs(binding, plan));
+
+const plannedAs = (binding: Binding, plan: Operation["plan"]): Operation => {
+  const bounds = { requests: binding.allowance.invocation, calls: 0, operations: binding.allowance.roles };
+  const spent = binding.summary === undefined ? {} : { spent: spentOf(binding.summary) };
+  if (isWrite(binding)) {
+    const { allowance, summary, task, ...shared } = binding;
+    const { live, token, write, target } = task;
+    return {
+      ...shared,
+      ...spent,
+      effect: "write",
+      plan,
+      bounds,
+      needs: (content) => [live.request(content).operation, token.request(content).operation, shared.operation],
+      write: (content, handoff) => tokenThenWrite({ live, token, write, target: target(content) }, content, handoff),
+    };
+  }
+  const { allowance, summary, task, ...shared } = binding;
+  const pages = task.kind === "listPaged" && task.pages !== undefined ? { pages: task.pages } : {};
+  return { ...shared, ...spent, ...pages, effect: "read", plan, bounds, read: (input) => readTask(task, input) };
+};
