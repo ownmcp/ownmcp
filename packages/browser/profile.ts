@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import path from "node:path";
 import { Clock, Context, Duration, Effect, Option, Schema } from "effect";
 import { ProfileHeld, SetupFailed } from "./errors.ts";
-import { holdersOf, identityOf, processTable, type Row } from "./processes.ts";
+import { holdersOf, identitiesOf, processTable, type Row } from "./processes.ts";
 
 export type Layout = { readonly root: string; readonly profile: string; readonly generations: string; readonly record: string };
 
@@ -104,16 +104,15 @@ const endProcesses = (system: NodeJS.Platform, recorded: Recorded, rows: Readonl
         const end = yield* WindowsEnd;
         for (const row of rows) if (row.created !== undefined) yield* end(row.pid, row.created);
       })
-    : Effect.gen(function* () {
-        const kill = (target: number, identity: string | undefined) =>
-          Effect.gen(function* () {
-            if (identity === undefined || (yield* identityOf(system, Math.abs(target))) !== identity) return;
-            try {
-              process.kill(target, "SIGKILL");
-            } catch {}
-          });
-        yield* kill(-recorded.pid, recorded.created ?? rows.find((row) => row.pid === recorded.pid)?.created);
-        for (const row of rows) yield* kill(row.pid, row.created);
+    : Effect.map(identitiesOf(system, [recorded.pid, ...rows.map((row) => row.pid)]), (identities) => {
+        const kill = (pid: number, created: string | undefined, target = pid) => {
+          if (created === undefined || identities.get(pid) !== created) return;
+          try {
+            process.kill(target, "SIGKILL");
+          } catch {}
+        };
+        kill(recorded.pid, recorded.created ?? rows.find((row) => row.pid === recorded.pid)?.created, -recorded.pid);
+        for (const row of rows) kill(row.pid, row.created);
       });
 
 export const LockHolders = Context.Reference<(file: string) => Effect.Effect<ReadonlyArray<number>, unknown>>("ownmcp/browser/LockHolders", {
