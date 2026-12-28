@@ -398,6 +398,12 @@ describe.each(sides)("on the %s", (side) => {
       await neverLeft({ write: cooling }, { error: "Cooldown" });
     });
 
+    test("is answered with the first refusal when the gate refuses it twice", async () => {
+      const twice = ({ journal }: Stage) => provider({ send: Effect.andThen(Effect.exit(creating), Effect.andThen(Effect.orDie(journal.coolDown(account, fixture, { until, untilOrigin: "provider" })), creating)) });
+      const observed = await tried({ write: twice, shape: { total: 1 } }, "without an intent id");
+      expect<unknown>(observed).toMatchObject({ answer: { error: "ResultTooLarge" }, attempt: { state: "rejected" }, creates: 0 });
+    });
+
     test("settles as rejected when the ceiling of its calls refuses it", async () => {
       const observed = await tried({ write: () => provider(), shape: { total: 1 } }, "without an intent id");
       expect<unknown>(observed).toMatchObject({ answer: { error: "ResultTooLarge" }, attempt: { state: "rejected", retry: "never" }, creates: 0, again: { answer: sent, creates: 1 } });
@@ -557,6 +563,21 @@ describe("on the host alone", () => {
   test("a write stays unknown when the library answers after the deadline", () =>
     unknownOnce({ write: () => provider(), answers: ({ reached }) => ({ [operation]: { reply: Effect.andThen(Deferred.succeed(reached, undefined), Effect.as(Effect.sleep(ceilings.timeMs + 5_000), JSON.stringify(created))) } }), meanwhile: passing(ceilings.timeMs + 5_000) }));
 
+  test("a read is stopped by a pause that comes after the gate and before the host reaches out", async () => {
+    let paused = false;
+    const whileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.andThen(Effect.suspend(() => (paused ? Effect.fail(new AccountPaused({ account })) : Effect.void)), work);
+    const observed = await onJournal((journal, site) =>
+      Effect.gen(function* () {
+        const { host } = site.executor;
+        if (host === undefined) return yield* Effect.die(new Error("The site holds no host."));
+        const slow: Host = { ...host, read: (call) => Effect.andThen(Effect.sync(() => void (paused = true)), host.read(call)) };
+        const call = yield* sessionOf(journal, { ...site.executor, host: slow }, () => operationOf(provider()), { ...session, whileOpen });
+        return { answer: yield* call({ text: "hello" }), reached: site.reached() };
+      }),
+    );
+    expect<unknown>(observed).toEqual({ answer: { error: "AccountPaused" }, reached: [] });
+  });
+
   test("a read and a write carry the account of the session, also when the provider names another one", async () => {
     const strange = { account: "account-b", input: {} };
     const naming: Write = (_, handoff) =>
@@ -577,6 +598,31 @@ describe("on the host alone", () => {
       }),
     );
     expect<unknown>(observed).toEqual([[steps.lookup, account], [operation, account], [steps.lookup, account], [operation, account]]);
+  });
+
+  test("a write without room for a call is refused before its claim", async () => {
+    const observed = await onJournal((journal, site) =>
+      Effect.gen(function* () {
+        const call = yield* sessionOf(journal, site.executor, () => ({ ...operationOf(provider()), bounds: { ...operationOf(provider()).bounds, requests: 3, calls: 0 } }));
+        return { answer: yield* call({ text: "hello" }), reached: site.reached(), claims: (yield* Effect.orDie(journal.claims)).length };
+      }),
+    );
+    expect<unknown>(observed).toEqual({ answer: { error: "RateLimited" }, reached: [], claims: 0 });
+  });
+
+  test("a write that resumes counts the calls of its last run alone", async () => {
+    const observed = await onJournal((journal, site) =>
+      Effect.gen(function* () {
+        let prepared = false;
+        const call = yield* sessionOf(journal, site.executor, () => operationOf(prepared ? provider() : () => Effect.andThen(reading(steps.lookup), Effect.fail(unavailable))));
+        const input = { text: "hello", intentId: "intent-1" };
+        const first = yield* call(input);
+        prepared = true;
+        const next = yield* call(input);
+        return { first, next, history: (yield* Effect.orDie(journal.extract(account))).map(({ requests, unit }) => [requests, unit]) };
+      }),
+    );
+    expect<unknown>(observed).toEqual({ first: { error: "SessionUnavailable" }, next: sent, history: [[1, "call"], [3, "call"]] });
   });
 
   test("a wait that the host asks for holds the account, with and without the proof that nothing happened", async () => {
@@ -651,6 +697,10 @@ describe.each(sides)("on the %s, a fiber that outlives its operation", (side) =>
         return { answer, reached: site.reached() };
       }),
     );
+
+  test("reads nothing once the handoff that it left behind has ended", async () => {
+    expect<unknown>(await leftHandoff(Effect.void, (over) => Effect.as(Deferred.await(over), created))).toEqual({ answer: refused, reached: [] });
+  });
 
   test("reads nothing once the deadline of the handoff that it left behind has passed", async () => {
     expect<unknown>(await leftHandoff(advance(ceilings.timeMs + 1), () => Effect.never)).toEqual({ answer: refused, reached: [] });
