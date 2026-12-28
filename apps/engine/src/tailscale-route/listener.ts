@@ -6,16 +6,16 @@ import { maxBodyBytes, originOf, type Place } from "./checks.ts";
 import { type Ending, makeRegistries, type Options, type Registries } from "./registries.ts";
 import { type Access, makeDoor, type OtherRoutes, routesOf } from "./routes.ts";
 
-export type ListenerOptions = Place & Pick<Options, "frontOf"> & Partial<Pick<Options, "bodyWithin">> & { readonly access: Access; readonly routes?: OtherRoutes };
+export type ListenerOptions = Place & Pick<Options, "frontOf"> & Partial<Pick<Options, "bodyWithin">> & { readonly access: Access; readonly routes?: OtherRoutes; readonly opensFor?: (path: string) => boolean };
 
-export type Listener = Omit<Registries, "answer"> & { readonly port: number; readonly quiet: Effect.Effect<void> };
+export type Listener = Omit<Registries, "answer"> & { readonly port: number; readonly quiet: Effect.Effect<void>; readonly admit: Effect.Effect<void> };
 
 const orderly: Ending = { grace: closeGrace, refusals: "500 millis" };
 
-export const openListener = ({ host, prefix, access, routes: others, frontOf, bodyWithin = "30 seconds" }: ListenerOptions): Effect.Effect<Listener, HttpServerError.ServeError, Scope.Scope> =>
+export const openListener = ({ host, prefix, access, routes: others, frontOf, bodyWithin = "30 seconds", opensFor }: ListenerOptions): Effect.Effect<Listener, HttpServerError.ServeError, Scope.Scope> =>
   Effect.gen(function* () {
     const { answer, refuse, close, ...ends } = yield* makeRegistries({ origin: originOf({ host }), frontOf, standingOf: access.standingOf, bodyWithin });
-    const door = makeDoor();
+    const door = makeDoor(opensFor);
     yield* access.onEnd(({ registration, ended }) => {
       switch (ended) {
         case "registration":
@@ -32,5 +32,5 @@ export const openListener = ({ host, prefix, access, routes: others, frontOf, bo
     yield* Effect.addFinalizer(() => closed(orderly));
     const { address } = Context.get(served, HttpServer.HttpServer);
     if (address._tag === "UnixPathAddress") return yield* Effect.die(new Error("The HTTP route listens on no port."));
-    return { ...ends, port: address.port, refuse: Effect.andThen(door.shut, refuse), quiet: door.quiet, close: closed };
+    return { ...ends, port: address.port, refuse: Effect.andThen(door.shut, refuse), quiet: door.quiet, admit: door.admit, close: closed };
   });

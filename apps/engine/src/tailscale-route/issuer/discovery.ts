@@ -6,12 +6,15 @@ export const oauthPaths = { register: "/oauth/register", authorize: "/oauth/auth
 
 export const issuerDocument = "/.well-known/oauth-authorization-server";
 
+export const instanceDocument = "/.well-known/ownmcp/instance";
+
 export const grantTypes = ["authorization_code", "refresh_token"] as const;
 
 export const responseTypes = ["code"] as const;
 
-export const documentsOf = ({ issuer, resource }: OwnerBinding) =>
+export const documentsOf = ({ issuer, resource }: OwnerBinding, instance: string | undefined) =>
   [
+    ...(instance === undefined ? [] : [[instanceDocument, HttpServerResponse.jsonUnsafe({ instance })] as const]),
     [resourceDocument, HttpServerResponse.jsonUnsafe({ resource, authorization_servers: [issuer], scopes_supported: [scope], bearer_methods_supported: ["header"] })],
     [
       issuerDocument,

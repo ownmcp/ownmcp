@@ -4,7 +4,7 @@ import type { AttemptedBy } from "@ownmcp/contracts/device-activity";
 import { type CatalogError, isToolResultError, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { AccountChange, Principal as GrantPrincipal, Registration } from "@ownmcp/contracts/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountConnect, accountDeleteData, accountDisconnect, accountList, accountPause, accountResume, captureDelete, type ActionName, actions, activityDevice, activityList, activityWrites, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, type ClientProfile, type ClientRegistration, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientRemove, clientSetup, clientUndo, effectOf, type Input, integrationActions, integrationList, integrationRefresh, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsExport, settingsImport, settingsSet, settingsShow, statusShow, storageCheck, storageReclaim, storageRenew, storageShow, tailscaleRoute, tailscaleShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, DateTime, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { type ClosedProfile, defaultProfile } from "@ownmcp/contracts/profile";
@@ -30,6 +30,7 @@ import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, sh
 import { refreshRegistry, showStatus } from "./status.ts";
 import { checkStorage, reclaimStorage, renewStorage, showStorage } from "./storage-actions.ts";
 import { ShellControl } from "./supervised.ts";
+import { RouteSwitch } from "./tailscale-route/serve/switch.ts";
 import { system } from "./system.ts";
 import { type EngineTool, engineTool } from "./tools.ts";
 import { listWrites } from "./written.ts";
@@ -46,6 +47,8 @@ const configured = <A>(use: (configurator: Configurator) => Effect.Effect<A, Cat
     if (principal._tag !== "Owner") return yield* Effect.fail(grantDenied);
     return yield* use(yield* yield* ClientConfigurator);
   });
+
+const ofOwner = <A, R>(answer: Effect.Effect<A, CatalogError, R>) => Principal.use((caller) => (caller._tag === "Owner" ? answer : Effect.fail(grantDenied)));
 
 const definitionOf = (client: LocalDefinition["id"]) => {
   const definition = localClients.find(({ id }) => id === client);
@@ -411,6 +414,8 @@ const handlers = {
     const { store } = request;
     return store === undefined ? renewStorage(request) : recorded(renewStorage(request), endedOrFailed(() => ({ kind: "renewed" as const })), (outcome) => ({ action: "storage renew", target: store, outcome }));
   },
+  "tailscale show": () => ofOwner(Effect.flatMap(RouteSwitch, ({ shown }) => shown)),
+  "tailscale route": ({ on }) => ofOwner(Effect.flatMap(RouteSwitch, ({ turn }) => turn(on))),
 } satisfies Handlers;
 
 export const layerActionsFor = (caller: ActionCaller) => Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites).pipe(Layer.provide(Layer.succeed(Principal)(caller)));
@@ -498,6 +503,8 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "storage check": toolOf(storageCheck, handlers["storage check"]),
   "storage reclaim": toolOf(storageReclaim, (request) => Effect.provideContext(handlers["storage reclaim"](request), services)),
   "storage renew": toolOf(storageRenew, handlers["storage renew"]),
+  "tailscale show": toolOf(tailscaleShow, handlers["tailscale show"]),
+  "tailscale route": toolOf(tailscaleRoute, handlers["tailscale route"]),
 });
 
 export const actionTools = Effect.map(Effect.context<AdmissionServices>(), (services) => {

@@ -325,6 +325,8 @@ describe("a registration at the device's actions", () => {
           connect: yield* tagOf(client["account connect"]({ form: "start", integration: "site" })),
           reclaim: yield* tagOf(client["storage reclaim"]({ selections: [`${"A".repeat(22)}.${"A".repeat(22)}`] })),
           detect: yield* tagOf(client["client detect"]({})),
+          routeShown: yield* tagOf(client["tailscale show"]({})),
+          routeSwitched: yield* tagOf(client["tailscale route"]({ on: false })),
         };
       }),
     );
@@ -332,7 +334,7 @@ describe("a registration at the device's actions", () => {
   };
 
   test("sees the accounts of its grant and its own switch, and changes nothing while that switch is off", async () => {
-    const own = { accounts: ["a"], foreign: "InputInvalid", connect: "GrantDenied", reclaim: "GrantDenied", detect: "GrantDenied", remove: "GrantDenied" };
+    const own = { accounts: ["a"], foreign: "InputInvalid", connect: "GrantDenied", reclaim: "GrantDenied", detect: "GrantDenied", remove: "GrantDenied", routeShown: "GrantDenied", routeSwitched: "GrantDenied" };
     const epoch = DateTime.makeUnsafe(0);
     const listed = (desktopControl: boolean) => ({ profiles: [], registrations: [{ ...registrations.A, name: "Claude", registeredAt: epoch, signedInAt: epoch, usedAt: epoch, desktopControl }] });
     expect({ off: await seen(callerOf("A"), rightsOf("readWrite", false)), on: await seen(callerOf("A"), rightsOf("readWrite", true)) }).toEqual({ off: { ...own, listed: listed(false), own: { state: "blocked", source: "group_off" } }, on: { ...own, listed: listed(true), own: { state: "available" } } });

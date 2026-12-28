@@ -5,7 +5,7 @@ import { refusedBody, unauthorized, unavailable } from "../checks.ts";
 import type { Access, OtherRoutes } from "../routes.ts";
 import { asJson, asPage, badRequest, closed, notOwner, type Render, tooMany } from "./answers.ts";
 import { authorizeWith } from "./authorize.ts";
-import { bindingOf, loginOf, RouteOwner } from "./binding.ts";
+import { bindingOf, loginOf, RouteInstance, RouteOwner } from "./binding.ts";
 import { documentsOf, oauthPaths } from "./discovery.ts";
 import { IssuerStore, type IssuerUnavailable } from "./issuer.ts";
 import { type LimitKey, makeLimiter } from "./limiter.ts";
@@ -43,6 +43,7 @@ export const openSignIn = Effect.gen(function* () {
   const issuer = yield* IssuerStore;
   const random = yield* SecureRandom.SecureRandom;
   const binding = bindingOf(yield* RouteOwner);
+  const instance = yield* RouteInstance;
   const limit = yield* makeLimiter;
   const token = makeToken(issuer, binding, random);
   const revoke = revokeWith(issuer, binding);
@@ -83,7 +84,7 @@ export const openSignIn = Effect.gen(function* () {
 
   const routes: OtherRoutes = (router) =>
     Effect.gen(function* () {
-      for (const [path, answer] of documentsOf(binding)) yield* router.add("*", path, document(answer));
+      for (const [path, answer] of documentsOf(binding, instance)) yield* router.add("*", path, document(answer));
       yield* router.add("*", oauthPaths.register, ofOwner("owner", "POST", asJson, posted("application/json", registerWith(issuer, binding, random))));
       yield* router.add("*", oauthPaths.authorize, ofOwner("authorize", "GET", asPage, (request) => authorize(queryOf(request))));
       yield* router.add("*", oauthPaths.token, ofOwner("owner", "POST", asJson, parsed(token)));

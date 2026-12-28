@@ -13,7 +13,8 @@ export type Access = {
 
 export type OtherRoutes = (router: HttpRouter.HttpRouter) => Effect.Effect<void>;
 
-export const makeDoor = () => {
+export const makeDoor = (opensFor: (path: string) => boolean = () => true) => {
+  let admits = opensFor;
   const quiet = Latch.makeUnsafe(true);
   let running = 0;
   let isShut = false;
@@ -29,7 +30,9 @@ export const makeDoor = () => {
       }),
   );
   return {
-    through: <E, R>(route: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) => Effect.suspend(() => (isShut ? Effect.succeed(unavailable) : Effect.andThen(entered, route))),
+    through: <E, R>(route: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
+      Effect.flatMap(HttpServerRequest.HttpServerRequest, ({ url }) => (isShut || !admits(url.replace(/\?.*$/s, "")) ? Effect.succeed(unavailable) : Effect.andThen(entered, route))),
+    admit: Effect.sync(() => void (admits = () => true)),
     shut: Effect.sync(() => void (isShut = true)),
     quiet: quiet.await,
   };
