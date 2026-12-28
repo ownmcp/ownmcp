@@ -4,9 +4,14 @@ import tseslint from "typescript-eslint";
 import { noComments } from "./scripts/no-comments.ts";
 
 const portable = "This package runs in a Worker too. Use effect or a web standard API.";
+const providerNeutral = "The kernel runs any provider through Operation. Put what a recipe needs into packages/core/recipe-provider.ts.";
 const bundled = "The engine runs only the modules its bundle holds. Import a module by a literal path.";
 const ownEndpoint = "Start the engine with testEngine of apps/engine/test/platform-engine.ts, which gives it an endpoint of its own.";
 const builtins = [...new Set(builtinModules.filter((name) => !name.includes(":")).map((name) => name.replace(/\/.*/, "")))];
+const portableImports = {
+  paths: builtins.map((name) => ({ name, message: portable })),
+  patterns: [{ group: ["bun:*", "node:*", ...builtins.map((name) => `${name}/*`)], message: portable }],
+};
 const hostGlobals = ["Bun", "process", "Buffer", "require", "module", "__dirname", "__filename", "global", "globalThis"];
 
 const shellOnly = "Reach the engine through the generated client of apps/desktop/src/lib/shell.ts.";
@@ -59,19 +64,19 @@ export default defineConfig(
     files: ["packages/core/**", "packages/front/**", "packages/protocol/interface.ts"],
     ignores: ["**/*.test.ts"],
     rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          paths: builtins.map((name) => ({ name, message: portable })),
-          patterns: [{ group: ["bun:*", "node:*", ...builtins.map((name) => `${name}/*`)], message: portable }],
-        },
-      ],
+      "no-restricted-imports": ["error", portableImports],
       "no-restricted-globals": ["error", ...hostGlobals.map((name) => ({ name, message: portable }))],
       "no-restricted-syntax": [
         "error",
         { selector: "ImportExpression", message: portable },
         { selector: "MetaProperty", message: portable },
       ],
+    },
+  },
+  {
+    files: ["packages/core/kernel.ts", "packages/core/journal.ts", "packages/core/executor.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { ...portableImports, patterns: [...portableImports.patterns, { regex: "(^|/)(dispatcher|recipe|recipe-provider)(\\.ts)?$|^@ownmcp/format(/|$)", message: providerNeutral }] }],
     },
   },
   {

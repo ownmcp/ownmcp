@@ -1,28 +1,26 @@
+import { Effect } from "effect";
+import type { Journal } from "./journal.ts";
+import { type Dispatcher, makeSession as makeKernelSession, type Session, type Settings } from "./kernel.ts";
+import { type Binding, type Bindings, operationOf } from "./recipe-provider.ts";
+import type { ToolDefinition } from "./tool.ts";
+
 export {
   type Acted,
   type ActionReceipt,
-  type Allowance,
   asksToWait,
   type AuthorAction,
   type AuthorChain,
   type AuthorStep,
-  type Binding,
-  type Bindings,
   type CaptureDisposition,
   ceilings,
   cooldownUntil,
   type Dispatched,
   type Dispatcher,
-  type DispatcherOf,
   layerDispatch,
   type Limits,
   makeAuthorChain,
-  makeDispatcher,
-  makeSession,
   openSchedule,
   type Position,
-  type ReadBinding,
-  type ReadTask,
   region,
   retryFallback,
   type Session,
@@ -35,6 +33,23 @@ export {
   tooLarge,
   type ToolCall,
   type WhileOpen,
-  type WriteBinding,
-  type WriteTask,
 } from "./kernel.ts";
+export type { Allowance, Binding, Bindings, ReadBinding, ReadTask, WriteBinding, WriteTask } from "./recipe-provider.ts";
+
+type BoundTools<Tools extends ToolDefinition> = NoInfer<Bindings<Tools>> & { readonly [tool: string]: Binding | undefined };
+
+export type DispatcherOf = <Tools extends ToolDefinition>(bindings: BoundTools<Tools>) => Dispatcher;
+
+export const makeSession = (journal: Journal, settings: Settings, session: Session) =>
+  Effect.map(
+    makeKernelSession(journal, settings, session),
+    (dispatcherOf): DispatcherOf =>
+      (bindings) =>
+        dispatcherOf((tool) => {
+          const binding: Binding | undefined = Object.hasOwn(bindings, tool) ? bindings[tool] : undefined;
+          return binding === undefined ? undefined : operationOf(binding);
+        }),
+  );
+
+export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, settings: Settings, bindings: BoundTools<Tools>, session: Session) =>
+  Effect.map(makeSession(journal, settings, session), (dispatcherOf) => dispatcherOf<Tools>(bindings));

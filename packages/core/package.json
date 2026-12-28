@@ -19,6 +19,7 @@
     "./grant": "./grant.ts",
     "./journal": "./journal.ts",
     "./json-text": "./json-text.ts",
+    "./kernel": "./kernel.ts",
     "./limit-store": "./limit-store.ts",
     "./limits": "./limits.ts",
     "./log": "./log.ts",

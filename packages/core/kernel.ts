@@ -17,26 +17,18 @@ import {
   type ExecutorFailure,
   ExecutorLease,
   type LeaseFailure,
-  listPaged,
-  listThenDetail,
-  lookupThenRead,
   type Rejected,
   type RecipeWithdrawn,
   ReplyLost,
-  type Role,
   SessionExecutor,
   type SessionReply,
   type SessionRequest,
-  single,
   type TargetMismatch,
   Throttled,
-  tokenThenWrite,
   type UpstreamChanged,
-  type WriteRole,
 } from "./executor.ts";
 import { type Authorities, authorize, type Effect as Access, Expired, type Fenced, grantDenied, type GrantDenied, isWrite as grantsWrite, type Scope, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
-import { spentClasses, type ToolSummary } from "@ownmcp/format/summary";
 import { type ActionMark, type ActionReceipt, type Admission, Admitted, type Budget, type CaptureDisposition, type Claim, type CoolingDown, type HistoryResult, type Journal, type Keys, type LimitsGone, type NamedAction, NotDispatchable, type Occurrence, type Position, type RoleReservation, type Settlement, type SpentClasses } from "./journal.ts";
 import { admitTask, type Balances } from "./limits.ts";
 import { type Answer, type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule, scopeFenceOf } from "./mirror-answers.ts";
@@ -45,7 +37,7 @@ import { catalogErrorOf, type JournalRefusal } from "./refusals.ts";
 import { retryAfter } from "./retry-after.ts";
 import { admit, layerZones, type OutsideSchedule, type Schedule, Zones } from "./schedule.ts";
 import type { TimeZone } from "./time.ts";
-import type { JsonObject, Receipt, ToolDefinition, WriteTool } from "./tool.ts";
+import type { JsonObject, Receipt } from "./tool.ts";
 import { zonedBudget } from "./windows.ts";
 
 export type ToolCall = { readonly tool: string; readonly input: Schema.Json };
@@ -64,43 +56,43 @@ const longestWait = 86_400_000;
 
 type Json = Schema.Json;
 
-export type Allowance = { readonly invocation: number; readonly roles: { readonly [operation: string]: number } };
+export type Bounds = { readonly requests: number; readonly operations: { readonly [operation: string]: number } };
 
-export type ReadTask =
-  | { readonly kind: "single"; readonly read: Role<Json, Json> }
-  | { readonly kind: "listPaged"; readonly list: Role<Json, Paged>; readonly pages?: PageRule }
-  | { readonly kind: "lookupThenRead"; readonly lookup: Role<Json, unknown>; readonly read: Role<unknown, Json> }
-  | { readonly kind: "listThenDetail"; readonly list: Role<Json, ReadonlyArray<unknown>>; readonly detail: Role<unknown, Json>; readonly cap: number };
-
-export type WriteTask = {
-  readonly kind: "tokenThenWrite";
-  readonly live: Role<Json, string>;
-  readonly token: Role<Json, unknown>;
-  readonly write: WriteRole<{ readonly input: Json; readonly token: unknown }, Json>;
-  readonly target: (input: Json) => string;
-};
-
-type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | "weight"> & {
+type Common = Pick<Admission, "operation" | "origin" | "class" | "route" | "weight"> & {
   readonly output: Schema.Codec<unknown, JsonObject>;
-  readonly allowance: Allowance;
-  readonly task: Task;
-  readonly summary?: ToolSummary;
   readonly screen?: (input: Json) => Result.Result<void, ToolResultError>;
   readonly signedOut?: boolean;
+  readonly plan: readonly [RoleReservation, ...ReadonlyArray<RoleReservation>];
+  readonly bounds: Bounds;
+  readonly spent?: (performed: ReadonlyMap<string, number>) => SpentClasses;
 };
 
-export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule; readonly rows?: (value: Json) => ReadonlyArray<RowAttribution> };
+export type ReadFailure = ExecutorFailure | DecodeFailure;
 
-export type WriteBinding = Bound<WriteTask> & {
+export type SendFailure = ExecutorFailure | DecodeFailure;
+
+export type PrepareFailure = TargetMismatch | SendFailure;
+
+export type ReadOperation = Common & {
+  readonly effect: "read";
+  readonly mirror?: MirrorRule;
+  readonly rows?: (value: Json) => ReadonlyArray<RowAttribution>;
+  readonly pages?: PageRule;
+  readonly read: (input: Json) => Effect.Effect<Paged, ReadFailure, SessionExecutor>;
+};
+
+export type WriteOperation = Common & {
+  readonly effect: "write";
   readonly invalidates?: ReadonlyArray<EntityRef>;
   readonly canonical?: (input: Json) => Schema.JsonObject;
+  readonly needs: (content: Schema.JsonObject) => ReadonlyArray<string>;
+  readonly write: <B, E, R>(
+    content: Schema.JsonObject,
+    handoff: (send: Effect.Effect<Json, SendFailure, Admitted | SessionExecutor>) => Effect.Effect<B, E, R>,
+  ) => Effect.Effect<B, E | PrepareFailure, R | SessionExecutor>;
 };
 
-export type Binding = ReadBinding | WriteBinding;
-
-export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T extends WriteTool ? T["name"] : never]: WriteBinding } & {
-  readonly [T in Tools as T extends WriteTool ? never : T["name"]]?: ReadBinding;
-};
+export type Operation = ReadOperation | WriteOperation;
 
 export type WhileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | AccountPaused | ConnectionReplaced, R>;
 
@@ -254,7 +246,7 @@ const listedIn = (value: Json) => {
 
 export const tooLarge = (value: Json, declaredRows = 0) => Math.max(listedIn(value), declaredRows) > ceilings.rows || bytesOf(JSON.stringify(value)) > ceilings.resultBytes;
 
-const fitted = (value: Json, declared: ReadBinding["rows"] = () => []): Effect.Effect<Json, ToolResultError> => (tooLarge(value, declared(value).length) ? Effect.fail(resultTooLarge) : Effect.succeed(value));
+const fitted = (value: Json, declared: ReadOperation["rows"] = () => []): Effect.Effect<Json, ToolResultError> => (tooLarge(value, declared(value).length) ? Effect.fail(resultTooLarge) : Effect.succeed(value));
 
 export const cooldownUntil = (reply: SessionReply) =>
   Effect.map(Clock.currentTimeMillis, (receipt): Cooldown => {
@@ -291,7 +283,7 @@ type Charging = { readonly chargeOf: (operation: string) => Charge; readonly spe
 
 type Hold = { readonly over: Effect.Effect<void, AccountMarked | RecipeWithdrawn | CoolingDown>; readonly heard: (reply: SessionReply) => Effect.Effect<void> };
 
-const gated = (inner: Executor, allowance: Allowance, charging: Charging, whileOpen: WhileOpen, { over, heard }: Hold): Executor => {
+const gated = (inner: Executor, bounds: Bounds, charging: Charging, whileOpen: WhileOpen, { over, heard }: Hold): Executor => {
   const spent = new Map<string, number>();
   const seen = new WeakSet<SessionRequest>();
   let total = 0;
@@ -301,7 +293,7 @@ const gated = (inner: Executor, allowance: Allowance, charging: Charging, whileO
     (request: SessionRequest) =>
       Effect.suspend(() => {
         const used = spent.get(request.operation) ?? 0;
-        if (total >= allowance.invocation || used >= (allowance.roles[request.operation] ?? 0)) return Effect.fail(new CeilingReached({ operation: request.operation, ceiling: "requests" }));
+        if (total >= bounds.requests || used >= (bounds.operations[request.operation] ?? 0)) return Effect.fail(new CeilingReached({ operation: request.operation, ceiling: "requests" }));
         total += 1;
         spent.set(request.operation, used + 1);
         const charge = charging.chargeOf(request.operation);
@@ -329,58 +321,26 @@ const gated = (inner: Executor, allowance: Allowance, charging: Charging, whileO
   };
 };
 
-const reservationsOf = (binding: Bound<unknown>): ReadonlyArray<RoleReservation> =>
-  binding.summary === undefined
-    ? [{ role: "operation", operation: binding.operation, class: binding.class, route: binding.route, weight: binding.weight, multiplicity: 1, attempts: binding.allowance.invocation, handoffs: binding.allowance.invocation }]
-    : binding.summary.roles.map((role) => ({
-        role: role.role,
-        operation: role.operation,
-        class: role.class,
-        route: role.route,
-        weight: role.weight,
-        multiplicity: role.multiplicity,
-        attempts: role.maxOriginRequests,
-        handoffs: role.maxHandoffs,
-      }));
-
-const chargesOf = (binding: Bound<unknown>) => {
+const chargesOf = ({ plan }: Operation) => {
   const charges = new Map<string, Charge>();
-  for (const role of reservationsOf(binding)) if (!charges.has(role.operation)) charges.set(role.operation, { role: role.role, units: role.handoffs === 0 ? 1 : Math.max(1, role.attempts / role.handoffs) });
+  for (const role of plan) if (!charges.has(role.operation)) charges.set(role.operation, { role: role.role, units: role.handoffs === 0 ? 1 : Math.max(1, role.attempts / role.handoffs) });
   return (operation: string): Charge => charges.get(operation) ?? { role: "operation", units: 1 };
 };
 
-const spentOf = (binding: Bound<unknown>, performed: ReadonlyMap<string, number>): SpentClasses | undefined =>
-  binding.summary === undefined ? undefined : spentClasses(binding.summary, new Map(binding.summary.roles.map(({ role }) => [role, performed.get(role) ?? 0])));
-
-const readTask = (task: ReadTask, input: Json): Effect.Effect<Paged, ExecutorFailure | DecodeFailure, SessionExecutor> => {
-  switch (task.kind) {
-    case "single":
-      return Effect.map(single(task.read, input), (value) => ({ value }));
-    case "listPaged":
-      return listPaged(task.list, input);
-    case "lookupThenRead":
-      return Effect.map(lookupThenRead(task.lookup, task.read, input), (value) => ({ value }));
-    case "listThenDetail":
-      return Effect.map(listThenDetail(task.list, task.detail, task.cap, input), (items) => ({ value: { items } }));
-  }
-};
-
-const pageRuleOf = (task: ReadTask) => (task.kind === "listPaged" ? Option.fromUndefinedOr(task.pages) : Option.none<PageRule>());
-
-const carries = (allowance: Allowance, operations: ReadonlyArray<string>) =>
-  allowance.invocation >= operations.length && operations.every((operation) => (allowance.roles[operation] ?? 0) >= operations.filter((named) => named === operation).length);
+const carries = (bounds: Bounds, operations: ReadonlyArray<string>) =>
+  bounds.requests >= operations.length && operations.every((operation) => (bounds.operations[operation] ?? 0) >= operations.filter((named) => named === operation).length);
 
 const unroutable = Effect.fail<ToolResultError>({ _tag: "RateLimited", reason: "requestAllowance" });
 
-const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind === "tokenThenWrite";
+const isWrite = (binding: Operation): binding is WriteOperation => binding.effect === "write";
 
 const withSpent = <S extends Settlement & { readonly outcome: "committed" | "rejected" }>(settlement: S, classes: SpentClasses | undefined): S => (classes === undefined ? settlement : { ...settlement, classes });
 
-const outputOf = (binding: Binding) => Schema.decodeUnknownResult(Schema.toCodecJson(binding.output), { onExcessProperty: "error" });
+const outputOf = (binding: Operation) => Schema.decodeUnknownResult(Schema.toCodecJson(binding.output), { onExcessProperty: "error" });
 
 const unattributed: Attribution = { author: null };
 
-const observedRows = (binding: ReadBinding, value: Json) => (binding.rows === undefined ? {} : { rows: binding.rows(value) });
+const observedRows = (binding: ReadOperation, value: Json) => (binding.rows === undefined ? {} : { rows: binding.rows(value) });
 
 const freshOnWrite: ToolResultError = { _tag: "InputInvalid", details: [{ origin: "core", text: "fresh reads past the mirror, so a write takes no fresh." }], paths: ["/fresh"] };
 
@@ -392,10 +352,6 @@ const receiptOf = (claim: Claim): Effect.Effect<Dispatched, ToolResultError> => 
 const stoppedBeforeTheSite = ({ _tag }: Failure) => _tag === "AccountPaused" || _tag === "ConnectionReplaced" || _tag === "AccountMarked" || _tag === "RecipeWithdrawn" || _tag === "CoolingDown" || _tag === "ProofFailed" || _tag === "OriginDenied" || _tag === "SessionUnavailable";
 
 const provedUnchanged = (claim: Claim | undefined) => claim !== undefined && (claim.state === "claimed" || claim.outcome === "not_sent" || claim.outcome === "rejected");
-
-type BoundTools<Tools extends ToolDefinition> = NoInfer<Bindings<Tools>> & { readonly [tool: string]: Binding | undefined };
-
-export type DispatcherOf = <Tools extends ToolDefinition>(bindings: BoundTools<Tools>) => Dispatcher;
 
 const rightsOf = (session: Session) => {
   const holds = (current: Authorities, tool: string, effect: Access) => {
@@ -448,16 +404,16 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
       };
     };
 
-    const opened = (binding: Binding, snapshot: Snapshot, budgetOf: (keys: Keys) => Budget, fresh = false) => (now: number) =>
+    const opened = (binding: Operation, snapshot: Snapshot, budgetOf: (keys: Keys) => Budget, fresh = false) => (now: number) =>
       Effect.gen(function* () {
-        const [primary, ...rest] = reservationsOf(binding);
-        const budget = budgetOf(primary ?? binding);
+        const [primary] = binding.plan;
+        const budget = budgetOf(primary);
         const current = snapshot.schedule;
         const at = DateTime.makeUnsafe(now);
         const known = new Map<string, Balances>();
-        for (const role of [primary ?? binding, ...rest]) if (!known.has(keyOf(role))) known.set(keyOf(role), yield* journal.balances(session.account, budgetOf(role), role, now));
+        for (const role of binding.plan) if (!known.has(keyOf(role))) known.set(keyOf(role), yield* journal.balances(session.account, budgetOf(role), role, now));
         const balancesOf = (keys: Keys) => known.get(keyOf(keys));
-        const roles = reservationsOf(binding).map((role) => ({ class: role.class, route: role.route, weight: role.weight * role.multiplicity, requests: role.attempts }));
+        const roles = binding.plan.map((role) => ({ class: role.class, route: role.route, weight: role.weight * role.multiplicity, requests: role.attempts }));
         const [first, ...others] = roles;
         if (first === undefined) return;
         const decision = admitTask(
@@ -478,7 +434,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         return yield* Effect.fail(decision.failure);
       });
 
-    const admissionOf = (tool: string, binding: Binding, effect: Admission["effect"]): Admission => ({
+    const admissionOf = (tool: string, binding: Operation, effect: Admission["effect"]): Admission => ({
       account: session.account,
       scope: session.scope,
       tool,
@@ -488,8 +444,8 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
       class: binding.class,
       route: binding.route,
       weight: binding.weight,
-      requests: reservationsOf(binding).reduce((total, role) => total + role.attempts, 0),
-      roles: reservationsOf(binding),
+      requests: binding.plan.reduce((total, role) => total + role.attempts, 0),
+      roles: binding.plan,
     });
 
     const { verified, fenced } = rightsOf(session);
@@ -500,14 +456,14 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const accepted = <A, E extends { readonly _tag: string }, R>(tool: string, effect: Access, claiming: Effect.Effect<A, E, R>) =>
       sorted(fenced(tool, effect, () => claiming).pipe(Effect.catchTag("Expired", () => Effect.fail(new Stalled()))));
 
-    const coolDown = (binding: Binding, cooldown: Cooldown) => Effect.orDie(journal.coolDown(session.account, binding.origin, cooldown));
+    const coolDown = (binding: Operation, cooldown: Cooldown) => Effect.orDie(journal.coolDown(session.account, binding.origin, cooldown));
 
-    const holdOf = (binding: Binding): Hold => ({
+    const holdOf = (binding: Operation): Hold => ({
       over: Effect.andThen(unmarked, Effect.catchTag(journal.cooled(session.account, binding.origin), "SqlError", Effect.die)),
       heard: (reply) => (asksToWait(reply) ? Effect.flatMap(cooldownUntil(reply), (cooldown) => coolDown(binding, cooldown)) : Effect.void),
     });
 
-    const cooledDown = (binding: Binding, failure: Failure) => {
+    const cooledDown = (binding: Operation, failure: Failure) => {
       const cooldown = cooldownOf(failure);
       return cooldown === undefined ? Effect.void : coolDown(binding, cooldown);
     };
@@ -537,14 +493,14 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const released = (claim: string, failure: LeaseFailure | ConnectionReplaced | AccountMarked | RecipeWithdrawn) =>
       Effect.andThen(Effect.ignore(journal.release(claim, historyOf(failure), "as_is")), Effect.fail(toolErrorOf(failure, networkUnavailable)));
 
-    const leased = <A, E, R>(binding: Binding, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>) =>
+    const leased = <A, E, R>(binding: Operation, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>) =>
       Effect.scoped(
         Effect.gen(function* () {
           const acquired = yield* Effect.result(whileOpen(Effect.andThen(unmarked, Effect.catch(lease.acquire(binding.origin), (failure) => Effect.andThen(unmarked, Effect.fail(failure))))).pipe(Effect.onInterrupt(() => Effect.ignore(journal.release(claim, "sessionLost", "as_is")))));
           if (Result.isFailure(acquired)) return yield* released(claim, acquired.failure);
           const performed = new Map<string, number>();
           const charging: Charging = { chargeOf: chargesOf(binding), spend: ({ role, units }) => Effect.orDie(journal.spend(claim, role, units)), performed };
-          return yield* use(gated(acquired.success, binding.allowance, charging, whileOpen, holdOf(binding)), () => spentOf(binding, performed));
+          return yield* use(gated(acquired.success, binding.bounds, charging, whileOpen, holdOf(binding)), () => binding.spent?.(performed));
         }),
       );
 
@@ -554,7 +510,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         return { rule, store, key, fence: fenceOf(rule.entity, key) };
       });
 
-    const answered = (binding: ReadBinding, cached: Option.Option<{ readonly rule: MirrorRule; readonly store: MirrorAnswers["Service"]; readonly key: string; readonly fence: string }>) =>
+    const answered = (binding: ReadOperation, cached: Option.Option<{ readonly rule: MirrorRule; readonly store: MirrorAnswers["Service"]; readonly key: string; readonly fence: string }>) =>
       Effect.gen(function* () {
         if (Option.isNone(cached)) return Option.none<Answer>();
         const { rule, store, key, fence } = cached.value;
@@ -566,18 +522,18 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         return current && Result.isSuccess(outputOf(binding)(held.value.body)) ? held : Option.none<Answer>();
       });
 
-    const unfit = (binding: Binding, input: Json) => {
+    const unfit = (binding: Operation, input: Json) => {
       const refusal = binding.screen?.(input);
       return refusal !== undefined && Result.isFailure(refusal) ? Option.some(refusal.failure) : Option.none<ToolResultError>();
     };
 
     const signedOut: ToolResultError = { _tag: "SignedOut" };
 
-    const signedIn = (binding: Binding) => Effect.andThen(Effect.mapError(unmarked, catalogErrorOf), binding.signedOut === true ? Effect.fail(signedOut) : Effect.void);
+    const signedIn = (binding: Operation) => Effect.andThen(Effect.mapError(unmarked, catalogErrorOf), binding.signedOut === true ? Effect.fail(signedOut) : Effect.void);
 
-    const usable = (binding: Binding) => Effect.andThen(unpaused, signedIn(binding));
+    const usable = (binding: Operation) => Effect.andThen(unpaused, signedIn(binding));
 
-    const read = (tool: string, binding: ReadBinding, call: Json) =>
+    const read = (tool: string, binding: ReadOperation, call: Json) =>
       Effect.gen(function* () {
         const split = splitControls(call);
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
@@ -594,7 +550,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         }
         yield* signedIn(binding);
         const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
-        const paging = Option.flatMap(pages, (store) => Option.map(pageRuleOf(binding.task), (rule) => ({ store, rule })));
+        const paging = Option.flatMap(pages, (store) => Option.map(Option.fromUndefinedOr(binding.pages), (rule) => ({ store, rule })));
         const pageEpoch = Option.isSome(paging) ? yield* Effect.orDie(journal.fenceOf(session.account, scopeFenceOf(paging.value.rule.entity))) : 0;
         const readAt = yield* Clock.currentTimeMillis;
         const admitted = yield* accepted(
@@ -609,7 +565,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         const claim = admitted.success.claim.id;
         return yield* leased(binding, claim, (gate, spent) =>
           Effect.gen(function* () {
-            const ran = yield* sorted(handedOff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate)));
+            const ran = yield* sorted(handedOff(claim, binding.read(input)).pipe(Effect.provideService(SessionExecutor, gate)));
             const end = yield* Clock.currentTimeMillis;
             if (Result.isSuccess(ran)) {
               yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
@@ -641,9 +597,8 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         ).pipe(Effect.onError(() => cutOff(claim)));
       });
 
-    const dispatched = (tool: string, binding: WriteBinding, claim: string, content: Schema.JsonObject, gate: Executor, spent: () => SpentClasses | undefined) =>
+    const dispatched = (tool: string, binding: WriteOperation, claim: string, content: Schema.JsonObject, gate: Executor, spent: () => SpentClasses | undefined) =>
       Effect.gen(function* () {
-        const { live, token, write: send, target } = binding.task;
         const marker = { set: false };
         const expired = Effect.flatMap(Effect.orDie(journal.stateOf(claim)), (state): Effect.Effect<never, ReplyLost | Stalled> => {
           if (state !== "dispatched") return Effect.fail(new Stalled());
@@ -667,7 +622,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
               ),
             ),
           ).pipe(Effect.catchTag("Expired", () => expired));
-        const ran = yield* sorted(tokenThenWrite({ live, token, write: send, target: target(content) }, content, handoff).pipe(Effect.provideService(SessionExecutor, gate))).pipe(
+        const ran = yield* sorted(binding.write(content, handoff).pipe(Effect.provideService(SessionExecutor, gate))).pipe(
           Effect.onError(() => kept(claim)),
         );
         if (Result.isSuccess(ran)) {
@@ -712,7 +667,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         return yield* Effect.fail(failure._tag === "Redirected" ? toolErrorOf(failure) : outcomeUnknown);
       });
 
-    const resumed = (tool: string, binding: WriteBinding, claim: Claim, resuming: boolean, content: Schema.JsonObject) =>
+    const resumed = (tool: string, binding: WriteOperation, claim: Claim, resuming: boolean, content: Schema.JsonObject) =>
       Effect.gen(function* () {
         const unusable = yield* Effect.result(usable(binding));
         if (Result.isFailure(unusable)) return yield* Effect.andThen(Effect.ignore(journal.release(claim.id, "sessionLost", "as_is")), Effect.fail(unusable.failure));
@@ -722,7 +677,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
             "write",
             settings((snapshot) => {
               const budgetOf = budgetsOf(snapshot);
-              return journal.resume(claim.id, budgetOf, binding.allowance.invocation, opened(binding, snapshot, budgetOf), declaredIn(snapshot.limits));
+              return journal.resume(claim.id, budgetOf, binding.bounds.requests, opened(binding, snapshot, budgetOf), declaredIn(snapshot.limits));
             }),
           );
           if (Result.isFailure(replenished) && replenished.failure._tag === "LimitsGone") return yield* Effect.andThen(Effect.orDie(journal.release(claim.id, historyOf(replenished.failure))), Effect.fail(new Unsent()));
@@ -747,7 +702,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         return yield* provedUnchanged(found) ? Effect.fail(new Unsent()) : recorded(found);
       });
 
-    const attempted = (tool: string, binding: WriteBinding, input: Json, admittedAs: (claim: string) => void) =>
+    const attempted = (tool: string, binding: WriteOperation, input: Json, admittedAs: (claim: string) => void) =>
       Effect.gen(function* () {
         const split = splitControls(input);
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
@@ -756,8 +711,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         if (controls.fresh !== undefined) return yield* Effect.fail(freshOnWrite);
         const refusal = unfit(binding, content);
         if (Option.isSome(refusal)) return yield* Effect.fail(refusal.value);
-        const { live, token } = binding.task;
-        if (binding.signedOut !== true && !carries(binding.allowance, [live.request(content).operation, token.request(content).operation, binding.operation])) return yield* unroutable;
+        if (binding.signedOut !== true && !carries(binding.bounds, binding.needs(content))) return yield* unroutable;
         const admission: Admission = {
           ...admissionOf(tool, binding, "write"),
           identity: yield* identityOf(binding.canonical?.(content) ?? content),
@@ -790,14 +744,14 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         );
       });
 
-    const write = (tool: string, binding: WriteBinding, input: Json, admittedAs: (claim: string) => void): Effect.Effect<Dispatched, ToolResultError, Digest.Digest> =>
+    const write = (tool: string, binding: WriteOperation, input: Json, admittedAs: (claim: string) => void): Effect.Effect<Dispatched, ToolResultError, Digest.Digest> =>
       Effect.catchTag(attempted(tool, binding, input, admittedAs), "Unsent", () => write(tool, binding, input, admittedAs));
 
     const named = (error: ToolResultError): ToolResultError => (error._tag === "SignedOut" || error._tag === "AccountCheckpoint" ? { ...error, account: session.account } : error);
 
-    const dispatcherOf: DispatcherOf = (bindings) => ({
+    const dispatcherOf = (operationFor: (tool: string) => Operation | undefined): Dispatcher => ({
       dispatch: ({ tool, input }) => {
-        const binding: Binding | undefined = Object.hasOwn(bindings, tool) ? bindings[tool] : undefined;
+        const binding = operationFor(tool);
         if (binding === undefined) return Effect.die(new Error(`The dispatcher holds no binding for the tool ${tool}.`));
         const effect = isWrite(binding) ? "write" : "read";
         const running = Effect.suspend(() => {
@@ -816,9 +770,6 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     });
     return dispatcherOf;
   });
-
-export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, settings: Settings, bindings: BoundTools<Tools>, session: Session) =>
-  Effect.map(makeSession(journal, settings, session), (dispatcherOf) => dispatcherOf<Tools>(bindings));
 
 export type { ActionReceipt, CaptureDisposition, Position, Settlement };
 
