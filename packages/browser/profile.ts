@@ -104,18 +104,15 @@ const endProcesses = (system: NodeJS.Platform, recorded: Recorded, rows: Readonl
         const end = yield* WindowsEnd;
         for (const row of rows) if (row.created !== undefined) yield* end(row.pid, row.created);
       })
-    : Effect.gen(function* () {
-        const kill = (targets: ReadonlyArray<Pick<Row, "pid" | "created">>, signalled: (pid: number) => number) =>
-          Effect.map(identitiesOf(system, targets.map(({ pid }) => pid)), (identities) => {
-            for (const { pid, created } of targets) {
-              if (created === undefined || identities.get(pid) !== created) continue;
-              try {
-                process.kill(signalled(pid), "SIGKILL");
-              } catch {}
-            }
-          });
-        yield* kill([{ pid: recorded.pid, created: recorded.created ?? rows.find((row) => row.pid === recorded.pid)?.created }], (pid) => -pid);
-        yield* kill(rows, (pid) => pid);
+    : Effect.map(identitiesOf(system, [recorded.pid, ...rows.map((row) => row.pid)]), (identities) => {
+        const kill = (pid: number, created: string | undefined, target = pid) => {
+          if (created === undefined || identities.get(pid) !== created) return;
+          try {
+            process.kill(target, "SIGKILL");
+          } catch {}
+        };
+        kill(recorded.pid, recorded.created ?? rows.find((row) => row.pid === recorded.pid)?.created, -recorded.pid);
+        for (const row of rows) kill(row.pid, row.created);
       });
 
 export const LockHolders = Context.Reference<(file: string) => Effect.Effect<ReadonlyArray<number>, unknown>>("ownmcp/browser/LockHolders", {

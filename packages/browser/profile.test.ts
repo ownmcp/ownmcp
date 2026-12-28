@@ -239,6 +239,25 @@ describe.skipIf(process.platform === "win32")("the end of a recorded Chrome and 
     });
   }, 60_000);
 
+  test("K4: a number that ps has no answer for gets no signal", async () => {
+    await withData(async (data, layout) => {
+      const { children, rows } = await sleeping(2);
+      try {
+        const listed = rows.map((row): Row => ({ ...row, group: rows[0]?.pid, args: ["chrome", `--user-data-dir=${layout.profile}`] }));
+        await run(writeRecord(layout, { pid: listed[0]?.pid ?? 0, created: listed[0]?.created ?? "", profile: layout.profile }));
+        const silent = path.join(data, "silent");
+        mkdirSync(silent);
+        writeFileSync(path.join(silent, "ps"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+        const cleared = await withEnvironment({ PATH: `${silent}${path.delimiter}${process.env["PATH"] ?? ""}` }, () =>
+          run(clearLeftovers(layout, "darwin", Effect.succeed(listed), Duration.seconds(25), Duration.zero, Effect.succeed([]))),
+        );
+        expect({ cleared, signals: await signalled(children) }).toEqual({ cleared: 2, signals: [null, null] });
+      } finally {
+        for (const child of children) child.kill("SIGKILL");
+      }
+    });
+  }, 60_000);
+
   test.skipIf(process.platform !== "darwin")("K2: twelve processes are ended within 3 s on a Mac where each ps takes 300 ms", async () => {
     await withData(async (data, layout) => {
       const { children, rows } = await sleeping(12);
