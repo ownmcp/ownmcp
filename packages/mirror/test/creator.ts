@@ -21,7 +21,7 @@ const hooks =
 
 const lookup = await Effect.runPromise(
   Effect.flatMap(Credentials, (credentials) => credentials.create({ purpose: "mirror", account, generation: "race" }, crypto.getRandomValues(new Uint8Array(keyBytes)))).pipe(
-    Effect.provide(layerWindows(hooks)),
+    Effect.provide(layerWindows({ ...hooks, bound: "30 seconds" })),
   ),
 );
 

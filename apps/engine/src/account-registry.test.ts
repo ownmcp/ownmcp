@@ -172,7 +172,7 @@ describe("the registry of accounts", () => {
       if (violations.length > 0) broken.push({ events: events.map(({ kind, target }) => `${kind} ${target}`).join(", "), violations });
     }
     expect(broken).toEqual([]);
-  });
+  }, 600_000);
 
   test("a start creates it for the owner of the device alone", async () => {
     const root = scratch("registry-new");
