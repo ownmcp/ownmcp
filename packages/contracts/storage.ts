@@ -52,7 +52,7 @@ export const StorageRenew = Schema.Struct({ store: Schema.optionalKey(StoreName)
 
 export type StorageRenew = typeof StorageRenew.Type;
 
-export const StoreContent = Schema.Literals(["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins", "account_states"]);
+export const StoreContent = Schema.Literals(["sent_record", "used_limits", "site_waits", "repeat_guard", "stored_answers", "own_limits", "working_times", "earlier_settings", "sign_ins", "account_states", "assistant_sign_ins", "assistant_rights"]);
 
 export type StoreContent = typeof StoreContent.Type;
 

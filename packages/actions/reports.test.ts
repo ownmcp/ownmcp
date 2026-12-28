@@ -278,6 +278,26 @@ describe("what the command line says about a missing store", () => {
     );
   });
 
+  test("names what a new store of the registrations loses, and why an older backup is no way back", () => {
+    expect(renewalReport({ renewed: null, missing: [{ store: "registrations", state: "missing", file: "/data/registrations.sqlite", restartFirst: false, canRenew: true, lost: ["assistant_sign_ins", "assistant_rights"] }], usedLimits: [] })).toBe(
+      [
+        "The file /data/registrations.sqlite is missing. If you moved it, put it back, then quit OwnMCP and open it again. Everything below is then kept. Do not use an older backup: an assistant that you removed after it would have its access back.",
+        "",
+        "  The sign-in of each assistant on the private network. Each of them has to sign in again.",
+        "  What each of these assistants may do. After its new sign-in, it can read and write with every account until you change that.",
+        "",
+        "To start a new one without these:",
+        "",
+        "Run this command:",
+        "",
+        "  ownmcp storage renew --store registrations",
+        "",
+        "Nothing was changed.",
+      ].join("\n"),
+    );
+    expect(renewalReport({ renewed: "registrations", missing: [], usedLimits: [] })).toBe("OwnMCP started a new file storage/registrations.sqlite.");
+  });
+
   test("sends a person to a restart for a file that went missing while OwnMCP ran, and gives no command for the register", () => {
     const text = renewalReport({ renewed: null, missing: [{ store: "settings", state: "missing", file: "/data/settings.sqlite", restartFirst: true, canRenew: false, lost: ["own_limits"] }, { store: "accounts", state: "missing", file: "/data/fence.db", restartFirst: false, canRenew: false, lost: ["sign_ins"] }], usedLimits: [] });
     expect({ restart: text.includes("quit OwnMCP and open it again first"), commands: text.match(/ownmcp storage renew --store \w+/gu) }).toEqual({ restart: true, commands: ["ownmcp storage renew --store settings"] });

@@ -164,7 +164,7 @@ export const captureReport = ({ deletion, owners }: CaptureDeletion, { account, 
 export const integrationReport = ({ integrations }: IntegrationList) =>
   integrations.length === 0 ? "This version of OwnMCP has no sites." : paragraphs("This version of OwnMCP has these sites:", integrations.map(({ integration, label, auth }) => `  ${label} (${integration})${auth === "anonymous" ? ", needs no sign-in" : ""}`).join("\n"));
 
-const storeFile: { readonly [S in MissingStore["store"]]: string } = { journal: "storage/dispatch.sqlite", settings: "storage/settings.sqlite", accounts: "fence/fence.db", account_list: "accounts.sqlite" };
+const storeFile: { readonly [S in MissingStore["store"]]: string } = { journal: "storage/dispatch.sqlite", settings: "storage/settings.sqlite", accounts: "fence/fence.db", account_list: "accounts.sqlite", registrations: "storage/registrations.sqlite" };
 
 const contents: { readonly [C in StoreContent]: string } = {
   sent_record: "The record of what was sent. A message that was already sent can be sent a second time once the limits are free again.",
@@ -177,6 +177,8 @@ const contents: { readonly [C in StoreContent]: string } = {
   earlier_settings: "The earlier values of these settings, so none can be restored.",
   sign_ins: "Which sign-in and which stored data belong to each account.",
   account_states: "Which accounts are on this device, and whether each one is paused or disconnected.",
+  assistant_sign_ins: "The sign-in of each assistant on the private network. Each of them has to sign in again.",
+  assistant_rights: "What each of these assistants may do. After its new sign-in, it can read and write with every account until you change that.",
 };
 
 const minute = 60_000;
@@ -206,6 +208,7 @@ const wayBack: { readonly [store in MissingStore["store"]]: string } = {
   settings: changesLost,
   accounts: changesLost,
   account_list: changesLost,
+  registrations: `If you moved it, put it back, then ${reopened}. Everything below is then kept. Do not use an older backup: an assistant that you removed after it would have its access back.`,
 };
 
 const lossText: { readonly [state in MissingStore["state"]]: (lost: MissingStore) => string } = {

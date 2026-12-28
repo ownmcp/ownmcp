@@ -16,7 +16,7 @@ import { AppRoute } from "../routes.ts";
 import { namedIn } from "../sign-in.ts";
 import { StoresNotice } from "../stores-notice.ts";
 import { sharedStores } from "../stores-run.ts";
-import { allOpen, statesOf } from "../stores.ts";
+import { accountsOpen, statesOf } from "../stores.ts";
 import { Button, buttonVariants } from "../ui/button.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon, type IconData } from "../ui/icon.ts";
@@ -246,7 +246,7 @@ export const ActivityNoDeps = Html.component({
     const keys = new Map(entries.map(({ entry, place }) => [entry, keyOf(place, entry)]));
     const since = known.since === null || next !== null ? null : activityCopy.since(dayText(known.since, now, clock));
     const urgent = needs.filter((need) => account === null || need.account === account);
-    const lines = failure === null ? known.unread.filter(({ closed }) => !closed || allOpen(stores)).map(({ text }) => text) : [besideData(failure)];
+    const lines = failure === null ? known.unread.filter(({ closed }) => !closed || accountsOpen(stores)).map(({ text }) => text) : [besideData(failure)];
     return h.div.class("contents").children(
       notice,
       ...(account === null ? [] : chosen(h, known, account, entries.length > 0)),

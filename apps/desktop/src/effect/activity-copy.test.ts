@@ -92,6 +92,7 @@ describe("an action on this device", () => {
     [{ action: "client undo", target: "codex-cli", outcome: { kind: "unknown" } }, "Tried to disconnect Codex", "Unclear"],
     [{ action: "storage renew", target: "journal", outcome: { kind: "renewed" } }, "Started a new record of sent messages and used limits", null],
     [{ action: "storage renew", target: "settings", outcome: { kind: "renewed" } }, "Started with new limits and active times", null],
+    [{ action: "storage renew", target: "registrations", outcome: { kind: "renewed" } }, "Started a new list of assistants on your private network", null],
     [{ action: "storage renew", target: "settings", outcome: { kind: "failed", error: "StoreLocked" } }, "Tried to start with new limits and active times", "Did not finish"],
     [{ action: "settings set", target: "autostart", wanted: false, outcome: { kind: "observed", value: false } }, "Turned off “Open at login”", null],
     [{ action: "storage reclaim", target: null, asked: 2, outcome: { kind: "returned", completed: 1, remaining: 1, skipped: 0 } }, "Tried to clear temporary files", "Did not finish"],

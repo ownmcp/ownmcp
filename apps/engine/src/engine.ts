@@ -156,10 +156,10 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
 
 export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment, follow: RecipeFollower = followRegistry) =>
   Layer.mergeAll(layerActions, layerPlatformDispatcher, layerNeeds).pipe(
-    Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json"))), Layer.provideMerge(layerIssuer(place))), layerDeviceActivity(path.join(place.installation, "activity.json")), layerRouteSwitch(path.join(place.installation, "tailscale-route.json")), Layer.provideMerge(Layer.merge(layerAccountData, layerRecipeChanges(follow)), layerConnects))),
+    Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json")))), layerDeviceActivity(path.join(place.installation, "activity.json")), layerRouteSwitch(path.join(place.installation, "tailscale-route.json")), Layer.provideMerge(Layer.merge(layerAccountData, layerRecipeChanges(follow)), layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),
-    Layer.provideMerge(Layer.provideMerge(enrolment, Layer.merge(layerPlatform(place), layerCandidates))),
+    Layer.provideMerge(Layer.provideMerge(enrolment, Layer.merge(Layer.provideMerge(layerPlatform(place), layerIssuer(place)), layerCandidates))),
     Layer.provideMerge(layerAccountRegistry(place.installation)),
   );
 

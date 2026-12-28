@@ -10,7 +10,7 @@ import { readLimits } from "./limits.ts";
 import { LockedNotice, Notice as PlainNotice, TryAgain } from "./locked.ts";
 import { failureLine } from "./pages/lines.ts";
 import { rereading } from "./pages/reads.ts";
-import { dailySpentUntil, dataOf, journalIsNew, LostStore, type Notice, noticeOf, ownLimitsGone, sameLost, startedOf, stateOf, type Stores, subjectOf, usedText } from "./stores.ts";
+import { dailySpentUntil, dataOf, journalIsNew, LostStore, type Notice, noticeOf, ownLimitsGone, sameLost, signInAgain, startedOf, stateOf, type Stores, subjectOf, usedText } from "./stores.ts";
 import { followStores, RenewStores, Shared, sharedStores, tryStores } from "./stores-run.ts";
 import { Button } from "./ui/button.ts";
 import { DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, Dialog, type DialogParts, DialogTitle } from "./ui/dialog.ts";
@@ -52,7 +52,22 @@ const facts = {
     lost: "The record of sent messages and used limits, the limits you set, your active times and closed days.",
     stays: "Your accounts.",
   },
+  registrations: {
+    missing: "If you moved the file, put it back instead. Then these assistants stay signed in. With an older copy, assistants that you removed since then have access again.",
+    key: "Nothing can open the old file without its key. OwnMCP puts it aside and deletes nothing.",
+    damaged: "OwnMCP cannot read the old file. It puts the file aside and deletes nothing.",
+    title: "Start with a new list of assistants?",
+    lost: "The sign-ins and the rights of the assistants on your private network.",
+    stays: "Your accounts, your limits and the assistants on this device.",
+  },
 };
+
+const effects = {
+  journal: { limits: true, then: null, sentTwice: true },
+  settings: { limits: false, then: ownLimitsGone, sentTwice: false },
+  both: { limits: true, then: ownLimitsGone, sentTwice: true },
+  registrations: { limits: false, then: `${signInAgain} It can then read and write until you change it under Assistants.`, sentTwice: false },
+} as const;
 
 type Step = { readonly text: string; readonly after?: string };
 
@@ -170,6 +185,7 @@ const WithoutContent = <Msg>(h: Html.H<Msg>, dialog: DialogParts, { lost, used, 
   if (subject === "register") return null;
   const state = stateOf(lost);
   const told = facts[subject];
+  const { limits, then, sentTwice } = effects[subject];
   const title = state !== "missing" ? told.title : `Start without the missing ${lost.length > 1 ? "files" : "file"}?`;
   const about = state === "missing" ? told.missing : state === "key_missing" ? told.key : told.damaged;
   return DialogContent(
@@ -180,9 +196,9 @@ const WithoutContent = <Msg>(h: Html.H<Msg>, dialog: DialogParts, { lost, used, 
     DialogBody(
       h,
       { key: "facts", label: title },
-      factList(h, [[copy.lost, told.lost], ...(subject === "settings" ? [] : [[copy.limits, used] as const]), ...(subject === "journal" ? [] : [[copy.then, ownLimitsGone] as const]), [copy.stays, told.stays]]),
+      factList(h, [[copy.lost, told.lost], ...(limits ? [[copy.limits, used] as const] : []), ...(then === null ? [] : [[copy.then, then] as const]), [copy.stays, told.stays]]),
     ),
-    h.div.class("contents").children(subject === "settings" ? null : bold(h, copy.second)),
+    h.div.class("contents").children(sentTwice ? bold(h, copy.second) : null),
     DialogFooter(h).children(
       Button(h, { variant: "outline", size: "sm", element: dialog.close(h.button) }).children(copy.cancel),
       Button(h, { size: "sm", props: { disabled: waits, focusableWhenDisabled: true }, onPress: onStart }).children(copy.start(lost.length)),

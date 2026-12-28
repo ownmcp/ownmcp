@@ -97,8 +97,8 @@ export const stores = {
     registrations: created(registrationsKind),
     mirror: (account: string, generation: string) => created(mirrorKind(account, generation)),
   },
-  keys: { fence: keyFor(fenceKind.ref, "retained"), journal: keyFor(journalKind.ref, "retained"), settings: keyFor(settingsKind.ref, "retained") },
-  renewed: { journal: renewed(journalKind), settings: renewed(settingsKind) },
+  keys: { fence: keyFor(fenceKind.ref, "retained"), journal: keyFor(journalKind.ref, "retained"), settings: keyFor(settingsKind.ref, "retained"), registrations: keyFor(registrationsKind.ref, "retained") },
+  renewed: { journal: renewed(journalKind), settings: renewed(settingsKind), registrations: renewed(registrationsKind) },
 };
 
 export type Stores = typeof stores;

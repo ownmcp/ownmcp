@@ -19,7 +19,7 @@ import { AppRoute } from "../routes.ts";
 import { AddAccount, AskSignIn, DismissSignIn, FocusAfterSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
 import { StoresNotice } from "../stores-notice.ts";
 import { sharedStores } from "../stores-run.ts";
-import { allOpen, explainsList } from "../stores.ts";
+import { accountsOpen, explainsList } from "../stores.ts";
 import { Button } from "../ui/button.ts";
 import { Dialog } from "../ui/dialog.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
@@ -247,7 +247,7 @@ export const AccountsNoDeps = Html.component({
                 title === label ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(label),
               ),
               h.span.class("text-muted-foreground hidden w-28 shrink-0 text-sm leading-5 @2xl:block").children("This device"),
-              h.div.class("flex shrink-0 @2xl:w-32").children(lack === null || state === "removing" || state === "signingIn" ? StateBadge(h, state, { available: allOpen(stores) }) : LackBadge(h, lack)),
+              h.div.class("flex shrink-0 @2xl:w-32").children(lack === null || state === "removing" || state === "signingIn" ? StateBadge(h, state, { available: accountsOpen(stores) }) : LackBadge(h, lack)),
             ),
           ];
           const nameClass = "flex min-w-0 grow items-center gap-3";
@@ -266,7 +266,7 @@ export const AccountsNoDeps = Html.component({
                   label: accountCopy.moreFor(held.label),
                   step: held.selector === asked ? step : "closed",
                   onOpenChange: (open) => AccountsMessage.ChangedMenu({ account: held.selector, open }),
-                  onSignIn: held.state === "active" && lack === null && signIn === null && waiting === null && allOpen(stores) ? AccountsMessage.ClickedSignIn({ target, opener: openers.more(held.selector) }) : null,
+                  onSignIn: held.state === "active" && lack === null && signIn === null && waiting === null && accountsOpen(stores) ? AccountsMessage.ClickedSignIn({ target, opener: openers.more(held.selector) }) : null,
                   onRemove: AccountsMessage.PickedRemove(),
                 })
               : null;

@@ -340,7 +340,7 @@ export const catalog: {
         readonly summary: "A file of OwnMCP that this call needs is missing on this device.";
         readonly details: (input: {
             readonly _tag: "StoreMissing";
-            readonly store: "journal" | "settings" | "accounts" | "account_list";
+            readonly store: "journal" | "settings" | "accounts" | "account_list" | "registrations";
         }) => readonly {
             readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
             readonly text: string;
@@ -610,7 +610,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
         readonly keyringLocked: Schema.optionalKey<Schema.Literal<true>>;
     }>;
     readonly StoreMissing: Schema.TaggedStruct<"StoreMissing", {
-        readonly store: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list"]>;
+        readonly store: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>;
     }>;
     readonly NetworkUnavailable: Schema.TaggedStruct<"NetworkUnavailable", {}>;
     readonly SessionChanged: Schema.TaggedStruct<"SessionChanged", {}>;
@@ -815,7 +815,7 @@ export const SettingsRead: Schema.Literals<readonly ["schedule show", "limit sho
 export type SettingsRead = typeof SettingsRead.Type;
 
 // @public (undocumented)
-export const StoreName: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list"]>;
+export const StoreName: Schema.Literals<readonly ["journal", "settings", "accounts", "account_list", "registrations"]>;
 
 // @public (undocumented)
 export type StoreName = typeof StoreName.Type;

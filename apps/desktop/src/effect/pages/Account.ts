@@ -26,7 +26,7 @@ import { AppRoute } from "../routes.ts";
 import { AskSignIn, CheckIntegrations, CopyNewestLink, DismissSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
 import { StoresNotice } from "../stores-notice.ts";
 import { sharedStores } from "../stores-run.ts";
-import { allOpen, areOpen, explainsList, hiddenOf, limitsOpen } from "../stores.ts";
+import { accountsOpen, areOpen, explainsList, hiddenOf, limitsOpen } from "../stores.ts";
 import { Times } from "../times.ts";
 import { Button, buttonVariants } from "../ui/button.ts";
 import { Dialog, type DialogParts } from "../ui/dialog.ts";
@@ -173,7 +173,7 @@ const offersOf = (model: Pick<Model, "found" | "pending" | "deletion" | "stores"
 
 const named = (model: Pick<Model, "found" | "known" | "pending" | "deletion" | "stores">) => {
   const { account, state } = seenBy(model);
-  const target = account === null || state !== "active" || lackIn(model) !== null || !allOpen(model.stores) ? null : targetOf(account);
+  const target = account === null || state !== "active" || lackIn(model) !== null || !accountsOpen(model.stores) ? null : targetOf(account);
   const renews = target !== null && model.known !== null && signInFor(model.known, target) === null ? target : null;
   return AccountEvents.Named({ label: account === null ? null : (model.found?.site?.label ?? account.label), offers: withActivity(offersOf(model)), renews });
 };
@@ -237,7 +237,7 @@ export const AccountNoDeps = Html.component({
       if (seen.state === null) return next.found === null || focused === null ? evolved : evolved.run(HtmlCommand.focus(Back, settled));
       const unused = !removable(seen.state);
       const lack = lackIn(next);
-      const left = { use: (unused && seenBy($.model).state !== seen.state) || lackIn($.model)?._tag !== lack?._tag, limits: unused || lack !== null || !limitsOpen(next.stores), times: unused || lack !== null || !areOpen(next.stores, "settings"), hint: unused || lack !== null || !allOpen(next.stores), more: offersOf(next).length === 0, again: !offersRetry(seen), details: seen.state === "deleting" };
+      const left = { use: (unused && seenBy($.model).state !== seen.state) || lackIn($.model)?._tag !== lack?._tag, limits: unused || lack !== null || !limitsOpen(next.stores), times: unused || lack !== null || !areOpen(next.stores, "settings"), hint: unused || lack !== null || !accountsOpen(next.stores), more: offersOf(next).length === 0, again: !offersRetry(seen), details: seen.state === "deleting" };
       return Object.entries(left).some(([part, gone]) => part === focused && gone) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
     };
     const show = (read: Found, focused: string | null, change: Partial<Model>) => {
@@ -334,7 +334,7 @@ export const AccountNoDeps = Html.component({
           : h.div.key("head").class("flex items-center gap-3").children(
               h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
               texts(h).children(
-                h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? account.label), lack === null || signsIn ? StateBadge(h, signsIn ? "signingIn" : state, { available: allOpen(stores) }) : LackBadge(h, lack)),
+                h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? account.label), lack === null || signsIn ? StateBadge(h, signsIn ? "signingIn" : state, { available: accountsOpen(stores) }) : LackBadge(h, lack)),
                 site === null ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(account.label),
               ),
             ),
@@ -381,7 +381,7 @@ export const AccountNoDeps = Html.component({
               ),
             ),
         waitingOrFailure(h, { loaded: found !== null, waiting, failure: (explainsList(stores) ? null : unread) ?? refusal?.text ?? stoppedLine(seen) }),
-        use === null || site === null || lack !== null || !allOpen(stores) ? null : Hint(h, { key: "hint", props: { sentence: accountCopy.hint(site.label) } }),
+        use === null || site === null || lack !== null || !accountsOpen(stores) ? null : Hint(h, { key: "hint", props: { sentence: accountCopy.hint(site.label) } }),
         account === null || state === null
           ? null
           : entry === "remove"

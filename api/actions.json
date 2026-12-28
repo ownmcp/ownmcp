@@ -14032,7 +14032,8 @@
                         "journal",
                         "settings",
                         "accounts",
-                        "account_list"
+                        "account_list",
+                        "registrations"
                       ]
                     },
                     "outcome": {
@@ -15047,7 +15048,8 @@
                     "journal",
                     "settings",
                     "accounts",
-                    "account_list"
+                    "account_list",
+                    "registrations"
                   ]
                 },
                 "state": {
@@ -15257,7 +15259,8 @@
               "journal",
               "settings",
               "accounts",
-              "account_list"
+              "account_list",
+              "registrations"
             ]
           }
         },
@@ -15274,7 +15277,8 @@
                   "journal",
                   "settings",
                   "accounts",
-                  "account_list"
+                  "account_list",
+                  "registrations"
                 ]
               },
               {
@@ -15293,7 +15297,8 @@
                     "journal",
                     "settings",
                     "accounts",
-                    "account_list"
+                    "account_list",
+                    "registrations"
                   ]
                 },
                 "state": {
@@ -15328,7 +15333,9 @@
                       "working_times",
                       "earlier_settings",
                       "sign_ins",
-                      "account_states"
+                      "account_states",
+                      "assistant_sign_ins",
+                      "assistant_rights"
                     ]
                   }
                 }
