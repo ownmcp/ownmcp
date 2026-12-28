@@ -93,6 +93,7 @@ export interface Post {
   readonly session: string;
   readonly live: { rights: Authorities; standing: Standing };
   readonly opens: () => number;
+  readonly thaws: Effect.Effect<void>;
   readonly runner: (options?: Partial<RunnerOptions>) => (input: AuthorInput) => Effect.Effect<AuthorReceipt, AuthorFailure>;
   readonly entries: (capture: string) => Effect.Effect<ReadonlyArray<{ readonly kind: string; readonly detail: unknown }>, unknown>;
 }
@@ -103,7 +104,7 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
   const fresh = existsSync(path.join(root, "journal.db")) ? "retained" : "fresh";
   return withStore(
     path.join(root, "journal.db"),
-    (journal) =>
+    (journal, sql) =>
       Effect.gen(function* () {
         if (fresh === "retained") yield* journal.recover;
         const fence = yield* openFence(root, fresh);
@@ -138,6 +139,7 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
           session: own,
           live,
           opens: () => opens,
+          thaws: Effect.orDie(Effect.asVoid(sql`DELETE FROM cooldown`)),
           runner: (options = {}) => makeRunner({ ...base, ...options }),
           entries: (capture) => Effect.map(captures.read(owner, capture), (kept) => kept ?? []),
         });

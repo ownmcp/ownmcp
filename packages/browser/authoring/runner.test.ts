@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,7 +6,7 @@ import path from "node:path";
 import { AuthorInput, AuthorReceipt } from "@ownmcp/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp/core/executor";
-import { Deferred, Effect, Fiber, Layer, Logger, Option, References, Result, Schema } from "effect";
+import { DateTime, Deferred, Effect, Fiber, Layer, Logger, Option, References, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, fixture, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
@@ -14,7 +14,7 @@ import { makeOrigin } from "../../core/test/origin.ts";
 import { Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 import { type Desk, type Keys, makeKeys, noRoom, owner, type Post, refusing, seated, secret, told, without } from "../test/author.ts";
-import { makeFeed, navigated, tab } from "../test/feed.ts";
+import { exchange, makeFeed, navigated, tab } from "../test/feed.ts";
 import type { Tab } from "./runner.ts";
 
 let base = "";
@@ -205,7 +205,7 @@ describe.concurrent("a changing action", () => {
           const none = runner({ offered: new Set() });
           const refused = yield* Effect.forEach([own, first.id], (after) => Effect.forEach(Object.values(changing), (input) => told(none(input(after)))));
           const commands = browser.calls.length - before;
-          const next = yield* act(changing.press(first.id));
+          const next = yield* told(act(changing.press(first.id)));
           return { refused: refused.flat().map(brief), commands, next: brief(next) };
         }),
       ),
@@ -297,13 +297,13 @@ describe.concurrent("a changing action", () => {
           const next = yield* act(changing.press(first.id));
           keys.state.service = "ItemLocked";
           const before = [browser.calls.length, opens()];
-          const again = yield* act(changing.click(own));
+          const again = yield* told(act(changing.click(own)));
           return { own, first, fresh: brief(fresh), next: brief(next), again, touched: [browser.calls.length - (before[0] ?? 0), opens() - (before[1] ?? 0)] };
         }),
       ),
     );
     expect([brief(lost.first), lost.fresh, lost.next, lost.touched]).toEqual([["delivered", "sent", "lost"], ["CaptureUnavailable", "diskFull", "not-started"], ["delivered", "sent", "complete"], [0, 0]]);
-    expect([lost.again.id, brief(lost.again)]).toEqual([lost.first.id, brief(lost.first)]);
+    expect([idOf(lost.again), brief(lost.again)]).toEqual([lost.first.id, brief(lost.first)]);
     const restarted = await run(Effect.flatMap(makePage, (browser) => seated(browser.tab, { root, keys }, ({ runner }) => Effect.map(runner()(changing.click(lost.own)), (receipt) => ({ receipt, calls: browser.calls })), lost.own)));
     expect([restarted.receipt.id, brief(restarted.receipt), restarted.calls]).toEqual([lost.first.id, brief(lost.first), []]);
   });
@@ -628,7 +628,7 @@ describe.concurrent("a website that asks for a wait", () => {
           const write = yield* Effect.scoped(
             Effect.flatMap(
               makeDispatcher<typeof send>(journal, settingsOf(limitsOf(), always), { message_send: writeBinding }, session).pipe(Effect.provideService(ExecutorLease, fixedLease(site.executor)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones))),
-              (dispatcher) => Effect.flip(dispatcher.dispatch({ tool: "message_send", input: { text: "hello" } })),
+              (dispatcher) => Effect.map(Effect.result(dispatcher.dispatch({ tool: "message_send", input: { text: "hello" } })), (result) => (Result.isFailure(result) ? result.failure : { _tag: "Sent" as const })),
             ),
           );
           return { first, write, sent: site.sent().length, waits: write._tag === "Cooldown" ? write.until.epochMilliseconds - begun : 0 };
@@ -639,6 +639,38 @@ describe.concurrent("a website that asks for a wait", () => {
     expect([seen.write, seen.sent]).toEqual([expect.objectContaining({ _tag: "Cooldown", untilOrigin: origin }), 0]);
     expect(seen.waits).toBeGreaterThanOrEqual(wait);
     expect(seen.waits).toBeLessThan(wait + 30_000);
+  });
+
+  const waiting = { until: DateTime.makeUnsafe(4_000_000_000_000), untilOrigin: "provider" } as const;
+
+  const cools = ({ journal }: Pick<Post, "journal">) => Effect.orDie(journal.coolDown(session.account, fixture, { until: waiting.until.epochMilliseconds, untilOrigin: waiting.untilOrigin }));
+
+  test.each([
+    ["began before the call", "before"],
+    ["begins between the lookup and the marker", "between"],
+  ] as const)("refuses each changing action with its end when it %s, sends nothing, keeps the position free and lets the page be looked at", async (_, begins) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, journal, chain, thaws }) =>
+        Effect.gen(function* () {
+          if (begins === "before") yield* cools({ journal });
+          else browser.during.before = (method) => (method === "Network.enable" ? cools({ journal }) : Effect.void);
+          const refused = yield* Effect.forEach(Object.values(changing), (input) => told(act(input(own))));
+          const sent = browser.sent();
+          const free = yield* Effect.map(chain.lookup({ session: own, after: own, tool: "page_click", command: {} }), ({ _tag }) => _tag);
+          const looks = [yield* act(snapshot), yield* act({ action: "wait", upTo: 1, target: { selector: "#save" } })].map(brief);
+          browser.during.before = () => Effect.void;
+          yield* thaws;
+          return { refused, sent, free, looks, after: brief(yield* told(act(changing.click(own)))) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({
+      refused: Array.from({ length: 4 }, () => ({ refused: { _tag: "CoolingDown", ...waiting }, dispatch: "not-started", next: { kind: "wait_until", until: waiting.until } })),
+      sent: 0,
+      free: "Free",
+      looks: [["observed", "sent", "complete"], ["found", "sent", "complete"]],
+      after: ["delivered", "sent", "complete"],
+    });
   });
 
   test("on another origin stops nothing", async () => {
@@ -657,6 +689,7 @@ describe.concurrent("a website that asks for a wait", () => {
 describe.concurrent("the text of a page", () => {
   test("a credential, an address and a typed text stay out of receipts, failures and logs, where the same place shows an ordinary word", async () => {
     const lines: Array<string> = [];
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((name) => spyOn(console, name).mockImplementation((...words: ReadonlyArray<unknown>) => void lines.push(Bun.inspect(words))));
     const logger = Logger.make(({ message, cause }) => void lines.push(Bun.inspect([message, cause])));
     const typed = ["typed", "marker", "4711"].join("-");
     const address = `${fixture}/next?q=${["address", "marker"].join("-")}`;
@@ -672,6 +705,7 @@ describe.concurrent("the text of a page", () => {
           ];
           const generation = { ...browser.tab.generation, call: ((method, params, sessionId, within) => (method === "Accessibility.getFullAXTree" ? Effect.succeed({ nodes }) : browser.tab.generation.call(method, params, sessionId, within))) satisfies Tab["generation"]["call"] };
           const looked = yield* seatedLook(browser, generation);
+          browser.during.onSend = Effect.suspend(() => (browser.calls.at(-1) === "Input.insertText" ? browser.publish(exchange({ id: "asked", url: `${fixture}/suggest?q=${typed}` })) : Effect.void));
           const written = yield* act({ action: "type", after: own, target: { selector: "#note" }, text: typed });
           const moved = yield* act({ action: "navigate", after: written.id, address });
           browser.during.before = (method) => (method === "DOM.focus" ? Effect.fail(new Refused({ method, detail: typed })) : Effect.void);
@@ -682,8 +716,10 @@ describe.concurrent("the text of a page", () => {
         }),
       ).pipe(Effect.provide(Logger.layer([logger])), Effect.provideService(References.MinimumLogLevel, "Trace")),
     );
+    console.error("console line");
+    for (const spy of spies) spy.mockRestore();
     const [said, logged, stored] = [JSON.stringify(seen.answers), lines.join("\n"), JSON.stringify(seen.kept)];
-    expect([seen.looked.structure?.elements.map(({ role }) => role), said.includes("Shop"), logged.includes("control line"), stored.includes("textbox"), stored.includes("[typed]")]).toEqual([["RootWebArea", "button", "textbox"], true, true, true, true]);
+    expect([seen.looked.structure?.elements.map(({ role }) => role), said.includes("Shop"), logged.includes("control line"), logged.includes("console line"), stored.includes("textbox"), stored.includes("/suggest?q=[typed]")]).toEqual([["RootWebArea", "button", "textbox"], true, true, true, true, true]);
     for (const marker of [secret, typed]) expect([said.includes(marker), logged.includes(marker), stored.includes(marker)]).toEqual([false, false, false]);
     expect([said.includes("address-marker"), logged.includes("address-marker")]).toEqual([false, false]);
   });
