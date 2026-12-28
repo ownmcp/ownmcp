@@ -641,6 +641,8 @@ describe("an author action in Chrome", () => {
       [`<div id="target" role="button" aria-label="Open" ${card}><button id="other" style="width:100%;height:100%">Mute</button></div>`, button, isRefused, ""],
       [`<ul role="tree"><li role="treeitem" id="target" aria-label="Open"><ul role="group"><li role="treeitem">One</li><li role="treeitem" id="other">Two</li><li role="treeitem">Three</li></ul></li></ul>`, { role: "treeitem", name: "Open" }, isRefused, ""],
       [`<div id="target" role="button" aria-label="Open" ${card}><button id="other" style="width:100%;height:100%"></button></div>`, button, isRefused, ""],
+      [`<div id="target" role="button" aria-label="Open" ${card}><input id="other" type="checkbox" style="position:absolute;inset:0;width:100%;height:100%"></div>`, button, isRefused, ""],
+      [`<div role="listbox"><div role="option" aria-label="Open" ${card}><input id="target" type="checkbox" style="position:absolute;inset:0;width:100%;height:100%"></div></div>`, { role: "option", name: "Open" }, works, "target"],
       [`<div role="switch" aria-label="Open" aria-checked="false" ${card}><input id="target" type="checkbox" style="position:absolute;inset:0;width:100%;height:100%"></div>`, { role: "switch", name: "Open" }, works, "target"],
       [`<div class="custom" role="button" aria-label="Open" ${card} data-inner='<button id="target" style="width:100%;height:100%"></button>'></div>`, button, works, "target"],
       [`<ul role="menu"><li role="menuitem"><a id="target" style="display:block" href="#open">Open</a></li></ul>`, { role: "menuitem", name: "Open" }, works, "target"],

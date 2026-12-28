@@ -296,11 +296,13 @@ function hitInPage(this: Held, node: PageNode) {
   const slotted = [...(this.bare(hit).childNodes ?? [])].find(({ nodeType, assignedSlot }) => nodeType === 3 && assignedSlot !== null);
   const acts = new Set(["button", "link", "listbox", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "tab", "treeitem"]);
   const takesValue = new Set(["checkbox", "combobox", "radio", "searchbox", "slider", "spinbutton", "switch", "textbox"]);
+  const holdsField = new Set([...takesValue, "cell", "gridcell", "menuitemcheckbox", "menuitemradio", "option"]);
   const isAnother = (element: PageElement) => {
     const role = this.role(element) ?? "";
-    if (this.called === undefined || !(acts.has(role) || takesValue.has(role))) return false;
+    if (this.called === undefined || this.found === undefined || !(acts.has(role) || takesValue.has(role))) return false;
     const name = (this.name(element) ?? "").replace(/\s+/gu, " ").trim();
-    return name === "" ? acts.has(role) && this.bare(element).getRootNode().host !== this.found : name !== this.called;
+    if (name !== "") return name !== this.called;
+    return acts.has(role) ? this.bare(element).getRootNode().host !== this.found : !holdsField.has(this.role(this.found) ?? "");
   };
   let isPassedOn = true;
   for (let node: PageNode | null = slotted?.assignedSlot ?? hit; node !== null; ) {
