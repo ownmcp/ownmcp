@@ -60,6 +60,7 @@ export const AuthorCause = Schema.TaggedUnion({
   SessionUnavailable: {},
   SignedOut: {},
   TargetMissing: { found: count },
+  TargetCovered: {},
   CaptureUnavailable: { cause: CaptureCause },
   StorageFull: { cause: Schema.Literal("diskFull") },
   StoreLocked: { cause: Schema.Literal("locked") },
