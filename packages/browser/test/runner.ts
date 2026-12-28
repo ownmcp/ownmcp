@@ -626,6 +626,45 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual(pages.map((page) => [...page]));
   });
 
+  test("clicks a control that its parts draw or a component wraps, and no other control inside the target", async () => {
+    const custom = (inner: string) => `<div class="custom" data-inner='${inner}'>Open</div>`;
+    const isRefused = ["notSent", "not-started", "complete"];
+    const button = { role: "button", name: "Open" };
+    const card = `style="display:block;width:300px;height:120px;position:relative"`;
+    const pages = [
+      [custom(`<button id="target"><slot></slot></button>`), button, works, "target"],
+      [custom(`<button id="target"><span><slot></slot></span></button>`), button, works, "target"],
+      [custom(`<div class="custom" data-inner="<button id=target><slot></slot></button>"><slot></slot></div>`), button, works, "target"],
+      [`<div ${card}><a id="target" role="button" aria-label="Open" href="#card"><span style="position:absolute;inset:0"></span></a></div>`, button, works, "target"],
+      [`<button id="target" style="display:contents">Open</button>`, { selector: "#target" }, works, "target"],
+      [`<div style="height:3000px"></div><div id="target" style="display:contents"><p>Open</p></div>`, { selector: "#target" }, works, "target"],
+      [`<div id="target" role="button" aria-label="Open" ${card}><button id="other" style="width:100%;height:100%">Mute</button></div>`, button, isRefused, ""],
+      [`<ul role="tree"><li role="treeitem" id="target" aria-label="Open"><ul role="group"><li role="treeitem">One</li><li role="treeitem" id="other">Two</li><li role="treeitem">Three</li></ul></li></ul>`, { role: "treeitem", name: "Open" }, isRefused, ""],
+      [`<ul role="menu"><li role="menuitem"><a id="target" style="display:block" href="#open">Open</a></li></ul>`, { role: "menuitem", name: "Open" }, works, "target"],
+    ] as const;
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const answers: Array<unknown> = [];
+            let after = own;
+            for (const [html, target] of pages) {
+              yield* page.evaluate(
+                `document.body.innerHTML = ${JSON.stringify(html)}; scrollTo(0, 0); window.hits = []; document.onclick = (event) => void hits.push(event.composedPath().find(({ id }) => id).id); (function grow(root) { for (const one of root.querySelectorAll(".custom")) { const inner = one.attachShadow({ mode: "open" }); inner.innerHTML = one.dataset.inner; grow(inner); } })(document); 1`,
+              );
+              const answer = yield* told(act({ action: "click", after, target }));
+              if ("id" in answer) after = answer.id;
+              answers.push([html, target, brief(answer), yield* page.evaluate("hits.join()")]);
+            }
+            return answers;
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual(pages.map((page) => [...page]));
+  });
+
   test("waits for a text until a person can see it, and clicks the one of two that shows", async () => {
     const seen = await run(
       Effect.gen(function* () {

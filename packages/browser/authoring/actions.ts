@@ -132,11 +132,13 @@ interface PageNode {
   readonly defaultView?: { readonly frameElement: PageNode | null } | null;
   readonly contentWindow?: object | null;
   readonly contentDocument?: PageRoot | null;
+  readonly childNodes?: Iterable<PageText | PageElement>;
 }
 
 interface PageText {
   readonly nodeType: number;
-  readonly data?: string;
+  readonly data: string;
+  readonly assignedSlot: PageElement | null;
 }
 
 interface Box {
@@ -157,7 +159,9 @@ interface PageElement extends PageNode {
   readonly localName: string;
   readonly shadowRoot: PageRoot | null;
   readonly attributes: Iterable<{ readonly value: string }>;
-  readonly childNodes: Iterable<PageText>;
+  readonly childNodes: Iterable<PageText | PageElement>;
+  readonly nodeType: number;
+  readonly assignedNodes?: (options: object) => ReadonlyArray<PageText | PageElement>;
   readonly getAttribute: (name: string) => string | null;
   readonly matches: (selector: string) => boolean;
   readonly getClientRects: Boxed["getClientRects"];
@@ -170,6 +174,7 @@ interface PageElement extends PageNode {
 interface PageRoot {
   readonly activeElement: PageElement | null;
   readonly querySelectorAll: (selector: string) => Iterable<PageElement>;
+  readonly childNodes: Iterable<PageText | PageElement>;
 }
 
 interface Held {
@@ -179,6 +184,8 @@ interface Held {
   readonly apart: Apart;
   found?: PageElement | undefined;
   text?: PageText | undefined;
+  boxed?: PageElement | undefined;
+  called?: string | undefined;
   active?: PageElement;
 }
 
@@ -194,6 +201,7 @@ function findInPage(this: Held, target: AuthorTarget): number {
   const plain = (text: string) => text.replace(/\s+/gu, " ").trim();
   const found: Array<PageElement> = [];
   this.text = undefined;
+  this.called = undefined;
   if (target.selector !== undefined) {
     try {
       for (const element of document.querySelectorAll(target.selector)) found.push(element);
@@ -202,6 +210,7 @@ function findInPage(this: Held, target: AuthorTarget): number {
     }
   } else {
     const name = plain(target.name);
+    this.called = name;
     const isBoxed = (element: PageElement): boolean => {
       const { parentElement } = this.bare(element);
       return this.bare(element).checkVisibility() || (parentElement !== null && getComputedStyle(element).display === "contents" && isBoxed(parentElement));
@@ -213,7 +222,7 @@ function findInPage(this: Held, target: AuthorTarget): number {
     };
     const holds = (element: PageElement) => {
       if (target.role !== "StaticText") return this.role(element) === target.role && plain(this.name(element) ?? "") === name && !isApart(element);
-      const text = [...this.bare(element).childNodes].find(({ nodeType, data = "" }) => nodeType === 3 && plain(data) === name);
+      const text = [...this.bare(element).childNodes].find((node): node is PageText => "data" in node && node.nodeType === 3 && plain(node.data) === name);
       if (text === undefined || this.role(element) === null || !isSeen(element) || isApart(element)) return false;
       this.text = text;
       return true;
@@ -239,9 +248,19 @@ function fieldInPage(this: Held) {
 
 function pointInPage(this: Held) {
   let place: "hidden" | "outside" = "hidden";
-  const range = document.createRange();
-  if (this.text !== undefined) range.selectNodeContents(this.text);
-  const boxed = this.text !== undefined || this.found === undefined ? range : this.bare(this.found);
+  const drawn = (boxed: Boxed) => [...boxed.getClientRects()].filter(({ width, height }) => width * height >= 1);
+  const boxesOfText = (element: PageElement, text: PageText) => {
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    return drawn(range).map((box) => ({ element, box }));
+  };
+  const boxesOf = (element: PageElement): ReadonlyArray<{ readonly element: PageElement; readonly box: Box }> => {
+    const own = this.bare(element);
+    const boxes = drawn(own).map((box) => ({ element, box }));
+    if (boxes.length > 0) return boxes;
+    const slotted = own.localName === "slot" ? (own.assignedNodes?.({ flatten: true }) ?? []) : [];
+    return [...(slotted.length > 0 ? slotted : (own.shadowRoot ?? own).childNodes)].flatMap((node) => (node.nodeType === 1 ? boxesOf(node as PageElement) : node.nodeType === 3 ? boxesOfText(element, node as PageText) : []));
+  };
   const shown = (box: Box) => {
     let { left, top, width, height } = box;
     for (let element = this.text === undefined ? undefined : this.found; element !== undefined; ) {
@@ -257,8 +276,9 @@ function pointInPage(this: Held) {
     }
     return { left, top, width, height };
   };
-  for (const box of boxed.getClientRects()) {
-    if (box.width * box.height < 1) continue;
+  this.boxed = undefined;
+  for (const { element, box } of this.found === undefined ? [] : this.text === undefined ? boxesOf(this.found) : boxesOfText(this.found, this.text)) {
+    this.boxed ??= element;
     const { left, top, width, height } = shown(box);
     const [x, y] = [Math.round(left + width / 2), Math.round(top + height / 2)];
     if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight) return { x, y, left: Math.round(scrollX), top: Math.round(scrollY) };
@@ -273,11 +293,15 @@ function hitInPage(this: Held, node: PageNode) {
   if ((contentWindow != null && contentDocument === null) || localName === "embed" || localName === "fencedframe") return "foreign";
   const takesClicks = "a[href], button, details, input, label, select, textarea, audio[controls], video[controls]";
   if (this.text !== undefined) return hit === this.found ? "target" : "other";
+  const slotted = [...(this.bare(hit).childNodes ?? [])].find(({ nodeType, assignedSlot }) => nodeType === 3 && assignedSlot !== null);
+  const takesInput = new Set(["button", "checkbox", "combobox", "link", "listbox", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "radio", "searchbox", "slider", "spinbutton", "switch", "tab", "textbox", "treeitem"]);
+  const plain = (text: string) => text.replace(/\s+/gu, " ").trim();
   let isPassedOn = true;
-  for (let node: PageNode | null = hit; node !== null; ) {
+  for (let node: PageNode | null = slotted?.assignedSlot ?? hit; node !== null; ) {
     const element: PageNode = this.bare(node);
     const { control, assignedSlot, parentNode, host, defaultView } = element;
     if (node === this.found || (isPassedOn && control != null && control === this.found)) return "target";
+    if (this.called !== undefined && element.matches !== undefined && takesInput.has(this.role(node as PageElement) ?? "") && plain(this.name(node as PageElement) ?? "") !== this.called) return "other";
     if (element.matches?.(takesClicks) === true) isPassedOn = false;
     node = assignedSlot ?? parentNode ?? host ?? defaultView?.frameElement ?? null;
   }
@@ -301,7 +325,8 @@ function focusInPage(this: Held, root: PageRoot = document) {
 }
 
 function scrollInPage(this: Held) {
-  if (this.found !== undefined) this.bare(this.found).scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  const shown = this.boxed ?? this.found;
+  if (shown !== undefined) this.bare(shown).scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   return true;
 }
 
