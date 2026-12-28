@@ -1,6 +1,7 @@
 import { AuthorCause, type AuthorFailure, type AuthorInput, type AuthorNext, type AuthorOutcome, type AuthorReceipt, type AuthorTarget, type CaptureCause, type CaptureDisposition, type CaptureHoldings, type ChangingAction, type ChangingInput, type DispatchState, type PageChange, type PageStructure } from "@ownmcp/contracts/authoring";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import type { ActionReceipt, AuthorAction, AuthorChain, Settlement } from "@ownmcp/core/dispatcher";
+import type { Cooldown } from "@ownmcp/core/executor";
 import type { Custodian, RedactedJson, RedactedText } from "@ownmcp/core/redact";
 import { Clock, DateTime, Effect, Exit, Option, Predicate, Result, Schema, type Scope } from "effect";
 import { click, fieldOf, find, focusing, type Handoff, type Look, looks, navigate, pointOf, press, stageOf, type, watch } from "./actions.ts";
@@ -181,8 +182,6 @@ const holdingsOf = ({ hops, sockets, candidates, proposed }: Receipt): CaptureHo
 
 const unsent: Settlement = { outcome: "rejected", retry: "as_is" };
 
-const unknown: Settlement = { outcome: "maybe_committed" };
-
 const commandOf = ({ after: _, ...command }: ChangingInput): AuthorAction["command"] => ({ ...command, ...("target" in command ? { target: { ...command.target } } : {}) });
 
 export const makeRunner = (options: RunnerOptions) => {
@@ -306,6 +305,10 @@ export const makeRunner = (options: RunnerOptions) => {
 
             const send = (notAfter: number): Effect.Effect<Settlement> => {
               let hasLeft = false;
+              const throttled = (cooldown: Cooldown): Settlement => {
+                until = cooldown.until;
+                return { outcome: "maybe_committed", cooldown };
+              };
               const inTime = Effect.flatMap(Clock.currentTimeMillis, (now) => (now < notAfter ? Effect.void : Effect.fail<AuthorCause>({ _tag: "StoreLocked", cause: "locked" })));
               const check = Effect.all([Effect.suspend(() => (hasLeft ? Effect.void : stands)), bound.check, live.isOpen, inTime], { discard: true });
               const acting: Handoff["acting"] = (method, params, within) =>
@@ -326,13 +329,12 @@ export const makeRunner = (options: RunnerOptions) => {
               return Effect.gen(function* () {
                 const { outcome, look, loader } = yield* stage.isVisible || input.action === "navigate" ? performed : shown;
                 if (loader !== undefined && input.action === "navigate") live.navigates({ loader, address: input.address });
-                until = look.cooldown?.until;
-                if (look.cooldown !== undefined) return { ...unknown, cooldown: look.cooldown };
+                if (look.cooldown !== undefined) return throttled(look.cooldown);
                 return { outcome: "committed", value: { page: yield* bound.pageOf(look.loader), outcome, change: look.change, settled: look.settled } } satisfies Settlement;
               }).pipe(
                 Effect.catch((error) =>
                   Effect.map(watching.now, ({ cooldown }): Settlement => {
-                    if (hasLeft) return cooldown === undefined ? unknown : { outcome: "maybe_committed", cooldown };
+                    if (hasLeft) return cooldown === undefined ? { outcome: "maybe_committed" } : throttled(cooldown);
                     stopped = isCause(error) ? error : unreachable();
                     return unsent;
                   }),

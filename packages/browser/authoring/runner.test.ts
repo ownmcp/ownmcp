@@ -641,6 +641,21 @@ describe.concurrent("a website that asks for a wait", () => {
     expect(seen.waits).toBeLessThan(wait + 30_000);
   });
 
+  test("is told with its end when a later command of the same action fails", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, journal }) =>
+        Effect.gen(function* () {
+          browser.during.onSend = browser.publish([answeredWith(429, { "retry-after": "120" })]);
+          browser.during.before = (method) => (method === "Input.dispatchMouseEvent" && browser.sent() === 2 ? Effect.fail(new Refused({ method, detail: "no" })) : Effect.void);
+          const first = yield* act(changing.click(own));
+          return { first: brief(first), next: first.next, cools: yield* Effect.result(journal.cooled(session.account, fixture)) };
+        }),
+      ),
+    );
+    expect([seen.first, seen.next.kind]).toEqual([["OutcomeUnknown", "unknown", "complete"], "wait_until"]);
+    expect(seen.cools).toMatchObject({ _tag: "Failure", failure: { _tag: "CoolingDown", until: seen.next.until?.epochMilliseconds } });
+  });
+
   const waiting = { until: DateTime.makeUnsafe(4_000_000_000_000), untilOrigin: "provider" } as const;
 
   const cools = ({ journal }: Pick<Post, "journal">) => Effect.orDie(journal.coolDown(session.account, fixture, { until: waiting.until.epochMilliseconds, untilOrigin: waiting.untilOrigin }));
@@ -656,10 +671,10 @@ describe.concurrent("a website that asks for a wait", () => {
           else browser.during.before = (method) => (method === "Network.enable" ? cools({ journal }) : Effect.void);
           const refused = yield* Effect.forEach(Object.values(changing), (input) => told(act(input(own))));
           const sent = browser.sent();
-          const free = yield* Effect.map(chain.lookup({ session: own, after: own, tool: "page_click", command: {} }), ({ _tag }) => _tag);
           const looks = [yield* act(snapshot), yield* act({ action: "wait", upTo: 1, target: { selector: "#save" } })].map(brief);
           browser.during.before = () => Effect.void;
           yield* thaws;
+          const free = yield* Effect.map(chain.lookup({ session: own, after: own, tool: "page_click", command: {} }), ({ _tag }) => _tag);
           return { refused, sent, free, looks, after: brief(yield* told(act(changing.click(own)))) };
         }),
       ),
