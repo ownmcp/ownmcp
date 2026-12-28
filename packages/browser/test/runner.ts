@@ -417,6 +417,8 @@ describe("an author action in Chrome", () => {
             yield* shows(beneath("dark", "checkbox") + beneath("mail", "text"));
             yield* clicks({ selector: "#dark" });
             yield* clicks({ selector: "#mail" });
+            yield* shows(`<label style="position:fixed;top:0;left:0;width:200px;height:40px"><input id="agree" type="checkbox" style="position:absolute;inset:0;margin:0;width:200px;height:40px"><a id="terms" href="#terms" style="position:absolute;inset:0">Terms</a></label>`);
+            yield* clicks({ selector: "#agree" });
             yield* shows(`<div style="height:900px"></div><my-button id="host"><b id="inner">Go</b></my-button><p style="height:900px"></p>`);
             yield* page.evaluate(`document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = '<button id="within"><slot></slot></button>'; 1`);
             yield* clicks({ selector: "#host" });
@@ -432,11 +434,11 @@ describe("an author action in Chrome", () => {
       }),
     );
     const refused = (cause: string) => ["notSent", "not-started", "complete", cause, "look_first", ""];
-    expect(seen).toEqual([[...works, undefined, "continue", "row10"], [...works, undefined, "continue", "low"], refused("TargetCovered"), [...works, undefined, "continue", "dark-label,dark"], [...works, undefined, "continue", "mail-label,mail"], [...works, undefined, "continue", "inner"], [...works, undefined, "continue", "inner"], [...works, undefined, "continue", ""], refused("OriginDenied"), refused("OriginDenied")]);
+    expect(seen).toEqual([[...works, undefined, "continue", "row10"], [...works, undefined, "continue", "low"], refused("TargetCovered"), [...works, undefined, "continue", "dark-label,dark"], [...works, undefined, "continue", "mail-label,mail"], refused("TargetCovered"), [...works, undefined, "continue", "inner"], [...works, undefined, "continue", "inner"], [...works, undefined, "continue", ""], refused("OriginDenied"), refused("OriginDenied")]);
   });
 
   test("reads and hits a page the same when its form fields and forms take the names of the properties it reads", async () => {
-    const names = ["activeElement", "assignedNodes", "assignedSlot", "attributes", "body", "childNodes", "contentDocument", "contentWindow", "control", "data", "defaultView", "documentElement", "getAttribute", "getClientRects", "head", "host", "isContentEditable", "label", "localName", "matches", "nodeType", "parentNode", "querySelectorAll", "scrollIntoView", "shadowRoot", "shadowRoot", "title", "visibilityState"];
+    const names = ["activeElement", "assignedNodes", "assignedSlot", "attributes", "body", "childNodes", "contentDocument", "contentWindow", "control", "data", "defaultView", "documentElement", "getAttribute", "getClientRects", "head", "host", "isContentEditable", "label", "localName", "matches", "nodeType", "parentNode", "querySelectorAll", "scrollIntoView", "shadowRoot", "shadowRoot", "title", "visibilityState", "checkVisibility", "closest", "parentElement"];
     const seen = await run(
       Effect.gen(function* () {
         const { page, desk } = yield* at();
@@ -487,6 +489,35 @@ describe("an author action in Chrome", () => {
     };
     expect(seen).toEqual([plain, plain]);
     expect(seen[1]).toEqual(seen[0]);
+  });
+
+  test("waits for a text until a person can see it, and clicks the one of two that shows", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        const hidden = [
+          `<p style="display:none">Saved</p>`,
+          `<div style="display:none"><p>Saved</p></div>`,
+          `<div style="display:none"><p style="display:contents">Saved</p></div>`,
+          `<p style="visibility:hidden">Saved</p>`,
+          `<details><summary>More</summary><p>Saved</p></details>`,
+          `<p style="content-visibility:hidden">Saved</p>`,
+          `<div aria-hidden="true"><p>Saved</p></div>`,
+          `<video>Saved</video>`,
+        ];
+        const shown = [`<p>Saved</p>`, `<div><p style="display:contents">Saved</p></div>`, `<div style="visibility:hidden"><p style="visibility:visible">Saved</p></div>`];
+        const target = { role: "StaticText", name: "Saved" } as const;
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const waits = (html: string) => Effect.andThen(page.evaluate(`document.body.innerHTML = ${JSON.stringify(html)}; 1`), Effect.map(act({ action: "wait", upTo: 1, target }), ({ outcome }) => outcome));
+            const outcomes = [yield* Effect.forEach(hidden, waits), yield* Effect.forEach(shown, waits)];
+            yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(hidden.join("") + shown[0])}; 1`);
+            return { outcomes, clicked: brief(yield* told(act({ action: "click", after: own, target }))) };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ outcomes: [Array.from({ length: 8 }, () => "elapsed"), ["found", "found", "found"]], clicked: works });
   });
 
   test("shows no text that the page hides, and a page without a root as an empty one", async () => {

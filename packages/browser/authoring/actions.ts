@@ -127,12 +127,16 @@ interface PageNode {
   readonly assignedSlot?: PageNode | null;
   readonly host?: PageNode;
   readonly control?: PageNode | null;
+  readonly matches?: (selector: string) => boolean;
   readonly defaultView?: { readonly frameElement: PageNode | null } | null;
   readonly contentWindow?: object | null;
   readonly contentDocument?: PageRoot | null;
 }
 
 interface PageElement extends PageNode {
+  readonly parentElement: PageElement | null;
+  readonly checkVisibility: () => boolean;
+  readonly closest: (selector: string) => PageElement | null;
   readonly localName: string;
   readonly shadowRoot: PageRoot | null;
   readonly attributes: Iterable<{ readonly value: string }>;
@@ -157,6 +161,7 @@ interface Held {
 }
 
 declare const document: PageRoot & { readonly visibilityState: string };
+declare const getComputedStyle: (element: PageElement) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string };
 declare const innerWidth: number;
 declare const innerHeight: number;
 declare const scrollX: number;
@@ -174,9 +179,17 @@ function findInPage(this: Held, target: AuthorTarget): number {
     }
   } else {
     const name = plain(target.name);
+    const isBoxed = (element: PageElement): boolean => {
+      const { parentElement } = this.bare(element);
+      return this.bare(element).checkVisibility() || (parentElement !== null && getComputedStyle(element).display === "contents" && isBoxed(parentElement));
+    };
+    const isSeen = (element: PageElement) => {
+      const { visibility, contentVisibility } = getComputedStyle(element);
+      return visibility === "visible" && contentVisibility !== "hidden" && isBoxed(element) && this.bare(element).closest("[aria-hidden=true], [inert], video, audio, textarea") === null;
+    };
     const holds = (element: PageElement) => {
       if (target.role !== "StaticText") return this.role(element) === target.role && plain(this.name(element) ?? "") === name;
-      for (const { nodeType, data = "" } of this.bare(element).childNodes) if (nodeType === 3 && plain(data) === name) return this.role(element) !== null;
+      for (const { nodeType, data = "" } of this.bare(element).childNodes) if (nodeType === 3 && plain(data) === name) return this.role(element) !== null && isSeen(element);
       return false;
     };
     const roots: Array<PageRoot> = [document];
@@ -212,9 +225,13 @@ function pointInPage(this: Held) {
 function hitInPage(this: Held, hit: PageNode) {
   const { contentWindow, contentDocument, localName } = this.bare(hit);
   if ((contentWindow != null && contentDocument === null) || localName === "embed" || localName === "fencedframe") return "foreign";
+  const takesClicks = "a[href], button, details, input, label, select, textarea, audio[controls], video[controls]";
+  let isPassedOn = true;
   for (let node: PageNode | null = hit; node !== null; ) {
-    const { control, assignedSlot, parentNode, host, defaultView }: PageNode = this.bare(node);
-    if (node === this.found || (control != null && control === this.found)) return "target";
+    const element: PageNode = this.bare(node);
+    const { control, assignedSlot, parentNode, host, defaultView } = element;
+    if (node === this.found || (isPassedOn && control != null && control === this.found)) return "target";
+    if (element.matches?.(takesClicks) === true) isPassedOn = false;
     node = assignedSlot ?? parentNode ?? host ?? defaultView?.frameElement ?? null;
   }
   return "other";
