@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { foreground } from "./foreground.ts";
+import { foreground, requiresTheScreen } from "./foreground.ts";
 
 const samplerScript = `ObjC.import("CoreGraphics");
 ObjC.import("Foundation");
@@ -49,8 +49,10 @@ for (let index = 0; index < list.count && front === ""; index++) {
 }
 front`;
 
-export const frontWindow = async (): Promise<() => string> =>
-  process.platform === "darwin" ? () => Bun.spawnSync(["osascript", "-l", "JavaScript", "-e", frontScript], { stdout: "pipe", stderr: "ignore" }).stdout.toString().trim() : foreground();
+export const frontWindow = async (): Promise<() => string> => {
+  requiresTheScreen();
+  return process.platform === "darwin" ? () => Bun.spawnSync(["osascript", "-l", "JavaScript", "-e", frontScript], { stdout: "pipe", stderr: "ignore" }).stdout.toString().trim() : foreground();
+};
 
 const sampler = process.platform === "darwin" ? ["osascript", "-l", "JavaScript", "-e", samplerScript] : [process.execPath, path.join(import.meta.dir, "user-windows.ts")];
 

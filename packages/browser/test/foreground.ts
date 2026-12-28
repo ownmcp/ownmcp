@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
 
+export const sharesTheScreen = "OWNMCP_TEST_SHARES_THE_SCREEN";
+
+export const requiresTheScreen = () => {
+  if (process.env[sharesTheScreen] !== undefined) throw new Error("Another test may open a window beside this one. Add the name of this test to `inFront` in apps/engine/test/fixture-run.ts.");
+};
+
 const quiet = (command: string, args: ReadonlyArray<string>) => {
   try {
     return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -24,6 +30,7 @@ const windowsForeground = async () => {
 };
 
 export const foreground = async (): Promise<() => string> => {
+  requiresTheScreen();
   if (process.platform === "win32") return windowsForeground();
   if (process.platform === "darwin") return () => quiet("osascript", ["-l", "JavaScript", "-e", 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier']);
   return () => {

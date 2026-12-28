@@ -555,7 +555,7 @@ describe("a signed-in account across engine starts", () => {
         return { first, restarted: await read(() => Effect.void) };
       }),
     );
-    const answered = { answer: { id: "a" }, documents: [drawn("http://127.0.0.1:8787"), drawn("http://127.0.0.1:8788")], windows: [], foreign: [], unexplained: [] };
+    const answered = { answer: { id: "a" }, documents: [drawn(`http://127.0.0.1:${fixedPorts.origin}`), drawn(`http://127.0.0.1:${fixedPorts.transport}`)], windows: [], foreign: [], unexplained: [] };
     expect(observed).toEqual({ first: answered, restarted: answered });
   }, 120_000);
 

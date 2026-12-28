@@ -135,8 +135,8 @@ describe("one Chrome per account through the engine composition", () => {
         answer: { id: account },
         chromes: { count: 1, recorded: true, pipe: true },
         signIns: [
-          ["http://127.0.0.1:8787", 200],
-          ["http://127.0.0.1:8788", 200],
+          [`http://127.0.0.1:${fixedPorts.origin}`, 200],
+          [`http://127.0.0.1:${fixedPorts.transport}`, 200],
         ],
         requests: [1, 0],
       })),
@@ -221,7 +221,7 @@ describe("an anonymous account through the engine composition", () => {
       return { ...observed, unexplained: unexplainedPages(watch.watched()) };
     };
     const without = await read(() => Effect.void);
-    const consent = await read((chrome) => Effect.asVoid(Effect.orDie(chrome.call("Storage.setCookies", { cookies: [{ name: "consent", value: "yes", url: "http://127.0.0.1:8787/" }] }))));
+    const consent = await read((chrome) => Effect.asVoid(Effect.orDie(chrome.call("Storage.setCookies", { cookies: [{ name: "consent", value: "yes", url: `http://127.0.0.1:${fixedPorts.origin}/` }] }))));
     expect({ without, consent }).toEqual({
       without: { answer: { error: "UpstreamChanged" }, requests: [1, 1, 0, 0], unexplained: [] },
       consent: { answer: { viewer: "public", stations: stationList }, requests: [1, 1, 1, 0], unexplained: [] },
@@ -261,8 +261,8 @@ describe("an anonymous account through the engine composition", () => {
     );
     expect({ observed, unexplained: unexplainedPages(watch.watched()) }).toEqual({
       observed: [
-        { answer: { viewer: "public", stations: stationList }, documents: [drawn("http://127.0.0.1:8787")], windows: [] },
-        { answer: { id: "a" }, documents: [drawn("http://127.0.0.1:8787"), drawn("http://127.0.0.1:8788")], windows: [] },
+        { answer: { viewer: "public", stations: stationList }, documents: [drawn(`http://127.0.0.1:${fixedPorts.origin}`)], windows: [] },
+        { answer: { id: "a" }, documents: [drawn(`http://127.0.0.1:${fixedPorts.origin}`), drawn(`http://127.0.0.1:${fixedPorts.transport}`)], windows: [] },
       ],
       unexplained: [],
     });

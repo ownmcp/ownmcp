@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { validateRecipe } from "@ownmcp/format/document";
 import { Effect, Result } from "effect";
+import { fixedPorts, recipeSource } from "../../../../fixtures/site/ports.ts";
 import { chromeBrowser, connectEngineAt, savedWithoutChrome } from "../connect-engine.ts";
 import { scratch } from "../harness.ts";
 import { actionOver, integration, shifted, storeRows, watching } from "../platform-engine.ts";
@@ -12,12 +11,12 @@ import { behindFront, composed, composedBehindFront, field, type Front, heldOnce
 
 const composes = (expression: string) => expression.includes("/api/compose") && expression.includes('"send":true');
 
-const readsConversation = (id: string) => (expression: string) => expression.includes(`"url":"http://127.0.0.1:8787/api/conversations/${id}"`) && expression.includes('"send":true');
+const readsConversation = (id: string) => (expression: string) => expression.includes(`"url":"http://127.0.0.1:${fixedPorts.origin}/api/conversations/${id}"`) && expression.includes('"send":true');
 
 const sends = (expression: string) => expression.includes('"method":"POST"') && expression.includes('"send":true');
 
 const unnamedConversation = () => {
-  const document = JSON.parse(readFileSync(path.join(import.meta.dir, "..", "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8")) as { readonly operations: { readonly getConversation: { subject?: string } } };
+  const document = JSON.parse(recipeSource("recipe")) as { readonly operations: { readonly getConversation: { subject?: string } } };
   delete document.operations.getConversation.subject;
   return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
 };
@@ -205,7 +204,7 @@ describe("the origin rules of a signed-in account through its Chrome", () => {
   test("a service worker that answers the page of the tab does not answer a read, which reaches the site", async () => {
     const seen = await composed({}, async ({ call, sent, inTabs }) => {
       await call("whoami", {});
-      const [served] = await inTabs(`location.port !== "8787" ? true : navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(() => new Promise((resolve) => {
+      const [served] = await inTabs(`location.port !== "${fixedPorts.origin}" ? true : navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(() => new Promise((resolve) => {
         const taken = () => (navigator.serviceWorker.controller === null ? setTimeout(taken, 20) : resolve(fetch("/api/conversations/c-1").then((response) => response.headers.get("x-served-by"))));
         taken();
       }))`);
