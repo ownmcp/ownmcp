@@ -10,7 +10,7 @@ import { nextSteps, removable, type ShownState, StateBadge, unmet } from "../acc
 import { known as knowns, note, now, readAccounts, readAgain } from "../accounts.ts";
 import { failureText, places, resuming } from "../catalog.ts";
 import { connectCopy, rowText, stepWord } from "../connect-copy.ts";
-import { canTryAgain, connectable, isRunning, Known, type SignIn, signInFor, Target, targetOf } from "../connecting.ts";
+import { canTryAgain, connectable, holderOf, isRunning, Known, type SignIn, signInFor, Target, targetOf } from "../connecting.ts";
 import { AtSignIcon } from "../icons.ts";
 import { Logo } from "../logo.ts";
 import { AccountMenu, menuStep, RemovalContent, RemovalStep } from "../removal.ts";
@@ -132,7 +132,8 @@ const lines = (known: Known): ReadonlyArray<Line> => {
     return { target, account, signIn: signInFor(known, target) };
   });
   for (const signIn of known.signIns) {
-    if (signIn.account !== null || signIn.dismissed) continue;
+    const isListed = isRunning(signIn) && holderOf(known, signIn.integration) !== null;
+    if (signIn.account !== null || signIn.dismissed || isListed) continue;
     const before = shown.findLastIndex(({ target }) => target.integration <= signIn.integration) + 1;
     shown.splice(before, 0, { target: targetOf(signIn), account: null, signIn });
   }
