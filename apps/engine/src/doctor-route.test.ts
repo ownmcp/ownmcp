@@ -89,7 +89,7 @@ test.skipIf(process.platform === "win32")("doctor prints the name of an integrat
   cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }));
   const env = { PATH: process.env.PATH ?? "", HOME: home };
   const label = "Site\u001b[2J\nengine: refused";
-  await serve(childTarget(home).path, answer((id) => exitFrame(id, { version, registry: { integrations: [{ integration: "site", label, version: "1.0.0", needsNewerApp: false }] } })));
+  await serve(childTarget(home).path, answer((id) => exitFrame(id, { version, registry: { integrations: [{ integration: "site", label, version: "1.0.0", needsNewerApp: false, switchedOff: false }] } })));
   const { stdout } = await run([process.execPath, ...testEngine, "doctor"], { env });
   expect(stdout.split("\n").slice(1, 3)).toEqual([`engine: answering, ${version}`, "integration: Site\\u001b[2J\\u000aengine: refused, 1.0.0"]);
 });

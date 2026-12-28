@@ -169,6 +169,40 @@ describe("an empty device", () => {
   });
 });
 
+describe("the status of an integration", () => {
+  const { logo } = entryOf("1.0.0");
+  const looks = { integration, label: "Fixture site", logo };
+  const auth = "browserSession";
+
+  test("names its logo and its sign-in, and that it is switched off, also after a restart whose check fails", async () => {
+    const { engine, registry, start } = await connectedDevice("switched-off");
+    const on = (await engine.refresh()).integrations;
+    registry.publish([entryOf("1.0.0")], [withdrawal("1.0.0")]);
+    const off = (await engine.refresh()).integrations;
+    await engine.stop();
+    const offline = await start({ shell: { ...registry.shell, refreshRegistry: Effect.succeed({ line: 1, running: false, failure: "offline" }) } });
+    expect({ on, off, offline: await offline.refresh() }).toEqual({
+      on: [{ ...looks, auth, version: "1.0.0", needsNewerApp: false, switchedOff: false }],
+      off: [{ ...looks, auth, needsNewerApp: false, switchedOff: true }],
+      offline: { failure: "offline", integrations: [{ ...looks, auth, needsNewerApp: false, switchedOff: true }] },
+    });
+  });
+
+  test("says that it is switched off on a device that never had it", async () => {
+    const { registry, start } = deviceOf("never-installed");
+    registry.publish([entryOf("1.0.0")], [withdrawal("1.0.0")]);
+    const engine = await start();
+    expect((await engine.refresh()).integrations).toEqual([{ ...looks, auth, needsNewerApp: false, switchedOff: true }]);
+  });
+
+  test("leaves its sign-in out when this app cannot read the recipe, and names its logo", async () => {
+    const { registry, start } = deviceOf("unread");
+    registry.publish([{ ...entryOf("1.0.0"), recipe: "{}" }]);
+    const engine = await start();
+    expect((await engine.refresh()).integrations).toEqual([{ ...looks, needsNewerApp: true, switchedOff: false }]);
+  });
+});
+
 describe("a device with an account", () => {
   test("answers after a restart without a shell and without a network, and a stored withdrawal keeps the site off there", async () => {
     const { root, engine, account, registry, start, requests } = await connectedDevice("restart");

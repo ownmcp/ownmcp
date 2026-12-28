@@ -38,7 +38,7 @@ const guidesOf = (executable: string) => {
 const registryShown = ({ checkedAt, failure, sites }: RegistryRound): RegistryShown => ({
   ...(checkedAt === undefined ? {} : { checkedAt: DateTime.makeUnsafe(checkedAt) }),
   ...(failure === undefined ? {} : { failure }),
-  integrations: sites.map(({ integration, name, version, needsNewerApp }) => ({ integration, label: name, ...(version === undefined ? {} : { version }), needsNewerApp })),
+  integrations: sites.map(({ name, ...site }) => ({ ...site, label: name })),
 });
 
 export const refreshRegistry = Effect.flatMap(RecipeRegistry, ({ refreshed }) => Effect.map(refreshed, registryShown));

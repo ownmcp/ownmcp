@@ -97,14 +97,26 @@ export type IntegrationAction = typeof IntegrationAction.Type;
 
 const site = { integration: Schema.String, label: Schema.String, logo: Schema.String };
 
-export const IntegrationList = Schema.Struct({ integrations: Schema.Array(Schema.Struct({ ...site, auth: Schema.Literals(["browserSession", "anonymous"]) })) });
+const Auth = Schema.Literals(["browserSession", "anonymous"]);
+
+export const IntegrationList = Schema.Struct({ integrations: Schema.Array(Schema.Struct({ ...site, auth: Auth })) });
 
 export type IntegrationList = typeof IntegrationList.Type;
 
 export const RegistryShown = Schema.Struct({
   checkedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
   failure: Schema.optionalKey(Schema.Literals(["offline", "gone", "expired", "refused", "clock", "storage", "unanswered", "invalid", "newerRegistry"])),
-  integrations: Schema.Array(Schema.Struct({ integration: Schema.String, label: Schema.String, version: Schema.optionalKey(Schema.String), needsNewerApp: Schema.Boolean })),
+  integrations: Schema.Array(
+    Schema.Struct({
+      integration: Schema.String,
+      label: Schema.String,
+      version: Schema.optionalKey(Schema.String),
+      needsNewerApp: Schema.Boolean,
+      switchedOff: Schema.Boolean,
+      logo: Schema.optionalKey(Schema.String),
+      auth: Schema.optionalKey(Auth),
+    }),
+  ),
 });
 
 export type RegistryShown = typeof RegistryShown.Type;
