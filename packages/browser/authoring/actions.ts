@@ -294,14 +294,20 @@ function hitInPage(this: Held, node: PageNode) {
   const takesClicks = "a[href], button, details, input, label, select, textarea, audio[controls], video[controls]";
   if (this.text !== undefined) return hit === this.found ? "target" : "other";
   const slotted = [...(this.bare(hit).childNodes ?? [])].find(({ nodeType, assignedSlot }) => nodeType === 3 && assignedSlot !== null);
-  const takesInput = new Set(["button", "checkbox", "combobox", "link", "listbox", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "radio", "searchbox", "slider", "spinbutton", "switch", "tab", "textbox", "treeitem"]);
-  const plain = (text: string) => text.replace(/\s+/gu, " ").trim();
+  const acts = new Set(["button", "link", "listbox", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "tab", "treeitem"]);
+  const takesValue = new Set(["checkbox", "combobox", "radio", "searchbox", "slider", "spinbutton", "switch", "textbox"]);
+  const isAnother = (element: PageElement) => {
+    const role = this.role(element) ?? "";
+    if (this.called === undefined || !(acts.has(role) || takesValue.has(role))) return false;
+    const name = (this.name(element) ?? "").replace(/\s+/gu, " ").trim();
+    return name === "" ? acts.has(role) && this.bare(element).getRootNode().host !== this.found : name !== this.called;
+  };
   let isPassedOn = true;
   for (let node: PageNode | null = slotted?.assignedSlot ?? hit; node !== null; ) {
     const element: PageNode = this.bare(node);
     const { control, assignedSlot, parentNode, host, defaultView } = element;
     if (node === this.found || (isPassedOn && control != null && control === this.found)) return "target";
-    if (this.called !== undefined && element.matches !== undefined && takesInput.has(this.role(node as PageElement) ?? "") && plain(this.name(node as PageElement) ?? "") !== this.called) return "other";
+    if (element.matches !== undefined && isAnother(node as PageElement)) return "other";
     if (element.matches?.(takesClicks) === true) isPassedOn = false;
     node = assignedSlot ?? parentNode ?? host ?? defaultView?.frameElement ?? null;
   }
