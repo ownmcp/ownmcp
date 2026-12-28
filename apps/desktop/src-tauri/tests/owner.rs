@@ -165,31 +165,61 @@ fn a_background_start_in_a_read_only_home_leaves_one_line_and_exit_code_1() {
     assert_eq!((status.code(), stderr.trim_end()), (Some(1), cannot_save(&home).as_str()));
 }
 
+fn windows() -> String {
+    let listed = tool("xwininfo", &["-root", "-tree"])
+        .output()
+        .unwrap_or_else(|error| panic!("xwininfo does not start: {error}"));
+    String::from_utf8_lossy(&listed.stdout).into_owned()
+}
+
+fn message_boxes() -> usize {
+    windows().matches("\"OwnMCP cannot start\"").count()
+}
+
+fn has_a_message_box() -> bool {
+    message_boxes() > 0
+}
+
+fn shows_a_message_box() {
+    let deadline = Instant::now() + WAIT;
+    while !has_a_message_box() {
+        assert!(Instant::now() < deadline, "no message box within {WAIT:?}: {}", windows());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn close_the_message_box() {
+    let _ = tool(
+        "xdotool",
+        &["search", "--onlyvisible", "--name", "^OwnMCP cannot start$", "windowfocus", "key", "Escape"],
+    )
+    .stdout(Stdio::null())
+    .status();
+}
+
+fn shows_one_message_box_and_no_engine_until_it_is_closed(home: &Home) {
+    shows_a_message_box();
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!((message_boxes(), engines(home)), (1, Vec::new()), "message boxes and engines: {}", windows());
+    let deadline = Instant::now() + WAIT;
+    while has_a_message_box() {
+        close_the_message_box();
+        assert!(Instant::now() < deadline, "the message box stayed open for {WAIT:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 #[test]
 fn a_start_by_hand_in_a_read_only_home_shows_a_message_box_frees_the_bus_name_and_ends_with_exit_code_1() {
     let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let home = read_only_home("message-box");
     let (mut shell, refused) = launched(shell(&home));
     wait_for(&refused, COLD_START, |line| line == cannot_save(&home), "the line of the refused start");
-    let deadline = Instant::now() + WAIT;
-    let windows = || {
-        let listed = tool("xwininfo", &["-root", "-tree"])
-            .output()
-            .unwrap_or_else(|error| panic!("xwininfo does not start: {error}"));
-        String::from_utf8_lossy(&listed.stdout).into_owned()
-    };
-    while !windows().contains("\"OwnMCP cannot start\"") {
-        assert!(Instant::now() < deadline, "no message box within {WAIT:?}: {}", windows());
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    shows_a_message_box();
     assert!(!owned(), "the refused shell still owns {BUS_NAME}");
+    let deadline = Instant::now() + WAIT;
     let status = loop {
-        let _ = tool(
-            "xdotool",
-            &["search", "--onlyvisible", "--name", "^OwnMCP cannot start$", "windowfocus", "key", "Escape"],
-        )
-        .stdout(Stdio::null())
-        .status();
+        close_the_message_box();
         if let Some(status) = shell.0.try_wait().unwrap_or_else(|error| panic!("the shell cannot be awaited: {error}")) {
             break status;
         }
@@ -278,12 +308,46 @@ fn forwarded(stderr: &str) {
 }
 
 #[test]
-fn a_link_whose_bus_owner_leaves_without_an_answer_names_the_failed_forward() {
+fn a_link_whose_bus_owner_leaves_without_an_answer_opens_in_a_new_app() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("taken-over");
+    let (hole, seen, _monitor) = black_hole();
+
+    let mut second = shell(&home)
+        .arg("ownmcp://integration/notion")
+        .spawn()
+        .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
+    let said = second.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
+    let second = home.shell(second);
+    wait_for(&seen, COLD_START, |line| line.contains("member=ExecuteCallback"), "the forwarded link");
+    drop(hole);
+
+    wait_for(&said, WAIT, |line| line == "admitted 1", "the link in the new app");
+    wait_for(&said, COLD_START, |line| line.starts_with("shown "), "the page of the new app");
+    assert!(!has_a_message_box(), "the start that became the app also showed a message box");
+    let deadline = Instant::now() + WAIT;
+    while engines(&home).is_empty() {
+        assert!(Instant::now() < deadline, "the new app started no engine within {WAIT:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for (engine, _) in engines(&home) {
+        let variables = std::fs::read(format!("/proc/{engine}/environ")).unwrap_or_default();
+        assert!(
+            !String::from_utf8_lossy(&variables).contains("OWNMCP_STARTED_AGAIN"),
+            "the engine would tell the next app that it started again"
+        );
+    }
+    drop(second);
+}
+
+#[test]
+fn a_link_whose_bus_owner_leaves_a_second_time_names_the_failed_forward() {
     let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let home = home("forward");
     let (hole, seen, _monitor) = black_hole();
 
     let second = shell(&home)
+        .env("OWNMCP_STARTED_AGAIN", "1")
         .arg("ownmcp://integration/notion")
         .spawn()
         .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
@@ -299,6 +363,7 @@ fn a_link_whose_bus_owner_leaves_without_an_answer_names_the_failed_forward() {
         "the shell named no failed forward: {stderr}"
     );
     forwarded(&stderr);
+    shows_one_message_box_and_no_engine_until_it_is_closed(&home);
 }
 
 #[test]
@@ -325,6 +390,27 @@ fn a_link_whose_bus_owner_never_answers_fails_within_the_start_window() {
         "the shell named no unanswered forward: {stderr}"
     );
     forwarded(&stderr);
+    shows_one_message_box_and_no_engine_until_it_is_closed(&home);
+}
+
+#[test]
+fn a_background_start_that_gets_no_answer_shows_no_message_box() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("silent-background");
+    let (_hole, _seen, _monitor) = black_hole();
+
+    let second = shell(&home)
+        .arg("--background")
+        .spawn()
+        .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
+    let (status, stderr) = leave(second);
+
+    assert_eq!(status.code(), Some(4), "the shell ended with {status:?}: {stderr}");
+    let settle = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < settle {
+        assert!(!has_a_message_box(), "a background start showed a message box");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 fn engines(home: &Home) -> Vec<(u32, u32)> {

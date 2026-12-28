@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject};
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME};
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetShellWindow, GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 static ONE_APP: Mutex<()> = Mutex::new(());
@@ -55,29 +55,33 @@ impl Drop for Apps {
     }
 }
 
-struct SuspendedExplorer(OwnedHandle);
+struct Suspended(OwnedHandle);
 
-impl SuspendedExplorer {
-    fn new() -> Self {
+impl Suspended {
+    fn explorer() -> Self {
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(GetShellWindow(), &mut pid) };
+        Self::process(pid)
+    }
+
+    fn process(pid: u32) -> Self {
         let process = unsafe { OpenProcess(PROCESS_SUSPEND_RESUME, 0, pid) };
-        assert!(!process.is_null(), "Explorer cannot be opened");
-        let explorer = Self(unsafe { OwnedHandle::from_raw_handle(process) });
-        assert_eq!(unsafe { NtSuspendProcess(explorer.0.as_raw_handle()) }, 0, "Explorer cannot be suspended");
-        explorer
+        assert!(!process.is_null(), "process {pid} cannot be opened");
+        let suspended = Self(unsafe { OwnedHandle::from_raw_handle(process) });
+        assert_eq!(unsafe { NtSuspendProcess(suspended.0.as_raw_handle()) }, 0, "process {pid} cannot be suspended");
+        suspended
     }
 }
 
-impl Drop for SuspendedExplorer {
+impl Drop for Suspended {
     fn drop(&mut self) {
         unsafe { NtResumeProcess(self.0.as_raw_handle()) };
     }
 }
 
-fn start() -> Child {
+fn start(arguments: &[&str]) -> Child {
     Command::new(SHELL)
-        .args(["--background", "--through-explorer"])
+        .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -96,7 +100,7 @@ fn the_app_that_an_assistant_starts_stays_when_the_assistant_ends_its_job() {
     let _one = one_app();
     let apps = Apps;
     let job = unsafe { CreateJobObjectW(None, None) }.expect("a job");
-    let mut started = start();
+    let mut started = start(&["--background", "--through-explorer"]);
     unsafe { AssignProcessToJobObject(job, HANDLE(started.as_raw_handle())) }.expect("the app is in the job");
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut ended = None;
@@ -117,8 +121,8 @@ fn the_app_that_an_assistant_starts_stays_when_the_assistant_ends_its_job() {
 fn the_app_that_an_assistant_starts_runs_by_itself_and_alone_when_explorer_does_not_answer() {
     let _one = one_app();
     let apps = Apps;
-    let explorer = SuspendedExplorer::new();
-    let mut started = start();
+    let explorer = Suspended::explorer();
+    let mut started = start(&["--background", "--through-explorer"]);
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut engine = false;
     while !engine && Instant::now() < deadline && started.try_wait().expect("the app can be awaited").is_none() {
@@ -127,5 +131,45 @@ fn the_app_that_an_assistant_starts_runs_by_itself_and_alone_when_explorer_does_
     drop(explorer);
     std::thread::sleep(Duration::from_secs(5));
     assert_eq!((engine, Apps::arguments()), (true, vec!["--background --through-explorer".to_owned()]));
+    drop(apps);
+}
+
+fn wait_until(what: &str, holds: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while !holds() {
+        assert!(Instant::now() < deadline, "{what} did not happen, the apps are {:?}", Apps::arguments());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn message_box() -> windows_sys::Win32::Foundation::HWND {
+    let title: Vec<u16> = "OwnMCP cannot start\0".encode_utf16().collect();
+    unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) }
+}
+
+#[test]
+fn a_start_that_the_running_app_does_not_answer_shows_one_message_box_and_a_background_start_shows_none() {
+    let _one = one_app();
+    let apps = Apps;
+    let first = start(&["--background"]);
+    wait_until("the engine of the first app", || has_an_engine(first.id()));
+    let hanging = Suspended::process(first.id());
+    let code = |arguments: &[&str]| start(arguments).wait().expect("the start can be awaited").code();
+
+    assert_eq!(code(&["--background"]), Some(4));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!((message_box().is_null(), Apps::arguments()), (true, vec!["--background".to_owned()]));
+
+    assert_eq!(code(&["ownmcp://settings"]), Some(4));
+    wait_until("the message box", || !message_box().is_null());
+    std::thread::sleep(Duration::from_secs(2));
+    let mut running = Apps::arguments();
+    running.sort();
+    assert_eq!(running, ["--background", "--tell-no-answer"]);
+    assert_eq!(powershell("@(Get-Process ownmcp-engine -ErrorAction SilentlyContinue).Count"), "1");
+
+    assert_ne!(unsafe { PostMessageW(message_box(), WM_CLOSE, 0, 0) }, 0, "the message box cannot be closed");
+    wait_until("the end of the message box", || Apps::arguments() == ["--background"]);
+    drop(hanging);
     drop(apps);
 }
