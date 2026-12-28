@@ -3,10 +3,11 @@ import { mkdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { AuthorInput, AuthorReceipt } from "@ownmcp/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp/core/executor";
-import { DateTime, Deferred, Effect, Fiber, Layer, Logger, Option, PubSub, References, Result, Schema } from "effect";
+import { Clock, DateTime, Deferred, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, References, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, fixture, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
@@ -15,6 +16,7 @@ import { Refused } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
 import { type Desk, type Keys, makeKeys, noRoom, owner, type Post, refusing, seated, secret, told, without } from "../test/author.ts";
 import { exchange, makeFeed, navigated, tab } from "../test/feed.ts";
+import { looks as settling } from "./actions.ts";
 import type { Tab } from "./runner.ts";
 
 let base = "";
@@ -113,7 +115,23 @@ type Scene = Post & { readonly browser: Page; readonly act: ReturnType<Post["run
 const at = <A, E>(desk: Partial<Desk>, use: (scene: Scene) => Effect.Effect<A, E>) =>
   Effect.flatMap(makePage, (browser) => seated(browser.tab, { root: place(), ...desk }, (post) => use({ ...post, browser, act: post.runner() })));
 
-const run = <A, E>(program: Effect.Effect<A, E>) => Effect.runPromise(program);
+const withoutIdling = (live: Clock.Clock): Clock.Clock => {
+  let ahead = 0;
+  const millis = () => live.currentTimeMillisUnsafe() + ahead;
+  const nanos = () => live.currentTimeNanosUnsafe() + BigInt(ahead) * 1_000_000n;
+  const monotonic = () => live.monotonicTimeNanosUnsafe() + BigInt(ahead) * 1_000_000n;
+  return {
+    currentTimeMillisUnsafe: millis,
+    currentTimeMillis: Effect.sync(millis),
+    currentTimeNanosUnsafe: nanos,
+    currentTimeNanos: Effect.sync(nanos),
+    monotonicTimeNanosUnsafe: monotonic,
+    monotonicTimeNanos: Effect.sync(monotonic),
+    sleep: (duration) => (Duration.equals(duration, settling.every) ? Effect.andThen(Effect.promise(() => setImmediate()), Effect.sync(() => void (ahead += Duration.toMillis(duration)))) : live.sleep(duration)),
+  };
+};
+
+const run = <A, E>(program: Effect.Effect<A, E>) => Effect.runPromise(Clock.clockWith((live) => Effect.provideService(program, Clock.Clock, withoutIdling(live))));
 
 const click = (after: string, selector = "#save") => ({ action: "click", after, target: { selector } }) as const;
 
@@ -152,7 +170,7 @@ describe("the six inputs of an author", () => {
   });
 });
 
-describe.concurrent("a changing action", () => {
+describe("a changing action", () => {
   const names = Object.keys(changing) as ReadonlyArray<keyof typeof changing>;
 
   test.each(names.flatMap((name) => [[name, "visible"], [name, "hidden"]] as const))("%s in a %s tab reads as not started when a command before its send fails, and never so once a command that can act has left", async (name, state) => {
@@ -176,7 +194,7 @@ describe.concurrent("a changing action", () => {
         ),
       );
     const whole = await ran(undefined);
-    const seen = await Promise.all(whole.commands.map((_, index) => ran(index)));
+    const seen = await Array.fromAsync(whole.commands.keys(), ran);
     expect(seen.map(({ failed }) => failed)).toEqual(whole.commands);
     for (const { dispatch, sent, failed = "", next, sentAgain, first, isSame } of seen) {
       const isActing = acting.has(failed);
@@ -186,7 +204,7 @@ describe.concurrent("a changing action", () => {
     }
     expect(seen.filter(({ failed = "" }) => acting.has(failed)).length).toBe({ navigate: 1, click: 2, type: 2, press: 2 }[name]);
     expect(seen.filter(({ failed = "" }) => preparing.has(failed)).length).toBe((name === "click" ? 1 : 0) + (state === "visible" || name === "navigate" ? 0 : 2));
-  }, 120_000);
+  });
 
   test("opens its recording before its first command that can act, and has one recording and one receipt per action", async () => {
     const seen = await run(
@@ -478,7 +496,7 @@ const losses: ReadonlyArray<readonly [string, string, Change]> = [
   ["a sign-in that cannot be proven", "SessionUnavailable", ({ live }) => void (live.standing = "unavailable")],
 ];
 
-describe.concurrent("the binding of an action", () => {
+describe("the binding of an action", () => {
   test.each(losses)("refuses each action on %s as %s before its marker, and the position stays free", async (_, cause, change) => {
     const seen = await run(
       at({}, ({ act, session: own, browser, live, chain }) =>
@@ -736,7 +754,7 @@ describe.concurrent("the binding of an action", () => {
 
 const answeredWith = (status: number, headers: object, url = `${fixture}/api`): Event => event("Network.responseReceived", { requestId: "r", response: { status, headers, url } });
 
-describe.concurrent("a website that asks for a wait", () => {
+describe("a website that asks for a wait", () => {
   test.each([
     ["429 with a time", 429, { "Retry-After": "120" }, "provider", 120_000],
     ["429 without a time", 429, {}, "core", 60_000],
@@ -867,7 +885,7 @@ describe.concurrent("a website that asks for a wait", () => {
   });
 });
 
-describe.concurrent("the text of a page", () => {
+describe("the text of a page", () => {
   test("reads the same in the entry of the action and in the entry of its request, and a target is masked too", async () => {
     const opaque = ["9fK2mQ7x", "Lp4Rt8Vw", "Z3bN6cYd"].join("");
     const seen = await run(
@@ -933,7 +951,7 @@ describe.concurrent("the text of a page", () => {
   });
 });
 
-describe.concurrent("a look at the page", () => {
+describe("a look at the page", () => {
   const waiting = { action: "wait", upTo: 1, target: { selector: "#save" } } as const;
 
   test("is refused for a session that ended or never began and for a store that cannot tell, opens nothing, and the right comes first", async () => {
