@@ -4,7 +4,7 @@ import type { Cooldown } from "@ownmcp/core/executor";
 import { Clock, Duration, Effect, Option, PubSub, Schema } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
-import { attached, type Bound, type Given, originOf, type Tab, type World } from "./binding.ts";
+import { type Bound, type Given, originOf, type Tab, type World } from "./binding.ts";
 
 const navigationWithin = Duration.seconds(30);
 
@@ -27,20 +27,11 @@ const Asked = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.Strin
 const Answered = Schema.decodeUnknownOption(Schema.Struct({ response: Schema.Struct({ url: Schema.String, status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String) }) }));
 const Detached = Schema.decodeUnknownOption(Schema.Struct({ sessionId: Schema.String }));
 
-const Listed = Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, url: Schema.String })) }));
-
-export const watch = ({ generation, target, origin }: Tab, bound: Bound) =>
+export const watch = ({ generation, origin }: Tab, bound: Bound) =>
   Effect.gen(function* () {
     const events = yield* generation.events;
     yield* bound.call("Page.enable");
-    const listens = { maxTotalBufferSize: 0, maxResourceBufferSize: 0 };
-    yield* bound.call("Network.enable", listens);
-    const { targetInfos } = yield* Effect.flatMap(generation.call("Target.getTargets", { filter: [{ type: "page" }] }), Listed);
-    yield* Effect.forEach(
-      targetInfos.filter(({ targetId, url }) => targetId !== target && originOf(url) === origin),
-      ({ targetId }) => Effect.ignore(Effect.flatMap(attached(generation, targetId), (session) => generation.call("Network.enable", listens, session))),
-      { concurrency: 4, discard: true },
-    );
+    yield* bound.call("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 });
     yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
 
     const asked = new Set<string>();

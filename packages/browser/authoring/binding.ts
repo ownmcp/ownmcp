@@ -77,12 +77,6 @@ export const worldOf = ({ call: calls, frame, check }: Bound): Effect.Effect<Wor
     };
   });
 
-export const attached = (generation: Tab["generation"], targetId: string) =>
-  Effect.map(
-    Effect.acquireRelease(Effect.flatMap(generation.call("Target.attachToTarget", { targetId, flatten: true }), Attached), ({ sessionId }) => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId }))),
-    ({ sessionId }) => sessionId,
-  );
-
 export const bind = ({ generation, current, target, origin }: Tab): Effect.Effect<Bound, Lost, Scope.Scope> =>
   Effect.gen(function* () {
     const connected = Effect.flatMap(
@@ -90,7 +84,10 @@ export const bind = ({ generation, current, target, origin }: Tab): Effect.Effec
       (held): Effect.Effect<void, Lost> => (Option.isNone(held) ? Effect.fail(unavailable) : held.value.directory === generation.directory ? Effect.void : Effect.fail(changed)),
     );
     yield* connected;
-    const session = yield* Effect.mapError(attached(generation, target), () => unavailable);
+    const { sessionId: session } = yield* Effect.acquireRelease(
+      Effect.mapError(Effect.flatMap(generation.call("Target.attachToTarget", { targetId: target, flatten: true }), Attached), () => unavailable),
+      ({ sessionId }) => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId })),
+    );
     const call: Bound["call"] = (method, params = {}, within) => generation.call(method, params, session, within);
     const place = Effect.gen(function* () {
       yield* connected;

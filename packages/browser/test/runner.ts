@@ -508,19 +508,11 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual({ told: [works, works], count: 1, value: "x" });
   });
 
-  test.each([
-    ["a worker of the page", (page: Page) => Effect.as(page.evaluate(`window.w = new Worker(URL.createObjectURL(new Blob(["onmessage = (event) => fetch(event.data)"]))); document.querySelector("#save").addEventListener("click", () => w.postMessage(location.origin + "/controls/limited?after=600")); 1`), undefined)],
-    ["another tab", (page: Page, browser: Generation, origin: string) =>
-      Effect.gen(function* () {
-        const other = yield* opened(browser, origin);
-        yield* other.evaluate(`new BroadcastChannel("ask").onmessage = () => fetch("/controls/limited?after=600"); window.kept = true`);
-        yield* page.evaluate(`document.querySelector("#save").addEventListener("click", () => new BroadcastChannel("ask").postMessage(1)); 1`);
-      })],
-  ] as const)("keeps a wait that the site answers %s with during an action", async (_, prepares) => {
+  test("keeps a wait that the site answers a worker of the page with during an action", async () => {
     const seen = await run(
       Effect.gen(function* () {
-        const { site, browser, page, desk } = yield* at();
-        yield* prepares(page, browser, site.origin);
+        const { site, page, desk } = yield* at();
+        yield* page.evaluate(`window.w = new Worker(URL.createObjectURL(new Blob(["onmessage = (event) => fetch(event.data)"]))); document.querySelector("#save").addEventListener("click", () => w.postMessage(location.origin + "/controls/limited?after=600")); 1`);
         return yield* desk(({ act, session: own, journal }) =>
           Effect.gen(function* () {
             const first = yield* act(click(own));
