@@ -3,7 +3,7 @@ import type { ToolResultError } from "@ownmcp/contracts/errors";
 import type { ActionReceipt, AuthorAction, AuthorChain, Settlement } from "@ownmcp/core/dispatcher";
 import type { Custodian, RedactedJson, RedactedText } from "@ownmcp/core/redact";
 import { Clock, DateTime, Effect, Exit, Option, Predicate, Result, Schema, type Scope } from "effect";
-import { click, fieldOf, find, type Handoff, type Look, navigate, pointOf, press, type, watch } from "./actions.ts";
+import { click, fieldOf, find, focusing, type Handoff, type Look, looks, navigate, pointOf, press, stageOf, type, watch } from "./actions.ts";
 import { bind, type Bound, originOf, type Tab } from "./binding.ts";
 import { type Marks, type Observation, type Observed, type Receipt, record } from "./recorder.ts";
 import { makeRedacted, structureOf } from "./snapshot.ts";
@@ -256,23 +256,23 @@ export const makeRunner = (options: RunnerOptions) => {
       switch (input.action) {
         case "navigate":
           yield* live.names({ kind: "navigate", address: yield* redacted.text(input.address) });
-          return (handoff: Handoff<AuthorCause>) => navigate(handoff, input.address);
+          return (handoff: Handoff) => navigate(handoff, input.address);
         case "click": {
           const element = yield* targeted(bound, input);
           if ((yield* Effect.mapError(pointOf(bound, element), unreachable))._tag === "Hidden") return yield* Effect.fail(missing);
           yield* live.names({ kind: "click", target: yield* redacted.json({ ...input.target }) });
-          return (handoff: Handoff<AuthorCause>) => click(handoff, element);
+          return (handoff: Handoff) => click(handoff, element);
         }
         case "type": {
           const element = yield* targeted(bound, input);
           const { role, isEditable } = yield* Effect.mapError(fieldOf(bound, element), unreachable);
           if (!isEditable) return yield* Effect.fail(missing);
           yield* live.names({ kind: "type", role: yield* redacted.text(role) });
-          return (handoff: Handoff<AuthorCause>) => type(handoff, element, input.text);
+          return (handoff: Handoff) => type(handoff, element, input.text);
         }
         case "press":
           yield* live.names({ kind: "press", target: yield* redacted.json({ key: input.key }) });
-          return (handoff: Handoff<AuthorCause>) => press(handoff, input.key);
+          return (handoff: Handoff) => press(handoff, input.key);
       }
     });
 
@@ -301,13 +301,14 @@ export const makeRunner = (options: RunnerOptions) => {
           const acts = Effect.gen(function* () {
             const plan = yield* Effect.mapError(planned(live, bound, input), refused);
             const watching = yield* Effect.mapError(watch(tab.generation, bound, tab.origin), () => refused(unreachable()));
+            const stage = yield* Effect.mapError(stageOf(bound), () => refused(unreachable()));
             yield* Effect.mapError(bound.check, refused);
 
             const send = (notAfter: number): Effect.Effect<Settlement> => {
               let hasLeft = false;
               const inTime = Effect.flatMap(Clock.currentTimeMillis, (now) => (now < notAfter ? Effect.void : Effect.fail<AuthorCause>({ _tag: "StoreLocked", cause: "locked" })));
               const check = Effect.all([Effect.suspend(() => (hasLeft ? Effect.void : stands)), bound.check, live.isOpen, inTime], { discard: true });
-              const acting: Handoff<AuthorCause>["acting"] = (method, params, within) =>
+              const acting: Handoff["acting"] = (method, params, within) =>
                 Effect.andThen(
                   live.begins,
                   Effect.suspend(() => {
@@ -315,8 +316,15 @@ export const makeRunner = (options: RunnerOptions) => {
                     return bound.call(method, params, within);
                   }),
                 );
+              const performed = Effect.flatMap(plan({ bound, stage, check, acting }), (ended) => ended(watching));
+              const shown = Effect.gen(function* () {
+                yield* check;
+                yield* acting(...focusing(true));
+                const { outcome, loader } = yield* performed.pipe(Effect.ensuring(Effect.ignore(bound.call(...focusing(false)))));
+                return { outcome, loader, look: yield* watching.settled(looks.longest) };
+              });
               return Effect.gen(function* () {
-                const { outcome, look, loader } = yield* Effect.flatMap(plan({ bound, check, acting }), (ended) => ended(watching));
+                const { outcome, look, loader } = yield* stage.isVisible || input.action === "navigate" ? performed : shown;
                 if (loader !== undefined && input.action === "navigate") live.navigates({ loader, address: input.address });
                 until = look.cooldown?.until;
                 if (look.cooldown !== undefined) return { ...unknown, cooldown: look.cooldown };

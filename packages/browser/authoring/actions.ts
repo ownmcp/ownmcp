@@ -1,4 +1,4 @@
-import type { AuthorKey, AuthorOutcome, AuthorTarget, PageChange } from "@ownmcp/contracts/authoring";
+import type { AuthorCause, AuthorKey, AuthorOutcome, AuthorTarget, PageChange } from "@ownmcp/contracts/authoring";
 import { asksToWait, cooldownUntil } from "@ownmcp/core/dispatcher";
 import type { Cooldown } from "@ownmcp/core/executor";
 import { Clock, Duration, Effect, Option, PubSub, Schema } from "effect";
@@ -7,6 +7,8 @@ import type { Event, Generation } from "../supervisor.ts";
 import { type Bound, originOf } from "./binding.ts";
 
 const navigationWithin = Duration.seconds(30);
+
+const paintedWithin = Duration.seconds(5);
 
 export const looks = { quiet: 500, longest: 5000, every: Duration.millis(50) } as const;
 
@@ -201,9 +203,27 @@ const keyOf: { readonly [K in AuthorKey]: Key } = {
   PageDown: { key: "PageDown", code: "PageDown", number: 34 },
 };
 
-export interface Handoff<E> {
+const World = Schema.decodeUnknownEffect(Schema.Struct({ executionContextId: Schema.Number }));
+const Evaluated = Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value: Schema.Boolean }) }));
+
+export const stageOf = ({ call, frame }: Bound) =>
+  Effect.gen(function* () {
+    const { executionContextId: contextId } = yield* Effect.flatMap(call("Page.createIsolatedWorld", { frameId: frame }), World);
+    const holds = (expression: string) => Effect.map(Effect.flatMap(call("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true }, paintedWithin), Evaluated), ({ result }) => result.value);
+    return {
+      isVisible: yield* holds(`document.visibilityState === "visible"`),
+      painted: holds("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"),
+    };
+  });
+
+export type Stage = Effect.Success<ReturnType<typeof stageOf>>;
+
+export const focusing = (enabled: boolean) => ["Emulation.setFocusEmulationEnabled", { enabled }] as const;
+
+export interface Handoff {
   readonly bound: Bound;
-  readonly check: Effect.Effect<void, E>;
+  readonly stage: Stage;
+  readonly check: Effect.Effect<void, AuthorCause>;
   readonly acting: (method: string, params: object, within?: Duration.Duration) => Effect.Effect<unknown, BrowserFailure>;
 }
 
@@ -213,9 +233,7 @@ const Navigation = Schema.decodeUnknownEffect(Schema.Struct({ loaderId: Schema.o
 
 const delivered: Ended = (watching) => Effect.map(watching.settled(looks.longest), (look) => ({ outcome: "delivered", look }));
 
-export class Unreachable extends Schema.TaggedError<Unreachable>()("Unreachable", {}) {}
-
-export const navigate = <E>({ bound, check, acting }: Handoff<E>, address: string) =>
+export const navigate = ({ bound, check, acting }: Handoff, address: string) =>
   Effect.gen(function* () {
     yield* check;
     const { loaderId, errorText, isDownload } = yield* Effect.flatMap(acting("Page.navigate", { url: address, frameId: bound.frame }, navigationWithin), Navigation);
@@ -229,15 +247,15 @@ export const navigate = <E>({ bound, check, acting }: Handoff<E>, address: strin
     return ended;
   });
 
-export const click = <E>({ bound, check, acting }: Handoff<E>, element: number) =>
+export const click = ({ bound, stage, check, acting }: Handoff, element: number) =>
   Effect.gen(function* () {
-    let pointed = yield* pointOf(bound, element);
-    if (pointed._tag === "Outside") {
+    if ((yield* pointOf(bound, element))._tag === "Outside") {
       yield* check;
       yield* acting("DOM.scrollIntoViewIfNeeded", { backendNodeId: element });
-      pointed = yield* pointOf(bound, element);
     }
-    if (pointed._tag !== "Shown") return yield* new Unreachable();
+    yield* stage.painted;
+    const pointed = yield* pointOf(bound, element);
+    if (pointed._tag !== "Shown") return yield* Effect.fail<AuthorCause>({ _tag: "TargetMissing", found: 0 });
     const pressed = { ...pointed.point, button: "left", clickCount: 1 };
     yield* check;
     yield* acting("Input.dispatchMouseEvent", { type: "mousePressed", buttons: 1, ...pressed });
@@ -245,7 +263,7 @@ export const click = <E>({ bound, check, acting }: Handoff<E>, element: number) 
     return delivered;
   });
 
-export const type = <E>({ check, acting }: Handoff<E>, element: number, text: string) =>
+export const type = ({ check, acting }: Handoff, element: number, text: string) =>
   Effect.gen(function* () {
     yield* check;
     yield* acting("DOM.focus", { backendNodeId: element });
@@ -254,7 +272,7 @@ export const type = <E>({ check, acting }: Handoff<E>, element: number, text: st
     return delivered;
   });
 
-export const press = <E>({ check, acting }: Handoff<E>, pressed: AuthorKey) =>
+export const press = ({ check, acting }: Handoff, pressed: AuthorKey) =>
   Effect.gen(function* () {
     const { key, code, number, text } = keyOf[pressed];
     const shared = { key, code, windowsVirtualKeyCode: number, nativeVirtualKeyCode: number };

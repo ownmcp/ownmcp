@@ -34,7 +34,7 @@ const place = () => {
   return directory;
 };
 
-const acting = new Set(["Page.navigate", "DOM.focus", "DOM.scrollIntoViewIfNeeded", "Input.dispatchMouseEvent", "Input.insertText", "Input.dispatchKeyEvent"]);
+const acting = new Set(["Page.navigate", "DOM.focus", "DOM.scrollIntoViewIfNeeded", "Input.dispatchMouseEvent", "Input.insertText", "Input.dispatchKeyEvent", "Emulation.setFocusEmulationEnabled"]);
 
 const square = (top: number) => ({ quads: [[10, top, 30, top, 30, top + 20, 10, top + 20]] });
 
@@ -42,13 +42,17 @@ const event = (method: string, params: object): Event => ({ method, params, sess
 
 const makePage = Effect.gen(function* () {
   const feed = yield* makeFeed();
-  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true };
+  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, isVisible: true };
   const during: { before: (method: string, index: number) => Effect.Effect<void, Refused>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
-  const answersTo = (method: string): Effect.Effect<unknown> | undefined => {
+  const answersTo = (method: string, params: object): Effect.Effect<unknown> | undefined => {
     switch (method) {
       case "Page.getFrameTree":
         return Effect.succeed({ frameTree: { frame: { id: page.frame, loaderId: page.loader, securityOrigin: page.origin } } });
+      case "Page.createIsolatedWorld":
+        return Effect.succeed({ executionContextId: 3 });
+      case "Runtime.evaluate":
+        return Effect.succeed({ result: { value: String(Reflect.get(params, "expression")).includes("visibilityState") ? page.isVisible : true } });
       case "DOM.getDocument":
         return Effect.succeed({ root: { nodeId: 1 } });
       case "DOM.querySelectorAll":
@@ -79,7 +83,7 @@ const makePage = Effect.gen(function* () {
       Effect.gen(function* () {
         const index = calls.push(method) - 1;
         yield* during.before(method, index);
-        const answered = answersTo(method);
+        const answered = answersTo(method, params ?? {});
         const reply = yield* answered ?? feed.generation.call(method, params, sessionId, within);
         if (acting.has(method)) yield* during.onSend;
         return reply;
@@ -136,17 +140,21 @@ describe("the six inputs of an author", () => {
 });
 
 describe.concurrent("a changing action", () => {
-  test.each(Object.keys(changing) as ReadonlyArray<keyof typeof changing>)("%s reads as not started when a command before its send fails, and never so once a command that can act has left", async (name) => {
+  const names = Object.keys(changing) as ReadonlyArray<keyof typeof changing>;
+
+  test.each(names.flatMap((name) => [[name, "visible"], [name, "hidden"]] as const))("%s in a %s tab reads as not started when a command before its send fails, and never so once a command that can act has left", async (name, state) => {
     const ran = (failing: number | undefined) =>
       run(
         at({}, ({ act, session: own, browser }) =>
           Effect.gen(function* () {
             browser.page.top = 2000;
+            browser.page.isVisible = state === "visible";
             browser.during.before = (method, index) => (index === failing ? Effect.fail(new Refused({ method, detail: "no" })) : Effect.void);
             const first = yield* told(act(changing[name](own)));
             const [sent, commands] = [browser.sent(), [...browser.calls]];
             const failed = failing === undefined ? undefined : browser.calls[failing];
             browser.during.before = () => Effect.void;
+            browser.page.isVisible = true;
             const again = yield* told(act(changing[name](own)));
             const id = idOf(again);
             const next = yield* told(act(changing.press(id)));
@@ -160,10 +168,10 @@ describe.concurrent("a changing action", () => {
     for (const { dispatch, sent, failed = "", next, sentAgain, first, isSame } of seen) {
       const isActing = acting.has(failed);
       expect([failed, dispatch === "not-started", next]).toEqual([failed, sent === 0, "sent"]);
-      if (isActing) expect([failed, first]).toEqual([failed, ["OutcomeUnknown", "unknown", "complete"]]);
+      if (isActing && failed !== "Emulation.setFocusEmulationEnabled") expect([failed, first]).toEqual([failed, ["OutcomeUnknown", "unknown", "complete"]]);
       if (sent > 0) expect([failed, isSame, sentAgain - 2]).toEqual([failed, true, 0]);
     }
-    expect(seen.filter(({ failed = "" }) => acting.has(failed)).length).toBe({ navigate: 1, click: 3, type: 2, press: 2 }[name]);
+    expect(seen.filter(({ failed = "" }) => acting.has(failed)).length).toBe({ navigate: 1, click: 3, type: 2, press: 2 }[name] + (state === "visible" || name === "navigate" ? 0 : 2));
   }, 120_000);
 
   test("opens its recording before its first command that can act, and has one recording and one receipt per action", async () => {
