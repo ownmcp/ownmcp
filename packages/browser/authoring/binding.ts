@@ -95,7 +95,7 @@ function apartInPage(this: { readonly bare: Bare }): ReturnType<Apart> {
     const own = this.bare(element);
     const outer = above(element);
     const [isMuted, isInert] = outer === undefined ? [false, isBehind] : stateOf(outer);
-    const state = [isMuted || (own.matches("[aria-hidden=true]") && !withFocus.has(element)), own.matches("[inert]") || (isInert && !own.matches("dialog:modal"))] as const;
+    const state = [isMuted || (own.matches("[aria-hidden=true i]") && !withFocus.has(element)), own.matches("[inert]") || (isInert && !own.matches("dialog:modal"))] as const;
     known.set(element, state);
     return state;
   };

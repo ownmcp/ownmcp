@@ -126,6 +126,7 @@ interface PageNode {
   readonly parentNode: PageNode | null;
   readonly assignedSlot?: PageNode | null;
   readonly host?: PageNode;
+  readonly element?: PageNode;
   readonly control?: PageNode | null;
   readonly matches?: (selector: string) => boolean;
   readonly defaultView?: { readonly frameElement: PageNode | null } | null;
@@ -138,8 +139,15 @@ interface PageText {
   readonly data?: string;
 }
 
+interface Box {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 interface Boxed {
-  readonly getClientRects: () => Iterable<{ readonly left: number; readonly top: number; readonly width: number; readonly height: number }>;
+  readonly getClientRects: () => Iterable<Box>;
 }
 
 interface PageElement extends PageNode {
@@ -153,6 +161,9 @@ interface PageElement extends PageNode {
   readonly getAttribute: (name: string) => string | null;
   readonly matches: (selector: string) => boolean;
   readonly getClientRects: Boxed["getClientRects"];
+  readonly getBoundingClientRect: () => Box;
+  readonly assignedSlot: PageElement | null;
+  readonly getRootNode: () => { readonly host?: PageElement };
   readonly scrollIntoView: (options: object) => void;
 }
 
@@ -172,7 +183,7 @@ interface Held {
 }
 
 declare const document: PageRoot & { readonly visibilityState: string; readonly createRange: () => Boxed & { readonly selectNodeContents: (text: PageText) => void } };
-declare const getComputedStyle: (element: PageElement) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string };
+declare const getComputedStyle: (element: PageElement) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string; readonly overflow: string };
 declare const innerWidth: number;
 declare const innerHeight: number;
 declare const scrollX: number;
@@ -231,8 +242,24 @@ function pointInPage(this: Held) {
   const range = document.createRange();
   if (this.text !== undefined) range.selectNodeContents(this.text);
   const boxed = this.text !== undefined || this.found === undefined ? range : this.bare(this.found);
-  for (const { left, top, width, height } of boxed.getClientRects()) {
-    if (width * height < 1) continue;
+  const shown = (box: Box) => {
+    let { left, top, width, height } = box;
+    for (let element = this.text === undefined ? undefined : this.found; element !== undefined; ) {
+      const own: PageElement = this.bare(element);
+      if (getComputedStyle(element).overflow !== "visible") {
+        const cut = own.getBoundingClientRect();
+        const [right, bottom] = [Math.min(left + width, cut.left + cut.width), Math.min(top + height, cut.top + cut.height)];
+        [left, top] = [Math.max(left, cut.left), Math.max(top, cut.top)];
+        [width, height] = [right - left, bottom - top];
+        if (width < 1 || height < 1) return box;
+      }
+      element = own.assignedSlot ?? own.parentElement ?? own.getRootNode().host;
+    }
+    return { left, top, width, height };
+  };
+  for (const box of boxed.getClientRects()) {
+    if (box.width * box.height < 1) continue;
+    const { left, top, width, height } = shown(box);
     const [x, y] = [Math.round(left + width / 2), Math.round(top + height / 2)];
     if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight) return { x, y, left: Math.round(scrollX), top: Math.round(scrollY) };
     place = "outside";
@@ -240,7 +267,8 @@ function pointInPage(this: Held) {
   return place;
 }
 
-function hitInPage(this: Held, hit: PageNode) {
+function hitInPage(this: Held, node: PageNode) {
+  const hit = this.bare(node).element ?? node;
   const { contentWindow, contentDocument, localName } = this.bare(hit);
   if ((contentWindow != null && contentDocument === null) || localName === "embed" || localName === "fencedframe") return "foreign";
   const takesClicks = "a[href], button, details, input, label, select, textarea, audio[controls], video[controls]";

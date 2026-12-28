@@ -438,12 +438,12 @@ describe("an author action in Chrome", () => {
   });
 
   test("reads and hits a page the same when its form fields and forms take the names of the properties it reads", async () => {
-    const names = ["activeElement", "assignedNodes", "assignedSlot", "attributes", "body", "childNodes", "contentDocument", "contentWindow", "control", "data", "defaultView", "documentElement", "getAttribute", "getClientRects", "head", "host", "isContentEditable", "label", "localName", "matches", "nodeType", "parentNode", "querySelectorAll", "scrollIntoView", "shadowRoot", "shadowRoot", "title", "visibilityState", "checkVisibility", "closest", "getRootNode", "parentElement"];
+    const names = ["activeElement", "assignedNodes", "assignedSlot", "attributes", "body", "childNodes", "contentDocument", "contentWindow", "control", "data", "defaultView", "documentElement", "getAttribute", "getClientRects", "head", "host", "isContentEditable", "label", "localName", "matches", "nodeType", "parentNode", "querySelectorAll", "scrollIntoView", "shadowRoot", "shadowRoot", "title", "visibilityState", "checkVisibility", "closest", "element", "getBoundingClientRect", "getRootNode", "parentElement"];
     const seen = await run(
       Effect.gen(function* () {
         const { page, desk } = yield* at();
         const shown = (taken: ReadonlyArray<string>) =>
-          `${taken.map((name) => `<form name="${name}" hidden></form>`).join("")}<h1>Shop</h1><button id="under" style="position:fixed;top:0;left:0;width:200px;height:40px">Under</button><div style="height:3000px"></div><form id="form" tabindex="-1" style="padding:60px">${taken.map((name) => `<input type="hidden" name="${name}">`).join("")}<p>Terms</p><button id="go" type="button">Go</button><input id="field" aria-label="Field"></form><form style="position:fixed;top:0;left:0;width:200px;height:40px;background:#eee">${taken.map((name) => `<input type="hidden" name="${name}">`).join("")}</form>`;
+          `${taken.map((name) => `<form name="${name}" hidden></form>`).join("")}<h1>Shop</h1><button id="under" style="position:fixed;top:0;left:0;width:200px;height:40px">Under</button><div style="height:3000px"></div><form id="form" tabindex="-1" style="padding:60px;overflow:hidden">${taken.map((name) => `<input type="hidden" name="${name}">`).join("")}<p>Terms</p><button id="go" type="button">Go</button><input id="field" aria-label="Field"></form><form style="position:fixed;top:0;left:0;width:200px;height:40px;background:#eee">${taken.map((name) => `<input type="hidden" name="${name}">`).join("")}</form>`;
         return yield* desk(({ act, session: own }) =>
           Effect.gen(function* () {
             const answers: Array<unknown> = [];
@@ -498,7 +498,7 @@ describe("an author action in Chrome", () => {
         const parts = (id: string) => `<button id="${id}">Delete</button><p id="${id}-text">Forever</p>`;
         const front = `<div role="dialog">${parts("front")}</div>`;
         const pages = [
-          [`<main aria-hidden="true">${parts("back")}</main>${front}`, ""],
+          [`<main aria-hidden="TRUE">${parts("back")}</main>${front}`, ""],
           [`<main inert>${parts("back")}</main>${front}`, ""],
           [`<div id="app" aria-hidden="true"></div>${front}`, `document.querySelector("#app").attachShadow({ mode: "open" }).innerHTML = ${JSON.stringify(parts("back"))};`],
           [`<div id="app">${parts("back")}</div>${front}`, `document.querySelector("#app").attachShadow({ mode: "open" }).innerHTML = '<div aria-hidden="true"><slot></slot></div>';`],
@@ -571,6 +571,8 @@ describe("an author action in Chrome", () => {
       [`<table><tr><td id="text">Invoice 7${button("width:200px")}</td></tr></table>`, works, "text"],
       [`<div id="text" style="text-align:center">Invoice 7${button("")}</div>`, works, "text"],
       [`<div id="text" style="display:flex;width:400px">Invoice 7${button("flex:1")}</div>`, works, "text"],
+      [`<div id="text" style="width:60px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;letter-spacing:40px">Invoice 7</div>`, works, "text"],
+      [`<div style="width:60px;overflow:hidden"><div id="text" style="width:900px;letter-spacing:40px">Invoice 7</div></div>`, works, "text"],
       [`<div style="position:relative;width:200px">Invoice 7${button("position:absolute;inset:0")}</div>`, ["notSent", "not-started", "complete"], ""],
       [`<div style="position:fixed;inset:0">Invoice 7<dialog>${button("width:300px;height:200px")}</dialog></div>`, ["TargetMissing", "not-started"], ""],
     ] as const;
@@ -584,6 +586,35 @@ describe("an author action in Chrome", () => {
             for (const [html] of pages) {
               yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(html)}; window.hits = []; document.onclick = (event) => void hits.push(event.target.id); document.querySelector("dialog")?.showModal(); 1`);
               const answer = yield* told(act({ action: "click", after, target: { role: "StaticText", name: "Invoice 7" } }));
+              if ("id" in answer) after = answer.id;
+              answers.push([html, brief(answer), yield* page.evaluate("hits.join()")]);
+            }
+            return answers;
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual(pages.map((page) => [...page]));
+  });
+
+  test("clicks a control whose middle is drawn by its style, and no control under such a layer", async () => {
+    const pages = [
+      [`<button id="target" aria-label="Delete"><i class="drawn"></i></button>`, works, "target"],
+      [`<button id="target" class="drawn" aria-label="Delete"></button>`, works, "target"],
+      [`<div style="position:relative;width:200px;height:200px"><a id="target" class="stretched" role="button" href="#card">Delete</a></div>`, works, "target"],
+      [`<div class="stretched" style="position:relative;width:200px"><button>Delete</button></div>`, ["notSent", "not-started", "complete"], ""],
+    ] as const;
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const answers: Array<unknown> = [];
+            let after = own;
+            for (const [html] of pages) {
+              const style = `<style>.drawn::before { content: "x"; font-size: 60px } .stretched::after { content: ""; position: absolute; inset: 0 }</style>`;
+              yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(style + html)}; window.hits = []; document.onclick = (event) => void hits.push(event.target.closest("[id]").id); 1`);
+              const answer = yield* told(act({ action: "click", after, target: { role: "button", name: "Delete" } }));
               if ("id" in answer) after = answer.id;
               answers.push([html, brief(answer), yield* page.evaluate("hits.join()")]);
             }
