@@ -12,6 +12,43 @@ import { Schema } from 'effect';
 export const addressErrorOf: (document: RecipeDocument, input: URL) => "SignedOut" | "AccountCheckpoint" | undefined;
 
 // @public (undocumented)
+export const answerPartsOf: (input: CompiledRecipe, input2: CompiledOperation) => {
+    derived: {
+        [k: string]: {
+            readonly cookie: string;
+            readonly transform: "raw" | "unquote";
+        };
+    };
+    projection: string | ListProjection | {
+        readonly [x: string]: string | ListProjection;
+    };
+    origin: string;
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+    path: string;
+    query: readonly Json[];
+    headers: {
+        [k: string]: string;
+    };
+    body: string | null;
+    slots: {
+        readonly [x: string]: {
+            readonly from: "input";
+            readonly field: string;
+        } | {
+            readonly from: "auth";
+            readonly value: string;
+        } | {
+            readonly from: "role";
+            readonly role: "read" | "operation" | "write" | "lookup" | "list" | "detail" | "live" | "token";
+            readonly field: string;
+        } | {
+            readonly from: "binding";
+            readonly value: "subject";
+        };
+    };
+};
+
+// @public (undocumented)
 export interface AuthOrigin {
     // (undocumented)
     readonly derived: Derived;
