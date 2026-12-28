@@ -23,6 +23,8 @@ import {
 } from "./harness.ts";
 import { fixtureGrace } from "./grace.ts";
 import { stdioIn } from "./stdio-arguments.ts";
+import { stagedEngine } from "./tailscale-route/compiled-engine.ts";
+import { httpCells } from "./tailscale-route/http-cells.ts";
 
 await script(async () => {
   const viewUri = "ui://fixture/view";
@@ -208,5 +210,5 @@ await script(async () => {
   });
 
   await row("the same rows through an installed package", async () => open("no installed package exists yet"));
-  await row("the HTTP cells", async () => open("no entry of the engine opens an HTTP listener yet"));
+  await httpCells("compiled", () => stagedEngine(scratch("staged")), process.platform === "linux" ? open : undefined);
 });

@@ -8,7 +8,7 @@ import { scratch } from "../harness.ts";
 import type { FixtureOptions } from "../platform-engine.ts";
 import { host, issuer, onEnd, openRoute, post, prefix, rpc, within } from "./harness.ts";
 import { alone, issuerAt, moving } from "./issuer.ts";
-import { openStandIn } from "./stand-in.ts";
+import { openStandIn } from "../../src/probe-stand-in.ts";
 
 export const resource = `${issuer}/mcp`;
 
@@ -30,7 +30,8 @@ const parametersOf = (fields: Fields) => {
   return parameters;
 };
 
-export const signInOver = (port: () => number) => {
+export const signInOver = (port: () => number, name = host) => {
+  const resource = `https://${name}/mcp`;
   let reusing = 0;
   const reused = async <A>(requests: () => Promise<A>) => {
     reusing += 1;
@@ -46,7 +47,7 @@ export const signInOver = (port: () => number) => {
       for (const item of items) answers.push(await ask(item));
       return answers;
     });
-  const send = (path: string, init: RequestInit = {}) => within(fetch(`http://127.0.0.1:${port()}${path}`, { redirect: "manual", keepalive: reusing > 0, ...init, headers: { host, ...Object.fromEntries(new Headers(init.headers)) } }));
+  const send = (path: string, init: RequestInit = {}) => within(fetch(`http://127.0.0.1:${port()}${path}`, { redirect: "manual", keepalive: reusing > 0, ...init, headers: { host: name, ...Object.fromEntries(new Headers(init.headers)) } }));
   const answered = async (path: string, init?: RequestInit) => {
     const response = await send(path, init);
     const text = await response.text();

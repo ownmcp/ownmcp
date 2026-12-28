@@ -96,7 +96,7 @@ const compile = async (entry: string, outfile: string, flags: readonly string[],
     const meta: Metafile = await Bun.file(metafile).json();
     const written = writtenFile(outfile);
     const reasons = (await Promise.all(refusals.map((refusal) => refusal(meta, written)))).filter((reason) => reason !== undefined);
-    if (reasons.length === 0) return outfile;
+    if (reasons.length === 0) return { outfile, inputs: Object.keys(meta.inputs) };
     await rm(written, { force: true });
     throw new Error(reasons.map((reason) => `The bundle of ${entry} ${reason}`).join("\n"));
   } finally {
@@ -104,9 +104,11 @@ const compile = async (entry: string, outfile: string, flags: readonly string[],
   }
 };
 
-export const build = (entry: string, outfile: string, flags: readonly string[] = productionFlags) => compile(entry, outfile, flags, [unresolved, development]);
+export const compiled = (entry: string, outfile: string, flags: readonly string[] = productionFlags) => compile(entry, outfile, flags, [unresolved, development]);
 
-export const buildDevelopment = (outfile = developmentOutfile) => compile(developmentEntry, outfile, productionFlags, [unresolved]);
+export const build = async (...built: Parameters<typeof compiled>) => (await compiled(...built)).outfile;
+
+export const buildDevelopment = async (outfile = developmentOutfile) => (await compile(developmentEntry, outfile, productionFlags, [unresolved])).outfile;
 
 if (import.meta.main) {
   try {

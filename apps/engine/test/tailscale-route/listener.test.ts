@@ -5,7 +5,7 @@ import { Effect, Option } from "effect";
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { checkedAt } from "../../src/tailscale-route/checks.ts";
 import { call, closeRoutes, host, issuer, onEnd, openRoute, post, prefix, raw, registrations, rpc, tokenOf } from "./harness.ts";
-import { openStandIn } from "./stand-in.ts";
+import { openStandIn } from "../../src/probe-stand-in.ts";
 
 afterEach(closeRoutes);
 
@@ -28,8 +28,17 @@ const accepts = (address: string, port: number) =>
     socket.on("timeout", () => settle(false));
   });
 
-test("the listener accepts connections on 127.0.0.1 and on no other address of the machine", async () => {
-  const { port } = await openRoute();
+const opened = {
+  listener: openRoute,
+  "stand-in for Tailscale": async () => {
+    const standIn = await openStandIn({ port: (await openRoute()).port, prefix, login: "owner@example.com" });
+    onEnd(standIn.close);
+    return standIn;
+  },
+};
+
+test.each(["listener", "stand-in for Tailscale"] as const)("the %s accepts connections on 127.0.0.1 and on no other address of the machine", async (name) => {
+  const { port } = await opened[name]();
   const outside = Object.values(networkInterfaces()).flatMap((addresses = []) => addresses.filter(({ internal, family }) => !internal && family === "IPv4").map(({ address }) => address));
   const others = [...(process.platform === "darwin" ? [] : ["127.0.0.2"]), ...outside];
   expect({ loopback: await accepts("127.0.0.1", port), others: await Promise.all(others.map((address) => accepts(address, port))) }).toEqual({ loopback: true, others: others.map(() => false) });
