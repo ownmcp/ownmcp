@@ -725,7 +725,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
             handed = true;
             return fenced(tool, "write", (notAfter) => whileOpen(Effect.andThen(holdOf(binding).over, handedOff(claim, sentOnce(send, notAfter), undefined, tool)))).pipe(Effect.catchTag("Expired", () => expired));
           });
-        const judged = Effect.catchCauseIf(sorted(running(binding.write(content, handoff))), brokeOnItsOwn, (cause) => Effect.as(Effect.logError(cause), Result.fail(refusedCall)));
+        const judged = Effect.catchCauseIf(sorted(running(Effect.suspend(() => binding.write(content, handoff)))), brokeOnItsOwn, (cause) => Effect.as(Effect.logError(cause), Result.fail(refusedCall)));
         const ran = yield* Effect.onError(judged, () => kept(claim));
         if (Result.isFailure(ran)) yield* cooledDown(binding, ran.failure);
         if (!marker.set) {

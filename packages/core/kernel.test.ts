@@ -511,6 +511,13 @@ describe.each(sides)("on the %s", (side) => {
       expect<unknown>(await brokenBy(() => () => Effect.andThen(reading(steps.lookup), breaking))).toEqual({ answer: refused, claim: ["released", "not_sent"], attempt: { state: "not_sent", ...asIs }, creates: 0, held: 0, logged: [inTheLog] });
     });
 
+    test("releases the claim when it throws before it returns an effect", async () => {
+      const throwing: Write = () => {
+        throw defect;
+      };
+      expect<unknown>(await brokenBy(() => throwing)).toEqual({ answer: { error: "AttemptRejected" }, claim: ["released", "not_sent"], attempt: { state: "not_sent", retry: "as_is" }, creates: 0, held: 0, logged: [["Error", [defect]]] });
+    });
+
     test("settles as rejected when the write has not left", async () => {
       expect<unknown>(await brokenBy(() => provider({ send: Effect.andThen(breaking, creating) }))).toMatchObject({ answer: refused, claim: ["settled", "rejected"], attempt: { state: "rejected", ...asIs }, creates: 0, held: 0, logged: [inTheLog, ["Warn", expect.anything()]] });
     });

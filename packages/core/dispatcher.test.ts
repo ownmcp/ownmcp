@@ -3906,6 +3906,30 @@ describe("a recipe that breaks with a defect", () => {
     expect<unknown>(await brokenBy(() => ({ read: () => breaking }))).toMatchObject({ answer: rejectedAttempt, claims: [["released", "not_sent"]], mutations: 0, logged: [inTheLog] });
   });
 
+  test("releases its claim when its target throws, and the log holds the defect once", async () => {
+    const logged: Array<readonly [string, unknown]> = [];
+    const target = () => {
+      throw defect;
+    };
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const dispatcher = yield* makeDispatcher<typeof send>(journal, settingsOf(limitsOf(), always), { message_send: { ...writeBinding, task: { ...writeBinding.task, target } } }, session).pipe(
+          Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
+          Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
+        );
+        const answer = yield* callOf(dispatcher)("message_send", { text: "hello" });
+        return { answer, sent: origin.sent().length, sends: yield* ledger(journal, sends), logged };
+      }).pipe(Effect.provide(Logger.layer([Logger.make(({ logLevel, cause }) => void logged.push([logLevel, cause.reasons.flatMap((reason) => (Cause.isDieReason(reason) ? [reason.defect] : []))]))]))),
+    );
+    expect<unknown>(observed).toEqual({
+      answer: { error: { class: "AttemptRejected", code: "attempt_rejected", nextAction: { kind: "ask_before_new_attempt" } } },
+      sent: 0,
+      sends: { spent: { class: 0, route: 0, day: 0 }, history: [], claims: [["released", "not_sent"]] },
+      logged: [["Error", [defect]]],
+    });
+  });
+
   test("leaves a write that was answered unknown, and the log holds the defect once", async () => {
     expect<unknown>(await brokenBy(() => ({}), () => breaking)).toMatchObject({ answer: unknownOutcome, claims: [["dispatched", "maybe_committed"]], mutations: 1, logged: [inTheLog] });
   });
