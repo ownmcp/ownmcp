@@ -398,10 +398,8 @@ describe("mirror handle lifetimes under the admission gate", () => {
           vault.locked.delete("a");
           const slow = yield* slowBorrower(handles, "b");
           vault.locked.add("b");
-          const locking = yield* Effect.forkChild(handles.retire("b", "Locked"));
-          yield* Effect.sleep("20 millis");
-          const disconnecting = yield* Effect.forkChild(handles.retire("b", "Disconnected"));
-          yield* Effect.sleep("20 millis");
+          const locking = yield* Effect.forkChild(handles.retire("b", "Locked"), { startImmediately: true });
+          const disconnecting = yield* Effect.forkChild(handles.retire("b", "Disconnected"), { startImmediately: true });
           yield* slow.release;
           yield* Fiber.join(locking);
           yield* Fiber.join(disconnecting);
@@ -497,8 +495,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
             const retiring = yield* Effect.forkChild(handles.retire("a", "Disconnected"));
             yield* Deferred.await(fenced);
             yield* Effect.sleep("20 millis");
-            const interrupting = yield* Effect.forkChild(Fiber.interrupt(retiring));
-            yield* Effect.sleep("20 millis");
+            const interrupting = yield* Effect.forkChild(Fiber.interrupt(retiring), { startImmediately: true });
             yield* slow.release;
             yield* Fiber.join(interrupting);
             const slowOutcome = outcome(yield* Fiber.await(slow.fiber));
@@ -580,8 +577,7 @@ describe("the erasure seam", () => {
           const eraser = eraserAt(handles, fence, root, vault, Effect.andThen(Deferred.succeed(removing, undefined), Deferred.await(proceed)));
           const erasing = yield* Effect.forkChild(eraser.erase("a", ["credential", "store", "wal", "shm"]));
           yield* Deferred.await(removing);
-          const connecting = yield* Effect.forkChild(Effect.andThen(handles.connect("a"), handles.borrow("a", ({ mirror }) => mirror.get("message", "marker-a-g1"))));
-          yield* Effect.sleep("50 millis");
+          const connecting = yield* Effect.forkChild(Effect.andThen(handles.connect("a"), handles.borrow("a", ({ mirror }) => mirror.get("message", "marker-a-g1"))), { startImmediately: true });
           const b = yield* marker(handles, "b");
           yield* Deferred.succeed(proceed, undefined);
           const removed = removedBy(yield* Fiber.join(erasing));
@@ -609,8 +605,7 @@ describe("the erasure seam", () => {
               const erasing = yield* Effect.forkChild(eraserAt(handles, fence, root, vault, Effect.void, pause).erase("a", ["credential", "store", "wal", "shm"]));
               if (variant === "caller is interrupted") {
                 yield* Deferred.await(intended);
-                const interrupting = yield* Effect.forkChild(Fiber.interrupt(erasing));
-                yield* Effect.sleep("20 millis");
+                const interrupting = yield* Effect.forkChild(Fiber.interrupt(erasing), { startImmediately: true });
                 yield* Deferred.succeed(proceed, undefined);
                 yield* Fiber.join(interrupting);
               }
@@ -690,9 +685,8 @@ describe("the erasure seam", () => {
           const eraser = eraserAt(handles, fence, root, vault, undefined, hold, [browserWhile(() => used)]);
           const first = yield* Effect.forkChild(eraser.erase("a", [mirrorClass]));
           yield* reached;
-          const second = yield* Effect.forkChild(eraser.erase("a", ["browser"]));
-          const connecting = yield* Effect.forkChild(handles.connect("a"));
-          yield* Effect.sleep("20 millis");
+          const second = yield* Effect.forkChild(eraser.erase("a", ["browser"]), { startImmediately: true });
+          const connecting = yield* Effect.forkChild(handles.connect("a"), { startImmediately: true });
           yield* proceed;
           const removed = [yield* Fiber.join(first), yield* Fiber.join(second)];
           const early = [outcome(yield* Fiber.await(connecting)), outcome(yield* Effect.exit(handles.connect("a"))), outcome(yield* Effect.exit(handles.connect("a", "g9")))];
@@ -736,8 +730,7 @@ describe("the erasure seam", () => {
           const beside = outcome(yield* Effect.exit(rotator.rotate("b", "g1", "g2")));
           const erasing = yield* Effect.forkChild(eraserAt(handles, fence, root, vault, undefined, hold).erase("a", [mirrorClass]));
           yield* reached;
-          const rotating = yield* Effect.forkChild(rotator.rotate("a", "g1", "g2"));
-          yield* Effect.sleep("20 millis");
+          const rotating = yield* Effect.forkChild(rotator.rotate("a", "g1", "g2"), { startImmediately: true });
           yield* proceed;
           yield* Fiber.join(erasing);
           const behind = outcome(yield* Fiber.await(rotating));
