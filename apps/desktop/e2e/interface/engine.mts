@@ -11,6 +11,7 @@ import { privateOnWindows } from "../../../engine/test/configurator-fixture.ts";
 import { connectEngineAt, heldClock, scriptedBrowser } from "../../../engine/test/connect-engine.ts";
 import { mirrorLayout } from "../../../engine/src/mirror-layout.ts";
 import { gate } from "../../../engine/test/registered-accounts.ts";
+import { entryOf, standInRegistry } from "../../../engine/test/stand-in-registry.ts";
 import { type Engine, engineAt, personOf, prepareFor } from "../../../engine/test/saved-accounts.ts";
 import { fixtureRecipe, integration } from "../../../engine/test/platform-engine.ts";
 import { fileCredentials, nativeCarrier } from "../../../engine/test/mirror-start.ts";
@@ -19,7 +20,7 @@ import { useDevice } from "./device.mts";
 import type { Held, Listening, Order, SeededState, Start } from "./start.ts";
 import { installationAt } from "../../../engine/test/stdio-arguments.ts";
 
-const { root, accounts, chrome, ...start }: Start = JSON.parse(process.argv[2] ?? "");
+const { root, accounts, chrome, registry, ...start }: Start = JSON.parse(process.argv[2] ?? "");
 
 const seed = async (engine: Engine, label: string, state: SeededState) => {
   const published = await engine.run(engine.saved.publish(await prepareFor(root, engine, label), { ...personOf(label), bindings: [...fixtureRecipe.origins.keys()].map((origin) => ({ origin, subject: label })) }, "several", label));
@@ -132,10 +133,11 @@ const startingAt = async (at: string) => {
 };
 
 const site = chrome ? await chromeOnSite(root) : undefined;
+const published = standInRegistry(path.join(root, "registry"));
 const engine = await connectEngineAt(
   root,
   site?.browser ?? { lease: requests.through(browser.lease) },
-  { ...site?.options, ...(start.at === null ? {} : await startingAt(start.at)), endpointIn, fixture: { carrier: { ...nativeCarrier, openExisting }, executed, unavailable: () => trouble === "locked", cause: "ItemLocked", credentials: { ...fileCredentials(root), keyring: Effect.sync(() => (trouble === "locked" ? unavailable("ItemLocked") : ready)) } } },
+  { ...site?.options, ...(registry ? { shell: published.shell } : {}), ...(start.at === null ? {} : await startingAt(start.at)), endpointIn, fixture: { carrier: { ...nativeCarrier, openExisting }, executed, unavailable: () => trouble === "locked", cause: "ItemLocked", credentials: { ...fileCredentials(root), keyring: Effect.sync(() => (trouble === "locked" ? unavailable("ItemLocked") : ready)) } } },
 );
 
 const signIn = async (subject: string, account: string | undefined) => {
@@ -176,6 +178,10 @@ for await (const line of console) {
     case "mend":
       trouble = null;
       console.log("mended");
+      break;
+    case "publish":
+      published.publish([entryOf("1.0.0")]);
+      console.log("published");
       break;
     case "signIn":
       console.log(await signIn(order.subject, order.account));
