@@ -75,7 +75,10 @@ const readsBack = (location: string) => {
 
 type Destination = { readonly location: string; readonly tool: ToolLink | undefined };
 
-const destinationOf = (entry: string): Destination | undefined => {
+const withoutWindowsSlash = (entry: string) => entry.replace(/^(ownmcp:\/\/[^/?#]+)\/$/, "$1");
+
+const destinationOf = (opened: string): Destination | undefined => {
+  const entry = withoutWindowsSlash(opened);
   const url = URL.parse(entry);
   const location = url === null ? "" : `/${url.host}${url.pathname}${url.search}`;
   if (url === null || url.protocol !== "ownmcp:" || url.host === "" || entry !== `ownmcp:/${location}` || !readsBack(location)) return undefined;
