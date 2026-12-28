@@ -116,15 +116,13 @@ const bodyShape = ({ body }: SessionReply, names: ReadonlySet<string>) => {
   }
 };
 
-const notLoaded = -1;
-
-const failedLoad = `(document.querySelector(".error-code")?.textContent ?? "").replace("ERR_CACHE_MISS", "") === "" ? 0 : ${notLoaded}`;
+const failedLoad = `(document.querySelector(".error-code")?.textContent ?? "").replace("ERR_CACHE_MISS", "") || 0`;
 
 const pageState = `[/^https?:$/u.test(location.protocol), document.readyState === "complete", location.protocol === "chrome-error:" ? ${failedLoad} : performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0]`;
 
 const decodeVisited = Schema.decodeUnknownOption(Schema.Struct({ currentIndex: Schema.Number, entries: Schema.Array(Schema.Struct({ url: Schema.String })) }));
 
-const PageState = Schema.Struct({ result: Schema.Struct({ value: Schema.Tuple([Schema.Boolean, Schema.Boolean, Schema.Number]) }) });
+const PageState = Schema.Struct({ result: Schema.Struct({ value: Schema.Tuple([Schema.Boolean, Schema.Boolean, Schema.Union([Schema.Number, Schema.String])]) }) });
 
 const Created = Schema.Struct({ targetId: Schema.String });
 
@@ -169,7 +167,7 @@ const runsNoScript: ReadonlySet<string> = new Set([
   "Target.setDiscoverTargets",
 ]);
 
-const isGood = (status: number) => status >= 200 && status <= 299;
+const isGood = (status: number | string) => typeof status === "number" && status >= 200 && status <= 299;
 
 export const makeWatch = (recipe: CompiledRecipe, print: Print, opensWithin = 60_000) => {
   let stopped: string | undefined;
@@ -188,8 +186,8 @@ export const makeWatch = (recipe: CompiledRecipe, print: Print, opensWithin = 60
   const foundNone = () => {
     if ((noAccount += 1) === noAccountAtMost) stop(`${noAccountAtMost} checks of the sign-in found no account`);
   };
-  const refuse = (status: number | undefined) => {
-    if (status === notLoaded) stop("a page of the site did not load");
+  const refuse = (status: number | string | undefined) => {
+    if (typeof status === "string") return stop(`a page of the site did not load (${status})`);
     if (status !== undefined && neverExpected.includes(status)) stop(`the page of the site answered ${status}`);
   };
   const heard = (reply: SessionReply) => {
@@ -217,7 +215,7 @@ export const makeWatch = (recipe: CompiledRecipe, print: Print, opensWithin = 60
           const status = yield* Effect.result(look);
           if (Result.isSuccess(status)) {
             misses = 0;
-            isSeen ||= status.success > 0;
+            isSeen ||= status.success !== 0;
             if (isSeen) from = performance.now();
             refuse(status.success);
           } else if (!(yield* isOpen)) {
