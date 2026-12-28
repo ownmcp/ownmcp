@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { Effect } from "effect";
+import { fixedPorts } from "../../../../fixtures/site/ports.ts";
 import { mirrorLayout } from "../../src/mirror-layout.ts";
 import { hasKey } from "../mirror-start.ts";
 import { shifted, storeRows } from "../platform-engine.ts";
@@ -45,7 +46,7 @@ describe("two accounts of one site, each in its own Chrome", () => {
       return { stored, search, live, restarted, starts, again, killed, applied };
     });
     const own = (source: string) => ({ a: ["Pat and Ada", source], b: ["Pat and Ben", source] });
-    const profile = (account: string) => ["http://127.0.0.1:8787", "http://127.0.0.1:8788"].map((origin) => [origin, account]);
+    const profile = (account: string) => [`http://127.0.0.1:${fixedPorts.origin}`, `http://127.0.0.1:${fixedPorts.transport}`].map((origin) => [origin, account]);
     const profiles = [
       { a: profile("a"), b: profile("b") },
       { a: { frame: "a", page: null }, b: { frame: "b", page: null } },
