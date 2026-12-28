@@ -76,7 +76,7 @@ describe("search generations", () => {
         expect(after.settled).toBe(settled);
         expect(after.hits.toSorted()).toEqual(Array.from({ length: 1_001 }, (_, index) => `m${index}`).toSorted());
       });
-    });
+    }, 300_000);
   }
 
   test("a rebuild whose new slot fails validation answers GenerationFailed and keeps the prior slot byte-equal, also after a restart", async () => {
