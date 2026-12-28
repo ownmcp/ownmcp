@@ -133,12 +133,26 @@
                     },
                     "needsNewerApp": {
                       "type": "boolean"
+                    },
+                    "switchedOff": {
+                      "type": "boolean"
+                    },
+                    "logo": {
+                      "type": "string"
+                    },
+                    "auth": {
+                      "type": "string",
+                      "enum": [
+                        "browserSession",
+                        "anonymous"
+                      ]
                     }
                   },
                   "required": [
                     "integration",
                     "label",
-                    "needsNewerApp"
+                    "needsNewerApp",
+                    "switchedOff"
                   ],
                   "additionalProperties": false
                 }
@@ -3395,12 +3409,26 @@
                 },
                 "needsNewerApp": {
                   "type": "boolean"
+                },
+                "switchedOff": {
+                  "type": "boolean"
+                },
+                "logo": {
+                  "type": "string"
+                },
+                "auth": {
+                  "type": "string",
+                  "enum": [
+                    "browserSession",
+                    "anonymous"
+                  ]
                 }
               },
               "required": [
                 "integration",
                 "label",
-                "needsNewerApp"
+                "needsNewerApp",
+                "switchedOff"
               ],
               "additionalProperties": false
             }
