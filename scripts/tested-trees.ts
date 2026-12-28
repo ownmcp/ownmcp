@@ -12,7 +12,7 @@ type Tested = Source & { readonly branch: string; readonly jobs: readonly string
 
 export const endedTrainRuns = async ({ get, repo, workflow, now }: Source): Promise<readonly unknown[]> => {
   const since = new Date(now - searched).toISOString().slice(0, 19);
-  const runs = await Promise.all(["success", "failure"].map((status) => pages(get, `repos/${repo}/actions/workflows/${workflow}/runs?event=pull_request&status=${status}&created=%3E%3D${since}Z&per_page=100`, (body) => field(body, "workflow_runs"))));
+  const runs = await Promise.all(["success", "failure", "cancelled"].map((status) => pages(get, `repos/${repo}/actions/workflows/${workflow}/runs?event=pull_request&status=${status}&created=%3E%3D${since}Z&per_page=100`, (body) => field(body, "workflow_runs"))));
   return runs.flat().filter((run) => isTrain(repo, field(run, "head_branch"), field(field(run, "head_repository"), "full_name")));
 };
 
