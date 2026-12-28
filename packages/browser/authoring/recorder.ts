@@ -195,6 +195,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
         return yield* Fiber.join(fiber);
       });
     const joinedAll = Effect.timeoutOption(FiberSet.awaitEmpty(work), lastBodies);
+    const joinedSoFar = Effect.suspend(() => Effect.timeoutOption(Fiber.awaitAll([...work]), lastBodies));
 
     let answered: ReadonlySet<string> = new Set();
     const overheard = (event: Event) =>
@@ -240,7 +241,7 @@ export const record = <E>(options: RecorderOptions<E>): Effect.Effect<Recorder<E
       yield* caughtUp;
       if (tabs.awaits()) yield* Effect.repeat(Effect.andThen(Effect.sleep(lookAgain), caughtUp), { while: tabs.awaits, times: looks });
       const closed: Observed["closed"] = scope.closed() ?? "ended";
-      yield* meanwhile(lastEvents, joinedAll);
+      yield* meanwhile(lastEvents, joinedSoFar);
       yield* leaves;
       return { closed, unheard: unheard.size + tabs.unheard(answered) };
     });
