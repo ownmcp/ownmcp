@@ -60,6 +60,23 @@ jobs:
             behind | identical) ;;
             *) echo "::error::$OWNMCP_SHA is not on main of ownmcp/ownmcp."; exit 1 ;;
           esac
+      - name: Refuse tools that are older than the ones before this change
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          held=$(git -C registry ls-tree HEAD^1 .github/workflows/publish.yml)
+          if [ -n "$held" ]; then
+            before=$(git -C registry show HEAD^1:.github/workflows/publish.yml | sed -n 's/^  OWNMCP_SHA: "\(.*\)"$/\1/p')
+            if [[ ! $before =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::The publish.yml before this change names no readable commit of the tools."
+              exit 1
+            fi
+            status=$(gh api "repos/ownmcp/ownmcp/compare/$before...$OWNMCP_SHA" --jq .status)
+            case "$status" in
+              ahead | identical) ;;
+              *) echo "::error::$OWNMCP_SHA does not follow $before, the tools before this change."; exit 1 ;;
+            esac
+          fi
       - name: Install the packages of the tools
         working-directory: ownmcp
         run: bun install --frozen-lockfile --ignore-scripts
@@ -118,6 +135,13 @@ jobs:
         with:
           path: registry
           persist-credentials: false
+      - name: Refuse a run that is older than main
+        run: |
+          newest=$(git -C registry ls-remote origin refs/heads/main | cut -f1)
+          if [ "$newest" != "$GITHUB_SHA" ]; then
+            echo "::error::main has a newer commit than this run. Approve the newest run of publish.yml, or start it by hand."
+            exit 1
+          fi
       - name: Check out the served tree
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -9,7 +9,7 @@
 | Tests in `release/registry/` | `check.yml`, `publish.yml`, and `refresh.yml` in `ownmcp-integrations/registry` (require matching `release/registry/root.json`) |
 | Local drill with `scripts/release/registry-drill.ts` | Secrets in `registry-publish` and `registry-refresh` (set by `ceremony.ts start`) |
 | `release/registry/ceremony.ts` (`start`, `end`), `paper.sh`, and `root.ts check` | First release |
-| | `registry verify` in `.github/workflows/registry.yml` against `https://registry.ownmcp.dev/1/` |
+| | `registry verify` in `.github/workflows/registry-state.yml` against `https://registry.ownmcp.dev/1/` |
 | | `.github/workflows/registry-workflows.yml` (`ownmcp-integrations/registry` has no workflows yet) |
 | | Installing a recipe from `https://registry.ownmcp.dev/1/` |
 
@@ -177,7 +177,7 @@ Running releases in `ownmcp-integrations/registry` needs the real root.
 1. Open a pull request against `main`. `check.yml` compares against `HEAD^1` (`AGAINST=reviewed`), runs `recipe validate`, `recipe test`, and `recipe diff`, and writes the summary.
 2. Merge by squash merge. `publish.yml` runs `build` on `main` against the newest signed state across the host and `served` (`AGAINST=served`).
 3. Approve `sign` in `registry-publish` when `recipes.json`, `roots/`, or tree wholeness changed (`news=true`), or after any manual start of `publish.yml` (`workflow_dispatch`) even without news.
-4. `sign` installs zero packages and re-checks that the newest signed state did not move. It rebuilds `recipes.json` with `bytes.ts`, checks its SHA-256 against `build`, signs, and pushes to `served`. `build again` starts a new `publish.yml` run on `main` if another release landed first.
+4. `sign` installs zero packages, stops with a red run when `main` has a newer commit than the run, and re-checks that the newest signed state did not move. When `main` has a newer commit, approve the newest run of `publish.yml` or start it by hand, because it holds the earlier changes too. A run that waited for approval while the tools were repaired can no longer sign with the old tools. Otherwise `sign` rebuilds `recipes.json` with `bytes.ts`, checks its SHA-256 against `build`, signs, and pushes to `served`. `build again` starts a new `publish.yml` run on `main` if another release landed first.
 5. `deploy` uploads `served` to GitHub Pages. `verify` runs `apps/desktop/crates/trust/examples/check.rs` against `https://registry.ownmcp.dev/1/` up to 30 times, 30 seconds apart, until the SHA-256 matches.
 
 ### Release rules
@@ -185,9 +185,10 @@ Running releases in `ownmcp-integrations/registry` needs the real root.
 - Name, origin, sign-in request, and version-step rules apply against `HEAD^1` and against the newest signed state (the host or `served`, including a signed release not yet deployed). Withdrawing the served version lifts those checks for the served version only.
 - `accountsWait` needs a new plain-text reason each time the sign-in request changes again (`AccountsWaitRepeated` otherwise).
 - `roots/1.root.json` must equal `release/registry/root.json` at `OWNMCP_SHA` byte for byte.
+- `check.yml` and the `build` job of `publish.yml` refuse an `OWNMCP_SHA` that does not follow the one before this change (`HEAD^1`) on `main` of `ownmcp/ownmcp`. To undo a bad version of the tools, repair it on `main` of `ownmcp/ownmcp` and set `OWNMCP_SHA` to the newer commit.
 - Every root file must equal the exact output of `ceremony.ts end`.
 - A reviewed root cannot change or leave `roots/` (`RootChanged`).
-- Any valid root on the host or on `served` that is absent from `roots/` stops `check.yml`, `publish.yml`, and `refresh.yml`. Start `publish.yml` again on `main` if the run is older than that root. Restore the root file in `roots/` otherwise.
+- Any valid root on the host or on `served` that is absent from `roots/` stops `check.yml`, `publish.yml`, and `refresh.yml`. Start a new run of `publish.yml` with "Run workflow" on `main` if the run is older than that root. Restore the root file in `roots/` otherwise.
 - Withdrawing a recipe's own version without a higher version switches its integration off until a next version. Keep its entry in `registry.json` (`RecipeMissing` otherwise). Keep `recipes/<id>/recipe.json` and `recipes/<id>/icon.svg` in `main` (`FilesMissing` otherwise).
 
 ### What to read before an approval
@@ -252,6 +253,10 @@ Every session after the first makes root `N+1` for `registry` and for `updates`.
 
 These repairs run in `ownmcp-integrations/registry` and need the real root.
 
+### Red renewal or release
+
+Start a new run of `refresh.yml` or `publish.yml` with "Run workflow" on `main`, and leave "Re-run jobs" alone. "Re-run jobs" repeats the old commit with the old workflow file and old `OWNMCP_SHA`, while "Run workflow" on `main` uses the newest commit and any repair that just landed.
+
 ### Foreign release on the host
 
 1. Issue root `N+1` with `ceremony.ts start ... new-online` (replaces both online keys and updates their environment secrets).
@@ -277,5 +282,7 @@ All three workflows need the real root. `registry-workflows.yml` also needs the 
 | Workflow | Starts | Red when |
 | --- | --- | --- |
 | `refresh.yml` in `ownmcp-integrations/registry` | Daily at 03:43 UTC, or by hand | The renewal or deployment fails, `targets.json` or `snapshot.json` has fewer than 60 days left, or the newest root has fewer than 120 days left. `expiry` runs even after a failed renewal or deployment and writes remaining device acceptance days to the summary. |
-| `registry.yml` in `ownmcp/ownmcp`, job `registry verify` | By hand | The desktop reader rejects `https://registry.ownmcp.dev/1/`, or `timestamp.json` is older than 3 days. |
-| `registry-workflows.yml` in `ownmcp/ownmcp` | By hand | The workflows on `main` of `ownmcp-integrations/registry` differ from `release/registry/workflows/` at the `OWNMCP_SHA` in `publish.yml`. It opens or updates the issue `Workflows of the recipe registry`, and closes it when they match again. |
+| `registry-state.yml` in `ownmcp/ownmcp`, job `registry verify` | By hand | The desktop reader rejects `https://registry.ownmcp.dev/1/`, or `timestamp.json` is older than 3 days. Only a run on `main` against `https://registry.ownmcp.dev/1/` opens or closes the issue `The public recipe registry`. Job `registry report` opens it and assigns it to `stickerdaniel`. The next green run on `main` against that address closes it. |
+| `registry-workflows.yml` in `ownmcp/ownmcp` | By hand | The workflows on `main` of `ownmcp-integrations/registry` differ from `release/registry/workflows/` at the `OWNMCP_SHA` in `publish.yml`. It opens or updates the issue `Workflows of the recipe registry`, assigns it to `stickerdaniel`, and closes it when they match again. |
+
+Once the daily schedule of `registry-state.yml` starts at launch, a failed `refresh.yml` shows up in `registry verify` when `timestamp.json` is between 3 and 4 days old, which leaves at least 10 of the 14 days for a repair.
