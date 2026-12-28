@@ -449,19 +449,17 @@ const belowPasswords = (text: string): ReadonlyArray<Mark> => {
   for (const match of text.matchAll(/(?<!\\)(\\*)"([^"\\]{1,128})\1"\s*:\s*(\[\s*)?\{/gu)) {
     if (match.index < end || !isPasswordName(match[2] ?? "")) continue;
     const quote = `${match[1] ?? ""}"`;
-    let from = match.index + match[0].length;
     const levels = match[3] === undefined ? [false] : [false, false];
     let describes = false;
-    for (end = from; end < text.length && levels.length > 0; end += 1) {
+    for (end = match.index + match[0].length; end < text.length && levels.length > 0; end += 1) {
       const character = text[end] ?? "";
       if (character === "{" || character === "[") levels.push(describes || levels.at(-1) === true);
       else if (character === "}" || character === "]") levels.pop();
       if (character === "," || character === "{" || character === "[") describes = false;
-      if (character !== '"' || end + 1 - quote.length < from || !text.startsWith(quote, end + 1 - quote.length)) continue;
+      if (character !== '"' || !text.startsWith(quote, end + 1 - quote.length)) continue;
       const start = end + 1;
       const stop = closing(quote, start);
       end = stop + quote.length - 1;
-      from = end + 1;
       if (/^\s{0,64}:/u.test(text.slice(end + 1, end + 66))) describes = describing.test(text.slice(start, Math.min(stop, start + 128)));
       else if (!describes && levels.at(-1) === false) marks.push({ start, end: stop, rule: "name" });
     }
