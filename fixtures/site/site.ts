@@ -12,6 +12,7 @@ import {
   accounts,
   applies,
   type Conversation,
+  type Counter,
   counters,
   type Counts,
   type HeldOperation,
@@ -260,6 +261,22 @@ document.querySelector("#search").addEventListener("input", ({ target: { value }
 const step = () => fetch("/api/batch", { method: "POST", headers: json, body: JSON.stringify([{ raise: "counter-one" }, { raise: "counter-two" }]) });
 </script>`,
 );
+
+const controlsPage = document(
+  "Controls",
+  `<button id="save">Save</button><button id="remove">Remove</button><button id="limited">Ask too often</button><button id="hidden" hidden>Hidden</button>
+<form action="/controls/sent" method="post"><button id="submit">Submit</button></form><a id="next" href="/next">Next</a>
+<input id="note" aria-label="Note"><input id="fixed" aria-label="Fixed" readonly>
+<button id="far" style="display: block; margin-top: 4000px">Far away</button><script>
+const raise = (counter) => (event) => event.isTrusted && fetch("/controls/" + counter, { method: "POST" }).then((response) => response.text());
+for (const id of ["save", "remove", "far"]) document.querySelector("#" + id).addEventListener("click", raise("saved"));
+document.querySelector("#limited").addEventListener("click", () => fetch("/controls/limited" + location.search, { method: "POST" }));
+document.querySelector("#note").addEventListener("input", raise("noted"));
+document.addEventListener("keydown", raise("pressed"));
+</script>`,
+);
+
+const raising = (state: State, counter: Counter) => counted(state, "controls", () => Effect.map(state.raise(counter), (raised) => HttpServerResponse.jsonUnsafe({ raised }, { headers: uncached })));
 
 const Typed = Schema.fromJsonString(Schema.Struct({ text: Schema.String }));
 const decodeTyped = Schema.decodeUnknownOption(Typed);
@@ -515,6 +532,20 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string, signedOut
     HttpRouter.route("GET", "/typing/path/:text", counted(state, "typing", () => Effect.map(pathParam("text"), asked))),
     HttpRouter.route("POST", "/typing/json", counted(state, "typing", (request) => Effect.map(bodyOf(request), (body) => asked(Option.getOrUndefined(decodeTyped(body))?.text)))),
     HttpRouter.route("POST", "/typing/form", counted(state, "typing", (request) => Effect.map(bodyOf(request), (body) => asked(new URLSearchParams(body).get("q"))))),
+    HttpRouter.route("GET", "/controls", counted(state, "page", () => Effect.succeed(controlsPage))),
+    HttpRouter.route("POST", "/controls/saved", raising(state, "saved")),
+    HttpRouter.route("POST", "/controls/noted", raising(state, "noted")),
+    HttpRouter.route("POST", "/controls/pressed", raising(state, "pressed")),
+    HttpRouter.route("POST", "/controls/sent", counted(state, "controls", () => Effect.map(state.raise("saved"), () => HttpServerResponse.redirect("/next", { status: 303 })))),
+    HttpRouter.route(
+      "*",
+      "/controls/limited",
+      counted(state, "limited", (request) => {
+        const { searchParams } = located(request);
+        const after = searchParams.get("after");
+        return Effect.succeed(HttpServerResponse.text("wait", { status: count(searchParams.get("status") ?? "429", 429, 999) ?? 429, headers: { ...uncached, ...(after === null ? {} : { "retry-after": after }) } }));
+      }),
+    ),
     HttpRouter.route("POST", "/api/batch", counted(state, "batch", (request) => Effect.flatMap(bodyOf(request), (body) => batched(state, body)))),
     HttpRouter.route("*", "/large/:bytes", counted(state, "large", () => Effect.map(pathParam("bytes"), (bytes) => large(count(bytes, 0, largest))))),
     HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),
