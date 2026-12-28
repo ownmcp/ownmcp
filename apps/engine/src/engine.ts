@@ -26,6 +26,7 @@ import { Broken, daemonWith, type MirrorPlace, type OwnInstallation, type RouteD
 import { layerDeviceActivity } from "./device-activity.ts";
 import { AccountLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { dataDirectory, type Endpoint } from "./endpoint.ts";
+import { probeIssuer } from "./probe-issuer.ts";
 import { probeCarrier, probeStore } from "./probe-store.ts";
 import { probeLifecycle } from "./probe-lifecycle.ts";
 import { probeSearch } from "./probe-search.ts";
@@ -100,12 +101,10 @@ export const productCommands = actionCommands(actions, callEngine(actions), noun
 
 type Commands = typeof productCommands;
 
-const probe = Command.make("probe").pipe(Command.withSubcommands([probeTime, probeCarrier, probeStore, probeUnicode, probeSearch, probeLifecycle]));
-
 const probing = () => process.env["OWNMCP_PROBE"] === "1";
 
-const installedMirror = (installation: string): MirrorPlace => {
-  const journalServices = Layer.mergeAll(layerFor(), carrierInstalled, Reactivity.layer);
+const installedMirror = (installation: string, credentials = layerFor()): MirrorPlace => {
+  const journalServices = Layer.mergeAll(credentials, carrierInstalled, Reactivity.layer);
   return { installation, stores, journalServices, unicode: unicodeInstalled };
 };
 
@@ -171,6 +170,14 @@ export const fencedDaemon = (
     daemonWith(withPlatformTools(toolbox), installation, options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, installation, options.enrolment ?? registered(place.installation, options.recipes), options.follow), options.route),
   ).pipe(Effect.provide(options.daemonLayer ?? Layer.empty));
 
+const probeOver = (toolbox: ProductToolbox, daemonLayer: Layer.Layer<never>) => {
+  const issuer = probeIssuer(({ folder, credentials, tools, target, route }) => {
+    const probed = Effect.tap(toolbox, (held) => held.change({ added: tools(held), removed: [] }));
+    return fencedDaemon(probed, installedMirror(folder, credentials), { daemonLayer, target, route });
+  });
+  return Command.make("probe").pipe(Command.withSubcommands([probeTime, probeCarrier, probeStore, probeUnicode, probeSearch, probeLifecycle, issuer]));
+};
+
 const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands, recipes?: RecipeSource) =>
   Command.make("ownmcp-engine").pipe(
     Command.withSubcommands([
@@ -187,7 +194,7 @@ const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<
         ({ profile, installation }) => Effect.scoped(stdio(grace, Option.getOrUndefined(profile), Option.getOrUndefined(installation))),
       ),
       doctor,
-      ...(probing() ? [probe] : []),
+      ...(probing() ? [probeOver(toolbox, daemonLayer)] : []),
     ]),
   );
 

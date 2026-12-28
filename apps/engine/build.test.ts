@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { build, developmentInputs, engineEntry, executable, hostBuild } from "./build.ts";
+import { compiled, developmentInputs, engineEntry, executable, hostBuild } from "./build.ts";
+import { productToolNames } from "./src/product.ts";
+import { isolatedEnvironment, run } from "./test/harness.ts";
 import metafiles from "./test/metafiles.json";
 
 const root = path.join(import.meta.dir, "..", "..");
@@ -26,15 +28,18 @@ describe("the development inputs of a bundle", () => {
 });
 
 describe("the compiled engine", () => {
-  test("embeds exactly one build identity, with the host target and OWNMCP_BUILD_ID", async () => {
+  test("embeds exactly one build identity, with the host target and OWNMCP_BUILD_ID, and mounts its probes with OWNMCP_PROBE=1 alone", async () => {
     const directory = mkdtempSync(path.join(tmpdir(), "ownmcp-identity-"));
     const before = process.env.OWNMCP_BUILD_ID;
     process.env.OWNMCP_BUILD_ID = "run-7.attempt-2";
     try {
       const outfile = path.join(directory, executable("ownmcp-engine"));
-      await build(engineEntry, outfile);
+      const { inputs } = await compiled(engineEntry, outfile);
       const found = new Set(readFileSync(outfile).toString("latin1").match(/ownmcp-build:(?:darwin-aarch64|windows-x86_64|linux-x86_64|development):[A-Za-z0-9._-]{1,64}/g));
       expect([...found]).toEqual([`ownmcp-build:${hostBuild().target}:run-7.attempt-2`]);
+      const refused = await run([outfile, "probe", "carrier"], { env: { ...isolatedEnvironment(), OWNMCP_PROBE: "" }, timeoutMs: 60_000 });
+      expect({ inputs: inputs.filter((input) => input.endsWith("probe-projection.ts")), exit: refused.exitCode, stdout: refused.stdout, isUnknown: refused.stderr.includes('Unknown subcommand "probe" for "ownmcp-engine"') }).toEqual({ inputs: ["apps/engine/src/probe-projection.ts"], exit: 2, stdout: "", isUnknown: true });
+      expect(productToolNames.filter((name) => name.startsWith("ownmcp_probe_"))).toEqual([]);
     } finally {
       if (before === undefined) delete process.env.OWNMCP_BUILD_ID;
       else process.env.OWNMCP_BUILD_ID = before;
