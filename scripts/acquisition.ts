@@ -1,5 +1,5 @@
 import { client, field, type Get, GitHubError, pages, type Post, readEvent, workflowText } from "./github.ts";
-import { stillWanted } from "./mac-requests.ts";
+import { stillWanted, withoutSurplus } from "./mac-requests.ts";
 import { isTrain } from "./train-merges.ts";
 
 export const acquisitionFailure = "The job was not acquired by Runner of type hosted even after multiple attempts";
@@ -29,7 +29,7 @@ const unacquired = async (get: Get, repo: string, job: unknown): Promise<boolean
 
 const lostOnly = async (get: Get, repo: string, { id, attempt }: Run): Promise<boolean> => {
   const jobs = await pages(get, `repos/${repo}/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`, (body) => field(body, "jobs"));
-  const unfinished = jobs.filter((job) => !passed.has(String(field(job, "conclusion"))));
+  const unfinished = withoutSurplus(jobs.filter((job) => !passed.has(String(field(job, "conclusion")))));
   return stillWanted(unfinished, jobs).length > 0 && (await Promise.all(unfinished.map((job) => unacquired(get, repo, job)))).every(Boolean);
 };
 

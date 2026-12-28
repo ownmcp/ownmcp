@@ -20,6 +20,14 @@ const leftTheTest = (job: unknown, steps: readonly unknown[]): boolean => {
   );
 };
 
+const copiedFromEarlierAttempt = (job: unknown, steps: readonly unknown[]): boolean => neverStarted(job, steps) && Date.parse(String(field(job, "completed_at"))) < Date.parse(String(field(job, "started_at")));
+
+export const withoutSurplus = (jobs: readonly unknown[]): readonly unknown[] =>
+  jobs.filter((job) => {
+    const steps = field(job, "steps");
+    return !(isRequest(job) && Array.isArray(steps) && (leftTheTest(job, steps) || copiedFromEarlierAttempt(job, steps)));
+  });
+
 const tested = (job: unknown): boolean => {
   const steps = field(job, "steps");
   return !Array.isArray(steps) || !(neverStarted(job, steps) || leftTheTest(job, steps));
