@@ -28,7 +28,14 @@ const rewriting = (rewritten: (line: string, fields: ReadonlyArray<string>) => R
   };
 };
 
-export const openStandIn = async ({ port, prefix, login }: { readonly port: number; readonly prefix: string; readonly login: string | (() => ReadonlyArray<string>) }) => {
+export type StandIn = {
+  readonly port: number;
+  readonly prefix: string;
+  readonly login: string | (() => ReadonlyArray<string>);
+  readonly at?: number;
+};
+
+export const openStandIn = async ({ port, prefix, login, at = 0 }: StandIn) => {
   const open = new Set<net.Socket>();
   const server = net.createServer((client) => {
     const target = net.connect({ host: "127.0.0.1", port });
@@ -48,7 +55,10 @@ export const openStandIn = async ({ port, prefix, login }: { readonly port: numb
       });
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(at, "127.0.0.1", resolve);
+  });
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("The stand-in listens on no port.");
   const close = () =>

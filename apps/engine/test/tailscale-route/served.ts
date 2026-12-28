@@ -17,7 +17,7 @@ import { gate } from "../registered-accounts.ts";
 import { host, issuer, listen, onEnd, post, prefix, raw, rpc, silenced, until, watchedTools, wideUri } from "./harness.ts";
 import { type Moving, moving } from "./issuer.ts";
 import { owner, signInOver } from "./sign-in.ts";
-import { openStandIn } from "./stand-in.ts";
+import { openStandIn } from "../../src/probe-stand-in.ts";
 
 export const place = { host, prefix };
 

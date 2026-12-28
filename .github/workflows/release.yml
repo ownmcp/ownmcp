@@ -409,6 +409,9 @@ jobs:
       - name: Check mirror handle lifetimes on the installed engine
         timeout-minutes: 30
         run: ${{ runner.os == 'Linux' && 'dbus-run-session --' || '' }} bun apps/engine/test/installed-lifecycle.ts apps/desktop/target/release/bundle
+      - name: Sign an assistant in over HTTP on the installed engine
+        timeout-minutes: 10
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session --' || '' }} bun apps/engine/test/installed-http.ts apps/desktop/target/release/bundle
       - name: Install, remove and reinstall the package
         timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:installed apps/desktop/target/release/bundle
