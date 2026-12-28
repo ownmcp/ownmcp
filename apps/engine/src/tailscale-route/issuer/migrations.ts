@@ -1,3 +1,4 @@
+import { renewalTable } from "@ownmcp/core/journal";
 import type { Migrations } from "@ownmcp/mirror/store";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
@@ -53,4 +54,5 @@ export const issuerMigrations = {
       expires_at INTEGER NOT NULL
     )`;
   }),
+  "2_renewal": renewalTable,
 } satisfies Migrations;

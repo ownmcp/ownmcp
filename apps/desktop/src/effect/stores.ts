@@ -12,7 +12,7 @@ export type LostStore = typeof LostStore.Type;
 
 export type Notice = { readonly text: string; readonly again: boolean; readonly way: "without" | "fresh" | "remove" | null; readonly lost: ReadonlyArray<LostStore>; readonly about: ReadonlyArray<StoreName> };
 
-type Subject = "journal" | "settings" | "both" | "register";
+type Subject = "journal" | "settings" | "both" | "register" | "registrations";
 
 const backup = `If you have a backup of ${yourKeyStore}, restore it, then try again.`;
 
@@ -23,6 +23,7 @@ const missing: Readonly<Record<Subject, string>> = {
   settings: "The file with your limits and active times is missing from your device. If you moved it or have a backup, put it back, then try again.",
   both: "The files with your limits, your active times and the record of sent messages are missing from your device. If you moved them, put them back, then try again.",
   register: `The file that links your accounts to their sign-ins and saved data is missing from your device. If you moved it or have a backup, quit OwnMCP, put the file back, then open OwnMCP again. ${best}`,
+  registrations: "The file with the assistants on your private network is missing from your device. If you moved it, put it back, then try again.",
 };
 
 const withoutKey: Readonly<Record<Subject, string>> = {
@@ -30,6 +31,7 @@ const withoutKey: Readonly<Record<Subject, string>> = {
   settings: `${YourKeyStore} no longer has the key for your limits and active times. ${backup}`,
   both: `${YourKeyStore} no longer has the keys for your limits, your active times and the record of sent messages. ${backup}`,
   register: `${YourKeyStore} no longer has the key for the file that links your accounts to their sign-ins and saved data. If you have a backup of ${yourKeyStore}, quit OwnMCP, restore it, then open OwnMCP again.`,
+  registrations: `${YourKeyStore} no longer has the key for the assistants on your private network. ${backup}`,
 };
 
 const damaged: Readonly<Record<Subject, string>> = {
@@ -37,6 +39,7 @@ const damaged: Readonly<Record<Subject, string>> = {
   settings: "The file with your limits and active times is damaged, or its key does not fit. If you have a backup of the file, put it back, then try again.",
   both: "The files with your limits, your active times and the record of sent messages are damaged, or their keys do not fit.",
   register: `The file that links your accounts to their sign-ins and saved data is damaged, or its key does not fit. If you have a backup of the file, quit OwnMCP, put it back, then open OwnMCP again. ${best}`,
+  registrations: "The file with the assistants on your private network is damaged, or its key does not fit.",
 };
 
 const whileRunning: Readonly<Record<Subject, string>> = {
@@ -44,6 +47,7 @@ const whileRunning: Readonly<Record<Subject, string>> = {
   settings: "The file with your limits and active times went missing while OwnMCP was running. Quit OwnMCP. If you moved it or have a backup, put it back, then open OwnMCP again.",
   both: "The files with your limits, your active times and the record of sent messages went missing while OwnMCP was running. Quit OwnMCP. If you moved them, put them back, then open OwnMCP again.",
   register: "The file that links your accounts to their sign-ins and saved data went missing while OwnMCP was running. Quit OwnMCP. If you moved it or have a backup, put it back, then open OwnMCP again.",
+  registrations: "The file with the assistants on your private network went missing while OwnMCP was running. Quit OwnMCP. If you moved it, put it back, then open OwnMCP again.",
 };
 
 const copy = {
@@ -52,6 +56,7 @@ const copy = {
   mixed: "OwnMCP cannot open the files with your limits, your active times and the record of sent messages. If you moved a file, put it back, then try again.",
   changed: "OwnMCP cannot use a file with your data right now. Quit OwnMCP and open it again.",
   unknown: "Quit OwnMCP and open it again. Your data stays as it is. If you see this again, you can start fresh.",
+  registrations: "OwnMCP cannot open the file with the assistants on your private network. Quit OwnMCP and open it again. Your data stays as it is.",
   used: "Every limit counts as used up until it resets.",
   usable: (when: string) => `Assistants can use your accounts again ${when}.`,
   weekly: (when: string) => `Weekly limits reset ${when}.`,
@@ -62,9 +67,13 @@ const reasons: Readonly<Record<NonNullable<CheckedStore["reason"]>, string>> = {
   storage_full: "Your device has no room for the data of OwnMCP. Make space, then try again.",
 };
 
+export const signInAgain = "Each assistant on your private network has to sign in again.";
+
 export const ownLimitsGone = "The limits that come with OwnMCP apply again, and assistants can act at any time.";
 
 const isRegister = ({ store }: Pick<CheckedStore, "store">) => store === "accounts" || store === "account_list";
+
+const isOfAccounts = ({ store }: Pick<CheckedStore, "store">) => store !== "registrations";
 
 const isOpened = ({ state, restartFirst }: CheckedStore) => state === "ready" && !restartFirst;
 
@@ -74,13 +83,17 @@ export const statesOf = (stores: Stores | null) => unopened(stores).map(({ store
 
 export const allOpen = (stores: Stores | null) => unopened(stores).length === 0;
 
+export const accountsOpen = (stores: Stores | null) => !unopened(stores).some(isOfAccounts);
+
 export const areOpen = (stores: Stores | null, ...names: ReadonlyArray<StoreName>) => unopened(stores).every(({ store }) => !names.includes(store));
 
 export const limitsOpen = (stores: Stores | null) => areOpen(stores, "journal", "settings", "accounts");
 
 export const subjectOf = (lost: ReadonlyArray<Pick<CheckedStore, "store">>): Subject => {
   if (lost.some(isRegister)) return "register";
-  return lost.length > 1 ? "both" : lost[0]?.store === "settings" ? "settings" : "journal";
+  const [first] = lost;
+  if (lost.length > 1) return "both";
+  return first?.store === "settings" || first?.store === "registrations" ? first.store : "journal";
 };
 
 export const stateOf = (lost: ReadonlyArray<Pick<CheckedStore, "state">>) => (lost.every(({ state }) => state === lost[0]?.state) ? (lost[0]?.state ?? null) : null);
@@ -104,6 +117,7 @@ const data: Readonly<Record<Subject, string>> = {
   settings: "your limits and active times",
   both: "your limits, your active times and the record of sent messages",
   register: "the file that links your accounts to their sign-ins and saved data",
+  registrations: "the assistants on your private network",
 };
 
 export const dataOf = (lost: ReadonlyArray<LostStore>) => {
@@ -120,7 +134,9 @@ const namesOf = (stores: Stores) => stores.map(({ store }) => store);
 const reasonOf = (stores: Stores | null) => (["newer_version", "storage_full"] as const).find((reason) => stores?.some((held) => held.reason === reason)) ?? null;
 
 export const noticeOf = (stores: Stores | null): Notice | null => {
-  const closed = unopened(stores);
+  const all = unopened(stores);
+  const ofAccounts = all.filter(isOfAccounts);
+  const closed = ofAccounts.length > 0 ? ofAccounts : all;
   if (closed.length === 0) return null;
   const reason = reasonOf(closed);
   if (reason !== null) return { text: reasons[reason], again: true, way: null, lost: [], about: namesOf(closed.filter((held) => held.reason === reason)) };
@@ -134,6 +150,7 @@ export const noticeOf = (stores: Stores | null): Notice | null => {
   if (register.length > 0) return { text: lostText(register.slice(0, 1)), again: false, way: "fresh", lost: [], about: namesOf(register) };
   const renewable = closed.filter(({ canRenew }) => canRenew);
   if (renewable.length > 0) return { text: lostText(renewable), again: true, way: "without", lost: renewable.map(lostOf), about: namesOf(renewable) };
+  if (ofAccounts.length === 0) return { text: copy.registrations, again: true, way: null, lost: [], about: namesOf(closed) };
   return { text: copy.unknown, again: true, way: "fresh", lost: [], about: [] };
 };
 
@@ -142,7 +159,7 @@ export const explainsList = (stores: Stores | null) => noticeOf(stores)?.about.i
 export const hiddenOf = (stores: Stores | null) => {
   if (limitsOpen(stores)) return null;
   const both = !areOpen(stores, "settings");
-  const closed = unopened(stores).filter(({ store }) => store === "settings" || (!both && store !== "account_list"));
+  const closed = unopened(stores).filter(({ store }) => store === "settings" || (!both && (store === "journal" || store === "accounts")));
   const state = reasonOf(closed) === null ? stateOf(closed) : "unknown";
   return {
     title: both ? "The limits and active times of this account did not load." : "The limits of this account did not load.",
@@ -200,7 +217,7 @@ export const settingsAreNew = (stores: Stores | null, now: number) => now - (ren
 export const startedOf = (stores: Stores | null, { now, spent, onAccount }: { readonly now: number; readonly spent: number | null; readonly onAccount: boolean }) => {
   const journal = journalIsNew(stores, now) && spent !== null && spent > now;
   const settings = settingsAreNew(stores, now);
-  if (!journal && !settings) return null;
+  if (!journal && !settings) return now - (renewedOf(stores, "registrations") ?? -Infinity) < day ? { title: "OwnMCP started a new list of assistants", text: signInAgain } : null;
   return {
     title: journal && settings ? "OwnMCP started with new files" : journal ? "OwnMCP started a new record" : "OwnMCP started with new settings",
     text: [

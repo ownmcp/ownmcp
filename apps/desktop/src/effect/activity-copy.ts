@@ -124,6 +124,7 @@ const renewals: { readonly [S in StoreName]: string } = {
   settings: "with new limits and active times",
   accounts: "with a new list of accounts",
   account_list: "with a new list of accounts",
+  registrations: "a new list of assistants on your private network",
 };
 
 const byHand = ({ outcome }: { readonly outcome: { readonly kind: string } }) => "state" in outcome && outcome.state === "client_managed";

@@ -31,7 +31,7 @@ const keyOf = (root: string) => keyFile(root, { purpose: "issuer", account: "reg
 
 const registrationFiles = (root: string) => fs.readdirSync(root, { recursive: true, encoding: "utf8" }).filter((name) => name.includes("registrations"));
 
-const refusalOf = async (run: Promise<Result.Result<unknown, IssuerUnavailable>>) => Result.match(await run, { onFailure: ({ cause }) => (cause instanceof StoreRefused ? cause.reason : "another refusal"), onSuccess: () => "answered" });
+const refusalOf = async (run: Promise<Result.Result<unknown, IssuerUnavailable>>) => Result.match(await run, { onFailure: ({ cause, refusal }) => (cause instanceof StoreRefused ? cause.reason : refusal._tag), onSuccess: () => "answered" });
 
 const sealable = process.platform !== "win32" && process.getuid?.() !== 0;
 
@@ -180,7 +180,7 @@ describe("the first start and a lost store", () => {
       verify: await refusalOf(run(Effect.result(issuer.verify(accessOf("A"))))),
       switchOn: await refusalOf(run(Effect.result(issuer.provisioned))),
     };
-    expect({ ...asked, standing: issuer.standingOf(bearer), database: fs.existsSync(registrationsFile(root)), lines: logs.length, told: logs[0]?.includes("StoreMissing") }).toEqual({ list: "StoreMissing", verify: "StoreMissing", switchOn: "StoreMissing", standing: "unknown", database: false, lines: 1, told: true });
+    expect({ ...asked, standing: issuer.standingOf(bearer), database: fs.existsSync(registrationsFile(root)), lines: logs.length, told: logs[0]?.includes("StoreMissing (store_missing): registrations") }).toEqual({ list: "StoreMissing", verify: "StoreMissing", switchOn: "StoreMissing", standing: "unknown", database: false, lines: 1, told: true });
   });
 
   const losses = {

@@ -63,6 +63,7 @@ const lostWith: { readonly [S in MissingStore["store"]]: MissingStore["lost"] } 
   settings: ["own_limits", "working_times", "earlier_settings"],
   accounts: ["sign_ins"],
   account_list: ["account_states"],
+  registrations: ["assistant_sign_ins", "assistant_rights"],
 };
 
 const usedLimits = Effect.gen(function* () {

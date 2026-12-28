@@ -13,7 +13,7 @@ type Changes = Partial<Record<Store, Change>>;
 
 const names = ["journal", "settings", "accounts", "account_list"] as const;
 
-const storesWith = (changes: Changes) => names.map((store) => ({ store, state: "ready" as const, restartFirst: false, canRenew: false, reason: null, renewedAt: null, ...changes[store] }));
+const storesWith = (changes: Changes) => [...names, ...(changes.registrations === undefined ? [] : (["registrations"] as const))].map((store) => ({ store, state: "ready" as const, restartFirst: false, canRenew: false, reason: null, renewedAt: null, ...changes[store] }));
 
 const missing = { state: "missing", canRenew: true } as const;
 
@@ -230,6 +230,26 @@ test.describe("Start without it", () => {
     await expect(dialog).toHaveCount(0);
     await expect(without).toBeFocused();
     expect(await renewals(page)).toEqual([]);
+  });
+
+  test("names what a new list of assistants on the private network loses, and leaves the accounts in use", async ({ page }) => {
+    const { without, notice, dialog, confirm, started, badges } = await open(page, { registrations: missing });
+    await expect(notice).toContainText("The file with the assistants on your private network is missing from your device. If you moved it, put it back, then try again.");
+    await expect(badges).toHaveText(["Connected", "Paused"]);
+    await without.click();
+    await expect(dialog).toHaveAccessibleName("Start without the missing file?");
+    await expect(dialog).toContainText("If you moved the file, put it back instead. Then these assistants stay signed in. With an older copy, assistants that you removed since then have access again.");
+    await expect(dialog.getByRole("definition")).toHaveText([
+      "The sign-ins and the rights of the assistants on your private network.",
+      "Each assistant on your private network has to sign in again. It can then read and write until you change it under Assistants.",
+      "Your accounts, your limits and the assistants on this device.",
+    ]);
+    await expect(dialog.getByText(second, { exact: true })).toHaveCount(0);
+    await settle(page);
+    await confirm.click();
+    await expect(started).toHaveText("OwnMCP started a new list of assistantsEach assistant on your private network has to sign in again.");
+    await expect(notice).toHaveCount(0);
+    expect(await renewals(page)).toEqual(["registrations"]);
   });
 
   test("shows the times of the engine", async ({ page }) => {

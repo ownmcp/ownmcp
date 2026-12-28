@@ -126,7 +126,7 @@ describe("client list", () => {
       access: refusal(await cliWith("client access", { principal })),
       group: refusal(await cli("client group", "--registration", A.clientId, "--desktopControl", "false")),
       remove: refusal(await cli("client remove", "--registration", A.clientId)),
-    }).toEqual({ local: { profiles: [usedProfile], registrations: [] }, owner: { profiles: [usedProfile] }, access: ["StoreLocked"], group: ["StoreLocked"], remove: ["StoreLocked"] });
+    }).toEqual({ local: { profiles: [usedProfile], registrations: [] }, owner: { profiles: [usedProfile] }, access: ["StoreMissing"], group: ["StoreMissing"], remove: ["StoreMissing"] });
   });
 });
 

@@ -6,7 +6,7 @@ import { explainsList, hiddenOf, momentText, noticeOf, startedOf, usedText } fro
 type Change = Partial<Omit<CheckedStore, "store" | "renewedAt">> & { readonly renewedAt?: number };
 
 const storesWith = (changes: Partial<Record<CheckedStore["store"], Change>>): ReadonlyArray<CheckedStore> =>
-  (["journal", "settings", "accounts", "account_list"] as const).map((store) => {
+  (["journal", "settings", "accounts", "account_list", ...(changes.registrations === undefined ? [] : (["registrations"] as const))] as const).map((store) => {
     const { renewedAt, ...change } = changes[store] ?? {};
     return { store, state: "ready", restartFirst: false, canRenew: false, reason: null, renewedAt: renewedAt === undefined ? null : DateTime.makeUnsafe(renewedAt), ...change };
   });
@@ -55,6 +55,27 @@ describe("the one notice", () => {
     const notice = noticeOf(storesWith(changes));
     expect(notice).toMatchObject({ way: null, again: true, lost: [] });
     expect(notice?.text).toEndWith(text);
+  });
+
+  test.each<readonly [name: string, Change, { readonly way: string | null; readonly again: boolean; readonly lost: ReadonlyArray<string> }, string]>([
+    ["a missing file offers a new one", missing, { way: "without", again: true, lost: ["registrations"] }, "The file with the assistants on your private network is missing from your device. If you moved it, put it back, then try again."],
+    ["a file lost while OwnMCP runs asks for a restart", { state: "missing", restartFirst: true }, { way: null, again: false, lost: [] }, "If you moved it, put it back, then open OwnMCP again."],
+    ["a damaged file offers a new one", { state: "unreadable", canRenew: true }, { way: "without", again: true, lost: ["registrations"] }, "The file with the assistants on your private network is damaged, or its key does not fit."],
+    ["a broken key is named by its data", { state: "key_malformed" }, { way: "remove", again: true, lost: ["registrations"] }, "so OwnMCP cannot open the assistants on your private network."],
+    ["an unknown state never offers to start fresh, which would lose the accounts", { state: "unknown" }, { way: null, again: true, lost: [] }, "Quit OwnMCP and open it again. Your data stays as it is."],
+  ])("speaks of the assistants on the private network: %s", (_, change, expected, text) => {
+    const notice = noticeOf(storesWith({ registrations: change }));
+    expect({ way: notice?.way, again: notice?.again, lost: notice?.lost.map(({ store }) => store) }).toMatchObject(expected);
+    expect(notice?.text).toEndWith(text);
+  });
+
+  test("speaks of the accounts first, and leaves their limits shown beside a lost list of assistants", () => {
+    expect([noticeOf(storesWith({ journal: missing, registrations: missing }))?.lost.map(({ store }) => store), hiddenOf(storesWith({ registrations: missing }))]).toEqual([["journal"], null]);
+  });
+
+  test("says for one day that the assistants on the private network have to sign in again", () => {
+    const seen = (hours: number) => startedOf(storesWith({ registrations: { renewedAt: now - hours * 3_600_000 } }), { now, spent: null, onAccount: false })?.text ?? null;
+    expect([seen(23), seen(25)]).toEqual(["Each assistant on your private network has to sign in again.", null]);
   });
 
   test("explains why the accounts cannot be read only when it speaks of their list", () => {

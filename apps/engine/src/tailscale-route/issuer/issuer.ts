@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Grant, Registration } from "@ownmcp/contracts/grant";
+import { renewedAtIn } from "@ownmcp/core/journal";
 import { classOf } from "@ownmcp/core/log";
 import { fullOf } from "@ownmcp/mirror/storage-authority";
 import { StoreRefused } from "@ownmcp/mirror/store";
@@ -8,12 +9,12 @@ import { Cause, Clock, Context, Data, Effect, Equal, Exit, Layer, Option, Scope,
 import { type SqlClient, SqlError } from "effect/sql";
 import { type BuiltServices, described, type MirrorPlace, storeLockedBy } from "../../daemon.ts";
 import { registrationsFile } from "../../mirror-layout.ts";
-import { opensLater } from "../../platform.ts";
+import { deviceAt, KeptRegistrations, noRegistrations, notRenewed, opensLater } from "../../platform.ts";
 import type { Bearer, Standing } from "../registries.ts";
 import { type Codes, makeCodes } from "./codes.ts";
 import { type KeptAnswers, keptAnswers } from "./kept.ts";
 import * as rows from "./rows.ts";
-import { type IssuerPlace, openedStore } from "./store.ts";
+import { isExpected, type IssuerPlace, registrationsOpener } from "./store.ts";
 
 export type AccessEnd = { readonly registration: Registration; readonly ended: "token" | "family" | "registration" };
 
@@ -49,11 +50,10 @@ export type Issuer = {
   readonly turn: (registration: Registration, switches: rows.Switches) => Changed;
   readonly note: (registration: Registration, event: "used" | "answered") => Changed;
   readonly remove: (registration: Registration) => Changed;
+  readonly stored: KeptRegistrations;
 };
 
 type Change<A, E> = (sql: SqlClient.SqlClient, now: number) => Effect.Effect<A, E>;
-
-type State = { readonly _tag: "Unprovisioned" } | { readonly _tag: "Closed"; readonly cause: unknown } | { readonly _tag: "Open"; readonly sql: SqlClient.SqlClient };
 
 const closedBy = (cause: unknown) => new IssuerUnavailable({ refusal: storeLockedBy(cause), cause });
 
@@ -92,7 +92,9 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
     const clock = yield* Clock.Clock;
     const lock = Semaphore.makeUnsafe(1);
     const listeners = new Set<OnEnd>();
-    let state: State = { _tag: "Unprovisioned" };
+    const file = registrationsFile(place.installation);
+    const kept = yield* deviceAt(registrationsOpener(place), file, yield* Effect.cached(Scope.provide(services, lifetime)), Effect.sync(() => isExpected(place.installation)));
+    let source: SqlClient.SqlClient | undefined;
     const last = yield* SubscriptionRef.make(rows.nothingHeld);
     let memory: rows.Memory | undefined = rows.nothingHeld;
     let owner: rows.OwnerBinding | undefined;
@@ -118,40 +120,35 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
         const read = yield* Effect.onError(Effect.mapError(rows.readMemory(sql), closedBy), () => Effect.sync(() => void (memory = undefined)));
         const ends = endsBetween(SubscriptionRef.getUnsafe(last), read, clock.currentTimeMillisUnsafe());
         memory = read;
+        source = sql;
         yield* SubscriptionRef.set(last, read);
         yield* Effect.forEach(ends, told, { discard: true });
         return read;
       });
 
-    const opening = (provisioning: boolean) =>
-      Effect.gen(function* () {
-        if (state._tag === "Open") return;
-        const scope = yield* Scope.fork(lifetime);
-        const opened = yield* Effect.exit(Scope.provide(openedStore(place, services, provisioning), scope));
-        attempts += 1;
-        if (Exit.isSuccess(opened) && Option.isSome(opened.value)) {
-          state = { _tag: "Open", sql: opened.value.value };
-          yield* reread(opened.value.value);
-          return;
-        }
-        yield* Scope.close(scope, Exit.void);
-        if (Exit.isSuccess(opened)) {
-          state = { _tag: "Unprovisioned" };
-          memory = rows.nothingHeld;
-          return;
-        }
-        const cause = Cause.squash(opened.cause);
-        state = { _tag: "Closed", cause };
-        memory = undefined;
-        return yield* closedBy(cause);
-      });
-
-    const store = Effect.gen(function* () {
-      if (state._tag === "Closed" && attempts === attemptsAtArrival && (yield* opensLater(registrationsFile(place.installation), state.cause))) yield* opening(false);
-      return yield* state._tag === "Open" ? Effect.succeed(state.sql) : Effect.fail(closedBy(state._tag === "Closed" ? state.cause : neverProvisioned));
+    const held = Effect.gen(function* () {
+      const { readiness, cause } = yield* kept.device.status;
+      if (readiness !== "ready") {
+        source = undefined;
+        memory = readiness === "absent" ? rows.nothingHeld : undefined;
+        return yield* closedBy(readiness === "absent" ? Option.match(yield* kept.creation, { onNone: () => neverProvisioned, onSome: (failed) => failed.cause }) : cause);
+      }
+      const sql = yield* Effect.mapError(kept.device.use(Effect.succeed), closedBy);
+      if (sql !== source) yield* reread(sql);
+      return sql;
     });
 
-    const provisionedOnce = Effect.suspend(() => (state._tag === "Closed" && attempts !== attemptsAtArrival ? Effect.void : opening(true)));
+    const attempted = <E>(step: Effect.Effect<void, E>) => Effect.andThen(Effect.exit(step), Effect.sync(() => void (attempts += 1)));
+
+    const opensAgain = (cause: unknown) => (cause instanceof SqlError.SqlError ? Effect.succeed(true) : opensLater(file, cause));
+
+    const store = Effect.gen(function* () {
+      const { cause } = yield* kept.device.status;
+      if (attempts === attemptsAtArrival && (yield* opensAgain(cause))) yield* attempted(kept.reopen);
+      return yield* held;
+    });
+
+    const provisionedOnce = Effect.suspend(() => (attempts === attemptsAtArrival ? attempted(kept.ensure) : Effect.void));
 
     const readIn = (sql: SqlClient.SqlClient) => Effect.suspend(() => (memory === undefined ? reread(sql) : Effect.succeed(memory)));
 
@@ -162,7 +159,7 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
         const changed = Effect.tap(change(sql, clock.currentTimeMillisUnsafe()), () => Effect.sync(() => void (isWritten = true)));
         const committed = yield* Effect.exit(sql.withTransaction(changed));
         const read = yield* Effect.exit(reread(sql));
-        const refusalOf = (cause: unknown) => (isWritten ? outcomeUnknown : (fullOf("the registrations", path.dirname(registrationsFile(place.installation)), cause) ?? notSaved));
+        const refusalOf = (cause: unknown) => (isWritten ? outcomeUnknown : (fullOf("the registrations", path.dirname(file), cause) ?? notSaved));
         const result = yield* Effect.catchIf(committed, SqlError.isSqlError, (cause) => Effect.fail(new IssuerUnavailable({ refusal: refusalOf(cause), cause })));
         return { result, read };
       });
@@ -217,6 +214,23 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
         return Effect.onError(Effect.flatMap(store, compared), () => endedUnlessCompared);
       });
 
+    const seen: KeptRegistrations["seen"] = Effect.gen(function* () {
+      const { readiness } = yield* kept.device.status;
+      return readiness === "absent" ? Option.map(yield* kept.creation, (failed) => failed.seen) : Option.some(yield* kept.seen);
+    });
+
+    const reopened = Effect.gen(function* () {
+      const { readiness } = yield* kept.device.status;
+      yield* attempted(readiness === "absent" ? kept.recheck : kept.reopen);
+      yield* Effect.exit(open);
+    });
+
+    const renewal = Effect.gen(function* () {
+      const { readiness } = yield* kept.device.status;
+      if (readiness !== "absent") return yield* kept.renew;
+      return yield* Option.match(yield* kept.creation, { onNone: () => Effect.fail(notRenewed(noRegistrations)), onSome: ({ refused }) => refused });
+    });
+
     const issuer: Issuer = {
       codes: makeCodes(),
       answers: yield* keptAnswers({ onEnd }),
@@ -259,11 +273,13 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
             return before;
           }),
         ),
+      stored: { seen, reopen: alone(reopened), renew: alone(renewal), renewedAt: Effect.orElseSucceed(kept.device.use(renewedAtIn), () => undefined) },
     };
-    yield* Effect.catch(alone(opening(false)), ({ cause }) => Effect.logWarning(`The registrations of the private network route cannot be read, so the route stays closed: ${described(cause)}.`));
+    if (Option.isSome(yield* seen)) yield* Effect.catch(alone(held), ({ cause }) => Effect.logWarning(`The registrations of the private network route cannot be read, so the route stays closed: ${described(cause)}.`));
     return issuer;
   });
 
 export class IssuerStore extends Context.Service<IssuerStore, Issuer>()("ownmcp/engine/IssuerStore") {}
 
-export const layerIssuer = (place: MirrorPlace) => Layer.effect(IssuerStore)(makeIssuer(place, Layer.build(place.journalServices)));
+export const layerIssuer = (place: MirrorPlace) =>
+  Layer.effectContext(Effect.map(makeIssuer(place, Layer.build(place.journalServices)), (issuer) => Context.make(IssuerStore, issuer).pipe(Context.add(KeptRegistrations, issuer.stored))));
