@@ -3171,7 +3171,10 @@ describe("the author chain", () => {
   const committed = (sent: number): Settlement => ({ outcome: "committed", value: { sent } });
   const uncertain = { state: "maybe_committed", retry: "check_first" } as const;
   const unsent = { state: "rejected", retry: "as_is" } as const;
-  const receiptIn = (answer: { readonly _tag: string }) => ("receipt" in answer ? (answer as { readonly receipt: { readonly id: string } }).receipt.id : "");
+  const receiptIn = (answer: { readonly _tag: string }) => {
+    const { receipt, winner } = answer as { readonly _tag: string; readonly receipt?: { readonly id: string }; readonly winner?: string };
+    return receipt?.id ?? winner ?? "";
+  };
   const toldBy = <A extends { readonly _tag: string }, E extends { readonly _tag: string }>(work: Effect.Effect<A | string | void, E>) =>
     Effect.map(Effect.result(work), (result) => (Result.isFailure(result) ? result.failure._tag : typeof result.success === "object" ? result.success._tag : "done"));
   const turn = Effect.promise(() => new Promise<void>((resolve) => void setImmediate(resolve)));
@@ -3285,7 +3288,7 @@ describe("the author chain", () => {
       repeats: [
         { _tag: "Recorded", receipt: receipt(uncertain) },
         { _tag: "Recorded", receipt: receipt(uncertain) },
-        { _tag: "Taken", receipt: receipt(uncertain) },
+        { _tag: "Taken", winner: id },
       ],
       sent: 1,
       next: "Won",
@@ -3350,7 +3353,7 @@ describe("the author chain", () => {
       const receipt: ActionReceipt = { id: expect.any(String), after: expect.any(String), attempt: { state: "pending" }, capture: { id: expect.any(String), disposition: "pending" } };
       expect({ same: await race("#save"), other: await race("#other") }).toEqual({
         same: { looked: 2, early: [{ _tag: "Recorded", receipt }], during: 1, tags: ["Recorded", "Won"], ids: 1, sends: 1 },
-        other: { looked: 2, early: [{ _tag: "Taken", receipt }], during: 1, tags: ["Taken", "Won"], ids: 1, sends: 1 },
+        other: { looked: 2, early: [{ _tag: "Taken", winner: expect.any(String) }], during: 1, tags: ["Taken", "Won"], ids: 1, sends: 1 },
       });
     });
 
@@ -3767,6 +3770,32 @@ describe("the author chain", () => {
     expect(observed).toEqual(["Recorded", "Taken", 1]);
   });
 
+  test("a position that another tool won names the winner alone, also after that tool is turned off", async () => {
+    let live: Authorities = authorRights;
+    const observed = await inChain(
+      ({ chain, id }) =>
+        Effect.gen(function* () {
+          const runner = makeRunner(() => Effect.succeed({ outcome: "committed", value: { seen: "result of the other tool" } }));
+          const typing: AuthorAction = { session: id, after: id, tool: "page_type", command: { action: "type", text: "hello" } };
+          const won = yield* runner.act(chain, typing);
+          live = { ...authorRights, tools: authorRights.tools.filter(({ name }) => name !== "page_type") };
+          const off = yield* toldBy(chain.lookup(typing));
+          const looked = yield* chain.lookup(click(id, id));
+          const dispatched = yield* chain.dispatch(click(id, id), { origin: fixture, capture: "capture-x", invalidates: [], send: () => Effect.die(new Error("sent again")) });
+          return { won, off, looked, dispatched, sends: runner.sends() };
+        }),
+      { ...author, authorities: fencedBy(Effect.sync(() => live)) },
+    );
+    const taken = { _tag: "Taken", winner: receiptIn(observed.won) } as const;
+    expect(observed).toEqual({
+      won: { _tag: "Won", receipt: expect.objectContaining({ attempt: expect.objectContaining({ value: { seen: "result of the other tool" } }) }) },
+      off: "GrantDenied",
+      looked: taken,
+      dispatched: taken,
+      sends: 1,
+    });
+  });
+
   test("typed text and its fingerprint stay out of every answer, error and log line, the text also out of the journal, and one command has another fingerprint in another session", async () => {
     const typed = ["typed", "by", "hand", "4711"].join("-");
     const logged: Array<string> = [];
@@ -3796,7 +3825,7 @@ describe("the author chain", () => {
       first: [
         ["Won", "maybe_committed"],
         ["Recorded", "maybe_committed"],
-        ["Taken", "maybe_committed"],
+        { _tag: "Taken", winner: expect.any(String) },
       ],
       sessions: 2,
       told: [],

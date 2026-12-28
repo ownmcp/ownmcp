@@ -310,7 +310,8 @@ export type CaptureDisposition = "pending" | "complete" | "lost";
 export type ActionReceipt = { readonly id: string; readonly after: string; readonly attempt: StoredAttempt; readonly capture: { readonly id: string; readonly disposition: CaptureDisposition } };
 
 export type Position =
-  | { readonly _tag: "Recorded" | "Taken"; readonly receipt: ActionReceipt }
+  | { readonly _tag: "Recorded"; readonly receipt: ActionReceipt }
+  | { readonly _tag: "Taken"; readonly winner: string }
   | { readonly _tag: "Free" }
   | { readonly _tag: "Unusable"; readonly reason: "unknownSession" | "endedSession" | "unknownPredecessor" | "predecessorRunning" | "invalidRepeat" };
 
@@ -889,7 +890,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       const [held] = yield* sql<{ readonly ended_at: number | null }>`SELECT ended_at FROM author_session WHERE id = ${session} AND account = ${account} AND scope = ${scope}`;
       if (held === undefined) return { _tag: "Unusable", reason: "unknownSession" };
       const winner = yield* actionBy("author_action.after", after, session);
-      if (winner !== undefined) return { _tag: winner.fingerprint === fingerprint && winner.repeat_of === (repeatOf ?? null) ? "Recorded" : "Taken", receipt: actionReceiptOf(winner) };
+      if (winner !== undefined) return winner.fingerprint === fingerprint && winner.repeat_of === (repeatOf ?? null) ? { _tag: "Recorded", receipt: actionReceiptOf(winner) } : { _tag: "Taken", winner: winner.id };
       if (held.ended_at !== null) return { _tag: "Unusable", reason: "endedSession" };
       if (after !== session) {
         const predecessor = yield* actionBy("claim.id", after, session);

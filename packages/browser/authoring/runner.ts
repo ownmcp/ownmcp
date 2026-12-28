@@ -281,7 +281,8 @@ export const makeRunner = (options: RunnerOptions) => {
       const action: AuthorAction = { session, after: input.after, tool: toolOf(input.action), command: commandOf(input) };
 
       const answered = (acted: Exclude<Effect.Success<ReturnType<typeof chain.lookup>>, { readonly _tag: "Free" }>): Effect.Effect<AuthorReceipt, AuthorFailure> => {
-        if (acted._tag !== "Unusable") return acted._tag === "Recorded" ? Effect.succeed(receiptOf(acted.receipt)) : refuse({ _tag: "PredecessorTaken", winner: acted.receipt.id });
+        if (acted._tag === "Recorded") return Effect.succeed(receiptOf(acted.receipt));
+        if (acted._tag === "Taken") return refuse({ _tag: "PredecessorTaken", winner: acted.winner });
         if (acted.reason === "predecessorRunning") return refuse({ _tag: "PredecessorRunning" });
         return refuse({ _tag: acted.reason === "unknownPredecessor" || acted.reason === "invalidRepeat" ? "PredecessorUnknown" : "SessionEnded" });
       };
