@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { Result, Schema, SemVer } from "effect";
 import { decodedFile, fileRefusals } from "./cases.ts";
-import { type CompiledRecipe, probePartsOf, RecipeDocument, type Refusals, type RoleName, rolesOf, type Tool } from "./document.ts";
+import { answerPartsOf, type CompiledOperation, type CompiledRecipe, probePartsOf, RecipeDocument, type Refusals, type RoleName, rolesOf, type Tool } from "./document.ts";
 import { declaredOf, requiredOf } from "./input.ts";
 import { canonicalJson } from "./json.ts";
 import { sameJson } from "./request.ts";
+import type { Json } from "./source.ts";
 
 export const registryFile = "recipes.json";
 export const registryFormat = 1;
@@ -67,10 +68,14 @@ export const validateRegistry = (bytes: Uint8Array): Result.Result<Registry, Ref
 export const withdrawnBy = ({ withdrawn }: Pick<Registry, "withdrawn">, { id, version }: Pick<RegistryEntry, "id" | "version">): Withdrawal | undefined =>
   withdrawn.find((withdrawal) => withdrawal.id === id && compareVersions(withdrawal.from, version) <= 0 && compareVersions(version, withdrawal.through) <= 0);
 
+const digestOf = (value: Json) => createHash("sha256").update(canonicalJson(value)).digest("hex");
+
 export const signInDigest = (recipe: CompiledRecipe): string => {
   const origin = recipe.operations.get(recipe.document.auth.probe)?.origin ?? "";
-  return createHash("sha256").update(canonicalJson(probePartsOf(recipe, origin) ?? null)).digest("hex");
+  return digestOf(probePartsOf(recipe, origin) ?? null);
 };
+
+export const answerDigest = (recipe: CompiledRecipe, operation: CompiledOperation): string => digestOf(answerPartsOf(recipe, operation));
 
 export interface SavedSignIn {
   readonly origins: ReadonlyArray<string>;

@@ -53,7 +53,7 @@ const placed = (root: string, options: FixtureOptions & { readonly atFill?: Effe
     const tags: Array<Held["_tag"]> = [];
     const fill = (key: string, body: string, readAt: number, end: number, epoch: number, age = maxAgeMs) =>
       answers.update("a", "message", key, (held) => {
-        const next = filled({ body, readAt, end, epoch, maxAgeMs: age, scope: "message", text: "", attribution: { author: null } })(held);
+        const next = filled({ digest: "d", body, readAt, end, epoch, maxAgeMs: age, scope: "message", text: "", attribution: { author: null } })(held);
         tags.push(next._tag);
         return next;
       });
@@ -133,10 +133,23 @@ describe("answers", () => {
     );
     expect(seen).toEqual({
       stored: [{ body: JSON.stringify("X"), fence_epoch: 0, revision: base, text: "", conflict: 0 }],
-      got: { body: "X", readAt: base, epoch: 0, attribution: { author: null } },
+      got: { digest: "d", body: "X", readAt: base, epoch: 0, attribution: { author: null } },
       zero: 0,
       postings: true,
     });
+  });
+
+  test("an equal body that another rule reads at the same time after a restart is stored with the digest of that rule", async () => {
+    const root = await installation();
+    const readAt = Date.now();
+    const filledAs = (digest: string) =>
+      opened(root, ({ answers }) =>
+        Effect.andThen(
+          answers.update("a", "message", "k", filled({ digest, body: "X", readAt, end: readAt, epoch: 0, maxAgeMs, scope: "message", text: "", attribution: { author: null } })),
+          Effect.map(answers.get("a", "message", "k"), (answer) => Option.getOrUndefined(answer)?.digest),
+        ),
+      );
+    expect([await filledAs("first"), await filledAs("second")]).toEqual(["first", "second"]);
   });
 
   test("N2 two overlapping fills of one epoch are withheld until a later fill", async () => {
@@ -548,7 +561,7 @@ const storedConversation = (root: string, queries: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const rule = conversationRule();
       const now = Date.now();
-      yield* answers.update("a", rule.entity, rule.key({ id: "c-4" }), filled({ body: conversation, readAt: now, end: now, epoch: 0, maxAgeMs: rule.maxAgeMs, scope: rule.scope, text: rule.text(conversation), attribution: rule.attribution(conversation) }));
+      yield* answers.update("a", rule.entity, rule.key({ id: "c-4" }), filled({ digest: rule.digest, body: conversation, readAt: now, end: now, epoch: 0, maxAgeMs: rule.maxAgeMs, scope: rule.scope, text: rule.text(conversation), attribution: rule.attribution(conversation) }));
       const found = (query: string) => Effect.map(Effect.orDie(handles.borrow("a", ({ mirror }) => search({ query, accounts: [{ account: "a", scopes: [rule.scope], mirror }] }))), ({ hits }) => hits.map(({ kind, id }) => `${kind}/${id}`));
       return { scope: rule.scope, hits: Object.fromEntries(yield* Effect.forEach(queries, (query) => Effect.map(found(query), (hits) => [query, hits] as const))) };
     }),
@@ -572,7 +585,7 @@ describe("the stored observation of a recipe read", () => {
         const before = { zq: yield* found("zq"), zebra: yield* found("zebra") };
         const later = { ...earlier, title: "Walrus notes" };
         const now = Date.now();
-        yield* answers.update("a", rule.entity, rule.key({ id: "c-5" }), filled({ body: later, readAt: now, end: now, epoch: 0, maxAgeMs: rule.maxAgeMs, scope: rule.scope, text: rule.text(later), attribution: rule.attribution(later) }));
+        yield* answers.update("a", rule.entity, rule.key({ id: "c-5" }), filled({ digest: rule.digest, body: later, readAt: now, end: now, epoch: 0, maxAgeMs: rule.maxAgeMs, scope: rule.scope, text: rule.text(later), attribution: rule.attribution(later) }));
         return { before, after: yield* found("Walrus") };
       }),
     );

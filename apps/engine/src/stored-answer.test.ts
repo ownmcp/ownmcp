@@ -5,7 +5,7 @@ import { Effect, Schema } from "effect";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
 import { noEdit } from "../test/grants.ts";
 import { scratch } from "../test/harness.ts";
-import { callAction, fixtureRecipe, fixtureSite, integration, json, scriptedLease } from "../test/platform-engine.ts";
+import { callAction, fixtureRecipe, fixtureSite, integration, json, scriptedLease, storeRows } from "../test/platform-engine.ts";
 import { changesOf } from "../test/recipe-changes.ts";
 import { assistantAt, closeAll, enrolmentWith, grantedIn, joinedIn, startedOn } from "../test/registered-accounts.ts";
 import { stdio } from "./profiles.ts";
@@ -24,10 +24,11 @@ const sentAt = "2026-01-01T10:01:00.000Z";
 
 const siteOf = () =>
   fixtureSite(({ operation, account, url }) => {
-    const parts = new URL(url).pathname.split("/");
+    const { pathname, searchParams } = new URL(url);
+    const parts = pathname.split("/");
     const message = (conversation: string) => ({ id: `${conversation}-m1`, text: closedText, sentAt, author: { id: "p-1", name: "Pat" }, direction: "in" });
     const id = parts[3] ?? "";
-    if (operation === "getConversation" || operation === "getTitle") return json(200, { account, conversation: { id, title: `Title of ${id}`, messages: [message(id)] } });
+    if (operation === "getConversation" || operation === "getTitle") return json(200, { account, conversation: { id, title: `${searchParams.get("locale") ?? "Title"} of ${id}`, messages: [message(id)] } });
     if (operation === "listMessages") return json(200, { account, messages: [message(id)], next: null, end: true });
     return operation === "getTime" ? json(200, { account, messageId: id, sentAt }) : undefined;
   });
@@ -137,4 +138,96 @@ describe("a tool that is on beside one that the grant turned off reads the site 
       });
     });
   }
+});
+
+const titleRead = { ...operations["getConversation"], rows: undefined, projection: { id: "#/conversation/id", title: "#/conversation/title" }, output: { schema: titled, entity: "conversation" } };
+
+describe("the stored answer of a read", () => {
+  test("in one language goes to no tool that asks for another, so each tool gets its own", async () => {
+    const localized = (locale: string) => ({ ...titleRead, request: { ...titleRead.request, query: [{ name: "locale", value: locale }] } });
+    const recipe = siteRecipeWith({ "operations.getConversation": localized("Title"), "operations.getTitle": localized("Titel"), "tools.get_title": single("getTitle") });
+    const { root, account, site } = await worldOf("languages");
+    const { call } = await engineOn(root, account, site, recipe);
+    const german: Call = ["get_title", { id: "c-1" }];
+    const seen = [];
+    for (const asked of [conversation, conversation, german, german, conversation]) seen.push(await call(asked));
+    const [english, deutsch] = [{ id: "c-1", title: "Title of c-1" }, { id: "c-1", title: "Titel of c-1" }];
+    expect(seen).toEqual([
+      { answer: english, requests: 1 },
+      { answer: english, requests: 0 },
+      { answer: deutsch, requests: 1 },
+      { answer: deutsch, requests: 0 },
+      { answer: english, requests: 1 },
+    ]);
+  });
+
+  const renamedTool = { "tools.get_conversation": undefined, "tools.read_thread": single("getConversation") };
+  const renamedOperation = { "operations.readThread": operations["getConversation"], "tools.get_conversation.task.operation": "readThread" };
+  const described = { "tools.get_conversation.description": "Reads one conversation, described anew." };
+  const longer = { "operations.getConversation.cache": { maxAge: 120 } };
+
+  test.each<[string, Readonly<Record<string, unknown>>, string, Moment]>([
+    ["the description of its tool", described, "get_conversation", "at once"],
+    ["its maximum age", longer, "get_conversation", "at once"],
+    ["the name of its tool", renamedTool, "read_thread", "at once"],
+    ["the name of its operation", renamedOperation, "get_conversation", "at once"],
+    ["its maximum age and the name of its tool", { ...longer, ...renamedTool }, "read_thread", "after a restart"],
+  ])("answers a new version that changes %s, with no request", async (label, edits, tool, moment) => {
+    const { root, account, site } = await worldOf(label);
+    const next = siteRecipeWith(edits);
+    const first = await engineOn(root, account, site, fixtureRecipe);
+    const stored = await first.call(conversation);
+    if (moment === "at once") await first.replace(next);
+    else await first.stop();
+    const engine = moment === "at once" ? first : await engineOn(root, account, site, next);
+    expect({ stored: stored.requests, served: await engine.call([tool, { id: "c-1" }]) }).toEqual({ stored: 1, served: { answer: stored.answer, requests: 0 } });
+  });
+
+  test.each(moments)("goes to no new version that projects the reply another way, whose own answer serves its second call, %s", async (moment) => {
+    const { root, account, site } = await worldOf("projection");
+    const next = siteRecipeWith({ "operations.getConversation": titleRead });
+    const first = await engineOn(root, account, site, fixtureRecipe);
+    await first.call(conversation);
+    if (moment === "at once") await first.replace(next);
+    else await first.stop();
+    const engine = moment === "at once" ? first : await engineOn(root, account, site, next);
+    const answer = { id: "c-1", title: "Title of c-1" };
+    expect([await engine.call(conversation), await engine.call(conversation)]).toEqual([
+      { answer, requests: 1 },
+      { answer, requests: 0 },
+    ]);
+  });
+
+  test("from a store without digests is absent, and the next read is stored with one", async () => {
+    const { root, account, site } = await worldOf("undigested");
+    const earlier = await engineOn(root, account, site, fixtureRecipe);
+    const { answer } = await earlier.call(conversation);
+    await earlier.stop();
+    storeRows(root, account, "ALTER TABLE entity DROP COLUMN digest");
+    storeRows(root, account, "DELETE FROM effect_sql_migrations WHERE migration_id = 7");
+    const engine = await engineOn(root, account, site, fixtureRecipe);
+    expect([await engine.call(conversation), await engine.call(conversation)]).toEqual([
+      { answer, requests: 1 },
+      { answer, requests: 0 },
+    ]);
+  });
+
+  test("on an entity whose rows a list keeps leaves the listed row, and its tool reads the site each time", async () => {
+    const { root, account, site } = await worldOf("listed-row");
+    const engine = await engineOn(root, account, site, beside);
+    await engine.call(messages);
+    const kept = () => storeRows(root, account, "SELECT class, text, scope, read_at FROM entity WHERE id = 'c-1-m1'");
+    const listed = kept();
+    const asked: Call = ["get_time", { id: "c-1-m1" }];
+    const seen = [await engine.call(asked), await engine.call(asked)];
+    const answer = { id: "c-1-m1", sentAt };
+    expect({ listed, seen, after: kept() }).toEqual({
+      listed: [["log", closedText, 'message{"conversation":"c-1"}', expect.any(Number)]],
+      seen: [
+        { answer, requests: 1 },
+        { answer, requests: 1 },
+      ],
+      after: listed,
+    });
+  });
 });

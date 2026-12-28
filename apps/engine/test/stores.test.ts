@@ -693,7 +693,7 @@ describe("the platform dispatch runs behind the device journal", () => {
         const same = journal === (yield* journals.use(Effect.succeed));
         const claim = yield* claimed(journal, "held");
         const now = Date.now();
-        const fill = yield* Effect.forkChild(answers.update("a", "message", "old", filled({ body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000, scope: "message", text: "X", attribution: { author: null } })));
+        const fill = yield* Effect.forkChild(answers.update("a", "message", "old", filled({ digest: "d", body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000, scope: "message", text: "X", attribution: { author: null } })));
         yield* Deferred.await(filling);
         const log: Array<string> = [];
         const sending = yield* Effect.forkChild(journal.handoff(claim, Effect.sync(() => void log.push("send"))));
@@ -752,7 +752,7 @@ describe("the platform dispatch runs behind the device journal", () => {
         const answers = Context.get(context, MirrorAnswers);
         const journal = yield* Context.get(context, DispatchJournal).use(Effect.succeed);
         const now = yield* Clock.currentTimeMillis;
-        yield* Effect.forkChild(answers.update("a", "message", "old", filled({ body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000, scope: "message", text: "X", attribution: { author: null } })));
+        yield* Effect.forkChild(answers.update("a", "message", "old", filled({ digest: "d", body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000, scope: "message", text: "X", attribution: { author: null } })));
         yield* Deferred.await(filling);
         const profiles = yield* Profiles;
         yield* regranted(grant);
@@ -842,7 +842,7 @@ describe("a running engine creates the stores of its first account", () => {
         yield* handles.borrow("a", ({ mirror }) => mirror.put(cacheRow("kept", "kept zebra", 0)));
         const now = Date.now();
         const answers = Context.get(context, MirrorAnswers);
-        yield* answers.update("a", "message", "filled", filled({ body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000, scope: "message", text: "X", attribution: { author: null } }));
+        yield* answers.update("a", "message", "filled", filled({ digest: "d", body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000, scope: "message", text: "X", attribution: { author: null } }));
         return { before, after: { mirror: mirrorIn(context)._tag, journal: (yield* statusOf(context)).readiness, answer: yield* ask }, filled: Option.isSome(yield* answers.get("a", "message", "filled")) };
       }),
     );

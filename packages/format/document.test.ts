@@ -345,59 +345,6 @@ describe("validateRecipe", () => {
     expect(reasons(...localized, [["operations", "getConversation", "cache"], { maxAge: 0 }])).toEqual([]);
   });
 
-  test("refuses two cached single tools that read one entity with different requests, and names both tools", () => {
-    const document = JSON.parse(source.toString()) as Node;
-    const operations = document["operations"] as Node;
-    const english = operations["getConversation"] as Node;
-    const localized = (locale: string): Node => ({ ...english, request: { ...(english["request"] as Node), query: [{ name: "locale", value: locale }] } });
-    operations["getConversation"] = localized("en");
-    operations["getConversationDe"] = localized("de");
-    const tools = document["tools"] as Node;
-    tools["get_conversation_de"] = { description: "Reads a conversation in German.", task: { kind: "single", operation: "getConversationDe" } };
-    const reasons = (bytes: Uint8Array) => Result.match(validateRecipe(bytes), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
-    expect(reasons(encode(JSON.stringify(document)))).toEqual([
-      "/tools/get_conversation_de/task/operation the cached tools get_conversation and get_conversation_de read the entity conversation with different requests, so one stored answer of conversation would serve both",
-    ]);
-    operations["getConversationDe"] = { ...localized("de"), cache: { maxAge: 0 } };
-    expect(reasons(encode(JSON.stringify(document)))).toEqual([]);
-  });
-
-  test("accepts two cached single tools whose requests differ only in the spelling of the origin or the order of the slots", () => {
-    const original = (JSON.parse(source.toString()) as Node)["operations"] as Node;
-    const english = original["getConversation"] as Node;
-    const twins = (first: Node, second: Node) => {
-      const document = JSON.parse(source.toString()) as Node;
-      const operations = document["operations"] as Node;
-      operations["getConversation"] = { ...english, ...first };
-      operations["getConversationTwin"] = { ...english, ...second };
-      (document["tools"] as Node)["get_conversation_twin"] = { description: "Reads a conversation again.", task: { kind: "single", operation: "getConversationTwin" } };
-      return Result.match(validateRecipe(encode(JSON.stringify(document))), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
-    };
-    expect(twins({ origin: "http://127.0.0.1:8787" }, { origin: "http://127.0.0.1:8787/" })).toEqual([]);
-    const slots = { id: { from: "input", field: "id" }, echo: { from: "input", field: "id" } };
-    const query = [{ name: "id", value: "{echo}" }];
-    expect(twins({ request: { query, slots } }, { request: { query, slots: { echo: slots.echo, id: slots.id } } })).toEqual([]);
-  });
-
-  test("refuses two cached single tools whose requests send the same form fields, JSON members or tuple members in another order", () => {
-    const posting = (first: Node, second: Node) => {
-      const document = JSON.parse(source.toString()) as Node;
-      const operations = document["operations"] as Node;
-      const english = operations["getConversation"] as Node;
-      const post = (sent: Node): Node => ({ ...english, method: "POST", request: { ...(english["request"] as Node), ...sent } });
-      operations["getConversation"] = post(first);
-      operations["getConversationTwin"] = post(second);
-      (document["tools"] as Node)["get_conversation_twin"] = { description: "Reads a conversation again.", task: { kind: "single", operation: "getConversationTwin" } };
-      return Result.match(validateRecipe(encode(JSON.stringify(document))), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
-    };
-    const refused = ["/tools/get_conversation_twin/task/operation the cached tools get_conversation and get_conversation_twin read the entity conversation with different requests, so one stored answer of conversation would serve both"];
-    expect(posting({ body: { kind: "form", fields: { english: "en", german: "de" } } }, { body: { kind: "form", fields: { german: "de", english: "en" } } })).toEqual(refused);
-    expect(posting({ body: { kind: "json", value: { $type: "localized", Language: "en" } } }, { body: { kind: "json", value: { Language: "en", $type: "localized" } } })).toEqual(refused);
-    const tuple = (members: Node): Node => ({ query: [{ name: "variables", tuple: members }] });
-    expect(posting(tuple({ count: "20", locale: "en" }), tuple({ locale: "en", count: "20" }))).toEqual(refused);
-    expect(posting(tuple({ count: "20", locale: "en" }), tuple({ count: "20", locale: "en" }))).toEqual([]);
-  });
-
   test("accepts every recipe document in the repository", () => {
     const root = join(import.meta.dir, "../..");
     const listed = Bun.spawnSync(["git", "ls-files", "*.json"], { cwd: root }).stdout.toString().split("\n").filter((file) => file.length > 0);

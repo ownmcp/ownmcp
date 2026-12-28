@@ -25,6 +25,7 @@ export interface Observation {
   readonly body: string;
   readonly revision: number;
   readonly fenceEpoch?: number;
+  readonly digest?: string;
   readonly text?: string;
 }
 
@@ -39,6 +40,7 @@ export interface Mirrored {
   readonly revision: number;
   readonly conflict: boolean;
   readonly fenceEpoch: number | null;
+  readonly digest: string | null;
 }
 
 export type Written = "stored" | "unchanged" | "stale" | "conflict" | "discarded";
@@ -147,6 +149,7 @@ export const mirrorMigrations = {
       INSERT INTO scope_version (scope, version) VALUES (OLD.scope, 1) ON CONFLICT (scope) DO UPDATE SET version = version + 1;
     END`,
   ),
+  "0007_answer_digest": run("ALTER TABLE entity ADD COLUMN digest TEXT"),
 } satisfies Migrations;
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
@@ -164,11 +167,12 @@ interface EntityRow extends Verdicted {
   readonly revision: number;
   readonly removedAt: number | null;
   readonly conflict: number;
+  readonly digest: string | null;
 }
 
 const stale = (known: EntityRow | undefined, revision: number) => known !== undefined && (revision < known.revision || (known.removedAt !== null && revision <= known.revision));
 
-const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch";
+const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch, e.digest";
 
 const newStamp = "random() & 9007199254740991";
 
@@ -266,9 +270,10 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     const put = (observation: Observation): Effect.Effect<Written, SqlError.SqlError | StorageFull> =>
       written(
         Effect.gen(function* () {
-          const { kind, id, retention, revision, body } = observation;
+          const { kind, id, retention, revision, body, digest = null } = observation;
           const known = yield* existing(kind, id);
           if (stale(known, revision)) return "stale";
+          if (known !== undefined && known.removedAt === null && known.retentionClass === "log" && retention.class === "cache") return "discarded";
           if (retention.class === "cache" && (retention.maxAgeMs <= 0 || observation.readAt + retention.maxAgeMs <= (yield* now))) {
             if (known !== undefined && known.removedAt === null) {
               yield* unindexed(sql, known.entry);
@@ -276,9 +281,9 @@ export const makeMirror = (options: MirrorOptions = {}) =>
             }
             return "discarded";
           }
-          if (known !== undefined && revision === known.revision) {
+          if (known !== undefined && revision === known.revision && known.retentionClass === retention.class) {
             if (known.body === body) {
-              yield* sql`UPDATE entity SET read_at = ${observation.readAt}, attribution = ${encodeAttribution(observation.attribution)}, stamp = ${sql.literal(newStamp)} WHERE entry = ${known.entry}`;
+              yield* sql`UPDATE entity SET read_at = ${observation.readAt}, attribution = ${encodeAttribution(observation.attribution)}, digest = ${digest}, stamp = ${sql.literal(newStamp)} WHERE entry = ${known.entry}`;
               return "unchanged";
             }
             yield* sql`UPDATE entity SET conflict = 1, stamp = ${sql.literal(newStamp)} WHERE entry = ${known.entry}`;
@@ -286,11 +291,11 @@ export const makeMirror = (options: MirrorOptions = {}) =>
           }
           const maxAge = retention.class === "cache" ? retention.maxAgeMs : null;
           const [stored] = yield* sql<{ readonly entry: number }>`
-            INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, conflict, fence_epoch, text, stamp)
-            VALUES (${kind}, ${id}, ${observation.scope}, ${retention.class}, ${maxAge}, ${observation.readAt}, ${encodeAttribution(observation.attribution)}, ${body}, ${Buffer.byteLength(body, "utf8")}, ${revision}, NULL, 0, ${observation.fenceEpoch ?? null}, ${observation.text ?? null}, ${sql.literal(newStamp)})
+            INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, conflict, fence_epoch, digest, text, stamp)
+            VALUES (${kind}, ${id}, ${observation.scope}, ${retention.class}, ${maxAge}, ${observation.readAt}, ${encodeAttribution(observation.attribution)}, ${body}, ${Buffer.byteLength(body, "utf8")}, ${revision}, NULL, 0, ${observation.fenceEpoch ?? null}, ${digest}, ${observation.text ?? null}, ${sql.literal(newStamp)})
             ON CONFLICT (kind, id) DO UPDATE SET scope = excluded.scope, class = excluded.class, max_age_ms = excluded.max_age_ms, read_at = excluded.read_at,
               attribution = excluded.attribution, body = excluded.body, body_bytes = excluded.body_bytes, revision = excluded.revision, removed_at = NULL, conflict = 0,
-              fence_epoch = excluded.fence_epoch, text = excluded.text, stamp = excluded.stamp
+              fence_epoch = excluded.fence_epoch, digest = excluded.digest, text = excluded.text, stamp = excluded.stamp
             RETURNING entry`;
           if (stored === undefined) return yield* Effect.die(new Error("the entity insert returned no entry"));
           yield* indexed(stored.entry, observation.text ?? body);
@@ -329,7 +334,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
       Effect.gen(function* () {
         const [row] = yield* sql.unsafe<EntityRow>(`SELECT ${columns} FROM entity e WHERE e.kind = ? AND e.id = ? AND ${live}`, [kind, id, yield* now]);
         if (row === undefined || (yield* verdicts([row]))[0] !== "eligible") return undefined;
-        return { kind: row.kind, id: row.id, scope: row.scope, body: row.body, source: "mirror", readAt: row.readAt, attribution: decodeAttribution(row.attribution), revision: row.revision, conflict: row.conflict === 1, fenceEpoch: row.fenceEpoch };
+        return { kind: row.kind, id: row.id, scope: row.scope, body: row.body, source: "mirror", readAt: row.readAt, attribution: decodeAttribution(row.attribution), revision: row.revision, conflict: row.conflict === 1, fenceEpoch: row.fenceEpoch, digest: row.digest };
       });
 
     const candidates = (generation: Generation, options: { readonly needle: string; readonly scopes: ReadonlyArray<string>; readonly after: number; readonly limit: number }) =>

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Result, Schema } from "effect";
 import { type CompiledRecipe, validateRecipe } from "./document.ts";
-import { compareVersions, nameCheck, RecipeVersion, type Registry, registrySizeLimit, signInCheck, signInDigest, validateRegistry, withdrawnBy } from "./registry.ts";
+import { answerDigest, compareVersions, nameCheck, RecipeVersion, type Registry, registrySizeLimit, signInCheck, signInDigest, validateRegistry, withdrawnBy } from "./registry.ts";
 
 type Node = { [name: string]: unknown };
 type Edit = (document: Node) => void;
@@ -93,6 +93,60 @@ describe("versions", () => {
 const site = "http://127.0.0.1:8787";
 const transport = "http://127.0.0.1:8788";
 const moved = "http://127.0.0.1:8789";
+
+describe("answerDigest", () => {
+  const digestWith = (...edits: ReadonlyArray<Edit>) => {
+    const recipe = recipeWith(...edits);
+    const operation = recipe.operations.get("getConversation");
+    if (operation === undefined) throw new Error("The fixture recipe declares no getConversation.");
+    return answerDigest(recipe, operation);
+  };
+  const reading =
+    (parts: Node): Edit =>
+    (document) =>
+      void Object.assign(at(document, "operations", "getConversation"), { rows: undefined, ...parts });
+  const id = { from: "input", field: "id" };
+  const requesting = (request: Node, parts: Node = {}) => reading({ ...parts, request: { slots: { id }, ...request } });
+  const posting = (body: Node) => requesting({ body }, { method: "POST" });
+  const titled = { id: "#/conversation/id", title: "#/conversation/title" };
+  const projecting = (projection: unknown) => reading({ projection, output: { schema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" } }, required: ["id", "title"] }, entity: "conversation" } });
+  const proving = requesting({ slots: { id, proof: { from: "auth", value: "proof" } }, headers: { "x-proof": "{proof}" } });
+  const deriving =
+    (derived: Node): Edit =>
+    (document) =>
+      void (at(document, "auth").derived = { ...(at(document, "auth").derived as Node), ...derived });
+  const raw = { cookie: "proof", transform: "raw" };
+
+  test.each<[string, Edit, Edit]>([
+    ["the spelling of the origin", reading({ origin: site }), reading({ origin: `${site}/` })],
+    ["the order of the slots", requesting({ query: [{ name: "id", value: "{echo}" }], slots: { id, echo: id } }), requesting({ query: [{ name: "id", value: "{echo}" }], slots: { echo: id, id } })],
+    ["the letter case of a header name", requesting({ headers: { "x-view": "full" } }), requesting({ headers: { "X-View": "full" } })],
+    ["the order of the projected fields", projecting(titled), projecting({ title: titled.title, id: titled.id })],
+    ["a derived value that its request leaves out", reading({}), deriving({ proof: raw })],
+    ["its maximum age", reading({ cache: { maxAge: 60 } }), reading({ cache: { maxAge: 120 } })],
+  ])("stays for a read that differs in %s", (_, first, second) => {
+    expect(digestWith(second)).toBe(digestWith(first));
+  });
+
+  test.each<[string, Edit, Edit]>([
+    ["the origin", reading({ origin: site }), reading({ origin: transport })],
+    ["the method", reading({ method: "GET" }), reading({ method: "POST" })],
+    ["the path", reading({ path: "/api/conversations/{id}" }), reading({ path: "/api/threads/{id}" })],
+    ["the query", requesting({ query: [{ name: "locale", value: "en" }] }), requesting({ query: [{ name: "locale", value: "de" }] })],
+    ["a header", requesting({ headers: { "accept-language": "en" } }), requesting({ headers: { "accept-language": "de" } })],
+    ["the source of a slot", requesting({ query: [{ name: "of", value: "{of}" }], slots: { id, of: id } }), requesting({ query: [{ name: "of", value: "{of}" }], slots: { id, of: { from: "binding", value: "subject" } } })],
+    ["the order of form fields", posting({ kind: "form", fields: { english: "en", german: "de" } }), posting({ kind: "form", fields: { german: "de", english: "en" } })],
+    ["the order of JSON members", posting({ kind: "json", value: { $type: "localized", Language: "en" } }), posting({ kind: "json", value: { Language: "en", $type: "localized" } })],
+    ["the order of tuple members", requesting({ query: [{ name: "variables", tuple: { count: "20", locale: "en" } }] }), requesting({ query: [{ name: "variables", tuple: { locale: "en", count: "20" } }] })],
+    ["the projection", projecting(titled), projecting({ ...titled, title: "#/conversation/messages/0/text" })],
+  ])("changes for a read that differs in %s", (_, first, second) => {
+    expect(digestWith(second)).not.toBe(digestWith(first));
+  });
+
+  test("changes with a derived value that its request sends", () => {
+    expect(digestWith(proving, deriving({ proof: { ...raw, transform: "unquote" } }))).not.toBe(digestWith(proving, deriving({ proof: raw })));
+  });
+});
 
 describe("signInCheck", () => {
   const recipe = recipeWith();

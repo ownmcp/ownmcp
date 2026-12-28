@@ -644,7 +644,7 @@ describe("the dispatcher over the proof exchange", () => {
         operation: request.operation,
         allowance: { invocation: 1, roles: { [request.operation]: 1 } },
         task: { kind: "single", read: { request: () => request, decode: ({ status }) => Effect.succeed({ status }) } },
-        mirror: { entity: "conversation", key: () => "c-1", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) },
+        mirror: { entity: "conversation", digest: "d", key: () => "c-1", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) },
       });
       return yield* withJournal(
         path.join(directory, "journal.sqlite"),

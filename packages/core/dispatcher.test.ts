@@ -387,7 +387,7 @@ describe("the current authority at the four points of a dispatch", () => {
           get: () =>
             Effect.sync(() => {
               lookups += 1;
-              return Option.some({ body: { id: "stored" }, readAt: start, epoch: 0, attribution: { author: null } });
+              return Option.some({ digest: "d", body: { id: "stored" }, readAt: start, epoch: 0, attribution: { author: null } });
             }),
           update: () => Effect.void,
         });
@@ -396,7 +396,7 @@ describe("the current authority at the four points of a dispatch", () => {
           settingsOf(limitsOf(), always),
           {
             message_send: writeBinding,
-            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) } },
+            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", digest: "d", key: () => "c", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) } },
           },
           { ...session, authorities: fencedBy(Effect.succeed(revoked)) },
         ).pipe(Effect.provideService(ExecutorLease, fixedLease(origin.executor)), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
@@ -1692,14 +1692,14 @@ describe("a pause of the account during a dispatch", () => {
         const origin = makeOrigin(site());
         const lease = leasing(origin.executor);
         const readAt = yield* Clock.currentTimeMillis;
-        const answers = MirrorAnswers.of({ get: () => Effect.succeed(Option.some({ body: { id: "stored" }, readAt, epoch: 0, attribution: { author: null } })), update: () => Effect.void });
+        const answers = MirrorAnswers.of({ get: () => Effect.succeed(Option.some({ digest: "d", body: { id: "stored" }, readAt, epoch: 0, attribution: { author: null } })), update: () => Effect.void });
         const { bound, pause } = pausedAt(() => false);
         const dispatcher = yield* makeDispatcher<Tools>(
           journal,
           settingsOf(limitsOf(), always),
           {
             message_send: writeBinding,
-            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) } },
+            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", digest: "d", key: () => "c", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) } },
           },
           bound,
         ).pipe(Effect.provideService(ExecutorLease, lease.service), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
@@ -2789,13 +2789,13 @@ describe("a reply that never comes", () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
         const origin = makeOrigin(failingAt("conversation.read"));
-        const answers = MirrorAnswers.of({ get: () => Effect.succeedSome({ body: { id: "stored" }, readAt: start, epoch: 0, attribution: { author: null } }), update: () => Effect.void });
+        const answers = MirrorAnswers.of({ get: () => Effect.succeedSome({ digest: "d", body: { id: "stored" }, readAt: start, epoch: 0, attribution: { author: null } }), update: () => Effect.void });
         const dispatcher = yield* makeDispatcher<Tools>(
           journal,
           settingsOf(limitsOf(), always),
           {
             message_send: writeBinding,
-            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) } },
+            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", digest: "d", key: () => "c", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) } },
           },
           session,
         ).pipe(Effect.provideService(ExecutorLease, fixedLease(origin.executor)), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
