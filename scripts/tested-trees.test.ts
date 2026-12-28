@@ -27,7 +27,7 @@ const found = async (...runs: readonly Run[]) => {
       jobs: packageJobs,
       now,
       get: async (url) => {
-        const status = /^repos\/ownmcp\/ownmcp\/actions\/workflows\/release\.yml\/runs\?event=pull_request&status=(success|failure)&created=%3E%3D2026-12-22T14:00:00Z&per_page=100$/u.exec(url)?.[1];
+        const status = /^repos\/ownmcp\/ownmcp\/actions\/workflows\/release\.yml\/runs\?event=pull_request&status=(success|failure|cancelled)&created=%3E%3D2026-12-22T14:00:00Z&per_page=100$/u.exec(url)?.[1];
         if (status !== undefined) {
           const listed = runs.flatMap(({ branch = "train/2026-12-24-1", repository = repo, tree: tested = tree, conclusion = "success" }, id) => conclusion !== status ? [] : ({ id, event: "pull_request", conclusion, head_sha: `head ${id}`, head_branch: branch, head_repository: { full_name: repository }, head_commit: { id: "a", tree_id: tested } }));
           return { body: { total_count: listed.length, workflow_runs: listed }, next: undefined };
