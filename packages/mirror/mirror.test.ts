@@ -494,6 +494,20 @@ describe("a row of a list beside an answer of one read", () => {
     });
   });
 
+  test("an answer at the revision of the listed row leaves that row as it is", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+          yield* mirror.put(listed);
+          const written = yield* mirror.put({ ...answered, readAt: listed.readAt, revision: listed.revision, digest: "one" });
+          return { written, rows: yield* sql`SELECT class, body, digest FROM entity WHERE id = 'm1'` };
+        }),
+      );
+      expect(outcome).toEqual({ written: "discarded", rows: [{ class: "log", body: "listed body", digest: null }] });
+    });
+  });
+
   test.each([
     ["at a later read", 20, listed.body],
     ["at the same read time with an equal body", 10, answered.body],

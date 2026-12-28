@@ -138,13 +138,19 @@ describe("answerDigest", () => {
     ["the order of form fields", posting({ kind: "form", fields: { english: "en", german: "de" } }), posting({ kind: "form", fields: { german: "de", english: "en" } })],
     ["the order of JSON members", posting({ kind: "json", value: { $type: "localized", Language: "en" } }), posting({ kind: "json", value: { Language: "en", $type: "localized" } })],
     ["the order of tuple members", requesting({ query: [{ name: "variables", tuple: { count: "20", locale: "en" } }] }), requesting({ query: [{ name: "variables", tuple: { locale: "en", count: "20" } }] })],
+    ["the name of a tuple", requesting({ query: [{ name: "variables", tuple: { locale: "en" } }] }), requesting({ query: [{ name: "features", tuple: { locale: "en" } }] })],
     ["the projection", projecting(titled), projecting({ ...titled, title: "#/conversation/messages/0/text" })],
   ])("changes for a read that differs in %s", (_, first, second) => {
     expect(digestWith(second)).not.toBe(digestWith(first));
   });
 
-  test("changes with a derived value that its request sends", () => {
-    expect(digestWith(proving, deriving({ proof: { ...raw, transform: "unquote" } }))).not.toBe(digestWith(proving, deriving({ proof: raw })));
+  test.each<[string, string, Node]>([
+    ["transform of a derived value", site, { ...raw, transform: "unquote" }],
+    ["cookie of a derived value", site, { ...raw, cookie: "other" }],
+    ["cookie of a derived value on an origin with a slash at its end", `${site}/`, { ...raw, cookie: "other" }],
+  ])("changes with the %s that its request sends", (_, origin, second) => {
+    const sending = (proof: Node) => digestWith(proving, reading({ origin }), deriving({ proof }));
+    expect(sending(second)).not.toBe(sending(raw));
   });
 });
 
