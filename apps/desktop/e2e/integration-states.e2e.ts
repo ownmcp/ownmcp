@@ -166,7 +166,7 @@ test("a site that is neither switched off nor behind a failed check is not avail
   await press("Try again").click();
   await answer(page, told({ ...xEntry, version: "1.0.0" }), both);
   await expect(dialog).toHaveAccessibleName("Opening X");
-  expect(await starts()).toEqual([{ integration: "x" }]);
+  await expect.poll(starts).toEqual([{ integration: "x" }]);
 });
 
 test("an account whose site is neither switched off nor behind a failed check is not available", async ({ page }) => {
@@ -257,7 +257,7 @@ test("a sign-in that found no site goes on after Try again", async ({ page }) =>
   await expect(note).toHaveText("Checking now");
   await answer(page, told({ ...xEntry, version: "1.0.0" }), both);
   await expect(dialog).toHaveAccessibleName("Opening X");
-  expect(await starts()).toEqual([{ integration: "x" }, { integration: "x" }]);
+  await expect.poll(starts).toEqual([{ integration: "x" }, { integration: "x" }]);
 });
 
 test("Check now tells that a site is still off, and shows Connect once it is back", async ({ page }) => {
