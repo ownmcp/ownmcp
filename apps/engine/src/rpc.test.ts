@@ -102,6 +102,8 @@ const engine = Effect.gen(function* () {
     "storage check": () => Effect.succeed({ stores: [] }),
     "storage reclaim": ({ selections }) => Effect.succeed({ completed: selections, remaining: [], skipped: [], capacity: { destination: null, available: 0 } }),
     "storage renew": () => Effect.succeed({ renewed: null, missing: [], usedLimits: [] }),
+    "tailscale show": () => Effect.succeed({ on: false, state: "off", captive: "unchecked" }),
+    "tailscale route": ({ on }) => Effect.succeed({ on, state: "off", captive: "unchecked" }),
   });
   return { handlers: Layer.merge(handlers, layerRunningWrites), asked: () => asked, writes: Ref.get(writes), settings: Ref.get(settings), writing: Deferred.await(writing), release: Deferred.succeed(release, undefined) };
 });

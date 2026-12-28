@@ -122,6 +122,8 @@ describe("the audience of each action", () => {
       "storage check": owner,
       "storage reclaim": desktop,
       "storage renew": owner,
+      "tailscale show": owner,
+      "tailscale route": owner,
     });
   });
 
@@ -131,6 +133,6 @@ describe("the audience of each action", () => {
   });
 
   test("F9: the command line holds a command for every action outside catalog list and catalog call", () => {
-    expect(actionCommands(actions, () => Effect.void).map(({ name }) => name)).toEqual(["schema", "status", "settings", "client", "account", "capture", "integration", "attempt", "tool", "schedule", "limit", "activity", "storage"]);
+    expect(actionCommands(actions, () => Effect.void).map(({ name }) => name)).toEqual(["schema", "status", "settings", "client", "account", "capture", "integration", "attempt", "tool", "schedule", "limit", "activity", "storage", "tailscale"]);
   });
 });

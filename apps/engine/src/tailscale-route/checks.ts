@@ -53,6 +53,7 @@ export const checkedAt =
       if (!isLoopback(request.peerAddress)) return empty(403);
       const url = below(place.prefix, request.url);
       if (url === undefined) return empty(404);
+      if (request.headers["tailscale-funnel-request"] !== undefined) return empty(403);
       const { host, origin } = request.headers;
       if (host !== place.host || (origin !== undefined && origin !== originOf(place))) return empty(403);
       return yield* Effect.provideService(route, HttpServerRequest.HttpServerRequest, request.modify({ url }));

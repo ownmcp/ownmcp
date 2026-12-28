@@ -15415,6 +15415,289 @@
         ],
         "additionalProperties": false
       }
+    },
+    "tailscale show": {
+      "effect": "read",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "off",
+              "off_unsaved",
+              "unmeasured",
+              "needs_app",
+              "not_installed",
+              "not_running",
+              "signed_out",
+              "needs_approval",
+              "tagged",
+              "incomplete",
+              "https_off",
+              "no_permission",
+              "port_taken",
+              "funnel_on",
+              "starting",
+              "ready",
+              "stopping",
+              "unreachable",
+              "connection_unavailable",
+              "sign_ins_pending",
+              "sign_ins_unavailable",
+              "withdrawal_unverified"
+            ]
+          },
+          "next": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "observation": {
+            "type": "object",
+            "properties": {
+              "task": {
+                "type": "string",
+                "enum": [
+                  "tailscale route"
+                ]
+              },
+              "route": {
+                "type": "string",
+                "enum": [
+                  "private_network"
+                ]
+              },
+              "destination": {
+                "type": "string",
+                "enum": [
+                  "Tailscale HTTPS on this device"
+                ]
+              },
+              "phase": {
+                "type": "string",
+                "enum": [
+                  "status",
+                  "mapping",
+                  "instance",
+                  "sign_ins",
+                  "ready",
+                  "withdrawal"
+                ]
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "off_unsaved",
+                  "unmeasured",
+                  "needs_app",
+                  "not_installed",
+                  "not_running",
+                  "signed_out",
+                  "needs_approval",
+                  "tagged",
+                  "incomplete",
+                  "https_off",
+                  "no_permission",
+                  "port_taken",
+                  "funnel_on",
+                  "starting",
+                  "ready",
+                  "stopping",
+                  "unreachable",
+                  "connection_unavailable",
+                  "sign_ins_pending",
+                  "sign_ins_unavailable",
+                  "withdrawal_unverified",
+                  "withdrawn"
+                ]
+              },
+              "at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "task",
+              "route",
+              "destination",
+              "phase",
+              "outcome",
+              "at"
+            ],
+            "additionalProperties": false
+          },
+          "captive": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "unchecked"
+            ]
+          }
+        },
+        "required": [
+          "on",
+          "state",
+          "captive"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "tailscale route": {
+      "effect": "write",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "off",
+              "off_unsaved",
+              "unmeasured",
+              "needs_app",
+              "not_installed",
+              "not_running",
+              "signed_out",
+              "needs_approval",
+              "tagged",
+              "incomplete",
+              "https_off",
+              "no_permission",
+              "port_taken",
+              "funnel_on",
+              "starting",
+              "ready",
+              "stopping",
+              "unreachable",
+              "connection_unavailable",
+              "sign_ins_pending",
+              "sign_ins_unavailable",
+              "withdrawal_unverified"
+            ]
+          },
+          "next": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "observation": {
+            "type": "object",
+            "properties": {
+              "task": {
+                "type": "string",
+                "enum": [
+                  "tailscale route"
+                ]
+              },
+              "route": {
+                "type": "string",
+                "enum": [
+                  "private_network"
+                ]
+              },
+              "destination": {
+                "type": "string",
+                "enum": [
+                  "Tailscale HTTPS on this device"
+                ]
+              },
+              "phase": {
+                "type": "string",
+                "enum": [
+                  "status",
+                  "mapping",
+                  "instance",
+                  "sign_ins",
+                  "ready",
+                  "withdrawal"
+                ]
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "off_unsaved",
+                  "unmeasured",
+                  "needs_app",
+                  "not_installed",
+                  "not_running",
+                  "signed_out",
+                  "needs_approval",
+                  "tagged",
+                  "incomplete",
+                  "https_off",
+                  "no_permission",
+                  "port_taken",
+                  "funnel_on",
+                  "starting",
+                  "ready",
+                  "stopping",
+                  "unreachable",
+                  "connection_unavailable",
+                  "sign_ins_pending",
+                  "sign_ins_unavailable",
+                  "withdrawal_unverified",
+                  "withdrawn"
+                ]
+              },
+              "at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "task",
+              "route",
+              "destination",
+              "phase",
+              "outcome",
+              "at"
+            ],
+            "additionalProperties": false
+          },
+          "captive": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "unchecked"
+            ]
+          }
+        },
+        "required": [
+          "on",
+          "state",
+          "captive"
+        ],
+        "additionalProperties": false
+      }
     }
   }
 }
