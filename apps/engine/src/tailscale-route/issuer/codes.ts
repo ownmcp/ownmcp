@@ -14,12 +14,12 @@ export const Bindings = Schema.fromJsonString(Proof);
 
 export type Code = { readonly registration: Registration; readonly generation: number; readonly family: string | undefined; readonly proof: Proof; readonly until: number };
 
-export type Codes = { readonly issue: (code: Omit<Code, "until">) => Effect.Effect<string>; readonly find: (code: string) => Option.Option<Code> };
+export type Codes = { readonly issue: (code: Omit<Code, "until">, random: Random) => Effect.Effect<string>; readonly find: (code: string) => Option.Option<Code> };
 
-export const makeCodes = (random: Random): Codes => {
+export const makeCodes = (): Codes => {
   const held = new Map<string, Code>();
   return {
-    issue: (code) =>
+    issue: (code, random) =>
       Effect.gen(function* () {
         const [secret, now] = [yield* secretFrom(random), yield* Clock.currentTimeMillis];
         for (const [digest, { until }] of held) if (until <= now) held.delete(digest);

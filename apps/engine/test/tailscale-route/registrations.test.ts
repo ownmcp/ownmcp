@@ -116,7 +116,7 @@ describe("a change of the rights beside a call that is handed off", () => {
     const bearer = Option.getOrThrow(await run(issuer.verify(accessOf("A"))));
     const { answer, release } = await handoff(callerOf("A"));
     const removed = await within(run(held.remove(registrations.A)));
-    expect({ name: removed.name, current: issuer.isCurrent(bearer), passes: await passes(accessOf("A")), heard, stdio: await within(writes(actingAs("default"))) }).toEqual({ name: nameOf("A"), current: false, passes: false, heard: [{ registration: registrations.A, ended: "registration" }], stdio: "allowed" });
+    expect({ name: removed.name, standing: issuer.standingOf(bearer), passes: await passes(accessOf("A")), heard, stdio: await within(writes(actingAs("default"))) }).toEqual({ name: nameOf("A"), standing: "ended", passes: false, heard: [{ registration: registrations.A, ended: "registration" }], stdio: "allowed" });
     release();
     await within(answer);
     expect(await writes(callerOf("A"))).toBe("Unlisted");
@@ -129,9 +129,9 @@ test("while a change of one registration is read back, the bearer of another is 
   await signIn("B");
   const bearer = Option.getOrThrow(await run(issuer.verify(accessOf("B"))));
   const seen: unknown[] = [];
-  look = () => void seen.push({ current: issuer.isCurrent(bearer), grant: Effect.runSync(held.grant(registrations.B)) });
+  look = () => void seen.push({ standing: issuer.standingOf(bearer), grant: Effect.runSync(held.grant(registrations.B)) });
   await run(issuer.close(registrations.A));
-  expect({ seen, closed: await passes(accessOf("A")) }).toEqual({ seen: [{ current: true, grant: freshGrant(tailscale(registrations.B)) }], closed: false });
+  expect({ seen, closed: await passes(accessOf("A")) }).toEqual({ seen: [{ standing: "current", grant: freshGrant(tailscale(registrations.B)) }], closed: false });
 });
 
 describe("the rights of a registration", () => {
@@ -197,6 +197,17 @@ describe("the rights of a registration", () => {
     await run(issuer.bind({ ...binding, login: "secret-other@example.com" }));
     const refused = Result.isFailure(await run(Effect.result(held.setRecording(registrations.A, true))));
     expect({ grant: await run(held.grant(registrations.A)), access: Result.isFailure(await run(Effect.result(held.access(registrations.A)))), refused, writes: await writes(callerOf("A")) }).toEqual({ grant: closedGrant(tailscale(registrations.A)), access: true, refused: true, writes: "Unlisted" });
+  });
+
+  test("the grant of every registration is closed while a changed owner is not compared", async () => {
+    let lose: CommitFailure | undefined;
+    const { held, run, bind, writes } = await engineAt({ commit: () => lose });
+    lose = "before";
+    await expect(bind({ ...binding, node: "secret-other-node" })).rejects.toThrow();
+    const during = { grant: await run(held.grant(registrations.A)), writes: await writes(callerOf("A")) };
+    lose = undefined;
+    await bind();
+    expect({ during, writes: await writes(callerOf("A")) }).toEqual({ during: { grant: closedGrant(tailscale(registrations.A)), writes: "Unlisted" }, writes: "allowed" });
   });
 
   for (const action of ["a switch", "a grant change", "a removal"] as const)

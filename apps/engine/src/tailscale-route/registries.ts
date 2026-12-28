@@ -6,12 +6,14 @@ import { readBody, unauthorized, unavailable } from "./checks.ts";
 
 export type Bearer = { readonly registration: Registration; readonly family: string; readonly generation: number; readonly token: string; readonly expiresAt: number };
 
-export type Ending = { readonly grace: Duration.Input; readonly cut: Effect.Effect<void>; readonly refusals: Duration.Input };
+export type Standing = "current" | "ended" | "unknown";
+
+export type Ending = { readonly grace: Duration.Input; readonly refusals: Duration.Input };
 
 export type Options = {
   readonly origin: string;
-  readonly frontOf: (registration: Registration) => Effect.Effect<Front>;
-  readonly isCurrent: (bearer: Bearer) => boolean;
+  readonly frontOf: (registration: Registration, cut: Effect.Effect<void>) => Effect.Effect<Front, never, Scope.Scope>;
+  readonly standingOf: (bearer: Bearer) => Standing;
   readonly bodyWithin: Duration.Input;
 };
 
@@ -21,8 +23,9 @@ export type Registries = {
   readonly answer: (request: HttpServerRequest.HttpServerRequest, bearer: Bearer) => Answer;
   readonly registrations: () => ReadonlyArray<Registration>;
   readonly endListens: (registration: Registration) => Effect.Effect<void>;
-  readonly end: (registration: Registration, ending: Ending) => Effect.Effect<void>;
-  readonly close: Effect.Effect<void>;
+  readonly end: (registration: Registration, ending: Ending) => Effect.Effect<Effect.Effect<void>>;
+  readonly refuse: Effect.Effect<void>;
+  readonly close: (ending: Ending) => Effect.Effect<void>;
 };
 
 type Signal = Deferred.Deferred<void>;
@@ -35,6 +38,7 @@ type Registry = {
   readonly face: Deferred.Deferred<HttpFace>;
   readonly places: Semaphore.Semaphore;
   readonly requests: Set<Request>;
+  readonly cut: Signal;
   readonly closing: Signal;
   readonly closed: Signal;
 };
@@ -43,7 +47,7 @@ export const maxOpenListens = 100;
 
 const silentWithin = "500 millis";
 
-const atOnce: Ending = { grace: 0, cut: Effect.void, refusals: 0 };
+export const atOnce: Ending = { grace: 0, refusals: 0 };
 
 const fire = (signal: Signal) => void Deferred.doneUnsafe(signal, Exit.void);
 
@@ -64,14 +68,14 @@ const endedBy = (response: HttpServerResponse.HttpServerResponse, end: Signal) =
     ? HttpServerResponse.stream(Stream.interruptWhen(response.body.stream, Deferred.await(end)), { status: response.status, headers: response.headers, contentType: response.body.contentType })
     : response;
 
-export const makeRegistries = ({ origin, frontOf, isCurrent, bodyWithin }: Options): Effect.Effect<Registries, never, Scope.Scope> =>
+export const makeRegistries = ({ origin, frontOf, standingOf, bodyWithin }: Options): Effect.Effect<Registries, never, Scope.Scope> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<never>();
     const held = new Set<Registry>();
-    let stopped = false;
+    const refusing: Signal = Deferred.makeUnsafe();
 
-    const built = ({ registration, scope }: Registry) =>
-      Effect.flatMap(frontOf(registration), (front) => openHttp(front, [origin])).pipe(Effect.updateContext((_: Context.Context<never>) => Context.add(context, Scope.Scope, scope)));
+    const built = ({ registration, scope, cut }: Registry) =>
+      Effect.flatMap(frontOf(registration, Deferred.await(cut)), (front) => openHttp(front, [origin])).pipe(Effect.updateContext((_: Context.Context<never>) => Context.add(context, Scope.Scope, scope)));
 
     const started = (registration: Registration) =>
       Effect.gen(function* () {
@@ -81,6 +85,7 @@ export const makeRegistries = ({ origin, frontOf, isCurrent, bodyWithin }: Optio
           face: Deferred.makeUnsafe(),
           places: Semaphore.makeUnsafe(maxOpenRequests),
           requests: new Set(),
+          cut: Deferred.makeUnsafe(),
           closing: Deferred.makeUnsafe(),
           closed: Deferred.makeUnsafe(),
         };
@@ -92,13 +97,13 @@ export const makeRegistries = ({ origin, frontOf, isCurrent, bodyWithin }: Optio
 
     const registries = yield* RcMap.make({ lookup: started, idleTimeToLive: "Infinity" });
 
-    const steps = (registry: Registry, { grace, cut, refusals }: Ending) =>
+    const steps = (registry: Registry, { grace, refusals }: Ending) =>
       Effect.gen(function* () {
-        const { requests, scope, closed } = registry;
+        const { requests, scope, cut, closed } = registry;
         for (const { listenEnd } of requests) if (listenEnd !== undefined) fire(listenEnd);
         const calls = [...requests].filter(({ listenEnd }) => listenEnd === undefined);
         const inTime = yield* Effect.timeoutOption(doneOf(calls), grace);
-        if (Option.isNone(inTime)) yield* Effect.exit(cut);
+        if (Option.isNone(inTime)) fire(cut);
         yield* Effect.timeoutOption(doneOf([...requests]), refusals);
         yield* closeRequests(requests);
         yield* Scope.close(scope, Exit.void);
@@ -116,7 +121,7 @@ export const makeRegistries = ({ origin, frontOf, isCurrent, bodyWithin }: Optio
     const heldOf = (registration: Registration) => [...held].filter((registry) => isSame(registry.registration, registration));
 
     const endAll = (registries: ReadonlyArray<Registry>, ending: Ending) =>
-      Effect.andThen(
+      Effect.as(
         Effect.forEach(registries, (registry) => closing(registry, ending), { discard: true }),
         Effect.forEach(registries, ({ closed }) => Deferred.await(closed), { concurrency: "unbounded", discard: true }),
       );
@@ -149,10 +154,10 @@ export const makeRegistries = ({ origin, frontOf, isCurrent, bodyWithin }: Optio
     const answer = (request: HttpServerRequest.HttpServerRequest, bearer: Bearer): Answer =>
       Effect.gen(function* () {
         const scope = yield* Scope.fork(yield* Effect.scope);
-        const lost = Effect.sync(() => (isCurrent(bearer) ? unavailable : unauthorized(origin, "invalid_token")));
+        const lost = Effect.sync(() => (standingOf(bearer) === "ended" ? unauthorized(origin, "invalid_token") : unavailable));
         const { issuer, clientId } = bearer.registration;
         const taken = yield* Effect.suspend(() =>
-          !stopped && isCurrent(bearer)
+          !isFired(refusing) && standingOf(bearer) === "current"
             ? Effect.flatMap(Scope.provide(RcMap.get(registries, { issuer, clientId }), scope), (registry) => Effect.map(entered(registry, request, scope), (own) => Option.some({ registry, own })))
             : Effect.succeedNone,
         ).pipe(inOneStep);
@@ -163,13 +168,13 @@ export const makeRegistries = ({ origin, frontOf, isCurrent, bodyWithin }: Optio
           if (own.listenEnd === undefined) yield* Scope.provide(place(registry), scope);
           return { face, refusal: yield* readBody(request, bodyWithin) };
         });
-        const left = Effect.raceFirst(Deferred.await(registry.closing), own.listenEnd === undefined ? Effect.never : Deferred.await(own.listenEnd));
+        const left = Effect.raceAllFirst([refusing, registry.closing, ...(own.listenEnd === undefined ? [] : [own.listenEnd])].map(Deferred.await));
         const reached = yield* Effect.raceFirst(Effect.asSome(ready), Effect.as(left, Option.none()));
         if (Option.isNone(reached)) return yield* lost;
         const { face, refusal } = reached.value;
         if (Option.isSome(refusal)) return refusal.value;
         const admitted = yield* Effect.sync(() => {
-          own.admitted = !isFired(registry.closing) && !isFired(own.listenEnd) && isCurrent(bearer);
+          own.admitted = ![refusing, registry.closing, own.listenEnd].some(isFired) && standingOf(bearer) === "current";
           return own.admitted;
         });
         if (!admitted) return yield* lost;
@@ -189,9 +194,14 @@ export const makeRegistries = ({ origin, frontOf, isCurrent, bodyWithin }: Optio
           ),
         ),
       end: (registration, ending) => Effect.suspend(() => endAll(heldOf(registration), ending)),
-      close: Effect.suspend(() => {
-        stopped = true;
-        return endAll([...held], atOnce);
+      refuse: Effect.suspend(() => {
+        fire(refusing);
+        return Effect.forEach([...held].flatMap((registry) => [...registry.requests].map((request) => ({ registry, request }))), ({ registry, request }) => endListen(registry, request), { discard: true });
       }),
+      close: (ending) =>
+        Effect.suspend(() => {
+          fire(refusing);
+          return Effect.flatten(endAll([...held], ending));
+        }),
     };
   });

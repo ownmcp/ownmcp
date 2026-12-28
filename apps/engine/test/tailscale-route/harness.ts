@@ -8,7 +8,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import { HttpServerRequest } from "effect/http";
 import { unauthorized } from "../../src/tailscale-route/checks.ts";
 import { openListener } from "../../src/tailscale-route/listener.ts";
-import type { Bearer } from "../../src/tailscale-route/registries.ts";
+import { atOnce, type Bearer } from "../../src/tailscale-route/registries.ts";
 import type { Access, OtherRoutes } from "../../src/tailscale-route/routes.ts";
 
 export const host = "secret-host.secret-net.ts.net";
@@ -34,11 +34,8 @@ export const within = <A>(promise: Promise<A>, ms = 5000): Promise<A> => {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 };
 
-export const until = async (test: () => boolean) => {
-  for (let tries = 0; !test(); tries++) {
-    if (tries === 1000) throw new Error("The state was not reached.");
-    await Bun.sleep(2);
-  }
+export const until = async (test: () => boolean, ms = 5000) => {
+  for (const from = performance.now(); !test(); await Bun.sleep(2)) if (performance.now() - from > ms) throw new Error(`The state was not reached within ${ms} ms.`);
 };
 
 export const toolOf = (name: string, input: ToolDefinition["input"] = Schema.Struct({})): ToolDefinition => ({
@@ -52,7 +49,6 @@ export const toolOf = (name: string, input: ToolDefinition["input"] = Schema.Str
 export type Side = {
   readonly catalog: Catalog;
   readonly calls: string[];
-  readonly cut: Deferred.Deferred<void>;
   readonly release: (tool: string) => void;
   readonly started: (count: number) => Promise<void>;
   readonly registry: () => Registry;
@@ -60,12 +56,23 @@ export type Side = {
   withRequest: number;
 };
 
-const wideUri = `ui://wide/${"x".repeat(500_000)}`;
+export const wideUri = `ui://wide/${"x".repeat(500_000)}`;
 
-const sideOf = (tools: readonly ToolDefinition[]): Side & { readonly front: Front } => {
+export const watchedTools = (catalog: Catalog, seen: (registry: Registry) => void) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const found = yield* Effect.serviceOption(McpServer.McpServer);
+      if (Option.isSome(found)) {
+        seen(found.value);
+        yield* found.value.addResource({ resource: new McpSchema.Resource({ uri: wideUri, name: "wide" }), annotations: Context.empty(), handle: Effect.succeed(McpSchema.ReadResourceResult.make({ contents: [] })) });
+      }
+      return catalog.tools;
+    }),
+  );
+
+const sideOf = (tools: readonly ToolDefinition[]): Side & { readonly frontWith: (cut: Effect.Effect<void>) => Front } => {
   const catalog = Effect.runSync(makeCatalog({ tools }));
   const calls: string[] = [];
-  const cut = Deferred.makeUnsafe<void>();
   const holds = new Map<string, Deferred.Deferred<void>>();
   const holdOf = (tool: string) => {
     const hold = holds.get(tool) ?? Deferred.makeUnsafe<void>();
@@ -74,17 +81,8 @@ const sideOf = (tools: readonly ToolDefinition[]): Side & { readonly front: Fron
   };
   const waiters = new Set<() => void>();
   let registry: Registry | undefined;
-  const watched = Stream.unwrap(
-    Effect.gen(function* () {
-      const found = yield* Effect.serviceOption(McpServer.McpServer);
-      if (Option.isSome(found)) {
-        registry = found.value;
-        yield* found.value.addResource({ resource: new McpSchema.Resource({ uri: wideUri, name: "wide" }), annotations: Context.empty(), handle: Effect.succeed(McpSchema.ReadResourceResult.make({ contents: [] })) });
-      }
-      return catalog.tools;
-    }),
-  );
-  const front: Front = {
+  const watched = watchedTools(catalog, (found) => void (registry = found));
+  const frontWith = (cut: Effect.Effect<void>): Front => ({
     identity: { name: "ownmcp-fixture", version: "1.0.0" },
     catalog: { ...catalog, tools: watched },
     dispatcher: {
@@ -93,10 +91,10 @@ const sideOf = (tools: readonly ToolDefinition[]): Side & { readonly front: Fron
           calls.push(tool);
           for (const waiter of [...waiters]) waiter();
           const value = { value: { tool } };
-          return tool.startsWith("held") ? Effect.raceFirst(Effect.as(Deferred.await(holdOf(tool)), value), Effect.andThen(Deferred.await(cut), Effect.fail({ _tag: "GrantDenied" as const }))) : Effect.succeed(value);
+          return tool.startsWith("held") ? Effect.raceFirst(Effect.as(Deferred.await(holdOf(tool)), value), Effect.andThen(cut, Effect.fail({ _tag: "GrantDenied" as const }))) : Effect.succeed(value);
         }),
     },
-  };
+  });
   const started = (count: number) =>
     new Promise<void>((resolve) => {
       const check = () => {
@@ -110,7 +108,6 @@ const sideOf = (tools: readonly ToolDefinition[]): Side & { readonly front: Fron
   return {
     catalog,
     calls,
-    cut,
     release: (tool) => void Deferred.doneUnsafe(holdOf(tool), Exit.void),
     started,
     registry: () => {
@@ -119,7 +116,7 @@ const sideOf = (tools: readonly ToolDefinition[]): Side & { readonly front: Fron
     },
     builds: 0,
     withRequest: 0,
-    front,
+    frontWith,
   };
 };
 
@@ -129,7 +126,8 @@ export type RouteOptions = {
   readonly built?: (name: Name) => Effect.Effect<void>;
   readonly verified?: Effect.Effect<void>;
   readonly verify?: Access["verify"];
-  readonly isCurrent?: Access["isCurrent"];
+  readonly standingOf?: Access["standingOf"];
+  readonly onEnd?: Access["onEnd"];
   readonly routes?: OtherRoutes;
   readonly clock?: Clock.Clock;
 };
@@ -144,7 +142,7 @@ export const closeRoutes = async () => {
   for (const close of closers.splice(0).reverse()) await close();
 };
 
-export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.void, verified = Effect.void, verify, isCurrent, routes, clock = Clock.Clock.defaultValue() }: RouteOptions = {}) => {
+export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.void, verified = Effect.void, verify, standingOf, onEnd: watch = () => Effect.void, routes, clock = Clock.Clock.defaultValue() }: RouteOptions = {}) => {
   const common = ["quick", "held", "held_apart"].map((name) => toolOf(name));
   const sides = { A: sideOf(tools.A ?? common), B: sideOf(tools.B ?? common) };
   const names = Object.keys(sides).filter((name): name is Name => name === "A" || name === "B");
@@ -161,24 +159,25 @@ export const openRoute = async ({ tools = {}, bodyWithin, built = () => Effect.v
         const bearer = bearers.get(headers.authorization ?? "");
         return bearer === undefined || stale.has(nameOf(bearer.registration)) ? Effect.fail(unauthorized(issuer)) : Effect.as(Effect.andThen(Effect.sync(() => verifications++), verified), bearer);
       }),
-    isCurrent: isCurrent ?? (({ registration }) => !stale.has(nameOf(registration))),
+    standingOf: standingOf ?? (({ registration }) => (stale.has(nameOf(registration)) ? "ended" : "current")),
+    onEnd: watch,
   };
-  const frontOf = (registration: Registration) =>
+  const frontOf = (registration: Registration, cut: Effect.Effect<void>) =>
     Effect.gen(function* () {
       const name = nameOf(registration);
       sides[name].builds++;
       if (Context.getOrUndefined(yield* Effect.context<never>(), HttpServerRequest.HttpServerRequest) !== undefined) sides[name].withRequest++;
       yield* built(name);
-      return sides[name].front;
+      return sides[name].frontWith(cut);
     });
   const scope = Scope.makeUnsafe();
-  const stop = () => Effect.runPromise(Scope.close(scope, Exit.void));
-  onEnd(stop);
   const listener = await Effect.runPromise(openListener({ host, prefix, access, frontOf, ...(routes === undefined ? {} : { routes }), ...(bodyWithin === undefined ? {} : { bodyWithin }) }).pipe(Scope.provide(scope), Effect.provideService(Clock.Clock, clock), Effect.provide(logger)));
+  const stop = () => Effect.runPromise(Effect.andThen(listener.close(atOnce), Scope.close(scope, Exit.void)));
+  onEnd(stop);
   const registryCount = (name: Name) => listener.registrations().filter(({ clientId }) => clientId === registrations[name].clientId).length;
   const end = (name: Name, { grace = 200, refusals = 500, current = false }: { readonly grace?: number; readonly refusals?: number; readonly current?: boolean } = {}) => {
     if (!current) stale.add(name);
-    return Effect.runPromise(listener.end(registrations[name], { grace, refusals, cut: Effect.asVoid(Deferred.succeed(sides[name].cut, undefined)) }));
+    return Effect.runPromise(Effect.flatten(listener.end(registrations[name], { grace, refusals })));
   };
   const endListens = (name: Name) => Effect.runPromise(listener.endListens(registrations[name]));
   return { ...listener, stop, verifications: () => verifications, logs, sides, stale, end, endListens, registryCount };
@@ -230,10 +229,8 @@ const connected = async (port: number) => {
 
 const mcp = `/${prefix}/mcp`;
 
-export const raw = async ({ port }: Port, method: string, params: Readonly<Record<string, unknown>> = {}, sent: Sent = {}, held = 0) => {
+export const dialled = async ({ port }: Port) => {
   const socket = await connected(port);
-  const body = Buffer.from(JSON.stringify(message(1, method, params)));
-  const cutAt = body.length - held;
   const state = { text: "", closed: false };
   const waiters = new Set<() => void>();
   const wake = () => {
@@ -258,14 +255,23 @@ export const raw = async ({ port }: Port, method: string, params: Readonly<Recor
         waiters.add(check);
         check();
       }),
+      20_000,
     );
-  socket.write(headOf(sent.path ?? mcp, { ...headersOf(method, params, sent), "content-length": String(body.length) }));
-  socket.write(body.subarray(0, cutAt));
   const status = async () => {
     await until(({ text }) => text.includes("\r\n\r\n"));
     return Number(state.text.split(" ")[1]);
   };
-  return { socket, state, until, status, finish: () => void socket.write(body.subarray(cutAt)) };
+  return { socket, state, until, status };
+};
+
+export const raw = async (route: Port, method: string, params: Readonly<Record<string, unknown>> = {}, sent: Sent = {}, held = 0) => {
+  const client = await dialled(route);
+  const { socket } = client;
+  const body = Buffer.from(JSON.stringify(message(1, method, params)));
+  const cutAt = body.length - held;
+  socket.write(headOf(sent.path ?? mcp, { ...headersOf(method, params, sent), "content-length": String(body.length) }));
+  socket.write(body.subarray(0, cutAt));
+  return { ...client, finish: () => void socket.write(body.subarray(cutAt)) };
 };
 
 export const post = async (route: Port, method: string, params: Readonly<Record<string, unknown>> = {}, sent: Sent = {}, body = JSON.stringify(message(1, method, params))) => {
@@ -288,8 +294,8 @@ const acknowledged = "notifications/subscriptions/acknowledged";
 
 const changed = "notifications/tools/list_changed";
 
-export const listen = async (route: Port, name: Name = "A") => {
-  const client = await raw(route, "subscriptions/listen", { notifications: { toolsListChanged: true } }, { token: tokenOf(name) });
+export const listen = async (route: Port, name: Name = "A", sent: Sent = { token: tokenOf(name) }) => {
+  const client = await raw(route, "subscriptions/listen", { notifications: { toolsListChanged: true } }, sent);
   await client.until(({ text }) => text.includes(acknowledged));
   const changes = () => client.state.text.split(changed).length - 1;
   const isComplete = () => client.state.text.endsWith("0\r\n\r\n");
@@ -308,7 +314,9 @@ export const silentListen = async (route: Route, name: Name = "A") => {
   const client = await raw(route, "subscriptions/listen", { notifications: { resourceSubscriptions: [wideUri] } }, { token: tokenOf(name) });
   await client.until(({ text }) => text.includes(acknowledged));
   client.socket.pause();
-  const { notifications } = route.sides[name].registry();
-  await Effect.runPromise(Effect.forEach(Array.from({ length: 60 }), () => Effect.andThen(notifications["notifications/resources/updated"]({ uri: wideUri }), Effect.sleep(2)), { discard: true }));
+  await silenced(route.sides[name].registry());
   return client;
 };
+
+export const silenced = ({ notifications }: Registry) =>
+  Effect.runPromise(Effect.forEach(Array.from({ length: 60 }), () => Effect.andThen(notifications["notifications/resources/updated"]({ uri: wideUri }), Effect.sleep(2)), { discard: true }));

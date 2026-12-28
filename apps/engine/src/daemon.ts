@@ -8,6 +8,7 @@ import { checkGrant, type CurrentTool, grantDenied, listed, type Resource } from
 import { journalMigrations, markRenewed, renewalTable } from "@ownmcp/core/journal";
 import type { PublishedTool } from "@ownmcp/core/catalog";
 import { limitMigrations } from "@ownmcp/core/limit-store";
+import { classOf } from "@ownmcp/core/log";
 import { scheduleMigrations } from "@ownmcp/core/schedule-store";
 import { type Front, openConnection, refuseConnection, useInterval } from "@ownmcp/front/server";
 import { type Captures, makeCaptures } from "@ownmcp/mirror/capture";
@@ -23,6 +24,7 @@ import { create, type Migrations, open, StoreRefused } from "@ownmcp/mirror/stor
 import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { readPreface, type Routed } from "@ownmcp/protocol/interface";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
+import type { HttpServerError } from "effect/http";
 import type { Reactivity } from "effect/reactivity";
 import { deletionsAt } from "./account-erasers.ts";
 import { AccountRegistry } from "./accounts.ts";
@@ -32,12 +34,18 @@ import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { limitedConnection, limitedEngine } from "./log.ts";
 import { mirrorLayout } from "./mirror-layout.ts";
-import { actingAs, type Connection, Principal, Profiles, stdio, Stopping } from "./profiles.ts";
+import { grantOf, hasDesktopControl } from "./policy.ts";
+import { type Assistant, type Connection, Principal, Profiles, stdio, Stopping } from "./profiles.ts";
 import { settledAtOpening } from "./publication-rule.ts";
+import { Registrations } from "./registrations.ts";
 import { RpcSurface } from "./rpc.ts";
 import { makeStorage, type Storage } from "./storage.ts";
 import { closeGrace, type Duplex, type SessionHandle, SessionTransport } from "./session.ts";
+import type { IssuerStore } from "./tailscale-route/issuer/issuer.ts";
 import { issuerMigrations } from "./tailscale-route/issuer/migrations.ts";
+import type { Listener } from "./tailscale-route/listener.ts";
+import { atOnce, type Options as RegistryOptions } from "./tailscale-route/registries.ts";
+import { openRoute, type Route } from "./tailscale-route/route.ts";
 import type { Toolbox } from "./tools.ts";
 import { SupervisorChannel } from "./supervised.ts";
 import { Transport } from "./transport.ts";
@@ -46,6 +54,8 @@ import { version } from "./version.ts";
 const answersWithin = "4500 millis";
 
 const refusalsWithin = "500 millis";
+
+const closedWithin = "200 millis";
 
 export const Broken = Context.Reference<Effect.Effect<void>>("ownmcp/engine/Broken", { defaultValue: () => Effect.never });
 
@@ -282,6 +292,17 @@ const instructions =
 
 type Serve = (duplex: Duplex) => Effect.Effect<void>;
 
+type Served = {
+  readonly caller: Assistant;
+  readonly connection: Connection;
+  readonly switches: Stream.Stream<{ readonly desktopControl: boolean }>;
+  readonly grants: Stream.Stream<Grant>;
+  readonly used: (name: Option.Option<string>) => Effect.Effect<void>;
+  readonly answered: Effect.Effect<void>;
+  readonly cut: Effect.Effect<void>;
+  readonly onError: (error: Error) => void;
+};
+
 export type OwnInstallation = Effect.Effect<string, CatalogError>;
 
 const readAtStart = (installation: OwnInstallation) =>
@@ -291,9 +312,11 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
   Effect.gen(function* () {
     const { catalog, dispatcher, desktopControl, provider, reads } = yield* toolbox;
     const profiles = yield* Profiles;
+    const registrations = yield* Registrations;
     const accounts = yield* Accounts;
     const platform = yield* PlatformTools;
     const sessions = yield* SessionTransport;
+    const services = yield* Effect.context<ActionServices>();
     const front = { identity: { name: "ownmcp", version, instructions }, catalog };
     yield* Effect.logInfo(mirrorLine(yield* (yield* Mirror).current));
 
@@ -313,8 +336,8 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
       return known === undefined ? Effect.tap(withoutAccount(definition), (closed) => Effect.sync(() => closedVariants.set(definition, closed))) : Effect.succeed(known);
     };
 
-    const visibleTo = (profile: string) =>
-      Stream.zipLatestAll(catalog.tools, profiles.changes(profile), profiles.grants(stdio(profile)), accounts.changes).pipe(
+    const visibleTo = ({ switches, grants }: Served) =>
+      Stream.zipLatestAll(catalog.tools, switches, grants, accounts.changes).pipe(
         Stream.mapEffect(([tools, { desktopControl: on }, grant, resources]) =>
           Effect.flatMap(grantedTo(grant, Effect.succeed(resources)), (decision) =>
             Effect.map(
@@ -328,40 +351,71 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         ),
       );
 
-    const allowed = (profile: string) => (name: string) =>
-      desktopControl(name)
-        ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl))
-        : Effect.flatMap(profiles.grant(stdio(profile)), (grant) => Effect.map(grantedTo(grant), (decision) => decision.visible(name)));
+    const allowed = (caller: Assistant) => (name: string) =>
+      Effect.provideContext(desktopControl(name) ? hasDesktopControl(caller) : Effect.flatMap(grantOf(caller), (grant) => Effect.map(grantedTo(grant), (decision) => decision.visible(name))), services);
 
-    const untilCut = <A, E, R>(tool: string, work: Effect.Effect<A, E, R>) =>
-      Effect.raceFirst(work, Effect.andThen(Deferred.await(cutting), Effect.fail<ToolResultError>({ _tag: reads(tool) ? "EngineStopped" : "OutcomeUnknown" })));
+    const untilCut = <A, E, R>(tool: string, cut: Effect.Effect<void>, work: Effect.Effect<A, E, R>) => {
+      const refusedAt = (signal: Effect.Effect<void>, read: ToolResultError) => Effect.andThen(signal, Effect.fail<ToolResultError>(reads(tool) ? read : { _tag: "OutcomeUnknown" }));
+      return Effect.raceAllFirst([work, refusedAt(Deferred.await(cutting), { _tag: "EngineStopped" }), refusedAt(cut, grantDenied)]);
+    };
 
-    const answersOf = (profile: string) => {
+    const throttled = (answered: Effect.Effect<void>) => {
       let last: number | undefined;
       return Effect.suspend(() => {
         const at = Date.now();
         if (last !== undefined && at - last < useInterval) return Effect.void;
         last = at;
-        return profiles.answered(profile);
+        return answered;
       });
     };
 
-    const frontOf = (profile: string, connection: Connection, onError: (error: Error) => void): Front => {
-      const answered = answersOf(profile);
+    const frontOf = (served: Served): Front => {
+      const { caller, connection, cut, onError } = served;
+      const answered = throttled(served.answered);
       return {
         ...front,
         onError,
-        catalog: { ...catalog, tools: visibleTo(profile) },
+        catalog: { ...catalog, tools: visibleTo(served) },
         dispatcher: {
           dispatch: (call) => {
-            const work = Effect.tap(dispatcher.dispatch(call).pipe(Effect.provideService(Principal, actingAs(profile)), Effect.provideService(Stopping, Deferred.await(stopping))), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
-            return untilCut(call.tool, provider(call.tool) ? work : Effect.flatMap(Effect.forkDetach(connection.during(grantDenied)(work)), Fiber.join));
+            const work = Effect.tap(dispatcher.dispatch(call).pipe(Effect.provideService(Principal, caller), Effect.provideService(Stopping, Deferred.await(stopping))), ({ observation, attemptId }) => (observation === undefined && attemptId === undefined ? Effect.void : answered));
+            return untilCut(call.tool, cut, provider(call.tool) ? work : Effect.flatMap(Effect.forkDetach(connection.during(grantDenied)(work)), Fiber.join));
           },
         },
-        onClient: (name) => (Option.contains(name, ownTest) ? Effect.void : profiles.used(profile, name)),
-        visible: allowed(profile),
+        onClient: (name) => (Option.contains(name, ownTest) ? Effect.void : served.used(name)),
+        visible: allowed(caller),
       };
     };
+
+    const frontOfProfile = (profile: string, onError: Served["onError"]) =>
+      Effect.map(profiles.connectionOf(profile), (connection) =>
+        frontOf({
+          caller: { _tag: "Profile", profile },
+          connection,
+          switches: profiles.changes(profile),
+          grants: profiles.grants(stdio(profile)),
+          used: (name) => profiles.used(profile, name),
+          answered: profiles.answered(profile),
+          cut: Effect.never,
+          onError,
+        }),
+      );
+
+    const frontOfRegistration: RegistryOptions["frontOf"] = (registration, cut) =>
+      Effect.gen(function* () {
+        const lifetime = yield* Effect.scope;
+        const log = Effect.runForkWith(yield* Effect.context<never>());
+        return frontOf({
+          caller: { _tag: "Registration", ...registration },
+          connection: yield* registrations.connectionOf(registration),
+          switches: registrations.switches(registration),
+          grants: registrations.grants(registration),
+          used: () => registrations.note(registration, "used"),
+          answered: Effect.asVoid(Effect.forkIn(registrations.note(registration, "answered"), lifetime)),
+          cut,
+          onError: (error) => void log(Effect.logError(error)),
+        });
+      });
 
     const profileServed = ({ streams, endInput, forceEnd }: SessionHandle, profile: string, onError: (error: Error) => void) =>
       Effect.gen(function* () {
@@ -370,7 +424,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         if (held.value.disconnected === true) return yield* refuseConnection(streams, toRefusal({ _tag: "AssistantDisconnected" }));
         const disconnected = Stream.runHead(Stream.filter(profiles.changes(profile), (current) => current.disconnected === true));
         yield* Effect.forkScoped(Effect.andThen(disconnected, Effect.andThen(endInput, Effect.andThen(Effect.sleep(closeGrace), forceEnd))));
-        const { ended } = yield* openConnection(frontOf(profile, yield* profiles.connectionOf(profile), onError), streams);
+        const { ended } = yield* openConnection(yield* frontOfProfile(profile, onError), streams);
         yield* ended;
       });
 
@@ -408,9 +462,35 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, installation: Own
         }),
       );
 
-    const services = yield* Effect.context<ActionServices>();
     const served: Serve = (duplex) => Effect.provideContext(limitedConnection(serve(duplex)), services);
-    return served;
+    return { serve: served, frontOfRegistration };
+  });
+
+export type OpenRoute = (route: Route) => Effect.Effect<Listener, HttpServerError.ServeError, Scope.Scope | IssuerStore>;
+
+export type RouteDriver<R = IssuerStore> = (open: OpenRoute) => Effect.Effect<void, HttpServerError.ServeError, Scope.Scope | R>;
+
+const routing = <R>(stopping: Deferred.Deferred<void>, frontOf: RegistryOptions["frontOf"], driver: RouteDriver<R>) =>
+  Effect.gen(function* () {
+    const listeners = new Map<symbol, Listener>();
+    const each = (step: (listener: Listener) => Effect.Effect<void>) => Effect.suspend(() => Effect.forEach([...listeners.values()], step, { concurrency: "unbounded", discard: true }));
+    const open: OpenRoute = (route) =>
+      Effect.gen(function* () {
+        const held = Symbol();
+        if (yield* Deferred.isDone(stopping)) return yield* Effect.never;
+        yield* Effect.addFinalizer(() => Effect.sync(() => void listeners.delete(held)));
+        const listener = yield* openRoute(route, frontOf);
+        listeners.set(held, listener);
+        if (yield* Deferred.isDone(stopping)) yield* listener.refuse;
+        return listener;
+      });
+    const driven = Effect.catchCause(limitedConnection(Effect.scoped(driver(open))), (cause) =>
+      Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logError(`The private network route is closed after a failure, and the other assistants go on: ${classOf(Cause.squash(cause))}`),
+    );
+    const running = yield* Effect.forkDetach(driven);
+    const closing = Effect.forkDetach(Effect.andThen(each(({ close }) => close(atOnce)), Fiber.interrupt(running)));
+    yield* Effect.addFinalizer(() => Effect.flatMap(closing, (closed) => Effect.timeoutOption(Effect.interruptible(Fiber.join(closed)), closedWithin)));
+    return { refuse: each(({ refuse }) => refuse), quiet: each(({ quiet }) => quiet) };
   });
 
 const startUnlessBroken = <A, E, R>(started: Deferred.Deferred<void>, work: Effect.Effect<A, E, R>) =>
@@ -421,7 +501,7 @@ const startUnlessBroken = <A, E, R>(started: Deferred.Deferred<void>, work: Effe
     return yield* Effect.onInterrupt(Fiber.join(running), () => Fiber.interrupt(running));
   });
 
-export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, target: Endpoint | undefined, fenced: Effect.Effect<void, E, Scope.Scope>, platform: Layer.Layer<P, PE, PR>) =>
+export const daemonWith = <R, E, P, PE, PR, RR = never>(toolbox: Effect.Effect<Toolbox, never, R>, installation: OwnInstallation, target: Endpoint | undefined, fenced: Effect.Effect<void, E, Scope.Scope>, platform: Layer.Layer<P, PE, PR>, route?: RouteDriver<RR>) =>
   Effect.scoped(
     Effect.gen(function* () {
       const where = target ?? (yield* endpoint);
@@ -432,12 +512,14 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
       const cutting = yield* Deferred.make<void>();
       const started = yield* Deferred.make<void>();
       const listening = yield* Scope.fork(yield* Effect.scope);
+      const routes = yield* Scope.fork(yield* Effect.scope);
       const admitted = yield* FiberSet.make<void>();
       const run = yield* FiberSet.runtime(admitted)<never>();
       const listen = Scope.provide(transport.listen(where, (duplex) => void run(Effect.flatMap(Deferred.await(ready), (serve) => serve(duplex))), (error) => void log(Effect.logError(error))), listening);
       const served = Effect.provide(
         Effect.gen(function* () {
-          const serve = yield* serving(toolbox, installation, stopping, cutting);
+          const { serve, frontOfRegistration } = yield* serving(toolbox, installation, stopping, cutting);
+          const routed = route === undefined ? undefined : yield* Scope.provide(routing(stopping, frontOfRegistration, route), routes);
           yield* Deferred.succeed(started, undefined);
           yield* Deferred.succeed(ready, serve);
           yield* Effect.logInfo(`listening on ${where.path}`);
@@ -447,11 +529,13 @@ export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, neve
           yield* Effect.logInfo(`stopping on ${yield* Effect.raceAllFirst(reasons)}`);
           yield* Scope.close(listening, Exit.void);
           yield* Deferred.succeed(stopping, undefined);
-          const settled = Effect.andThen(FiberSet.awaitEmpty(admitted), writesSettled);
+          if (routed !== undefined) yield* routed.refuse;
+          const settled = Effect.all([FiberSet.awaitEmpty(admitted), routed?.quiet ?? Effect.void, writesSettled], { discard: true });
           if (Option.isNone(yield* Effect.timeoutOption(settled, answersWithin))) {
             yield* Deferred.succeed(cutting, undefined);
             yield* Effect.timeoutOption(settled, refusalsWithin);
           }
+          yield* Scope.close(routes, Exit.void);
           const abandoned = yield* SubscriptionRef.get(yield* RunningWrites);
           if (abandoned > 0) yield* Effect.logWarning(`writes still running at the stop: ${abandoned}`);
           yield* FiberSet.clear(admitted);
