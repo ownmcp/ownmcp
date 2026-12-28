@@ -17,6 +17,7 @@ import { chromeOnSite, chromesIn } from "./chrome.mts";
 import { useDevice } from "./device.mts";
 import type { Held, Listening, Order, SeededState, Start } from "./start.ts";
 import { installationAt } from "../../../engine/test/stdio-arguments.ts";
+import { privateKeychain } from "../../../../packages/mirror/test/keychain.ts";
 
 const { root, accounts, chrome, ...start }: Start = JSON.parse(process.argv[2] ?? "");
 
@@ -79,6 +80,8 @@ const gates = () => {
 };
 
 const device = useDevice(JSON.parse(process.argv[3] ?? ""));
+
+const dropKeychain = chrome && process.platform === "darwin" ? await privateKeychain(process.env["HOME"] ?? "") : undefined;
 
 const seeds = Object.entries(accounts);
 
@@ -226,4 +229,5 @@ for await (const line of console) {
 requests.release();
 await engine.stop();
 await site?.close();
+await dropKeychain?.();
 process.exit(0);
