@@ -438,7 +438,7 @@ describe("an author action in Chrome", () => {
   });
 
   test("reads and hits a page the same when its form fields and forms take the names of the properties it reads", async () => {
-    const names = ["activeElement", "assignedNodes", "assignedSlot", "attributes", "body", "childNodes", "contentDocument", "contentWindow", "control", "data", "defaultView", "documentElement", "getAttribute", "getClientRects", "head", "host", "isContentEditable", "label", "localName", "matches", "nodeType", "parentNode", "querySelectorAll", "scrollIntoView", "shadowRoot", "shadowRoot", "title", "visibilityState", "checkVisibility", "closest", "parentElement"];
+    const names = ["activeElement", "assignedNodes", "assignedSlot", "attributes", "body", "childNodes", "contentDocument", "contentWindow", "control", "data", "defaultView", "documentElement", "getAttribute", "getClientRects", "head", "host", "isContentEditable", "label", "localName", "matches", "nodeType", "parentNode", "querySelectorAll", "scrollIntoView", "shadowRoot", "shadowRoot", "title", "visibilityState", "checkVisibility", "closest", "getRootNode", "parentElement"];
     const seen = await run(
       Effect.gen(function* () {
         const { page, desk } = yield* at();
@@ -489,6 +489,42 @@ describe("an author action in Chrome", () => {
     };
     expect(seen).toEqual([plain, plain]);
     expect(seen[1]).toEqual(seen[0]);
+  });
+
+  test("finds the button and the text of an open dialog and none that the page hides behind it", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        const parts = (id: string) => `<button id="${id}">Delete</button><p id="${id}-text">Forever</p>`;
+        const front = `<div role="dialog">${parts("front")}</div>`;
+        const pages = [
+          [`<main aria-hidden="true">${parts("back")}</main>${front}`, ""],
+          [`<main inert>${parts("back")}</main>${front}`, ""],
+          [`<div id="app" aria-hidden="true"></div>${front}`, `document.querySelector("#app").attachShadow({ mode: "open" }).innerHTML = ${JSON.stringify(parts("back"))};`],
+          [`<div id="app">${parts("back")}</div>${front}`, `document.querySelector("#app").attachShadow({ mode: "open" }).innerHTML = '<div aria-hidden="true"><slot></slot></div>';`],
+        ] as const;
+        const targets = [{ role: "button", name: "Delete" }, { role: "StaticText", name: "Forever" }] as const;
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const answers: Array<unknown> = [];
+            let after = own;
+            for (const [html, script] of pages) {
+              yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(html)}; window.hits = []; document.onclick = (event) => void hits.push(event.composedPath()[0].id); ${script} 1`);
+              for (const target of targets) {
+                const answer = yield* told(act({ action: "click", after, target }));
+                if ("id" in answer) after = answer.id;
+                answers.push(brief(answer));
+              }
+              answers.push(yield* page.evaluate("hits.join()"));
+              yield* page.evaluate(`document.querySelector("[role=dialog]").remove(); 1`);
+              for (const target of targets) answers.push((yield* act({ action: "wait", upTo: 1, target })).outcome);
+            }
+            return answers;
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual(Array.from({ length: 4 }, () => [works, works, "front,front-text", "elapsed", "elapsed"]).flat());
   });
 
   test("waits for a text until a person can see it, and clicks the one of two that shows", async () => {

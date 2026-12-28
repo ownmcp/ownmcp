@@ -137,6 +137,8 @@ interface PageElement extends PageNode {
   readonly parentElement: PageElement | null;
   readonly checkVisibility: () => boolean;
   readonly closest: (selector: string) => PageElement | null;
+  readonly assignedSlot: PageElement | null;
+  readonly getRootNode: () => { readonly host?: PageElement };
   readonly localName: string;
   readonly shadowRoot: PageRoot | null;
   readonly attributes: Iterable<{ readonly value: string }>;
@@ -183,13 +185,18 @@ function findInPage(this: Held, target: AuthorTarget): number {
       const { parentElement } = this.bare(element);
       return this.bare(element).checkVisibility() || (parentElement !== null && getComputedStyle(element).display === "contents" && isBoxed(parentElement));
     };
+    const isApart = (element: PageElement): boolean => {
+      const own = this.bare(element);
+      const above = own.assignedSlot ?? own.parentElement ?? own.getRootNode().host;
+      return own.matches("[aria-hidden=true], [inert]") || (above !== undefined && isApart(above));
+    };
     const isSeen = (element: PageElement) => {
       const { visibility, contentVisibility } = getComputedStyle(element);
-      return visibility === "visible" && contentVisibility !== "hidden" && isBoxed(element) && this.bare(element).closest("[aria-hidden=true], [inert], video, audio, textarea") === null;
+      return visibility === "visible" && contentVisibility !== "hidden" && isBoxed(element) && this.bare(element).closest("video, audio, textarea") === null;
     };
     const holds = (element: PageElement) => {
-      if (target.role !== "StaticText") return this.role(element) === target.role && plain(this.name(element) ?? "") === name;
-      for (const { nodeType, data = "" } of this.bare(element).childNodes) if (nodeType === 3 && plain(data) === name) return this.role(element) !== null && isSeen(element);
+      if (target.role !== "StaticText") return this.role(element) === target.role && plain(this.name(element) ?? "") === name && !isApart(element);
+      for (const { nodeType, data = "" } of this.bare(element).childNodes) if (nodeType === 3 && plain(data) === name) return this.role(element) !== null && isSeen(element) && !isApart(element);
       return false;
     };
     const roots: Array<PageRoot> = [document];
