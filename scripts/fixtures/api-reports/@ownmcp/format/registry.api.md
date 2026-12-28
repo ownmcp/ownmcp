@@ -10,6 +10,9 @@ import { Result } from 'effect';
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const answerDigest: (recipe: CompiledRecipe, operation: CompiledOperation) => string;
+
+// @public (undocumented)
 export const compareVersions: (left: RecipeVersion, right: RecipeVersion) => Ordering;
 
 // @public (undocumented)

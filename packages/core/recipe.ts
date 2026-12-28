@@ -4,6 +4,7 @@ import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity,
 import { pageOf } from "@ownmcp/format/evidence";
 import { canonicalJson } from "@ownmcp/format/json";
 import type { AuthorSchema } from "@ownmcp/format/profile";
+import { answerDigest } from "@ownmcp/format/registry";
 import { pageCodec } from "@ownmcp/format/replay";
 import { buildRequest } from "@ownmcp/format/request";
 import { type Body, bodyOf, compileSelector, evaluate, readBody, select } from "@ownmcp/format/selector";
@@ -279,6 +280,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     if (output.entity === undefined || entity === undefined || maxAge === 0 || field?.from !== "input") return undefined;
     return {
       entity: output.entity,
+      digest: answerDigest(recipe, operation),
       maxAgeMs: maxAge * 1000,
       key: (raw) => textOf(own(sure(inputFor(raw), "the input"), field.field) ?? null),
       owns: (value, key) => isObject(value) && textOf(own(value, entity.key) ?? null) === key,

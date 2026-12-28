@@ -612,7 +612,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         if (Option.isNone(held)) return Option.none<Answer>();
         const now = yield* Clock.currentTimeMillis;
         const epoch = yield* Effect.orDie(journal.fenceOf(session.account, fence));
-        const current = now < held.value.readAt + rule.maxAgeMs && held.value.epoch === epoch;
+        const current = now < held.value.readAt + rule.maxAgeMs && held.value.epoch === epoch && held.value.digest === rule.digest;
         return current && Result.isSuccess(outputOf(binding)(held.value.body)) ? held : Option.none<Answer>();
       });
 
@@ -637,10 +637,10 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         if (Option.isSome(refusal)) return yield* Effect.fail(refusal.value);
         const cached = binding.mirror === undefined ? Option.none() : mirrored(binding.mirror, input);
         const answer = fresh ? Option.none<Answer>() : yield* answered(binding, cached);
-        if (Option.isSome(answer)) {
-          const { body, readAt, attribution } = answer.value;
+        if (Option.isSome(cached) && Option.isSome(answer)) {
+          const { body, readAt } = answer.value;
           const value = yield* fitted(body, binding.rows);
-          return { value, observation: { source: "mirror", readAt, attribution, ...observedRows(binding, value) } } satisfies Dispatched;
+          return { value, observation: { source: "mirror", readAt, attribution: cached.value.rule.attribution(body), ...observedRows(binding, value) } } satisfies Dispatched;
         }
         yield* signedIn(binding);
         const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
@@ -668,7 +668,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
               const attribution = Option.match(cached, { onNone: () => unattributed, onSome: ({ rule }) => rule.attribution(value) });
               if (Option.isSome(cached) && fits && cached.value.rule.owns(value, cached.value.key)) {
                 const { rule, store, key, fence } = cached.value;
-                const observed = { body: value, readAt, end, epoch, maxAgeMs: rule.maxAgeMs, scope: rule.scope, text: rule.text(value), attribution };
+                const observed = { digest: rule.digest, body: value, readAt, end, epoch, maxAgeMs: rule.maxAgeMs, scope: rule.scope, text: rule.text(value), attribution };
                 const fill = Effect.flatMap(Effect.orDie(journal.storable(session.account, fence, epoch)), (storable) => (storable ? store.update(session.account, rule.entity, key, filled(observed)) : Effect.void));
                 yield* Effect.ignore(fenced(tool, "read", () => fill));
               }

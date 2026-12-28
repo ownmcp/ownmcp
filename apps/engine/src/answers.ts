@@ -52,10 +52,11 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
         handles.borrow(account, ({ mirror }) => mirror.get(entity, key)).pipe(
           Effect.map((row) => {
             const epoch = row?.fenceEpoch ?? null;
-            if (row === undefined || epoch === null) return Option.none<Answer>();
+            const digest = row?.digest ?? null;
+            if (row === undefined || epoch === null || digest === null) return Option.none<Answer>();
             const entry = table.get(indexOf(account, fence));
             if (entry !== undefined && (entry._tag === "Withheld" || entry.readAt !== row.revision || entry.epoch !== epoch)) return Option.none<Answer>();
-            return Option.map(decodeBody(row.body), (body): Answer => ({ body, readAt: row.readAt, epoch, attribution: row.attribution }));
+            return Option.map(decodeBody(row.body), (body): Answer => ({ digest, body, readAt: row.readAt, epoch }));
           }),
           Effect.orElseSucceed(() => Option.none<Answer>()),
         ),
@@ -84,6 +85,7 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
                       body: JSON.stringify(held.body),
                       revision: held.readAt,
                       fenceEpoch: held.epoch,
+                      digest: held.digest,
                       text: held.text,
                     }),
               ),
