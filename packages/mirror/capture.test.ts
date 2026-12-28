@@ -3,7 +3,7 @@ import { existsSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { RedactedJson, RedactedText } from "@ownmcp/core/redact";
 import type { Connection, Statement } from "@ownmcp/sqlcipher";
-import { Effect, Fiber, Layer, Option, type Scope } from "effect";
+import { Effect, Exit, Fiber, Layer, Option, Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { captureLimits, type CaptureOptions, type Captures, makeCaptures, type RecordedAction, type RecordedRequest } from "./capture.ts";
@@ -12,7 +12,7 @@ import { type CredentialRef, credentialId, Credentials, found, missing, ready, r
 import type { CaptureOwner, Fence } from "./fence.ts";
 import { storeBytes } from "./store.ts";
 import { openFence } from "./test/lifetime-support.ts";
-import { carrier, fixedGrowth, scratch } from "./test/support.ts";
+import { carrier, fillingGrowth, fixedGrowth, fullVolume, onVolume, scratch } from "./test/support.ts";
 
 const mebibyte = 1024 * 1024;
 const day = 24 * 60 * 60 * 1000;
@@ -46,15 +46,37 @@ const keychain = () => {
   return { keys, state, service };
 };
 
-const fullDisk = () => {
+const fillerOf = (root: string) => {
+  const growth = fillingGrowth(Effect.runSync(fixedGrowth([root], 2 ** 40)), root);
+  let held: Scope.Closeable | undefined;
+  return {
+    fill: () => {
+      if (held !== undefined) return;
+      held = Effect.runSync(Scope.make());
+      Effect.runSync(Effect.provideService(growth.reserve({ operation: "test", purpose: "observation", peak: [] }), Scope.Scope, held));
+    },
+    empty: () => {
+      if (held !== undefined) Effect.runSync(Scope.close(held, Exit.void));
+      held = undefined;
+    },
+  };
+};
+
+const fullDisk = (filler?: ReturnType<typeof fillerOf>) => {
   const statements = new WeakMap<Statement, string>();
   const connections: Array<{ readonly file: string; readonly connection: Connection }> = [];
   const state: { refuses: (sql: string) => boolean } = { refuses: () => false };
   const checked = <A>(statement: Statement, work: () => A) => {
     const sql = statements.get(statement) ?? "";
-    if (/^(?:INSERT|UPDATE|DELETE|CREATE)/u.test(sql) && state.refuses(sql)) throw Object.assign(new Error("database or disk is full"), { code: 13, osErrno: process.platform === "win32" ? 112 : 28 });
+    if (!/^(?:INSERT|UPDATE|DELETE|CREATE)/u.test(sql) || !state.refuses(sql)) return work();
+    if (filler === undefined) throw Object.assign(new Error("database or disk is full"), { code: 13, osErrno: process.platform === "win32" ? 112 : 28 });
+    filler.fill();
     return work();
   };
+  const hasRoom = Effect.sync(() => {
+    state.refuses = () => false;
+    filler?.empty();
+  });
   const service = Carrier.of({
     ...carrier,
     openExisting: (file, key) => {
@@ -71,7 +93,7 @@ const fullDisk = () => {
     all: (statement, params) => checked(statement, () => carrier.all(statement, params)),
     values: (statement, params) => checked(statement, () => carrier.values(statement, params)),
   });
-  return { state, connections, service };
+  return { state, connections, service, hasRoom };
 };
 
 interface Place {
@@ -85,10 +107,10 @@ interface Place {
 
 type Provided = Carrier | Credentials | Reactivity.Reactivity | Scope.Scope;
 
-const within = <A>(use: (place: Place) => Effect.Effect<A, unknown, Provided>, options: Partial<CaptureOptions> = {}) =>
-  scratch((root) => {
+const madeAt =
+  <A>(use: (place: Place) => Effect.Effect<A, unknown, Provided>, options: Partial<CaptureOptions> = {}, disk = fullDisk()) =>
+  (root: string) => {
     const keys = keychain();
-    const disk = fullDisk();
     return Effect.gen(function* () {
       const fence = yield* openFence(root, "fresh");
       const made = Effect.gen(function* () {
@@ -100,7 +122,11 @@ const within = <A>(use: (place: Place) => Effect.Effect<A, unknown, Provided>, o
       Effect.provide(Layer.mergeAll(Layer.succeed(Carrier)(disk.service), Layer.succeed(Credentials)(keys.service), Reactivity.layer, TestClock.layer())),
       Effect.runPromise,
     );
-  });
+  };
+
+const within = <A>(use: (place: Place) => Effect.Effect<A, unknown, Provided>, options: Partial<CaptureOptions> = {}) => scratch(madeAt(use, options));
+
+const onFullDisk = <A>(use: (place: Place) => Effect.Effect<A, unknown, Provided>) => (fullVolume === undefined ? within(use) : onVolume(fullVolume, (root) => madeAt(use, {}, fullDisk(fillerOf(root)))(root)));
 
 const absent = { state: "absent" } as const;
 
@@ -268,12 +294,12 @@ describe("a first recording that fails", () => {
   ] as const;
   for (const [name, write] of writes)
     test(`because the disk is full from ${name} on leaves the next one free with room`, async () => {
-      const seen = await within(({ captures, disk, fence, keys, restarted, root }) =>
+      const seen = await onFullDisk(({ captures, disk, fence, keys, restarted, root }) =>
         Effect.gen(function* () {
           let full = false;
           disk.state.refuses = (sql) => (full ||= write.test(sql));
           const refused = yield* causeOf(captures, site);
-          disk.state.refuses = () => false;
+          yield* disk.hasRoom;
           const next = yield* causeOf(captures, site);
           yield* captures.finish;
           yield* restarted;
@@ -371,7 +397,7 @@ describe("a deletion", () => {
   });
 
   test("ends on a full disk, because it removes the file first", async () => {
-    const seen = await within(({ captures, disk, fence, root }) =>
+    const seen = await onFullDisk(({ captures, disk, fence, root }) =>
       Effect.gen(function* () {
         yield* recorded(captures, site, request());
         disk.state.refuses = () => mainFiles(root).length > 0;
