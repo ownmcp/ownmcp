@@ -5,7 +5,7 @@ import type { SqlClient } from "effect/sql";
 import { Carrier } from "../../mirror/carrier.ts";
 import { open } from "../../mirror/store.ts";
 import { type AuthorAction, type AuthorChain, makeAuthorChain, type Session, type Settlement } from "../dispatcher.ts";
-import { type Journal, journalMigrations, type JournalOptions, makeJournal } from "../journal.ts";
+import { type Admitted, type Journal, journalMigrations, type JournalOptions, makeJournal } from "../journal.ts";
 import { fencedBy, fixture, grantedFor, session } from "./dispatch.ts";
 import { carrier, journalKey } from "./journal-store.ts";
 
@@ -23,14 +23,14 @@ export interface Turn {
   readonly beforeMarker?: Effect.Effect<void>;
 }
 
-export const makeRunner = (answer: (sent: number) => Effect.Effect<Settlement> = (sent) => Effect.succeed({ outcome: "committed", value: { sent } })) => {
+export const makeRunner = (answer: (sent: number, notAfter: number) => Effect.Effect<Settlement, never, Admitted> = (sent) => Effect.succeed({ outcome: "committed", value: { sent } })) => {
   let sends = 0;
   let captures = 0;
   let hasSpace = true;
-  const send = () =>
+  const send = (notAfter: number) =>
     Effect.suspend(() => {
       sends += 1;
-      return answer(sends);
+      return answer(sends, notAfter);
     });
   const act = (chain: AuthorChain, action: AuthorAction, { origin = fixture, invalidates = [], beforeMarker = Effect.void }: Turn = {}) =>
     Effect.gen(function* () {

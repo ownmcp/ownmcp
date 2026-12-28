@@ -15,7 +15,7 @@ import { owner, principalOf, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
 import { open } from "../mirror/store.ts";
-import { type Admission, type Budgets, type ClaimState, type CoolingDown, historySpan, type Journal, journalMigrations, makeJournal, type Outcome } from "./journal.ts";
+import { type Admission, Admitted, type Budgets, type ClaimState, type CoolingDown, historySpan, type Journal, journalMigrations, makeJournal, type Outcome } from "./journal.ts";
 import { author, authorRights, chainOf, click, makeRunner, withStore } from "./test/author-chain.ts";
 import { always, fencedBy, fixture, granted, jsonRole, keys, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { MirrorAnswers } from "./mirror-answers.ts";
@@ -3534,21 +3534,99 @@ describe("the author chain", () => {
     expect(observed).toEqual({ withdrawn: refusal, sends: 0, claims: [], during: "OutcomeUnknown", refused: [refusal, refusal, refusal], readOnly: refusal, reading: refusal, repeat: "Recorded", sendsAfter: 1 });
   });
 
-  test("a pause of the account before the marker sends nothing and leaves the position free", async () => {
-    let paused = false;
-    const whileOpen: WhileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.suspend((): Effect.Effect<A, E | AccountPaused, R> => (paused ? Effect.fail(new AccountPaused({ account: author.account })) : work));
+  const stoppedBy = (stop: "pause" | "mark", stopped: () => boolean): Partial<Session> => {
+    const whileOpen: WhileOpen = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.suspend((): Effect.Effect<A, E | AccountPaused, R> => (stopped() ? Effect.fail(new AccountPaused({ account: author.account })) : work));
+    return stop === "pause" ? { whileOpen } : { unmarked: Effect.suspend(() => (stopped() ? Effect.fail(new AccountMarked({ account: author.account, mark: "AccountCheckpoint" })) : Effect.void)) };
+  };
+
+  test.each([
+    ["pause", "AccountPaused"],
+    ["mark", "AccountCheckpoint"],
+  ] as const)("a %s of the account before the marker sends nothing and leaves the position free", async (stop, refusal) => {
+    let stopped = false;
     const observed = await inChain(
       ({ chain, id }) =>
         Effect.gen(function* () {
           const runner = makeRunner();
-          paused = true;
+          stopped = true;
           const refused = yield* toldBy(runner.act(chain, click(id, id)));
-          paused = false;
+          stopped = false;
           return { refused, sends: runner.sends(), later: (yield* runner.act(chain, click(id, id)))._tag };
         }),
-      { ...author, whileOpen },
+      { ...author, ...stoppedBy(stop, () => stopped) },
     );
-    expect(observed).toEqual({ refused: "AccountPaused", sends: 0, later: "Won" });
+    expect(observed).toEqual({ refused: refusal, sends: 0, later: "Won" });
+  });
+
+  test("the result of an action is shown by the rights that hold after its send, also when the account left meanwhile", async () => {
+    const none: Authorities = { ...authorRights, tools: [] };
+    const run = (before: Authorities, after: Authorities) => {
+      let live = authorRights;
+      const bound: Session = { ...author, authorities: fencedBy(Effect.sync(() => live)), afterSend: fencedBy(Effect.succeed(after)) };
+      return inChain(({ chain, id }) => toldBy(makeRunner((sent) => Effect.sync(() => ((live = before), committed(sent)))).act(chain, click(id, id))), bound);
+    };
+    expect({ left: await run(none, authorRights), withdrawn: await run(authorRights, none) }).toEqual({ left: "Won", withdrawn: "OutcomeUnknown" });
+  });
+
+  test("the send of an action gets a deadline 60,000 ms after its marker and the claim of its receipt, and a wait the site asks for holds for the origin of the action", async () => {
+    const until = start + ceilings.timeMs;
+    const observed = await inChain(({ journal, chain, id }) =>
+      Effect.gen(function* () {
+        yield* advance(5_000);
+        let given: ReadonlyArray<unknown> = [];
+        const runner = makeRunner((_, notAfter) =>
+          Effect.gen(function* () {
+            const { claim, account } = yield* Admitted;
+            given = [notAfter, account, claim];
+            return { outcome: "maybe_committed", cooldown: { until, untilOrigin: "provider" } } satisfies Settlement;
+          }),
+        );
+        const receipt = receiptIn(yield* runner.act(chain, click(id, id)));
+        const wait = yield* Effect.flip(journal.cooled(author.account, fixture));
+        return { given, receipt, wait: wait._tag === "CoolingDown" ? wait.until : wait };
+      }),
+    );
+    expect(observed).toEqual({ given: [start + 5_000 + ceilings.timeMs, author.account, observed.receipt], receipt: expect.stringMatching(/./), wait: until });
+  });
+
+  test("an action whose caller leaves while its marker waits is recorded as unsent and frees the next position", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const [marking, free] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const chain = yield* chainOf({ ...journal, markAction: (...args) => Effect.andThen(Effect.andThen(Deferred.succeed(marking, undefined), Deferred.await(free)), journal.markAction(...args)) });
+        const id = yield* chain.open("page_click");
+        const runner = makeRunner();
+        const running = yield* Effect.forkChild(runner.act(chain, click(id, id)));
+        yield* Deferred.await(marking);
+        const leaving = yield* Effect.forkChild(Fiber.interrupt(running), { startImmediately: true });
+        yield* Deferred.succeed(free, undefined);
+        yield* Fiber.join(leaving);
+        const repeat = yield* runner.act(chain, click(id, id));
+        const sent = runner.sends();
+        return { repeat: "receipt" in repeat ? [repeat._tag, repeat.receipt.attempt] : repeat, sent, next: (yield* runner.act(chain, click(id, receiptIn(repeat))))._tag };
+      }),
+    );
+    expect(observed).toEqual({ repeat: ["Recorded", unsent], sent: 0, next: "Won" });
+  });
+
+  test("an outcome that meets a locked journal waits for the lock and is stored", async () => {
+    const locked = new SqlError.SqlError({ reason: SqlError.classifySqliteError(diskError(5, "database is locked"), { message: "database is locked", operation: "execute" }) });
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        let refusals = 3;
+        const settle: Journal["settle"] = (...args) => Effect.suspend(() => ((refusals -= 1) >= 0 ? Effect.fail(locked) : journal.settle(...args)));
+        const chain = yield* chainOf({ ...journal, settle });
+        const id = yield* chain.open("page_click");
+        const running = yield* Effect.forkChild(makeRunner().act(chain, click(id, id)));
+        yield* untilTrue(
+          () => running.pollUnsafe() !== undefined,
+          () => advance(10),
+        );
+        const won = yield* Fiber.join(running);
+        return "receipt" in won ? [won._tag, won.receipt.attempt.state] : won;
+      }),
+    );
+    expect(observed).toEqual(["Won", "committed"]);
   });
 
   test("an action moves the fences of its page at its marker and at its outcome, so a read that started before or during it is not stored", async () => {
@@ -3698,7 +3776,7 @@ describe("the author chain", () => {
       expect(observed).toEqual({ ended: name === "outlasts its 60 s" ? "Won" : "cut", repeat: ["Recorded", uncertain], sent: 1, next: "Won" });
     });
 
-  test("the first end of a capture stays, and one from another account changes nothing", async () => {
+  test("the first end of a capture stays, and one from another account or another scope changes nothing", async () => {
     const observed = await scratch((file) =>
       runAt(
         withStore(
@@ -3707,18 +3785,20 @@ describe("the author chain", () => {
             Effect.gen(function* () {
               const chain = yield* chainOf(journal);
               const foreign = yield* chainOf(journal, { ...author, account: "account-b" });
+              const elsewhere = yield* chainOf(journal, { ...author, scope: scopeOf(Result.getOrThrow(profileOf("profile-2"))) });
               const id = yield* chain.open("page_click");
               const action = click(id, id);
               const receipt = receiptIn(yield* makeRunner().act(chain, action));
               const after = (from: AuthorChain, disposition: CaptureDisposition) =>
                 Effect.andThen(from.captureEnded(receipt, disposition), Effect.map(chain.lookup(action), (found) => (found._tag === "Recorded" ? [found.receipt.capture.disposition, found.receipt.attempt.state] : found)));
-              return [yield* after(foreign, "lost"), yield* after(chain, "pending"), yield* after(chain, "complete"), yield* after(chain, "lost")];
+              return [yield* after(foreign, "lost"), yield* after(elsewhere, "lost"), yield* after(chain, "pending"), yield* after(chain, "complete"), yield* after(chain, "lost")];
             }),
           { generation: "fresh" },
         ),
       ),
     );
     expect(observed).toEqual([
+      ["pending", "committed"],
       ["pending", "committed"],
       ["pending", "committed"],
       ["complete", "committed"],
