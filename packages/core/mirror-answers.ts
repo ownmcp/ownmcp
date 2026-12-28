@@ -12,9 +12,9 @@ export type MirrorRule = EntityRef & {
   readonly attribution: (row: Schema.Json) => Attribution;
 };
 
-export type Answer = { readonly digest: string; readonly body: Schema.Json; readonly readAt: number; readonly epoch: number; readonly attribution: Attribution };
+export type Answer = { readonly digest: string; readonly body: Schema.Json; readonly readAt: number; readonly epoch: number };
 
-export type Fill = Answer & { readonly end: number; readonly maxAgeMs: number; readonly scope: string; readonly text: string };
+export type Fill = Answer & { readonly end: number; readonly maxAgeMs: number; readonly scope: string; readonly text: string; readonly attribution: Attribution };
 
 export type Held = ({ readonly _tag: "Filled" } & Fill) | { readonly _tag: "Withheld"; readonly readAt: number; readonly end: number; readonly epoch: number };
 
@@ -48,7 +48,7 @@ export const scopedFences = (fences: ReadonlyArray<string>) =>
   ];
 
 export const answerOf = (held: Held): Option.Option<Answer> =>
-  held._tag === "Filled" ? Option.some({ digest: held.digest, body: held.body, readAt: held.readAt, epoch: held.epoch, attribution: held.attribution }) : Option.none();
+  held._tag === "Filled" ? Option.some({ digest: held.digest, body: held.body, readAt: held.readAt, epoch: held.epoch }) : Option.none();
 
 const ordered = (held: Held, fill: Fill): Held => {
   if (held.epoch !== fill.epoch) return held.epoch > fill.epoch ? held : { _tag: "Filled", ...fill };

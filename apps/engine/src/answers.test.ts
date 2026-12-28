@@ -133,7 +133,7 @@ describe("answers", () => {
     );
     expect(seen).toEqual({
       stored: [{ body: JSON.stringify("X"), fence_epoch: 0, revision: base, text: "", conflict: 0 }],
-      got: { digest: "d", body: "X", readAt: base, epoch: 0, attribution: { author: null } },
+      got: { digest: "d", body: "X", readAt: base, epoch: 0 },
       zero: 0,
       postings: true,
     });

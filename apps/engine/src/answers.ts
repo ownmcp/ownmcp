@@ -56,7 +56,7 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
             if (row === undefined || epoch === null || digest === null) return Option.none<Answer>();
             const entry = table.get(indexOf(account, fence));
             if (entry !== undefined && (entry._tag === "Withheld" || entry.readAt !== row.revision || entry.epoch !== epoch)) return Option.none<Answer>();
-            return Option.map(decodeBody(row.body), (body): Answer => ({ digest, body, readAt: row.readAt, epoch, attribution: row.attribution }));
+            return Option.map(decodeBody(row.body), (body): Answer => ({ digest, body, readAt: row.readAt, epoch }));
           }),
           Effect.orElseSucceed(() => Option.none<Answer>()),
         ),

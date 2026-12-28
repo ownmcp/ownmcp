@@ -387,7 +387,7 @@ describe("the current authority at the four points of a dispatch", () => {
           get: () =>
             Effect.sync(() => {
               lookups += 1;
-              return Option.some({ digest: "d", body: { id: "stored" }, readAt: start, epoch: 0, attribution: { author: null } });
+              return Option.some({ digest: "d", body: { id: "stored" }, readAt: start, epoch: 0 });
             }),
           update: () => Effect.void,
         });
@@ -1692,7 +1692,7 @@ describe("a pause of the account during a dispatch", () => {
         const origin = makeOrigin(site());
         const lease = leasing(origin.executor);
         const readAt = yield* Clock.currentTimeMillis;
-        const answers = MirrorAnswers.of({ get: () => Effect.succeed(Option.some({ digest: "d", body: { id: "stored" }, readAt, epoch: 0, attribution: { author: null } })), update: () => Effect.void });
+        const answers = MirrorAnswers.of({ get: () => Effect.succeed(Option.some({ digest: "d", body: { id: "stored" }, readAt, epoch: 0 })), update: () => Effect.void });
         const { bound, pause } = pausedAt(() => false);
         const dispatcher = yield* makeDispatcher<Tools>(
           journal,
@@ -2789,7 +2789,7 @@ describe("a reply that never comes", () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
         const origin = makeOrigin(failingAt("conversation.read"));
-        const answers = MirrorAnswers.of({ get: () => Effect.succeedSome({ digest: "d", body: { id: "stored" }, readAt: start, epoch: 0, attribution: { author: null } }), update: () => Effect.void });
+        const answers = MirrorAnswers.of({ get: () => Effect.succeedSome({ digest: "d", body: { id: "stored" }, readAt: start, epoch: 0 }), update: () => Effect.void });
         const dispatcher = yield* makeDispatcher<Tools>(
           journal,
           settingsOf(limitsOf(), always),

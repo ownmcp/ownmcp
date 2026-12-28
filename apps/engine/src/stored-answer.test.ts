@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { GrantAccess } from "@ownmcp/contracts/grant";
+import { Attribution } from "@ownmcp/contracts/result";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Effect, Schema } from "effect";
 import { siteRecipeWith } from "../test/edited-recipe.ts";
@@ -15,6 +16,8 @@ afterEach(closeAll);
 const { operations, entities = {} } = fixtureRecipe.document;
 
 const decodeAccess = Schema.decodeUnknownSync(GrantAccess);
+
+const decodeObserved = Schema.decodeUnknownSync(Schema.Struct({ "ownmcp/observation": Schema.Struct({ source: Schema.String, attribution: Attribution }) }));
 
 const unknownTool = -32602;
 
@@ -39,17 +42,19 @@ const engineOn = async (root: string, account: string, site: ReturnType<typeof s
   const changes = changesOf();
   const { lease } = scriptedLease(() => Effect.succeed(site.executor));
   const { target, stop } = await startedOn(root, enrolmentWith(lease, new Map([[integration, recipe]])), changes.follow);
-  const { outcome } = await assistantAt(target);
-  const call = async ([tool, input]: Call) => {
+  const { called, outcome } = await assistantAt(target);
+  const counted = async <Answer>(asked: () => Promise<Answer>) => {
     const before = site.requests().length;
-    const answer = await outcome(tool, { account, ...input });
+    const answer = await asked();
     return { answer, requests: site.requests().length - before };
   };
+  const call = ([tool, input]: Call) => counted(() => outcome(tool, { account, ...input }));
+  const observed = ([tool, input]: Call) => counted(async () => decodeObserved((await called(tool, { account, ...input })).result?.["_meta"])["ownmcp/observation"]);
   const turnOff = async (tool: string) => {
     const { grant, revision } = decodeAccess(await callAction(target, "client access", { principal: stdio("default") }));
     await callAction(target, "client grant", { grant: { ...grant, entries: grant.entries.map((entry) => ({ ...entry, exceptions: [tool] })) }, expectedRevision: revision, edit: noEdit });
   };
-  return { ...changes, stop, call, turnOff };
+  return { ...changes, stop, call, observed, turnOff };
 };
 
 const worldOf = async (label: string) => {
@@ -195,6 +200,21 @@ describe("the stored answer of a read", () => {
     expect([await engine.call(conversation), await engine.call(conversation)]).toEqual([
       { answer, requests: 1 },
       { answer, requests: 0 },
+    ]);
+  });
+
+  test("names the author by the rule of a new version, as a fresh read does", async () => {
+    const { root, account, site } = await worldOf("author");
+    const by = (author: string) => siteRecipeWith({ "operations.getConversation": { ...operations["getConversation"], rows: undefined }, "entities.conversation.author": author });
+    const engine = await engineOn(root, account, site, by("#/title"));
+    const stored = await engine.observed(conversation);
+    await engine.replace(by("#/id"));
+    const seen = [stored, await engine.observed(conversation), await engine.observed(["get_conversation", { id: "c-1", fresh: true }])];
+    const named = (id: string) => ({ author: { id, name: null } });
+    expect(seen).toEqual([
+      { answer: { source: "live", attribution: named("Title of c-1") }, requests: 1 },
+      { answer: { source: "mirror", attribution: named("c-1") }, requests: 0 },
+      { answer: { source: "live", attribution: named("c-1") }, requests: 1 },
     ]);
   });
 

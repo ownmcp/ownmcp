@@ -637,10 +637,10 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         if (Option.isSome(refusal)) return yield* Effect.fail(refusal.value);
         const cached = binding.mirror === undefined ? Option.none() : mirrored(binding.mirror, input);
         const answer = fresh ? Option.none<Answer>() : yield* answered(binding, cached);
-        if (Option.isSome(answer)) {
-          const { body, readAt, attribution } = answer.value;
+        if (Option.isSome(cached) && Option.isSome(answer)) {
+          const { body, readAt } = answer.value;
           const value = yield* fitted(body, binding.rows);
-          return { value, observation: { source: "mirror", readAt, attribution, ...observedRows(binding, value) } } satisfies Dispatched;
+          return { value, observation: { source: "mirror", readAt, attribution: cached.value.rule.attribution(body), ...observedRows(binding, value) } } satisfies Dispatched;
         }
         yield* signedIn(binding);
         const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
