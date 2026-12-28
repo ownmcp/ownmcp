@@ -579,6 +579,30 @@ describe("a credential in a recording", () => {
     expect(new Set(calls.filter(({ method }) => method === "Runtime.runIfWaitingForDebugger").map(({ sessionId }) => sessionId))).toEqual(new Set(["w", "v", "a"]));
   });
 
+  test("does not hold up the end while the page starts one worker after the other, and each worker goes on", async () => {
+    const { waited, started, isLetGo } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const feed = yield* makeFeed();
+        let started = 0;
+        const isStopping = () => feed.calls.some(({ method, params }) => method === "Target.setAutoAttach" && Reflect.get(params ?? {}, "waitForDebuggerOnStart") === false);
+        const next = Effect.suspend((): Effect.Effect<void> => {
+          if (isStopping()) return Effect.void;
+          const id = `w${(started += 1)}`;
+          feed.replies.set(`Runtime.runIfWaitingForDebugger ${id}`, Effect.as(Effect.sleep(20).pipe(Effect.andThen(next), Effect.andThen(Effect.sleep(100))), {}));
+          return feed.publish([worker(id)]);
+        });
+        const since = performance.now();
+        yield* recordedOn(feed, {}, () => next);
+        const waited = performance.now() - since;
+        const letGo = new Set(feed.calls.filter(({ method }) => method === "Runtime.runIfWaitingForDebugger").map(({ sessionId }) => sessionId));
+        return { waited, started, isLetGo: Array.from({ length: started }, (_, index) => letGo.has(`w${index + 1}`)).every(Boolean) };
+      }),
+    );
+    expect(isLetGo).toBe(true);
+    expect(started).toBeGreaterThan(1);
+    expect(waited).toBeLessThan(4000);
+  });
+
   test.each([
     ["ends", (recorder: Recorder<never>) => recorder.end({ startedAt: 0, listeners: [] })],
     ["is given up", () => Effect.void],
