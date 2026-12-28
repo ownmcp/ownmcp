@@ -78,6 +78,7 @@ describe("an action on this device", () => {
     [{ action: "capture delete", target: null, outcome: returned("held") }, "Tried to delete the recordings of a site", "Did not finish"],
     [{ action: "client group", target: "chatgpt", wanted: true, outcome: { kind: "observed", value: true } }, "Turned on “Change OwnMCP settings” for ChatGPT", null],
     [{ action: "client grant", target: { entry: "desktop" }, outcome: { kind: "saved" } }, "Changed what this app can use", null],
+    [{ action: "client grant", target: { entry: "stdio", profile: "chatgpt" }, outcome: { kind: "saved" } }, "Changed what ChatGPT can use", null],
     [{ action: "client group", target: "A".repeat(22), registration: true, wanted: true, outcome: { kind: "observed", value: true } }, "Turned on “Change OwnMCP settings” for an assistant", null],
     [{ action: "client group", target: "A".repeat(22), registration: true, wanted: true, outcome: { kind: "failed", error: "InputInvalid" } }, "Tried to turn on “Change OwnMCP settings” for an assistant", "Did not finish"],
     [{ action: "client remove", target: { clientId: "A".repeat(22), name: "Claude" }, outcome: { kind: "removed" } }, "Removed an assistant", null],
