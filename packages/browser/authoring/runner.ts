@@ -361,7 +361,7 @@ export const makeRunner = (options: RunnerOptions) => {
               const exit = yield* Effect.exit(restore(acts));
               const { disposition, holds } = yield* live.ended;
               const late = until === undefined ? yield* heard : undefined;
-              if (late !== undefined && Exit.isSuccess(yield* Effect.exit(cools(late)))) until = late.until;
+              if (late !== undefined && Exit.isSuccess(yield* Effect.exit(Effect.tapError(cools(late), () => Effect.logError("The store could not keep the wait that a website asked for, so the next action may go out before its end."))))) until = late.until;
               const isOwn = (receipt: ActionReceipt) => receipt.capture.id === live.id;
               const own = Exit.isSuccess(exit)
                 ? "receipt" in exit.value && isOwn(exit.value.receipt)

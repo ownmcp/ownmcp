@@ -56,8 +56,6 @@ const makePage = Effect.gen(function* () {
         return Effect.succeed({ executionContextId: 3 });
       case "Runtime.evaluate":
         return Effect.succeed({ result: { objectId: "world", value: 0 } });
-      case "Target.getTargets":
-        return Effect.succeed({ targetInfos: [] });
       case "heldInPage":
         return Effect.succeed({ result: { objectId: "held" } });
       case "findInPage":
@@ -838,6 +836,22 @@ describe.concurrent("a website that asks for a wait", () => {
       looks: [["observed", "sent", "complete"], ["found", "sent", "complete"]],
       after: ["delivered", "sent", "complete"],
     });
+  });
+
+  test.each(["keeps", "refuses"])("after the outcome of an action leaves that outcome as it is when the store %s the wait, and a refusal is logged", async (how) => {
+    const logged: Array<string> = [];
+    const isKept = how === "keeps";
+    const seen = await run(
+      at({ intercept: (text) => (!isKept && text.trim().startsWith("INSERT INTO cooldown") ? { when: "before", error: noRoom() } : undefined) }, ({ runner, chain, session: own, browser, journal }) =>
+        Effect.gen(function* () {
+          const late = runner({ chain: { ...chain, dispatch: (action, mark) => Effect.tap(chain.dispatch(action, mark), () => browser.publish([answeredWith(429, { "retry-after": "120" })])) } });
+          const first = yield* late(changing.press(own));
+          return { first: brief(first), next: first.next.kind, cools: (yield* Effect.result(journal.cooled(session.account, fixture)))._tag };
+        }),
+      ).pipe(Effect.provide(Logger.layer([Logger.make(({ logLevel }) => void logged.push(logLevel))]))),
+    );
+    expect(seen).toEqual({ first: ["delivered", "sent", "complete"], next: isKept ? "wait_until" : "continue", cools: isKept ? "Failure" : "Success" });
+    expect(logged).toEqual(isKept ? [] : ["Error"]);
   });
 
   test("on another origin stops nothing", async () => {
