@@ -40,7 +40,9 @@ describe("the time limit of a command", () => {
   test("ends a command that hangs together with its child, and tries it again", async () => {
     const record = path.join(directory, "child");
     expect(await limited("hangs-once", hangsOnce(record))).toEqual({ status: 0, warnings: 1, error: false });
-    expect(runs(Number(readFileSync(record, "utf8")))).toBe(false);
+    const child = Number(readFileSync(record, "utf8"));
+    for (const deadline = Date.now() + 5_000; runs(child) && Date.now() < deadline; ) await Bun.sleep(20);
+    expect(runs(child)).toBe(false);
   });
 
   test("fails with the reason after three attempts", async () => {
