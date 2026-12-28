@@ -282,6 +282,7 @@ jobs:
       - *build-or-verify-the-icu-library
       - &run-the-interface-on-an-engine
         name: Run the interface on an engine
+        id: interface
         if: runner.os == 'Linux' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')
         timeout-minutes: 15
         run: |
@@ -292,6 +293,15 @@ jobs:
           else
             bun run e2e:interface --workers=4
           fi
+      - &upload-the-pages-of-a-red
+        name: Upload the page of each red interface test
+        if: failure() && steps.interface.outcome == 'failure' && env.LEFT_THE_TEST != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: interface-pages-${{ runner.os }}
+          path: apps/desktop/target/playwright-interface
+          if-no-files-found: warn
+          retention-days: 7
       - &test-the-browser-supervisor-against-google
         name: Test the browser supervisor against Google Chrome Stable
         timeout-minutes: 20
@@ -602,6 +612,7 @@ jobs:
       - *icu-cache
       - *build-or-verify-the-icu-library
       - *run-the-interface-on-an-engine
+      - *upload-the-pages-of-a-red
       - *test-the-browser-supervisor-against-google
       - *keyring-debs
       - *keyring-debs-cache
@@ -742,6 +753,7 @@ jobs:
       - *bun-run-e2e-connect-client
       - *bun-run-e2e-agent-setup
       - *run-the-interface-on-an-engine
+      - *upload-the-pages-of-a-red
       - *test-the-browser-supervisor-against-google
       - *compare-the-chrome-build
       - *test-the-chrome-executor-against-the
