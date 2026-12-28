@@ -52,7 +52,6 @@ test("a person adds an account in the window of Chrome, cancels, signs in as ano
   await page.keyboard.press("Escape");
   await engine.signsIn("a");
   await expect(badge).toHaveText("Connected", { timeout: 60_000 });
-  await expect(add).toHaveCount(0);
   const { accounts } = await engine.ask("account list", {});
   const account = accounts[0]?.selector ?? "";
   expect(await assistant.call("whoami", { account })).toMatchObject({ structuredContent: { id: "a" } });

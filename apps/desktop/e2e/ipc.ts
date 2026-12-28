@@ -6,7 +6,7 @@ import type { CaptureOwner } from "@ownmcp/contracts/capture";
 import type { AccountConnectState, ConnectPhase, RunningConnect } from "@ownmcp/contracts/connect";
 import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { AccountState, Grant, Principal } from "@ownmcp/contracts/grant";
+import type { AccountState, Grant, Principal, RegistryShown } from "@ownmcp/contracts/grant";
 import type { ActivityChange, LimitChange, LimitEdit, LimitRow, RuleShown, ScheduleChange, ScheduleReplacement, ScheduleShown } from "@ownmcp/contracts/settings";
 import type { CheckedStore, ReclaimReceipt, StorageReclaim, StorageRenewal, StorageShown, UsedLimit } from "@ownmcp/contracts/storage";
 import { checkGrant, listed } from "@ownmcp/core/grant";
@@ -111,6 +111,7 @@ export type MockedShell = {
   renewal: CatalogError | null;
   usedLimits: readonly (typeof UsedLimit.Encoded)[];
   startFresh: string | null;
+  registry: typeof RegistryShown.Encoded | null;
   activity: Activity;
   refusing: unknown;
   signInRefusal: Refused | null;
@@ -560,9 +561,11 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       if (channelOf(payload, "reverses") !== undefined) return restored(payload);
       return isScheduleChange(payload) ? changeSchedule({ action: tag, ...payload }) : undefined;
     case "status show": {
-      const { startFresh } = window.ownmcpShell;
-      return { version: "0.1.0", ...(startFresh === null ? {} : { guides: { startFresh } }) };
+      const { startFresh, registry } = window.ownmcpShell;
+      return { version: "0.1.0", ...(registry === null ? {} : { registry }), ...(startFresh === null ? {} : { guides: { startFresh } }) };
     }
+    case "integration refresh":
+      return window.ownmcpShell.registry ?? { integrations: [] };
     case "storage check":
       return { stores: window.ownmcpShell.stores };
     case "storage renew":
@@ -743,6 +746,7 @@ window.ownmcpShell = {
   renewal: null,
   usedLimits: [],
   startFresh: null,
+  registry: null,
   activity: { writes: [], changes: {}, device: [], journalSince: null, refused: {}, restores: [] },
   refusing: null,
   signInRefusal: null,

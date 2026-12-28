@@ -7,14 +7,13 @@ import { engine } from "$lib/shell.ts";
 import { places } from "./catalog.ts";
 import { CopyText } from "./copy.ts";
 import { readLimits } from "./limits.ts";
-import { LockedNotice, TryAgain } from "./locked.ts";
+import { LockedNotice, Notice as PlainNotice, TryAgain } from "./locked.ts";
 import { failureLine } from "./pages/lines.ts";
 import { rereading } from "./pages/reads.ts";
 import { dailySpentUntil, dataOf, journalIsNew, LostStore, type Notice, noticeOf, ownLimitsGone, sameLost, startedOf, stateOf, type Stores, subjectOf, usedText } from "./stores.ts";
 import { followStores, RenewStores, Shared, sharedStores, tryStores } from "./stores-run.ts";
 import { Button } from "./ui/button.ts";
 import { DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, Dialog, type DialogParts, DialogTitle } from "./ui/dialog.ts";
-import { Icon } from "./ui/icon.ts";
 import { InfoIcon } from "./ui/icons.ts";
 
 const copy = {
@@ -318,10 +317,7 @@ export const StoresNoticeNoDeps = Html.component({
               ).key("notice"),
           started === null
             ? null
-            : h.div.key("started").attr("role", "status").class("bg-background flex gap-2.5 rounded-[10px] border px-4 py-3").children(
-                h.span.class("pt-0.5").children(Icon(h, InfoIcon, { class: "size-4" })),
-                h.div.class("min-w-0").children(h.p.class("text-sm leading-5 font-medium text-balance").children(started.title), h.p.class("text-muted-foreground text-sm leading-5 text-pretty").children(started.text)),
-              ),
+            : PlainNotice(h, { role: "status", icon: InfoIcon, title: started.title, text: started.text }).key("started"),
           failure === null ? null : failureLine(h, failure).key("failure"),
         );
         return h.div.class("contents").children(

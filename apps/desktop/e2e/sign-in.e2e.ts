@@ -659,10 +659,8 @@ test.describe("the end of a sign-in", () => {
     [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"], reason: "accountDeleting" }, 'This account is being deleted. Select "Add account" to connect it as a new one.', false],
     [{ _tag: "InputInvalid", details: [{ origin: "core", text: "-" }], paths: ["/account"] }, 'This account is no longer on your device. Select "Add account" to connect it as a new one.', false],
     [{ _tag: "AccountLimitReached" }, "This version of OwnMCP connects one account per site, and for LinkedIn that is alex-morgan. To connect another one, remove that account first.", false],
-    [{ _tag: "RecipeRemoved" }, "This version of OwnMCP can no longer sign in to LinkedIn.", false],
-    [{ _tag: "IntegrationUnavailable", reason: "not_loaded" }, "OwnMCP could not load this integration. Check your internet connection, then try again.", true],
-    [{ _tag: "IntegrationUnavailable", reason: "app_outdated" }, "This integration needs a newer version of OwnMCP. Update the app, then try again.", true],
-    [{ _tag: "IntegrationUnavailable", reason: "not_saved" }, "OwnMCP could not save this integration on this device. Check that the disk has free space, then try again.", true],
+    [{ _tag: "IntegrationUnavailable", reason: "not_loaded" }, "OwnMCP cannot get LinkedIn right now. Try again. If this stays, quit OwnMCP and open it again.", true],
+    [{ _tag: "IntegrationUnavailable", reason: "not_saved" }, "OwnMCP cannot get LinkedIn right now. Try again. If this stays, quit OwnMCP and open it again.", true],
     [{ _tag: "StoreLocked" }, "OwnMCP cannot open your data. Quit OwnMCP and open it again.", false],
     [{ _tag: "StoreMissing", store: "accounts" }, "A file with your OwnMCP data is missing from your device. If you moved it, put it back, then quit OwnMCP and open it again.", false],
     [{ _tag: "StoreRefused" }, "OwnMCP cannot open your data. Quit OwnMCP and open it again.", false],
@@ -677,6 +675,14 @@ test.describe("the end of a sign-in", () => {
       await expect(step("alex-morgan")).toHaveCount(again ? 1 : 0);
     });
   }
+
+  test("with an integration that needs a newer OwnMCP says so, and offers the link in place of Try again", async ({ page }) => {
+    const { dialog, step } = await repairing(page);
+    await move(page, { refused: { _tag: "IntegrationUnavailable", reason: "app_outdated" } });
+    await expect(dialog.getByRole("status").filter({ hasText: "LinkedIn needs a newer OwnMCP" })).toHaveText("LinkedIn needs a newer OwnMCPThis device has OwnMCP 0.1.0. Get the newest version at ownmcp.dev.");
+    await expect(dialog.getByRole("button")).toHaveText(["Copy link", ""]);
+    await expect(step("alex-morgan")).toHaveCount(0);
+  });
 
   test("after a site that slowed OwnMCP down names the time, and offers Try again from then on", async ({ page }) => {
     await page.clock.install({ time: new Date(Date.UTC(2026, 11, 3, 14, 0)) });
@@ -1162,12 +1168,12 @@ test.describe("the focus", () => {
     await expect(row("alex-morgan").getByRole("link")).toBeFocused();
   });
 
-  test("goes to the row of a new account when the button to add one is gone", async ({ page }) => {
-    const { row, dialog, add } = await connecting(page);
+  test("goes to the row of a new account when the empty page and its button are gone", async ({ page }) => {
+    const { row, dialog, first } = await connecting(page);
     await enroll(page, [alex("active")], oneSite);
     await move(page, connected("linkedin-1"));
     await expect(dialog).toHaveCount(0);
-    await expect(add).toHaveCount(0);
+    await expect(first).toHaveCount(0);
     await expect(row("alex-morgan").getByRole("link")).toBeFocused();
   });
 
@@ -1209,10 +1215,11 @@ test.describe("the focus", () => {
 });
 
 test.describe("Add account", () => {
-  test("is missing in a version without a site, whose empty page says so", async ({ page }) => {
-    const { add, first } = await open(page, [], {});
-    await expect(page.getByText("This version of OwnMCP has no site to connect yet.", { exact: true })).toBeVisible();
-    await expect(add.or(first)).toHaveCount(0);
+  test("stays on the empty page of a device without a site, and its dialog says that there are none", async ({ page }) => {
+    const { first, dialog } = await open(page, [], {});
+    await first.click();
+    await expect(dialog).toHaveAccessibleName("Add an account");
+    await expect(dialog).toContainText("There are no sites to connect right now");
   });
 
   test("opens the dialog of the only site at once, and leaves out a site that needs no sign-in", async ({ page }) => {
@@ -1235,13 +1242,10 @@ test.describe("Add account", () => {
     await expect.poll(async () => (await calls(page)).starts).toEqual([{ integration: "whatsapp" }]);
   });
 
-  test("leaves the header once each site has its account, and stays while an account is disconnected", async ({ page }) => {
-    const { add, rows } = await open(page, [alex("disconnected")], oneSite);
-    await expect(add).toBeVisible();
-    await enroll(page, [alex("signedOut")], oneSite);
-    await reread(page);
-    await expect(rows).toContainText(["Signed out"]);
-    await expect(add).toHaveCount(0);
+  test("stays in the header once each site has its account, and shows that account in its dialog", async ({ page }) => {
+    const { add, dialog } = await open(page, [alex("signedOut")], oneSite);
+    await add.click();
+    await expect(dialog.getByRole("listitem")).toHaveText(["LinkedInalex-morganSigned out"]);
   });
 });
 

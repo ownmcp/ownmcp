@@ -1,9 +1,10 @@
 import { type AccountConnectState, ConnectAttemptId, ConnectPhase, type RunningConnect } from "@ownmcp/contracts/connect";
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { AccountList, AccountState, IntegrationList } from "@ownmcp/contracts/grant";
+import { AccountList, AccountState, IntegrationList, RegistryShown } from "@ownmcp/contracts/grant";
 import { needsPerson } from "@ownmcp/contracts/need";
 import { DateTime, Schema } from "effect";
 import { removable } from "./account-state.ts";
+import { type Lack, lackOf, listState, onlySite } from "./integration-state.ts";
 
 const Attempt = Schema.NullOr(ConnectAttemptId);
 
@@ -42,6 +43,10 @@ export const Known = Schema.Struct({
   accounts: Schema.NullOr(Accounts),
   asked: Schema.Number,
   sites: Schema.NullOr(Sites),
+  registry: Schema.NullOr(Schema.toType(RegistryShown)),
+  version: Schema.NullOr(Schema.String),
+  checking: Schema.NullOr(Schema.Struct({ starts: Schema.NullOr(Target) })),
+  checked: Schema.NullOr(Schema.Struct({ at: Schema.Number, same: Schema.Boolean })),
   unread: Schema.NullOr(Schema.Union([Schema.Literal("stopped"), CatalogError])),
   signIns: Schema.Array(SignIn),
   over: Schema.Array(Schema.String),
@@ -57,7 +62,7 @@ export type Listed = { readonly accounts: typeof Accounts.Type; readonly asked: 
 
 export type FollowEnd = { readonly _tag: "Answer"; readonly answer: AccountConnectState } | { readonly _tag: "Failure"; readonly error: CatalogError };
 
-export const nothingKnown: Known = { accounts: null, asked: 0, sites: null, unread: null, signIns: [], over: [], begins: 0, behind: false, screen: null, left: { opener: "", account: null } };
+export const nothingKnown: Known = { accounts: null, asked: 0, sites: null, registry: null, version: null, checking: null, checked: null, unread: null, signIns: [], over: [], begins: 0, behind: false, screen: null, left: { opener: "", account: null } };
 
 export type Started = Target & { readonly began: number };
 
@@ -78,10 +83,6 @@ export const signInFor = (known: Known, wanted: Target) => {
 
 export const holderOf = ({ accounts }: Known, integration: string) => accounts?.find((held) => held.integration === integration && removable(held.state)) ?? null;
 
-export const connectable = ({ sites }: Known) => (sites ?? []).filter(({ auth }) => auth !== "anonymous");
-
-export const canAdd = (known: Known) => known.accounts !== null && connectable(known).some(({ integration }) => holderOf(known, integration) === null);
-
 export const shownSignIn = (known: Known) => (known.screen === null || known.screen.of === "sites" || known.screen.of.asks ? null : signInOf(known, known.screen.of));
 
 const isShown = (known: Known, held: SignIn) => shownSignIn(known) === held;
@@ -95,10 +96,37 @@ const helpless: ReadonlySet<CatalogError["_tag"]> = new Set(["AccountLimitReache
 const helps = (error: CatalogError) => {
   if (error._tag === "StoreLocked") return error.keyringLocked === true;
   if (error._tag === "InputInvalid") return error.reason === "dataDeleting";
+  if (error._tag === "IntegrationUnavailable") return error.reason !== "app_outdated";
   return !helpless.has(error._tag);
 };
 
 export const canTryAgain = ({ step }: SignIn) => (step._tag === "Failed" ? step.again : step._tag === "Closed" || step._tag === "NotStarted");
+
+export const lacksIntegration = (error: CatalogError) => error._tag === "IntegrationUnavailable" || error._tag === "RecipeRemoved";
+
+export const lackBehind = (known: Known, { integration, step }: SignIn): Lack | null => {
+  if (step._tag !== "Failed" || !lacksIntegration(step.error)) return null;
+  const { error } = step;
+  if (error._tag === "IntegrationUnavailable" && error.reason === "app_outdated") return { _tag: "NeedsUpdate" };
+  const lack = lackOf(known, integration);
+  if (lack?._tag === "NeedsUpdate" || lack?._tag === "SwitchedOff") return lack;
+  return { _tag: "Failed", failure: known.registry?.failure ?? (error._tag === "RecipeRemoved" ? null : "unanswered") };
+};
+
+export const shownLack = (known: Known): Lack | null => {
+  if (known.screen === null || known.screen.of === "sites") return null;
+  if (known.screen.of.asks) return lackOf(known, known.screen.of.integration);
+  const held = shownSignIn(known);
+  return held === null ? null : lackBehind(known, held);
+};
+
+export const accountLack = (known: Known, account: AccountList["accounts"][number]): Lack | null => (account.integrationInstalled || !removable(account.state) ? null : lackOf(known, account.integration));
+
+export const offersWay = (known: Known) => {
+  if (known.screen?.of === "sites") return known.registry?.failure !== undefined || listState(known) === "empty";
+  const lack = shownLack(known);
+  return lack !== null && lack._tag !== "Loading";
+};
 
 export const coolsUntil = ({ step }: SignIn) => (step._tag === "Failed" && step.error._tag === "Cooldown" && !step.again ? DateTime.toEpochMillis(step.error.until) : null);
 
@@ -112,7 +140,7 @@ export const rested = (known: Known, until: number): Known => ({
   }),
 });
 
-const closed = (known: Known, account: string | null): Known => (known.screen === null ? known : { ...known, screen: null, left: { opener: known.screen.opener, account } });
+const closed = (known: Known, account: string | null): Known => (known.screen === null ? known : { ...known, screen: null, checking: known.checking === null ? null : { starts: null }, checked: null, left: { opener: known.screen.opener, account } });
 
 const without = (known: Known, held: SignIn, account = held.account): Known => {
   const left = { ...known, signIns: known.signIns.filter((other) => other !== held) };
@@ -184,6 +212,27 @@ export const read = (known: Known, { accounts, asked, attempts, sites }: Listed)
   return settled(listed.signIns.reduce(caughtUp, listed));
 };
 
+export const told = (known: Known, { version, registry }: { readonly version: string; readonly registry?: RegistryShown }): Known => ({
+  ...known,
+  version,
+  registry: registry ?? null,
+  checked: registry?.failure === known.registry?.failure ? known.checked : null,
+});
+
+export const checkBegun = (known: Known, starts: Target | null): Known => (known.checking === null ? { ...known, checking: { starts }, checked: null } : known);
+
+export const checkEnded = (known: Known, { at, before }: { readonly at: number; readonly before: RegistryShown["failure"] }): Known => {
+  const ended = { ...known, checking: null, checked: { at, same: known.registry?.failure === before } };
+  const held = shownSignIn(ended);
+  return held === null || lackBehind(ended, held) === null ? ended : askingAgain(ended, held);
+};
+
+export const startsAfterCheck = (before: Known, after: Known): Target | null => {
+  const wanted = before.checking?.starts ?? null;
+  if (wanted === null || after.checking !== null || after.screen === null || after.screen.of === "sites") return null;
+  return after.screen.of.asks && same(after.screen.of, wanted) && lackOf(after, wanted.integration) === null ? wanted : null;
+};
+
 export const inNeed = ({ accounts, unread }: Known) =>
   accounts === null || unread !== null ? [] : accounts.flatMap((held) => (needsPerson(held.state) ? [{ ...held, state: held.state }] : []));
 
@@ -194,16 +243,14 @@ export const noted = (known: Known, account: string, state: AccountState): Known
 export const asked = (known: Known, wanted: Target, opener: string): Known => {
   const held = signInOf(known, wanted);
   const asks = held === null || (!isRunning(held) && coolsUntil(held) === null);
-  return { ...known, screen: { of: { ...targetOf(wanted), asks }, opener } };
+  return { ...known, checked: null, screen: { of: { ...targetOf(wanted), asks }, opener } };
 };
 
 export const shown = (known: Known, wanted: Target, opener: string): Known => (signInOf(known, wanted) === null ? known : { ...known, screen: { of: { ...targetOf(wanted), asks: false }, opener } });
 
 export const adding = (known: Known, opener: string): Known => {
-  const sites = connectable(known);
-  const [only] = sites;
-  if (only === undefined) return known;
-  return sites.length === 1 ? asked(known, { integration: only.integration, account: null }, opener) : { ...known, screen: { of: "sites", opener } };
+  const only = onlySite(known);
+  return only !== null && holderOf(known, only.integration) === null ? asked(known, { integration: only.integration, account: null }, opener) : { ...known, checked: null, screen: { of: "sites", opener } };
 };
 
 export const begun = (known: Known, wanted: Target, opener: string | null): Known => {

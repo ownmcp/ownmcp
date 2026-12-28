@@ -2,16 +2,22 @@ import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import type * as View from "effect/ui/View";
-import { StateBadge } from "./account-state.ts";
-import { cancel, catchUp, change, coolDown, follow, known as knowns, present, reading, rest, start } from "./accounts.ts";
+import { LackBadge, StateBadge } from "./account-state.ts";
+import { cancel, catchUp, change, check, coolDown, follow, known as knowns, present, reading, rest, start, untilLoaded } from "./accounts.ts";
 import { connectCopy, endText, endTitle, pauseWords } from "./connect-copy.ts";
-import { adding, asked, canAdd, canTryAgain, connectable, coolsUntil, dismissed, hidden, holderOf, isRunning, Known, nothingKnown, pausesUntil, phaseOf, shown, shownSignIn, type SignIn as Held, Target, targetOf } from "./connecting.ts";
+import { adding, asked, canTryAgain, checkBegun, coolsUntil, dismissed, hidden, holderOf, isRunning, Known, lackBehind, nothingKnown, offersWay, pausesUntil, phaseOf, shown, shownLack, shownSignIn, type SignIn as Held, signInOf, startsAfterCheck, Target, targetOf } from "./connecting.ts";
+import { CopyText } from "./copy.ts";
+import { failures, integrationCopy, lackSentence, lackWords, missingSites, newestLink, noteOf } from "./integration-copy.ts";
+import { isLoading, type Lack, lackOf, listedSites, listState, siteIn } from "./integration-state.ts";
+import { Notice } from "./locked.ts";
 import { Logo } from "./logo.ts";
 import { Button } from "./ui/button.ts";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, type DialogParts, DialogTitle } from "./ui/dialog.ts";
 import { Icon } from "./ui/icon.ts";
-import { CheckIcon, ChevronRightIcon, PlusIcon } from "./ui/icons.ts";
+import { CheckIcon, ChevronRightIcon, CircleAlertIcon, InfoIcon, PlusIcon } from "./ui/icons.ts";
+import { Skeleton } from "./ui/skeleton.ts";
 import { cn } from "./ui/utils.ts";
+import { type Offer, WayButtons, waysOf } from "./ways.ts";
 
 const aimed = { target: Target };
 
@@ -28,6 +34,10 @@ export const DismissSignIn = Command.make("ownmcp/DismissSignIn", { args: aimed 
 export const HideSignIn = Command.make("ownmcp/HideSignIn", { args: { leaves: Schema.Boolean } }, ({ leaves }) => change((held) => hidden(held, leaves)));
 
 export const AddAccount = Command.make("ownmcp/AddAccount", { args: { opener: Schema.String } }, ({ opener }) => change((held) => adding(held, opener)));
+
+export const CheckIntegrations = Command.make("ownmcp/CheckIntegrations", { args: { starts: Schema.NullOr(Target) } }, ({ starts }) => change((held) => checkBegun(held, starts)));
+
+export const CopyNewestLink = CopyText.make({ text: newestLink });
 
 const CancelSignIn = Command.make("ownmcp/CancelSignIn", { args: aimed }, ({ target }) => cancel(target));
 
@@ -67,6 +77,15 @@ export const FocusAfterSignIn = Command.make("ownmcp/FocusAfterSignIn", { args: 
   }),
 );
 
+const FocusFirstButton = Command.make("ownmcp/FocusFirstButton", {}, () =>
+  Effect.gen(function* () {
+    yield* frame;
+    yield* frame;
+    const dialog = document.querySelector("[role=dialog][data-open]");
+    if (document.activeElement?.matches("[role=dialog] button") !== true) dialog?.querySelector<HTMLElement>("button")?.focus();
+  }),
+);
+
 const ignored = (event: Event) => {
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -90,14 +109,21 @@ const Message = UiSchema.TaggedEnum({
   ClickedStart: aimed,
   ClickedCancel: aimed,
   ClickedShow: { attempt: Schema.String },
+  ClickedCheck: { starts: Schema.NullOr(Target) },
+  ClickedCopy: {},
+  Copied: { done: Schema.Boolean },
 });
 
-type Named = { readonly site: string; readonly logo: string | null; readonly label: string | null; readonly holder: string | null };
+type Named = { readonly site: string; readonly logo: string | null; readonly label: string | null; readonly holder: string | null; readonly lack: string | null };
 
-export const namedIn = (known: Known, { integration, account }: Target): Named => {
-  const site = known.sites?.find((held) => held.integration === integration);
+export const namedIn = (known: Known, target: Target): Named => {
+  const { integration, account } = target;
+  const found = siteIn(known, integration);
+  const site = found?.label ?? integration;
+  const signIn = signInOf(known, target);
+  const lack = signIn === null ? null : lackBehind(known, signIn);
   const labelOf = (selector: string | null) => known.accounts?.find((held) => held.selector === selector)?.label ?? null;
-  return { site: site?.label ?? integration, logo: site?.logo ?? null, label: labelOf(account), holder: holderOf(known, integration)?.label ?? null };
+  return { site, logo: found?.logo ?? null, label: labelOf(account), holder: holderOf(known, integration)?.label ?? null, lack: lack === null ? null : lackSentence(lack, site, known.version) };
 };
 
 const tile = <Msg>(h: Html.H<Msg>, logo: string | null, options: { readonly class?: string } = {}) =>
@@ -142,48 +168,99 @@ const runningWords = ({ step }: Held, { site }: Named): Words => {
   }
 };
 
-export const SignIn = Html.component({
+const skeletonNames = ["w-18", "w-14", "w-22"] as const;
+
+export const SignInNoDeps = Html.component({
   name: "SignIn",
   props: Schema.Struct({ waiting: Schema.Boolean }),
-  model: Schema.Struct({ known: Known, drawn: Known }),
+  model: Schema.Struct({ known: Known, drawn: Known, copied: Schema.NullOr(Schema.Boolean) }),
   message: Message,
 }).make({
-  init: () => ({ known: nothingKnown, drawn: nothingKnown }),
+  init: () => ({ known: nothingKnown, drawn: nothingKnown, copied: null }),
   update: ($, message) =>
     Message.match(message, {
       Changed: ({ known }) => {
-        const next = $.evolve({ known, drawn: known.screen === null ? $.model.drawn : known });
-        return $.model.known.screen !== null && known.screen === null ? next.run(FocusAfterSignIn.make(known.left).pipe(Command.asNoop)) : next;
+        const before = $.model.known;
+        const next = $.evolve({ known, drawn: known.screen === null ? $.model.drawn : known, copied: known.screen === before.screen ? $.model.copied : null });
+        if (before.screen !== null && known.screen === null) return next.run(FocusAfterSignIn.make(known.left).pipe(Command.asNoop));
+        const target = startsAfterCheck(before, known);
+        if (target !== null) return next.run(StartSignIn.make({ target, opener: null }).pipe(Command.asNoop));
+        return offersWay(before) && !offersWay(known) && (known.screen?.of === "sites" || shownSignIn(known) === null) ? next.run(FocusFirstButton.make({}).pipe(Command.asNoop)) : next;
       },
       Closed: () => $.evolve({}).run(HideSignIn.make({ leaves: false }).pipe(Command.asNoop)),
       PickedSite: ({ integration }) => $.evolve({}).run(AskSignIn.make({ target: { integration, account: null }, opener: $.model.known.screen?.opener ?? "" }).pipe(Command.asNoop)),
       ClickedStart: ({ target }) => $.evolve({}).run(StartSignIn.make({ target, opener: null }).pipe(Command.asNoop)),
       ClickedCancel: ({ target }) => $.evolve({}).run(CancelSignIn.make({ target }).pipe(Command.asNoop)),
       ClickedShow: ({ attempt }) => $.evolve({}).run(ShowWindow.make({ attempt }).pipe(Command.asNoop)),
+      ClickedCheck: ({ starts }) => $.evolve({ copied: null }).run(CheckIntegrations.make({ starts }).pipe(Command.asNoop)),
+      ClickedCopy: () => $.evolve({ copied: null }).run(CopyNewestLink.pipe(Command.map((done) => Message.Copied({ done })))),
+      Copied: ({ done }) => $.evolve({ copied: done }),
     }),
   subscriptions: ({ model: { known } }) => [
     Subscription.make("known", Stream.map(knowns, (known) => Message.Changed({ known }))),
     Subscription.make("reading", Stream.drain(reading)),
+    ...(known.checking === null ? [] : [Subscription.make("checking", Stream.drain(Stream.fromEffect(check)))]),
+    ...(known.screen !== null && isLoading(known.registry) ? [Subscription.make("loading", Stream.drain(Stream.fromEffect(untilLoaded)))] : []),
     ...(known.behind ? [Subscription.make("behind", Stream.drain(Stream.fromEffect(catchUp)))] : []),
     ...known.signIns.flatMap((held) => (held.attempt === null || phaseOf(held) === undefined ? [] : [Subscription.make("follow", held.attempt, (attempt) => Stream.drain(Stream.fromEffect(follow(attempt))))])),
     ...[...new Set(known.signIns.flatMap((held) => pausesUntil(held) ?? []))].map((until) => Subscription.make("pausing", until, (until) => Stream.drain(Stream.fromEffect(rest(until))))),
     ...known.signIns.flatMap((held) => (coolsUntil(held) === null ? [] : [Subscription.make("cooling", [held.integration, held.account ?? ""], ([integration, account]) => Stream.drain(Stream.fromEffect(coolDown({ integration, account: account === "" ? null : account }))))])),
   ],
-  view: (h, { known, drawn }) => {
+  view: (h, { known, drawn, copied }) => {
     const { waiting } = h.props;
     const { screen } = drawn;
     const quiet = { variant: "outline", size: "sm" } as const;
     const main = (label: string, onPress: typeof Message.Type) => Button(h, { size: "sm", props: { disabled: waiting, focusableWhenDisabled: true }, onPress }).children(label);
 
-    const sites = (dialog: DialogParts) =>
-      DialogContent(
-        h,
-        dialog,
-        { closeLabel: connectCopy.close, class: "max-w-[min(28rem,calc(100%-2rem))]" },
-        DialogHeader(h).children(DialogTitle(h, dialog).class("pr-8").children(connectCopy.addTitle), DialogDescription(h, dialog).children(connectCopy.addText)),
-        h.ul.attr("role", "list").class("divide-y overflow-hidden rounded-[10px] border").children(
-          connectable(drawn).map(({ integration, label, logo }) => {
+    const footer = (...buttons: ReadonlyArray<View.Content<typeof Message.Type> | null>) => DialogFooter(h).key("footer").children(...buttons);
+
+    const ways = (offers: ReadonlyArray<Offer>, starts: Target | null) => WayButtons(h, offers, { trying: waiting || drawn.checking !== null, copied, onCheck: Message.ClickedCheck({ starts }), onCopy: Message.ClickedCopy() });
+
+    const noted = (note: string | null, ...buttons: ReadonlyArray<View.Content<typeof Message.Type> | null>) =>
+      footer(h.p.key("note").attr("role", "status").class("text-muted-foreground min-w-0 grow self-center text-xs leading-4 text-pretty").children(note), ...buttons);
+
+    const list = () => h.ul.attr("role", "list").class("divide-y overflow-hidden rounded-[10px] border");
+
+    const skeleton = () =>
+      list().key("loading").attr("aria-busy", "true").children(
+        skeletonNames.map((width) =>
+          h.li.key(width).attr("aria-hidden", "true").class("flex h-16 items-center gap-3 px-4").children(
+            Skeleton(h, { class: "size-10 shrink-0 rounded-lg" }),
+            h.div.class("flex flex-col gap-2").children(Skeleton(h, { class: cn("h-3", width) }), Skeleton(h, { class: "h-3 w-37" })),
+          ),
+        ),
+      );
+
+    const sites = (dialog: DialogParts) => {
+      const { registry } = drawn;
+      const failure = registry?.failure;
+      const framed = (text: string | null, ...rest: ReadonlyArray<View.Content<typeof Message.Type> | null>) =>
+        DialogContent(
+          h,
+          dialog,
+          { closeLabel: connectCopy.close, class: "max-w-[min(28rem,calc(100%-2rem))]" },
+          DialogHeader(h).children(DialogTitle(h, dialog).class("pr-8").children(connectCopy.addTitle), text === null ? null : DialogDescription(h, dialog).attr("role", "status").children(text)),
+          ...rest,
+        );
+      const state = listState(drawn);
+      if (state === "loading") return framed(integrationCopy.getting, skeleton());
+      if (state === "failed" && failure !== undefined) {
+        const { title, text } = failures[failure];
+        return framed(null, Notice(h, { role: "alert", icon: CircleAlertIcon, title, text, describes: dialog }), noted(noteOf(drawn, copied, "failure"), ...ways(waysOf({ _tag: "Failed", failure }), null)));
+      }
+      if (state === "empty")
+        return framed(
+          null,
+          Notice(h, { role: "status", icon: InfoIcon, title: integrationCopy.emptyTitle, text: integrationCopy.emptyText, describes: dialog }),
+          registry === null ? null : noted(noteOf(drawn, copied, "empty"), ...ways([{ way: "check", variant: "outline" }], null)),
+        );
+      return framed(
+        connectCopy.addText,
+        list().children(
+          listedSites(drawn).map(({ integration, label, logo }) => {
             const holder = holderOf(drawn, integration);
+            const lack = lackOf(drawn, integration);
+            const badge = lack === null ? null : LackBadge(h, lack);
             const words = (text: string) => h.span.class("flex min-w-0 grow flex-col text-left").children(h.span.class("truncate text-sm leading-5 font-medium").children(label), h.span.class("text-muted-foreground truncate text-sm leading-5").children(text));
             return h.li.key(integration).children(
               holder === null
@@ -191,12 +268,14 @@ export const SignIn = Html.component({
                     .attr("type", "button")
                     .class("hover:bg-muted/50 focus-visible:ring-ring/50 flex w-full items-center gap-3 px-4 py-3 outline-none focus-visible:ring-3 focus-visible:ring-inset")
                     .on("click", Message.PickedSite({ integration }))
-                    .children(tile(h, logo), words(connectCopy.opensWindow), Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-4 shrink-0" }))
-                : h.div.class("text-muted-foreground flex items-center gap-3 px-4 py-3").children(tile(h, logo, { class: "opacity-50" }), words(holder.label), StateBadge(h, holder.state)),
+                    .children(tile(h, logo), words(connectCopy.opensWindow), badge, Icon(h, ChevronRightIcon, { class: "text-muted-foreground -mr-1 -ml-1.5 size-4 shrink-0" }))
+                : h.div.class("text-muted-foreground flex items-center gap-3 px-4 py-3").children(tile(h, logo, { class: "opacity-50" }), words(holder.label), badge ?? StateBadge(h, holder.state)),
             );
           }),
         ),
+        failure === undefined ? null : noted(drawn.checking === null ? [missingSites(failure), noteOf(drawn, copied, "failure")].filter((part) => part !== null).join(" ") : noteOf(drawn, copied, "failure"), ...ways([{ way: failures[failure].updates ? "copy" : "again", variant: "outline" }], null)),
       );
+    };
 
     const framed = (dialog: DialogParts, { logo }: Named, { title, text, unsent }: Words, ...rest: ReadonlyArray<View.Content<typeof Message.Type>>) =>
       DialogContent(
@@ -208,13 +287,28 @@ export const SignIn = Html.component({
         ...rest,
       );
 
-    const footer = (...buttons: ReadonlyArray<View.Content<typeof Message.Type> | null>) => DialogFooter(h).key("footer").children(...buttons);
-
     const leave = (dialog: DialogParts, label: string) => Button(h, { ...quiet, element: dialog.close(h.button) }).children(label);
 
-    const ask = (dialog: DialogParts, target: Target, named: Named) => {
+    const ask = (dialog: DialogParts, target: Target, named: Named, lack: Lack | null) => {
       const { site, label } = named;
       const words = label === null ? { title: connectCopy.connectTitle(site), text: connectCopy.connectText(site) } : { title: connectCopy.repairTitle(site), text: connectCopy.repairText(label) };
+      if (lack?._tag === "Failed")
+        return framed(
+          dialog,
+          named,
+          { title: connectCopy.notStartedTitle(site), text: lackSentence(lack, site, drawn.version) },
+          noted(noteOf(drawn, copied, "failure"), leave(dialog, connectCopy.close), ...ways(waysOf(lack), target)),
+        );
+      if (lack?._tag === "NeedsUpdate" || lack?._tag === "SwitchedOff") {
+        const { title, text } = lackWords(lack, site, drawn.version);
+        return framed(
+          dialog,
+          named,
+          words,
+          Notice(h, { role: "status", icon: InfoIcon, title, text: text ?? "" }).key("lack"),
+          noted(noteOf(drawn, copied, lack._tag === "SwitchedOff" ? "switchedOff" : "failure"), ...ways(waysOf(lack), null)),
+        );
+      }
       return framed(dialog, named, words, footer(main(label === null ? connectCopy.connect : connectCopy.repair, Message.ClickedStart({ target }))));
     };
 
@@ -240,7 +334,7 @@ export const SignIn = Html.component({
       return framed(
         dialog,
         named,
-        { title: endTitle(held, named.site), text: endText(held, named) ?? "" },
+        { title: endTitle(held, named), text: endText(held, named) ?? "" },
         footer(leave(dialog, connectCopy.close), canTryAgain(held) ? main(connectCopy.tryAgain, Message.ClickedStart({ target: targetOf(held) })) : null),
       );
     };
@@ -249,7 +343,8 @@ export const SignIn = Html.component({
       if (screen === null) return null;
       if (screen.of === "sites") return sites(dialog);
       const named = namedIn(drawn, screen.of);
-      if (screen.of.asks) return ask(dialog, targetOf(screen.of), named);
+      const lack = shownLack(drawn);
+      if (screen.of.asks || lack !== null) return ask(dialog, targetOf(screen.of), named, lack);
       const held = shownSignIn(drawn);
       if (held === null) return null;
       return isRunning(held) ? running(dialog, held, named) : ended(dialog, held, named);
@@ -258,6 +353,8 @@ export const SignIn = Html.component({
     return Dialog(h, { key: "sign-in", open: known.screen !== null, returnsFocus: false, onClose: Message.Closed(), view: (dialog) => h.div.class("contents").onMount(IgnoreRepeatedPress()).children(content(dialog)) });
   },
 });
+
+export const SignIn = SignInNoDeps.pipe(Component.provide([CopyText.layer]));
 
 const AddMessage = UiSchema.TaggedEnum({ Changed: { shown: Schema.Boolean }, Clicked: {} });
 
@@ -273,7 +370,7 @@ export const AddButton = Html.component({
       Changed: ({ shown }) => $.evolve({ shown }),
       Clicked: () => $.evolve({}).run(AddAccount.make({ opener: openers.header }).pipe(Command.asNoop)),
     }),
-  subscriptions: () => [Subscription.make("known", Stream.map(knowns, (known) => AddMessage.Changed({ shown: canAdd(known) && (known.accounts?.length ?? 0) + known.signIns.filter(({ dismissed }) => !dismissed).length > 0 })))],
+  subscriptions: () => [Subscription.make("known", Stream.map(knowns, (known) => AddMessage.Changed({ shown: known.accounts !== null && known.accounts.length + known.signIns.filter(({ dismissed }) => !dismissed).length > 0 })))],
   view: (h, { shown }) =>
     h.div.attr("data-part", "add").class("ml-auto shrink-0").children(
       shown ? Button(h, { variant: "outline", size: "sm", props: { disabled: h.props.waiting, focusableWhenDisabled: true }, onPress: AddMessage.Clicked() }).children(Icon(h, PlusIcon), connectCopy.add) : null,

@@ -6,22 +6,24 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { changeAccount, Site } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
-import { inUse, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
-import { known as knowns, note, now, readAccounts, readAgain } from "../accounts.ts";
+import { inUse, LackBadge, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
+import { known as knowns, note, now, readAccounts, readAgain, untilLoaded } from "../accounts.ts";
 import { failureText, places } from "../catalog.ts";
 import { connectCopy, endTitle, rowText, stepWord } from "../connect-copy.ts";
-import { canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
+import { accountLack, canTryAgain, isRunning, Known, signInFor, Target } from "../connecting.ts";
 import { CopyButton, CopyText } from "../copy.ts";
 import { DataParts, DeletionContent, DeletionRow, engineDeletes, entriesFor, Entry, Offer, offersRetry, seenIn, stoppedLine, withActivity } from "../deletion.ts";
 import { DeleteData, Deletion, deletionOf, hasRecordings, storedBytes } from "../deletion-run.ts";
 import { Hint } from "../hint.ts";
 import { AtSignIcon } from "../icons.ts";
+import { lackWords, noteOf } from "../integration-copy.ts";
+import { type Lack, siteIn } from "../integration-state.ts";
 import { Limits } from "../limits.ts";
 import { Logo } from "../logo.ts";
 import { panel, row, status, texts } from "../panel.ts";
 import { RemovalContent } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
-import { AskSignIn, DismissSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
+import { AskSignIn, CheckIntegrations, CopyNewestLink, DismissSignIn, namedIn, openers, ShowSignIn, StartSignIn } from "../sign-in.ts";
 import { StoresNotice } from "../stores-notice.ts";
 import { sharedStores } from "../stores-run.ts";
 import { allOpen, areOpen, explainsList, hiddenOf, limitsOpen } from "../stores.ts";
@@ -33,6 +35,7 @@ import { Icon } from "../ui/icon.ts";
 import { XIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
 import { cn } from "../ui/utils.ts";
+import { WayButtons, waysOf } from "../ways.ts";
 import { unreadText, waitingOrFailure } from "./lines.ts";
 
 const Found = Schema.Struct({ account: Schema.NullOr(AccountList.fields.accounts.value), site: Schema.NullOr(Site), asked: Schema.Number });
@@ -63,6 +66,9 @@ const AccountMessage = UiSchema.TaggedEnum({
   ClickedDismiss: { target: Target },
   ClickedCopy: {},
   Copied: { done: Schema.Boolean },
+  ClickedCheck: {},
+  ClickedCopyLink: {},
+  CopiedLink: { done: Schema.Boolean },
   Focused: {},
   SawStores: { stores: Schema.NullOr(Schema.Array(CheckedStore)), focused: Part },
 });
@@ -84,16 +90,18 @@ const Model = Schema.Struct({
   bytes: Schema.NullOr(Bytes),
   recordings: Schema.NullOr(Schema.Boolean),
   copied: Schema.NullOr(Schema.Boolean),
+  linked: Schema.NullOr(Schema.Boolean),
   stores: Schema.NullOr(Schema.Array(CheckedStore)),
 });
 
 type Model = typeof Model.Type;
 
-const foundIn = ({ accounts, sites, asked }: Known, selector: string): Found | null => {
+const foundIn = (known: Known, selector: string): Found | null => {
+  const { accounts, asked } = known;
   if (accounts === null) return null;
   const account = accounts.find((held) => held.selector === selector) ?? null;
-  const site = sites?.find(({ integration }) => integration === account?.integration);
-  return { account, site: site === undefined ? null : { label: site.label, logo: site.logo }, asked };
+  const site = account === null ? null : siteIn(known, account.integration);
+  return { account, site: site === null ? null : { label: site.label, logo: site.logo }, asked };
 };
 
 const messageOf = (known: Known, selector: string) => {
@@ -152,6 +160,11 @@ const seenBy = ({ found, pending, deletion }: Pick<Model, "found" | "pending" | 
   return seen.account !== null && pending === "disconnect" ? { ...seen, state: "removing" as const } : seen;
 };
 
+const lackIn = ({ found, known, pending, deletion }: Pick<Model, "found" | "known" | "pending" | "deletion">): Lack | null => {
+  const { account, state } = seenBy({ found, pending, deletion });
+  return known === null || account === null || state === null || !removable(state) ? null : accountLack(known, account);
+};
+
 const standing = (refusal: Model["refusal"], { account }: Found) => (refusal !== null && account !== null && unmet(refusal.change, account.state) ? refusal : null);
 
 const targetOf = ({ selector, integration }: NonNullable<Found["account"]>): Target => ({ integration, account: selector });
@@ -160,21 +173,21 @@ const offersOf = (model: Pick<Model, "found" | "pending" | "deletion" | "stores"
 
 const named = (model: Pick<Model, "found" | "known" | "pending" | "deletion" | "stores">) => {
   const { account, state } = seenBy(model);
-  const target = account === null || state !== "active" || !allOpen(model.stores) ? null : targetOf(account);
+  const target = account === null || state !== "active" || lackIn(model) !== null || !allOpen(model.stores) ? null : targetOf(account);
   const renews = target !== null && model.known !== null && signInFor(model.known, target) === null ? target : null;
   return AccountEvents.Named({ label: account === null ? null : (model.found?.site?.label ?? account.label), offers: withActivity(offersOf(model)), renews });
 };
 
-const signInRow = (h: Html.H<typeof AccountMessage.Type>, known: Known, account: NonNullable<Found["account"]>, state: ShownState, waits: boolean) => {
+const signInRow = (h: Html.H<typeof AccountMessage.Type>, known: Known, account: NonNullable<Found["account"]>, state: ShownState, { waits, lack }: { readonly waits: boolean; readonly lack: Lack | null }) => {
   if (state === "removing" || state === "deleting") return null;
   const target = targetOf(account);
   const signIn = signInFor(known, target);
   const next = nextSteps[state];
-  if (signIn === null && (next === null || next === "resume")) return null;
+  if (signIn === null && (next === null || next === "resume" || lack !== null)) return null;
   const named = namedIn(known, target);
   const { site } = named;
   const words = () => {
-    if (signIn !== null) return { title: isRunning(signIn) ? connectCopy.runningTitle(site) : endTitle(signIn, site), text: rowText(signIn, named) };
+    if (signIn !== null) return { title: isRunning(signIn) ? connectCopy.runningTitle(site) : endTitle(signIn, named), text: rowText(signIn, named) };
     return needsPerson(state) ? needWords[state](site) : { title: accountCopy.unusable, text: null };
   };
   const step = () => {
@@ -191,6 +204,15 @@ const signInRow = (h: Html.H<typeof AccountMessage.Type>, known: Known, account:
   );
 };
 
+const lackRow = (h: Html.H<typeof AccountMessage.Type>, lack: Lack, site: string, { known, linked, waits }: { readonly known: Known; readonly linked: boolean | null; readonly waits: boolean }) => {
+  const { title, text } = lackWords(lack, site, known.version);
+  const note = noteOf(known, linked, lack._tag === "SwitchedOff" ? "switchedOff" : "failure");
+  return row(h).key("lack").children(
+    texts(h).attr("role", "status").children(h.p.class("text-sm leading-5 font-medium").children(title), h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children([text, note].filter((part) => part !== null).join(" "))),
+    ...WayButtons(h, waysOf(lack), { trying: waits || known.checking !== null, copied: linked, onCheck: AccountMessage.ClickedCheck(), onCopy: AccountMessage.ClickedCopyLink() }),
+  );
+};
+
 const gone = <Msg>(h: Html.H<Msg>, dialog: DialogParts) =>
   Empty(h, { class: "max-md:px-0" }).children(
     EmptyHeader(h).children(EmptyMedia(h, { variant: "icon" }).children(Icon(h, AtSignIcon)), EmptyTitle(h).children(accountCopy.gone)),
@@ -204,7 +226,7 @@ export const AccountNoDeps = Html.component({
   message: AccountMessage,
   events: AccountEvents,
 }).make({
-  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, deletion: null, bytes: null, recordings: null, stores: null }),
+  init: () => ({ found: null, known: null, unread: null, refusal: null, pending: null, late: false, copied: null, linked: null, deletion: null, bytes: null, recordings: null, stores: null }),
   update: ($, message) => {
     const { found: before, unread, refusal, pending } = $.model;
     const refocused = (focused: string | null, change: Partial<Model>) => {
@@ -214,7 +236,8 @@ export const AccountNoDeps = Html.component({
       const seen = seenBy(next);
       if (seen.state === null) return next.found === null || focused === null ? evolved : evolved.run(HtmlCommand.focus(Back, settled));
       const unused = !removable(seen.state);
-      const left = { use: unused && seenBy($.model).state !== seen.state, limits: unused || !limitsOpen(next.stores), times: unused || !areOpen(next.stores, "settings"), hint: unused || !allOpen(next.stores), more: offersOf(next).length === 0, again: !offersRetry(seen), details: seen.state === "deleting" };
+      const lack = lackIn(next);
+      const left = { use: (unused && seenBy($.model).state !== seen.state) || lackIn($.model)?._tag !== lack?._tag, limits: unused || lack !== null || !limitsOpen(next.stores), times: unused || lack !== null || !areOpen(next.stores, "settings"), hint: unused || lack !== null || !allOpen(next.stores), more: offersOf(next).length === 0, again: !offersRetry(seen), details: seen.state === "deleting" };
       return Object.entries(left).some(([part, gone]) => part === focused && gone) ? evolved.run(HtmlCommand.focus(Use, settled)) : evolved;
     };
     const show = (read: Found, focused: string | null, change: Partial<Model>) => {
@@ -267,6 +290,9 @@ export const AccountNoDeps = Html.component({
       ClickedDismiss: ({ target }) => $.evolve({}).run(DismissSignIn.make({ target }).pipe(Command.asNoop), HtmlCommand.focus(Use, () => AccountMessage.Focused())),
       ClickedCopy: () => $.evolve({ copied: null }).run(CopyText.make({ text: $.props.selector }).pipe(Command.map((done) => AccountMessage.Copied({ done })))),
       Copied: ({ done }) => $.evolve({ copied: done }),
+      ClickedCheck: () => $.evolve({ linked: null }).run(CheckIntegrations.make({ starts: null }).pipe(Command.asNoop)),
+      ClickedCopyLink: () => $.evolve({ linked: null }).run(CopyNewestLink.pipe(Command.map((done) => AccountMessage.CopiedLink({ done })))),
+      CopiedLink: ({ done }) => $.evolve({ linked: done }),
       Focused: () => $,
       SawStores: ({ stores, focused }) => refocused(focused, { stores }),
     });
@@ -281,10 +307,11 @@ export const AccountNoDeps = Html.component({
       Stream.map(knowns, (known) => messageOf(known, selector)),
     ),
     Subscription.make("again", Stream.drain(Stream.fromEffect(readAgain))),
+    ...(lackIn(model)?._tag === "Loading" ? [Subscription.make("loading", Stream.drain(Stream.fromEffect(untilLoaded)))] : []),
     ...(model.pending === "disconnect" && !model.late ? [Subscription.make("late", Stream.fromEffect(Effect.as(Effect.sleep("10 seconds"), AccountMessage.Waited())))] : []),
   ],
   view: (h, model) => {
-    const { found, known, unread, refusal, pending, late, copied, bytes, recordings, stores } = model;
+    const { found, known, unread, refusal, pending, late, copied, linked, bytes, recordings, stores } = model;
     const { waiting, asking, entry } = h.props;
     const seen = seenBy(model);
     const { account, state } = seen;
@@ -294,7 +321,8 @@ export const AccountNoDeps = Html.component({
     const use = state === null ? null : inUse(state);
     const signIn = account === null || known === null ? null : signInFor(known, targetOf(account));
     const signsIn = signIn !== null && isRunning(signIn) && state !== "removing" && state !== "deleting";
-    const connecting = account === null || known === null || state === null || (told !== null && !signsIn) ? null : signInRow(h, known, account, state, waiting !== null);
+    const lack = lackIn(model);
+    const connecting = account === null || known === null || state === null || (told !== null && !signsIn) ? null : signInRow(h, known, account, state, { waits: waiting !== null, lack });
     const connected = account !== null && state !== null && removable(state);
     const hidden = connected ? hiddenOf(stores) : null;
     const page = (dialog: DialogParts) => {
@@ -306,7 +334,7 @@ export const AccountNoDeps = Html.component({
           : h.div.key("head").class("flex items-center gap-3").children(
               h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(site === null ? null : Logo(h, site.logo, { class: "size-5" })),
               texts(h).children(
-                h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? account.label), StateBadge(h, signsIn ? "signingIn" : state, { available: allOpen(stores) })),
+                h.div.class("flex min-w-0 items-center gap-2").children(h.p.class("truncate text-sm leading-5 font-medium").children(site?.label ?? account.label), lack === null || signsIn ? StateBadge(h, signsIn ? "signingIn" : state, { available: allOpen(stores) }) : LackBadge(h, lack)),
                 site === null ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(account.label),
               ),
             ),
@@ -317,6 +345,8 @@ export const AccountNoDeps = Html.component({
               connecting,
               told !== null || (connecting !== null && state === "disconnected")
                 ? null
+                : lack !== null && known !== null
+                ? lackRow(h, lack, site?.label ?? account.integration, { known, linked, waits: waiting !== null })
                 : state === "removing"
                 ? row(h).key("removing").children(texts(h).children(h.p.class("text-sm leading-5 font-medium").children(accountCopy.removing), status(h).children(late ? accountCopy.removingLate : accountCopy.removingSoon)))
                 : use === null
@@ -331,8 +361,8 @@ export const AccountNoDeps = Html.component({
                     ),
             ),
         hidden === null ? null : panel(h).key("hidden").children(row(h).children(texts(h).children(h.p.class("text-sm leading-5 font-medium").children(hidden.title), h.p.class("text-muted-foreground text-xs leading-4 text-pretty").children(hidden.text)))),
-        !connected || site === null || !limitsOpen(stores) ? null : Limits(h, { key: `limits ${account.selector}`, props: { account: account.selector, state: account.state } }),
-        !connected || site === null || !areOpen(stores, "settings") ? null : Times(h, { key: `times ${account.selector}`, props: { account: account.selector, state: account.state, waits: waiting !== null } }),
+        !connected || site === null || lack !== null || !limitsOpen(stores) ? null : Limits(h, { key: `limits ${account.selector}`, props: { account: account.selector, state: account.state } }),
+        !connected || site === null || lack !== null || !areOpen(stores, "settings") ? null : Times(h, { key: `times ${account.selector}`, props: { account: account.selector, state: account.state, waits: waiting !== null } }),
         account === null ? null : DataParts(h, seen),
         account === null || state === "deleting"
           ? null
@@ -351,7 +381,7 @@ export const AccountNoDeps = Html.component({
               ),
             ),
         waitingOrFailure(h, { loaded: found !== null, waiting, failure: (explainsList(stores) ? null : unread) ?? refusal?.text ?? stoppedLine(seen) }),
-        use === null || site === null || !allOpen(stores) ? null : Hint(h, { key: "hint", props: { sentence: accountCopy.hint(site.label) } }),
+        use === null || site === null || lack !== null || !allOpen(stores) ? null : Hint(h, { key: "hint", props: { sentence: accountCopy.hint(site.label) } }),
         account === null || state === null
           ? null
           : entry === "remove"

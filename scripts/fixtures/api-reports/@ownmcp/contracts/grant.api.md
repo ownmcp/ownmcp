@@ -341,6 +341,9 @@ export const RegistryShown: Schema.Struct<{
         readonly label: Schema.String;
         readonly version: Schema.optionalKey<Schema.String>;
         readonly needsNewerApp: Schema.Boolean;
+        readonly switchedOff: Schema.Boolean;
+        readonly logo: Schema.optionalKey<Schema.String>;
+        readonly auth: Schema.optionalKey<Schema.Literals<readonly ["browserSession", "anonymous"]>>;
     }>>;
 }>;
 

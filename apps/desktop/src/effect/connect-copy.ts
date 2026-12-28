@@ -5,7 +5,7 @@ import type { NextStep } from "./account-state.ts";
 import { failureText, places, timeOf } from "./catalog.ts";
 import type { SignIn } from "./connecting.ts";
 
-type Named = { readonly site: string; readonly label: string | null; readonly holder: string | null };
+type Named = { readonly site: string; readonly label: string | null; readonly holder: string | null; readonly lack: string | null };
 
 export const connectCopy = {
   add: "Add account",
@@ -15,8 +15,6 @@ export const connectCopy = {
   firstTitle: "Add your first account",
   firstText: (site: string) => `Sign in to ${site} once to connect your account. Your AI assistant can then read and reply for you.`,
   firstTextAnySite: "Sign in to a site once to connect your account. Your AI assistant can then read and reply for you.",
-  noneTitle: "No accounts yet",
-  noneText: "This version of OwnMCP has no site to connect yet.",
   newAccount: "New account",
   connectTitle: (site: string) => `Connect ${site}`,
   connectText: (site: string) => `A browser window opens. Sign in to ${site} there as you usually do.`,
@@ -92,8 +90,6 @@ const errorText = (error: CatalogError, { site, label, holder }: Named) => {
       return "OwnMCP could not connect. Check your internet connection.";
     case "ReceiptUnavailable":
       return 'OwnMCP stopped during this sign-in and has no result for it. You can select "Try again".';
-    case "RecipeRemoved":
-      return `This version of OwnMCP can no longer sign in to ${site}.`;
     case "RequestDenied":
       return `${site} did not let OwnMCP check your sign-in. Look in your own browser whether your account works there.`;
     case "SessionUnavailable":
@@ -105,14 +101,14 @@ const errorText = (error: CatalogError, { site, label, holder }: Named) => {
   }
 };
 
-export const endTitle = ({ step }: SignIn, site: string) => (step._tag === "NotStarted" ? connectCopy.notStartedTitle(site) : connectCopy.unfinishedTitle(site));
+export const endTitle = ({ step }: SignIn, { site, lack }: Pick<Named, "site" | "lack">) => (step._tag === "NotStarted" || lack !== null ? connectCopy.notStartedTitle(site) : connectCopy.unfinishedTitle(site));
 
 export const endText = ({ step }: SignIn, named: Named): string | null => {
   switch (step._tag) {
     case "Closed":
       return step.by === "window" ? "The browser window closed before you were signed in." : "This sign-in ended before you were signed in.";
     case "Failed":
-      return errorText(step.error, named);
+      return named.lack ?? errorText(step.error, named);
     case "NotStarted":
       return connectCopy.notStartedText;
     default:
