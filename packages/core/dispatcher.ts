@@ -47,7 +47,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
       (bindings) =>
         dispatcherOf((tool) => {
           const binding: Binding | undefined = Object.hasOwn(bindings, tool) ? bindings[tool] : undefined;
-          return binding === undefined ? undefined : operationOf(binding);
+          return binding === undefined ? Effect.die(new Error(`The dispatcher holds no binding for the tool ${tool}.`)) : Effect.fromResult(operationOf(binding));
         }),
   );
 

@@ -1,10 +1,10 @@
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import type { RowAttribution } from "@ownmcp/contracts/result";
 import { spentClasses, type ToolSummary } from "@ownmcp/format/summary";
-import { Effect, type Result, type Schema } from "effect";
-import { type DecodeFailure, type ExecutorFailure, listPaged, listThenDetail, lookupThenRead, type Role, type SessionExecutor, single, tokenThenWrite, type WriteRole } from "./executor.ts";
+import { Effect, Result, type Schema } from "effect";
+import { listPaged, listThenDetail, lookupThenRead, type Role, type SessionExecutor, single, tokenThenWrite, type WriteRole } from "./executor.ts";
 import type { Admission, RoleReservation, SpentClasses } from "./journal.ts";
-import type { Operation } from "./kernel.ts";
+import type { Operation, ReadFailure } from "./kernel.ts";
 import type { EntityRef, MirrorRule } from "./mirror-answers.ts";
 import type { Paged, PageRule } from "./mirror-pages.ts";
 import type { JsonObject, ToolDefinition, WriteTool } from "./tool.ts";
@@ -63,16 +63,17 @@ const reservationsOf = (binding: Bound<unknown>): ReadonlyArray<RoleReservation>
         handoffs: role.maxHandoffs,
       }));
 
-const planOf = (binding: Bound<unknown>): Operation["plan"] => {
+const nothingReserved: ToolResultError = { _tag: "RateLimited", reason: "requestAllowance" };
+
+const planOf = (binding: Bound<unknown>): Result.Result<Operation["plan"], ToolResultError> => {
   const [first, ...rest] = reservationsOf(binding);
-  if (first === undefined) throw new Error(`The summary of the operation ${binding.operation} holds no role.`);
-  return [first, ...rest];
+  return first === undefined ? Result.fail(nothingReserved) : Result.succeed([first, ...rest]);
 };
 
 const spentOf = (summary: ToolSummary) => (performed: ReadonlyMap<string, number>): SpentClasses =>
   spentClasses(summary, new Map(summary.roles.map(({ role }) => [role, performed.get(role) ?? 0])));
 
-const readTask = (task: ReadTask, input: Json): Effect.Effect<Paged, ExecutorFailure | DecodeFailure, SessionExecutor> => {
+const readTask = (task: ReadTask, input: Json): Effect.Effect<Paged, ReadFailure, SessionExecutor> => {
   switch (task.kind) {
     case "single":
       return Effect.map(single(task.read, input), (value) => ({ value }));
@@ -87,8 +88,9 @@ const readTask = (task: ReadTask, input: Json): Effect.Effect<Paged, ExecutorFai
 
 const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind === "tokenThenWrite";
 
-export const operationOf = (binding: Binding): Operation => {
-  const plan = planOf(binding);
+export const operationOf = (binding: Binding): Result.Result<Operation, ToolResultError> => Result.map(planOf(binding), (plan) => plannedAs(binding, plan));
+
+const plannedAs = (binding: Binding, plan: Operation["plan"]): Operation => {
   const bounds = { requests: binding.allowance.invocation, operations: binding.allowance.roles };
   const spent = binding.summary === undefined ? {} : { spent: spentOf(binding.summary) };
   if (isWrite(binding)) {

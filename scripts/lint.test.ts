@@ -74,6 +74,20 @@ describe("lint", () => {
     });
   });
 
+  describe.each(["packages/core/kernel.ts", "packages/core/journal.ts", "packages/core/executor.ts"])("in the kernel file %s", (file) => {
+    test.each(["./recipe-provider.ts", "./recipe.ts", "./dispatcher.ts", "@ownmcp/format", "@ownmcp/format/summary", "node:fs", "bun"])("fails an import of %s", (name) => {
+      expect(errorsOf(`import { planted } from "${name}";\nexport const held = planted;\n`, file)).toEqual(["no-restricted-imports"]);
+    });
+
+    test("passes effect, the contracts and its neighbours", () => {
+      expect(errorsOf('import { Effect } from "effect";\nimport { isToolResultError } from "@ownmcp/contracts/errors";\nimport { admit } from "./schedule.ts";\nexport const held = [Effect, isToolResultError, admit];\n', file)).toEqual([]);
+    });
+  });
+
+  test("passes the recipe provider that reads a summary", () => {
+    expect(errorsOf('import { spentClasses } from "@ownmcp/format/summary";\nexport const held = spentClasses;\n', "packages/core/recipe-provider.ts")).toEqual([]);
+  });
+
   const bundledDirectories = ["apps/engine/src", ...fs.readdirSync(path.join(root, "packages"), { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [`packages/${entry.name}`] : []))];
 
   test.each(bundledDirectories)("fails an import by a computed name in %s", (directory) => {

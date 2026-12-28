@@ -3857,3 +3857,25 @@ describe("the author chain", () => {
     ]);
   });
 });
+
+test("a summary that holds no role refuses the read and the write as an answer of the call, before a claim", async () => {
+  const observed = await fresh((journal) =>
+    Effect.gen(function* () {
+      const origin = makeOrigin(site());
+      const dispatcher = yield* makeDispatcher<typeof send | typeof read>(
+        journal,
+        settingsOf(limitsOf(), always),
+        {
+          message_send: { ...writeBinding, summary: summaryOf("message_send", "tokenThenWrite", []) },
+          conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), summary: summaryOf("conversation_read", "single", []) },
+        },
+        session,
+      ).pipe(Effect.provideService(ExecutorLease, fixedLease(origin.executor)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+      const calls = [dispatcher.dispatch({ tool: "message_send", input: { text: "hello" } }), dispatcher.dispatch({ tool: "conversation_read", input: {} })];
+      const answers = yield* Effect.forEach(calls, (call) => Effect.flip(call));
+      return { answers, sent: origin.sent().length, claims: yield* claimsOf(journal) };
+    }),
+  );
+  const refused: ToolResultError = { _tag: "RateLimited", reason: "requestAllowance" };
+  expect(observed).toEqual({ answers: [refused, refused], sent: 0, claims: [] });
+});

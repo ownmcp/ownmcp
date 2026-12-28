@@ -8,6 +8,7 @@ import { SqlError } from "effect/sql";
 import {
   type AccountMarked,
   type AccountPaused,
+  CallRefused,
   CeilingReached,
   type CommittedUnreadable,
   type ConnectionReplaced,
@@ -16,11 +17,13 @@ import {
   type Executor,
   type ExecutorFailure,
   ExecutorLease,
+  type GatedExecutor,
   type LeaseFailure,
   type Rejected,
   type RecipeWithdrawn,
   ReplyLost,
   SessionExecutor,
+  type WriteDecodeFailure,
   type SessionReply,
   type SessionRequest,
   type TargetMismatch,
@@ -67,9 +70,9 @@ type Common = Pick<Admission, "operation" | "origin" | "class" | "route" | "weig
   readonly spent?: (performed: ReadonlyMap<string, number>) => SpentClasses;
 };
 
-export type ReadFailure = ExecutorFailure | DecodeFailure;
+export type SendFailure = ExecutorFailure | DecodeFailure | CallRefused;
 
-export type SendFailure = ExecutorFailure | DecodeFailure;
+export type ReadFailure = SendFailure;
 
 export type PrepareFailure = TargetMismatch | SendFailure;
 
@@ -157,7 +160,7 @@ class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {}) {}
 
 class Unsent extends Schema.TaggedError<Unsent>()("Unsent", {}) {}
 
-type Failure = JournalRefusal | LimitsGone | ExecutorFailure | UpstreamChanged | Rejected | CommittedUnreadable | TargetMismatch | NotDispatchable | OutsideSchedule | SettingsUnavailable | Withdrawn | Stalled;
+type Failure = JournalRefusal | LimitsGone | ExecutorFailure | UpstreamChanged | Rejected | CommittedUnreadable | TargetMismatch | NotDispatchable | OutsideSchedule | SettingsUnavailable | Withdrawn | Stalled | CallRefused;
 
 const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "LimitReached",
@@ -187,6 +190,7 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "ProofFailed",
   "Withdrawn",
   "Stalled",
+  "CallRefused",
 ]);
 
 const isFailure = (error: { readonly _tag: string }): error is Failure => failureTags.has(error._tag);
@@ -213,6 +217,7 @@ const toolErrorOf = (failure: Failure, lost: ToolResultError = outcomeUnknown): 
   if (failure._tag === "Stalled") return storeLocked;
   if (failure._tag === "NotDispatchable" || failure._tag === "LimitsGone" || failure._tag === "CommittedUnreadable") return outcomeUnknown;
   if (failure._tag === "OutsideSchedule") return failure;
+  if (failure._tag === "CallRefused") return attemptRejected;
   if (failure._tag === "Rejected") return { _tag: failure.error };
   return failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure);
 };
@@ -283,17 +288,43 @@ type Charging = { readonly chargeOf: (operation: string) => Charge; readonly spe
 
 type Hold = { readonly over: Effect.Effect<void, AccountMarked | RecipeWithdrawn | CoolingDown>; readonly heard: (reply: SessionReply) => Effect.Effect<void> };
 
-const gated = (inner: Executor, bounds: Bounds, charging: Charging, whileOpen: WhileOpen, { over, heard }: Hold): Executor => {
+type Sending = {
+  phase: "waiting" | "open" | "closed";
+  notAfter: number;
+  left: boolean;
+  refused: boolean;
+  expired: boolean;
+  refusal?: ExecutorFailure | CallRefused;
+  reply?: Exit.Exit<SessionReply, ExecutorFailure>;
+  value?: Exit.Exit<Json, SendFailure>;
+};
+
+type Gate = { readonly outside: GatedExecutor; readonly inside: GatedExecutor; readonly sending: Sending };
+
+const gated = (inner: Executor, bounds: Bounds, charging: Charging, whileOpen: WhileOpen, { over, heard }: Hold): Gate => {
+  const sending: Sending = { phase: "waiting", notAfter: 0, left: false, refused: false, expired: false };
   const spent = new Map<string, number>();
   const seen = new WeakSet<SessionRequest>();
   let total = 0;
   const watched = { unpaused: Effect.andThen(whileOpen(Effect.void), over), heard };
+  const noted = (failure: ExecutorFailure | CallRefused, mutation: boolean) => {
+    if (sending.phase !== "open") return;
+    sending.refused = true;
+    if (mutation && !sending.left) sending.refusal ??= failure;
+  };
   const pass =
-    <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>, mutation: boolean) =>
+    <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>, mutation: boolean, within: boolean) =>
     (request: SessionRequest) =>
-      Effect.suspend(() => {
+      Effect.suspend((): Effect.Effect<SessionReply, ExecutorFailure | CallRefused, R> => {
+        const refuse = (failure: CeilingReached | CallRefused) => {
+          noted(failure, mutation);
+          return Effect.fail(failure);
+        };
         const used = spent.get(request.operation) ?? 0;
-        if (total >= bounds.requests || used >= (bounds.operations[request.operation] ?? 0)) return Effect.fail(new CeilingReached({ operation: request.operation, ceiling: "requests" }));
+        if (total >= bounds.requests || used >= (bounds.operations[request.operation] ?? 0)) return refuse(new CeilingReached({ operation: request.operation, ceiling: "requests" }));
+        const free = mutation ? sending.phase === "open" && !sending.left && !sending.refused : !within && sending.phase !== "open";
+        if (!free) return refuse(new CallRefused({ operation: request.operation }));
+        if (mutation) sending.left = true;
         total += 1;
         spent.set(request.operation, used + 1);
         const charge = charging.chargeOf(request.operation);
@@ -309,16 +340,44 @@ const gated = (inner: Executor, bounds: Bounds, charging: Charging, whileOpen: W
           if (first) perform(-1);
           return charging.spend({ ...charge, units: -charge.units });
         });
-        const sending = Effect.tapError(timed(request, send({ ...request, ...watched, unpaused })), (failure) => ((failure._tag === "AccountMarked" || failure._tag === "RecipeWithdrawn") && !begun ? uncounted : Effect.void));
-        return Effect.flatMap(Effect.andThen(mutation ? Effect.void : charging.spend(charge), sending), (reply) => screened(request, reply, mutation));
+        const performing = Effect.tapError(timed(request, send({ ...request, ...watched, unpaused, ...(mutation ? { notAfter: sending.notAfter } : {}) })), (failure) => ((failure._tag === "AccountMarked" || failure._tag === "RecipeWithdrawn") && !begun ? uncounted : Effect.void));
+        const replied = Effect.flatMap(Effect.andThen(mutation ? Effect.void : charging.spend(charge), performing), (reply) => screened(request, reply, mutation));
+        return mutation ? Effect.onExit(replied, (exit) => Effect.sync(() => void (sending.phase === "open" && (sending.reply = exit)))) : replied;
       });
-  const read = pass(inner.read, false);
-  const write = pass(inner.write, true);
-  return {
-    prepare: (request) => whileOpen(Effect.andThen(over, inner.prepare({ ...request, ...watched }))),
-    read: (request) => whileOpen(Effect.andThen(over, read(request))),
-    write: (request) => Effect.andThen(over, write(request)),
+  const executorOf = (within: boolean): GatedExecutor => {
+    const noting =
+      (mutation: boolean) =>
+      <A, E extends ExecutorFailure | CallRefused, R>(stage: Effect.Effect<A, E, R>) =>
+        Effect.tapError(stage, (failure) => Effect.sync(() => noted(failure, mutation)));
+    const prepare = (request: SessionRequest) =>
+      Effect.suspend((): Effect.Effect<void, ExecutorFailure | CallRefused> => (within || sending.phase === "open" ? Effect.fail(new CallRefused({ operation: request.operation })) : inner.prepare({ ...request, ...watched })));
+    const read = pass(inner.read, false, within);
+    const write = pass(inner.write, true, within);
+    return {
+      prepare: (request) => noting(false)(whileOpen(Effect.andThen(over, prepare(request)))),
+      read: (request) => noting(false)(whileOpen(Effect.andThen(over, read(request)))),
+      write: (request) => Effect.andThen(noting(true)(over), write(request)),
+    };
   };
+  return { outside: executorOf(false), inside: executorOf(true), sending };
+};
+
+const failureOf = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isFailure(exit) && (Cause.hasDies(exit.cause) || Cause.hasInterrupts(exit.cause)) ? Option.none<E>() : Exit.findErrorOption(exit));
+
+const readsTheReply = (failure: SendFailure): failure is WriteDecodeFailure =>
+  failure._tag === "Rejected" || failure._tag === "Throttled" || failure._tag === "UpstreamChanged" || failure._tag === "Redirected" || failure._tag === "CommittedUnreadable";
+
+type Verdict = { readonly _tag: "Sent"; readonly value: Json } | { readonly _tag: "Answered"; readonly failure: Failure } | { readonly _tag: "NeverLeft" } | { readonly _tag: "Unknown" };
+
+const verdictOf = ({ left, refused, refusal, expired, reply, value }: Sending, returned: boolean): Verdict => {
+  if (!left && refusal !== undefined && refusal._tag !== "CallRefused") return { _tag: "Answered", failure: refusal };
+  if (!left) return { _tag: expired ? "Unknown" : "NeverLeft" };
+  if (reply === undefined) return { _tag: "Unknown" };
+  const failed = failureOf(reply);
+  if (Option.isSome(failed)) return { _tag: "Answered", failure: failed.value };
+  if (Exit.isFailure(reply) || refused || value === undefined) return { _tag: "Unknown" };
+  if (Exit.isSuccess(value)) return returned ? { _tag: "Sent", value: value.value } : { _tag: "Unknown" };
+  return Option.match(Option.filter(failureOf(value), readsTheReply), { onNone: (): Verdict => ({ _tag: "Unknown" }), onSome: (failure) => ({ _tag: "Answered", failure }) });
 };
 
 const chargesOf = ({ plan }: Operation) => {
@@ -493,7 +552,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
     const released = (claim: string, failure: LeaseFailure | ConnectionReplaced | AccountMarked | RecipeWithdrawn) =>
       Effect.andThen(Effect.ignore(journal.release(claim, historyOf(failure), "as_is")), Effect.fail(toolErrorOf(failure, networkUnavailable)));
 
-    const leased = <A, E, R>(binding: Operation, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>) =>
+    const leased = <A, E, R>(binding: Operation, claim: string, use: (gate: Gate, spent: () => SpentClasses | undefined) => Effect.Effect<A, E, R>) =>
       Effect.scoped(
         Effect.gen(function* () {
           const acquired = yield* Effect.result(whileOpen(Effect.andThen(unmarked, Effect.catch(lease.acquire(binding.origin), (failure) => Effect.andThen(unmarked, Effect.fail(failure))))).pipe(Effect.onInterrupt(() => Effect.ignore(journal.release(claim, "sessionLost", "as_is")))));
@@ -565,7 +624,7 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         const claim = admitted.success.claim.id;
         return yield* leased(binding, claim, (gate, spent) =>
           Effect.gen(function* () {
-            const ran = yield* sorted(handedOff(claim, binding.read(input)).pipe(Effect.provideService(SessionExecutor, gate)));
+            const ran = yield* sorted(handedOff(claim, binding.read(input)).pipe(Effect.provideService(SessionExecutor, gate.outside)));
             const end = yield* Clock.currentTimeMillis;
             if (Result.isSuccess(ran)) {
               yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
@@ -597,49 +656,70 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
         ).pipe(Effect.onError(() => cutOff(claim)));
       });
 
-    const dispatched = (tool: string, binding: WriteOperation, claim: string, content: Schema.JsonObject, gate: Executor, spent: () => SpentClasses | undefined) =>
+    const dispatched = (tool: string, binding: WriteOperation, claim: string, content: Schema.JsonObject, gate: Gate, spent: () => SpentClasses | undefined) =>
       Effect.gen(function* () {
         const marker = { set: false };
-        const expired = Effect.flatMap(Effect.orDie(journal.stateOf(claim)), (state): Effect.Effect<never, ReplyLost | Stalled> => {
-          if (state !== "dispatched") return Effect.fail(new Stalled());
-          marker.set = true;
-          return Effect.fail(new ReplyLost({ operation: binding.operation }));
+        const { inside, outside, sending } = gate;
+        const expired = Effect.suspend(() => {
+          sending.phase = "closed";
+          sending.expired = true;
+          return Effect.flatMap(Effect.orDie(journal.stateOf(claim)), (state): Effect.Effect<never, ReplyLost | Stalled> => {
+            if (state !== "dispatched") return Effect.fail(new Stalled());
+            marker.set = true;
+            return Effect.fail(new ReplyLost({ operation: binding.operation }));
+          });
         });
-        const handoff = <A, E>(sending: Effect.Effect<A, E, Admitted | SessionExecutor>) =>
-          fenced(tool, "write", (notAfter) =>
-            whileOpen(
-              Effect.andThen(
-                holdOf(binding).over,
-                handedOff(
-                  claim,
-                  Effect.suspend(() => {
-                    marker.set = true;
-                    return Effect.provideService(sending, SessionExecutor, { ...gate, write: (request) => gate.write({ ...request, notAfter }) });
-                  }),
-                  undefined,
-                  tool,
-                ),
-              ),
-            ),
-          ).pipe(Effect.catchTag("Expired", () => expired));
-        const ran = yield* sorted(binding.write(content, handoff).pipe(Effect.provideService(SessionExecutor, gate))).pipe(
-          Effect.onError(() => kept(claim)),
-        );
-        if (Result.isSuccess(ran)) {
-          if (Result.isFailure(outputOf(binding)(ran.success))) {
-            yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
-            return yield* Effect.fail(outcomeUnknown);
-          }
-          yield* settled(claim, withSpent({ outcome: "committed", value: ran.success }, spent()), "succeeded");
-          return { value: yield* Effect.mapError(fitted(ran.success), () => outcomeUnknown), attemptId: claim };
-        }
-        const failure = ran.failure;
+        const refusedCall = new CallRefused({ operation: binding.operation });
+        const sentOnce = (send: Effect.Effect<Json, SendFailure, Admitted | SessionExecutor>, notAfter: number) =>
+          Effect.suspend(() => {
+            marker.set = true;
+            if (sending.phase === "closed") return Effect.fail(refusedCall);
+            sending.phase = "open";
+            sending.notAfter = notAfter;
+            return Effect.onExit(Effect.provideService(send, SessionExecutor, inside), (exit) =>
+              Effect.sync(() => {
+                if (sending.phase === "open") sending.value = exit;
+                sending.phase = "closed";
+              }),
+            );
+          });
+        let handed = false;
+        const handoff = (send: Effect.Effect<Json, SendFailure, Admitted | SessionExecutor>) =>
+          Effect.suspend(() => {
+            if (handed) return Effect.fail(refusedCall);
+            handed = true;
+            return fenced(tool, "write", (notAfter) => whileOpen(Effect.andThen(holdOf(binding).over, handedOff(claim, sentOnce(send, notAfter), undefined, tool)))).pipe(Effect.catchTag("Expired", () => expired));
+          });
+        const closing = Effect.sync(() => void (sending.phase = "closed"));
+        const ran = yield* sorted(Effect.ensuring(Effect.provideService(binding.write(content, handoff), SessionExecutor, outside), closing)).pipe(Effect.onError(() => kept(claim)));
         if (!marker.set) {
+          const failure = Result.isFailure(ran) ? ran.failure : refusedCall;
           const own = (yield* Effect.orDie(journal.stateOf(claim))) === "claimed";
           yield* Effect.orDie(own ? journal.release(claim, historyOf(failure)) : journal.account(claim, historyOf(failure)));
           yield* cooledDown(binding, failure);
           return yield* own ? Effect.fail(toolErrorOf(failure, networkUnavailable)) : followed(claim);
         }
+        const verdict = verdictOf(sending, Result.isSuccess(ran));
+        if (verdict._tag === "Sent") {
+          const { value } = verdict;
+          if (Result.isFailure(outputOf(binding)(value))) {
+            yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
+            return yield* Effect.fail(outcomeUnknown);
+          }
+          yield* settled(claim, withSpent({ outcome: "committed", value }, spent()), "succeeded");
+          return { value: yield* Effect.mapError(fitted(value), () => outcomeUnknown), attemptId: claim };
+        }
+        if (verdict._tag === "NeverLeft") {
+          yield* settled(claim, withSpent({ outcome: "rejected", retry: "as_is" }, spent()), "platformRefused");
+          yield* Effect.logWarning(`The operation ${binding.operation} of the tool ${tool} ended without its one write, so nothing was sent.`);
+          return yield* Effect.fail(attemptRejected);
+        }
+        if (verdict._tag === "Unknown") {
+          if (Result.isFailure(ran)) yield* cooledDown(binding, ran.failure);
+          yield* settled(claim, { outcome: "maybe_committed" }, "outcomeUnknown");
+          return yield* Effect.fail(outcomeUnknown);
+        }
+        const { failure } = verdict;
         if (failure._tag === "CommittedUnreadable") {
           yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
           yield* Effect.logWarning(`The integration cannot read the reply to ${failure.operation} of the tool ${tool}, so it needs a repair.`);
@@ -749,24 +829,24 @@ export const makeSession = (journal: Journal, settings: Settings, session: Sessi
 
     const named = (error: ToolResultError): ToolResultError => (error._tag === "SignedOut" || error._tag === "AccountCheckpoint" ? { ...error, account: session.account } : error);
 
-    const dispatcherOf = (operationFor: (tool: string) => Operation | undefined): Dispatcher => ({
-      dispatch: ({ tool, input }) => {
-        const binding = operationFor(tool);
-        if (binding === undefined) return Effect.die(new Error(`The dispatcher holds no binding for the tool ${tool}.`));
-        const effect = isWrite(binding) ? "write" : "read";
-        const running = Effect.suspend(() => {
-          let claim: string | undefined;
-          const answering = isWrite(binding) ? write(tool, binding, input, (id) => void (claim = id)) : read(tool, binding, input);
-          const answer = Effect.catchDefect(answering, (defect) => Effect.tapError(withheld(claim, Effect.die(defect)), () => Effect.logError(Cause.die(defect))));
-          return Effect.flatMap(Effect.result(answer), (result) =>
-            Effect.andThen(
-              Effect.catch(verified(tool, effect, isWrite(binding) && Result.isSuccess(result) ? session.afterSend : session.authorities), (refusal) => withheld(claim, Effect.fail(refusal))),
-              Effect.fromResult(result),
-            ),
-          );
-        });
-        return Effect.mapError(Effect.provideContext(Effect.andThen(verified(tool, effect), isWrite(binding) ? running : Effect.andThen(unpaused, running)), context), named);
-      },
+    const answeredBy = (tool: string, binding: Operation, input: Json) => {
+      const effect = isWrite(binding) ? "write" : "read";
+      const running = Effect.suspend(() => {
+        let claim: string | undefined;
+        const answering = isWrite(binding) ? write(tool, binding, input, (id) => void (claim = id)) : read(tool, binding, input);
+        const answer = Effect.catchDefect(answering, (defect) => Effect.tapError(withheld(claim, Effect.die(defect)), () => Effect.logError(Cause.die(defect))));
+        return Effect.flatMap(Effect.result(answer), (result) =>
+          Effect.andThen(
+            Effect.catch(verified(tool, effect, isWrite(binding) && Result.isSuccess(result) ? session.afterSend : session.authorities), (refusal) => withheld(claim, Effect.fail(refusal))),
+            Effect.fromResult(result),
+          ),
+        );
+      });
+      return Effect.mapError(Effect.provideContext(Effect.andThen(verified(tool, effect), isWrite(binding) ? running : Effect.andThen(unpaused, running)), context), named);
+    };
+
+    const dispatcherOf = (operationFor: (tool: string) => Effect.Effect<Operation, ToolResultError>): Dispatcher => ({
+      dispatch: ({ tool, input }) => Effect.flatMap(operationFor(tool), (binding) => answeredBy(tool, binding, input)),
     });
     return dispatcherOf;
   });

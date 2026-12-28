@@ -66,13 +66,17 @@ export class RecipeWithdrawn extends Schema.TaggedError<RecipeWithdrawn>()("Reci
 
 export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountPaused | ConnectionReplaced | AccountMarked | RecipeWithdrawn | CoolingDown | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
 
-export interface Executor {
-  readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
-  readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
-  readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, Admitted>;
+export class CallRefused extends Schema.TaggedError<CallRefused>()("CallRefused", { operation: Schema.String }) {}
+
+export interface Executor<Refused = never> {
+  readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure | Refused>;
+  readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused>;
+  readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure | Refused, Admitted>;
 }
 
-export class SessionExecutor extends Context.Service<SessionExecutor, Executor>()("ownmcp/core/SessionExecutor") {}
+export type GatedExecutor = Executor<CallRefused>;
+
+export class SessionExecutor extends Context.Service<SessionExecutor, GatedExecutor>()("ownmcp/core/SessionExecutor") {}
 
 export type LeaseFailure = SessionChanged | SessionUnavailable | AccountPaused | ReplyLost;
 
@@ -135,7 +139,7 @@ export interface TokenThenWrite<I, T, O> {
 export const tokenThenWrite = <I, T, O, B, E, R>(
   roles: TokenThenWrite<I, T, O>,
   input: I,
-  handoff: (send: Effect.Effect<O, ExecutorFailure | DecodeFailure, Admitted | SessionExecutor>) => Effect.Effect<B, E, R>,
+  handoff: (send: Effect.Effect<O, ExecutorFailure | DecodeFailure | CallRefused, Admitted | SessionExecutor>) => Effect.Effect<B, E, R>,
 ) =>
   Effect.gen(function* () {
     const live = roles.live.request(input);
