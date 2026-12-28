@@ -16,6 +16,8 @@ import { during, idleTurn, quietWithin, type Turn } from "./turn.ts";
 
 export type Connection = { readonly open: () => boolean; readonly during: <F>(refused: F) => <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | F, R> };
 
+export const closedConnection: Connection = { open: () => false, during: (refused) => () => Effect.fail(refused) };
+
 export type Entries = { readonly [program: string]: ReadonlyArray<string> };
 
 export type Ending = { readonly program: string; readonly entries: Entries; readonly withOthers: boolean };

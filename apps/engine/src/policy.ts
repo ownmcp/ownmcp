@@ -6,7 +6,7 @@ import { Effect, Option, Result } from "effect";
 import { inventory } from "./accounts.ts";
 import { Accounts, PlatformTools, type Written, WrittenTools } from "./admission.ts";
 import { AuthorityGate } from "./gate.ts";
-import { type Assistant, type Caller, type Connection, Profiles, stdio } from "./profiles.ts";
+import { type Assistant, type Caller, closedConnection, type Connection, Profiles, stdio } from "./profiles.ts";
 import { Registrations } from "./registrations.ts";
 
 type Granted = Exclude<Principal, { readonly _tag: "owner" }>;
@@ -90,8 +90,6 @@ const fencedOver = (caller: Caller, over: Effect.Effect<Held, never, Accounts | 
 
 const owned: Connection = { open: () => true, during: () => (work) => work };
 
-const closed: Connection = { open: () => false, during: (refused) => () => Effect.fail(refused) };
-
 export const connectionFor = (caller: Caller): Effect.Effect<Connection> => {
   switch (caller._tag) {
     case "Owner":
@@ -100,10 +98,10 @@ export const connectionFor = (caller: Caller): Effect.Effect<Connection> => {
     case "Profile":
       return Profiles.use(({ connectionOf }) => connectionOf(caller.profile));
     case "Registration":
-      return Effect.succeed(closed);
+      return Registrations.use(({ connectionOf }) => connectionOf(caller));
     default:
       caller satisfies never;
-      return Effect.succeed(closed);
+      return Effect.succeed(closedConnection);
   }
 };
 
