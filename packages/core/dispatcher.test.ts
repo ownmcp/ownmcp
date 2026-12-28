@@ -3172,6 +3172,8 @@ describe("the author chain", () => {
   const uncertain = { state: "maybe_committed", retry: "check_first" } as const;
   const unsent = { state: "rejected", retry: "as_is" } as const;
   const receiptIn = (answer: { readonly _tag: string }) => ("receipt" in answer ? (answer as { readonly receipt: { readonly id: string } }).receipt.id : "");
+  const toldBy = <A extends { readonly _tag: string }, E extends { readonly _tag: string }>(work: Effect.Effect<A | string | void, E>) =>
+    Effect.map(Effect.result(work), (result) => (Result.isFailure(result) ? result.failure._tag : typeof result.success === "object" ? result.success._tag : "done"));
   const turn = Effect.promise(() => new Promise<void>((resolve) => void setImmediate(resolve)));
   const untilTrue = (reached: () => boolean, between: () => Effect.Effect<void> = () => Effect.void) =>
     Effect.suspend(() => {
@@ -3231,7 +3233,7 @@ describe("the author chain", () => {
     });
   });
 
-  test("an action whose engine ended between its marker and its outcome is uncertain after the restart, is never sent again and then frees the next position", async () => {
+  test("an action whose engine ended between its marker and its outcome is uncertain after the restart with its fence moved, is never sent again and then frees the next position", async () => {
     const observed = await scratch((file) =>
       runAt(
         Effect.gen(function* () {
@@ -3243,7 +3245,7 @@ describe("the author chain", () => {
               Effect.gen(function* () {
                 const chain = yield* chainOf({ ...journal, settle: () => Effect.fail(broken) });
                 const id = yield* chain.open("page_click");
-                const answer = yield* Effect.flip(runner.act(chain, click(id, id)));
+                const answer = yield* Effect.flip(runner.act(chain, click(id, id), { invalidates: ["page:7"] }));
                 const repeat = yield* runner.act(chain, click(id, id));
                 return { id, answer, repeat, next: yield* runner.act(chain, click(id, receiptIn(repeat))) };
               }),
@@ -3251,13 +3253,16 @@ describe("the author chain", () => {
           );
           const after = yield* withStore(file, (journal) =>
             Effect.gen(function* () {
+              const fence = Effect.all([journal.fenceOf(author.account, "page:7"), journal.storable(author.account, "page:7", 1)]);
+              const fences = [yield* fence];
               const recovered = yield* journal.recover;
+              fences.push(yield* fence, [2, yield* journal.storable(author.account, "page:7", 2)]);
               const chain = yield* chainOf(journal);
               const action = click(before.id, before.id);
               const direct = yield* chain.dispatch(action, { origin: fixture, capture: "capture-x", invalidates: [], send: () => Effect.die(new Error("sent again")) });
               const repeats = [yield* runner.act(chain, action), direct, yield* runner.act(chain, click(before.id, before.id, "#other"))];
               const sent = runner.sends();
-              return { recovered, repeats, sent, next: (yield* runner.act(chain, click(before.id, receiptIn(direct))))._tag };
+              return { fences, recovered, repeats, sent, next: (yield* runner.act(chain, click(before.id, receiptIn(direct))))._tag };
             }),
           );
           return { before, after };
@@ -3271,6 +3276,11 @@ describe("the author chain", () => {
       answer: { _tag: "OutcomeUnknown" },
       repeat: { _tag: "Recorded", receipt: receipt({ state: "pending" }) },
       nextBefore: { _tag: "Unusable", reason: "predecessorRunning" },
+      fences: [
+        [1, false],
+        [2, false],
+        [2, true],
+      ],
       recovered: { unknown: [id], eligible: [] },
       repeats: [
         { _tag: "Recorded", receipt: receipt(uncertain) },
@@ -3348,7 +3358,7 @@ describe("the author chain", () => {
     const observed = await inChain(({ chain, id }) =>
       Effect.gen(function* () {
         const [started, release] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
-        const runner = makeRunner((sent) => Effect.as(Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(release)), committed(sent)));
+        const runner = makeRunner((sent) => Effect.as(sent === 1 ? Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(release)) : Effect.void, committed(sent)));
         const running = yield* Effect.forkChild(runner.act(chain, click(id, id)));
         yield* Deferred.await(started);
         const receipt = receiptIn(yield* runner.act(chain, click(id, id)));
@@ -3506,22 +3516,22 @@ describe("the author chain", () => {
         Effect.gen(function* () {
           const runner = makeRunner((sent) => Effect.as(grant(none), committed(sent)));
           const action = click(id, id);
-          const withdrawn = yield* Effect.flip(runner.act(chain, action, { beforeMarker: grant(none) }));
+          const withdrawn = yield* toldBy(runner.act(chain, action, { beforeMarker: grant(none) }));
           const sends = runner.sends();
           const claims = yield* claimsOf(journal);
           yield* grant(authorRights);
-          const during = yield* Effect.flip(runner.act(chain, action));
-          const refused = [yield* Effect.flip(chain.lookup(action)), yield* Effect.flip(chain.open("page_click")), yield* Effect.flip(chain.end("page_click", id))];
-          const readOnly = yield* Effect.flip(chain.open("page_look"));
+          const during = yield* toldBy(runner.act(chain, action));
+          const refused = [yield* toldBy(chain.lookup(action)), yield* toldBy(chain.open("page_click")), yield* toldBy(chain.end("page_click", id))];
+          const readOnly = yield* toldBy(chain.open("page_look"));
           yield* grant(authorRights);
-          const reading = yield* Effect.flip(chain.open("page_look"));
+          const reading = yield* toldBy(chain.open("page_look"));
           const repeat = yield* runner.act(chain, action);
           return { withdrawn, sends, claims, during, refused, readOnly, reading, repeat: repeat._tag, sendsAfter: runner.sends() };
         }),
       bound,
     );
-    const refusal = { _tag: "GrantDenied" } as const;
-    expect(observed).toEqual({ withdrawn: refusal, sends: 0, claims: [], during: { _tag: "OutcomeUnknown" }, refused: [refusal, refusal, refusal], readOnly: refusal, reading: refusal, repeat: "Recorded", sendsAfter: 1 });
+    const refusal = "GrantDenied";
+    expect(observed).toEqual({ withdrawn: refusal, sends: 0, claims: [], during: "OutcomeUnknown", refused: [refusal, refusal, refusal], readOnly: refusal, reading: refusal, repeat: "Recorded", sendsAfter: 1 });
   });
 
   test("a pause of the account before the marker sends nothing and leaves the position free", async () => {
@@ -3532,13 +3542,13 @@ describe("the author chain", () => {
         Effect.gen(function* () {
           const runner = makeRunner();
           paused = true;
-          const refused = yield* Effect.flip(runner.act(chain, click(id, id)));
+          const refused = yield* toldBy(runner.act(chain, click(id, id)));
           paused = false;
           return { refused, sends: runner.sends(), later: (yield* runner.act(chain, click(id, id)))._tag };
         }),
       { ...author, whileOpen },
     );
-    expect(observed).toEqual({ refused: { _tag: "AccountPaused" }, sends: 0, later: "Won" });
+    expect(observed).toEqual({ refused: "AccountPaused", sends: 0, later: "Won" });
   });
 
   test("an action moves the fences of its page at its marker and at its outcome, so a read that started before or during it is not stored", async () => {
@@ -3582,7 +3592,7 @@ describe("the author chain", () => {
     const observed = await inChain(({ chain, id }) =>
       Effect.gen(function* () {
         const runner = makeRunner((sent) => Effect.succeed(sent === 4 ? { outcome: "maybe_committed" } : committed(sent)));
-        const act = (after: string, more: Partial<AuthorAction> = {}) => runner.act(chain, { ...click(id, after), ...more });
+        const act = (after: string, more: Partial<AuthorAction> = {}) => Effect.catchTag(runner.act(chain, { ...click(id, after), ...more }), "SqlError", ({ _tag }) => Effect.succeed({ _tag }));
         const first = receiptIn(yield* act(id));
         const second = receiptIn(yield* act(first));
         const repeat = yield* act(second, { repeatOf: first });
