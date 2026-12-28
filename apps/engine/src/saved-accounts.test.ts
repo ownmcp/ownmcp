@@ -685,6 +685,13 @@ const handedOver = async (root: string) => {
   return folder;
 };
 
+const leftoverGoneBeside = async () => {
+  const root = scratch("saved-beside");
+  await handedOver(root);
+  await started(root);
+  for (const deadline = Date.now() + 50_000; foldersIn(root).length > 0; await Bun.sleep(5)) if (Date.now() > deadline) throw new Error("The engine beside it removed nothing within 50 s.");
+};
+
 describe("a new account of a site with deleted ones", () => {
   const { origin } = writeOf();
   const until = Date.now() + 3_600_000;
@@ -800,7 +807,7 @@ describe("a folder that is to be removed", () => {
     const folder = await handedOver(root);
     writeFileSync(registryFile(root), "no registry, ".repeat(400));
     const engine = await started(root);
-    for (const deadline = Date.now() + 500; foldersIn(root).length > 0 && Date.now() < deadline; ) await Bun.sleep(5);
+    await leftoverGoneBeside();
     expect({ folders: foldersIn(root), stores: storesIn(root), keys: keysIn(root), left: (await engine.rows()).removals.map((row) => row.folder) }).toEqual({ folders: [folder], stores: [folder], keys: [folder], left: [folder] });
   });
 
@@ -809,7 +816,7 @@ describe("a folder that is to be removed", () => {
     const folder = await handedOver(root);
     let locked = true;
     const engine = await started(root, { fixture: { unavailable: () => locked } });
-    await Bun.sleep(100);
+    await leftoverGoneBeside();
     const before = foldersIn(root);
     locked = false;
     await engine.run(engine.stores.ensure);
