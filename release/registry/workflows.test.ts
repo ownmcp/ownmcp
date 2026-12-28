@@ -125,6 +125,55 @@ const pushes = async () => {
   return { folder, remote, env, release, clone };
 };
 
+test("the tools move forward only, and the first pin passes", async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-pin-"));
+  folders.push(folder);
+  const [first, second, side] = ["1", "2", "3"].map((digit) => digit.repeat(40)) as [string, string, string];
+  const registry = path.join(folder, "registry");
+  const place = path.join(registry, ".github", "workflows");
+  await mkdir(place, { recursive: true });
+  await writeFile(path.join(folder, "gh"), `#!/bin/sh\ncase "$2" in\n*/${first}...${second}) echo ahead ;;\n*/${second}...${first}) echo behind ;;\n*/${second}...${second} | */${first}...${first}) echo identical ;;\n*) echo diverged ;;\nesac\n`, { mode: 0o755 });
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(folder, "none"), PATH: `${folder}:${process.env.PATH}` };
+  await $`git init -q -b main`.cwd(registry).env(env);
+  const commit = () => $`git add --all && git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m change`.cwd(registry).env(env);
+  const guards = [workflows.get("check.yml")?.jobs.check, workflows.get("publish.yml")?.jobs.build].map((job) => job?.steps.find(({ run }) => run?.includes("HEAD^1:.github") === true)?.run ?? "exit 9");
+  const moved = async (pin: string, line = `  OWNMCP_SHA: "${pin}"`) => {
+    await writeFile(path.join(place, "publish.yml"), `env:\n${line}\n`);
+    await commit();
+    const seen = await Promise.all(guards.map((run) => $`bash -eo pipefail -c ${run}`.cwd(folder).env({ ...env, OWNMCP_SHA: pin }).quiet().nothrow()));
+    return new Set(seen.map(({ exitCode, stdout }) => (exitCode === 0 ? "passes" : stdout.toString().trim())));
+  };
+  const refused = (pin: string) => new Set([`::error::${pin} does not follow ${second}, the tools before this change.`]);
+  const passes = new Set(["passes"]);
+  await commit();
+  expect([await moved(first), await moved(first), await moved(second), await moved(first), await moved(second), await moved(side)]).toEqual([passes, passes, passes, refused(first), passes, refused(side)]);
+  const unreadable = new Set(["::error::The publish.yml before this change names no readable commit of the tools."]);
+  const seen = [];
+  for (const line of [`  OWNMCP_SHA: ${first}`, `  OWNMCP_SHA: "${first.slice(1)}"`, `  OWNMCP_SHA: "${first}"\n  OWNMCP_SHA: "${second}"`, "  OTHER: one"]) {
+    await moved(first, line);
+    seen.push(await moved(second));
+  }
+  expect(seen).toEqual([unreadable, unreadable, unreadable, unreadable]);
+});
+
+test("a release that waited while main went on is refused before the tools run", async () => {
+  const steps = workflows.get("publish.yml")?.jobs.sign?.steps ?? [];
+  const at = steps.findIndex(({ run }) => run?.includes("refs/heads/main") === true);
+  expect(at < steps.findIndex(({ run }) => run?.includes("ownmcp/") === true)).toBe(true);
+  const { folder, remote, env } = await pushes();
+  const seed = path.join(folder, "seed");
+  const merge = async () => {
+    await $`git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m change && git push -q origin HEAD:refs/heads/main`.cwd(seed).env(env).quiet();
+    return (await $`git rev-parse HEAD`.cwd(seed).env(env).text()).trim();
+  };
+  const signs = async (commit: string) => (await $`bash -eo pipefail -c ${steps[at]?.run ?? "exit 9"}`.cwd(folder).env({ ...env, GITHUB_SHA: commit }).quiet().nothrow()).exitCode;
+  const waiting = await merge();
+  await $`git clone -q ${remote} registry`.cwd(folder).env(env).quiet();
+  const before = await signs(waiting);
+  const newer = await merge();
+  expect([before, await signs(waiting), await signs(newer)]).toEqual([0, 1, 0]);
+});
+
 test("a release serves every file, also one that a .gitignore in the served tree names", async () => {
   const { folder, remote, env, release, clone } = await pushes();
   await clone("one");

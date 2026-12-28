@@ -1,5 +1,6 @@
 import { $ } from "bun";
 import { client, GitHubError, keepIssue, workflowText } from "./github.ts";
+import { owner } from "./registry-state.ts";
 
 export type Files = ReadonlyMap<string, string>;
 
@@ -66,7 +67,7 @@ if (import.meta.main) {
   try {
     if (checkout === undefined || !token || !repo) throw new GitHubError("Usage: bun scripts/registry-workflows.ts <checkout of the registry>, with GH_TOKEN and GITHUB_REPOSITORY as in a job");
     const found = await differences(await workflowsIn(checkout), templatesIn("."));
-    await keepIssue({ ...client(token, root), repo, title: issueTitle, body: found.length === 0 ? undefined : issueBody(found) });
+    await keepIssue({ ...client(token, root), repo, title: issueTitle, body: found.length === 0 ? undefined : issueBody(found), assignee: owner });
     for (const text of found) console.error(workflowText(text));
     process.exitCode = found.length === 0 ? 0 : 1;
   } catch (error) {
