@@ -93,7 +93,6 @@ if (import.meta.main) {
   if (command === "release" && tree !== undefined && registry !== undefined && expected !== undefined) {
     const keys = { recipes: keyFrom("REGISTRY_RECIPES_KEY"), freshness: keyFrom("REGISTRY_FRESHNESS_KEY") };
     await release({ tree, registry, sha256: expected, keys, now: Date.now() });
-    console.log("state=signed");
   } else if (command === "renew" && tree !== undefined && registry !== undefined) {
     await renew(tree, registry, keyFrom("REGISTRY_FRESHNESS_KEY"), Date.now());
   } else if (command === "expiry" && tree !== undefined) {

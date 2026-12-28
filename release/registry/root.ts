@@ -1,70 +1,53 @@
-import { createPublicKey, verify } from "node:crypto";
+import { verify } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { canonical, checkExpiry, type Json, keyObject, sha256 } from "../tuf/metadata.ts";
+import { canonical, checkExpiry, type Json, sha256 } from "../tuf/metadata.ts";
 import { bodyOf, ed25519Of, type Reader, type Root, rootsIn, rootText } from "./site.ts";
 
 type Role = { readonly keyids: readonly string[]; readonly threshold: number };
-export type Body = { readonly version: number; readonly expires: string; readonly keys: Readonly<Record<string, { readonly keytype: string; readonly keyval: { readonly public: string } }>>; readonly roles: Readonly<Record<string, Role>> & { readonly root: Role } };
+type Body = { readonly version: number; readonly expires: string; readonly keys: Readonly<Record<string, { readonly keyval: { readonly public: string } }>>; readonly roles: Readonly<Record<string, Role>> & { readonly root: Role } };
 type Signed = { readonly signed: Body; readonly signatures: readonly { readonly keyid: string; readonly sig: string }[] };
 
-const checkForms = ({ version, expires, keys }: Body) => {
-  checkExpiry(expires);
+const checkForms = ({ version, keys }: Body) => {
   for (const [keyid, key] of Object.entries(keys)) {
-    const held = key.keytype === "ed25519" ? ed25519Of(key.keyval.public) : createPublicKey(key.keyval.public);
-    const plain = canonical(keyObject(held));
-    if (plain !== canonical(key) || sha256(plain) !== keyid) throw new Error(`The root ${version} holds the key ${keyid} in another form than the app accepts.`);
+    const plain = canonical({ keytype: "ed25519", scheme: "ed25519", keyval: { public: key.keyval.public } });
+    if (!/^[0-9a-f]{64}$/u.test(key.keyval.public) || canonical(key as unknown as Json) !== plain || sha256(plain) !== keyid) throw new Error(`The root ${version} holds the key ${keyid} in another form than keys.ts writes.`);
   }
 };
 
-export const checkThresholds = ({ version, roles: { root, ...others } }: Body) => {
-  if (root.threshold !== 2 || root.keyids.length !== 3 || new Set(root.keyids).size !== 3) throw new Error(`The root ${version} does not need two of three keys.`);
-  for (const [name, role] of Object.entries(others)) if ((role.threshold !== 1 || role.keyids.length !== 1) && canonical(role) !== canonical(root)) throw new Error(`The root ${version} needs ${role.threshold} of ${role.keyids.length} keys for ${name}.`);
+const checkRoles = ({ version, roles }: Body) => {
+  for (const [name, { keyids, threshold }] of Object.entries(roles)) if (threshold !== 1 || keyids.length !== 1) throw new Error(`The root ${version} needs ${threshold} of ${keyids.length} keys for ${name}, and keys.ts names one key.`);
 };
 
-export const signersIn = ({ keys, roles }: Body, bytes: Buffer, signatures: readonly Uint8Array[]) =>
-  roles.root.keyids.flatMap((keyid) => {
-    const pem = keys[keyid]?.keyval.public;
-    const sig = pem === undefined ? undefined : signatures.find((signature) => verify("sha256", bytes, pem, signature));
-    return sig === undefined ? [] : [{ keyid, sig: Buffer.from(sig).toString("hex") }];
+const signatureOf = ({ keys, roles }: Body, { signed, signatures }: Signed) => {
+  const [keyid = ""] = roles.root.keyids;
+  const key = keys[keyid]?.keyval.public;
+  const found = key === undefined ? undefined : signatures.find(({ sig }) => verify(null, Buffer.from(canonical(signed as unknown as Json)), ed25519Of(key), Buffer.from(sig, "hex")));
+  return found === undefined ? undefined : { keyid, sig: Buffer.from(found.sig, "hex").toString("hex") };
+};
+
+const checkRoot = (text: string, previous?: Body) => {
+  const document = JSON.parse(text) as Signed;
+  const { signed } = document;
+  if (signed.version !== (previous?.version ?? 0) + 1) throw new Error(`The root ${signed.version} does not follow the root ${previous?.version ?? 0}.`);
+  checkExpiry(signed.expires);
+  checkForms(signed);
+  checkRoles(signed);
+  const signers = [signed, ...(previous === undefined || previous.roles.root.keyids[0] === signed.roles.root.keyids[0] ? [] : [previous])];
+  const signatures = signers.map((signer) => {
+    const signature = signatureOf(signer, document);
+    if (signature === undefined) throw new Error(`The key of the root ${signer.version} did not sign the root ${signed.version}.`);
+    return signature;
   });
-
-export const join = (body: Json, signatures: readonly Uint8Array[], previous?: string) => {
-  const bytes = Buffer.from(canonical(body));
-  const next = body as unknown as Body;
-  const before = previous === undefined ? undefined : (JSON.parse(previous) as Signed).signed;
-  if (next.version !== (before?.version ?? 0) + 1) throw new Error(`The root ${next.version} does not follow the root ${before?.version ?? 0}.`);
-  checkForms(next);
-  const own = signersIn(next, bytes, signatures);
-  if (own.length < next.roles.root.threshold) throw new Error(`${own.length} of its own keys signed the root ${next.version}, and it needs ${next.roles.root.threshold}.`);
-  const earlier = before === undefined ? [] : signersIn(before, bytes, signatures);
-  if (before !== undefined && earlier.length < before.roles.root.threshold) throw new Error(`${earlier.length} keys of the root ${before.version} signed the root ${next.version}, and it needs ${before.roles.root.threshold}.`);
-  const all = [...own, ...earlier.filter(({ keyid }) => !own.some((signature) => signature.keyid === keyid))];
-  return `${JSON.stringify({ signed: body, signatures: all }, null, 2)}\n`;
+  if (text !== `${JSON.stringify({ signed, signatures }, null, 2)}\n`) throw new Error(`The root ${signed.version} is not the text that keys.ts writes.`);
+  return signed;
 };
 
-export const checkChain = (roots: readonly string[]) => {
-  roots.reduce<string | undefined>((previous, text) => {
-    const { signed, signatures } = JSON.parse(text) as Signed;
-    checkThresholds(signed);
-    const joined = join(
-      signed as unknown as Json,
-      signatures.map(({ sig }) => new Uint8Array(Buffer.from(sig, "hex"))),
-      previous,
-    );
-    if (joined !== text) throw new Error(`The root ${signed.version} is not the text that root.ts join writes.`);
-    return text;
-  }, undefined);
-};
+export const checkChain = (roots: readonly string[]) => void roots.reduce<Body | undefined>((previous, text) => checkRoot(text, previous), undefined);
 
 const follows = (text: string, previous: string) => {
   try {
-    const { signed, signatures } = JSON.parse(text) as Signed;
-    join(
-      signed as unknown as Json,
-      signatures.map(({ sig }) => new Uint8Array(Buffer.from(sig, "hex"))),
-      previous,
-    );
-    return true;
+    const [document, before] = [text, previous].map((held) => JSON.parse(held) as Signed);
+    return document !== undefined && before !== undefined && document.signed.version === before.signed.version + 1 && signatureOf(before.signed, document) !== undefined;
   } catch {
     return false;
   }

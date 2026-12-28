@@ -1,38 +1,28 @@
-import { generateKeyPairSync, type KeyObject, sign } from "node:crypto";
+import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { canonical, type Json, root, type Signer, signerOf } from "../tuf/metadata.ts";
+import { root, type Signer, signed, signerOf } from "../tuf/metadata.ts";
 import { bytesOf, sourceFile, stateIn } from "./bytes.ts";
-import { join } from "./root.ts";
 
 export type Pair = { readonly pem: string; readonly private: KeyObject; readonly signer: Signer };
 
-const pairOf = ({ publicKey, privateKey }: { readonly publicKey: KeyObject; readonly privateKey: KeyObject }): Pair => ({ pem: publicKey.export({ format: "pem", type: "spki" }).toString(), private: privateKey, signer: signerOf(privateKey) });
+export const newKey = (): Pair => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  return { pem: publicKey.export({ format: "pem", type: "spki" }).toString(), private: privateKey, signer: signerOf(privateKey) };
+};
 
-export const offlineKey = () => pairOf(generateKeyPairSync("ec", { namedCurve: "P-256" }));
-export const onlineKey = () => pairOf(generateKeyPairSync("ed25519"));
+export type Ring = { readonly root: Pair; readonly recipes: Pair; readonly freshness: Pair };
 
-export type Ring = { readonly root: readonly [Pair, Pair, Pair]; readonly recipes: Pair; readonly freshness: Pair };
-
-export const ringOf = (): Ring => ({ root: [offlineKey(), offlineKey(), offlineKey()], recipes: onlineKey(), freshness: onlineKey() });
+export const ringOf = (): Ring => ({ root: newKey(), recipes: newKey(), freshness: newKey() });
 
 export const rootBody = (version: number, ring: Ring, now: number) => {
   const expires = new Date(now);
   expires.setUTCFullYear(expires.getUTCFullYear() + 2);
   const one = ({ signer }: Pair) => ({ signers: [signer], threshold: 1 });
-  return root(version, { root: { signers: ring.root.map(({ signer }) => signer), threshold: 2 }, targets: one(ring.recipes), snapshot: one(ring.recipes), timestamp: one(ring.freshness) }, `${expires.toISOString().slice(0, 19)}Z`, true);
+  return root(version, { root: one(ring.root), targets: one(ring.recipes), snapshot: one(ring.recipes), timestamp: one(ring.freshness) }, `${expires.toISOString().slice(0, 19)}Z`, true);
 };
 
-const signatureOf = (body: Json, pair: Pair) => new Uint8Array(sign("sha256", Buffer.from(canonical(body)), pair.private));
-
-export const rootOf = (version: number, ring: Ring, by: readonly Pair[], now: number, previous?: string) => {
-  const body = rootBody(version, ring, now);
-  return join(
-    body,
-    by.map((pair) => signatureOf(body, pair)),
-    previous,
-  );
-};
+export const rootOf = (version: number, ring: Ring, now: number, before = ring.root) => signed(rootBody(version, ring, now), [...new Set([ring.root, before])].map(({ signer }) => signer));
 
 export const writeRoots = async (directory: string, roots: readonly string[]) => {
   await mkdir(directory, { recursive: true });

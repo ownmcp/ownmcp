@@ -2,13 +2,13 @@
 
 ## State today
 
-`release/registry/root.json` is a placeholder. No key session has happened yet. No registry is public. Tried with test keys: `ceremony.ts start`, `ceremony.ts end`, `paper.sh` in the Recovery image of macOS 26 on a GitHub Mac, and a key in the Secure Enclave without the Touch ID rule. The Touch ID rule and a real start into macOS Recovery have not been tried yet.
+`release/registry/root.json` and `release/tuf/root.json` are placeholders. No real key exists, and no registry is public. `keys.ts` has run with test keys only, with stand-ins for `vault-run`, `security`, and `gh`, and with the real `security` command on a GitHub Mac.
 
 | Works today with test keys | Blocked until the real root is on `main` of `ownmcp/ownmcp` |
 | --- | --- |
 | Tests in `release/registry/` | `check.yml`, `publish.yml`, and `refresh.yml` in `ownmcp-integrations/registry` (require matching `release/registry/root.json`) |
-| Local drill with `scripts/release/registry-drill.ts` | Secrets in `registry-publish` and `registry-refresh` (set by `ceremony.ts start`) |
-| `release/registry/ceremony.ts` (`start`, `end`), `paper.sh`, and `root.ts check` | First release |
+| Local drill with `scripts/release/registry-drill.ts` | Secrets in the four environments (set by `keys.ts make`) |
+| `keys.ts` (`make`, `check`, `renew`) and `root.ts check` | First release |
 | | `registry verify` in `.github/workflows/registry-state.yml` against `https://registry.ownmcp.dev/1/` |
 | | `.github/workflows/registry-workflows.yml` (`ownmcp-integrations/registry` has no workflows yet) |
 | | Installing a recipe from `https://registry.ownmcp.dev/1/` |
@@ -36,14 +36,12 @@ bun --no-install scripts/release/registry-drill.ts apps/desktop/target/debug/exa
 | `sign.ts` | Signs a release (`release`), signs a new `timestamp.json` (`renew`), and checks days until expiry (`expiry`). |
 | `site.ts` | Defines the served layout (`1/metadata/`, `1/targets/`, `404.html`), verifies signatures and tree wholeness, enforces rising versions, and checks `timestamp.json` age (`age`). |
 | `state.ts` | Reads the newest signed state across `https://registry.ownmcp.dev/1/` and branch `served` against reviewed roots (`newest`, `news`, `check-renew`, `check-deploy`, `left`). |
-| `ceremony.ts` | Prepares a key session (`start`), signs with the Mac, and writes the signed roots (`end`). |
-| `paper.sh` | Runs in macOS Recovery. Makes and reads the two papers, builds each root and the target list of the app updates, and signs them. |
-| `touch-key.swift` | Makes a key in the Secure Enclave and signs with it after a touch. |
-| `online.ts` | Makes the two online keys of the registry in memory and hands them to GitHub. |
-| `root.ts` | Checks a root chain (`check`), refuses a root that does not need two of its three keys, joins signatures into a root, and detects unreviewed roots. |
-| `root.json` | Placeholder for the signed `1.root.json` shipped in the app. |
+| `keys.ts` | Makes the root and online keys for the registry and app updates (`make`), compares both copies of each root key (`check`), and signs the next root (`renew`). |
+| `root.ts` | Checks a root chain (`check`), refuses a root that names more than one key for a role, and detects unreviewed roots. |
+| `root.json` | Placeholder for the first root, which the app carries. |
+| `roots/` | `N.root.json`, every root of the registry. `make` creates the folder. |
 | `workflows/` | Workflow templates `check.yml`, `publish.yml`, and `refresh.yml` for `ownmcp-integrations/registry`. |
-| `*.test.ts`, `*.fixture.ts` | Tests, test-key fixtures, and stand-ins for the terminal and the Secure Enclave. |
+| `*.test.ts`, `*.fixture.ts` | Tests, test-key fixtures, and stand-ins for `vault-run`, `security`, and `gh`. |
 
 Online metadata (`targets.json`, `snapshot.json`, `timestamp.json`) takes Unix seconds at signing time as its version. Root metadata (`N.root.json`) takes sequential integers starting at `1`. `recipes.json` has a 4,000,000-byte limit.
 
@@ -57,105 +55,142 @@ A release rebuilds `served` from the metadata and target files verified by the n
 | --- | --- |
 | `main`: `registry.json` | `recipes` entries (`id`, `version`, `source.repository`, `source.commit`, `sameId` items with `digest` and `read`, optional `accountsWait`) and `withdrawn` entries (`id`, `from`, `through`, `reason`). |
 | `main`: `recipes/<id>/` | `recipe.json`, `icon.svg`, and optional `cases.json`. |
-| `main`: `roots/N.root.json` | Sequential signed root files. |
+| `main`: `roots/N.root.json` | Copies of `release/registry/roots/` in `ownmcp/ownmcp`. |
 | `main`: `.github/workflows/` | `check.yml`, `publish.yml`, and `refresh.yml` from `release/registry/workflows/`. |
 | `served` | Tree served by GitHub Pages. Starts as 1 empty commit and receives writes from workflows only. |
 
 ## Keys
 
-| Key | Kind | Signs | Valid |
-| --- | --- | --- | --- |
-| Root (3 keys, 2 needed) | ECDSA P-256 (1 in the Mac Secure Enclave, 2 on paper) | `N.root.json` | 2 years |
-| Recipes | Ed25519 | `targets.json`, `snapshot.json` | 365 days |
-| Freshness | Ed25519 | `timestamp.json` | 14 days |
+Every key is an Ed25519 key, and one signature is enough.
 
-Key 1 lives in the Secure Enclave of the Mac and is bound to the fingers enrolled in Touch ID when it was made. Keys 2 and 3 are two handwritten papers with 36 characters each, kept in two separate places and typed only in macOS Recovery. The registry and the app updates each have a root of their own. `paper.sh` computes a separate private key from the same paper for each of them, so the two roots share no key.
+| Line | Key | Signs | Valid | Place |
+| --- | --- | --- | --- | --- |
+| Registry | Root | `N.root.json` | 2 years | Vault and login keychain |
+| Registry | Recipes | `targets.json`, `snapshot.json` | 365 days | `REGISTRY_RECIPES_KEY` in `registry-publish` |
+| Registry | Freshness | `timestamp.json` | 14 days | `REGISTRY_FRESHNESS_KEY` in `registry-publish` and `registry-refresh` |
+| App updates | Root | `N.root.json` and the list `N.targets.json` | 2 years | Vault and login keychain |
+| App updates | Releases | `releases.json` | Set by the release workflow | `UPDATES_RELEASES_KEY` in `app-release` |
+| App updates | Snapshot | `snapshot.json` | Set by the release workflow | `UPDATES_SNAPSHOT_KEY` in `app-release` |
+| App updates | Timestamp | `timestamp.json` | Set by the release workflow | `UPDATES_TIMESTAMP_KEY` in `app-release` and `app-refresh` |
+| App updates | Updater (Minisign) | The update packages | No date | `UPDATES_MINISIGN_KEY` in `app-release` |
 
-## Making the first root
+The registry and the app updates have separate root keys, because a root file names no product. Each root key is stored in the vault folder `MacBook only` and in the login keychain of the MacBook. Both entries are named `OwnMCP root key (<registry or updates>, <first 8 characters of the key id>)`.
 
-This key session creates the real root keys and online keys.
+Whoever can read a vault entry can sign a root and an update for every user.
 
-### What goes into the session folder before `start`
+Public files on `main` of `ownmcp/ownmcp`:
 
-- Create a new empty folder, for example `/Users/Shared/ownmcp-root`, with both a folder `registry` and a folder `updates`. Every session makes a new root for both, and `start` and `paper.sh` refuse a session with only one of them.
-- For a later root, copy all earlier `1.root.json` through `N.root.json` files into that folder (`registry` from `roots/` in `ownmcp-integrations/registry`, and `updates` from `release/tuf/roots/` in `ownmcp/ownmcp`). Before the first release of the registry, copy `release/registry/root.json` from `ownmcp/ownmcp` as `registry/1.root.json`, since it stands in `roots/` of `ownmcp-integrations/registry` only after step 4 of [The first release](#the-first-release). For `updates`, also copy `<N>.targets.json` of the last root from `release/tuf/roots/`. If only one of the two has an earlier root (which is the case only if the other one has never had a root on `main` of `ownmcp/ownmcp`), the other folder starts without one, and both papers are needed: either both typed (`typed typed`), or one typed and the other new (`typed new` or `new typed`).
-- For the first `updates` root, place `snapshot.pem`, `timestamp.pem`, `releases.pem` (public Ed25519 keys), and `minisign.pub` (the public key of the updater) in `updates/`. For a later `updates` root, add a file only for a key that changes.
+| File | Contents |
+| --- | --- |
+| `release/registry/root.json`, `release/tuf/root.json` | The first root of the registry and of the app updates, which the app carries |
+| `release/registry/roots/`, `release/tuf/roots/` | Every root as `N.root.json` |
+| `release/tuf/roots/N.targets.json` | The list that names the releases key and the updater key. It has the number and the date of root `N`. |
+| `release/tuf/minisign.pub` | The public updater key |
 
-### First session
+### Making the keys
 
-Before running `start`, create the `registry-publish` and `registry-refresh` environments from the settings table below, sign in to `gh`, and close T3 Code and every other agent on the Mac. For a moment the private online keys are in the memory of the Mac.
+`make` runs on the MacBook before the first release. It needs `vault-run`, a signed-in `gh`, and the repository packages.
 
-1. Prepare the session folder:
+Run `make` and `renew` only from a fresh checkout of `main`. An outdated checkout still holds the placeholders, so running `make` there replaces online keys that are already in use.
 
-   ```sh
-   bun release/registry/ceremony.ts start <session folder> <folder of the Mac keys>
-   ```
-
-   `start` compiles `touch-key.swift` with `swiftc` and makes one key per root in the Secure Enclave. The key files in `<folder of the Mac keys>` open only on this Mac. Keep `<folder of the Mac keys>` on this Mac for later sessions. For `registry`, `start` makes the two online keys in memory and hands each private key to `gh secret set` on standard input, so no file holds them. It then copies `paper.sh` and writes `order` into `<session folder>`.
-2. Shut down the Mac. Hold the power button until the startup options appear, choose Options, sign in, and open Utilities, Terminal.
-3. Unlock the data volume. Run `diskutil apfs list` to find its name, then run `diskutil apfs unlockVolume <name>` and enter the password. Change to the session folder below `/Volumes/Data`, for example:
-
-   ```sh
-   cd /Volumes/Data/Users/Shared/ownmcp-root
-   ```
-
-4. Hash `paper.sh`:
+1. Create the four environments: `registry-publish` and `registry-refresh` in `ownmcp-integrations/registry`, and `app-release` and `app-refresh` in `ownmcp/ownmcp`. Each allows branch `main` alone and has no required reviewer. `make` stops before creating any key when an environment differs.
+2. Run from the repository root:
 
    ```sh
-   sha256 paper.sh
+   bun install --frozen-lockfile
+   bun release/registry/keys.ts make
+   bun release/registry/keys.ts check
    ```
 
-   Write the 64 characters on a sheet and compare them with the SHA-256 in the pull request that added or last changed `paper.sh`, opened on another device. A later session compares them with the sheet. After a new version of `paper.sh`, the hash differs from the sheet: compare it with the pull request that changed `paper.sh`, opened on another device, and write the new hash on the sheet in place of the old one. A hash that differs without such a pull request means stop. Reading the script first with `less paper.sh` is optional. Whoever skips it trusts the review and GitHub.
-5. Run `paper.sh` to create both papers and sign:
+3. Commit `root.json` and `roots/` in `release/registry/`, and `root.json`, `roots/`, and `minisign.pub` in `release/tuf/`, by pull request.
 
-   ```sh
-   bash paper.sh . new new
-   ```
+`make` stores each root key in both places and reads both copies back before writing a root. It passes the six online keys to `gh secret set` on standard input. It creates keys only for lines whose `root.json` is still the placeholder.
 
-   Write down each paper by hand and type it back when prompted. The script shows each root's number, its date, and each key as `NEW` or `stays`. Type `yes` when all of it is right. Write the code of each root on the sheet. The sheet is no secret.
+In a first run, the output line for each root key ends with `(new)` for both places. A line without `(new)` means `make` reused an existing key. Stop and find out where that key came from before committing a root.
 
-   If `paper.sh` stops:
-   - Before both papers were typed back: run the same command again in the same folder and throw away the papers written so far.
-   - After both papers were typed back in the first session, or if its roots are thrown away: strike out their two codes on the sheet if codes were written. The papers stay good. Go on with `bash paper.sh . typed typed`, because `new new` would make a second pair of papers.
-   - In a later session that made a new paper, or if its roots are thrown away: tear up the paper that this session made new, prepare a fresh folder with `start`, and use the same arguments as before, which makes another new paper.
-   - If it says `This folder was used before`, the folder holds signed files already. Prepare a fresh folder with `start`.
-6. Put each paper into an envelope before macOS starts again. A paper is never typed, photographed, or shown to a camera in macOS. Restart the Mac.
-7. Finish the session in macOS:
+After a stop, run `make` again. It reuses any root keys already stored and replaces the online keys. Four error messages need a fix first (in `check` and `renew` as well):
 
-   ```sh
-   bun release/registry/ceremony.ts end <session folder> <folder of the Mac keys>
-   ```
+| Message | Step |
+| --- | --- |
+| `The copy in the vault does not read back as <name>.` or `The vault entry <name>, <reference>, holds no key.` | Write the copy of the keychain into that entry with the command below. |
+| `The copy in the keychain does not read back as <name>.` or `The keychain entry <name> holds no key.` | Delete that keychain entry alone: `security delete-generic-password -s "<name>"`. The next run writes the copy again from the vault. |
+| `The keychain entry ownmcp-root-<line> holds no key.` | Delete that keychain entry alone: `security delete-generic-password -a ownmcp-root-<line>`. The next run restores the copy from the vault. |
+| `More than one key waits for the next root` | Keep the entries of one of the named keys. Rename the vault entries and delete the keychain entries of the others. |
 
-   `end` compares both roots before the first touch. It asks for one touch per root and one for the target list of `updates`, and it writes `<session folder>/registry/1.root.json`, `<session folder>/updates/1.root.json`, and `<session folder>/updates/1.targets.json` only after both roots pass every check. After a refused or missed touch, run the same command again.
-8. Check each new root with the desktop trust reader before committing anything or moving the second paper. Build the reader as in [State today](#state-today), then run from the repository root with an empty folder and no published file:
+```sh
+security find-generic-password -s "<name>" -w | vault-run edit <reference> --password-stdin
+```
 
-   ```sh
-   mkdir -p <empty folder>/metadata
-   cp <session folder>/registry/*.root.json <empty folder>/metadata/
-   ls <empty folder>/metadata
-   apps/desktop/target/debug/examples/check <new store folder> <session folder>/registry/1.root.json file://<empty folder>/ recipes.json 1
-   ```
+When the keychain has no matching entry, the command fails with `empty password on stdin`. In that case, rename the vault entry: `vault-run edit <reference> --name <other name>`.
 
-   `ls <empty folder>/metadata` must list every root up to the new one. If the new root is missing there, the reader never sees it and still ends like a good chain. Run the same commands for `<session folder>/updates/*.root.json` and `<session folder>/updates/1.root.json` with another empty folder and another new store folder. Both `<empty folder>` and `<new store folder>` must be absolute paths, and `<empty folder>` must be a path without spaces: in a path with a space the reader misses every root after root 1 and still ends like a good chain. The reader starts at root 1 and follows each later root. The command always ends with an error, and the error tells the result:
-   - Good root: `Tough(Transport {` with `kind: FileNotFound` and an address that ends with `/metadata/timestamp.json`. The reader accepted the root chain and stopped at the first file that only a release writes.
-   - Bad root: `Tough(VerifyTrustedMetadata {` (too few signatures on root 1), `Tough(VerifyMetadata { role: Root` (bad later root), or `Tough(ExpiredMetadata { role: Root` (expired). Strike out the two codes of these roots on the sheet. In the first session, make both roots again in a fresh folder from `start` with `bash paper.sh . typed typed` before the papers go to their places. In a later session, throw both roots away, tear up any paper that this session made new, prepare a fresh folder with `start`, and use the same arguments as before, which makes another new paper.
+### Checking the keys
 
-   The reader reads the thresholds of the other roles only at a release. `end` refuses wrong thresholds before it asks for a touch.
-9. Commit `<session folder>/registry/1.root.json` as `release/registry/root.json` on `main` of `ownmcp/ownmcp`. Commit `<session folder>/updates/1.root.json` to two places on `main` of `ownmcp/ownmcp`: `release/tuf/root.json` (the root that the app carries) and `release/tuf/roots/1.root.json`. Commit `<session folder>/updates/1.targets.json` as `release/tuf/roots/1.targets.json`. The next session copies its earlier `updates` files from `release/tuf/roots/` and its earlier `registry` files from `roots/` in `ownmcp-integrations/registry` (or, before step 4 of [The first release](#the-first-release), copies `release/registry/root.json` from `ownmcp/ownmcp` as `registry/1.root.json`). Bring the second paper to its separate place.
+```sh
+bun release/registry/keys.ts check
+```
+
+`check` syncs the vault, compares both copies of each root key with the newest root, and restores any missing copy. It prints only entry names and references. Run it after `make`, before and after `renew`, and after changing the vault server or MacBook.
+
+### Replacing keys
+
+```sh
+bun release/registry/keys.ts renew <registry|updates> [--root] [--online]
+```
+
+`renew` writes root `N+1` with a new expiry date. The old root key signs it, and the new root key also signs it when `--root` is passed.
+
+| Option | Changes |
+| --- | --- |
+| None | The date alone |
+| `--root` | A new root key with entries of its own. The old key stays in both places. |
+| `--online` | New online keys of this line, and their secrets on GitHub |
+
+For `updates`, `renew` also writes the target list `N+1.targets.json`.
+
+1. Run `check`, then `renew`, then `check` again. After a stop, run the same `renew` again.
+2. Commit the new files by pull request in `ownmcp/ownmcp`.
+3. For `registry`, copy `release/registry/roots/<N+1>.root.json` to `roots/<N+1>.root.json` in `ownmcp-integrations/registry` by pull request, then [start a release](#starting-a-release). The release workflow that serves `release/tuf/roots/` for `updates` does not exist yet.
+
+`renew registry --online` replaces the secrets on GitHub immediately, so `refresh.yml` stays red until the release in step 3. Run `refresh.yml` before `renew` so the served state stays valid for 14 days.
+
+### After a loss or a leak
+
+| Case | Step | Result on a device |
+| --- | --- | --- |
+| One copy of a root key is lost | Run `check`. | The root stays the same. |
+| A root key leaked | Run `renew <line> --root --online` and publish the new root. | Installed and new apps take root `N+1` and refuse a root that the old key alone signed. |
+| An online key leaked or is wrong | Start no release. Leave the secret in place, so that the daily renewal goes on. Run `renew <line> --online` and publish the new root. | Apps take root `N+1` and refuse files signed with the old key. |
+| A stolen online key signed a release or a far-future version | Follow [Foreign release on the host](#foreign-release-on-the-host). | Apps drop the version numbers of the replaced key and take the next release. |
+| A root is close to its date | Run `renew <line>` and publish the new root. | Apps take root `N+1`, also after the date of root `N`. |
+| Both copies of a root key are lost | Follow [Both copies are lost](#both-copies-are-lost). | Installed apps go on, and take the new app version, until the date of the root. |
+
+A thief with a root key who also controls the download address can publish a root `N+1` first. Installed apps then follow the thief until a person installs a version with a new trust folder from GitHub.
+
+### Both copies are lost
+
+The old online keys keep working until the root expires, as long as their secrets stay on GitHub. Because GitHub never returns stored secrets, the new line needs environments of its own. Ship an app version with the new first root before the old root expires:
+
+1. Create two new environments for the lost line, as in step 1 of [Making the keys](#making-the-keys). For `registry`, create them in a new repository serving the new address, because `check.yml` refuses a new first root in the old repository. Update `lines` in `keys.ts` with the new environment names and repository. Leave the old environments, their secrets, and the daily renewal untouched.
+2. Rename every remaining vault entry `OwnMCP root key (<line>, …)` and delete every keychain entry of that name, so `make` ignores earlier keys.
+3. Delete the `roots/` folder of this line and restore the placeholder (a file starting with `{"placeholder"`) in its `root.json`.
+4. Run `make`. It recreates only this line and leaves the other line untouched.
+5. Give the app a new address and a new folder for this line's trust state. An app prefers its stored root to the bundled one, so it would refuse the new root in the old folder.
+6. Ship this app version to installed apps through app updates. When the app updates are the lost line, sign the release with the keys in the old environments and serve it at the old address.
+7. After the old root expires, installed apps without this version accept no updates. Users must then install the new version from GitHub and verify its SHA-256.
 
 ## Settings of the registry repository
 
-Apply these settings in `ownmcp-integrations/registry` before the first release. Create both environments before running `ceremony.ts start`, which sets their secrets.
+Apply these settings in `ownmcp-integrations/registry` before the first release. `keys.ts make` sets the secrets.
 
 | Setting | Configuration |
 | --- | --- |
 | Branch rule for `main` | Pull request required, check `check` required, branch up to date before merge, squash merge only, no bypass. |
 | Branch rule for `served` | No force push, no deletion. |
-| Environment `registry-publish` | Branch `main` only, 1 required reviewer, no admin bypass, "Prevent self-review" off. Secrets: `REGISTRY_RECIPES_KEY`, `REGISTRY_FRESHNESS_KEY` (set by `ceremony.ts start`). |
-| Environment `registry-refresh` | Branch `main` only, no reviewer. Secret: `REGISTRY_FRESHNESS_KEY` (set by `ceremony.ts start`). |
+| Environment `registry-publish` | Branch `main` only, no reviewer. Secrets: `REGISTRY_RECIPES_KEY`, `REGISTRY_FRESHNESS_KEY`. |
+| Environment `registry-refresh` | Branch `main` only, no reviewer. Secret: `REGISTRY_FRESHNESS_KEY`. |
 | GitHub Pages | Source: GitHub Actions. Custom domain: `registry.ownmcp.dev`. HTTPS enforced. |
 
-Restricting `registry-publish` and `registry-refresh` to `main` prevents workflows on other branches from reaching the keys. "Prevent self-review" stays off in `registry-publish` because 1 account merges and approves releases.
+Restricting `registry-publish` and `registry-refresh` to `main` prevents workflows on other branches from reaching the keys. A release requires a manual start that names its commit, and no workflow can start another workflow.
 
 ## The first release
 
@@ -164,21 +199,31 @@ Every step below needs the real root on `main` of `ownmcp/ownmcp` and the enviro
 1. Create branch `served` with 1 empty commit.
 2. Confirm `https://registry.ownmcp.dev/1/metadata/timestamp.json` answers with a valid certificate, no redirect, and HTTP `404`. Every pull request check and build fails without that answer.
 3. Put at least 2 commits on `main`. Each build compares `HEAD` against `HEAD^1`.
-4. Copy `check.yml` and `publish.yml` from `release/registry/workflows/` into `.github/workflows/` and set `OWNMCP_SHA` to a commit on `main` of `ownmcp/ownmcp` that holds the real `release/registry/root.json`. Commit the identical file at `roots/1.root.json`.
-5. Run `publish.yml` on `main` and approve `sign` in `registry-publish`.
+4. Copy `check.yml` and `publish.yml` from `release/registry/workflows/` into `.github/workflows/` and set `OWNMCP_SHA` to a commit on `main` of `ownmcp/ownmcp` that holds the real `release/registry/root.json`. Commit every file of `release/registry/roots/` to `roots/`.
+5. [Start a release](#starting-a-release).
 6. Add `refresh.yml` (with the same `OWNMCP_SHA`) to `main` after the first release. Nothing exists to renew before that.
 
-## Normal release and what to read before an approval
+## Normal release and what to read before it
 
 Running releases in `ownmcp-integrations/registry` needs the real root.
 
 ### Release flow
 
 1. Open a pull request against `main`. `check.yml` compares against `HEAD^1` (`AGAINST=reviewed`), runs `recipe validate`, `recipe test`, and `recipe diff`, and writes the summary.
-2. Merge by squash merge. `publish.yml` runs `build` on `main` against the newest signed state across the host and `served` (`AGAINST=served`).
-3. Approve `sign` in `registry-publish` when `recipes.json`, `roots/`, or tree wholeness changed (`news=true`), or after any manual start of `publish.yml` (`workflow_dispatch`) even without news.
-4. `sign` installs zero packages, stops with a red run when `main` has a newer commit than the run, and re-checks that the newest signed state did not move. When `main` has a newer commit, approve the newest run of `publish.yml` or start it by hand, because it holds the earlier changes too. A run that waited for approval while the tools were repaired can no longer sign with the old tools. Otherwise `sign` rebuilds `recipes.json` with `bytes.ts`, checks its SHA-256 against `build`, signs, and pushes to `served`. `build again` starts a new `publish.yml` run on `main` if another release landed first.
+2. Merge by squash merge. The push starts `publish.yml`, which runs `build` against the newest signed state across the host and `served` (`AGAINST=served`) without signing. The summary ends with `news=true` when a release would change the served tree.
+3. [Start a release](#starting-a-release). Only a run that names its commit runs the job `sign`.
+4. `sign` installs zero packages. It fails when the input `commit` differs from the run's commit, when `main` has a newer commit, or when another release was served since the build. In each case, start again from the newest summary. Otherwise `sign` rebuilds `recipes.json` with `bytes.ts`, checks its SHA-256 against `build`, signs, and pushes to `served`.
 5. `deploy` uploads `served` to GitHub Pages. `verify` runs `apps/desktop/crates/trust/examples/check.rs` against `https://registry.ownmcp.dev/1/` up to 30 times, 30 seconds apart, until the SHA-256 matches.
+
+### Starting a release
+
+1. Open the newest run of `publish.yml` on `main`. When that run is older than the last change on the host, start one without an input: it builds and writes the summary without signing.
+2. Read the summary as in [What to read before a release](#what-to-read-before-a-release). Its first line names the commit.
+3. Start `publish.yml` with that commit:
+
+   ```sh
+   gh workflow run publish.yml --repo ownmcp-integrations/registry --ref main -f commit=<commit>
+   ```
 
 ### Release rules
 
@@ -186,68 +231,16 @@ Running releases in `ownmcp-integrations/registry` needs the real root.
 - `accountsWait` needs a new plain-text reason each time the sign-in request changes again (`AccountsWaitRepeated` otherwise).
 - `roots/1.root.json` must equal `release/registry/root.json` at `OWNMCP_SHA` byte for byte.
 - `check.yml` and the `build` job of `publish.yml` refuse an `OWNMCP_SHA` that does not follow the one before this change (`HEAD^1`) on `main` of `ownmcp/ownmcp`. To undo a bad version of the tools, repair it on `main` of `ownmcp/ownmcp` and set `OWNMCP_SHA` to the newer commit.
-- Every root file must equal the exact output of `ceremony.ts end`.
+- Every root file must equal the exact output of `keys.ts`.
 - A reviewed root cannot change or leave `roots/` (`RootChanged`).
 - Any valid root on the host or on `served` that is absent from `roots/` stops `check.yml`, `publish.yml`, and `refresh.yml`. Start a new run of `publish.yml` with "Run workflow" on `main` if the run is older than that root. Restore the root file in `roots/` otherwise.
 - Withdrawing a recipe's own version without a higher version switches its integration off until a next version. Keep its entry in `registry.json` (`RecipeMissing` otherwise). Keep `recipes/<id>/recipe.json` and `recipes/<id>/icon.svg` in `main` (`FilesMissing` otherwise).
 
-### What to read before an approval
+### What to read before a release
 
 1. Read every change in `.github/` since the last release. A changed `publish.yml` controls the summary, and no script inside it can protect it.
-2. Check the summary for `No reviewed root vouches for the state on the host. The release was not compared with it.` Find the cause before approving.
+2. Check the summary for `No reviewed root vouches for the state on the host. The release was not compared with it.` Find the cause before you start a release.
 3. Check each withdrawal reason (quoted in backticks), each `sameId` declared `read` (quoted in backticks), each `accountsWait` plain-text reason, each recipe's `Changed values` diff, and the `Roots` list (file name, SHA-256, expiry).
-
-## Stolen or lost key: issuing a new root
-
-Every rotation needs the real root keys.
-
-### Incident actions
-
-| Incident | Action |
-| --- | --- |
-| Lost or stolen `recipes` key | Issue root `N+1` with `ceremony.ts start ... new-online` and `paper.sh . typed absent` (or `absent typed`), which replaces both online keys and their GitHub secrets. If no foreign release was published, [publish both new roots](#publishing-the-roots-of-a-session) and approve or run `publish.yml` on `main`. If the thief published a release, follow [Foreign release on the host](#foreign-release-on-the-host) instead of the plain publishing step. |
-| Lost or stolen `freshness` key | Issue root `N+1` with `ceremony.ts start ... new-online` and `paper.sh . typed absent` (or `absent typed`), which replaces both online keys and their GitHub secrets. [Publish both new roots](#publishing-the-roots-of-a-session) and approve or run `publish.yml` on `main`. |
-| Stolen online key signed a far-future version | `check.yml`, `publish.yml`, and `refresh.yml` stop while the served version is not lower than the current second and tell you to check the runner clock, wait, or replace the key with a new root. Issue root `N+1` with `ceremony.ts start ... new-online` and `paper.sh . typed absent` (or `absent typed`), [publish both new roots](#publishing-the-roots-of-a-session), and approve or run `publish.yml`. Devices drop stored version numbers for the replaced role under the new root, and the next release passes. |
-| 1 root key lost or stolen | Mac lost or stolen, or Touch ID changed: issue root `N+1` with `ceremony.ts start ... new-mac` and `paper.sh . typed typed`. Paper 2 lost or seen: issue root `N+1` with `ceremony.ts start` (no option) and `paper.sh . new typed`. Paper 3 lost or seen: issue root `N+1` with `ceremony.ts start` (no option) and `paper.sh . typed new`. [Publish both new roots](#publishing-the-roots-of-a-session). |
-| 2 root keys lost or stolen | Lost: no root `N+1` is possible, installed recipes keep running, and the app needs a new version with another first root and another address. Stolen: take the same steps and remove `/1/` from the host at once. |
-
-### Rotating to root `N+1`
-
-Issuing a later root `N+1` (for example every two years or after a loss) follows the same steps as the first session, with the `start` option and `paper.sh` arguments from this table:
-
-| Reason | `start` option | `paper.sh` arguments |
-| --- | --- | --- |
-| New date only | none | `typed absent` or `absent typed` |
-| New online keys of the registry | `new-online` | `typed absent` or `absent typed` |
-| Mac lost, or a finger added or removed in Touch ID | `new-mac` | `typed typed` |
-| Paper 2 lost or seen by somebody | none | `new typed` |
-| Paper 3 lost or seen by somebody | none | `typed new` |
-
-Pass any `start` option after the folders, and pass the two paper arguments to `paper.sh` (the first argument is paper 2, and the second is paper 3):
-
-```sh
-bun release/registry/ceremony.ts start <session folder> <folder of the Mac keys> [new-mac] [new-online]
-bash paper.sh . <paper 2> <paper 3>
-```
-
-Differences from the first session:
-
-- Prepare the session folder with the earlier files listed under [What goes into the session folder before `start`](#what-goes-into-the-session-folder-before-start).
-- `start` refuses to run when the key of the Mac named in the last root is missing from `<folder of the Mac keys>`, and tells you to pass `new-mac`.
-- `new-online` replaces the secrets on GitHub at `start`. Nothing can be published until the new root is in `roots/`. Start `refresh.yml` by hand before `start`, since `start` replaces the secrets; the state on the host then stays good for 14 days.
-- In macOS Recovery, `paper.sh` asks for the code of root `N` from the sheet. A root that the sheet does not name is refused.
-- If the sheet is lost, press Enter at the code prompt. The script then trusts nothing from root `N` and shows every key as `NEW`. It needs both papers, or one existing paper and a new one. Never copy a code from a computer onto the sheet, since anybody can compute one.
-- A `NEW` key on a day without such a change means stop and throw the session folder away.
-- After making a new paper, keep the old paper until both new roots are public, and keep the two papers in two separate places.
-- Follow [Publishing the roots of a session](#publishing-the-roots-of-a-session) to publish both roots or throw them away.
-
-### Publishing the roots of a session
-
-Every session after the first makes root `N+1` for `registry` and for `updates`. `N` is counted separately for each of the two, so they can have different numbers, for example registry root 3 and updates root 2. Both go public together, or both are thrown away. If one of them is public already, publish the other one too.
-
-- Commit `<session folder>/registry/<N+1>.root.json` as `roots/<N+1>.root.json` in `ownmcp-integrations/registry` by pull request.
-- Commit `<session folder>/updates/<N+1>.root.json` and `<session folder>/updates/<N+1>.targets.json` into `release/tuf/roots/` in `ownmcp/ownmcp` by pull request.
-- Strike the old codes out on the sheet once both new roots are public. If both roots are thrown away, strike out their two codes and tear up any paper that this session made new.
 
 ## Repairs
 
@@ -255,25 +248,26 @@ These repairs run in `ownmcp-integrations/registry` and need the real root.
 
 ### Red renewal or release
 
+A new run of `publish.yml` signs only when started with the input `commit`, as in [Starting a release](#starting-a-release).
+
 Start a new run of `refresh.yml` or `publish.yml` with "Run workflow" on `main`, and leave "Re-run jobs" alone. "Re-run jobs" repeats the old commit with the old workflow file and old `OWNMCP_SHA`, while "Run workflow" on `main` uses the newest commit and any repair that just landed.
 
 ### Foreign release on the host
 
-1. Issue root `N+1` with `ceremony.ts start ... new-online` (replaces both online keys and updates their environment secrets).
+1. Run `renew registry --online`, which replaces both online keys and their secrets.
 2. Read the foreign version and its number: the red check names it, and the `Only on the host` section of the build summary lists unknown recipes and withdrawals that exist only on the host.
 3. Open one pull request in `ownmcp-integrations/registry` with `roots/<N+1>.root.json`, the withdrawal of the exact foreign version in `registry.json`, and a higher version of the real recipe if the foreign release used the same number. A pull request with the new root alone turns red, since `check.yml` compares it with the foreign release on the host.
-4. Merge the pull request and approve `publish.yml`.
-5. Publish the root of `updates` as in [Publishing the roots of a session](#publishing-the-roots-of-a-session).
+4. Merge the pull request and [start a release](#starting-a-release).
 
 ### More than 14 days without a renewal
 
 1. `sign.ts renew` refuses an expired `timestamp.json`.
-2. Start `publish.yml` by hand on `main` (`workflow_dispatch`). Approve `sign` in `registry-publish` to sign a new `timestamp.json`.
+2. [Start a release](#starting-a-release), which signs a new `timestamp.json`.
 
 ### Public address serves no signed state
 
 1. `refresh.yml` stops in `state.ts check-renew` with `The public address serves no state that a reviewed root signed. A release repairs it.`
-2. Start `publish.yml` by hand on `main` (`workflow_dispatch`) and approve `sign` in `registry-publish`.
+2. [Start a release](#starting-a-release).
 
 ## What turns red
 

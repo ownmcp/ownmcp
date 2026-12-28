@@ -4,7 +4,7 @@ import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { sha256, signed } from "../tuf/metadata.ts";
-import { onlineKey, type Ring, ringOf, rootOf, writeRoots, writeSource } from "./keys.fixture.ts";
+import { newKey, type Ring, ringOf, rootOf, writeRoots, writeSource } from "./keys.fixture.ts";
 import { release, renew } from "./sign.ts";
 import { sizeLimit } from "./site.ts";
 
@@ -19,14 +19,14 @@ const registry = async () => {
   const now = Date.now() - 60_000;
   const ring = ringOf();
   const [tree, roots] = [path.join(folder, "served"), path.join(folder, "roots")];
-  const first = rootOf(1, ring, [ring.root[0], ring.root[1]], now);
+  const first = rootOf(1, ring, now);
   await writeRoots(roots, [first]);
-  const next = rootOf(2, ring, [ring.root[0], ring.root[1]], now, first);
+  const next = rootOf(2, ring, now);
   const recipes = await writeSource(folder, "Synthetic.");
   const publish = async (at = now) => release({ tree, registry: folder, sha256: sha256(recipes), keys: { recipes: ring.recipes.signer, freshness: ring.freshness.signer }, now: at });
   const replace = async () => {
-    const other: Ring = { ...ring, recipes: onlineKey(), freshness: onlineKey() };
-    await writeRoots(roots, [first, rootOf(2, other, [ring.root[0], ring.root[1]], now, first)]);
+    const other: Ring = { ...ring, recipes: newKey(), freshness: newKey() };
+    await writeRoots(roots, [first, rootOf(2, other, now)]);
     await release({ tree, registry: folder, sha256: sha256(recipes), keys: { recipes: other.recipes.signer, freshness: other.freshness.signer }, now });
   };
   return { folder, tree, roots, first: path.join(roots, "1.root.json"), recipes, replace, publish, freshness: ring.freshness.signer, rotate: () => writeRoots(roots, [first, next]) };

@@ -112,7 +112,7 @@ describe("a release against the last reviewed state", () => {
     }).toEqual({ unlisted: ["SignInRequestChanged"], other: ["SignInRequestChanged"], withoutRead: ["SourceInvalid"], emptyRead: ["SourceInvalid"], emptyReason: ["SourceInvalid"], hidingReason: ["SourceInvalid"], listed: [], waiting: [] });
   });
 
-  test("names every sign-in request of the served recipe whose accounts wait, also when an unapproved merge stands between, and none after a way back", () => {
+  test("names every sign-in request of the served recipe whose accounts wait, also when an unreleased merge stands between, and none after a way back", () => {
     const requests = ["/a", "/b", "/c"].map((place) => recipeWith((document) => void (at(document, "operations", "session").path = place)));
     const [a = "", b = "", c = ""] = requests;
     const listing = (recipe: string) => ({ sameId: [{ digest: digestOf(recipe), read: "run 1" }] });
@@ -162,9 +162,9 @@ describe("a release against the last reviewed state", () => {
     const digest = "b".repeat(64);
     const served = servedAs(stateOf(recipeWith(), { sameId: [{ digest, read: "run 1" }] }));
     const merged = stateOf(described, { version: "1.0.4" }, [withdrawal("1.0.1")]);
-    const [approval, check] = [summaryOf(merged, merged, served, "served"), summaryOf(merged, merged, served, "reviewed")];
+    const [release, check] = [summaryOf(merged, merged, served, "served"), summaryOf(merged, merged, served, "reviewed")];
     const seen = (text: string) => ({ change: text.includes("| 1.0.4 | patch |"), digest: text.includes(digest), withdrawal: text.includes(`- ${id} 1.0.1 through 1.0.1`) });
-    expect({ approval: seen(approval), check: seen(check) }).toEqual({ approval: { change: true, digest: true, withdrawal: true }, check: { change: false, digest: false, withdrawal: false } });
+    expect({ release: seen(release), check: seen(check) }).toEqual({ release: { change: true, digest: true, withdrawal: true }, check: { change: false, digest: false, withdrawal: false } });
   });
 
   test("refuses a recipe that the app does not load, and passes the release that repairs it", () => {
@@ -272,9 +272,8 @@ test("the command shows each root, accepts a later one and refuses a reviewed ro
   folders.push(folder);
   const ring = ringOf();
   const now = Date.parse("2027-01-10T00:00:00Z");
-  const by = [ring.root[0], ring.root[1]];
-  const first = rootOf(1, ring, by, now);
-  const second = rootOf(2, ring, by, now, first);
+  const first = rootOf(1, ring, now);
+  const second = rootOf(2, ring, now);
   await writeFile(path.join(folder, "none.json"), "");
   const attempt = async (name: string, before: ReadonlyArray<string>, after: ReadonlyArray<string>) => {
     const [previous, next] = await Promise.all([repository(path.join(folder, name, "before"), recipeWith(), "1.0.3"), repository(path.join(folder, name, "after"), described, "1.0.4")]);
@@ -283,7 +282,7 @@ test("the command shows each root, accepts a later one and refuses a reviewed ro
     const { exitCode, stderr } = await run("release/registry/candidate.ts", next, previous, path.join(folder, "none.json"), "reviewed", output);
     return { exitCode, stderr, summary: await readFile(path.join(output, "summary.md"), "utf8").catch(() => "") };
   };
-  const [later, other, gone] = await Promise.all([attempt("later", [first], [first, second]), attempt("other", [first], [rootOf(1, ring, by, now + 86_400_000)]), attempt("gone", [first, second], [first])]);
+  const [later, other, gone] = await Promise.all([attempt("later", [first], [first, second]), attempt("other", [first], [rootOf(1, ring, now + 86_400_000)]), attempt("gone", [first, second], [first])]);
   const hashOf = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
   expect({ exitCode: later.exitCode, lines: later.summary.split("\n").filter((line) => line.includes("root.json")) }).toEqual({
     exitCode: 0,
@@ -306,7 +305,7 @@ test("the command stops without the served file, and without a reviewed state be
   await Promise.all([writeFile(none, ""), writeFile(broken, "{")]);
   const [absent, unreviewed, misnamed, unreadable, first] = await Promise.all([attempt(after, path.join(folder, "absent.json")), attempt(empty, served), attempt(path.join(folder, "misnamed"), none), attempt(after, broken), attempt(empty, broken)]);
   expect({ absent: absent.includes("absent.json is absent."), unreviewed: unreviewed.includes("has no registry.json to compare with."), misnamed: misnamed.includes("ENOENT"), unreadable: unreadable.includes("unreadable"), first: first.trimEnd().split("\n").map((text) => text.startsWith("The served file is unreadable")) }).toEqual({ absent: true, unreviewed: true, misnamed: true, unreadable: true, first: [true] });
-  expect(await readFile(path.join(folder, "out", "summary.md"), "utf8")).toEndWith("No reviewed root vouches for the state on the host. The release was not compared with it. Find the reason before you approve.\n");
+  expect(await readFile(path.join(folder, "out", "summary.md"), "utf8")).toEndWith("No reviewed root vouches for the state on the host. The release was not compared with it. Find the reason before you start a release.\n");
 });
 
 test("the command prints each refusal on one short line, whatever name the recipe holds", async () => {

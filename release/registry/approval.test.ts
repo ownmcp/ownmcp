@@ -5,7 +5,7 @@ import path from "node:path";
 import { $ } from "bun";
 import { sha256 } from "../tuf/metadata.ts";
 import { bytesOf, stateIn } from "./bytes.ts";
-import { onlineKey, type Ring, ringOf, rootOf, writeRoots } from "./keys.fixture.ts";
+import { newKey, type Ring, ringOf, rootOf, writeRoots } from "./keys.fixture.ts";
 import { release } from "./sign.ts";
 import { isWhole, rootsIn, servedIn } from "./site.ts";
 
@@ -44,7 +44,7 @@ const history = async () => {
   await $`git init -q -b main`.cwd(registry).env(env);
   const ring = ringOf();
   const now = Date.now() - 60_000;
-  const first = rootOf(1, ring, [ring.root[0], ring.root[1]], now);
+  const first = rootOf(1, ring, now);
   await writeRoots(path.join(registry, "roots"), [first]);
   await writeFile(path.join(folder, "app-root.json"), first);
   await version("1.0.3");
@@ -86,13 +86,11 @@ const history = async () => {
   const steal = () => intrude(ring, [first]);
   const squat = async () => {
     const other = ringOf();
-    const by = [other.root[0], other.root[1]];
-    const start = rootOf(1, other, by, now);
-    await intrude(other, [start, rootOf(2, other, by, now, start)]);
+    await intrude(other, [rootOf(1, other, now), rootOf(2, other, now)]);
   };
   const repair = async () => {
-    const next: Ring = { ...ring, recipes: onlineKey(), freshness: onlineKey() };
-    await writeRoots(path.join(registry, "roots"), [first, rootOf(2, next, [ring.root[0], ring.root[1]], now, first)]);
+    const next: Ring = { ...ring, recipes: newKey(), freshness: newKey() };
+    await writeRoots(path.join(registry, "roots"), [first, rootOf(2, next, now)]);
     await writeFile(file, (await readFile(file, "utf8")).replace(firstText, secondText));
     await version("1.0.4", ["999.0.0"]);
     await commit("fix: Withdraw the foreign version");
@@ -106,30 +104,19 @@ const history = async () => {
     };
   };
   const rotated = async () => {
-    const next: Ring = { ...ring, recipes: onlineKey() };
-    const second = (by: Parameters<typeof rootOf>[2]) => rootOf(2, next, by, now, first);
+    const next: Ring = { ...ring, recipes: newKey() };
     const roots = path.join(registry, "roots");
-    await writeRoots(roots, [first, second(ring.root)]);
+    await writeRoots(roots, [first, rootOf(2, next, now)]);
     await release({ tree, registry, sha256: sha256(bytesOf(state)), keys: { recipes: next.recipes.signer, freshness: next.freshness.signer }, now });
     await commit("feat: Replace a key");
-    const merge = async () => {
-      await writeFile(file, (await readFile(file, "utf8")).replaceAll("http://127.0.0.1:8788", "http://127.0.0.1:8789"));
+    await writeFile(file, (await readFile(file, "utf8")).replaceAll("http://127.0.0.1:8788", "http://127.0.0.1:8789"));
+    return async (isKept: boolean) => {
+      if (!isKept) await rm(path.join(roots, "2.root.json"));
       await change();
-    };
-    return {
-      signAgain: async () => {
-        await writeRoots(roots, [first, second([ring.root[0], ring.root[1]])]);
-        await merge();
-      },
-      remove: async () => {
-        await rm(path.join(roots, "2.root.json"));
-        await merge();
-      },
     };
   };
   const forge = async () => {
-    const own: Ring = { ...ring, root: ringOf().root };
-    await writeRoots(path.join(registry, "roots"), [rootOf(1, own, [own.root[0], own.root[1]], now)]);
+    await writeRoots(path.join(registry, "roots"), [rootOf(1, { ...ring, root: newKey() }, now)]);
     await change();
   };
   const advance = async () => {
@@ -144,6 +131,7 @@ const history = async () => {
     return before;
   };
   const show = (place: string) => void (host = place);
+  const head = async () => (await $`git rev-parse HEAD`.cwd(registry).env(env).text()).trim();
   const prepared = async (branch: string) => {
     const place = await mkdtemp(path.join(folder, "run-"));
     await $`git clone -q ${registry} ${path.join(place, "registry")}`.env(env).quiet();
@@ -155,9 +143,9 @@ const history = async () => {
   const compare = async (base: string, branch: string) => {
     const { jobs } = await workflowOf("publish.yml");
     const { place, set } = await prepared(branch);
-    const run = jobs["sign"]?.steps.find(({ name }) => name === "Compare the newest signed state with the one that the build compared with")?.run ?? "exit 1";
-    await $`bash -eo pipefail -c ${run}`.cwd(place).env({ ...env, ...set, BASE: base }).quiet();
-    return readFile(set.GITHUB_OUTPUT, "utf8");
+    const run = jobs["sign"]?.steps.find(({ name }) => name === "Refuse a release when another one was served since the build")?.run ?? "exit 9";
+    const { exitCode, stdout } = await $`bash -eo pipefail -c ${run}`.cwd(place).env({ ...env, ...set, BASE: base }).quiet().nothrow();
+    return { exitCode, said: stdout.toString().trim() };
   };
   const build = async (workflow: string, job: string, summaries: Readonly<Record<string, string>> = {}, branch = tree) => {
     const { env: declared, jobs } = await workflowOf(workflow);
@@ -179,24 +167,25 @@ const history = async () => {
     const base = /^base=(.*)$/mu.exec(await readFile(set.GITHUB_OUTPUT, "utf8"))?.[1] ?? "";
     return { exitCode: 0, failed: undefined, stderr: "", text: texts.join("\n"), base };
   };
-  return { tree, publish, change, build, advance, show, compare, steal, squat, repair, forge, rotated };
+  return { tree, publish, change, build, advance, head, show, compare, steal, squat, repair, forge, rotated };
 };
 
 const shown = ({ exitCode, text }: { readonly exitCode: number; readonly text: string }) => ({ exitCode, change: /^\| fixture-site \|.*\| ([^|]+) \| [^|]+ \|$/mu.exec(text)?.[1], old: text.includes(`- "${firstText}"`), new: text.includes(`+ "${secondText}"`), source: text.includes(`| ownmcp-integrations/fixture@${"a".repeat(40)} |`) });
 
-describe("the summary that a release is approved with", () => {
+describe("the summary to read before a release", () => {
   test("shows the change against the served recipe after a later merge that leaves the recipe alone, and the check of a pull request shows its own change", async () => {
     const { publish, change, build } = await history();
     await publish();
     await change();
-    const [approval, check] = await Promise.all([build("publish.yml", "build"), build("check.yml", "check")]);
-    expect({ approval: shown(approval), check: shown(check) }).toEqual({ approval: { exitCode: 0, change: "patch", old: true, new: true, source: true }, check: { exitCode: 0, change: "none", old: false, new: false, source: true } });
+    const [built, check] = await Promise.all([build("publish.yml", "build"), build("check.yml", "check")]);
+    expect({ built: shown(built), check: shown(check) }).toEqual({ built: { exitCode: 0, change: "patch", old: true, new: true, source: true }, check: { exitCode: 0, change: "none", old: false, new: false, source: true } });
   });
 
-  test("names a recipe as new while the host serves nothing", async () => {
-    const { change, build } = await history();
+  test("names its commit first, and a recipe as new while the host serves nothing", async () => {
+    const { change, build, head } = await history();
     await change();
-    expect(shown(await build("publish.yml", "build")).change).toBe("new");
+    const built = await build("publish.yml", "build");
+    expect([built.text.split("\n")[0], shown(built).change]).toEqual([`Commit ${await head()}`, "new"]);
   });
 
   test("lets the real version out in the release that withdraws a foreign 999.0.0 of a stolen key, and stops while that key still counts", async () => {
@@ -205,10 +194,10 @@ describe("the summary that a release is approved with", () => {
     await change();
     const kept = await build("publish.yml", "build");
     const publish = await repair();
-    const approval = await build("publish.yml", "build");
-    expect({ kept: { failed: kept.failed, named: kept.stderr.includes("Check the clock of the runner.") }, approval: { exitCode: approval.exitCode, stderr: approval.stderr.includes("vouches"), named: approval.text.includes(`- ${id} 999.0.0 through 999.0.0. Reason: `), foreign: approval.text.includes(`The withdrawal ${id} 1.0.0 through 998.0.0 is absent here`) }, served: await publish() }).toEqual({
+    const next = await build("publish.yml", "build");
+    expect({ kept: { failed: kept.failed, named: kept.stderr.includes("Check the clock of the runner.") }, next: { exitCode: next.exitCode, stderr: next.stderr.includes("vouches"), named: next.text.includes(`- ${id} 999.0.0 through 999.0.0. Reason: `), foreign: next.text.includes(`The withdrawal ${id} 1.0.0 through 998.0.0 is absent here`) }, served: await publish() }).toEqual({
       kept: { failed: candidateStep, named: true },
-      approval: { exitCode: 0, stderr: false, named: true, foreign: true },
+      next: { exitCode: 0, stderr: false, named: true, foreign: true },
       served: { hash: true, version: true, whole: true },
     });
   });
@@ -221,11 +210,11 @@ describe("the summary that a release is approved with", () => {
     expect({ failed, named: stderr.includes("the one inside the app") }).toEqual({ failed: candidateStep, named: true });
   });
 
-  test("still compares with the host when two merges give a later root other signatures, and is refused when they remove it", async () => {
-    const [signed, removed] = await Promise.all([history(), history()]);
-    await (await signed.rotated()).signAgain();
-    await (await removed.rotated()).remove();
-    const [again, gone] = await Promise.all([signed.build("publish.yml", "build"), removed.build("publish.yml", "build")]);
+  test("still compares with the host after two merges under a later root, and is refused when they remove that root", async () => {
+    const [kept, removed] = await Promise.all([history(), history()]);
+    await (await kept.rotated())(true);
+    await (await removed.rotated())(false);
+    const [again, gone] = await Promise.all([kept.build("publish.yml", "build"), removed.build("publish.yml", "build")]);
     expect({ again: again.stderr.includes("OriginAdded"), gone: gone.stderr.includes("holds a valid root 2 that registry/roots does not hold."), failed: [again.failed, gone.failed] }).toEqual({ again: true, gone: true, failed: [candidateStep, candidateStep] });
   });
 
@@ -238,14 +227,15 @@ describe("the summary that a release is approved with", () => {
     expect({ failed, named: stderr.includes("ServedVersionHigher") }).toEqual({ failed: candidateStep, named: true });
   });
 
-  test("goes stale with a release after its build, also when the branch is set back to the state of the build", async () => {
+  test("is worth no release any more once another one was served, also when the branch is set back to the state of the build", async () => {
     const { tree, publish, change, build, advance, compare } = await history();
     await publish();
     await change();
     const { base } = await build("publish.yml", "build");
     const early = await compare(base, tree);
     const before = await advance();
-    expect({ early, late: await compare(base, tree), setBack: await compare(base, before) }).toEqual({ early: "state=current\n", late: "state=stale\n", setBack: "state=stale\n" });
+    const refused = { exitCode: 1, said: "::error::Another release was served first. Start publish.yml again." };
+    expect({ early, late: await compare(base, tree), setBack: await compare(base, before) }).toEqual({ early: { exitCode: 0, said: "" }, late: refused, setBack: refused });
   });
 
   test("is not blocked by a registry on the host that no reviewed root vouches for, and does not take it for the last state", async () => {
