@@ -1162,6 +1162,8 @@ fn main() {
     };
     app.run(|app, event| match event {
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => show(app),
         RunEvent::Exit => {
             app.state::<Presence>().generation.fetch_add(1, Ordering::SeqCst);
             #[cfg(target_os = "linux")]

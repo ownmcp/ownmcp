@@ -18,7 +18,7 @@ if arguments[1] == "click" {
   }
 } else {
   let owner = Int(arguments[2])!
-  let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
+  let level = Int(CGWindowLevelForKey(arguments[1] == "menu" ? .popUpMenuWindow : .normalWindow))
   for window in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [] {
     guard window[kCGWindowOwnerPID as String] as? Int == owner, window[kCGWindowLayer as String] as? Int == level, (window[kCGWindowAlpha as String] as? Double ?? 0) > 0,
       let bounds = window[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds) else { continue }
@@ -44,9 +44,9 @@ const processes = async (name: string) => {
 
 type Shell = { readonly child: Bun.Subprocess<"ignore", "ignore", "pipe">; readonly lines: readonly string[]; readonly engine: number };
 
-const launch = async (target: Target): Promise<Shell> => {
+const launch = async (target: Target, ...options: readonly string[]): Promise<Shell> => {
   const earlier = await processes(path.basename(target.engine));
-  const child = Bun.spawn([target.shell], { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+  const child = Bun.spawn([target.shell, ...options], { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   tracked(child.pid);
   const lines: string[] = [];
   void (async () => {
@@ -84,8 +84,8 @@ const screen = async () => {
   fs.writeFileSync(`${helper}.swift`, helperSource);
   const built = await run(["swiftc", "-O", "-o", helper, `${helper}.swift`], { timeoutMs: 180_000 });
   if (built.exitCode !== 0) throw new Error(`The screen helper does not build: ${shown(built)}`);
-  const menus = async (pid: number) => {
-    const listed = await run([helper, "menu", String(pid)]);
+  const frames = async (kind: "menu" | "window", pid: number) => {
+    const listed = await run([helper, kind, String(pid)]);
     if (listed.exitCode !== 0) throw new Error(`The window list failed: ${shown(listed)}`);
     return listed.stdout.split("\n").flatMap((line) => {
       const [left, top, right, bottom] = line.trim().split(" ").map(Number);
@@ -96,7 +96,7 @@ const screen = async () => {
     const clicked = await run([helper, "click", String(x), String(y)]);
     if (clicked.exitCode !== 0) throw new Error(`The click at ${x}, ${y} failed: ${shown(clicked)}`);
   };
-  return { menus, click };
+  return { menus: (pid: number) => frames("menu", pid), windows: (pid: number) => frames("window", pid), click };
 };
 
 type Screen = Awaited<ReturnType<typeof screen>>;
@@ -172,10 +172,28 @@ const finderTrash = async (bundle: string) => {
 
 const created: string[] = [];
 
+const firstPage = (shell: Shell) =>
+  until(async () => shell.lines.some((line) => line.startsWith("shown ")), 60_000, `The first shown page of the installed shell (stderr ${JSON.stringify(shell.lines)})`);
+
+const reopenCase = async (target: Target, on: Screen) => {
+  const [bundle = ""] = target.payload;
+  const shell = await launch(target, "--background");
+  await firstPage(shell);
+  const before = await on.windows(shell.child.pid);
+  const opened = await run(["open", "-a", bundle]);
+  await until(async () => (await on.windows(shell.child.pid)).length > 0, 10_000, "The window of the opened app").catch(() => undefined);
+  const after = await on.windows(shell.child.pid);
+  await row("reopen: an app that started in the background shows its window when a person opens it again", async () =>
+    verdict(before.length === 0 && opened.exitCode === 0 && after.length === 1, `windows before ${JSON.stringify(before)}, open ${shown(opened)}, windows after ${JSON.stringify(after)}, stderr ${JSON.stringify(shell.lines)}`),
+  );
+  await stopPid(shell.child.pid);
+  await stopPid(shell.engine);
+};
+
 const quitCase = async (target: Target, on: Screen) => {
   const [bundle = ""] = target.payload;
   const shell = await launch(target);
-  await until(async () => shell.lines.some((line) => line.startsWith("shown ")), 60_000, `The first shown page of the installed shell (stderr ${JSON.stringify(shell.lines)})`);
+  await firstPage(shell);
   await quitFromTray(on, shell);
   await until(async () => shell.child.exitCode !== null || shell.child.signalCode !== null, 30_000, "The exit of the shell").catch(() => undefined);
   await until(async () => !alive(shell.engine), 10_000, "The exit of the engine").catch(() => undefined);
@@ -211,7 +229,7 @@ const liveCase = async (target: Target) => {
 
 await script(async () => {
   if (process.env.CI !== "true") throw new Error("The check installs the app, quits it and moves it to the Trash, so it runs only on a disposable CI runner (CI=true).");
-  if (process.platform !== "darwin") throw new Error("The Quit and Trash check needs the macOS menu bar and Finder.");
+  if (process.platform !== "darwin") throw new Error("The check needs the macOS menu bar and Finder.");
   const factory = targets.darwin;
   if (factory === undefined) throw new Error("No installed target exists for darwin.");
   const target = await factory(path.resolve(process.argv[2] ?? "apps/desktop/target/release/bundle"));
@@ -219,7 +237,7 @@ await script(async () => {
     for (const name of created) fs.rmSync(path.join(trash, name), { recursive: true, force: true });
   });
   const on = await screen();
-  for (const caseBody of [() => quitCase(target, on), () => liveCase(target)]) {
+  for (const caseBody of [() => reopenCase(target, on), () => quitCase(target, on), () => liveCase(target)]) {
     const installed = await target.install();
     if (installed.exitCode !== 0) throw new Error(`The install failed: ${shown(installed)}`);
     await caseBody();
