@@ -1,44 +1,11 @@
 import { createPublicKey, verify } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
-import { canonical, checkExpiry, type Json, keyObject, root, sha256 } from "../tuf/metadata.ts";
+import { readFile } from "node:fs/promises";
+import { canonical, checkExpiry, type Json, keyObject, sha256 } from "../tuf/metadata.ts";
 import { bodyOf, ed25519Of, type Reader, type Root, rootsIn, rootText } from "./site.ts";
 
-const threshold = 2;
-const years = 2;
-
-type Key = { readonly keyid: string; readonly key: Json };
-type Body = { readonly version: number; readonly expires: string; readonly keys: Readonly<Record<string, { readonly keytype: string; readonly keyval: { readonly public: string } }>>; readonly roles: { readonly root: { readonly keyids: readonly string[]; readonly threshold: number } } };
+type Role = { readonly keyids: readonly string[]; readonly threshold: number };
+export type Body = { readonly version: number; readonly expires: string; readonly keys: Readonly<Record<string, { readonly keytype: string; readonly keyval: { readonly public: string } }>>; readonly roles: Readonly<Record<string, Role>> & { readonly root: Role } };
 type Signed = { readonly signed: Body; readonly signatures: readonly { readonly keyid: string; readonly sig: string }[] };
-
-const kinds = { root: "ec", online: "ed25519" } as const;
-
-const keyOf = (pem: string, kind: keyof typeof kinds): Key => {
-  const publicKey = createPublicKey(pem);
-  if (publicKey.asymmetricKeyType !== kinds[kind]) throw new Error(`A key of the ${kind} role is of the kind ${publicKey.asymmetricKeyType}.`);
-  const key = keyObject(publicKey);
-  return { keyid: sha256(canonical(key)), key };
-};
-
-export type RootKeys = { readonly root: readonly string[]; readonly recipes: string; readonly freshness: string };
-
-export const prepare = (version: number, keys: RootKeys, now: number): Json => {
-  const offline = keys.root.map((pem) => keyOf(pem, "root"));
-  const [recipes, freshness] = [keyOf(keys.recipes, "online"), keyOf(keys.freshness, "online")];
-  const all = [...offline, recipes, freshness];
-  if (offline.length !== 3 || new Set(all.map(({ keyid }) => keyid)).size !== all.length) throw new Error("A root needs three root keys and two online keys, each of them another one.");
-  const expires = new Date(now);
-  expires.setUTCFullYear(expires.getUTCFullYear() + years);
-  const one = (key: Key) => ({ signers: [key], threshold: 1 });
-  return root(version, { root: { signers: offline, threshold }, targets: one(recipes), snapshot: one(recipes), timestamp: one(freshness) }, `${expires.toISOString().slice(0, 19)}Z`, true);
-};
-
-const fingerprintOf = (pem: string) => sha256(createPublicKey(pem).export({ format: "der", type: "spki" }));
-
-const fingerprints = (body: Json) => {
-  const { keys, roles } = body as unknown as Body;
-  return roles.root.keyids.map((keyid) => fingerprintOf(keys[keyid]?.keyval.public ?? ""));
-};
 
 const checkForms = ({ version, expires, keys }: Body) => {
   checkExpiry(expires);
@@ -49,7 +16,12 @@ const checkForms = ({ version, expires, keys }: Body) => {
   }
 };
 
-const signersIn = ({ keys, roles }: Body, bytes: Buffer, signatures: readonly Uint8Array[]) =>
+export const checkThresholds = ({ version, roles: { root, ...others } }: Body) => {
+  if (root.threshold !== 2 || root.keyids.length !== 3 || new Set(root.keyids).size !== 3) throw new Error(`The root ${version} does not need two of three keys.`);
+  for (const [name, role] of Object.entries(others)) if ((role.threshold !== 1 || role.keyids.length !== 1) && canonical(role) !== canonical(root)) throw new Error(`The root ${version} needs ${role.threshold} of ${role.keyids.length} keys for ${name}.`);
+};
+
+export const signersIn = ({ keys, roles }: Body, bytes: Buffer, signatures: readonly Uint8Array[]) =>
   roles.root.keyids.flatMap((keyid) => {
     const pem = keys[keyid]?.keyval.public;
     const sig = pem === undefined ? undefined : signatures.find((signature) => verify("sha256", bytes, pem, signature));
@@ -73,6 +45,7 @@ export const join = (body: Json, signatures: readonly Uint8Array[], previous?: s
 export const checkChain = (roots: readonly string[]) => {
   roots.reduce<string | undefined>((previous, text) => {
     const { signed, signatures } = JSON.parse(text) as Signed;
+    checkThresholds(signed);
     const joined = join(
       signed as unknown as Json,
       signatures.map(({ sig }) => new Uint8Array(Buffer.from(sig, "hex"))),
@@ -115,39 +88,13 @@ export const unreviewedRoot = async (read: Reader, reviewed: readonly Root[]) =>
   }
 };
 
-const showKeys = (body: Json) => {
-  fingerprints(body).forEach((fingerprint, index) => {
-    console.log(`Root key ${index + 1}: ${fingerprint}`);
-  });
-};
-
 if (import.meta.main) {
-  const [command, directory, versionText, ...rest] = process.argv.slice(2);
-  const version = Number(versionText);
-  const file = (name: string) => path.join(directory ?? "", `${version}.root.${name}`);
-  const [first, second, third, recipes, freshness] = rest;
-  if (command === "prepare" && directory !== undefined && Number.isSafeInteger(version) && first !== undefined && second !== undefined && third !== undefined && recipes !== undefined && freshness !== undefined) {
-    const [one, two, three, targets, timestamp] = await Promise.all([first, second, third, recipes, freshness].map((name) => readFile(name, "utf8")));
-    const body = prepare(version, { root: [one ?? "", two ?? "", three ?? ""], recipes: targets ?? "", freshness: timestamp ?? "" }, Date.now());
-    await writeFile(file("body"), canonical(body));
-    await writeFile(file("unsigned.json"), `${JSON.stringify(body, null, 2)}\n`);
-    showKeys(body);
-    console.log(`Two root keys sign ${file("body")} with SHA-256 and P-256.`);
-  } else if (command === "join" && directory !== undefined && Number.isSafeInteger(version) && rest.length > 0) {
-    const [body, signatures, previous] = await Promise.all([
-      readFile(file("unsigned.json"), "utf8"),
-      Promise.all(rest.map((name) => readFile(name))),
-      version === 1 ? undefined : readFile(path.join(directory, `${version - 1}.root.json`), "utf8"),
-    ]);
-    const unsigned = JSON.parse(body) as Json;
-    await writeFile(file("json"), join(unsigned, signatures, previous));
-    showKeys(unsigned);
-    console.log(`Wrote ${file("json")}`);
-  } else if (command === "check" && directory !== undefined) {
-    const roots = await reviewedRoots(directory, versionText);
+  const [command, directory, first] = process.argv.slice(2);
+  if (command === "check" && directory !== undefined) {
+    const roots = await reviewedRoots(directory, first);
     console.error(`The ${roots.length} roots follow each other.`);
   } else {
-    console.error("Usage: bun release/registry/root.ts prepare <directory> <version> <root key 1> <root key 2> <root key 3> <recipes key> <freshness key>\n       bun release/registry/root.ts join <directory> <version> <signature>...\n       bun release/registry/root.ts check <directory> [<first root inside the app>]");
+    console.error("Usage: bun release/registry/root.ts check <directory> [<first root inside the app>]");
     process.exitCode = 2;
   }
 }
