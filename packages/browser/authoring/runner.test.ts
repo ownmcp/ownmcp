@@ -490,7 +490,7 @@ describe.concurrent("the binding of an action", () => {
 
   test.each(losses)("sends nothing on %s between the marker and the send, says %s, and the journal knows that nothing was sent", async (_, cause, change) => {
     const seen = await run(
-      Effect.forEach(Object.values(changing), (input) => {
+      Effect.forEach(Object.values(changing).flatMap((input) => [{ input, isVisible: true }, { input, isVisible: false }]), ({ input, isVisible }) => {
         let changes = () => {};
         const intercept = (text: string) => {
           if (text.trim().startsWith("INSERT INTO author_action")) changes();
@@ -499,6 +499,7 @@ describe.concurrent("the binding of an action", () => {
         return at({ intercept }, ({ act, session: own, browser, live, journal }) =>
           Effect.gen(function* () {
             const held = { ...browser.page };
+            browser.page.isVisible = isVisible;
             changes = () => change({ browser, live });
             const first = yield* act(input(own));
             const sent = browser.sent();
@@ -512,7 +513,7 @@ describe.concurrent("the binding of an action", () => {
       }),
     );
     expect(seen).toEqual(
-      Array.from({ length: 4 }, () => ({ first: ["notSent", "not-started", "complete", cause], sent: 0, attempt: { state: "rejected", retry: "as_is" }, again: ["notSent", "not-started", "complete"], next: ["delivered", "sent", "complete"] })),
+      Array.from({ length: 8 }, () => ({ first: ["notSent", "not-started", "complete", cause], sent: 0, attempt: { state: "rejected", retry: "as_is" }, again: ["notSent", "not-started", "complete"], next: ["delivered", "sent", "complete"] })),
     );
   });
 
