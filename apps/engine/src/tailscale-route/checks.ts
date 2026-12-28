@@ -1,4 +1,4 @@
-import { withoutStore } from "@ownmcp/front/server";
+import { mcpPath, withoutStore } from "@ownmcp/front/server";
 import { classOf } from "@ownmcp/core/log";
 import { ByteSize, Cause, Duration, Effect, Option } from "effect";
 import { HttpIncomingMessage, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -9,7 +9,12 @@ export const originOf = ({ host }: Pick<Place, "host">) => `https://${host}`;
 
 const empty = (status: number) => HttpServerResponse.empty({ status });
 
-export const unauthorized = HttpServerResponse.empty({ status: 401, headers: { "www-authenticate": "Bearer" } });
+export const resourceDocument = `/.well-known/oauth-protected-resource${mcpPath}` as const;
+
+export const scope = "mcp";
+
+export const unauthorized = (origin: string, error?: "invalid_token") =>
+  HttpServerResponse.empty({ status: 401, headers: { "www-authenticate": `Bearer resource_metadata="${origin}${resourceDocument}", scope="${scope}"${error === undefined ? "" : `, error="${error}"`}` } });
 
 export const unavailable = HttpServerResponse.empty({ status: 503, headers: { "retry-after": "1" } });
 
@@ -22,13 +27,19 @@ const tooLarge = refused(413, `The request body exceeds ${maxBodyBytes} bytes`, 
 
 const exceeds = ({ reason }: HttpServerError.HttpServerError) => reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge";
 
-export const readBody = (request: HttpServerRequest.HttpServerRequest, within: Duration.Input) =>
+export type BodyRefusal = 400 | 408 | 413;
+
+export const refusedBody = (request: HttpServerRequest.HttpServerRequest, within: Duration.Input, limit: number) =>
   request.arrayBuffer.pipe(
-    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.fromInputUnsafe(maxBodyBytes)),
-    Effect.as(Option.none<HttpServerResponse.HttpServerResponse>()),
-    Effect.timeoutOrElse({ duration: within, orElse: () => Effect.succeedSome(refused(408, "The request body did not arrive in time")) }),
-    Effect.catchTag("HttpServerError", (error) => Effect.succeedSome(exceeds(error) ? tooLarge : empty(400))),
+    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.fromInputUnsafe(limit)),
+    Effect.as(Option.none<BodyRefusal>()),
+    Effect.timeoutOrElse({ duration: within, orElse: () => Effect.succeedSome<BodyRefusal>(408) }),
+    Effect.catchTag("HttpServerError", (error) => Effect.succeedSome<BodyRefusal>(exceeds(error) ? 413 : 400)),
   );
+
+const bodyRefusals = { 400: empty(400), 408: refused(408, "The request body did not arrive in time"), 413: tooLarge };
+
+export const readBody = (request: HttpServerRequest.HttpServerRequest, within: Duration.Input) => Effect.map(refusedBody(request, within, maxBodyBytes), Option.map((status) => bodyRefusals[status]));
 
 const isLoopback = (address: Option.Option<string>) => Option.exists(address, (peer) => peer.startsWith("127."));
 

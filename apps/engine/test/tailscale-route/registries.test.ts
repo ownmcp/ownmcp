@@ -3,7 +3,7 @@ import { errorMeta } from "@ownmcp/contracts/errors";
 import { maxOpenRequests } from "@ownmcp/front/server";
 import { Deferred, Effect, Exit, Schema } from "effect";
 import { maxOpenListens } from "../../src/tailscale-route/registries.ts";
-import { call, change, closeRoutes, listed, listen, type Name, openRoute, raw, type Route, rpc, silentListen, tokenOf, toolOf } from "./harness.ts";
+import { call, change, closeRoutes, listed, listen, type Name, openRoute, raw, type Route, rpc, silentListen, tokenOf, toolOf, until } from "./harness.ts";
 
 afterEach(closeRoutes);
 
@@ -18,13 +18,6 @@ const everyPlace = async (route: Route, last = "held") => {
   const clients = await Promise.all(Array.from({ length: maxOpenRequests }, (_, index) => held(route, "A", index === 0 ? last : "held")));
   await route.sides.A.started(maxOpenRequests);
   return clients;
-};
-
-const until = async (test: () => boolean) => {
-  for (let tries = 0; !test(); tries++) {
-    if (tries === 1000) throw new Error("The state was not reached.");
-    await Bun.sleep(2);
-  }
 };
 
 const settled = () => Bun.sleep(100);
