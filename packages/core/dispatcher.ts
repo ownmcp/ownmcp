@@ -882,7 +882,8 @@ export const makeAuthorChain = (journal: Journal, session: Session) =>
             }),
           );
 
-        const work = (notAfter: number) => Effect.flatMap(Effect.mapError(whileOpen(Effect.andThen(unmarked, Effect.result(handed(notAfter)))), catalogErrorOf), Effect.fromResult);
+        const uncooled = Effect.catchTag(journal.cooled(account, mark.origin), "CoolingDown", (cooling) => Effect.fail(catalogErrorOf(cooling)));
+        const work = (notAfter: number) => Effect.flatMap(Effect.mapError(whileOpen(Effect.andThen(unmarked, Effect.result(Effect.andThen(uncooled, handed(notAfter))))), catalogErrorOf), Effect.fromResult);
         const ran = yield* Effect.result(permitted(action.tool, work));
         if (Result.isSuccess(ran) && ran.success !== undefined) return ran.success;
         const failed = Result.isFailure(ran) ? ran.failure : outcomeUnknown;

@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
-import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, Schema, type Scope } from "effect";
+import { errorMeta, toToolResult, type ToolResultError } from "@ownmcp/contracts/errors";
+import { Cause, Clock, DateTime, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
 import { SqlError } from "effect/sql";
@@ -3182,7 +3182,7 @@ describe("the author chain", () => {
     });
   const diskError = (code: number, message: string) => Object.assign(new Error(message), { code });
 
-  const inChain = <A, E>(use: (stage: { readonly journal: Journal; readonly chain: AuthorChain; readonly id: string }) => Effect.Effect<A, E>, bound: Session = author) =>
+  const inChain = <A, E>(use: (stage: { readonly journal: Journal; readonly chain: AuthorChain; readonly id: string }) => Effect.Effect<A, E, Scope.Scope>, bound: Session = author) =>
     fresh((journal) =>
       Effect.gen(function* () {
         const chain = yield* chainOf(journal, bound);
@@ -3302,13 +3302,13 @@ describe("the author chain", () => {
               const bothMarking = yield* Deferred.make<void>();
               const runner = makeRunner((sent) => Effect.as(Deferred.await(release), committed(sent)));
               let marking = 0;
-              const options = { at: (step: string) => (step === "position" ? Effect.andThen(Deferred.await(bothMarking), Effect.forEach(Array.from({ length: 20 }), () => Effect.yieldNow, { discard: true })) : Effect.void) };
+              const options = { at: (step: string) => (step === "position" ? Effect.forEach(Array.from({ length: 20 }), () => Effect.yieldNow, { discard: true }) : Effect.void) };
               const latched = (journal: Journal): Journal => ({
                 ...journal,
                 markAction: (...args) =>
                   Effect.suspend(() => {
                     marking += 1;
-                    return Effect.andThen(marking === 2 ? Deferred.succeed(bothMarking, undefined) : Effect.void, journal.markAction(...args));
+                    return Effect.andThen(marking === 2 ? Deferred.succeed(bothMarking, undefined) : Deferred.await(bothMarking), journal.markAction(...args));
                   }),
               });
               const clock = () => (marking >= 2 ? advance(10) : Effect.void);
@@ -3561,7 +3561,7 @@ describe("the author chain", () => {
   test("the result of an action is shown by the rights that hold after its send, also when the account left meanwhile", async () => {
     const none: Authorities = { ...authorRights, tools: [] };
     const run = (before: Authorities, after: Authorities) => {
-      let live = authorRights;
+      let live: Authorities = authorRights;
       const bound: Session = { ...author, authorities: fencedBy(Effect.sync(() => live)), afterSend: fencedBy(Effect.succeed(after)) };
       return inChain(({ chain, id }) => toldBy(makeRunner((sent) => Effect.sync(() => ((live = before), committed(sent)))).act(chain, click(id, id))), bound);
     };
@@ -3589,6 +3589,55 @@ describe("the author chain", () => {
     expect(observed).toEqual({ given: [start + 5_000 + ceilings.timeMs, author.account, observed.receipt], receipt: expect.stringMatching(/./), wait: until });
   });
 
+  test("an action behind a cooldown of its origin is refused with the end of the cooldown, sends nothing and goes out afterwards, and a cooldown of another origin of the account stops neither an action nor an ordinary write", async () => {
+    const wait = { until: start + 60_000, untilOrigin: "provider" } as const;
+    const told = <A extends { readonly _tag: string }>(acting: Effect.Effect<A, ToolResultError | SqlError.SqlError>) =>
+      Effect.map(Effect.result(acting), (result) => {
+        if (Result.isSuccess(result)) return result.success._tag;
+        return result.failure._tag === "Cooldown" ? [DateTime.toEpochMillis(result.failure.until), result.failure.untilOrigin] : result.failure._tag;
+      });
+    const observed = await inChain(({ journal, chain, id }) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const write = callOf(yield* dispatcherOf(journal, origin.executor));
+        const runner = makeRunner();
+        yield* journal.coolDown(author.account, "https://other.test", wait);
+        const besides = { action: yield* told(runner.act(chain, click(id, id))), write: yield* write("message_send", { text: "hello" }) };
+        const next = yield* chain.open("page_click");
+        const cool = journal.coolDown(author.account, fixture, wait);
+        const claimsBefore = (yield* claimsOf(journal)).length;
+        const between = yield* told(runner.act(chain, click(next, next), { beforeMarker: Effect.orDie(cool) }));
+        const during = yield* told(runner.act(chain, click(next, next)));
+        const refused = { between, during, position: yield* told(chain.lookup(click(next, next))), claims: (yield* claimsOf(journal)).length - claimsBefore, sends: runner.sends() };
+        yield* advance(60_000);
+        return { besides, refused, later: yield* told(runner.act(chain, click(next, next))), sends: runner.sends() };
+      }),
+    );
+    const refusal = [wait.until, wait.untilOrigin];
+    expect(observed).toEqual({
+      besides: { action: "Won", write: { result: { text: "sent" } } },
+      refused: { between: refusal, during: refusal, position: "Free", claims: 0, sends: 1 },
+      later: "Won",
+      sends: 2,
+    });
+  });
+
+  test("a wait that the site asks for in reply to an action stops an ordinary write to its origin until the wait ends", async () => {
+    const until = start + 60_000;
+    const observed = await inChain(({ journal, chain, id }) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const write = callOf(yield* dispatcherOf(journal, origin.executor));
+        yield* makeRunner(() => Effect.succeed({ outcome: "maybe_committed", cooldown: { until, untilOrigin: "provider" } })).act(chain, click(id, id));
+        const refused = yield* write("message_send", { text: "hello" });
+        const mutations = origin.mutations();
+        yield* advance(60_000);
+        return { refused: "error" in refused ? refused.error : refused, mutations, later: yield* write("message_send", { text: "hello" }) };
+      }),
+    );
+    expect(observed).toEqual({ refused: expect.objectContaining({ class: "Cooldown" }), mutations: 0, later: { result: { text: "sent" } } });
+  });
+
   test("an action whose caller leaves while its marker waits is recorded as unsent and frees the next position", async () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
@@ -3599,6 +3648,7 @@ describe("the author chain", () => {
         const running = yield* Effect.forkChild(runner.act(chain, click(id, id)));
         yield* Deferred.await(marking);
         const leaving = yield* Effect.forkChild(Fiber.interrupt(running), { startImmediately: true });
+        yield* Effect.forEach(Array.from({ length: 20 }), () => turn, { discard: true });
         yield* Deferred.succeed(free, undefined);
         yield* Fiber.join(leaving);
         const repeat = yield* runner.act(chain, click(id, id));
@@ -3622,8 +3672,9 @@ describe("the author chain", () => {
           () => running.pollUnsafe() !== undefined,
           () => advance(10),
         );
-        const won = yield* Fiber.join(running);
-        return "receipt" in won ? [won._tag, won.receipt.attempt.state] : won;
+        const ended = yield* Effect.result(Fiber.join(running));
+        if (Result.isFailure(ended)) return ended.failure._tag;
+        return "receipt" in ended.success ? [ended.success._tag, ended.success.receipt.attempt.state] : ended.success;
       }),
     );
     expect(observed).toEqual(["Won", "committed"]);
