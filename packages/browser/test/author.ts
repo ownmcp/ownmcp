@@ -131,6 +131,7 @@ export const seated = <A, E, R>(tab: Tab, { root, keys = makeKeys(), available =
           required: ["accounts"],
           custodians: Effect.sync(() => [memoryCustodian("accounts", [{ value: secret, identified: true }])]),
           marks: makeMarks("s"),
+          cools: (cooldown) => journal.coolDown(session.account, tab.origin, cooldown),
         };
         return yield* use({
           journal,

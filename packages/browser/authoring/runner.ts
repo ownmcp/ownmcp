@@ -4,8 +4,8 @@ import type { ActionReceipt, AuthorAction, AuthorChain, Settlement } from "@ownm
 import type { Cooldown } from "@ownmcp/core/executor";
 import type { Custodian, RedactedJson, RedactedText } from "@ownmcp/core/redact";
 import { Clock, DateTime, Effect, Exit, Option, Predicate, Result, Schema, type Scope } from "effect";
-import { click, fieldOf, find, focusing, type Handoff, type Look, looks, navigate, pointOf, press, stageOf, type, watch } from "./actions.ts";
-import { bind, type Bound, originOf, type Tab } from "./binding.ts";
+import { click, fieldOf, find, focusing, type Handoff, isVisible, type Look, looks, navigate, pointOf, press, type, watch } from "./actions.ts";
+import { bind, type Bound, originOf, type Tab, type World, worldOf } from "./binding.ts";
 import { type Marks, type Observation, type Observed, type Receipt, record } from "./recorder.ts";
 import { makeRedacted, structureOf } from "./snapshot.ts";
 
@@ -28,6 +28,10 @@ export interface OpenRecording<E extends Loss = Loss> {
 
 export type Standing = "signedIn" | "signedOut" | "otherAccount" | "unavailable";
 
+interface StoreError {
+  readonly _tag: "SqlError";
+}
+
 export interface RunnerOptions {
   readonly chain: Pick<AuthorChain, "lookup" | "dispatch" | "captureEnded">;
   readonly session: string;
@@ -41,6 +45,7 @@ export interface RunnerOptions {
   readonly required: ReadonlyArray<string>;
   readonly custodians: Effect.Effect<ReadonlyArray<Custodian>>;
   readonly marks: Marks;
+  readonly cools: (cooldown: Cooldown) => Effect.Effect<void, StoreError>;
 }
 
 const diskFull = 13;
@@ -49,7 +54,7 @@ const lookAgain = 100;
 
 const SqlFailure = Schema.decodeUnknownOption(Schema.Struct({ _tag: Schema.Literal("SqlError"), reason: Schema.Struct({ _tag: Schema.String, cause: Schema.optionalKey(Schema.Unknown) }) }));
 
-const causeOf = (error: ToolResultError | { readonly _tag: "SqlError" }): AuthorCause => {
+const causeOf = (error: ToolResultError | StoreError): AuthorCause => {
   switch (error._tag) {
     case "SqlError": {
       const reason = Option.getOrUndefined(SqlFailure(error))?.reason;
@@ -91,6 +96,7 @@ const nextOf = (cause: AuthorCause): AuthorNext => {
     case "OriginDenied":
       return { kind: "repair_integration" };
     case "SessionChanged":
+    case "TargetCovered":
       return { kind: "look_first" };
     case "SignedOut":
       return { kind: "sign_in_again" };
@@ -171,6 +177,8 @@ interface Kept {
   readonly holds?: CaptureHoldings;
 }
 
+type Heard = Effect.Effect<Cooldown | undefined>;
+
 interface Sight {
   readonly outcome: "observed" | "found" | "elapsed";
   readonly look: Look;
@@ -185,7 +193,7 @@ const unsent: Settlement = { outcome: "rejected", retry: "as_is" };
 const commandOf = ({ after: _, ...command }: ChangingInput): AuthorAction["command"] => ({ ...command, ...("target" in command ? { target: { ...command.target } } : {}) });
 
 export const makeRunner = (options: RunnerOptions) => {
-  const { chain, session, tab, offered, toolOf, invalidates, allows, standing, open, required, custodians, marks } = options;
+  const { chain, session, tab, offered, toolOf, invalidates, allows, standing, open, required, custodians, marks, cools } = options;
 
   const allowed = (action: AuthorInput["action"]) => Effect.flatMap(allows(action), (isAllowed) => (isAllowed ? Effect.void : refuse({ _tag: "GrantDenied" })));
 
@@ -238,39 +246,37 @@ export const makeRunner = (options: RunnerOptions) => {
 
   type Live = Effect.Success<ReturnType<typeof recording>>;
 
-  const targeted = (bound: Bound, input: Extract<ChangingInput, { readonly target: unknown }>) =>
-    Effect.gen(function* () {
-      const { count, element } = yield* Effect.mapError(find(bound, input.target), (): AuthorCause => ({ _tag: "SessionUnavailable" }));
-      if (count !== 1 || element === undefined) return yield* Effect.fail<AuthorCause>({ _tag: "TargetMissing", found: count });
-      return element;
-    });
-
   const missing: AuthorCause = { _tag: "TargetMissing", found: 0 };
 
-  const unreachable = (): AuthorCause => ({ _tag: "SessionUnavailable" });
+  const unreachable: AuthorCause = { _tag: "SessionUnavailable" };
 
-  const planned = (live: Live, bound: Bound, input: ChangingInput) =>
+  const reached = <A, R>(seen: Effect.Effect<A, unknown, R>) => Effect.mapError(seen, (error): AuthorCause => (isCause(error) ? error : unreachable));
+
+  const targeted = (world: World, target: AuthorTarget) => Effect.flatMap(reached(find(world, target)), (found) => (found === 1 ? Effect.void : Effect.fail<AuthorCause>({ _tag: "TargetMissing", found })));
+
+  type Redacted = Effect.Success<Live["prepared"]>;
+
+  const planned = (live: Live, redacted: Redacted, world: World, input: ChangingInput) =>
     Effect.gen(function* () {
-      const redacted = yield* live.prepared;
       switch (input.action) {
         case "navigate":
           yield* live.names({ kind: "navigate", address: yield* redacted.text(input.address) });
           return (handoff: Handoff) => navigate(handoff, input.address);
         case "click": {
-          const element = yield* targeted(bound, input);
-          if ((yield* Effect.mapError(pointOf(bound, element), unreachable))._tag === "Hidden") return yield* Effect.fail(missing);
-          yield* live.names({ kind: "click", target: yield* redacted.json({ ...input.target }) });
-          return (handoff: Handoff) => click(handoff, element);
+          yield* targeted(world, input.target);
+          if ((yield* reached(pointOf(world))) === "hidden") return yield* Effect.fail(missing);
+          yield* live.names({ kind: "click", target: yield* redacted.fields({ ...input.target }) });
+          return click;
         }
         case "type": {
-          const element = yield* targeted(bound, input);
-          const { role, isEditable } = yield* Effect.mapError(fieldOf(bound, element), unreachable);
+          yield* targeted(world, input.target);
+          const { role, isEditable } = yield* reached(fieldOf(world));
           if (!isEditable) return yield* Effect.fail(missing);
           yield* live.names({ kind: "type", role: yield* redacted.text(role) });
-          return (handoff: Handoff) => type(handoff, element, input.text);
+          return (handoff: Handoff) => type(handoff, input.text);
         }
         case "press":
-          yield* live.names({ kind: "press", target: yield* redacted.json({ key: input.key }) });
+          yield* live.names({ kind: "press", target: yield* redacted.fields({ key: input.key }) });
           return (handoff: Handoff) => press(handoff, input.key);
       }
     });
@@ -296,39 +302,41 @@ export const makeRunner = (options: RunnerOptions) => {
           const bound = yield* Effect.mapError(bind(tab), refused);
           const live = yield* Effect.mapError(recording(input, bound), refused);
 
-          let [stopped, until]: [AuthorCause | undefined, number | undefined] = [undefined, undefined];
+          let [stopped, until, heard]: [AuthorCause | undefined, number | undefined, Heard] = [undefined, undefined, Effect.undefined];
 
           const acts = Effect.gen(function* () {
-            const plan = yield* Effect.mapError(planned(live, bound, input), refused);
-            const watching = yield* Effect.mapError(watch(tab.generation, bound, tab.origin), () => refused(unreachable()));
-            const stage = yield* Effect.mapError(stageOf(bound), () => refused(unreachable()));
+            const redacted = yield* Effect.mapError(live.prepared, refused);
+            const world = yield* Effect.mapError(reached(worldOf(bound)), refused);
+            const plan = yield* Effect.mapError(planned(live, redacted, world, input), refused);
+            const watching = yield* Effect.mapError(reached(watch(tab, bound)), refused);
+            heard = watching.cooldown;
             yield* Effect.mapError(bound.check, refused);
 
             const send = (notAfter: number): Effect.Effect<Settlement> => {
-              let hasLeft = false;
+              let [hasLeft, isProven] = [false, false];
               const throttled = (cooldown: Cooldown): Settlement => {
                 until = cooldown.until;
                 return { outcome: "maybe_committed", cooldown };
               };
               const inTime = Effect.flatMap(Clock.currentTimeMillis, (now) => (now < notAfter ? Effect.void : Effect.fail<AuthorCause>({ _tag: "StoreLocked", cause: "locked" })));
-              const check = Effect.all([Effect.suspend(() => (hasLeft ? Effect.void : stands)), bound.check, live.isOpen, inTime], { discard: true });
+              const proven = Effect.suspend(() => (isProven ? Effect.void : Effect.andThen(stands, Effect.sync(() => void (isProven = true)))));
+              const check = Effect.all([proven, bound.check, live.isOpen, inTime], { discard: true });
+              const preparing: Handoff["preparing"] = (work) => Effect.andThen(live.begins, work);
               const acting: Handoff["acting"] = (method, params, within) =>
-                Effect.andThen(
-                  live.begins,
+                preparing(
                   Effect.suspend(() => {
                     hasLeft = true;
                     return bound.call(method, params, within);
                   }),
                 );
-              const performed = Effect.flatMap(plan({ bound, stage, check, acting }), (ended) => ended(watching));
+              const performed = Effect.flatMap(plan({ bound, world, check, preparing, acting }), (ended) => ended(watching));
               const shown = Effect.gen(function* () {
                 yield* check;
-                yield* acting(...focusing(true));
-                const { outcome, loader } = yield* performed.pipe(Effect.ensuring(Effect.ignore(bound.call(...focusing(false)))));
+                const { outcome, loader } = yield* preparing(bound.call(...focusing(true))).pipe(Effect.andThen(performed), Effect.ensuring(Effect.ignore(bound.call(...focusing(false)))));
                 return { outcome, loader, look: yield* watching.settled(looks.longest) };
               });
               return Effect.gen(function* () {
-                const { outcome, look, loader } = yield* stage.isVisible || input.action === "navigate" ? performed : shown;
+                const { outcome, look, loader } = yield* input.action === "navigate" || (yield* isVisible(world)) ? performed : shown;
                 if (loader !== undefined && input.action === "navigate") live.navigates({ loader, address: input.address });
                 if (look.cooldown !== undefined) return throttled(look.cooldown);
                 return { outcome: "committed", value: { page: yield* bound.pageOf(look.loader), outcome, change: look.change, settled: look.settled } } satisfies Settlement;
@@ -336,7 +344,7 @@ export const makeRunner = (options: RunnerOptions) => {
                 Effect.catch((error) =>
                   Effect.map(watching.now, ({ cooldown }): Settlement => {
                     if (hasLeft) return cooldown === undefined ? { outcome: "maybe_committed" } : throttled(cooldown);
-                    stopped = isCause(error) ? error : unreachable();
+                    stopped = isCause(error) ? error : unreachable;
                     return unsent;
                   }),
                 ),
@@ -350,6 +358,8 @@ export const makeRunner = (options: RunnerOptions) => {
             Effect.gen(function* () {
               const exit = yield* Effect.exit(restore(acts));
               const { disposition, holds } = yield* live.ended;
+              const late = until === undefined ? yield* heard : undefined;
+              if (late !== undefined && Exit.isSuccess(yield* Effect.exit(cools(late)))) until = late.until;
               const isOwn = (receipt: ActionReceipt) => receipt.capture.id === live.id;
               const own = Exit.isSuccess(exit)
                 ? "receipt" in exit.value && isOwn(exit.value.receipt)
@@ -381,13 +391,19 @@ export const makeRunner = (options: RunnerOptions) => {
       Effect.gen(function* () {
         const bound = yield* Effect.mapError(bind(tab), refused);
         const live = yield* Effect.mapError(recording(input, bound), refused);
-        let hasLooked = false;
+        let [hasLooked, heard]: [boolean, Heard] = [false, Effect.undefined];
 
-        const waited = (target: AuthorTarget, until: number) =>
+        const waited = (first: World, target: AuthorTarget, until: number, seen: Effect.Effect<Look>) =>
           Effect.gen(function* () {
+            let world: World | undefined = first;
+            const looked = Effect.gen(function* () {
+              world ??= yield* worldOf(bound);
+              return yield* find(world, target);
+            });
             for (;;) {
-              const { count } = yield* Effect.catchTag(find(bound, target), "Refused", () => Effect.succeed({ count: 0 }));
-              if (count > 0) return "found" as const;
+              const count = yield* Effect.catchIf(looked, ({ _tag }) => _tag === "Refused" || _tag === "SessionChanged", () => Effect.sync(() => void (world = undefined)));
+              yield* seen;
+              if (count !== undefined && count > 0) return "found" as const;
               const left = until - (yield* Clock.currentTimeMillis);
               if (left <= 0) return "elapsed" as const;
               yield* Effect.sleep(Math.min(left, lookAgain));
@@ -397,28 +413,32 @@ export const makeRunner = (options: RunnerOptions) => {
         const sees = Effect.gen(function* () {
           const redacted = yield* live.prepared;
           const target = input.action === "wait" && input.target !== undefined ? { ...input.target } : {};
-          yield* live.names({ kind: input.action, target: yield* redacted.json(target) });
-          const watching = yield* watch(tab.generation, bound, tab.origin);
+          yield* live.names({ kind: input.action, target: yield* redacted.fields(target) });
+          const watching = yield* watch(tab, bound);
+          heard = watching.cooldown;
+          const world = yield* worldOf(bound);
           yield* bound.check;
           yield* live.isOpen;
           yield* live.begins;
           hasLooked = true;
           if (input.action === "snapshot") {
-            const structure = yield* structureOf(bound.call, redacted.page);
+            const structure = yield* structureOf(world, redacted.page);
             yield* bound.check;
             return { outcome: "observed", look: yield* watching.now, loader: bound.loader, ...(structure === undefined ? {} : { structure }) } satisfies Sight as Sight;
           }
           const until = (yield* Clock.currentTimeMillis) + input.upTo;
-          const outcome = input.target === undefined ? undefined : yield* waited(input.target, until);
+          const outcome = input.target === undefined ? undefined : yield* waited(world, input.target, until, watching.now);
           const look = yield* outcome === undefined ? watching.settled(input.upTo) : watching.now;
           const { loader } = yield* bound.place;
           return { outcome: outcome ?? (look.settled ? "observed" : "elapsed"), look, loader } satisfies Sight as Sight;
-        }).pipe(Effect.mapError((error) => refused(isCause(error) ? error : unreachable(), hasLooked ? "sent" : "not-started")));
+        }).pipe(Effect.mapError((error) => refused(isCause(error) ? error : unreachable, hasLooked ? "sent" : "not-started")));
 
         return yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             const exit = yield* Effect.exit(restore(sees));
             const { disposition, holds } = yield* live.ended;
+            const cooldown = yield* heard;
+            if (cooldown !== undefined) yield* Effect.mapError(cools(cooldown), (error) => refused(causeOf(error), "sent"));
             if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
             const { outcome, look, loader, structure } = exit.value;
             yield* Effect.mapError(allowed(input.action), ({ cause, next }) => refused(cause, "sent", next));

@@ -40,6 +40,49 @@ export const originOf = (address: string): string | undefined => {
 
 const hexadecimal = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
+const World = Schema.decodeUnknownEffect(Schema.Struct({ executionContextId: Schema.Number }));
+const Held = Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ objectId: Schema.String }) }));
+const Resolved = Schema.decodeUnknownEffect(Schema.Struct({ object: Schema.Struct({ objectId: Schema.optionalKey(Schema.String) }) }));
+
+export interface Given {
+  readonly objectId: string;
+}
+
+export interface World {
+  readonly ask: <A>(look: Function, answer: Schema.Decoder<A>, given?: ReadonlyArray<Given | { readonly value: unknown }>, within?: Duration.Duration) => Effect.Effect<A, BrowserFailure | Schema.SchemaError | Lost>;
+  readonly named: Effect.Effect<void, BrowserFailure | Schema.SchemaError | Lost>;
+  readonly held: (name: "found" | "active") => Effect.Effect<Given, BrowserFailure | Schema.SchemaError | Lost>;
+  readonly node: (backendNodeId: number) => Effect.Effect<Given | undefined, BrowserFailure | Schema.SchemaError | Lost>;
+}
+
+function heldInPage(this: { readonly [name: string]: unknown }, name: string) {
+  return this[name];
+}
+
+export const worldOf = ({ call: calls, frame, check }: Bound): Effect.Effect<World, BrowserFailure | Schema.SchemaError | Lost> =>
+  Effect.gen(function* () {
+    const call = (method: string, params: object, within?: Duration.Duration) => Effect.catch(calls(method, params, within), (failure) => Effect.andThen(check, Effect.fail(failure)));
+    const { executionContextId } = yield* Effect.flatMap(call("Page.createIsolatedWorld", { frameId: frame }), World);
+    const evaluated = (expression: string) => Effect.map(Effect.flatMap(call("Runtime.evaluate", { expression, contextId: executionContextId, includeCommandLineAPI: true }), Held), ({ result }) => result.objectId);
+    const objectId = yield* evaluated("({ role: getAccessibleRole, name: getAccessibleName })");
+    const run = (look: Function, given: ReadonlyArray<object>, returnByValue: boolean, within?: Duration.Duration) =>
+      call("Runtime.callFunctionOn", { objectId, functionDeclaration: look.toString(), arguments: given, returnByValue, awaitPromise: true }, within);
+    return {
+      ask: (look, answer, given = [], within) =>
+        Effect.map(Effect.flatMap(run(look, given, true, within), Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value: answer }), exceptionDetails: Schema.optionalKey(Schema.Never) }))), ({ result }) => result.value),
+      named: Effect.flatMap(evaluated("document.head ?? document.documentElement"), (single) => Effect.asVoid(call("Accessibility.getPartialAXTree", { objectId: single, fetchRelatives: false }))),
+      held: (name) => Effect.map(Effect.flatMap(run(heldInPage, [{ value: name }], false), Held), ({ result }) => ({ objectId: result.objectId })),
+      node: (backendNodeId) =>
+        Effect.map(Effect.flatMap(call("DOM.resolveNode", { backendNodeId, executionContextId }), Resolved), ({ object }) => (object.objectId === undefined ? undefined : { objectId: object.objectId })),
+    };
+  });
+
+export const attached = (generation: Tab["generation"], targetId: string) =>
+  Effect.map(
+    Effect.acquireRelease(Effect.flatMap(generation.call("Target.attachToTarget", { targetId, flatten: true }), Attached), ({ sessionId }) => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId }))),
+    ({ sessionId }) => sessionId,
+  );
+
 export const bind = ({ generation, current, target, origin }: Tab): Effect.Effect<Bound, Lost, Scope.Scope> =>
   Effect.gen(function* () {
     const connected = Effect.flatMap(
@@ -47,10 +90,7 @@ export const bind = ({ generation, current, target, origin }: Tab): Effect.Effec
       (held): Effect.Effect<void, Lost> => (Option.isNone(held) ? Effect.fail(unavailable) : held.value.directory === generation.directory ? Effect.void : Effect.fail(changed)),
     );
     yield* connected;
-    const { sessionId: session } = yield* Effect.acquireRelease(
-      Effect.mapError(Effect.flatMap(generation.call("Target.attachToTarget", { targetId: target, flatten: true }), Attached), () => unavailable),
-      ({ sessionId }) => Effect.ignore(generation.call("Target.detachFromTarget", { sessionId })),
-    );
+    const session = yield* Effect.mapError(attached(generation, target), () => unavailable);
     const call: Bound["call"] = (method, params = {}, within) => generation.call(method, params, session, within);
     const place = Effect.gen(function* () {
       yield* connected;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AuthorInput } from "@ownmcp/contracts/authoring";
+import type { AuthorInput, AuthorTarget } from "@ownmcp/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp/core/executor";
 import { FixtureSite } from "@ownmcp/fixture-site";
@@ -39,6 +39,8 @@ const at = (address = "/controls") =>
     const effects = Effect.map(site.count("saved"), ({ effects: count }) => count);
     return { site, root, browser, page, tab, desk, effects };
   });
+
+const framesOf = (roots: string) => `Promise.all([${roots}].flatMap((root) => [...root.querySelectorAll("iframe")]).map((frame) => new Promise((resolve) => frame.addEventListener("load", resolve)))).then(() => 1)`;
 
 const click = (after: string, selector = "#save") => ({ action: "click", after, target: { selector } }) as const satisfies AuthorInput;
 
@@ -159,7 +161,7 @@ describe("an author action in Chrome", () => {
           Effect.gen(function* () {
             const answers = [];
             let after = own;
-            for (const address of ["/controls#part", "/download", "/controls", "/controls/limited?status=429&after=60"]) {
+            for (const address of ["/controls#part", "/controls#größe", "/controls#a b", "/download", "/controls", "/controls/limited?status=429&after=60"]) {
               const answer = yield* act({ action: "navigate", after, address: `${site.origin}${address}` });
               after = answer.id;
               answers.push([answer.outcome, answer.change, answer.next.kind]);
@@ -170,6 +172,8 @@ describe("an author action in Chrome", () => {
       }),
     );
     expect(seen).toEqual([
+      ["navigated", "sameDocument", "continue"],
+      ["navigated", "sameDocument", "continue"],
       ["navigated", "sameDocument", "continue"],
       ["download", "none", "look_first"],
       ["navigated", "newDocument", "continue"],
@@ -319,7 +323,7 @@ describe("an author action in Chrome", () => {
               generation: {
                 ...browser,
                 call: (method, params, sessionId, within) =>
-                  method === "DOM.getContentQuads" ? Effect.tap(browser.call(method, params, sessionId, within), () => Effect.orDie(Effect.andThen(page.evaluate(`location.reload()`), page.until(`performance.getEntriesByType("navigation")[0].type === "reload" && document.readyState === "complete"`)))) : browser.call(method, params, sessionId, within),
+                  String(Reflect.get(params ?? {}, "functionDeclaration")).startsWith("function pointInPage") ? Effect.tap(browser.call(method, params, sessionId, within), () => Effect.orDie(Effect.andThen(page.evaluate(`location.reload()`), page.until(`performance.getEntriesByType("navigation")[0].type === "reload" && document.readyState === "complete"`)))) : browser.call(method, params, sessionId, within),
               },
             };
             const changed = yield* told(runner({ tab: changes })(click(own)));
@@ -383,5 +387,140 @@ describe("an author action in Chrome", () => {
       }),
     );
     expect(seen).toEqual([["elapsed", "sent", "complete"], ["found", "sent", "complete"]]);
+  });
+
+  test("sends a click only when its target lies at the point, also in a list, under a banner, in a shadow root and in a frame", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, desk } = yield* at();
+        const shows = (html: string) => page.evaluate(`document.body.innerHTML = ${JSON.stringify(html)}; window.hits = []; document.onclick = (event) => void hits.push(event.composedPath()[0].id); ${framesOf("document")}`);
+        const rows = Array.from({ length: 40 }, (_, index) => `<button style="display:block;height:30px;width:200px" id="row${index}">Row ${index}</button>`).join("");
+        const frame = (id: string, address: string) => `<iframe id="${id}" style="width:300px;height:100px" src="${address}"></iframe>`;
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const answers: Array<unknown> = [];
+            let after = own;
+            const clicks = (target: AuthorTarget) =>
+              Effect.gen(function* () {
+                const answer = yield* told(act({ action: "click", after, target }));
+                if ("id" in answer) after = answer.id;
+                answers.push([...brief(answer), "cause" in answer ? answer.cause?._tag : undefined, "next" in answer ? answer.next.kind : undefined, yield* page.evaluate("hits.splice(0).join()")]);
+              });
+            yield* shows(`<div style="height:200px;overflow:auto">${rows}</div><button id="buy" style="display:block;height:200px;width:200px">Buy now</button>`);
+            yield* clicks({ selector: "#row10" });
+            yield* shows(`<div style="height:3000px"></div><button id="low">Low</button><div style="height:3000px"></div><div id="banner" style="position:fixed;bottom:0;left:0;right:0;height:120px;background:#eee"></div>`);
+            yield* page.evaluate(`scrollTo(0, document.querySelector("#low").offsetTop - innerHeight + 60)`);
+            yield* clicks({ selector: "#low" });
+            yield* shows(`<button id="target" style="position:absolute;top:20px;left:20px;width:100px;height:40px">Cancel</button><button id="accept" style="position:fixed;top:0;left:0;width:300px;height:100px">Accept all</button>`);
+            yield* clicks({ selector: "#target" });
+            yield* shows(`<div style="height:900px"></div><my-button id="host"><b id="inner">Go</b></my-button><p style="height:900px"></p>`);
+            yield* page.evaluate(`document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = '<button id="within"><slot></slot></button>'; 1`);
+            yield* clicks({ selector: "#host" });
+            yield* clicks({ role: "button", name: "Go" });
+            yield* shows(frame("near", "/next") + frame("far", `${site.secondOrigin}/landing`) + `<div id="closed" style="width:300px;height:100px"></div>`);
+            yield* page.evaluate(`const root = document.querySelector("#closed").attachShadow({ mode: "closed" }); root.innerHTML = ${JSON.stringify(frame("deep", `${site.secondOrigin}/landing`))}; ${framesOf("root")}`);
+            yield* clicks({ selector: "#near" });
+            yield* clicks({ selector: "#far" });
+            yield* clicks({ selector: "#closed" });
+            return answers;
+          }),
+        );
+      }),
+    );
+    const refused = (cause: string) => ["notSent", "not-started", "complete", cause, "look_first", ""];
+    expect(seen).toEqual([[...works, undefined, "continue", "row10"], [...works, undefined, "continue", "low"], refused("TargetCovered"), [...works, undefined, "continue", "inner"], [...works, undefined, "continue", "inner"], [...works, undefined, "continue", ""], refused("OriginDenied"), refused("OriginDenied")]);
+  });
+
+  test("lets no key and no text into a frame of another origin, also one in a closed shadow root", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, page, desk } = yield* at();
+        const frame = `<iframe style="width:300px;height:100px" src="${site.secondOrigin}/landing"></iframe>`;
+        yield* page.evaluate(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(`${frame}<div id="closed"></div><iframe id="near" src="/next"></iframe>`)}); window.root = document.querySelector("#closed").attachShadow({ mode: "closed" }); root.innerHTML = ${JSON.stringify(frame)}; ${framesOf("document, root")}`);
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const answers: Array<unknown> = [];
+            let after = own;
+            for (const [focus, input] of [
+              [`document.querySelector("iframe").focus()`, { action: "press", key: "Enter" }],
+              [`root.querySelector("iframe").focus()`, { action: "press", key: "Enter" }],
+              [`document.querySelector("iframe").focus()`, { action: "type", target: { selector: "#note" }, text: "x" }],
+              [`document.querySelector("#near").focus()`, { action: "press", key: "Escape" }],
+              [`document.querySelector("#note").onfocus = () => root.querySelector("iframe").focus()`, { action: "type", target: { selector: "#note" }, text: "x" }],
+            ] as const) {
+              yield* page.evaluate(`${focus}; 1`);
+              const answer = yield* act({ ...input, after });
+              after = answer.id;
+              answers.push([...brief(answer), answer.cause?._tag]);
+            }
+            return { answers, noted: (yield* site.count("noted")).effects, foreign: yield* page.evaluate(`document.querySelector("#note").value`) };
+          }),
+        );
+      }),
+    );
+    const refused = ["notSent", "not-started", "complete", "OriginDenied"];
+    expect(seen).toEqual({ answers: [refused, refused, refused, [...works, undefined], ["OutcomeUnknown", "unknown", "complete", undefined]], noted: 0, foreign: "" });
+  });
+
+  test.each([
+    ["60,000 elements", `Array.from({ length: 20_000 }, (_, i) => "<p>Row <a href=/next?" + i + ">link " + i + "</a> <b>x</b></p>").join("")`, "Row"],
+    ["a list with 20,000 entries", `"<ul>" + Array.from({ length: 20_000 }, (_, i) => "<li>Entry " + i + "</li>").join("") + "</ul>"`, "Entry 0"],
+    ["a paragraph with 20 MB of text", `"<h1>Long</h1><p>" + "lorem ipsum ".repeat(1_700_000) + "</p>"`, "Long"],
+  ])("shows the start of a page with %s, and the connection and another tab still answer", async (_, html, first) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page, desk } = yield* at();
+        const other = yield* opened(browser, site.origin);
+        yield* page.evaluate(`document.body.innerHTML = ${html}; 1`);
+        return yield* desk(({ act }) =>
+          Effect.gen(function* () {
+            const { structure } = yield* act({ action: "snapshot" });
+            return { cut: structure?.cut, size: (structure?.elements.length ?? 0) <= 1500, first: structure?.elements.some(({ name }) => name === first), alive: yield* other.evaluate("1 + 1"), connected: Object.keys(Object(yield* browser.call("Browser.getVersion"))).length > 0 };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ cut: true, size: true, first: true, alive: 2, connected: true });
+  });
+
+  test("clicks and types on a page with 24 images of 1 MB each in their addresses", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk, effects } = yield* at();
+        yield* page.evaluate(`for (let i = 0; i < 24; i++) document.body.append(Object.assign(new Image(), { src: "data:image/png;base64," + "A".repeat(1_000_000) })); 1`);
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const clicked = yield* act(click(own));
+            const typed = yield* act({ action: "type", after: clicked.id, target: { selector: "#note" }, text: "x" });
+            return { told: [clicked, typed].map(brief), count: yield* effects, value: yield* page.evaluate(`document.querySelector("#note").value`) };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ told: [works, works], count: 1, value: "x" });
+  });
+
+  test.each([
+    ["a worker of the page", (page: Page) => Effect.as(page.evaluate(`window.w = new Worker(URL.createObjectURL(new Blob(["onmessage = (event) => fetch(event.data)"]))); document.querySelector("#save").addEventListener("click", () => w.postMessage(location.origin + "/controls/limited?after=600")); 1`), undefined)],
+    ["another tab", (page: Page, browser: Generation, origin: string) =>
+      Effect.gen(function* () {
+        const other = yield* opened(browser, origin);
+        yield* other.evaluate(`new BroadcastChannel("ask").onmessage = () => fetch("/controls/limited?after=600"); window.kept = true`);
+        yield* page.evaluate(`document.querySelector("#save").addEventListener("click", () => new BroadcastChannel("ask").postMessage(1)); 1`);
+      })],
+  ] as const)("keeps a wait that the site answers %s with during an action", async (_, prepares) => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { site, browser, page, desk } = yield* at();
+        yield* prepares(page, browser, site.origin);
+        return yield* desk(({ act, session: own, journal }) =>
+          Effect.gen(function* () {
+            const first = yield* act(click(own));
+            return { next: first.next.kind, cools: (yield* Effect.result(journal.cooled(session.account, site.origin)))._tag };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ next: "wait_until", cools: "Failure" });
   });
 });

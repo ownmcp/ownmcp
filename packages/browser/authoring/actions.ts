@@ -3,8 +3,8 @@ import { asksToWait, cooldownUntil } from "@ownmcp/core/dispatcher";
 import type { Cooldown } from "@ownmcp/core/executor";
 import { Clock, Duration, Effect, Option, PubSub, Schema } from "effect";
 import type { BrowserFailure } from "../errors.ts";
-import type { Event, Generation } from "../supervisor.ts";
-import { type Bound, originOf } from "./binding.ts";
+import type { Event } from "../supervisor.ts";
+import { attached, type Bound, type Given, originOf, type Tab, type World } from "./binding.ts";
 
 const navigationWithin = Duration.seconds(30);
 
@@ -27,11 +27,20 @@ const Asked = Schema.decodeUnknownOption(Schema.Struct({ requestId: Schema.Strin
 const Answered = Schema.decodeUnknownOption(Schema.Struct({ response: Schema.Struct({ url: Schema.String, status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String) }) }));
 const Detached = Schema.decodeUnknownOption(Schema.Struct({ sessionId: Schema.String }));
 
-export const watch = (generation: Pick<Generation, "events">, bound: Bound, origin: string) =>
+const Listed = Schema.decodeUnknownEffect(Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, url: Schema.String })) }));
+
+export const watch = ({ generation, target, origin }: Tab, bound: Bound) =>
   Effect.gen(function* () {
     const events = yield* generation.events;
     yield* bound.call("Page.enable");
-    yield* bound.call("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 });
+    const listens = { maxTotalBufferSize: 0, maxResourceBufferSize: 0 };
+    yield* bound.call("Network.enable", listens);
+    const { targetInfos } = yield* Effect.flatMap(generation.call("Target.getTargets", { filter: [{ type: "page" }] }), Listed);
+    yield* Effect.forEach(
+      targetInfos.filter(({ targetId, url }) => targetId !== target && originOf(url) === origin),
+      ({ targetId }) => Effect.ignore(Effect.flatMap(attached(generation, targetId), (session) => generation.call("Network.enable", listens, session))),
+      { concurrency: 4, discard: true },
+    );
     yield* PubSub.takeUpTo(events, Number.POSITIVE_INFINITY);
 
     const asked = new Set<string>();
@@ -41,9 +50,20 @@ export const watch = (generation: Pick<Generation, "events">, bound: Bound, orig
 
     const isTop = (frame: string | undefined) => frame === bound.frame;
 
+    const hear = (params: unknown) =>
+      Effect.gen(function* () {
+        const response = Option.getOrUndefined(Answered(params))?.response;
+        if (response === undefined || originOf(response.url) !== origin) return;
+        const reply = { status: response.status, headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [name.toLowerCase(), value])), body: "" };
+        if (!asksToWait(reply)) return;
+        const told = yield* cooldownUntil(reply);
+        if (cooldown === undefined || told.until > cooldown.until) cooldown = told;
+      });
+
     const see = ({ method, params, sessionId }: Event) =>
       Effect.gen(function* () {
         if (method === "Target.detachedFromTarget" && Option.getOrUndefined(Detached(params))?.sessionId === bound.session) change = "closed";
+        if (method === "Network.responseReceived") yield* hear(params);
         if (sessionId !== bound.session || change === "closed") return;
         switch (method) {
           case "Inspector.targetCrashed":
@@ -75,15 +95,6 @@ export const watch = (generation: Pick<Generation, "events">, bound: Bound, orig
           case "Network.loadingFailed":
             Option.map(Asked(params), ({ requestId }) => asked.delete(requestId));
             return;
-          case "Network.responseReceived": {
-            const response = Option.getOrUndefined(Answered(params))?.response;
-            if (response === undefined || originOf(response.url) !== origin) return;
-            const reply = { status: response.status, headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [name.toLowerCase(), value])), body: "" };
-            if (!asksToWait(reply)) return;
-            const told = yield* cooldownUntil(reply);
-            if (cooldown === undefined || told.until > cooldown.until) cooldown = told;
-            return;
-          }
           default:
             return;
         }
@@ -98,6 +109,7 @@ export const watch = (generation: Pick<Generation, "events">, bound: Bound, orig
     const now = (settled: boolean): Look => ({ change, loader, settled, addresses: [...addresses], ...(cooldown === undefined ? {} : { cooldown }) });
 
     return {
+      cooldown: Effect.map(caughtUp, () => cooldown),
       now: Effect.map(caughtUp, () => now(asked.size === 0 && !isLoading)),
       settled: (longest: number) =>
         Effect.gen(function* () {
@@ -118,66 +130,167 @@ export const watch = (generation: Pick<Generation, "events">, bound: Bound, orig
 
 export type Watch = Effect.Success<ReturnType<typeof watch>>;
 
-const Document = Schema.decodeUnknownEffect(Schema.Struct({ root: Schema.Struct({ nodeId: Schema.Number }) }));
-const Chosen = Schema.decodeUnknownEffect(Schema.Struct({ nodeIds: Schema.Array(Schema.Number) }));
-const Described = Schema.decodeUnknownEffect(Schema.Struct({ node: Schema.Struct({ backendNodeId: Schema.Number }) }));
-const Valued = Schema.Struct({ value: Schema.optionalKey(Schema.Unknown) });
-const Accessible = Schema.decodeUnknownEffect(
-  Schema.Struct({ nodes: Schema.Array(Schema.Struct({ ignored: Schema.Boolean, role: Schema.optionalKey(Valued), backendDOMNodeId: Schema.optionalKey(Schema.Number), properties: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String, value: Valued }))) })) }),
-);
-
-export interface Found {
-  readonly count: number;
-  readonly element: number | undefined;
+interface PageNode {
+  readonly localName?: string;
+  readonly parentNode: PageNode | null;
+  readonly assignedSlot?: PageNode | null;
+  readonly host?: PageNode;
+  readonly defaultView?: { readonly frameElement: PageNode | null } | null;
+  readonly contentWindow?: object | null;
+  readonly contentDocument?: PageRoot | null;
 }
 
-export const find = ({ call }: Pick<Bound, "call">, target: AuthorTarget) =>
-  Effect.gen(function* () {
-    const { nodeId } = (yield* Effect.flatMap(call("DOM.getDocument", { depth: 0 }), Document)).root;
-    if (target.selector === undefined) {
-      const { nodes } = yield* Effect.flatMap(call("Accessibility.queryAXTree", { nodeId, role: target.role, accessibleName: target.name }), Accessible);
-      const elements = nodes.flatMap(({ ignored, backendDOMNodeId }) => (ignored || backendDOMNodeId === undefined ? [] : [backendDOMNodeId]));
-      return { count: elements.length, element: elements[0] } satisfies Found as Found;
+interface PageElement extends PageNode {
+  readonly localName: string;
+  readonly shadowRoot: PageRoot | null;
+  readonly attributes: Iterable<{ readonly value: string }>;
+  readonly childNodes: Iterable<{ readonly nodeType: number; readonly data?: string }>;
+  readonly getAttribute: (name: string) => string | null;
+  readonly matches: (selector: string) => boolean;
+  readonly getClientRects: () => Iterable<{ readonly left: number; readonly top: number; readonly width: number; readonly height: number }>;
+  readonly scrollIntoView: (options: object) => void;
+}
+
+interface PageRoot {
+  readonly activeElement: PageElement | null;
+  readonly querySelectorAll: (selector: string) => Iterable<PageElement>;
+}
+
+interface Held {
+  readonly role: (element: PageElement) => string | null;
+  readonly name: (element: PageElement) => string | null;
+  found?: PageElement | undefined;
+  active?: PageElement;
+}
+
+declare const document: PageRoot & { readonly visibilityState: string };
+declare const innerWidth: number;
+declare const innerHeight: number;
+declare const scrollX: number;
+declare const scrollY: number;
+declare const requestAnimationFrame: (work: () => void) => void;
+
+function findInPage(this: Held, target: AuthorTarget): number {
+  const plain = (text: string) => text.replace(/\s+/gu, " ").trim();
+  const found: Array<PageElement> = [];
+  if (target.selector !== undefined) {
+    try {
+      for (const element of document.querySelectorAll(target.selector)) found.push(element);
+    } catch {
+      return 0;
     }
-    const { nodeIds } = yield* Effect.catchTag(Effect.flatMap(call("DOM.querySelectorAll", { nodeId, selector: target.selector }), Chosen), "Refused", () => Effect.succeed({ nodeIds: [] }));
-    const [first] = nodeIds;
-    if (first === undefined) return { count: 0, element: undefined };
-    const { node } = yield* Effect.flatMap(call("DOM.describeNode", { nodeId: first }), Described);
-    return { count: nodeIds.length, element: node.backendNodeId } satisfies Found as Found;
-  });
-
-export const fieldOf = ({ call }: Pick<Bound, "call">, element: number) =>
-  Effect.gen(function* () {
-    const { nodes } = yield* Effect.flatMap(call("Accessibility.getPartialAXTree", { backendNodeId: element, fetchRelatives: false }), Accessible);
-    const { role, properties = [] } = nodes[0] ?? {};
-    const holds = (property: string) => properties.find(({ name }) => name === property)?.value.value;
-    return { role: typeof role?.value === "string" ? role.value : "none", isEditable: holds("editable") !== undefined && holds("disabled") !== true && holds("readonly") !== true };
-  });
-
-const Quads = Schema.decodeUnknownEffect(Schema.Struct({ quads: Schema.Array(Schema.Array(Schema.Number)) }));
-const Metrics = Schema.decodeUnknownEffect(Schema.Struct({ cssLayoutViewport: Schema.Struct({ clientWidth: Schema.Number, clientHeight: Schema.Number }) }));
-
-interface Point {
-  readonly x: number;
-  readonly y: number;
+  } else {
+    const name = plain(target.name);
+    const holds = (element: PageElement) => {
+      if (target.role !== "StaticText") return this.role(element) === target.role && plain(this.name(element) ?? "") === name;
+      for (const { nodeType, data = "" } of element.childNodes) if (nodeType === 3 && plain(data) === name) return this.role(element) !== null;
+      return false;
+    };
+    const roots: Array<PageRoot> = [document];
+    for (const root of roots) {
+      for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot !== null) roots.push(element.shadowRoot);
+        if (holds(element)) found.push(element);
+      }
+    }
+  }
+  this.found = found[0];
+  return found.length;
 }
 
-const middleOf = ([x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0, x4 = 0, y4 = 0]: ReadonlyArray<number>): Point | undefined => {
-  const area = Math.abs(x1 * y2 - x2 * y1 + (x2 * y3 - x3 * y2) + (x3 * y4 - x4 * y3) + (x4 * y1 - x1 * y4)) / 2;
-  return area < 1 ? undefined : { x: (x1 + x2 + x3 + x4) / 4, y: (y1 + y2 + y3 + y4) / 4 };
-};
+function fieldInPage(this: Held) {
+  const takesText = ":read-write:not([type=date], [type=time], [type=datetime-local], [type=month], [type=week], [aria-disabled=true], [aria-readonly=true])";
+  return { role: this.found?.getAttribute("role")?.slice(0, 64) ?? "textbox", isEditable: this.found?.matches(takesText) === true };
+}
 
-export type Pointed = { readonly _tag: "Shown"; readonly point: Point } | { readonly _tag: "Outside" | "Hidden" };
+function pointInPage(this: Held) {
+  let place: "hidden" | "outside" = "hidden";
+  for (const { left, top, width, height } of this.found?.getClientRects() ?? []) {
+    if (width * height < 1) continue;
+    const [x, y] = [Math.round(left + width / 2), Math.round(top + height / 2)];
+    if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight) return { x, y, left: Math.round(scrollX), top: Math.round(scrollY) };
+    place = "outside";
+  }
+  return place;
+}
 
-export const pointOf = ({ call }: Pick<Bound, "call">, element: number) =>
+function hitInPage(this: Held, hit: PageNode) {
+  if ((hit.contentWindow != null && hit.contentDocument === null) || hit.localName === "embed" || hit.localName === "fencedframe") return "foreign";
+  for (let node: PageNode | null = hit; node !== null; node = node.assignedSlot ?? node.parentNode ?? node.host ?? node.defaultView?.frameElement ?? null) if (node === this.found) return "target";
+  return "other";
+}
+
+function focusInPage(this: Held, root: PageRoot = document) {
+  for (let active = root.activeElement; active !== null; ) {
+    if ((active.contentWindow != null && active.contentDocument === null) || active.localName === "embed" || active.localName === "fencedframe") return "foreign";
+    const inner: PageElement | null = (active.shadowRoot ?? active.contentDocument)?.activeElement ?? null;
+    if (inner === null) {
+      this.active = active;
+      let size = 0;
+      for (const { value } of active.attributes) size += value.length;
+      return size > 1_000_000 ? "foreign" : "own";
+    }
+    active = inner;
+  }
+  return "nowhere";
+}
+
+function scrollInPage(this: Held) {
+  this.found?.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  return true;
+}
+
+function visibleInPage() {
+  return document.visibilityState === "visible";
+}
+
+function paintedInPage() {
+  return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
+}
+
+export const find = (world: World, target: AuthorTarget) => Effect.andThen(target.selector === undefined ? world.named : Effect.void, world.ask(findInPage, Schema.Number, [{ value: target }]));
+
+export const fieldOf = (world: World) => world.ask(fieldInPage, Schema.Struct({ role: Schema.String, isEditable: Schema.Boolean }));
+
+const Point = Schema.Struct({ x: Schema.Number, y: Schema.Number, left: Schema.Number, top: Schema.Number });
+
+export const pointOf = (world: World) => world.ask(pointInPage, Schema.Union([Schema.Literals(["hidden", "outside"]), Point]));
+
+const Located = Schema.decodeUnknownEffect(Schema.Struct({ backendNodeId: Schema.Number }));
+
+const aim = ({ bound, world }: Pick<Handoff, "bound" | "world">) =>
   Effect.gen(function* () {
-    const { quads } = yield* Effect.catchTag(Effect.flatMap(call("DOM.getContentQuads", { backendNodeId: element }), Quads), "Refused", () => Effect.succeed({ quads: [] }));
-    const points = quads.map(middleOf).filter((point) => point !== undefined);
-    if (points.length === 0) return { _tag: "Hidden" } satisfies Pointed as Pointed;
-    const { clientWidth, clientHeight } = (yield* Effect.flatMap(call("Page.getLayoutMetrics"), Metrics)).cssLayoutViewport;
-    const point = points.find(({ x, y }) => x >= 0 && y >= 0 && x < clientWidth && y < clientHeight);
-    return (point === undefined ? { _tag: "Outside" } : { _tag: "Shown", point }) satisfies Pointed as Pointed;
+    const point = yield* pointOf(world);
+    if (point === "hidden") return yield* Effect.fail<AuthorCause>({ _tag: "TargetMissing", found: 0 });
+    if (point === "outside") return yield* Effect.fail<AuthorCause>({ _tag: "TargetCovered" });
+    const { x, y, left, top } = point;
+    const { backendNodeId } = yield* Effect.flatMap(bound.call("DOM.getNodeForLocation", { x: x + left, y: y + top }), Located);
+    const hit = yield* world.node(backendNodeId);
+    const held = hit === undefined ? "foreign" : yield* world.ask(hitInPage, Schema.Literals(["target", "other", "foreign"]), [hit]);
+    if (held !== "target") return yield* Effect.fail<AuthorCause>({ _tag: held === "foreign" ? "OriginDenied" : "TargetCovered" });
+    return { x, y };
   });
+
+const Described = Schema.decodeUnknownEffect(Schema.Struct({ node: Schema.Struct({ shadowRoots: Schema.optionalKey(Schema.Array(Schema.Struct({ backendNodeId: Schema.Number, shadowRootType: Schema.optionalKey(Schema.String) }))) }) }));
+
+const focused = ({ bound, world }: Pick<Handoff, "bound" | "world">) =>
+  Effect.gen(function* () {
+    let root: ReadonlyArray<Given> = [];
+    for (;;) {
+      const place = yield* world.ask(focusInPage, Schema.Literals(["own", "foreign", "nowhere"]), root);
+      if (place === "foreign") return yield* Effect.fail<AuthorCause>({ _tag: "OriginDenied" });
+      if (place === "nowhere") return;
+      const { node } = yield* Effect.flatMap(bound.call("DOM.describeNode", yield* world.held("active")), Described);
+      const closed = node.shadowRoots?.find(({ shadowRootType }) => shadowRootType === "closed");
+      const inner = closed === undefined ? undefined : yield* world.node(closed.backendNodeId);
+      if (inner === undefined) return;
+      root = [inner];
+    }
+  });
+
+export const isVisible = (world: World) => world.ask(visibleInPage, Schema.Boolean);
+
+const painted = (world: World) => world.ask(paintedInPage, Schema.Boolean, [], paintedWithin);
 
 interface Key {
   readonly key: string;
@@ -203,27 +316,13 @@ const keyOf: { readonly [K in AuthorKey]: Key } = {
   PageDown: { key: "PageDown", code: "PageDown", number: 34 },
 };
 
-const World = Schema.decodeUnknownEffect(Schema.Struct({ executionContextId: Schema.Number }));
-const Evaluated = Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value: Schema.Boolean }) }));
-
-export const stageOf = ({ call, frame }: Bound) =>
-  Effect.gen(function* () {
-    const { executionContextId: contextId } = yield* Effect.flatMap(call("Page.createIsolatedWorld", { frameId: frame }), World);
-    const holds = (expression: string) => Effect.map(Effect.flatMap(call("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true }, paintedWithin), Evaluated), ({ result }) => result.value);
-    return {
-      isVisible: yield* holds(`document.visibilityState === "visible"`),
-      painted: holds("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"),
-    };
-  });
-
-export type Stage = Effect.Success<ReturnType<typeof stageOf>>;
-
 export const focusing = (enabled: boolean) => ["Emulation.setFocusEmulationEnabled", { enabled }] as const;
 
 export interface Handoff {
   readonly bound: Bound;
-  readonly stage: Stage;
+  readonly world: World;
   readonly check: Effect.Effect<void, AuthorCause>;
+  readonly preparing: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<A, E>;
   readonly acting: (method: string, params: object, within?: Duration.Duration) => Effect.Effect<unknown, BrowserFailure>;
 }
 
@@ -241,41 +340,44 @@ export const navigate = ({ bound, check, acting }: Handoff, address: string) =>
       Effect.map(watching.settled(looks.longest), (look) => {
         if (isDownload === true) return { outcome: "download", look };
         if (errorText !== undefined) return { outcome: "failed", look };
-        if (loaderId === undefined) return { outcome: look.change === "newDocument" ? "superseded" : look.addresses.includes(address) ? "navigated" : "unconfirmed", look };
+        if (loaderId === undefined) return { outcome: look.change === "newDocument" ? "superseded" : look.addresses.includes(new URL(address).href) ? "navigated" : "unconfirmed", look };
         return { outcome: look.loader === loaderId ? "navigated" : look.change === "newDocument" ? "superseded" : "unconfirmed", look, loader: loaderId };
       });
     return ended;
   });
 
-export const click = ({ bound, stage, check, acting }: Handoff, element: number) =>
+export const click = ({ bound, world, check, preparing, acting }: Handoff) =>
   Effect.gen(function* () {
-    if ((yield* pointOf(bound, element))._tag === "Outside") {
+    if (!(yield* Effect.isSuccess(aim({ bound, world })))) {
       yield* check;
-      yield* acting("DOM.scrollIntoViewIfNeeded", { backendNodeId: element });
+      yield* preparing(world.ask(scrollInPage, Schema.Boolean));
     }
-    yield* stage.painted;
-    const pointed = yield* pointOf(bound, element);
-    if (pointed._tag !== "Shown") return yield* Effect.fail<AuthorCause>({ _tag: "TargetMissing", found: 0 });
-    const pressed = { ...pointed.point, button: "left", clickCount: 1 };
+    yield* painted(world);
+    const pressed = { ...(yield* aim({ bound, world })), button: "left", clickCount: 1 };
     yield* check;
     yield* acting("Input.dispatchMouseEvent", { type: "mousePressed", buttons: 1, ...pressed });
     yield* acting("Input.dispatchMouseEvent", { type: "mouseReleased", buttons: 0, ...pressed });
     return delivered;
   });
 
-export const type = ({ check, acting }: Handoff, element: number, text: string) =>
+export const type = ({ bound, world, check, acting }: Handoff, text: string) =>
   Effect.gen(function* () {
+    const field = yield* world.held("found");
+    yield* focused({ bound, world });
     yield* check;
-    yield* acting("DOM.focus", { backendNodeId: element });
+    yield* acting("DOM.focus", field);
+    yield* focused({ bound, world });
     yield* check;
     yield* acting("Input.insertText", { text });
     return delivered;
   });
 
-export const press = ({ check, acting }: Handoff, pressed: AuthorKey) =>
+export const press = ({ bound, world, check, acting }: Handoff, pressed: AuthorKey) =>
   Effect.gen(function* () {
     const { key, code, number, text } = keyOf[pressed];
     const shared = { key, code, windowsVirtualKeyCode: number, nativeVirtualKeyCode: number };
+    yield* painted(world);
+    yield* focused({ bound, world });
     yield* check;
     yield* acting("Input.dispatchKeyEvent", { type: text === undefined ? "rawKeyDown" : "keyDown", ...shared, ...(text === undefined ? {} : { text, unmodifiedText: text }) });
     yield* acting("Input.dispatchKeyEvent", { type: "keyUp", ...shared });

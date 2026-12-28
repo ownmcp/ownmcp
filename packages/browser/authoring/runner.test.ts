@@ -6,7 +6,7 @@ import path from "node:path";
 import { AuthorInput, AuthorReceipt } from "@ownmcp/contracts/authoring";
 import { makeDispatcher, settingsOf } from "@ownmcp/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp/core/executor";
-import { DateTime, Deferred, Effect, Fiber, Layer, Logger, Option, References, Result, Schema } from "effect";
+import { DateTime, Deferred, Effect, Fiber, Layer, Logger, Option, PubSub, References, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, fixture, limitsOf, send, session, site as answers, writeBinding } from "../../core/test/dispatch.ts";
@@ -34,41 +34,56 @@ const place = () => {
   return directory;
 };
 
-const acting = new Set(["Page.navigate", "DOM.focus", "DOM.scrollIntoViewIfNeeded", "Input.dispatchMouseEvent", "Input.insertText", "Input.dispatchKeyEvent", "Emulation.setFocusEmulationEnabled"]);
+const acting = new Set(["Page.navigate", "DOM.focus", "Input.dispatchMouseEvent", "Input.insertText", "Input.dispatchKeyEvent"]);
 
-const square = (top: number) => ({ quads: [[10, top, 30, top, 30, top + 20, 10, top + 20]] });
+const preparing = new Set(["scrollInPage", "Emulation.setFocusEmulationEnabled"]);
+
+const nameOf = (method: string, params: object = {}) => (method === "Runtime.callFunctionOn" ? (/^function (\w+)/u.exec(String(Reflect.get(params, "functionDeclaration")))?.[1] ?? method) : method);
 
 const event = (method: string, params: object): Event => ({ method, params, sessionId: tab.session });
 
 const makePage = Effect.gen(function* () {
   const feed = yield* makeFeed();
-  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, isVisible: true };
+  const page = { origin: fixture, loader: tab.loader as string, frame: tab.frame as string, matches: 1, top: 10, directory: "one", current: Option.some("one"), editable: true, isVisible: true, under: "target", focus: "own", nodes: [] as ReadonlyArray<object> };
   const during: { before: (method: string, index: number) => Effect.Effect<void, Refused>; onSend: Effect.Effect<void> } = { before: () => Effect.void, onSend: Effect.void };
   const calls: Array<string> = [];
-  const answersTo = (method: string, params: object): Effect.Effect<unknown> | undefined => {
+  const answered = (value: unknown) => Effect.succeed({ result: { value } });
+  const answersTo = (method: string): Effect.Effect<unknown> | undefined => {
     switch (method) {
       case "Page.getFrameTree":
         return Effect.succeed({ frameTree: { frame: { id: page.frame, loaderId: page.loader, securityOrigin: page.origin } } });
       case "Page.createIsolatedWorld":
         return Effect.succeed({ executionContextId: 3 });
       case "Runtime.evaluate":
-        return Effect.succeed({ result: { value: String(Reflect.get(params, "expression")).includes("visibilityState") ? page.isVisible : true } });
-      case "DOM.getDocument":
-        return Effect.succeed({ root: { nodeId: 1 } });
-      case "DOM.querySelectorAll":
-        return Effect.succeed({ nodeIds: Array.from({ length: page.matches }, (_, index) => index + 5) });
+        return Effect.succeed({ result: { objectId: "world", value: 0 } });
+      case "Target.getTargets":
+        return Effect.succeed({ targetInfos: [] });
+      case "heldInPage":
+        return Effect.succeed({ result: { objectId: "held" } });
+      case "findInPage":
+        return answered(page.matches);
+      case "fieldInPage":
+        return answered({ role: "textbox", isEditable: page.editable });
+      case "pointInPage":
+        return answered(page.top < 800 ? { x: 20, y: page.top + 10, left: 0, top: 0 } : "outside");
+      case "scrollInPage":
+        return Effect.andThen(Effect.sync(() => void (page.top = 10)), answered(true));
+      case "DOM.getNodeForLocation":
+        return Effect.succeed({ backendNodeId: 7 });
+      case "DOM.resolveNode":
+        return Effect.succeed({ object: { objectId: "hit" } });
+      case "hitInPage":
+        return answered(page.under);
+      case "focusInPage":
+        return answered(page.focus);
       case "DOM.describeNode":
-        return Effect.succeed({ node: { backendNodeId: 7 } });
-      case "Accessibility.getPartialAXTree":
-        return Effect.succeed({ nodes: [{ ignored: false, role: { value: "textbox" }, properties: page.editable ? [{ name: "editable", value: { value: "plaintext" } }] : [] }] });
-      case "DOM.getContentQuads":
-        return Effect.succeed(square(page.top));
-      case "Page.getLayoutMetrics":
-        return Effect.succeed({ cssLayoutViewport: { clientWidth: 1000, clientHeight: 800 } });
-      case "Accessibility.getFullAXTree":
-        return Effect.succeed({ nodes: [] });
-      case "DOM.scrollIntoViewIfNeeded":
-        return Effect.sync(() => void (page.top = 10));
+        return Effect.succeed({ node: {} });
+      case "visibleInPage":
+        return answered(page.isVisible);
+      case "paintedInPage":
+        return answered(true);
+      case "readInPage":
+        return answered({ nodes: page.nodes, cut: false });
       case "Page.navigate":
         return Effect.as(Effect.andThen(Effect.sync(() => void (page.loader = "l2")), feed.publish([navigated("l2")])), { frameId: page.frame, loaderId: "l2" });
       default:
@@ -79,12 +94,12 @@ const makePage = Effect.gen(function* () {
     directory: page.directory,
     ended: feed.generation.ended,
     events: feed.generation.events,
-    call: (method, params, sessionId, within) =>
+    call: (command, params, sessionId, within) =>
       Effect.gen(function* () {
+        const method = nameOf(command, params);
         const index = calls.push(method) - 1;
         yield* during.before(method, index);
-        const answered = answersTo(method, params ?? {});
-        const reply = yield* answered ?? feed.generation.call(method, params, sessionId, within);
+        const reply = yield* answersTo(method) ?? feed.generation.call(command, params, sessionId, within);
         if (acting.has(method)) yield* during.onSend;
         return reply;
       }),
@@ -168,10 +183,11 @@ describe.concurrent("a changing action", () => {
     for (const { dispatch, sent, failed = "", next, sentAgain, first, isSame } of seen) {
       const isActing = acting.has(failed);
       expect([failed, dispatch === "not-started", next]).toEqual([failed, sent === 0, "sent"]);
-      if (isActing && failed !== "Emulation.setFocusEmulationEnabled") expect([failed, first]).toEqual([failed, ["OutcomeUnknown", "unknown", "complete"]]);
+      if (isActing) expect([failed, first]).toEqual([failed, ["OutcomeUnknown", "unknown", "complete"]]);
       if (sent > 0) expect([failed, isSame, sentAgain - 2]).toEqual([failed, true, 0]);
     }
-    expect(seen.filter(({ failed = "" }) => acting.has(failed)).length).toBe({ navigate: 1, click: 3, type: 2, press: 2 }[name] + (state === "visible" || name === "navigate" ? 0 : 2));
+    expect(seen.filter(({ failed = "" }) => acting.has(failed)).length).toBe({ navigate: 1, click: 2, type: 2, press: 2 }[name]);
+    expect(seen.filter(({ failed = "" }) => preparing.has(failed)).length).toBe((name === "click" ? 1 : 0) + (state === "visible" || name === "navigate" ? 0 : 2));
   }, 120_000);
 
   test("opens its recording before its first command that can act, and has one recording and one receipt per action", async () => {
@@ -365,7 +381,7 @@ describe.concurrent("a changing action", () => {
           let waiting = 0;
           browser.during.before = (method) =>
             Effect.suspend(() => {
-              if (method !== "DOM.getContentQuads" || waiting > 1) return Effect.void;
+              if (method !== "pointInPage" || waiting > 1) return Effect.void;
               waiting += 1;
               return waiting === 2 ? Effect.asVoid(Deferred.succeed(both, undefined)) : Deferred.await(both);
             });
@@ -500,21 +516,132 @@ describe.concurrent("the binding of an action", () => {
           Effect.gen(function* () {
             const held = { ...browser.page };
             browser.page.isVisible = isVisible;
+            browser.page.top = 2000;
             changes = () => change({ browser, live });
             const first = yield* act(input(own));
-            const sent = browser.sent();
+            const [sent, prepared] = [browser.sent(), browser.calls.filter((method) => preparing.has(method))];
             changes = () => {};
             Object.assign(browser.page, held);
             live.standing = "signedIn";
             const attempt = (yield* journal.receiptOf(own, first.id))?.attempt;
-            return { first: brief(first), sent, attempt, again: brief(yield* act(input(own))), next: brief(yield* act(changing.press(first.id))) };
+            return { first: brief(first), sent, prepared, attempt, again: brief(yield* act(input(own))), next: brief(yield* act(changing.press(first.id))) };
           }),
         );
       }),
     );
     expect(seen).toEqual(
-      Array.from({ length: 8 }, () => ({ first: ["notSent", "not-started", "complete", cause], sent: 0, attempt: { state: "rejected", retry: "as_is" }, again: ["notSent", "not-started", "complete"], next: ["delivered", "sent", "complete"] })),
+      Array.from({ length: 8 }, () => ({ first: ["notSent", "not-started", "complete", cause], sent: 0, prepared: [], attempt: { state: "rejected", retry: "as_is" }, again: ["notSent", "not-started", "complete"], next: ["delivered", "sent", "complete"] })),
     );
+  });
+
+  test("sends nothing after the end of its permission, and the journal knows that nothing was sent", async () => {
+    const seen = await run(
+      at({}, ({ runner, chain, session: own, browser }) =>
+        Effect.gen(function* () {
+          const late = runner({ chain: { ...chain, dispatch: (action, mark) => chain.dispatch(action, { ...mark, send: () => mark.send(0) }) } });
+          return { answers: (yield* Effect.map(late(changing.click(own)), brief)), sent: browser.sent() };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ answers: ["notSent", "not-started", "complete", "StoreLocked"], sent: 0 });
+  });
+
+  test.each(["visible", "hidden"] as const)("sends no click in a %s tab when another element covers its target, after one scroll, and none into a frame of another origin", async (state) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.page.isVisible = state === "visible";
+          const answers = [];
+          let after = own;
+          for (const under of ["other", "foreign", "target"]) {
+            browser.page.under = under;
+            const receipt = yield* act(changing.click(after));
+            after = receipt.id;
+            answers.push([...brief(receipt), receipt.next, browser.calls.splice(0).filter((method) => acting.has(method) || method === "scrollInPage")]);
+          }
+          return { answers, ids: after };
+        }),
+      ),
+    );
+    const next = (kind: string) => expect.objectContaining({ kind });
+    expect(seen.answers).toEqual([
+      ["notSent", "not-started", "complete", "TargetCovered", next("look_first"), ["scrollInPage"]],
+      ["notSent", "not-started", "complete", "OriginDenied", next("look_first"), ["scrollInPage"]],
+      ["delivered", "sent", "complete", next("continue"), ["Input.dispatchMouseEvent", "Input.dispatchMouseEvent"]],
+    ]);
+  });
+
+  test("lets no key and no text into a frame of another origin, and says unknown when its own focus step moved there", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.page.focus = "foreign";
+          const pressed = yield* act(changing.press(own));
+          const typed = yield* act(changing.type(pressed.id));
+          const before = browser.sent();
+          browser.page.focus = "own";
+          browser.during.onSend = Effect.sync(() => void (browser.page.focus = "foreign"));
+          const moved = yield* act(changing.type(typed.id));
+          return { answers: [pressed, typed, moved].map(brief), before, sent: browser.calls.filter((method) => acting.has(method)) };
+        }),
+      ),
+    );
+    const refused = ["notSent", "not-started", "complete", "OriginDenied"];
+    expect(seen).toEqual({ answers: [refused, refused, ["OutcomeUnknown", "unknown", "complete"]], before: 0, sent: ["DOM.focus"] });
+  });
+
+  test("holds a key back until the page painted a frame", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          const [reached, painted] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+          browser.during.before = (method) => (method === "paintedInPage" ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(painted)) : method.startsWith("Input.") ? Effect.asVoid(Deferred.succeed(reached, undefined)) : Effect.void);
+          const pressing = yield* Effect.forkChild(act(changing.press(own)));
+          yield* Deferred.await(reached);
+          const held = browser.sent();
+          yield* Deferred.succeed(painted, undefined);
+          return { held, answer: brief(yield* Fiber.join(pressing)), sent: browser.sent() };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ held: 0, answer: ["delivered", "sent", "complete"], sent: 2 });
+  });
+
+  test.each(["is cancelled", "loses its answer"])("switches the focus emulation off before its recording ends when the call %s while it switches on", async (how) => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser, captures }) =>
+        Effect.gen(function* () {
+          browser.page.isVisible = false;
+          const reached = yield* Deferred.make<void>();
+          const open: Array<boolean> = [];
+          browser.during.before = (method) =>
+            Effect.gen(function* () {
+              if (method !== "Emulation.setFocusEmulationEnabled") return;
+              open.push((yield* Effect.orDie(captures.list(owner))).some(({ ended }) => ended === null));
+              if (open.length > 1) return;
+              yield* Deferred.succeed(reached, undefined);
+              return yield* how === "is cancelled" ? Effect.never : Effect.fail(new Refused({ method, detail: "no" }));
+            });
+          const pressing = yield* Effect.forkChild(act(changing.press(own)));
+          yield* Deferred.await(reached);
+          yield* how === "is cancelled" ? Fiber.interrupt(pressing) : Fiber.await(pressing);
+          return { open, sent: browser.sent(), again: brief(yield* act(changing.press(own))) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ open: [true, true], sent: 0, again: how === "is cancelled" ? ["OutcomeUnknown", "unknown", "complete"] : ["notSent", "not-started", "complete"] });
+  });
+
+  test("refuses a recording that began in another document, also when the page went back to its own", async () => {
+    const seen = await run(
+      at({}, ({ act, session: own, browser }) =>
+        Effect.gen(function* () {
+          browser.during.before = (method) => Effect.sync(() => void (method === "Page.getFrameTree" ? (browser.page.loader = browser.calls.filter((name) => name === method).length === 2 ? "l9" : tab.loader) : undefined));
+          return { answer: brief(yield* told(act(changing.click(own)))), sent: browser.sent() };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ answer: ["SessionChanged", "not-started"], sent: 0 });
   });
 
   test("stops the text when the document changes after the field got its focus, and what left stays unknown", async () => {
@@ -565,7 +692,7 @@ describe.concurrent("the binding of an action", () => {
     let isAllowed = true;
     const seen = await run(
       at({}, ({ runner, browser }) => {
-        browser.during.before = (method) => Effect.sync(() => void (method === "Accessibility.getFullAXTree" ? (isAllowed = false) : undefined));
+        browser.during.before = (method) => Effect.sync(() => void (method === "readInPage" ? (isAllowed = false) : undefined));
         return told(runner({ allows: () => Effect.sync(() => isAllowed) })({ action: "snapshot" }));
       }),
     );
@@ -656,6 +783,31 @@ describe.concurrent("a website that asks for a wait", () => {
     expect(seen.cools).toMatchObject({ _tag: "Failure", failure: { _tag: "CoolingDown", until: seen.next.until?.epochMilliseconds } });
   });
 
+  test.each([
+    ["snapshot", snapshot],
+    ["wait", { action: "wait", upTo: 1, target: { selector: "#save" } }],
+  ] as const)("in answer to a request of the page or of another session during a %s is kept, and a store that refuses it fails the look with its cause", async (_, input) => {
+    const seen = await run(
+      Effect.forEach([tab.session, "of a worker"], (sessionId) => {
+        let fault: Error | undefined;
+        return at({ intercept: (text) => (fault !== undefined && text.trim().startsWith("INSERT INTO cooldown") ? { when: "before", error: fault } : undefined) }, ({ act, session: own, browser, journal }) =>
+          Effect.gen(function* () {
+            browser.during.before = (method) => (method === "findInPage" || method === "readInPage" ? browser.publish([{ ...answeredWith(429, { "retry-after": "120" }), sessionId }]) : Effect.void);
+            fault = noRoom();
+            const refused = brief(yield* told(act(input)));
+            const free: string = (yield* Effect.result(journal.cooled(session.account, fixture)))._tag;
+            fault = undefined;
+            const looked = yield* told(act(input));
+            browser.during.before = () => Effect.void;
+            return { refused, free, looked: String(looked.dispatch), cools: String((yield* Effect.result(journal.cooled(session.account, fixture)))._tag), next: brief(yield* told(act(changing.click(own)))) };
+          }),
+        );
+      }),
+    );
+    const kept = { refused: ["StorageFull", "diskFull", "sent"], free: "Success", looked: "sent", cools: "Failure", next: ["CoolingDown", "not-started"] };
+    expect(seen).toEqual([kept, kept]);
+  });
+
   const waiting = { until: DateTime.makeUnsafe(4_000_000_000_000), untilOrigin: "provider" } as const;
 
   const cools = ({ journal }: Pick<Post, "journal">) => Effect.orDie(journal.coolDown(session.account, fixture, { until: waiting.until.epochMilliseconds, untilOrigin: waiting.untilOrigin }));
@@ -702,6 +854,35 @@ describe.concurrent("a website that asks for a wait", () => {
 });
 
 describe.concurrent("the text of a page", () => {
+  test("reads the same in the entry of the action and in the entry of its request, and a target is masked too", async () => {
+    const opaque = ["9fK2mQ7x", "Lp4Rt8Vw", "Z3bN6cYd"].join("");
+    const seen = await run(
+      at({}, ({ act, session: own, browser, entries }) =>
+        Effect.gen(function* () {
+          const pairs = [];
+          let after = own;
+          for (const place of [`/typing/path/${opaque}`, `/next?invite=${opaque}`, "/plain?page=2"]) {
+            browser.during.onSend = browser.publish(exchange({ id: place, url: `${fixture}${place}`, type: "Document" }));
+            const moved = yield* act({ action: "navigate", after, address: `${fixture}${place}` });
+            after = moved.id;
+            const kept = yield* entries(moved.capture.id);
+            pairs.push(["navigate", "request"].map((kind) => Reflect.get(Object(kept.find((entry) => entry.kind === kind)?.detail), "address")));
+          }
+          browser.during.onSend = Effect.void;
+          const targets = [];
+          for (const target of [{ selector: `[data-key="${opaque}"]` }, { role: "button", name: `Copy ${opaque}` }] as const) {
+            const clicked = yield* act({ action: "click", after, target });
+            after = clicked.id;
+            targets.push((yield* entries(clicked.capture.id))[0]?.detail);
+          }
+          return { pairs, targets };
+        }),
+      ),
+    );
+    const mark = "[value:s:1]";
+    expect(seen).toEqual({ pairs: [`/typing/path/${mark}`, `/next?invite=${mark}`, "/plain?page=2"].map((place) => [`${fixture}${place}`, `${fixture}${place}`]), targets: [{ selector: `[data-key="${mark}"]` }, { role: "button", name: `Copy ${mark}` }] });
+  });
+
   test("a credential, an address and a typed text stay out of receipts, failures and logs, where the same place shows an ordinary word", async () => {
     const lines: Array<string> = [];
     const spies = (["log", "info", "warn", "error", "debug"] as const).map((name) => spyOn(console, name).mockImplementation((...words: ReadonlyArray<unknown>) => void lines.push(Bun.inspect(words))));
@@ -712,14 +893,12 @@ describe.concurrent("the text of a page", () => {
       at({}, ({ act, session: own, browser, entries }) =>
         Effect.gen(function* () {
           yield* Effect.logInfo("control line");
-          const nodes = [
-            { nodeId: "1", ignored: false, role: { value: "RootWebArea" }, name: { value: "Shop" }, childIds: ["2", "3"] },
-            { nodeId: "2", ignored: false, role: { value: "button" }, name: { value: `Key ${secret}` }, childIds: [] },
-            { nodeId: "3", ignored: false, role: { value: "textbox" }, name: { value: "Note" }, childIds: ["4"], properties: [{ name: "editable", value: { value: "plaintext" } }] },
-            { nodeId: "4", ignored: false, role: { value: "StaticText" }, name: { value: typed }, childIds: [] },
+          browser.page.nodes = [
+            { depth: 0, role: "RootWebArea", name: "Shop" },
+            { depth: 1, role: "button", name: `Key ${secret}` },
+            { depth: 1, role: "textbox", name: "Note" },
           ];
-          const generation = { ...browser.tab.generation, call: ((method, params, sessionId, within) => (method === "Accessibility.getFullAXTree" ? Effect.succeed({ nodes }) : browser.tab.generation.call(method, params, sessionId, within))) satisfies Tab["generation"]["call"] };
-          const looked = yield* seatedLook(browser, generation);
+          const looked = yield* act(snapshot);
           browser.during.onSend = Effect.suspend(() => (browser.calls.at(-1) === "Input.insertText" ? browser.publish(exchange({ id: "asked", url: `${fixture}/suggest?q=${typed}` })) : Effect.void));
           const written = yield* act({ action: "type", after: own, target: { selector: "#note" }, text: typed });
           const moved = yield* act({ action: "navigate", after: written.id, address });
@@ -740,4 +919,70 @@ describe.concurrent("the text of a page", () => {
   });
 });
 
-const seatedLook = (browser: Page, generation: Tab["generation"]) => seated({ ...browser.tab, generation }, { root: place() }, ({ runner }) => runner()(snapshot));
+describe.concurrent("a look at the page", () => {
+  const waiting = { action: "wait", upTo: 1, target: { selector: "#save" } } as const;
+
+  test("reads nothing when its recording is deleted before, and hands over nothing when the page changes while it is read", async () => {
+    const seen = await run(
+      Effect.forEach([snapshot, waiting], (input) =>
+        at({}, ({ act, browser, captures }) =>
+          Effect.gen(function* () {
+            const looks = ["readInPage", "findInPage"];
+            browser.during.before = (method) => (method === "Network.enable" && browser.calls.filter((name) => name === method).length === 2 ? Effect.asVoid(Effect.orDie(captures.erase(owner))) : Effect.void);
+            const deleted = brief(yield* told(act(input)));
+            const read = browser.calls.filter((method) => looks.includes(method)).length;
+            browser.during.before = (method) => Effect.sync(() => void (looks.includes(method) ? (browser.page.origin = "https://other.example") : undefined));
+            const moved = brief(yield* told(act(input)));
+            browser.page.origin = fixture;
+            browser.during.before = (method) => Effect.sync(() => void (method === "readInPage" ? (browser.page.loader = "l9") : undefined));
+            return { deleted, read, moved, changed: brief(yield* told(act(input))) };
+          }),
+        ),
+      ),
+    );
+    const refused = { deleted: ["CaptureUnavailable", "locked", "not-started"], read: 0, moved: ["OriginDenied", "sent"] };
+    expect(seen).toEqual([{ ...refused, changed: ["SessionChanged", "sent"] }, { ...refused, changed: ["found", "sent", "complete"] }]);
+  });
+
+  test("masks a name before it cuts it, and holds a bound of characters", async () => {
+    const seen = await run(
+      at({}, ({ act, browser }) =>
+        Effect.gen(function* () {
+          browser.page.nodes = [{ depth: 0, role: "button", name: `${"word ".repeat(101)}${secret}` }];
+          const long = yield* act(snapshot);
+          browser.page.nodes = Array.from({ length: 400 }, () => ({ depth: 0, role: "button", name: "word ".repeat(100) }));
+          const many = yield* act(snapshot);
+          return { long: long.structure, many: { cut: many.structure?.cut, size: many.structure?.elements.reduce((sum, { role, name = "" }) => sum + role.length + name.length, 0) ?? 0 } };
+        }),
+      ),
+    );
+    expect([JSON.stringify(seen.long).includes(secret.slice(0, 6)), seen.long?.elements[0]?.name?.length, seen.long?.cut]).toEqual([false, 513, false]);
+    expect(seen.many.cut).toBe(true);
+    expect(seen.many.size).toBeGreaterThan(60_000);
+    expect(seen.many.size).toBeLessThanOrEqual(65_536);
+  });
+
+  test("of a target empties its queue of events each time it looks", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const page = yield* makePage;
+        const queues: Array<PubSub.Subscription<Event>> = [];
+        const generation = { ...page.tab.generation, events: Effect.tap(page.tab.generation.events, (queue) => Effect.sync(() => void queues.push(queue))) };
+        const flood = Array.from({ length: 1000 }, (_, index) => event("Network.dataReceived", { requestId: String(index), dataLength: 1 }));
+        page.page.matches = 0;
+        const sizes: Array<number> = [];
+        page.during.before = (method) =>
+          method !== "findInPage"
+            ? Effect.void
+            : Effect.gen(function* () {
+                sizes.push(yield* PubSub.remaining(queues[1] ?? (yield* Effect.die("No queue."))));
+                if (sizes.length === 8) page.page.matches = 1;
+                yield* page.publish(flood);
+              });
+        const looked = yield* seated({ ...page.tab, generation }, { root: place() }, ({ runner }) => runner()({ action: "wait", upTo: 30_000, target: { selector: "#late" } }));
+        return { looked: brief(looked), looks: sizes.length, most: Math.max(...sizes) };
+      }),
+    );
+    expect(seen).toEqual({ looked: ["found", "sent", "complete"], looks: 8, most: 0 });
+  });
+});
