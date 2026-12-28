@@ -18,7 +18,9 @@ import { ShellControl } from "./supervised.ts";
 
 export type RegistryFailure = NonNullable<RegistryState["failure"]> | "unanswered" | "invalid" | "newerRegistry";
 
-export type RegistrySite = { readonly integration: string; readonly name: string; readonly version?: string; readonly needsNewerApp: boolean };
+type Auth = CompiledRecipe["document"]["auth"]["kind"];
+
+export type RegistrySite = { readonly integration: string; readonly name: string; readonly version?: string; readonly needsNewerApp: boolean; readonly switchedOff: boolean; readonly logo?: string; readonly auth?: Auth };
 
 export type RegistryRound = { readonly count: number; readonly checkedAt?: number; readonly failure?: RegistryFailure; readonly sites: ReadonlyArray<RegistrySite>; readonly stopped: ReadonlyMap<string, CatalogError> };
 
@@ -106,7 +108,10 @@ const errorIn = (integration: string, { count, failure, sites, stopped }: Regist
   return failure !== undefined || count === 0 ? notLoaded : undefined;
 };
 
-const sitesIn = (copy: RecipeCopy, { of }: Pick<Recipes["Service"], "of">): ReadonlyArray<RegistrySite> => copy.sites.map(({ id, name, held }) => ({ integration: id, name, ...(Option.isSome(of(id)) ? { version: held.entry.version } : {}), needsNewerApp: false }));
+const looksOf = (entry: RegistryEntry, compiled: Held["compiled"]) => ({ logo: entry.logo, ...Result.match(compiled(entry), { onFailure: () => ({}), onSuccess: ({ recipe }) => ({ auth: recipe.document.auth.kind }) }) });
+
+const sitesIn = (copy: RecipeCopy, { of }: Pick<Recipes["Service"], "of">, compiled: Held["compiled"], isOff: (entry: RegistryEntry) => boolean = () => false): ReadonlyArray<RegistrySite> =>
+  copy.sites.map(({ id, name, held }) => ({ integration: id, name, ...(Option.isSome(of(id)) ? { version: held.entry.version } : {}), needsNewerApp: false, switchedOff: held.withdrawn || isOff(held.entry), ...looksOf(held.entry, compiled) }));
 
 export const layerRegistryRecipes = (installation: string) =>
   Layer.effectContext(
@@ -133,7 +138,7 @@ export const layerRegistryRecipes = (installation: string) =>
         else yield* Effect.logWarning(`The recipe of ${site.id} is refused, so its tools stay off. ${integration.failure}`);
       }
       const asks = yield* Queue.sliding<void>(1);
-      const round = yield* SubscriptionRef.make<RegistryRound>({ count: 0, sites: sitesIn(copy, recipes), stopped: new Map() });
+      const round = yield* SubscriptionRef.make<RegistryRound>({ count: 0, sites: sitesIn(copy, recipes, compiled), stopped: new Map() });
       const held: Held = { installation, line, asks, round, compiled, copy, started: 0, wanted: 1, endedAt: 0 };
       const { present } = yield* ShellControl;
       const roundAt = (wanted: number) =>
@@ -216,9 +221,11 @@ export const followRegistry: RecipeFollower = (changes) =>
       );
 
     const roundOf = (count: number, checkedAt: number | undefined): RegistryRound => {
-      const names = new Map((current?.recipes ?? []).map(({ id, name }) => [id, name]));
-      const sites = sitesIn(held.copy, recipes).map((site) => ({ ...site, needsNewerApp: waiting.has(site.integration) || held.copy.line > line }));
-      const absent = [...waiting].flatMap((integration) => (sites.some((site) => site.integration === integration) ? [] : [{ integration, name: names.get(integration) ?? integration, needsNewerApp: true }]));
+      const sites = sitesIn(held.copy, recipes, compiled, isOff).map((site) => ({ ...site, needsNewerApp: waiting.has(site.integration) || held.copy.line > line }));
+      const absent = (current?.recipes ?? []).flatMap((entry): ReadonlyArray<RegistrySite> => {
+        const [needsNewerApp, switchedOff] = [waiting.has(entry.id), isOff(entry)];
+        return siteOf(held.copy, entry.id) !== undefined || !(needsNewerApp || switchedOff) ? [] : [{ integration: entry.id, name: entry.name, needsNewerApp, switchedOff, ...looksOf(entry, compiled) }];
+      });
       const failure = lastFailure ?? ([...stopped.values()].some(isUnwritten) ? "storage" : undefined);
       return { count, ...(checkedAt === undefined ? {} : { checkedAt }), ...(failure === undefined ? {} : { failure }), sites: [...sites, ...absent], stopped: new Map(stopped) };
     };

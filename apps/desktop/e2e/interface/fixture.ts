@@ -78,6 +78,7 @@ export type Engine = {
   readonly chromes: () => Promise<number>;
   readonly aMinuteLater: () => Promise<string>;
   readonly mend: () => Promise<string>;
+  readonly publish: () => Promise<string>;
   readonly claimEntry: () => Promise<string>;
   readonly releaseEntry: () => Promise<string>;
   readonly breakOffConnect: () => Promise<string>;
@@ -91,12 +92,13 @@ export type Engine = {
   readonly start: (trouble?: Trouble) => Promise<void>;
 };
 
-type Fixtures = { readonly accounts: Seeds; readonly programs: ReadonlyArray<Program>; readonly chrome: boolean; readonly at: string | null; readonly shell: Shell; readonly device: Device; readonly engine: Engine; readonly assistant: Assistant };
+type Fixtures = { readonly accounts: Seeds; readonly programs: ReadonlyArray<Program>; readonly chrome: boolean; readonly registry: boolean; readonly at: string | null; readonly shell: Shell; readonly device: Device; readonly engine: Engine; readonly assistant: Assistant };
 
 export const test = base.extend<Fixtures, { script: string; sitePort: number }>({
   accounts: [{}, { option: true }],
   programs: [[], { option: true }],
   chrome: [false, { option: true }],
+  registry: [false, { option: true }],
   at: [null, { option: true }],
   script: [async ({}, use) => use(await bundled(new URL("./page.ts", import.meta.url))), { scope: "worker" }],
   sitePort: [
@@ -117,11 +119,11 @@ export const test = base.extend<Fixtures, { script: string; sitePort: number }>(
     await use({ folder, programs });
     await rm(folder, { recursive: true, force: true });
   },
-  engine: async ({ accounts, chrome, at, shell, device, sitePort }, use) => {
+  engine: async ({ accounts, chrome, registry, at, shell, device, sitePort }, use) => {
     const started = startedOn(device, sitePort);
     const root = await mkdtemp(path.join(tmpdir(), "ownmcp-interface-"));
     const run = async (seeds: Seeds, trouble: Trouble | null = null) => {
-      const engine = await started({ root, accounts: seeds, chrome, trouble, at });
+      const engine = await started({ root, accounts: seeds, chrome, registry, trouble, at });
       shell.enter("running", engine.endpoint);
       return engine;
     };
@@ -155,6 +157,7 @@ export const test = base.extend<Fixtures, { script: string; sitePort: number }>(
         chromes: async () => Number(await running.done({ do: "countChromes" })),
         aMinuteLater: () => running.done({ do: "minuteLater" }),
         mend: () => running.done({ do: "mend" }),
+        publish: () => running.done({ do: "publish" }),
         claimEntry: () => running.done({ do: "claimEntry" }),
         releaseEntry: () => running.done({ do: "releaseEntry" }),
         breakOffConnect: () => running.done({ do: "breakOffConnect" }),

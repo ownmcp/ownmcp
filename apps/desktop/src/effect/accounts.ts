@@ -5,8 +5,9 @@ import { Clock, Effect, Option, Result, Semaphore, Stream, SubscriptionRef } fro
 import { rereads, waitingText } from "$lib/current.ts";
 import { allowEngineFront, engine, enginePhases, openedEngine } from "$lib/shell.ts";
 import { listAccountsAndSignIns } from "./access/contract.ts";
-import { answered, begun, cancelling, cooled, coolsUntil, type FollowEnd, followed, type Known, type Listed, noted, nothingKnown, phaseOf, read, refused, rested, shownSignIn, signInOf, type Started, startedBetween, type Target, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
+import { answered, begun, cancelling, checkEnded, cooled, coolsUntil, type FollowEnd, followed, type Known, lacksIntegration, type Listed, noted, nothingKnown, phaseOf, read, refused, rested, shownSignIn, signInOf, type Started, startedBetween, type Target, told, unread, unsent, unstarted, wantsCancel, withdrawn } from "./connecting.ts";
 import { forgetEnded } from "./deletion-run.ts";
+import { isLoading } from "./integration-state.ts";
 import { takingTurn } from "./pages/reads.ts";
 
 const store = Effect.runSync(SubscriptionRef.make(nothingKnown));
@@ -19,6 +20,8 @@ export const change = (next: (known: Known) => Known) => SubscriptionRef.update(
 
 const sites = Effect.scoped(Effect.flatMap(engine, (client) => Effect.map(client["integration list"]({}), ({ integrations }) => integrations)));
 
+const status = Effect.option(Effect.scoped(Effect.flatMap(engine, (client) => client["status show"]({}))));
+
 const list = Effect.gen(function* () {
   const { accounts, asked, attempts = [] } = yield* listAccountsAndSignIns;
   const listed = yield* Effect.result(sites);
@@ -26,10 +29,15 @@ const list = Effect.gen(function* () {
   return { accounts, asked, attempts, sites: Result.isSuccess(listed) ? listed.success : null } satisfies Listed;
 });
 
-export const readInTurn = Effect.map(
-  Effect.tap(list, (listed) => change((held) => read(held, listed))),
-  (listed) => ({ ...listed, sites: listed.sites ?? now().sites ?? [] }),
-);
+export const readInTurn = Effect.gen(function* () {
+  const [shown, listed] = yield* Effect.all([status, Effect.result(list)], { concurrency: "unbounded" });
+  yield* change((held) => {
+    const known = Option.isSome(shown) ? told(held, shown.value) : held;
+    return Result.isSuccess(listed) ? read(known, listed.success) : known;
+  });
+  const { sites, ...rest } = yield* Effect.fromResult(listed);
+  return { ...rest, sites: sites ?? now().sites ?? [] };
+});
 
 export const readAccounts = takingTurn(readInTurn);
 
@@ -40,6 +48,24 @@ export const note = (account: string, state: AccountState) => change((held) => n
 export const reading = Stream.mapEffect(rereads, (phase) => {
   if (waitingText(phase) !== null) return change((held) => unread(held, null));
   return phase === "stopped" ? change((held) => unread(held, "stopped")) : Effect.catch(Effect.asVoid(readAccounts), (error) => change((held) => unread(held, error)));
+});
+
+export const check = Effect.gen(function* () {
+  const before = now().registry?.failure;
+  yield* Effect.ignore(Effect.scoped(Effect.flatMap(engine, (client) => client["integration refresh"]({}))));
+  yield* Effect.ignore(readAccounts);
+  const at = yield* Clock.currentTimeMillis;
+  yield* change((held) => checkEnded(held, { at, before }));
+});
+
+const loadingPause = 1_000;
+
+export const untilLoaded = Effect.gen(function* () {
+  while (isLoading(now().registry)) {
+    yield* Effect.sleep(loadingPause);
+    const shown = yield* status;
+    if (Option.isSome(shown) && !isLoading(shown.value.registry ?? null)) yield* Effect.ignore(readAccounts);
+  }
 });
 
 type Reply = FollowEnd | { readonly _tag: "Unsent" };
@@ -75,7 +101,7 @@ const afterPause = (pause: number) =>
 
 const noResult: CatalogError = { _tag: "ReceiptUnavailable" };
 
-const showsInList = (end: FollowEnd) => (end._tag === "Answer" ? end.answer.state === "connected" : end.error._tag === "ReceiptUnavailable" || end.error._tag === "AccountLimitReached");
+const showsInList = (end: FollowEnd) => (end._tag === "Answer" ? end.answer.state === "connected" : end.error._tag === "ReceiptUnavailable" || end.error._tag === "AccountLimitReached" || lacksIntegration(end.error));
 
 const arrived = (attempt: string, end: FollowEnd) =>
   Effect.gen(function* () {
@@ -184,6 +210,7 @@ export const start = (wanted: Target, opener: string | null) =>
     const reply = yield* askForWindow(account === null ? { integration } : { account });
     if (reply._tag === "Unsent") return yield* change((held) => unstarted(held, started));
     if (reply._tag === "Answer") return yield* took(started, reply.answer);
+    if (lacksIntegration(reply.error)) yield* Effect.ignore(readAccounts);
     yield* reply.error._tag === "OutcomeUnknown" ? lost(started, reply.error) : change((held) => refused(held, started, reply.error));
   });
 
