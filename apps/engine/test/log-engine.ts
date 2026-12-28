@@ -2,11 +2,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { invalidInputFor } from "@ownmcp/contracts/errors";
 import { validateRecipe } from "@ownmcp/format/document";
-import { Effect, Result, Schema } from "effect";
+import { Clock, Duration, Effect, Result, Schema } from "effect";
 import { actionTools } from "../src/actions.ts";
 import type { Endpoint } from "../src/endpoint.ts";
 import { fencedDaemon, runCommand } from "../src/engine.ts";
 import { EndpointUnsafe } from "../src/errors.ts";
+import { errorWindow } from "../src/log.ts";
 import { ShellControl, SupervisorChannel, supervisorChannel } from "../src/supervised.ts";
 import { type EngineTool, makeToolbox } from "../src/tools.ts";
 import { enrolled, enrolmentOf, fixtureSite, integration, json, platformAt, scriptedLease, sourceWith } from "./platform-engine.ts";
@@ -67,8 +68,18 @@ if (import.meta.main) {
       throw new EndpointUnsafe({ path: end === "path" ? root : long, reason: "is not private" });
     });
   if (end === "rejection") void Promise.resolve().then(fail);
+  const real = Clock.Clock.defaultValue();
+  const oneWindow: Clock.Clock = {
+    currentTimeMillisUnsafe: () => real.currentTimeMillisUnsafe(),
+    currentTimeMillis: real.currentTimeMillis,
+    currentTimeNanosUnsafe: () => real.currentTimeNanosUnsafe(),
+    currentTimeNanos: real.currentTimeNanos,
+    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: real.monotonicTimeNanos,
+    sleep: (duration) => (Duration.toMillis(duration) === errorWindow ? Effect.never : real.sleep(duration)),
+  };
   await runCommand(
-    Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon.pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell)))),
+    Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon.pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell)))).pipe(Effect.provideService(Clock.Clock, oneWindow)),
     ["daemon"],
     1_000,
   );
