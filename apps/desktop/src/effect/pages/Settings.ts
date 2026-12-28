@@ -6,18 +6,26 @@ import { answered, observed, recoveryRow, type Restart } from "$lib/recovery.ts"
 import { readings } from "$lib/setting.ts";
 import { engine, enginePhases, engineStates, restartEngine } from "$lib/shell.ts";
 import { desktopCopy } from "../access/copy.ts";
+import { known as knowns } from "../accounts.ts";
 import { failureText, places } from "../catalog.ts";
+import { Known } from "../connecting.ts";
+import { CopyText } from "../copy.ts";
+import { integrationCopy, lastCheck } from "../integration-copy.ts";
 import { AppRoute } from "../routes.ts";
+import { CheckIntegrations, CopyNewestLink } from "../sign-in.ts";
 import { storageCopy } from "../storage.ts";
 import { Button } from "../ui/button.ts";
 import { Icon } from "../ui/icon.ts";
 import { ChevronRightIcon, RotateCwIcon } from "../ui/icons.ts";
 import { Label } from "../ui/label.ts";
 import { Switch } from "../ui/switch.ts";
+import { WayButtons } from "../ways.ts";
 
 const EngineState = Schema.Struct({ phase: Schema.String, since: Schema.Number, episode: Schema.Number, version: Schema.String });
 
 const RestartState = Schema.Struct({ pending: Schema.optionalKey(Schema.Number), refused: Schema.optionalKey(Schema.Number) });
+
+const Checks = Schema.Struct({ registry: Known.fields.registry, runs: Schema.Boolean, now: Schema.Number });
 
 const SettingsMessage = UiSchema.TaggedEnum({
   ChangedEngine: { state: EngineState },
@@ -28,6 +36,10 @@ const SettingsMessage = UiSchema.TaggedEnum({
   FailedAutostart: { failure: Schema.String },
   ClickedRestart: { episode: Schema.Number },
   AnsweredRestart: { episode: Schema.Number, accepted: Schema.Boolean },
+  SawChecks: { checks: Checks },
+  ClickedCheck: {},
+  ClickedCopy: {},
+  Copied: { done: Schema.Boolean },
 });
 
 const read = Effect.scoped(
@@ -93,10 +105,12 @@ export const SettingsNoDeps = Html.component({
     pending: Schema.Boolean,
     current: Schema.NullOr(EngineState),
     restart: RestartState,
+    checks: Checks,
+    copied: Schema.NullOr(Schema.Boolean),
   }),
   message: SettingsMessage,
 }).make({
-  init: () => ({ autostart: null, version: null, failure: null, pending: false, current: null, restart: {} }),
+  init: () => ({ autostart: null, version: null, failure: null, pending: false, current: null, restart: {}, checks: { registry: null, runs: false, now: 0 }, copied: null }),
   update: ($, message) =>
     SettingsMessage.match(message, {
       ChangedEngine: ({ state }) => $.evolve({ current: state, restart: toRestart(observed($.model.restart, state)) }),
@@ -107,11 +121,19 @@ export const SettingsNoDeps = Html.component({
       FailedAutostart: ({ failure }) => $.evolve({ pending: false, failure }),
       ClickedRestart: ({ episode }) => $.evolve({ restart: { pending: episode } }).run(RestartEngine.make({ episode })),
       AnsweredRestart: ({ episode, accepted }) => $.evolve({ restart: toRestart(answered($.model.restart, episode, accepted)) }),
+      SawChecks: ({ checks }) => $.evolve({ checks }),
+      ClickedCheck: () => $.evolve({}).run(CheckIntegrations.make({ starts: null }).pipe(Command.asNoop)),
+      ClickedCopy: () => $.evolve({ copied: null }).run(CopyNewestLink.pipe(Command.map((done) => SettingsMessage.Copied({ done })))),
+      Copied: ({ done }) => $.evolve({ copied: done }),
     }),
   subscriptions: () => [
     Subscription.make(
       "engine",
       engineStates.pipe(Stream.map((state) => SettingsMessage.ChangedEngine({ state }))),
+    ),
+    Subscription.make(
+      "checks",
+      Stream.map(knowns, ({ registry, checking }) => SettingsMessage.SawChecks({ checks: { registry, runs: checking !== null, now: Date.now() } })),
     ),
     Subscription.make(
       "readings",
@@ -123,6 +145,8 @@ export const SettingsNoDeps = Html.component({
   view: (h, model) => {
     const recovery = model.current === null ? undefined : recoveryRow(model.current, model.restart);
     const episode = model.current?.episode ?? 0;
+    const { registry, runs, now } = model.checks;
+    const last = registry === null ? null : lastCheck(registry, { runs, copied: model.copied, now });
     return h.div.class("contents").children(
       h.section.class("flex flex-col gap-2").children(
         h.h2.class("text-muted-foreground text-xs leading-4 font-medium").children("This device"),
@@ -139,6 +163,21 @@ export const SettingsNoDeps = Html.component({
           ),
           linkRow(h, { href: AppRoute.Access.href(), title: desktopCopy.title, subtitle: desktopCopy.subtitle }),
           linkRow(h, { href: AppRoute.Storage.href(), title: storageCopy.title, subtitle: storageCopy.subtitle }),
+          last === null
+            ? null
+            : h.div.key("integrations").class("flex min-h-14 items-center gap-3 px-4 py-2").children(
+                h.div.class("flex min-w-0 grow flex-col").children(
+                  h.p.class("truncate text-sm leading-5 font-medium").children(integrationCopy.settings),
+                  h.p.attr("role", "status").class("text-muted-foreground text-xs leading-4 text-pretty").children(last.text),
+                ),
+                ...WayButtons(h, [{ way: last.way, variant: "outline" }], {
+                  trying: last.runs || model.current?.phase !== "running",
+                  copied: model.copied,
+                  onCheck: SettingsMessage.ClickedCheck(),
+                  onCopy: SettingsMessage.ClickedCopy(),
+                  class: "h-7 rounded-lg px-2.5",
+                }),
+              ),
           recovery !== undefined
             ? row(h).children(
                 h.div.class("flex min-w-0 grow flex-col").children(
@@ -160,4 +199,4 @@ export const SettingsNoDeps = Html.component({
   },
 });
 
-export const Settings = SettingsNoDeps.pipe(Component.provide([SetAutostart.layer, RestartEngine.layer]));
+export const Settings = SettingsNoDeps.pipe(Component.provide([SetAutostart.layer, RestartEngine.layer, CopyText.layer]));

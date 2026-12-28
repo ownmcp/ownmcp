@@ -6,12 +6,13 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import type * as View from "effect/ui/View";
 import { changeAccount } from "../access/contract.ts";
 import { accountCopy, changing } from "../account-copy.ts";
-import { nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
+import { LackBadge, nextSteps, removable, type ShownState, StateBadge, unmet } from "../account-state.ts";
 import { known as knowns, note, now, readAccounts, readAgain } from "../accounts.ts";
 import { failureText, places, resuming } from "../catalog.ts";
 import { connectCopy, rowText, stepWord } from "../connect-copy.ts";
-import { canTryAgain, connectable, holderOf, isRunning, Known, type SignIn, signInFor, Target, targetOf } from "../connecting.ts";
+import { accountLack, canTryAgain, holderOf, isRunning, Known, type SignIn, signInFor, Target, targetOf } from "../connecting.ts";
 import { AtSignIcon } from "../icons.ts";
+import { type Lack, onlySite, siteIn } from "../integration-state.ts";
 import { Logo } from "../logo.ts";
 import { AccountMenu, menuStep, RemovalContent, RemovalStep } from "../removal.ts";
 import { AppRoute } from "../routes.ts";
@@ -108,41 +109,38 @@ const IgnoreSecondClick = Mount.make("ownmcp/IgnoreSecondClick", {}, (link: HTML
 );
 
 const empty = <Msg>(h: Html.H<Msg>, known: Known, waits: boolean, onAdd: NoInfer<Msg>) => {
-  const sites = connectable(known);
-  const [first] = sites;
-  const only = sites.length === 1 ? first : undefined;
-  const text = first === undefined ? connectCopy.noneText : only === undefined ? connectCopy.firstTextAnySite : connectCopy.firstText(only.label);
+  const only = onlySite(known);
   return Empty(h, { class: "max-md:px-0" }).children(
     EmptyHeader(h).children(
-      EmptyMedia(h, { variant: "icon" }).children(only === undefined ? Icon(h, AtSignIcon) : Logo(h, only.logo, { class: "size-6" })),
-      EmptyTitle(h).children(first === undefined ? connectCopy.noneTitle : connectCopy.firstTitle),
-      EmptyDescription(h).children(text),
+      EmptyMedia(h, { variant: "icon" }).children(only === null ? Icon(h, AtSignIcon) : Logo(h, only.logo, { class: "size-6" })),
+      EmptyTitle(h).children(connectCopy.firstTitle),
+      EmptyDescription(h).children(only === null ? connectCopy.firstTextAnySite : connectCopy.firstText(only.label)),
     ),
-    first === undefined ? null : Button(h, { size: "sm", props: { disabled: waits, focusableWhenDisabled: true }, onPress: onAdd }).children(Icon(h, PlusIcon), connectCopy.add),
+    Button(h, { size: "sm", props: { disabled: waits, focusableWhenDisabled: true }, onPress: onAdd }).children(Icon(h, PlusIcon), connectCopy.add),
   );
 };
 
 type Account = NonNullable<Known["accounts"]>[number];
 
-type Line = { readonly target: Target; readonly account: Account | null; readonly signIn: SignIn | null };
+type Line = { readonly target: Target; readonly account: Account | null; readonly signIn: SignIn | null; readonly lack: Lack | null };
 
 const lines = (known: Known): ReadonlyArray<Line> => {
   const shown: Array<Line> = (known.accounts ?? []).map((account) => {
     const target = { integration: account.integration, account: account.selector };
-    return { target, account, signIn: signInFor(known, target) };
+    return { target, account, signIn: signInFor(known, target), lack: accountLack(known, account) };
   });
   for (const signIn of known.signIns) {
     const isListed = isRunning(signIn) && holderOf(known, signIn.integration) !== null;
     if (signIn.account !== null || signIn.dismissed || isListed) continue;
     const before = shown.findLastIndex(({ target }) => target.integration <= signIn.integration) + 1;
-    shown.splice(before, 0, { target: targetOf(signIn), account: null, signIn });
+    shown.splice(before, 0, { target: targetOf(signIn), account: null, signIn, lack: null });
   }
   return shown;
 };
 
 const rowName = ({ integration, account }: Target) => account ?? `new ${integration}`;
 
-const needsSignIn = ({ account }: Line) => account !== null && needsPerson(account.state);
+const needsSignIn = ({ account, lack }: Line) => account !== null && lack === null && needsPerson(account.state);
 
 const stateOf = ({ account, signIn }: Line, removing: ReadonlyArray<string>): ShownState => {
   if (account !== null && removing.includes(account.selector)) return "removing";
@@ -150,18 +148,18 @@ const stateOf = ({ account, signIn }: Line, removing: ReadonlyArray<string>): Sh
   return account?.state ?? "notConnected";
 };
 
-const stepOf = ({ target, account, signIn }: Line, site: string) => {
+const stepOf = ({ target, account, signIn, lack }: Line, site: string) => {
   const aim = { target, opener: openers.step(target.account, target.integration) };
   if (signIn !== null && isRunning(signIn)) return { word: connectCopy.continue, onPress: AccountsMessage.ClickedContinue(aim) };
   if (signIn !== null) return canTryAgain(signIn) ? { word: connectCopy.tryAgain, onPress: AccountsMessage.ClickedTryAgain(aim) } : null;
   const next = account === null ? null : nextSteps[account.state];
-  if (account === null || next === null) return null;
+  if (account === null || next === null || lack !== null) return null;
   return { word: stepWord(next, site), onPress: next === "resume" ? AccountsMessage.ClickedResume({ account: account.selector, label: account.label }) : AccountsMessage.ClickedSignIn(aim) };
 };
 
 const hasStep = (known: Known, account: Account) => {
   const target = { integration: account.integration, account: account.selector };
-  return stepOf({ target, account, signIn: signInFor(known, target) }, "") !== null;
+  return stepOf({ target, account, signIn: signInFor(known, target), lack: accountLack(known, account) }, "") !== null;
 };
 
 const standing = (refusal: Model["refusal"], known: Known) => (known.accounts?.some(({ selector, state }) => refusal !== null && selector === refusal.account && unmet(refusal.change, state)) === true ? refusal : null);
@@ -224,7 +222,7 @@ export const AccountsNoDeps = Html.component({
     const chosen = accounts?.find(({ selector }) => selector === asked);
     const shown = known === null ? [] : lines(known);
     const urgent = shown.find(needsSignIn);
-    const siteOf = (integration: string) => known?.sites?.find((held) => held.integration === integration) ?? null;
+    const siteOf = (integration: string) => (known === null ? null : siteIn(known, integration));
     const unread = known === null || known.unread === null ? null : unreadText(known.unread, places.accounts);
     const page = Dialog(h, {
       key: "remove",
@@ -232,7 +230,7 @@ export const AccountsNoDeps = Html.component({
       onClose: AccountsMessage.Dismissed(),
       view: (dialog) => {
         const row = (known: Known, line: Line) => {
-          const { target, account, signIn } = line;
+          const { target, account, signIn, lack } = line;
           const site = siteOf(target.integration);
           const named = namedIn(known, target);
           const state = stateOf(line, removing);
@@ -249,7 +247,7 @@ export const AccountsNoDeps = Html.component({
                 title === label ? null : h.p.class("text-muted-foreground truncate text-sm leading-5").children(label),
               ),
               h.span.class("text-muted-foreground hidden w-28 shrink-0 text-sm leading-5 @2xl:block").children("This device"),
-              h.div.class("flex shrink-0 @2xl:w-32").children(StateBadge(h, state, { available: allOpen(stores) })),
+              h.div.class("flex shrink-0 @2xl:w-32").children(lack === null || state === "removing" || state === "signingIn" ? StateBadge(h, state, { available: allOpen(stores) }) : LackBadge(h, lack)),
             ),
           ];
           const nameClass = "flex min-w-0 grow items-center gap-3";
@@ -268,7 +266,7 @@ export const AccountsNoDeps = Html.component({
                   label: accountCopy.moreFor(held.label),
                   step: held.selector === asked ? step : "closed",
                   onOpenChange: (open) => AccountsMessage.ChangedMenu({ account: held.selector, open }),
-                  onSignIn: held.state === "active" && signIn === null && waiting === null && allOpen(stores) ? AccountsMessage.ClickedSignIn({ target, opener: openers.more(held.selector) }) : null,
+                  onSignIn: held.state === "active" && lack === null && signIn === null && waiting === null && allOpen(stores) ? AccountsMessage.ClickedSignIn({ target, opener: openers.more(held.selector) }) : null,
                   onRemove: AccountsMessage.PickedRemove(),
                 })
               : null;
