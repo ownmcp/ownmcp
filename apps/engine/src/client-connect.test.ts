@@ -816,7 +816,6 @@ describe("client connect", () => {
     ["whose program breaks the settings", "breaks", {}, "unresolved"],
     ["whose name is taken meanwhile", "taken", {}, "NameInUse"],
   ])("a connect %s leaves the access of a disconnected assistant ended, and the next one gives it back with its rights", async (_, fault, options, expected) => {
-    if (process.platform === "win32" && fault !== "none") return;
     const where = rootIn("client-connect-ended");
     const file = destinationIn(where, definition("claude-code"));
     const settings = '{"mcpServers":{"other":{"command":"x"}}}';
@@ -831,7 +830,7 @@ describe("client connect", () => {
     expect({ outcome: Result.isFailure(outcome) ? outcome.failure._tag : outcome.success.state, ended, next }).toEqual({
       outcome: expected,
       ended: ["work"],
-      next: { again: expect.objectContaining({ state: process.platform === "win32" ? "client_managed" : "applied", profile: "work" }), ended: [], work: readOnly("work") },
+      next: { again: expect.objectContaining({ state: "applied", profile: "work" }), ended: [], work: readOnly("work") },
     });
   });
 
@@ -849,7 +848,7 @@ describe("client connect", () => {
     ["whose profile the other assistant on it loses", { ending: "grok-build" }],
   ];
 
-  const programs = process.platform === "win32" ? (["codex-cli"] as const) : (["codex-cli", "claude-code"] as const);
+  const programs = ["codex-cli", "claude-code"] as const;
 
   const textIn = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined);
 
@@ -861,7 +860,7 @@ describe("client connect", () => {
 
   const connectedStore = (where: Root, id: string) => fs.writeFileSync(path.join(where.data, "profiles.json"), JSON.stringify({ profiles: ["default", "work"].map((each) => ({ id: each, desktopControl: true })), chosen: { [id]: "work" }, connected: { [id]: ["work"] } }));
 
-  test.each(programs.flatMap((id) => racing.filter(([, { older }]) => older !== true || process.platform !== "win32").map(([name, each]) => [name, id, each] as const)))("an undo wins over a connect %s: %s", async (_, id, { closed = false, at = "build", passes = true, behind = false, older = false, ending }) => {
+  test.each(programs.flatMap((id) => racing.map(([name, each]) => [name, id, each] as const)))("an undo wins over a connect %s: %s", async (_, id, { closed = false, at = "build", passes = true, behind = false, older = false, ending }) => {
     const where = rootIn("client-connect-raced");
     for (const each of [id, "grok-build"] as const) prepareDirectory(where, definition(each));
     const file = destinationIn(where, definition(id));
@@ -906,7 +905,7 @@ describe("client connect", () => {
     expect(seen).toEqual({ outcome: "ConnectionEnded", after: { ended: ["work"], texts: [settings, settings], builds: 1 }, next: "applied", ended: [] });
   });
 
-  test.skipIf(process.platform === "win32").each([
+  test.each([
     ["the entry", "none", ["other"], undefined],
     ["the entry, and names another one that the program lost", "loses", [], ["mcpServers.other"]],
   ])("a waiting connect answers only once the undo has removed %s", async (_, fault, left, changed) => {
@@ -1004,7 +1003,7 @@ describe("client connect", () => {
     expect({ ...seen, entry: textIn(file)?.includes(installationOf(where)) }).toEqual({ undone: "removed", again: "applied", ended: [], entry: true });
   });
 
-  test.skipIf(process.platform === "win32").each([
+  test.each([
     ["the entry it wrote", "none", "{}", { state: "applied" }, ["ownmcp"]],
     ["the entry it wrote in place of an older one", "none", '{"mcpServers":{"ownmcp":OLDER}}', { state: "applied" }, ["ownmcp"]],
     ["the step when only the older entry is gone", "adds nothing", '{"mcpServers":{"ownmcp":OLDER}}', { state: "client_managed", reason: "existing_file" }, []],
@@ -1035,7 +1034,7 @@ describe("client connect", () => {
     const where = rootIn("client-connect-asks");
     prepareDirectory(where, definition("claude-code"));
     fs.writeFileSync(destinationIn(where, definition("claude-code")), '{"mcpServers":{}}');
-    if (process.platform !== "win32") installVendor(where, "claude-code");
+    installVendor(where, "claude-code");
     disconnectedOn(where);
     prepareDirectory(where, definition("grok-build"));
     fs.writeFileSync(destinationIn(where, definition("grok-build")), JSON.stringify({ mcpServers: { ownmcp: { command: where.command, args: ["--client-profile", "work", "--installation", installationOf(where)] } } }));
@@ -1045,7 +1044,7 @@ describe("client connect", () => {
     expect({ refused: seen.refused, ended: seen.ended, started, calls: fs.existsSync(vendorCalls(where)) }).toEqual({ refused: expect.objectContaining({ paths: ["/others"] }), ended: ["work"], started: [], calls: false });
   });
 
-  test.skipIf(process.platform === "win32").each(["connect", "undo"] as const)("finishes the write, the comparison and the receipt of a %s whose caller goes away", async (kind) => {
+  test.each(["connect", "undo"] as const)("finishes the write, the comparison and the receipt of a %s whose caller goes away", async (kind) => {
     const where = rootIn("client-connect-away");
     const file = destinationIn(where, definition("claude-code"));
     fs.writeFileSync(file, '{"mcpServers":{"other":{"command":"x"}}}');

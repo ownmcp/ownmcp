@@ -135,7 +135,7 @@ describe("client setup", () => {
     expect(Result.map(setup, ({ clients }) => clients.find(({ client }) => client === codex.id)?.registration)).toEqual(Result.succeed({ state: "valid", profile: "work" }));
   });
 
-  test.skipIf(process.platform === "win32").each([
+  test.each([
     ["claude-code", '{"mcpServers":{"other":{"command":"x"}}}'],
     ["codex-cli", '[mcp_servers.other]\ncommand = "x"\n'],
   ] as const)("the entry that the program of %s wrote reads as valid, and as absent after its undo", async (id, settings) => {
