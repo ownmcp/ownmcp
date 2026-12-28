@@ -4,7 +4,7 @@ import type { Cooldown } from "@ownmcp/core/executor";
 import { Clock, Duration, Effect, Option, PubSub, Schema } from "effect";
 import type { BrowserFailure } from "../errors.ts";
 import type { Event } from "../supervisor.ts";
-import { type Bare, type Bound, type Given, originOf, type Tab, type World } from "./binding.ts";
+import { type Apart, type Bare, type Bound, type Given, originOf, type Tab, type World } from "./binding.ts";
 
 const navigationWithin = Duration.seconds(30);
 
@@ -133,19 +133,26 @@ interface PageNode {
   readonly contentDocument?: PageRoot | null;
 }
 
+interface PageText {
+  readonly nodeType: number;
+  readonly data?: string;
+}
+
+interface Boxed {
+  readonly getClientRects: () => Iterable<{ readonly left: number; readonly top: number; readonly width: number; readonly height: number }>;
+}
+
 interface PageElement extends PageNode {
   readonly parentElement: PageElement | null;
   readonly checkVisibility: () => boolean;
   readonly closest: (selector: string) => PageElement | null;
-  readonly assignedSlot: PageElement | null;
-  readonly getRootNode: () => { readonly host?: PageElement };
   readonly localName: string;
   readonly shadowRoot: PageRoot | null;
   readonly attributes: Iterable<{ readonly value: string }>;
-  readonly childNodes: Iterable<{ readonly nodeType: number; readonly data?: string }>;
+  readonly childNodes: Iterable<PageText>;
   readonly getAttribute: (name: string) => string | null;
   readonly matches: (selector: string) => boolean;
-  readonly getClientRects: () => Iterable<{ readonly left: number; readonly top: number; readonly width: number; readonly height: number }>;
+  readonly getClientRects: Boxed["getClientRects"];
   readonly scrollIntoView: (options: object) => void;
 }
 
@@ -158,11 +165,13 @@ interface Held {
   readonly bare: Bare;
   readonly role: (element: PageElement) => string | null;
   readonly name: (element: PageElement) => string | null;
+  readonly apart: Apart;
   found?: PageElement | undefined;
+  text?: PageText | undefined;
   active?: PageElement;
 }
 
-declare const document: PageRoot & { readonly visibilityState: string };
+declare const document: PageRoot & { readonly visibilityState: string; readonly createRange: () => Boxed & { readonly selectNodeContents: (text: PageText) => void } };
 declare const getComputedStyle: (element: PageElement) => { readonly display: string; readonly visibility: string; readonly contentVisibility: string };
 declare const innerWidth: number;
 declare const innerHeight: number;
@@ -173,6 +182,7 @@ declare const requestAnimationFrame: (work: () => void) => void;
 function findInPage(this: Held, target: AuthorTarget): number {
   const plain = (text: string) => text.replace(/\s+/gu, " ").trim();
   const found: Array<PageElement> = [];
+  this.text = undefined;
   if (target.selector !== undefined) {
     try {
       for (const element of document.querySelectorAll(target.selector)) found.push(element);
@@ -185,19 +195,17 @@ function findInPage(this: Held, target: AuthorTarget): number {
       const { parentElement } = this.bare(element);
       return this.bare(element).checkVisibility() || (parentElement !== null && getComputedStyle(element).display === "contents" && isBoxed(parentElement));
     };
-    const isApart = (element: PageElement): boolean => {
-      const own = this.bare(element);
-      const above = own.assignedSlot ?? own.parentElement ?? own.getRootNode().host;
-      return own.matches("[aria-hidden=true], [inert]") || (above !== undefined && isApart(above));
-    };
+    const isApart = this.apart();
     const isSeen = (element: PageElement) => {
       const { visibility, contentVisibility } = getComputedStyle(element);
       return visibility === "visible" && contentVisibility !== "hidden" && isBoxed(element) && this.bare(element).closest("video, audio, textarea") === null;
     };
     const holds = (element: PageElement) => {
       if (target.role !== "StaticText") return this.role(element) === target.role && plain(this.name(element) ?? "") === name && !isApart(element);
-      for (const { nodeType, data = "" } of this.bare(element).childNodes) if (nodeType === 3 && plain(data) === name) return this.role(element) !== null && isSeen(element) && !isApart(element);
-      return false;
+      const text = [...this.bare(element).childNodes].find(({ nodeType, data = "" }) => nodeType === 3 && plain(data) === name);
+      if (text === undefined || this.role(element) === null || !isSeen(element) || isApart(element)) return false;
+      this.text = text;
+      return true;
     };
     const roots: Array<PageRoot> = [document];
     for (const root of roots) {
@@ -220,7 +228,10 @@ function fieldInPage(this: Held) {
 
 function pointInPage(this: Held) {
   let place: "hidden" | "outside" = "hidden";
-  for (const { left, top, width, height } of this.found === undefined ? [] : this.bare(this.found).getClientRects()) {
+  const range = document.createRange();
+  if (this.text !== undefined) range.selectNodeContents(this.text);
+  const boxed = this.text !== undefined || this.found === undefined ? range : this.bare(this.found);
+  for (const { left, top, width, height } of boxed.getClientRects()) {
     if (width * height < 1) continue;
     const [x, y] = [Math.round(left + width / 2), Math.round(top + height / 2)];
     if (x >= 0 && y >= 0 && x < innerWidth && y < innerHeight) return { x, y, left: Math.round(scrollX), top: Math.round(scrollY) };
@@ -233,6 +244,7 @@ function hitInPage(this: Held, hit: PageNode) {
   const { contentWindow, contentDocument, localName } = this.bare(hit);
   if ((contentWindow != null && contentDocument === null) || localName === "embed" || localName === "fencedframe") return "foreign";
   const takesClicks = "a[href], button, details, input, label, select, textarea, audio[controls], video[controls]";
+  if (this.text !== undefined) return hit === this.found ? "target" : "other";
   let isPassedOn = true;
   for (let node: PageNode | null = hit; node !== null; ) {
     const element: PageNode = this.bare(node);

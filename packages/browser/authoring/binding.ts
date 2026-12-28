@@ -67,6 +67,41 @@ function bareInPage<N extends object>(node: N): N {
   });
 }
 
+interface PageElement {
+  readonly assignedSlot: PageElement | null;
+  readonly parentElement: PageElement | null;
+  readonly shadowRoot: { readonly activeElement: PageElement | null } | null;
+  readonly getRootNode: () => { readonly host?: PageElement };
+  readonly matches: (selector: string) => boolean;
+}
+
+declare const document: { readonly activeElement: PageElement | null; readonly querySelector: (selector: string) => object | null };
+
+export type Apart = () => (element: object) => boolean;
+
+function apartInPage(this: { readonly bare: Bare }): ReturnType<Apart> {
+  const above = (element: PageElement) => {
+    const own = this.bare(element);
+    return own.assignedSlot ?? own.parentElement ?? own.getRootNode().host;
+  };
+  const withFocus = new Set<PageElement>();
+  const activeIn = (active: PageElement | null | undefined): PageElement | undefined => (active == null ? undefined : (activeIn(this.bare(active).shadowRoot?.activeElement) ?? active));
+  for (let element = activeIn(document.activeElement); element !== undefined; element = above(element)) withFocus.add(element);
+  const isBehind = document.querySelector("dialog:modal") !== null;
+  const known = new Map<PageElement, readonly [isMuted: boolean, isInert: boolean]>();
+  const stateOf = (element: PageElement): readonly [isMuted: boolean, isInert: boolean] => {
+    const before = known.get(element);
+    if (before !== undefined) return before;
+    const own = this.bare(element);
+    const outer = above(element);
+    const [isMuted, isInert] = outer === undefined ? [false, isBehind] : stateOf(outer);
+    const state = [isMuted || (own.matches("[aria-hidden=true]") && !withFocus.has(element)), own.matches("[inert]") || (isInert && !own.matches("dialog:modal"))] as const;
+    known.set(element, state);
+    return state;
+  };
+  return (element) => stateOf(element as PageElement).includes(true);
+}
+
 function heldInPage(this: { readonly [name: string]: unknown }, name: string) {
   return this[name];
 }
@@ -76,7 +111,7 @@ export const worldOf = ({ call: calls, frame, check }: Bound): Effect.Effect<Wor
     const call = (method: string, params: object, within?: Duration.Duration) => Effect.catch(calls(method, params, within), (failure) => Effect.andThen(check, Effect.fail(failure)));
     const { executionContextId } = yield* Effect.flatMap(call("Page.createIsolatedWorld", { frameId: frame }), World);
     const evaluated = (expression: string) => Effect.map(Effect.flatMap(call("Runtime.evaluate", { expression, contextId: executionContextId, includeCommandLineAPI: true }), Held), ({ result }) => result.objectId);
-    const objectId = yield* evaluated(`({ role: getAccessibleRole, name: getAccessibleName, bare: ${bareInPage.toString()} })`);
+    const objectId = yield* evaluated(`({ role: getAccessibleRole, name: getAccessibleName, bare: ${bareInPage.toString()}, apart: ${apartInPage.toString()} })`);
     const run = (look: Function, given: ReadonlyArray<object>, returnByValue: boolean, within?: Duration.Duration) =>
       call("Runtime.callFunctionOn", { objectId, functionDeclaration: look.toString(), arguments: given, returnByValue, awaitPromise: true }, within);
     return {

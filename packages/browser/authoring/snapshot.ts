@@ -1,7 +1,7 @@
 import type { PageStructure } from "@ownmcp/contracts/authoring";
 import { type Custodian, establish, type Established, memoryCustodian, redact, type RedactedJson, type RedactedText } from "@ownmcp/core/redact";
 import { Effect, Schema } from "effect";
-import type { Bare, World } from "./binding.ts";
+import type { Apart, Bare, World } from "./binding.ts";
 import { markerOf, type Marks, withMarks } from "./marks.ts";
 import { credentialNames } from "./names.ts";
 import { isProtectedText, protectedMark } from "./protected.ts";
@@ -60,6 +60,7 @@ interface Names {
   readonly bare: Bare;
   readonly role: (node: PageNode) => string | null;
   readonly name: (node: PageNode) => string | null;
+  readonly apart: Apart;
 }
 
 declare const document: { readonly title: string; readonly body: PageNode | null };
@@ -68,6 +69,7 @@ declare const getComputedStyle: (node: PageNode) => { readonly display: string; 
 function readInPage(this: Names, limits: typeof structureLimits): typeof Read.Type {
   const nodes: Array<{ readonly depth: number; readonly role: string; readonly name: string }> = [];
   let [left, cut]: [number, boolean] = [limits.read, false];
+  const isApart = this.apart();
   const silent = new Set(["", "none", "generic"]);
   const plain = (text: string) => {
     if (text.length <= limits.characters) return text.replace(/\s+/gu, " ").trim();
@@ -94,8 +96,8 @@ function readInPage(this: Names, limits: typeof structureLimits): typeof Read.Ty
     }
     if (nodeType !== 1) continue;
     const { display, visibility, contentVisibility } = getComputedStyle(node);
-    if (element.matches("[aria-hidden=true], [inert]") || (localName !== "option" && display === "none")) continue;
-    const isSeen = localName === "option" || visibility === "visible";
+    if (localName !== "option" && display === "none") continue;
+    const isSeen = (localName === "option" || visibility === "visible") && !isApart(node);
     const role = this.role(node) ?? (localName === "option" ? "option" : null);
     const isNamed = isSeen && role !== null && !silent.has(role);
     const name = isNamed ? plain(this.name(node) ?? element.label ?? "") : said;

@@ -527,6 +527,74 @@ describe("an author action in Chrome", () => {
     expect(seen).toEqual(Array.from({ length: 4 }, () => [works, works, "front,front-text", "elapsed", "elapsed"]).flat());
   });
 
+  test("shows and clicks what Chrome keeps reachable inside a part that the page hides, and nothing behind a native modal", async () => {
+    const parts = (id: string) => `<button id="${id}">Delete</button><p id="${id}-text">Forever</p>`;
+    const [modal, open] = [`<dialog>${parts("front")}</dialog>`, `document.querySelector("dialog").showModal();`];
+    const pages = [
+      [parts("front"), `document.body.setAttribute("aria-hidden", "true");`],
+      [`<main aria-hidden="true"><input>${parts("front")}</main>`, `document.querySelector("input").focus();`],
+      [`<main>${parts("back")}</main>${modal}`, open],
+      [`<main inert>${parts("back")}${modal}</main>`, open],
+      [`<main aria-hidden="true">${parts("back")}${modal}</main>`, open],
+    ] as const;
+    const targets = [{ role: "button", name: "Delete" }, { role: "StaticText", name: "Forever" }] as const;
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const answers: Array<unknown> = [];
+            let after = own;
+            for (const [html, script] of pages) {
+              yield* page.evaluate(`document.body.removeAttribute("aria-hidden"); document.body.innerHTML = ${JSON.stringify(html)}; window.hits = []; document.onclick = (event) => void hits.push(event.composedPath()[0].id); ${script} 1`);
+              const { structure } = yield* act({ action: "snapshot" });
+              answers.push(structure?.elements.flatMap(({ name }) => (name === "Delete" || name === "Forever" ? [name] : [])));
+              for (const target of targets) {
+                const answer = yield* told(act({ action: "click", after, target }));
+                if ("id" in answer) after = answer.id;
+                answers.push(brief(answer));
+              }
+              answers.push(yield* page.evaluate("hits.join()"));
+            }
+            return answers;
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual(pages.flatMap(() => [["Delete", "Forever"], works, works, "front,front-text"]));
+  });
+
+  test("clicks a text itself and never the button beside or above it", async () => {
+    const button = (style: string) => `<button id="confirm" style="${style}">Confirm</button>`;
+    const pages = [
+      [`<div id="text" style="display:inline-block">Invoice 7${button("width:200px")}</div>`, works, "text"],
+      [`<table><tr><td id="text">Invoice 7${button("width:200px")}</td></tr></table>`, works, "text"],
+      [`<div id="text" style="text-align:center">Invoice 7${button("")}</div>`, works, "text"],
+      [`<div id="text" style="display:flex;width:400px">Invoice 7${button("flex:1")}</div>`, works, "text"],
+      [`<div style="position:relative;width:200px">Invoice 7${button("position:absolute;inset:0")}</div>`, ["notSent", "not-started", "complete"], ""],
+      [`<div style="position:fixed;inset:0">Invoice 7<dialog>${button("width:300px;height:200px")}</dialog></div>`, ["TargetMissing", "not-started"], ""],
+    ] as const;
+    const seen = await run(
+      Effect.gen(function* () {
+        const { page, desk } = yield* at();
+        return yield* desk(({ act, session: own }) =>
+          Effect.gen(function* () {
+            const answers: Array<unknown> = [];
+            let after = own;
+            for (const [html] of pages) {
+              yield* page.evaluate(`document.body.innerHTML = ${JSON.stringify(html)}; window.hits = []; document.onclick = (event) => void hits.push(event.target.id); document.querySelector("dialog")?.showModal(); 1`);
+              const answer = yield* told(act({ action: "click", after, target: { role: "StaticText", name: "Invoice 7" } }));
+              if ("id" in answer) after = answer.id;
+              answers.push([html, brief(answer), yield* page.evaluate("hits.join()")]);
+            }
+            return answers;
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual(pages.map((page) => [...page]));
+  });
+
   test("waits for a text until a person can see it, and clicks the one of two that shows", async () => {
     const seen = await run(
       Effect.gen(function* () {
