@@ -10,6 +10,7 @@ import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
 import { ActivityList, ActivityPage, LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
 import { ReclaimReceipt, StorageChecked, StorageReclaim, StorageRenew, StorageRenewal, StorageShown } from "@ownmcp/contracts/storage";
+import { RouteChange, RouteShown } from "@ownmcp/contracts/tailscale";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 import { ConnectRequest, Connected, Detected, Disconnected, Setup, UndoRequest } from "./clients.ts";
@@ -671,7 +672,29 @@ export const storageRenew = action("storage renew", {
   report: renewalReport,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew);
+export const tailscaleShow = action("tailscale show", {
+  description:
+    "Returns whether the private network address over Tailscale is switched on, its state, the next step for the owner, the address once it is ready, and the last observation of OwnMCP with its time. unmeasured stands for a system on which this version does not offer the address. withdrawal_unverified stands for a forward of Tailscale Serve that may still be there. captive is unchecked before the first observation, and unknown after it. The answer starts no program and opens no connection.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({}),
+  success: RouteShown,
+  error: CatalogError,
+});
+
+export const tailscaleRoute = action("tailscale route", {
+  description:
+    "Switches the private network address over Tailscale on or off and returns what tailscale show returns. While it is on, OwnMCP runs tailscale serve for port 443 of this device and lets nobody but the owner in Tailscale sign an assistant in. It leaves every other use of Tailscale Serve as it is. A switch-off that cannot be saved still closes the address and returns the state off_unsaved. While OwnMCP cannot confirm the withdrawal, it returns withdrawal_unverified instead. The answer comes once OwnMCP has read the state of Tailscale, and starting can still turn into ready or into an error state afterwards. The assistants stay registered while it is off.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  payload: RouteChange,
+  success: RouteShown,
+  error: CatalogError,
+});
+
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientRemove, clientDetect, clientSetup, clientConnect, clientUndo, accountList, accountPause, accountResume, accountDisconnect, accountConnect, accountDeleteData, captureDelete, integrationList, integrationRefresh, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, settingsExport, settingsImport, activityList, activityDevice, activityWrites, storageShow, storageCheck, storageReclaim, storageRenew, tailscaleShow, tailscaleRoute);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 
@@ -693,6 +716,7 @@ export const nouns = {
   limit: "Shows and sets the limits of an account.",
   activity: "Lists what changed on this device.",
   storage: "Shows how much space OwnMCP uses and frees some of it.",
+  tailscale: "Shows and switches the address for the private network over Tailscale.",
 } as const satisfies { readonly [Noun in NounOf<ActionName>]: string };
 
 export type ActionServices = Rpc.ToHandler<Actions>;

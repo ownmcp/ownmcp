@@ -6,6 +6,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { removeOnceReleased } from "../../../packages/browser/test/removal.ts";
 import { build, engineEntry, executable } from "../build.ts";
+import { type System, system } from "../src/system.ts";
 import { stdioIn } from "./stdio-arguments.ts";
 
 export type Outcome = { readonly result: "pass" | "fail" | "open"; readonly observed: string };
@@ -111,6 +112,22 @@ export const run = async (command: readonly string[], options: { readonly env?: 
   const [stdout, stderr, exitCode] = await Promise.all([output(), child.stderr.text(), child.exited]).finally(() => clearTimeout(timer));
   return { stdout, stderr, exitCode, ms: Math.round(performance.now() - started) };
 };
+
+const tcpListeners: { readonly [S in System]: (pid: number) => Promise<string[]> } = {
+  darwin: async (pid) => (await run(["lsof", "-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"])).stdout.split("\n").filter((line) => line.startsWith("n")),
+  linux: async (pid) => (await run(["ss", "-Hltnp"])).stdout.split("\n").filter((line) => line.includes(`pid=${pid},`)),
+  win32: async (pid) => {
+    const netstat = await run(["netstat.exe", "-ano"]);
+    if (netstat.exitCode !== 0) throw new Error(`netstat exited with ${netstat.exitCode}: ${netstat.stderr}`);
+    return netstat.stdout
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      .filter(([protocol, , , state, owner]) => protocol === "TCP" && state === "LISTENING" && owner === String(pid))
+      .map((fields) => fields.join(" "));
+  },
+};
+
+export const listenersOf = (pid: number) => tcpListeners[system](pid);
 
 export const engineEndpoint = async (env: Environment) => {
   const resolved = await run([process.execPath, path.join(import.meta.dir, "endpoint-path.ts")], { env });

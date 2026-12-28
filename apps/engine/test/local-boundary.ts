@@ -11,6 +11,7 @@ import {
   fail,
   isolatedEnvironment,
   july,
+  listenersOf,
   onFinish,
   open,
   type Outcome,
@@ -35,22 +36,6 @@ await script(async () => {
   const onRunner = process.env.GITHUB_ACTIONS === "true";
 
   const discover = requestLines(["server/discover"]);
-
-  const tcpListeners: { readonly [S in System]: (pid: number) => Promise<string[]> } = {
-    darwin: async (pid) => (await run(["lsof", "-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"])).stdout.split("\n").filter((line) => line.startsWith("n")),
-    linux: async (pid) => (await run(["ss", "-Hltnp"])).stdout.split("\n").filter((line) => line.includes(`pid=${pid},`)),
-    win32: async (pid) => {
-      const netstat = await run(["netstat.exe", "-ano"]);
-      if (netstat.exitCode !== 0) throw new Error(`netstat exited with ${netstat.exitCode}: ${netstat.stderr}`);
-      return netstat.stdout
-        .split("\n")
-        .map((line) => line.trim().split(/\s+/))
-        .filter(([protocol, , , state, owner]) => protocol === "TCP" && state === "LISTENING" && owner === String(pid))
-        .map((fields) => fields.join(" "));
-    },
-  };
-
-  const listenersOf = (pid: number) => tcpListeners[system](pid);
 
   const status = async (env: Environment, cwd: string) => {
     const client = await within(july.connect({ command: engine, env, cwd }), 10_000, "The connection");

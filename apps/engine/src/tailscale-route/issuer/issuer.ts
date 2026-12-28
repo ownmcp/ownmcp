@@ -31,6 +31,7 @@ export type Issuer = {
   readonly codes: Codes;
   readonly answers: KeptAnswers;
   readonly bind: (binding: rows.OwnerBinding) => Effect.Effect<boolean, IssuerUnavailable>;
+  readonly checked: (binding: rows.OwnerBinding) => Effect.Effect<void, IssuerUnavailable>;
   readonly registered: Effect.Effect<ReadonlyArray<rows.Registered>, IssuerUnavailable>;
   readonly find: (registration: Registration) => Changed;
   readonly held: (registration: Registration) => Option.Option<rows.Registered>;
@@ -209,19 +210,20 @@ export const makeIssuer = (place: IssuerPlace, services: BuiltServices): Effect.
 
     const onEnd: Issuer["onEnd"] = (listener) => Effect.acquireRelease(Effect.sync(() => void listeners.add(listener)), () => Effect.sync(() => void listeners.delete(listener)));
 
+    const boundTo = (binding: rows.OwnerBinding) =>
+      Effect.suspend(() => {
+        isCompared &&= Equal.equals(owner, binding);
+        owner = binding;
+        return Effect.onError(Effect.flatMap(store, compared), () => endedUnlessCompared);
+      });
+
     const issuer: Issuer = {
       codes: makeCodes(),
       answers: yield* keptAnswers({ onEnd }),
       provisioned: alone(Effect.asVoid(Effect.andThen(provisionedOnce, open))),
       onEnd,
-      bind: (binding) =>
-        alone(
-          Effect.suspend(() => {
-            isCompared &&= Equal.equals(owner, binding);
-            owner = binding;
-            return Effect.onError(Effect.flatMap(store, compared), () => endedUnlessCompared);
-          }),
-        ),
+      bind: (binding) => alone(boundTo(binding)),
+      checked: (binding) => alone(Effect.asVoid(Effect.andThen(Effect.andThen(provisionedOnce, boundTo(binding)), Effect.flatMap(store, reread)))),
       registered: Effect.map(current, ({ registered }) => [...registered.values()]),
       find: (registration) => Effect.map(current, (held) => heldIn(held, registration)),
       held: (registration) => (memory === undefined || !isCompared ? Option.none() : heldIn(memory, registration)),

@@ -24,7 +24,8 @@
     "./result": "./result.ts",
     "./schedule": "./schedule.ts",
     "./settings": "./settings.ts",
-    "./storage": "./storage.ts"
+    "./storage": "./storage.ts",
+    "./tailscale": "./tailscale.ts"
   },
   "dependencies": {
     "effect": "4.2.0"

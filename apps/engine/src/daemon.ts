@@ -484,7 +484,7 @@ const routing = <R>(stopping: Deferred.Deferred<void>, frontOf: RegistryOptions[
         if (yield* Deferred.isDone(stopping)) yield* listener.refuse;
         return listener;
       });
-    const driven = Effect.catchCause(limitedConnection(Effect.scoped(driver(open))), (cause) =>
+    const driven = Effect.catchCause(limitedConnection(Effect.scoped(Effect.provideService(driver(open), Stopping, Deferred.await(stopping)))), (cause) =>
       Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logError(`The private network route is closed after a failure, and the other assistants go on: ${classOf(Cause.squash(cause))}`),
     );
     const running = yield* Effect.forkDetach(driven);

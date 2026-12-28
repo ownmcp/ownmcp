@@ -7,6 +7,8 @@ export type Owner = Omit<OwnerBinding, "resource">;
 
 export class RouteOwner extends Context.Service<RouteOwner, Owner>()("ownmcp/engine/RouteOwner") {}
 
+export const RouteInstance = Context.Reference<string | undefined>("ownmcp/engine/RouteInstance", { defaultValue: () => undefined });
+
 export const bindingOf = (owner: Owner): OwnerBinding => {
   const issuer = new URL(owner.issuer).origin;
   return { ...owner, issuer, resource: `${issuer}${mcpPath}` };

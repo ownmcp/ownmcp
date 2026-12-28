@@ -51,7 +51,9 @@ import { recipe } from "./recipe.ts";
 import { layerRecipes, type RecipeSource } from "./recipes.ts";
 import { followRegistry, layerRegistryRecipes } from "./registry.ts";
 import { stdio } from "./shim.ts";
-import { layerIssuer } from "./tailscale-route/issuer/issuer.ts";
+import { type IssuerStore, layerIssuer } from "./tailscale-route/issuer/issuer.ts";
+import { serveDriver } from "./tailscale-route/serve/driver.ts";
+import { layerRouteSwitch, type RouteDriven } from "./tailscale-route/serve/switch.ts";
 import { ShellControl, SupervisorChannel, supervisorChannel } from "./supervised.ts";
 import { system } from "./system.ts";
 import { escapingConsole } from "./terminal.ts";
@@ -154,7 +156,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
 
 export const platformOf = (place: MirrorPlace, installation: OwnInstallation, enrolment: Enrolment, follow: RecipeFollower = followRegistry) =>
   Layer.mergeAll(layerActions, layerPlatformDispatcher, layerNeeds).pipe(
-    Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json"))), Layer.provideMerge(layerIssuer(place))), layerDeviceActivity(path.join(place.installation, "activity.json")), Layer.provideMerge(Layer.merge(layerAccountData, layerRecipeChanges(follow)), layerConnects))),
+    Layer.provideMerge(Layer.mergeAll(layerRegistrations.pipe(Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json"))), Layer.provideMerge(layerIssuer(place))), layerDeviceActivity(path.join(place.installation, "activity.json")), layerRouteSwitch(path.join(place.installation, "tailscale-route.json")), Layer.provideMerge(Layer.merge(layerAccountData, layerRecipeChanges(follow)), layerConnects))),
     Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation, installation))),
     Layer.provideMerge(layerAccountTurns),
     Layer.provideMerge(Layer.provideMerge(enrolment, Layer.merge(layerPlatform(place), layerCandidates))),
@@ -164,10 +166,10 @@ export const platformOf = (place: MirrorPlace, installation: OwnInstallation, en
 export const fencedDaemon = (
   toolbox: ProductToolbox,
   place: MirrorPlace,
-  options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment; readonly recipes?: RecipeSource; readonly follow?: RecipeFollower; readonly route?: RouteDriver } = {},
+  options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment; readonly recipes?: RecipeSource; readonly follow?: RecipeFollower; readonly route?: RouteDriver<IssuerStore | RouteDriven> } = {},
 ) =>
   Effect.flatMap(heldInstallation(place.installation), (installation) =>
-    daemonWith(withPlatformTools(toolbox), installation, options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, installation, options.enrolment ?? registered(place.installation, options.recipes), options.follow), options.route),
+    daemonWith(withPlatformTools(toolbox), installation, options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, installation, options.enrolment ?? registered(place.installation, options.recipes), options.follow), options.route ?? serveDriver),
   ).pipe(Effect.provide(options.daemonLayer ?? Layer.empty));
 
 const probeOver = (toolbox: ProductToolbox, daemonLayer: Layer.Layer<never>) => {
