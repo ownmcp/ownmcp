@@ -22,9 +22,9 @@ export type HeldOperation = WriteOperation | "compose" | "held" | "alternate" | 
 
 export const counters = ["counter-one", "counter-two"] as const;
 
-export type Counter = (typeof counters)[number];
+export type Counter = (typeof counters)[number] | "saved" | "noted" | "pressed";
 
-export type Operation = WriteOperation | "page" | "session" | "conversations" | "conversation" | "search" | "messages" | "compose" | "receipt" | "limited" | "redirect" | "probe" | "alternate" | "worker" | "stream" | "held" | "download" | "status" | "stations" | "seen" | "typing" | "batch" | "large" | Counter;
+export type Operation = WriteOperation | "page" | "session" | "conversations" | "conversation" | "search" | "messages" | "compose" | "receipt" | "limited" | "redirect" | "probe" | "alternate" | "worker" | "stream" | "held" | "download" | "status" | "stations" | "seen" | "typing" | "batch" | "large" | "controls" | Counter;
 
 export type StreamEnds = { readonly cancelled: number; readonly completed: number };
 
