@@ -30,7 +30,7 @@ export const issueBody = (found: readonly string[]) =>
     ...found.slice(0, shownDifferences).map((text) => `- ${text}`),
     ...(found.length > shownDifferences ? [`- ${found.length - shownDifferences} more`] : []),
     "",
-    "The workflows hold the keys of the registry and show what a release changes. Approve no release before the reason is known.",
+    "The workflows hold the keys of the registry and show what a release changes. Start no release before the reason is known.",
     "",
   ].join("\n");
 

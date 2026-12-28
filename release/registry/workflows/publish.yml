@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      commit:
+        description: The commit whose summary you read. Without it, the run builds and signs nothing.
+        required: false
 
 permissions:
   contents: read
@@ -27,7 +31,6 @@ jobs:
     outputs:
       sha256: ${{ steps.candidate.outputs.sha256 }}
       base: ${{ steps.candidate.outputs.base }}
-      news: ${{ steps.state.outputs.news }}
     steps:
       - name: Check out the change and the reviewed state before it
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,7 +95,7 @@ jobs:
           git -C registry worktree add --quiet --detach ../reviewed HEAD^1
           bun ownmcp/release/registry/state.ts newest served "$ADDRESS" registry/roots "$FIRST_ROOT" served.json | tee -a "$GITHUB_OUTPUT"
           bun ownmcp/release/registry/candidate.ts registry reviewed served.json "$AGAINST" candidate | tee -a "$GITHUB_OUTPUT"
-          cat candidate/summary.md >> "$GITHUB_STEP_SUMMARY"
+          { echo "Commit $(git -C registry rev-parse HEAD)"; echo; cat candidate/summary.md; } >> "$GITHUB_STEP_SUMMARY"
           if [ "$(wc -c < "$GITHUB_STEP_SUMMARY")" -gt 1000000 ]; then
             echo "::error::This summary has more than 1,000,000 bytes. GitHub drops a summary above 1 MiB."
             exit 1
@@ -114,22 +117,27 @@ jobs:
             echo "::error::This summary has more than 1,000,000 bytes. GitHub drops a summary above 1 MiB."
             exit 1
           fi
-      - name: Compare the candidate with the served tree
-        id: state
-        run: bun ownmcp/release/registry/state.ts news served "$ADDRESS" registry/roots "$FIRST_ROOT" candidate/recipes.json | tee -a "$GITHUB_OUTPUT"
+      - name: Show whether a release would change the served tree
+        run: bun ownmcp/release/registry/state.ts news served "$ADDRESS" registry/roots "$FIRST_ROOT" candidate/recipes.json | tee -a "$GITHUB_STEP_SUMMARY"
 
   sign:
     name: sign
     needs: build
-    if: github.ref == 'refs/heads/main' && (needs.build.outputs.news == 'true' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.commit != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: registry-publish
     permissions:
       contents: write
-    outputs:
-      state: ${{ steps.push.outputs.state }}
     steps:
+      - name: Refuse a commit whose summary nobody read
+        env:
+          READ: ${{ inputs.commit }}
+        run: |
+          if [ "$READ" != "$GITHUB_SHA" ]; then
+            echo "::error::The input names another commit than $GITHUB_SHA. Read the summary of $GITHUB_SHA, then start publish.yml with it."
+            exit 1
+          fi
       - name: Check out the reviewed commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,7 +147,7 @@ jobs:
         run: |
           newest=$(git -C registry ls-remote origin refs/heads/main | cut -f1)
           if [ "$newest" != "$GITHUB_SHA" ]; then
-            echo "::error::main has a newer commit than this run. Approve the newest run of publish.yml, or start it by hand."
+            echo "::error::main has a newer commit than this run. Start publish.yml again."
             exit 1
           fi
       - name: Check out the served tree
@@ -159,60 +167,40 @@ jobs:
         with:
           bun-version: 1.4.5
           no-cache: true
-      - name: Compare the newest signed state with the one that the build compared with
-        id: newest
+      - name: Refuse a release when another one was served since the build
         env:
           BASE: ${{ needs.build.outputs.base }}
         run: |
           now=$(bun --no-install ownmcp/release/registry/state.ts newest served "$ADDRESS" registry/roots "$FIRST_ROOT")
-          if [ "$now" = "base=$BASE" ]; then state=current; else state=stale; fi
-          echo "state=$state" | tee -a "$GITHUB_OUTPUT"
+          if [ "$now" != "base=$BASE" ]; then
+            echo "::error::Another release was served first. Start publish.yml again."
+            exit 1
+          fi
       - name: Build recipes.json again and sign it when its hash is the one of the build
-        id: sign
-        if: steps.newest.outputs.state == 'current'
         env:
           SHA256: ${{ needs.build.outputs.sha256 }}
           REGISTRY_RECIPES_KEY: ${{ secrets.REGISTRY_RECIPES_KEY }}
           REGISTRY_FRESHNESS_KEY: ${{ secrets.REGISTRY_FRESHNESS_KEY }}
-        run: bun --no-install ownmcp/release/registry/sign.ts release served registry "$SHA256" | tee -a "$GITHUB_OUTPUT"
+        run: bun --no-install ownmcp/release/registry/sign.ts release served registry "$SHA256"
       - name: Push the signed tree
-        id: push
         env:
-          SIGNED: ${{ steps.sign.outputs.state }}
           MESSAGE: "release: Serve ${{ needs.build.outputs.sha256 }}"
           GH_TOKEN: ${{ github.token }}
         run: |
-          state=stale
-          if [ "$SIGNED" = signed ]; then
-            git -C served add --all --force
-            git -C served -c user.name=registry -c user.email=registry@users.noreply.github.com commit --quiet --message "$MESSAGE"
-            if git -C served -c credential.helper= -c credential.helper='!gh auth git-credential' push origin HEAD:refs/heads/served; then
-              state=served
-            elif [ "$(git -C served ls-remote origin refs/heads/served | cut -f1)" = "$(git -C served rev-parse HEAD^)" ]; then
+          git -C served add --all --force
+          git -C served -c user.name=registry -c user.email=registry@users.noreply.github.com commit --quiet --message "$MESSAGE"
+          if ! git -C served -c credential.helper= -c credential.helper='!gh auth git-credential' push origin HEAD:refs/heads/served; then
+            if [ "$(git -C served ls-remote origin refs/heads/served | cut -f1)" = "$(git -C served rev-parse HEAD^)" ]; then
               echo "::error::The push was refused, although nothing else was served since the build."
-              exit 1
+            else
+              echo "::error::Another release was served first. Start publish.yml again."
             fi
+            exit 1
           fi
-          echo "state=$state" | tee -a "$GITHUB_OUTPUT"
-
-  again:
-    name: build again
-    needs: sign
-    if: needs.sign.outputs.state == 'stale'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - name: Start a new build on the state that was served first
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref main
 
   deploy:
     name: deploy
     needs: sign
-    if: needs.sign.outputs.state == 'served'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:

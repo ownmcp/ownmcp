@@ -5,8 +5,9 @@ import path from "node:path";
 import { $ } from "bun";
 
 type Step = { readonly name?: string; readonly if?: string; readonly uses?: string; readonly run?: string; readonly env?: Readonly<Record<string, string>>; readonly with?: Readonly<Record<string, unknown>> };
-type Job = { readonly environment?: string; readonly if?: string; readonly permissions?: Readonly<Record<string, string>>; readonly steps: readonly Step[] };
-type Workflow = { readonly on: unknown; readonly env: Readonly<Record<string, string>>; readonly permissions: Readonly<Record<string, string>>; readonly jobs: Readonly<Record<string, Job>> };
+type Permissions = "read-all" | "write-all" | Readonly<Record<string, string>>;
+type Job = { readonly environment?: string; readonly if?: string; readonly needs?: string | readonly string[]; readonly permissions?: Permissions; readonly steps: readonly Step[] };
+type Workflow = { readonly on: unknown; readonly env: Readonly<Record<string, string>>; readonly permissions: Permissions; readonly jobs: Readonly<Record<string, Job>> };
 
 const directory = path.join(import.meta.dir, "workflows");
 const names = (await readdir(directory)).toSorted();
@@ -18,7 +19,7 @@ const eventsOf = ({ on }: Workflow) => (typeof on === "string" ? [on] : Object.k
 describe("the keys of the registry", () => {
   const holders = jobs.filter(({ job }) => holdsKey(job));
 
-  test("reach one job of the approved environment and one of the daily renewal", () => {
+  test("reach one job of the release environment and one of the daily renewal", () => {
     expect(jobs.filter(({ job }) => job.environment !== undefined && job.environment !== "github-pages").map(({ place, job }) => [place, job.environment])).toEqual([
       ["publish.yml sign", "registry-publish"],
       ["refresh.yml renew", "registry-refresh"],
@@ -33,7 +34,6 @@ describe("the keys of the registry", () => {
       ["bun", "--no-install", "ownmcp/release/registry/sign.ts", "release"],
       ["bun", "--no-install", "ownmcp/release/registry/sign.ts", "renew"],
     ]);
-    expect(workflows.get("publish.yml")?.jobs.sign?.steps.filter(holdsKey).map((step) => step.if)).toEqual(["steps.newest.outputs.state == 'current'"]);
     expect(steps.flatMap(({ run = "" }) => run.match(/\b(?:bun (?:install|add|x)|bunx|npm|npx|cargo|pip|curl|wget)\b/gu) ?? [])).toEqual([]);
     expect(jobs.find(({ place }) => place === "refresh.yml renew")?.job.steps.flatMap(({ run }) => run?.match(/registry\/(?:sign|site|root|state)\.ts [\w-]+/gu) ?? [])).toEqual(["registry/state.ts check-renew", "registry/sign.ts renew"]);
     expect(holders.filter(({ job }) => !job.if?.startsWith("github.ref == 'refs/heads/main'")).map(({ place }) => place)).toEqual([]);
@@ -91,7 +91,6 @@ test("each action has a full commit, each workflow the same tools, and only the 
   const pages = { contents: "read", pages: "write", "id-token": "write" };
   expect(jobs.flatMap(({ place, job }) => (job.permissions === undefined ? [] : [[place, job.permissions]]))).toEqual([
     ["publish.yml sign", { contents: "write" }],
-    ["publish.yml again", { actions: "write" }],
     ["publish.yml deploy", pages],
     ["refresh.yml renew", { contents: "write" }],
     ["refresh.yml deploy", pages],
@@ -114,12 +113,11 @@ const pushes = async () => {
   await $`git -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m start && git push -q origin HEAD:served`.cwd(path.join(folder, "seed")).env(env);
   const sign = workflows.get("publish.yml")?.jobs.sign;
   const run = sign?.steps.find(({ name }) => name === "Push the signed tree")?.run ?? "";
-  const release = async (name: string, signed: string) => {
+  const release = async (name: string) => {
     const place = path.join(folder, name);
     await writeFile(path.join(place, "served", "file"), name);
-    const output = path.join(place, "output");
-    const { exitCode } = await $`bash -eo pipefail -c ${run}`.cwd(place).env({ ...env, SIGNED: signed, MESSAGE: name, GH_TOKEN: "none", GITHUB_OUTPUT: output }).quiet().nothrow();
-    return { exitCode, output: await Bun.file(output).text() };
+    const { exitCode, stdout } = await $`bash -eo pipefail -c ${run}`.cwd(place).env({ ...env, MESSAGE: name, GH_TOKEN: "none" }).quiet().nothrow();
+    return { exitCode, said: stdout.toString().split("\n").filter((line) => line.startsWith("::error::")) };
   };
   const clone = (name: string) => $`mkdir ${name} && git clone -q ${remote} ${name}/served`.cwd(folder).env(env).quiet();
   return { folder, remote, env, release, clone };
@@ -178,27 +176,43 @@ test("a release serves every file, also one that a .gitignore in the served tree
   const { folder, remote, env, release, clone } = await pushes();
   await clone("one");
   await writeFile(path.join(folder, "one", "served", ".gitignore"), "file\n");
-  const { exitCode } = await release("one", "signed");
+  const { exitCode } = await release("one");
   expect({ exitCode, files: (await $`git ls-tree --name-only served`.cwd(remote).env(env).text()).trim().split("\n") }).toEqual({ exitCode: 0, files: [".gitignore", "file"] });
 });
 
-test("the second of two releases from one state is refused, builds again and leaves the first one served", async () => {
+test("the second of two releases from one state ends red, names publish.yml as the next step and leaves the first one served", async () => {
   const { remote, env, release, clone } = await pushes();
-  for (const name of ["one", "two", "three"]) await clone(name);
-  const seen = [await release("one", "signed"), await release("two", "signed"), await release("three", "stale")];
+  for (const name of ["one", "two"]) await clone(name);
+  const seen = [await release("one"), await release("two")];
   const log = (await $`git log --format=%s served`.cwd(remote).env(env).text()).trim().split("\n");
   expect({ seen, log }).toEqual({
     seen: [
-      { exitCode: 0, output: "state=served\n" },
-      { exitCode: 0, output: "state=stale\n" },
-      { exitCode: 0, output: "state=stale\n" },
+      { exitCode: 0, said: [] },
+      { exitCode: 1, said: ["::error::Another release was served first. Start publish.yml again."] },
     ],
     log: ["one", "start"],
   });
   await writeFile(path.join(remote, "hooks", "update"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  await clone("four");
-  expect((await release("four", "signed").catch(() => ({ exitCode: 1 }))).exitCode).toBe(1);
-  expect([workflows.get("publish.yml")?.jobs.again?.if, workflows.get("publish.yml")?.jobs.deploy?.if]).toEqual(["needs.sign.outputs.state == 'stale'", "needs.sign.outputs.state == 'served'"]);
+  await clone("three");
+  expect(await release("three")).toEqual({ exitCode: 1, said: ["::error::The push was refused, although nothing else was served since the build."] });
+});
+
+test("a release is signed on a start by hand alone and only on main, and is deployed only after it was signed", () => {
+  const publish = workflows.get("publish.yml")?.jobs;
+  expect([publish?.sign?.if, publish?.deploy?.needs, publish?.deploy?.if]).toEqual(["github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.commit != ''", "sign", undefined]);
+});
+
+test("a release is signed only when the start names the commit of its own build", async () => {
+  const [first, ...rest] = workflows.get("publish.yml")?.jobs.sign?.steps ?? [];
+  const [own, other] = ["a".repeat(40), "b".repeat(40)];
+  const signs = async (read: string) => (await $`bash -eo pipefail -c ${first?.run ?? "exit 9"}`.env({ ...process.env, GITHUB_SHA: own, READ: read }).quiet().nothrow()).exitCode;
+  expect([await signs(own), await signs(other), await signs(own.slice(0, 10)), await signs("")]).toEqual([0, 1, 1, 1]);
+  expect([first?.env, rest.filter(({ env }) => JSON.stringify(env ?? {}).includes("inputs.")), jobs.flatMap(({ job }) => job.steps.filter(({ run }) => run?.includes("${{") === true))]).toEqual([{ READ: "${{ inputs.commit }}" }, [], []]);
+});
+
+test("no workflow can start another one", () => {
+  const given = [...workflows].flatMap(([file, { permissions, jobs }]) => [permissions, ...Object.values(jobs).map((job) => job.permissions)].map((held) => [file, held] as const));
+  expect(given.filter(([, held]) => held === "write-all" || (typeof held === "object" && held["actions"] === "write"))).toEqual([]);
 });
 
 test("the check, the build and the renewal stop before the tools run when a workflow names other tools or main does not hold them", async () => {

@@ -4,7 +4,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { canonical, type Json, sha256, signed } from "../tuf/metadata.ts";
-import { onlineKey, type Pair, type Ring, ringOf, rootOf, writeRoots, writeSource } from "./keys.fixture.ts";
+import { newKey, type Pair, type Ring, ringOf, rootOf, writeRoots, writeSource } from "./keys.fixture.ts";
 import { expiring, release, renew } from "./sign.ts";
 import { servedIn } from "./site.ts";
 
@@ -24,7 +24,7 @@ const registry = async (ring: Ring = ringOf()) => {
   const folder = await mkdtemp(path.join(tmpdir(), "ownmcp-registry-"));
   folders.push(folder);
   const [tree, roots] = [path.join(folder, "served"), path.join(folder, "roots")];
-  const first = rootOf(1, ring, [ring.root[0], ring.root[2]], now);
+  const first = rootOf(1, ring, now);
   await writeRoots(roots, [first]);
   const publish = async (text: string, { at = now, keys = ring, hash }: { readonly at?: number; readonly keys?: Pick<Ring, "recipes" | "freshness">; readonly hash?: string } = {}) => {
     const recipes = await writeSource(folder, text);
@@ -80,7 +80,7 @@ describe("a release", () => {
 
   test("refuses a key that the newest root does not name, and an expired root", async () => {
     const { publish, tree, ring } = await registry();
-    const foreign = onlineKey();
+    const foreign = newKey();
     const seen = [
       await refusalOf(publish("one", { keys: { recipes: foreign, freshness: ring.freshness } })),
       await refusalOf(publish("one", { keys: { recipes: ring.recipes, freshness: foreign } })),
@@ -92,8 +92,8 @@ describe("a release", () => {
   test("goes on under a new root with other online keys and refuses the replaced ones", async () => {
     const { tree, roots, ring, first, publish } = await registry();
     await publish("one");
-    const next: Ring = { ...ring, recipes: onlineKey(), freshness: onlineKey() };
-    await writeRoots(roots, [first, rootOf(2, next, [ring.root[0], ring.root[1]], now, first)]);
+    const next: Ring = { ...ring, recipes: newKey(), freshness: newKey() };
+    await writeRoots(roots, [first, rootOf(2, next, now)]);
     const refused = await refusalOf(publish("one"));
     await publish("one", { keys: next, at: now + 1000 });
     expect({ refused, versions: await versionsIn(tree), roots: (await filesIn(tree)).filter((name) => name.endsWith("root.json")) }).toEqual({ refused: "The root 2 does not name this key for targets.", versions: [versionAfter(1), versionAfter(1), versionAfter(1)], roots: ["1.root.json", "2.root.json"] });
@@ -101,7 +101,7 @@ describe("a release", () => {
 
   test("serves the older roots too when the first release has a later one", async () => {
     const { tree, roots, ring, first, publish } = await registry();
-    await writeRoots(roots, [first, rootOf(2, ring, [ring.root[0], ring.root[1]], now, first)]);
+    await writeRoots(roots, [first, rootOf(2, ring, now)]);
     await publish("one");
     expect((await filesIn(tree)).filter((name) => name.endsWith("root.json"))).toEqual(["1.root.json", "2.root.json"]);
   });
@@ -109,16 +109,16 @@ describe("a release", () => {
   test("refuses a root that the keys of the root before it did not sign", async () => {
     const { roots, first, publish, tree } = await registry();
     const foreign = ringOf();
-    await writeRoots(roots, [first, rootOf(1, foreign, [foreign.root[0], foreign.root[1]], now).replace('"version": 1', '"version": 2')]);
+    await writeRoots(roots, [first, rootOf(2, foreign, now)]);
     expect({ refused: (await refusalOf(publish("one", { keys: foreign }))) !== "", files: await filesIn(tree) }).toEqual({ refused: true, files: [] });
   });
 
   test("goes on after a stolen key that signed the highest version, once a new root replaces the key", async () => {
     const { tree, roots, ring, first, publish } = await registry();
     await publish("one", { at: now + 300 * day });
-    const next: Ring = { ...ring, recipes: onlineKey(), freshness: onlineKey() };
+    const next: Ring = { ...ring, recipes: newKey(), freshness: newKey() };
     const blocked = await refusalOf(publish("two", { at: now + day }));
-    await writeRoots(roots, [first, rootOf(2, next, [ring.root[0], ring.root[1]], now, first)]);
+    await writeRoots(roots, [first, rootOf(2, next, now)]);
     await publish("two", { keys: next, at: now + day });
     expect({ blocked: blocked !== "", versions: await versionsIn(tree), files: (await filesIn(tree)).filter((name) => name.endsWith(".targets.json")) }).toEqual({ blocked: true, versions: [versionAfter(86_400), versionAfter(86_400), versionAfter(86_400)], files: [`${versionAfter(86_400)}.targets.json`] });
   });
@@ -189,7 +189,7 @@ describe("the daily renewal", () => {
   });
 
   test("signs for no tree that a release did not sign as a whole", async () => {
-    const { folder, tree, ring, first, publish } = await registry();
+    const { folder, tree, ring, publish } = await registry();
     await publish("one");
     const whole = path.join(folder, "whole");
     await cp(tree, whole, { recursive: true });
@@ -208,7 +208,6 @@ describe("the daily renewal", () => {
       await cp(whole, tree, { recursive: true });
       return refusal;
     };
-    const foreign = ringOf();
     const seen = {
       snapshot: await attempt(() => edit(snapshot, "2028", "2029")),
       snapshotAndTimestamp: await attempt(async () => {
@@ -233,8 +232,8 @@ describe("the daily renewal", () => {
       notFound: await attempt(() => writeFile(path.join(tree, "404.html"), "foreign")),
       recipes: await attempt(() => writeFile(recipes, "foreign")),
       absent: await attempt(() => rm(recipes)),
-      root: await attempt(() => writeFile(path.join(tree, "1", "metadata", "1.root.json"), rootOf(1, { ...foreign, recipes: ring.recipes, freshness: ring.freshness }, [foreign.root[0], foreign.root[1]], now))),
-      unreviewedRoot: await attempt(() => writeFile(path.join(tree, "1", "metadata", "2.root.json"), rootOf(2, ring, [ring.root[0], ring.root[1]], now, first))),
+      root: await attempt(() => writeFile(path.join(tree, "1", "metadata", "1.root.json"), rootOf(1, { ...ring, root: newKey() }, now))),
+      unreviewedRoot: await attempt(() => writeFile(path.join(tree, "1", "metadata", "2.root.json"), rootOf(2, ring, now))),
       untouched: await attempt(() => Promise.resolve()),
     };
     expect(seen).toEqual({ snapshot: unsigned, snapshotAndTimestamp: unsigned, timestamp: unsigned, targets: unsigned, otherSnapshot: unsigned, secondBody: unsigned, foreignField: unsigned, foreignSignature: unsigned, foreignFile: unsigned, unnamedFile: unsigned, folder: unsigned, nestedFile: unsigned, notFound: unsigned, recipes: unsigned, absent: unsigned, root: unsigned, unreviewedRoot: unsigned, untouched: "" });
