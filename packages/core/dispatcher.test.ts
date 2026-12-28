@@ -3677,32 +3677,26 @@ describe("the author chain", () => {
     });
   });
 
-  test("an action that its caller interrupts or that outlasts its 60 s is uncertain and never sent again", async () => {
-    const observed = await inChain(({ chain, id }) =>
-      Effect.gen(function* () {
-        const started = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
-        const runner = makeRunner((sent) => Effect.andThen(Deferred.succeed(started[sent - 1] ?? started[0]!, undefined), Effect.never));
-        const cut = yield* Effect.forkChild(runner.act(chain, click(id, id)));
-        yield* Deferred.await(started[0]!);
-        yield* Fiber.interrupt(cut);
-        const first = yield* runner.act(chain, click(id, id));
-        const slow = yield* Effect.forkChild(runner.act(chain, click(id, receiptIn(first))));
-        yield* Deferred.await(started[1]!);
-        yield* advance(ceilings.timeMs + 1);
-        const second = yield* Fiber.join(slow);
-        const repeat = yield* runner.act(chain, click(id, receiptIn(first)));
-        return { answers: [first, second, repeat].map((answer) => ("receipt" in answer ? [answer._tag, answer.receipt.attempt] : answer)), sends: runner.sends() };
-      }),
-    );
-    expect(observed).toEqual({
-      answers: [
-        ["Recorded", uncertain],
-        ["Won", uncertain],
-        ["Recorded", uncertain],
-      ],
-      sends: 2,
+  for (const [name, cut] of [
+    ["its caller interrupts", (running: Fiber.Fiber<unknown, unknown>) => Fiber.interrupt(running)],
+    ["outlasts its 60 s", () => advance(ceilings.timeMs + 1)],
+  ] as const)
+    test(`an action that ${name} is uncertain, never sent again and frees the next position`, async () => {
+      const observed = await inChain(({ chain, id }) =>
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<void>();
+          const runner = makeRunner((sent) => (sent === 1 ? Effect.andThen(Deferred.succeed(started, undefined), Effect.never) : Effect.succeed(committed(sent))));
+          const running = yield* Effect.forkChild(runner.act(chain, click(id, id)));
+          yield* Deferred.await(started);
+          yield* cut(running);
+          const ended = yield* Fiber.await(running);
+          const repeat = yield* runner.act(chain, click(id, id));
+          const sent = runner.sends();
+          return { ended: Exit.isSuccess(ended) ? ended.value._tag : "cut", repeat: "receipt" in repeat ? [repeat._tag, repeat.receipt.attempt] : repeat, sent, next: (yield* runner.act(chain, click(id, receiptIn(repeat))))._tag };
+        }),
+      );
+      expect(observed).toEqual({ ended: name === "outlasts its 60 s" ? "Won" : "cut", repeat: ["Recorded", uncertain], sent: 1, next: "Won" });
     });
-  });
 
   test("the first end of a capture stays, and one from another account changes nothing", async () => {
     const observed = await scratch((file) =>
