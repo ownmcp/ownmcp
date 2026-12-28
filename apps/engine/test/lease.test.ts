@@ -242,4 +242,19 @@ describe("the Chrome lease while a Chrome process of a recorded profile exits", 
     const elapsed = performance.now() - started;
     expect({ pastOneSecond: elapsed >= 2_000, withinDeadline: elapsed < 25_000, record: existsSync(layout.record) }).toEqual({ pastOneSecond: true, withinDeadline: true, record: false });
   }, 60_000);
+
+  test("K3: recovers the leftover of b although the processes of a take 2 s to end", async () => {
+    const data = scratch("lease-slow-neighbour");
+    const holders = ["a", "b"].map((account, index) => {
+      const { profile } = accountLayout(data, account);
+      const pid = 2_147_483_600 + index;
+      return { pid, name: undefined, owner: undefined, parent: 1, group: pid, created: "1", zombie: false, args: ["chrome", `--user-data-dir=${profile}`] } satisfies Row;
+    });
+    const layouts = ["a", "b"].map((account) => accountLayout(data, account));
+    for (const [index, layout] of layouts.entries()) await Effect.runPromise(writeRecord(layout, { pid: 2_147_483_600 + index, created: "1", profile: layout.profile }));
+    const started = performance.now();
+    const table = Effect.sync((): ReadonlyArray<Row> => (performance.now() - started < 2_000 ? holders : []));
+    await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(services)))));
+    expect(layouts.map((layout) => existsSync(layout.record))).toEqual([false, false]);
+  }, 60_000);
 });

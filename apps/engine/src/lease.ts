@@ -332,7 +332,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       let latest: Option.Option<Effect.Success<ProcessTable>> = Option.none();
       const listed = Effect.tap(table, (rows) => Effect.sync(() => (latest = Option.some(rows))));
       const rows = yield* Effect.cached(settledRows(process.platform, recorded.map(([layout]) => layout), recoverWithin, listed));
-      for (const [layout, name] of recorded) yield* recovered(layout, name, rows, listed, deadline);
+      yield* Effect.forEach(recorded, ([layout, name]) => recovered(layout, name, rows, listed, deadline), { concurrency: "unbounded", discard: true });
       const lastListed = Effect.flatMap(Clock.currentTimeMillis, (now) => Option.match(latest, { onNone: () => settledRows(process.platform, [], Duration.millis(Math.max(0, deadline - now)), listed), onSome: Effect.succeed }));
       if (process.platform === "linux")
         for (const layout of accounts) yield* Effect.catch(clearDisplay(layout, lastListed), ({ setup, detail }) => Effect.logWarning(`display of ${ownerOf(layout.account)} not recovered: ${setup}, ${withoutFolder(detail)}`));
