@@ -68,15 +68,25 @@ const sha256Of = (value: Json) => Effect.flatMap(Digest.Digest, (digest) => dige
 
 const expectationOf = ({ expect, then = [] }: ReplayCase): Json => [expect, ...then.map((call) => call.expect)];
 
-export const checkClaims = (recipe: CompiledRecipe, cases: ReadonlyArray<ReplayCase>, { entries }: Claims, now: number) =>
+export interface HeldCase {
+  readonly value: Json;
+  readonly expectation: Json;
+  readonly passed: boolean;
+}
+
+export interface ClaimScope {
+  readonly owner: string;
+  readonly command: string;
+  readonly revisions?: ReadonlyMap<string, string>;
+}
+
+export const judgeClaims = (cases: ReadonlyMap<string, HeldCase>, { entries }: Claims, now: number, { owner, command, revisions = new Map() }: ClaimScope) =>
   Effect.gen(function* () {
-    const verdicts = yield* runCases(recipe, cases);
     const held = new Map(
-      yield* Effect.forEach(cases, (replayCase, index) =>
+      yield* Effect.forEach(cases, ([name, { value, expectation, passed }]) =>
         Effect.gen(function* () {
-          const [caseSha256, expectationSha256] = [yield* sha256Of(replayCase), yield* sha256Of(expectationOf(replayCase))];
-          const name: string = `${replayCase.tool}/${replayCase.id}`;
-          return [name, { caseSha256, expectationSha256, passed: verdicts[index]?.passed === true }] as const;
+          const [caseSha256, expectationSha256] = [yield* sha256Of(value), yield* sha256Of(expectation)];
+          return [name, { caseSha256, expectationSha256, passed }] as const;
         }),
       ),
     );
@@ -84,16 +94,27 @@ export const checkClaims = (recipe: CompiledRecipe, cases: ReadonlyArray<ReplayC
       const found = held.get(entry.case);
       const reasons =
         found === undefined
-          ? [`the recipe has no case ${entry.case}`]
+          ? [`the ${owner} has no case ${entry.case}`]
           : [
               ...(found.caseSha256 === entry.caseSha256 ? [] : [`the case has the SHA-256 ${found.caseSha256}`]),
               ...(found.expectationSha256 === entry.expectation.sha256 ? [] : [`the expectation has the SHA-256 ${found.expectationSha256}`]),
-              ...(found.passed ? [] : ["the case fails in recipe test"]),
+              ...(found.passed ? [] : [`the case fails in ${command}`]),
             ];
+      const moved = entry.assertions.flatMap(({ provider, sourceRevision }) => {
+        const revision = revisions.get(provider);
+        return revision === undefined || revision === sourceRevision ? [] : [`the entry was read at ${provider} ${sourceRevision}, and the cases name ${revision}`];
+      });
       const [reviewBy] = entry.assertions.map((assertion) => assertion.reviewBy).toSorted((left, right) => Date.parse(left) - Date.parse(right));
-      const expired = reviewBy !== undefined && now >= Date.parse(reviewBy);
-      return { id: entry.id, case: entry.case, state: reasons.length > 0 ? "failed" : expired ? "expired" : "current", ...(reviewBy === undefined ? {} : { reviewBy }), reasons };
+      const expired = moved.length > 0 || (reviewBy !== undefined && now >= Date.parse(reviewBy));
+      return { id: entry.id, case: entry.case, state: reasons.length > 0 ? "failed" : expired ? "expired" : "current", ...(reviewBy === undefined ? {} : { reviewBy }), reasons: [...reasons, ...new Set(moved)] };
     });
     const named = new Set(entries.map((entry) => entry.case));
     return { entries: checked, uncovered: [...held.keys()].filter((name) => !named.has(name)) } satisfies ClaimReport;
   }).pipe(Effect.provide(Digest.layerWebCrypto));
+
+export const checkClaims = (recipe: CompiledRecipe, cases: ReadonlyArray<ReplayCase>, claims: Claims, now: number) =>
+  Effect.gen(function* () {
+    const verdicts = yield* runCases(recipe, cases);
+    const held = new Map(cases.map((replayCase, index) => [`${replayCase.tool}/${replayCase.id}`, { value: replayCase, expectation: expectationOf(replayCase), passed: verdicts[index]?.passed === true }] as const));
+    return yield* judgeClaims(held, claims, now, { owner: "recipe", command: "recipe test" });
+  });
