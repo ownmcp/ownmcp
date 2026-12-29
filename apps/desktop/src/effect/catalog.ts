@@ -83,6 +83,11 @@ export const places = {
   account: reading("This account did not load."),
   assistants: reading("Your list of assistants did not load."),
   assistant: reading("This assistant or what it can use did not load."),
+  removeAssistant: {
+    failed: "Removing this assistant did not finish.",
+    again: "You can try again.",
+    look: "It may already be removed. The list of assistants shows its real state within a minute.",
+  },
   appAccess: reading("What OwnMCP itself can use did not load."),
   openTool: reading("This tool could not be loaded."),
   storage: reading(""),
@@ -135,6 +140,8 @@ export const turningRoute = (on: boolean, button: string | null): Place => ({
   again: button === null ? "Select the switch to try again." : `Select “${button}” once more.`,
 });
 
+export const removingSignIns = (count: number): Place => ({ ...places.removeAssistant, failed: count === 1 ? "1 sign-in was not removed." : `${count} sign-ins were not removed.` });
+
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
 
 export const timeOf = (until: DateTime.Utc) => {
@@ -143,6 +150,8 @@ export const timeOf = (until: DateTime.Utc) => {
 };
 
 const missingAssistant = new Set(["/principal/profile", "/grant/principal/profile", "/id"]);
+
+export const missingRegistration = (error: CatalogError) => error._tag === "InputInvalid" && error.paths?.includes("/registration") === true;
 
 const inputNames = (paths: ReadonlyArray<string>) => new Set(paths.map((path) => path.split("/")[2]?.replaceAll("~1", "/").replaceAll("~0", "~")));
 
@@ -179,6 +188,7 @@ const texts: Texts = {
   GrantDenied: () => 'OwnMCP itself is not allowed to do this. You can change this in Settings on the "App access" page.',
   InputInvalid: ({ paths = [] }, { again }, shown) => {
     if (paths.some((path) => missingAssistant.has(path))) return "This assistant is no longer on your device. You can choose another assistant in Assistants.";
+    if (paths.includes("/registration")) return "This assistant is no longer in your list. You can choose another assistant in Assistants.";
     const names = shown.filter((name) => inputNames(paths).has(name));
     return names.length === 0 ? `OwnMCP could not use what you entered or asked for. ${again}` : `Check what you entered for missing or unusable values: ${names.join(", ")}. ${again}`;
   },

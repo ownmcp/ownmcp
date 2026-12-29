@@ -10,6 +10,8 @@ const places = {
   Accounts: Route.make("/accounts"),
   Account: Route.make("/accounts/:selector", { params: { selector: Schema.String } }),
   Assistants: Route.make("/assistants"),
+  Registration: Route.make("/assistants/:registration", { params: { registration: Schema.String } }),
+  RegistrationIntegration: Route.make("/assistants/:registration/:integration", { params: { registration: Schema.String, integration: Schema.String } }),
   Assistant: Route.make("/assistant/:id", { params: { id: Schema.String } }),
   AssistantIntegration: Route.make("/assistant/:id/:integration", { params: { id: Schema.String, integration: Schema.String } }),
   Integration: Route.make("/integration/:id", { params: { id: Schema.String } }),
