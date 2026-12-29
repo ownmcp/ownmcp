@@ -48,6 +48,8 @@ const markerPattern = /ownmcp-build:(?:darwin-aarch64|windows-x86_64|linux-x86_6
 type Mapping = Omit<BridgeLock["mappings"][number], "placements">;
 const mappingList = (mappings: readonly Mapping[]) => JSON.stringify(mappings.map(({ id, version, repository, commit, member, sha256: digest }) => [id, version, repository, commit, member, digest]).sort());
 
+const bridgeFile = /(?:^|\/)(?:bridge\.lock\.json$|mappings\/)/iu;
+
 type Layout = { readonly executables: readonly string[]; readonly engine: string; readonly machine: string };
 
 const layoutOf = (directory: string, shell: string, suffix: string, machine: string): Layout => {
@@ -92,6 +94,10 @@ const payloadProblems = (payload: Payload, layout: Layout, build: Build, release
   }
   for (const [member, entry] of payload) {
     if (entry.type === "file" && !listed.has(member)) problems.push(`${member} is in the payload, and the inventory does not list it.`);
+  }
+  const bound = new Set(build.binding._tag === "Bound" ? [build.binding.lock, ...build.binding.mappings].map(({ member }) => member) : []);
+  for (const [member, entry] of payload) {
+    if (entry.type !== "directory" && bridgeFile.test(member) && !bound.has(member)) problems.push(`${member} belongs to a bridge, and the binding does not name it.`);
   }
   if (build.binding._tag === "Bound") {
     const { lock, mappings } = build.binding;

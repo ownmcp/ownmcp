@@ -20,6 +20,8 @@ export type Archive = typeof Archive.Type;
 const WasmMember = Schema.Struct({ member: matching(/\.wasm$/u), mediaType: Schema.Literal("application/wasm"), size: Size, digest: Digest });
 export type WasmMember = typeof WasmMember.Type;
 
+export const isArchiveAddress = (name: string, address: string) => address.startsWith(`${npmRegistry}/${name}/-/`) && /^[A-Za-z0-9._~+-]+\.tgz$/u.test(address.slice(`${npmRegistry}/${name}/-/`.length));
+
 const Placement = Schema.Struct({
   path: matching(new RegExp(`^node_modules/${packageName}(?:/node_modules/${packageName})*$`, "u")),
   name: matching(new RegExp(`^${packageName}$`, "u")),
@@ -31,7 +33,7 @@ const Placement = Schema.Struct({
   targets: Schema.NonEmptyArray(Schema.Literals(targets)),
 }).check(
   Schema.makeFilter(({ path, name }) => path.endsWith(`node_modules/${name}`), { expected: "a path that ends with the package name" }),
-  Schema.makeFilter(({ address, name }) => address.startsWith(`${npmRegistry}/${name}/-/`) && /^[A-Za-z0-9._~+-]+\.tgz$/u.test(address.slice(`${npmRegistry}/${name}/-/`.length)), { expected: "an address of the package in the public npm registry" }),
+  Schema.makeFilter(({ address, name }) => isArchiveAddress(name, address), { expected: "an address of the package in the public npm registry" }),
   Schema.makeFilter(({ wasm }) => distinct(wasm.map(({ member }) => member)), { expected: "one descriptor for each WASM member" }),
   Schema.makeFilter((placement) => distinct(placement.targets), { expected: "each target once" }),
 );

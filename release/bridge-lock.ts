@@ -6,7 +6,7 @@ import Arborist, { type Node } from "@npmcli/arborist";
 import { Result, Schema } from "effect";
 import { checkPlatform } from "npm-install-checks";
 import { contentsOf, openArchive } from "../apps/engine/src/bridge/fingerprint.ts";
-import { type BridgeLock, countingRule, decodeLock, digestOfIntegrity, lockFormat, mappingPin, npmRegistry, type Placement } from "../apps/engine/src/bridge/lock.ts";
+import { type BridgeLock, countingRule, decodeLock, digestOfIntegrity, isArchiveAddress, lockFormat, mappingPin, npmRegistry, type Placement } from "../apps/engine/src/bridge/lock.ts";
 import { bridgeIds } from "./registry/bridge-ids.ts";
 import { type Target, targets } from "./targets.ts";
 
@@ -120,6 +120,7 @@ export const archivesFrom =
 
 export const measured = async ({ integrity, targets: chosen, ...pin }: Pin, fetchArchive: FetchArchive): Promise<Placement> => {
   const digest = Result.getOrThrowWith(digestOfIntegrity(integrity), (reason) => new Error(`${pin.path}: ${reason}.`));
+  if (!isArchiveAddress(pin.name, pin.address)) throw new Error(`${pin.path}: the lockfile names no archive of ${pin.name} in ${npmRegistry}.`);
   const bytes = await fetchArchive(pin.address);
   const archive = { mediaType: "application/gzip", size: bytes.length, digest } as const;
   const members = Result.getOrThrowWith(openArchive({ ...pin, archive }, bytes), (reason) => new Error(`${pin.path}: the archive of ${pin.address} is refused (${reason}).`));

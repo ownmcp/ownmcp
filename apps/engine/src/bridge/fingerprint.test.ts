@@ -23,6 +23,11 @@ describe("an archive against its descriptor", () => {
     }).toEqual({ length: "length", digest: "digest", expanded: "compression" });
   });
 
+  test("is refused when it expands to more than 256 MiB", () => {
+    const zeros = (length: number) => refusalOf(packed(new Uint8Array(length), 1));
+    expect([zeros(256 * 1024 * 1024), zeros(256 * 1024 * 1024 + 1)]).toEqual(["package.json", "compression"]);
+  }, 60_000);
+
   test("is refused when the same files are packed with another compression", () => {
     const repacked = packed(tar, 1);
     expect(refusalOf(original)).toBeUndefined();

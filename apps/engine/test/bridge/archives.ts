@@ -121,11 +121,17 @@ export const furtherArchives: readonly Crafted[] = [
   { id: "dot top", what: "a top folder named ..", refusal: "path", tar: () => tarOf(file("../a.js", "x")) },
   { id: "long name", what: "an extension path with characters of several bytes", paths: [...basePaths, "h\u00e9.js"], tar: () => withBase(extension({ path: "package/h\u00e9.js", mtime: "1.5" }), file("package/h.js", "x")) },
   { id: "record length", what: "an extension record with a wrong length", refusal: "extension record", tar: () => withBase(rawExtension("0 path=package/a.js\n"), file("package/b.js", "x")) },
+  ...["size=0x200", "size=5.12e2", "size=512.0", "size=0512", "size=", "path=", "mtime=soon"].map((body): Crafted => {
+    const [key = "", value = ""] = body.split("=");
+    return { id: `record ${body}`, what: `the extension record ${body}, which another reader reads in another way`, refusal: "extension record", tar: () => withBase(extension({ [key]: value }), file("package/data.bin", header({ name: "package/smuggled.js" }))) };
+  }),
+  { id: "two extensions", what: "an extension after an extension", refusal: "extension without a member", tar: () => withBase(extension({ path: "package/a.js" }), extension({ mtime: "0" }), file("package/b.js", "x")) },
+  { id: "long member", what: "a member of more than 32 MiB", refusal: "member too large", tar: () => withBase(file("package/big.bin", new Uint8Array(32 * 1024 * 1024 + 1))) },
   { id: "loose extension", what: "an extension without a member", refusal: "extension without a member", tar: () => withBase(extension({ path: "package/a.js" })) },
   { id: "file as folder", what: "a file that is the folder of another", refusal: "collision", tar: () => withBase(file("package/index.js/a.js", "x")) },
   { id: "folder case", what: "folders that differ in case", refusal: "collision", tar: () => withBase(file("package/lib/a.js", "x"), file("package/Lib/b.js", "x")) },
   { id: "empty segment", what: "a path with an empty part", refusal: "path", tar: () => withBase(file("package//index.js", "x")) },
-  ...["a.js:evil", "aux.js", "lib. /a.js"].map((name): Crafted => ({ id: name, what: `the name ${name}, which Windows reads as another file`, refusal: "path", tar: () => withBase(file(`package/${name}`, "x")) })),
+  ...["a.js:evil", "aux.js", "aux .js", "CONOUT$", "lib. /a.js"].map((name): Crafted => ({ id: name, what: `the name ${name}, which Windows reads as another file`, refusal: "path", tar: () => withBase(file(`package/${name}`, "x")) })),
 ];
 
 export const packed = (tar: Uint8Array, level = 9) => new Uint8Array(gzipSync(tar, { level }));

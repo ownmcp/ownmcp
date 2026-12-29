@@ -74,7 +74,7 @@ const extensionOf = (data: Uint8Array): Extension | undefined => {
     const digits = Buffer.from(data.subarray(at, Math.max(at, space))).toString("latin1");
     const end = at + (/^[1-9][0-9]{0,6}$/u.test(digits) ? Number(digits) : 0);
     if (end <= space || end > data.length || data[end - 1] !== 0x0a) return undefined;
-    const [, key, value] = /^(path|size|mtime)=(.*)$/su.exec(textOf(data.subarray(space + 1, end - 1)) ?? "") ?? [];
+    const [, key, value] = /^(path|size|mtime)=((?<=path=)[^]+|(?<=size=)(?:0|[1-9][0-9]*)|(?<=mtime=)-?[0-9]+(?:\.[0-9]+)?)$/u.exec(textOf(data.subarray(space + 1, end - 1)) ?? "") ?? [];
     if (key === undefined || value === undefined) return undefined;
     records[key] = value;
     at = end;
@@ -82,7 +82,7 @@ const extensionOf = (data: Uint8Array): Extension | undefined => {
   return records;
 };
 
-const forbidden = /[\\\u0000-\u001f<>:"|?*\ufffd]|[. ]$|^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/iu;
+const forbidden = /[\\\u0000-\u001f<>:"|?*\ufffd]|[. ]$|^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/iu;
 
 const pathRefusal = (path: string, top: string, isDirectory: boolean): TarRefusal | undefined => {
   const segments = (isDirectory ? path.replace(/\/$/u, "") : path).split("/");
@@ -147,7 +147,7 @@ export const readTar = (archive: Uint8Array): Read<readonly Member[]> => {
     if (isDirectory && size !== 0) return refused("directory with a size");
     if (size > longestMember) return refused("member too large");
     const raw = prefix === "" ? name : `${prefix}/${name}`;
-    const path = extension?.path || raw;
+    const path = extension?.path ?? raw;
     top ??= raw.split("/", 1)[0] ?? "";
     const refusal = pathRefusal(raw, top, isDirectory) ?? pathRefusal(path, top, isDirectory);
     if (refusal !== undefined) return refused(refusal);

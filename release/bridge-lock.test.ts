@@ -254,6 +254,29 @@ describe("a written lock", () => {
     await expect(archivesFrom(origin)(address("app", "1.0.0"))).rejects.toThrow(`registry unreachable: ${origin}/app/-/app-1.0.0.tgz`);
   });
 
+  test("follows no redirect of the registry", async () => {
+    using moved = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: ({ url }) => (new URL(url).pathname === "/moved" ? new Response("archive") : Response.redirect("/moved", 302)) });
+    await expect(archivesFrom(moved.url.origin)(address("app", "1.0.0"))).rejects.toThrow(`registry unreachable: ${moved.url.origin}/app/-/app-1.0.0.tgz`);
+  });
+
+  test("asks no other address than the public registry", async () => {
+    const asked: string[] = [];
+    const pinAt = (from: string) => ({ path: "node_modules/app", name: "app", version: "1.0.0", address: from, integrity: integrityOf(new Uint8Array()), targets: ["linux-x86_64"] }) as const;
+    const others = ["http://user:synthetic@127.0.0.1:9/app-1.0.0.tgz", `${npmRegistry}.example/app/-/app-1.0.0.tgz`, address("other", "1.0.0"), ""];
+    const answers = await Promise.all(
+      others.map((from) =>
+        measured(pinAt(from), async (source) => {
+          asked.push(source);
+          return new Uint8Array();
+        }).then(
+          () => "measured",
+          (error: Error) => error.message,
+        ),
+      ),
+    );
+    expect({ asked, answers }).toEqual({ asked: [], answers: others.map(() => `node_modules/app: the lockfile names no archive of app in ${npmRegistry}.`) });
+  });
+
   test("is not written for a changed archive", async () => {
     await expect(lockOf(bridges, async (from) => new Uint8Array([...(archives.get(from) ?? []), 0]))).rejects.toThrow(`node_modules/app: the archive of ${address("app", "1.0.0")} is refused (digest).`);
   });

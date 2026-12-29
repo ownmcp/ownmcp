@@ -161,26 +161,45 @@ const refusedLock = (what: string, edit: (lock: LockDraft) => void, reason: RegE
   expected: () => [new RegExp(`^${deb.replaceAll(".", "\\.")}: usr/lib/ownmcp/bridge\\.lock\\.json is no bridge lock: [^]*${reason.source}`, "u")],
 });
 
+const linuxMapping = "usr/lib/ownmcp/mappings/whatsapp.mjs";
+
+const withoutBinding = (left: readonly string[], bridges: string[], reason: string) => {
+  const dropped = [linuxLock, linuxMapping].filter((member) => !left.includes(member));
+  const staging = stage({
+    linux: (tree) => {
+      for (const member of dropped) tree.delete(member);
+    },
+  });
+  const build = buildOf(staging, "linux-x86_64");
+  const [first, ...rest] = build.inventory.filter(({ member }) => !dropped.includes(member));
+  build.inventory = [find(first, "inventory item"), ...rest];
+  build.bridges = bridges;
+  build.binding = { _tag: "Absent", reason };
+  return staging;
+};
+
+const strayLine = (member: string) => `${deb}: ${member} belongs to a bridge, and the binding does not name it.`;
+
 const bridgeCases: readonly Case[] = [
   {
     name: "an app that ships a bridge without a binding fails",
-    staging: () => {
-      const staging = stage();
-      buildOf(staging, "linux-x86_64").binding = { _tag: "Absent", reason: "The lock was left out." };
-      return staging;
-    },
+    staging: () => withoutBinding([], ["whatsapp"], "The lock was left out."),
     expected: () => ["The app for linux-x86_64 ships the bridges whatsapp, and its binding is absent: The lock was left out."],
   },
   {
     name: "an app without a bridge and without a binding passes",
-    staging: () => {
-      const staging = stage();
-      const build = buildOf(staging, "linux-x86_64");
-      build.bridges = [];
-      build.binding = { _tag: "Absent", reason: "This app ships no bridge." };
-      return staging;
-    },
+    staging: () => withoutBinding([], [], "This app ships no bridge."),
     expected: () => [],
+  },
+  {
+    name: "an app that carries a mapping and names no bridge fails",
+    staging: () => withoutBinding([linuxMapping], [], "This app ships no bridge."),
+    expected: () => [strayLine(linuxMapping)],
+  },
+  {
+    name: "an app that carries a lock and a mapping and names no bridge fails",
+    staging: () => withoutBinding([linuxLock, linuxMapping], [], "This app ships no bridge."),
+    expected: () => [strayLine(linuxLock), strayLine(linuxMapping)],
   },
   {
     name: "a manifest that names a bridge without a mapping fails",
@@ -403,6 +422,7 @@ export const cases: readonly Case[] = [
       const [mapping] = boundOf(staging, "linux-x86_64").mappings;
       const row = (member: string) => JSON.stringify([["whatsapp", "1.0.0", "ownmcp-integrations/whatsapp", mappingCommit, member, mapping.sha256]]);
       return [
+        strayLine(linuxMapping),
         `${deb}: usr/lib/ownmcp/mappings/telegram.mjs is missing from the payload.`,
         `${deb}: usr/lib/ownmcp/bridge.lock.json names the mappings ${row("usr/lib/ownmcp/mappings/whatsapp.mjs")}, and the binding records ${row(mapping.member)}.`,
       ];
