@@ -64,7 +64,7 @@ export const fetchLibrary = ({ generations, lock, target, registry = npmRegistry
     const placements = placementsOf(lock, id, target);
     if (placements.length === 0) return yield* new NotFetched({ reason: "not in the lock" });
     const tree = yield* Effect.forEach(placements, (placement) => proven(registry, placement), { concurrency: archivesAtOnce });
-    const folder = yield* generations.staging(id);
+    const folder = yield* generations.staging(id, placements);
     yield* Effect.gen(function* () {
       yield* staged(folder, tree, at("writing"));
       yield* checkedTree(folder, placements);

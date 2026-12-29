@@ -29,9 +29,13 @@ const foldersAbove = (file: string) => {
 
 const kindOf = (entry: Dirent) => (entry.isFile() ? "" : entry.isDirectory() ? "/" : "|");
 
-const entriesOf = async (root: string) => {
-  const entries = await fs.readdir(root, { recursive: true, withFileTypes: true });
-  return entries.map((entry) => `${path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/")}${kindOf(entry)}`);
+const entriesOf = async (root: string, folder = ""): Promise<readonly string[]> => {
+  const entries = await fs.readdir(path.join(root, folder), { withFileTypes: true });
+  const nested = await Promise.all(entries.map(async (entry) => {
+    const name = `${folder}${entry.name}${kindOf(entry)}`;
+    return entry.isDirectory() ? [name, ...(await entriesOf(root, name))] : [name];
+  }));
+  return nested.flat();
 };
 
 export const checkedTree = (root: string, placements: readonly Placement[]): Effect.Effect<Library, Incompatible> =>
@@ -39,8 +43,9 @@ export const checkedTree = (root: string, placements: readonly Placement[]): Eff
     const found = new Set(yield* Effect.tryPromise({ try: () => entriesOf(root), catch: unread }));
     const expected = new Set<string>();
     const expect = (entry: string) => {
-      for (const each of [...foldersAbove(entry), entry]) expected.add(each);
-      return found.has(entry) ? Effect.void : Effect.fail(incompatible("missing file"));
+      const needed = [...foldersAbove(entry), entry];
+      for (const each of needed) expected.add(each);
+      return needed.every((each) => found.has(each)) ? Effect.void : Effect.fail(incompatible("missing file"));
     };
     const read = (entry: string) => Effect.andThen(expect(entry), Effect.tryPromise({ try: () => fs.readFile(path.join(root, entry)), catch: unread }));
     const wasm = yield* Effect.forEach(placements, (placement) =>
@@ -75,7 +80,7 @@ export const loadLibrary = ({ generations, lock, target }: BridgeOptions, id: st
         yield* Scope.provide(generations.lease(folder), scope);
         return yield* Effect.onError(checkedTree(folder, placements), () => Scope.close(scope, Exit.void));
       });
-    const [selected, previous] = yield* generations.candidates(id);
+    const [selected, previous] = yield* Effect.mapError(generations.candidates(id), () => incompatible("unreadable file"));
     if (selected === undefined) return yield* incompatible("not fetched");
     if (previous === undefined) return yield* attempt(selected);
     return yield* Effect.catch(attempt(selected), (error) => Effect.mapError(attempt(previous), () => error));

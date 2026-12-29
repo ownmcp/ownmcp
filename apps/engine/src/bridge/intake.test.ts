@@ -66,6 +66,20 @@ describe("the fetch of a bridge library", () => {
     expect({ states: await statesOf(installation), used: await used(optionsOf(installation, old)) }).toEqual({ states: ["selected"], used: { version: "1.0.0", answer: 42 } });
   }, 60_000);
 
+  test("selects no tree whose files changed while it was staged", async () => {
+    const installation = scratch("bridge");
+    await fetched(installation, old);
+    const folder = path.join(installation, "bridges", bridge);
+    const at = () =>
+      Effect.sync(() => {
+        const [staging = ""] = readdirSync(folder).filter((name) => name.endsWith(".partial"));
+        const file = path.join(folder, staging, "node_modules", "app", "index.js");
+        if (existsSync(file)) writeFileSync(file, "");
+      });
+    expect(await fetched(installation, next, { at })).toBe("disk");
+    expect({ states: await statesOf(installation), used: await used(optionsOf(installation, old)) }).toEqual({ states: ["selected"], used: { version: "1.0.0", answer: 42 } });
+  }, 60_000);
+
   for (const [halt, states, newLibrary] of [
     ["writing", ["incomplete", "selected"], "missing file"],
     ["renamed", ["selected", "unselected"], "missing file"],

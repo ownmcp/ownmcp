@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { Data, Duration, Effect, Option, Result, Schedule, Schema, type Scope, Semaphore } from "effect";
+import { Data, Duration, Effect, Result, Schedule, Schema, type Scope, Semaphore } from "effect";
 import { system } from "../system.ts";
+import type { Placement } from "./lock.ts";
 
 const Generation = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/u));
 const Selection = Schema.Struct({ selected: Generation, previous: Schema.optionalKey(Generation) });
@@ -12,6 +14,9 @@ const encodeSelection = Schema.encodeSync(selectionJson);
 
 const selectionName = "selection.json";
 const partial = ".partial";
+const libraryLength = 8;
+const libraryOf = (generation: string) => generation.slice(0, libraryLength);
+const libraryName = (placements: readonly Placement[]) => libraryOf(createHash("sha256").update(JSON.stringify(placements.map((placement) => [placement.path, placement.archive.digest]))).digest("hex"));
 const isGeneration = (name: string): boolean => Schema.is(Generation)(name);
 
 export type TreeState = "selected" | "previous" | "unselected" | "incomplete";
@@ -76,10 +81,13 @@ export const makeGenerations = (installation: string) => {
   const folderOf = (id: string) => path.join(installation, "bridges", id);
   const treeOf = (id: string, generation: string) => path.join(folderOf(id), generation);
 
-  const selection = (id: string): Effect.Effect<Selection | undefined> =>
-    Effect.map(Effect.option(Effect.tryPromise(() => fs.readFile(path.join(folderOf(id), selectionName), "utf8"))), (text) =>
-      Option.isNone(text) ? undefined : Result.getOrElse(decodeSelection(text.value), () => undefined),
+  const selection = (id: string): Effect.Effect<Selection | undefined, DiskFailed> =>
+    onDisk(() => fs.readFile(path.join(folderOf(id), selectionName), "utf8")).pipe(
+      Effect.map((text) => Result.getOrElse(decodeSelection(text), () => undefined)),
+      Effect.catch((error) => (codeOf(error.cause) === "ENOENT" ? Effect.succeed(undefined) : Effect.fail(error))),
     );
+
+  const previousOf = (generation: string, before: Selection | undefined) => (before !== undefined && libraryOf(before.selected) === libraryOf(generation) ? before.previous : before?.selected);
 
   const select = (id: string, chosen: Selection) => {
     const file = path.join(folderOf(id), selectionName);
@@ -92,22 +100,22 @@ export const makeGenerations = (installation: string) => {
   };
 
   return {
-    staging: (id: string) => Effect.sync(() => `${treeOf(id, Buffer.from(crypto.getRandomValues(new Uint8Array(8))).toString("hex"))}${partial}`),
+    staging: (id: string, placements: readonly Placement[]) => Effect.sync(() => `${treeOf(id, `${libraryName(placements)}${Buffer.from(crypto.getRandomValues(new Uint8Array(4))).toString("hex")}`)}${partial}`),
 
     publish: (id: string, staged: string, at: (step: PublishStep) => Effect.Effect<void>): Effect.Effect<void, DiskFailed> =>
       publishing.withPermit(
         Effect.gen(function* () {
           const generation = path.basename(staged, partial);
-          const before = yield* selection(id);
+          const previous = previousOf(generation, yield* selection(id));
           yield* renamed(staged, treeOf(id, generation));
           yield* onDisk(() => syncedFolder(folderOf(id)));
           yield* at("renamed");
-          yield* select(id, { selected: generation, ...(before === undefined ? {} : { previous: before.selected }) });
+          yield* select(id, { selected: generation, ...(previous === undefined ? {} : { previous }) });
           yield* at("selected");
         }),
       ),
 
-    candidates: (id: string): Effect.Effect<readonly string[]> =>
+    candidates: (id: string): Effect.Effect<readonly string[], DiskFailed> =>
       Effect.map(selection(id), (chosen) => (chosen === undefined ? [] : [chosen.selected, ...(chosen.previous === undefined ? [] : [chosen.previous])].map((generation) => treeOf(id, generation)))),
 
     lease: (folder: string): Effect.Effect<void, never, Scope.Scope> =>

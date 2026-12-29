@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
-import { answering, bridge, evaluated, fetched, optionsOf, packagesOf, type Release, releaseOf, statesOf, used } from "../../test/bridge/library.ts";
+import { answering, bridge, evaluated, fetched, fetchedTogether, optionsOf, packagesOf, type Release, releaseOf, statesOf, used } from "../../test/bridge/library.ts";
 import { scratch } from "../../test/harness.ts";
 import { makeGenerations } from "./generation.ts";
 import { type IncompatibleReason, keptArchive, loadLibrary } from "./loader.ts";
@@ -81,6 +81,16 @@ describe("the check of a bridge library before use", () => {
     expect(await afterChange(link)).toEqual({ before: working, after: "missing file", evaluated: 0 });
   }, 60_000);
 
+  test.each(["node_modules/app", "node_modules/app/lib", "archives"])("the folder %s behind a link to the same files is refused", async (folder) => {
+    const link = (tree: string) => {
+      const away = path.join(scratch("away"), "folder");
+      cpSync(path.join(tree, folder), away, { recursive: true });
+      rmSync(path.join(tree, folder), { recursive: true });
+      symlinkSync(away, path.join(tree, folder), "junction");
+    };
+    expect(await afterChange(link)).toEqual({ before: working, after: "missing file", evaluated: 0 });
+  }, 60_000);
+
   test("the lock decides which WASM bytes run", async () => {
     const changed = releaseOf(packagesOf("1.0.0", 43));
     const installation = scratch("bridge");
@@ -102,6 +112,39 @@ describe("the check of a bridge library before use", () => {
     expect([await used(optionsOf(installation, next)), await used(optionsOf(installation, release))]).toEqual([{ version: "2.0.0", answer: 42 }, working]);
     rmSync(path.join(await selectedTree(installation), app, "index.js"));
     expect([await used(optionsOf(installation, next)), await used(optionsOf(installation, release))]).toEqual(["missing file", working]);
+  }, 60_000);
+
+  for (const [what, repeat] of [
+    ["again", async (installation: string, next: Release) => [await fetched(installation, next)]],
+    ["twice at once", (installation: string, next: Release) => fetchedTogether(installation, next, 2)],
+    [
+      "again after damage",
+      async (installation: string, next: Release) => {
+        rmSync(path.join(await selectedTree(installation), app, "index.js"));
+        return [await fetched(installation, next)];
+      },
+    ],
+  ] as const) {
+    test(`the tree of the version before stays usable when the new version is fetched ${what}`, async () => {
+      const installation = scratch("bridge");
+      const next = releaseOf(packagesOf("2.0.0"));
+      await fetched(installation, release);
+      await fetched(installation, next);
+      expect(new Set(await repeat(installation, next))).toEqual(new Set(["fetched"]));
+      expect([await used(optionsOf(installation, next)), await used(optionsOf(installation, release))]).toEqual([{ version: "2.0.0", answer: 42 }, working]);
+    }, 60_000);
+  }
+
+  test("a selection that cannot be read stops a fetch and stays as it is", async () => {
+    const installation = scratch("bridge");
+    await fetched(installation, release);
+    const file = path.join(installation, "bridges", bridge, "selection.json");
+    renameSync(file, `${file}.kept`);
+    mkdirSync(file);
+    expect([await used(optionsOf(installation, release)), await fetched(installation, releaseOf(packagesOf("2.0.0")))]).toEqual(["unreadable file", "disk"]);
+    rmdirSync(file);
+    renameSync(`${file}.kept`, file);
+    expect({ states: await statesOf(installation), used: await used(optionsOf(installation, release)) }).toEqual({ states: ["selected"], used: working });
   }, 60_000);
 
   test("the engine answers another call while it checks a library", async () => {

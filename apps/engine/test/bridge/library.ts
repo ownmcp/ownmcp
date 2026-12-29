@@ -65,14 +65,19 @@ export const registryOf = (archives: ReadonlyMap<string, Uint8Array>, answer: (p
 
 export const optionsOf = (installation: string, { lock }: Pick<Release, "lock">): BridgeOptions => ({ generations: makeGenerations(installation), lock, target });
 
-export const fetched = async (installation: string, release: Release, { answer, ...options }: Partial<IntakeOptions> & { readonly answer?: (pathname: string) => Response | undefined } = {}) => {
+type FetchOptions = Partial<IntakeOptions> & { readonly answer?: (pathname: string) => Response | undefined };
+
+export const fetchedTogether = async (installation: string, release: Release, count: number, { answer, ...options }: FetchOptions = {}) => {
   const { registry, stop } = registryOf(release.archives, answer);
+  const fetching = Effect.match(fetchLibrary({ ...optionsOf(installation, release), registry, ...options }, bridge), { onSuccess: () => "fetched" as const, onFailure: ({ reason }) => reason });
   try {
-    return await Effect.runPromise(Effect.match(fetchLibrary({ ...optionsOf(installation, release), registry, ...options }, bridge), { onSuccess: () => "fetched" as const, onFailure: ({ reason }) => reason }));
+    return await Effect.runPromise(Effect.all(Array.from({ length: count }, () => fetching), { concurrency: "unbounded" }));
   } finally {
     await stop();
   }
 };
+
+export const fetched = async (installation: string, release: Release, options: FetchOptions = {}) => (await fetchedTogether(installation, release, 1, options))[0];
 
 const run = async ({ root, wasm }: Library) => {
   const child = Bun.spawn([process.execPath, path.join(root, "node_modules/app/index.js")], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
