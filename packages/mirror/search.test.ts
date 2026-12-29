@@ -5,8 +5,8 @@ import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { fenceOf, scopeFenceOf } from "../core/mirror-answers.ts";
 import { budgetOf, withJournal, writeOf } from "../core/test/journal-store.ts";
-import { Attribution, type Candidate, type Mirror, mirrorMigrations } from "./mirror.ts";
-import { type AccountSearch, type Hit, limits, type SearchPage, type SearchRequest, search, snippetOf, validQuery } from "./search.ts";
+import { Attribution, type Candidate, type FenceCheck, type Mirror, mirrorMigrations, type MirrorOptions, type Verdict } from "./mirror.ts";
+import { type AccountSearch, type Hit, type Interval, limits, type SearchPage, type SearchRequest, search, snippetOf, validQuery } from "./search.ts";
 import corpus from "./test/search-corpus.json";
 import { beforeFirstBody, cache, ledger, mirrorAt, observation, runMirror, ticking, unicode, wall } from "./test/mirror-support.ts";
 import { Unicode } from "./unicode.ts";
@@ -636,6 +636,142 @@ describe("searchable coverage across resumed pages", () => {
         }),
       );
       expect(outcome).toEqual({ error: "InputInvalid" });
+    });
+  });
+});
+
+const clock = (hour: number, minute: number) => (hour * 60 + minute) * 60_000;
+
+const proven = (mirror: Mirror, start: number, end: number, entity = "granted") => mirror.verified({ scope: "granted", entity, start, end, fenceEpoch: 0, kind: "searchable", members: [] });
+
+const named = (directory: string, name: string, bodies: Readonly<Record<string, string>>, options: MirrorOptions = {}) =>
+  Effect.gen(function* () {
+    const { mirror, sql } = yield* mirrorAt(path.join(directory, `${name}.db`), "fresh", mirrorMigrations, options);
+    for (const [id, body] of Object.entries(bodies)) yield* mirror.put(observation(id, body));
+    return { mirror, sql, asked: { account: name, scopes: ["granted"], mirror } satisfies AccountSearch };
+  });
+
+describe("the age of a proof", () => {
+  const hour = { start: clock(9, 0), end: clock(10, 0) };
+  const since = { ...hour, verifiedSince: clock(10, 3) };
+
+  test("an hour proven at 10:01 in two accounts gives no negative at 10:04 against the bound 10:03, and proven again at 10:03 it does", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const all = [yield* named(directory, "a", { a1: "quiet" }), yield* named(directory, "b", { b1: "quiet" })];
+          const accounts = all.map(({ asked }) => asked);
+          const negatives = Effect.forEach([hour, since], (interval) => Effect.map(search({ query: "absent", interval, accounts }), ({ negative }) => negative));
+          const verified = (at: number) => Effect.andThen(TestClock.setTime(at), Effect.forEach(all, ({ mirror }) => proven(mirror, hour.start, hour.end)));
+          yield* verified(clock(10, 1));
+          yield* TestClock.setTime(clock(10, 4));
+          const early = yield* negatives;
+          yield* verified(clock(10, 3));
+          yield* TestClock.setTime(clock(10, 4));
+          return { early, renewed: yield* negatives };
+        }),
+      );
+      expect(outcome).toEqual({ early: [true, false], renewed: [true, true] });
+    });
+  });
+
+  for (const [label, first, second, negative] of [
+    ["the first proven too early", clock(10, 1), clock(10, 3), false],
+    ["the second proven too early", clock(10, 3), clock(10, 1), false],
+    ["both proven in time", clock(10, 3), clock(10, 3), true],
+  ] as const) {
+    test(`two ranges that only together cover the hour, ${label}, give ${negative ? "a" : "no"} negative`, async () => {
+      await scratch(async (directory) => {
+        const page = await runMirror(
+          Effect.gen(function* () {
+            const { mirror, asked } = yield* named(directory, "a", { a1: "quiet" });
+            yield* TestClock.setTime(first);
+            yield* proven(mirror, clock(9, 0), clock(9, 30));
+            yield* TestClock.setTime(second);
+            yield* proven(mirror, clock(9, 30), clock(10, 0));
+            return yield* search({ query: "absent", interval: since, accounts: [asked] });
+          }),
+        );
+        expect(page.negative).toBe(negative);
+      });
+    });
+  }
+
+  for (const [label, lost, negative] of [
+    ["is withdrawn and leaves an older one", true, false],
+    ["stays", false, true],
+  ] as const) {
+    test(`a fresh proof that ${label} between the first and the last page gives ${negative ? "a" : "no"} negative`, async () => {
+      await scratch(async (directory) => {
+        const outcome = await runMirror(
+          Effect.gen(function* () {
+            let withdrawn = false;
+            const check: FenceCheck = (rows) => Effect.sync(() => rows.map((one): Verdict => (withdrawn && "scope" in one && one.entity === "fresh" ? "stale" : "eligible")));
+            const { mirror, asked } = yield* named(directory, "a", { a1: "aa", a2: "bb" }, { fence: { account: "a", check } });
+            yield* TestClock.setTime(clock(10, 1));
+            yield* proven(mirror, hour.start, hour.end, "old");
+            yield* TestClock.setTime(clock(10, 3));
+            yield* proven(mirror, hour.start, hour.end, "fresh");
+            const request: SearchRequest = { query: "Zq", interval: since, accounts: [asked] };
+            const first = yield* search({ ...request, rows: 1 });
+            withdrawn = lost;
+            const last = yield* search({ ...request, cursor: first.cursor ?? "" });
+            return { first: first.progress.map(({ state }) => state), exhausted: last.exhausted, negative: last.negative };
+          }),
+        );
+        expect(outcome).toEqual({ first: ["partial"], exhausted: true, negative });
+      });
+    });
+  }
+
+  test("a proof that becomes fresh only after the first page gives no negative on the last page, and a new search does", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", { a1: "aa", a2: "bb" });
+          yield* TestClock.setTime(clock(10, 1));
+          yield* proven(mirror, hour.start, hour.end);
+          const request: SearchRequest = { query: "Zq", interval: since, accounts: [asked] };
+          const first = yield* search({ ...request, rows: 1 });
+          yield* TestClock.setTime(clock(10, 3));
+          yield* proven(mirror, hour.start, hour.end);
+          return { last: (yield* search({ ...request, cursor: first.cursor ?? "" })).negative, fresh: (yield* search(request)).negative };
+        }),
+      );
+      expect(outcome).toEqual({ last: false, fresh: true });
+    });
+  });
+
+  test("a hit read before the bound of the proof appears with its time", async () => {
+    await scratch(async (directory) => {
+      const page = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, asked } = yield* named(directory, "a", {});
+          yield* mirror.put(observation("a1", "cedar", { readAt: clock(9, 42) }));
+          return yield* search({ query: "cedar", interval: since, accounts: [asked] });
+        }),
+      );
+      expect({ hits: page.hits.map(({ id, readAt }) => ({ id, readAt })), negative: page.negative }).toEqual({ hits: [{ id: "a1", readAt: clock(9, 42) }], negative: false });
+    });
+  });
+
+  test("a cursor continued with another age of the proof gets InputInvalid", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { asked } = yield* named(directory, "a", { a1: "aa", a2: "bb" });
+          const next = (from: Interval, to: Interval) =>
+            Effect.gen(function* () {
+              const first = yield* search({ query: "Zq", interval: from, accounts: [asked], rows: 1 });
+              return yield* Effect.match(search({ query: "Zq", interval: to, accounts: [asked], cursor: first.cursor ?? "" }), {
+                onFailure: (error) => (error._tag === "InputInvalid" ? error.paths : error._tag),
+                onSuccess: ({ exhausted }) => exhausted,
+              });
+            });
+          return [yield* next(since, since), yield* next(since, { ...since, verifiedSince: clock(10, 2) }), yield* next(since, hour), yield* next(hour, since)];
+        }),
+      );
+      expect(outcome).toEqual([true, ["/cursor"], ["/cursor"], ["/cursor"]]);
     });
   });
 });

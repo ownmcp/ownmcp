@@ -397,9 +397,9 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         }),
       );
 
-    const covers = (scope: string, start: number, end: number) =>
+    const covers = (scope: string, start: number, end: number, verifiedSince = Number.MIN_SAFE_INTEGER) =>
       Effect.gen(function* () {
-        const ranges = yield* sql<Range>`SELECT scope, entity, start, end, fence_epoch AS fenceEpoch FROM coverage WHERE scope = ${scope} AND kind = 'searchable' ORDER BY start`;
+        const ranges = yield* sql<Range>`SELECT scope, entity, start, end, fence_epoch AS fenceEpoch FROM coverage WHERE scope = ${scope} AND kind = 'searchable' AND verified_at >= ${verifiedSince} ORDER BY start`;
         const answers = yield* rangeVerdicts(ranges);
         let reached = start;
         for (const [at, range] of ranges.entries()) {

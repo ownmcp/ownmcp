@@ -27,6 +27,7 @@ export interface AccountSearch {
 export interface Interval {
   readonly start: number;
   readonly end: number;
+  readonly verifiedSince?: number;
 }
 
 export interface SearchRequest {
@@ -144,7 +145,7 @@ const Position = Schema.Struct({
   done: Schema.Boolean,
   proof: Schema.NullOr(Schema.Array(Schema.Int)),
 });
-const Cursor = Schema.Struct({ query: Schema.String, interval: Schema.NullOr(Schema.Struct({ start: Schema.Number, end: Schema.Number })), found: Schema.Boolean, uncertain: Schema.Boolean, positions: Schema.Array(Position) });
+const Cursor = Schema.Struct({ query: Schema.String, interval: Schema.NullOr(Schema.Struct({ start: Schema.Number, end: Schema.Number, verifiedSince: Schema.optionalKey(Schema.Number) })), found: Schema.Boolean, uncertain: Schema.Boolean, positions: Schema.Array(Position) });
 type Position = typeof Position.Type;
 type Cursor = typeof Cursor.Type;
 const cursorJson = Schema.fromJsonString(Cursor);
@@ -175,14 +176,17 @@ type Build = {
   terminalOnly: boolean;
 };
 
-const proofOf = (mirror: Mirror, scopes: ReadonlyArray<string>, { start, end }: Interval) =>
+const proofOf = (mirror: Mirror, scopes: ReadonlyArray<string>, { start, end, verifiedSince }: Interval) =>
   mirror.atomically(
     Effect.gen(function* () {
-      const covered = yield* Effect.forEach(scopes, (scope) => mirror.covers(scope, start, end));
+      const covered = yield* Effect.forEach(scopes, (scope) => mirror.covers(scope, start, end, verifiedSince));
       const versions = yield* mirror.versions(scopes);
       return scopes.length > 0 && covered.every(Boolean) ? versions : null;
     }),
   );
+
+const intervalOf = (interval: Interval | undefined): Interval | null =>
+  interval === undefined ? null : { start: interval.start, end: interval.end, ...(interval.verifiedSince === undefined ? {} : { verifiedSince: interval.verifiedSince }) };
 
 const digestOf = (text: string) => createHash("sha256").update(text).digest("base64url");
 
@@ -228,7 +232,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
     const responseBytes = yield* positive("/responseBytes", request.responseBytes, limits.responseBytes);
     const needle = unicode.nfc(request.query).text;
     const digest = digestOf(needle);
-    const interval = request.interval === undefined ? null : { start: request.interval.start, end: request.interval.end };
+    const interval = intervalOf(request.interval);
     const sortedScopes = request.accounts.map(({ scopes }) => scopes.toSorted());
 
     const generations = yield* Effect.forEach(request.accounts, ({ mirror }) => mirror.active);
@@ -250,6 +254,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
         cursor.query === digest &&
         cursor.interval?.start === interval?.start &&
         cursor.interval?.end === interval?.end &&
+        cursor.interval?.verifiedSince === interval?.verifiedSince &&
         cursor.positions.length === fresh.length &&
         cursor.positions.every((position, index) => position.account === fresh[index]?.account && position.scopes === fresh[index]?.scopes);
       if (!sameRequest) return yield* Effect.fail(invalid("/cursor", "The cursor belongs to another query, account list, scope list or interval."));
