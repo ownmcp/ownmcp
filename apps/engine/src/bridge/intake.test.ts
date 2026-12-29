@@ -6,11 +6,10 @@ import { bridge, fetched, optionsOf, packagesOf, registryOf, type Release, relea
 import { scratch } from "../../test/harness.ts";
 
 const child = path.join(import.meta.dir, "..", "..", "test", "bridge", "intake-child.ts");
-const [old, next] = [releaseOf(packagesOf("1.0.0")), releaseOf(packagesOf("2.0.0", 43))];
+const [old, next, foreign] = [releaseOf(packagesOf("1.0.0")), releaseOf(packagesOf("2.0.0", 43)), releaseOf(packagesOf("2.0.0", 43, "6.6.6"))];
 const first = "/app/-/app-2.0.0.tgz";
 
 const half = (bytes: Uint8Array) => bytes.slice(0, bytes.length / 2);
-const flipped = (bytes: Uint8Array) => bytes.with(bytes.length - 1, (bytes.at(-1) ?? 0) ^ 1);
 const bytesOf = ({ archives }: Release, pathname: string) => archives.get(pathname) ?? new Uint8Array();
 
 describe("the fetch of a bridge library", () => {
@@ -30,7 +29,7 @@ describe("the fetch of a bridge library", () => {
     ["a redirect to the right archive", (pathname: string) => (pathname === first ? Response.redirect("/moved", 302) : pathname === "/moved" ? new Response(bytesOf(next, first)) : undefined), "registry"],
     ["an archive that ends early", (pathname: string) => (pathname === first ? new Response(half(bytesOf(next, first))) : undefined), "archive"],
     ["bytes without an end", (pathname: string) => (pathname === first ? endless() : undefined), "registry"],
-    ["one changed byte", (pathname: string) => (pathname === first ? new Response(flipped(bytesOf(next, first))) : undefined), "archive"],
+    ["another archive of the same length", (pathname: string) => (pathname === first ? new Response(bytesOf(foreign, first)) : undefined), "archive"],
     ["an error", (pathname: string) => (pathname === first ? new Response(bytesOf(next, first), { status: 503 }) : undefined), "registry"],
   ] as const) {
     test(`keeps the selected tree when the registry answers with ${what}`, async () => {
