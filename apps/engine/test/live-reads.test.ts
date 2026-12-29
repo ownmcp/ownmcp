@@ -315,7 +315,7 @@ describe("the watch over the commands to Chrome", () => {
   }, 30_000);
 
   test("a page that Chrome could not load ends the run at once, in the window and beside it, and one that did not open in time ends the sign-in, unless it is a page of Chrome or stands on another site", async () => {
-    const lost = answered([false, true, -1]);
+    const lost = answered([false, true, "ERR_CONNECTION_REFUSED"]);
     const evaluates = (contextId?: number) => sent(lost, ["Runtime.evaluate", contextId === undefined ? poll : { ...poll, contextId }], ["Runtime.evaluate", request]);
     const waits = (reads: boolean, asks = true, ...urls: ReadonlyArray<string>) =>
       over(
@@ -327,7 +327,7 @@ describe("the watch over the commands to Chrome", () => {
         },
       );
     const window = await over(() => lost, (call) => Effect.andThen(Effect.orDie(call("Target.createTarget", { url: site, newWindow: true })), Effect.sleep("250 millis")));
-    const stopped = "a page of the site did not load";
+    const stopped = "a page of the site did not load (ERR_CONNECTION_REFUSED)";
     expect({ beside: [await evaluates(), await evaluates(7)], window: window.stopped, slow: [(await waits(false)).stopped, (await waits(true)).stopped, (await waits(false, false)).stopped], at: (await Promise.all(["about:blank", "http://127.0.0.1:8787/", "chrome://settings/", "https://elsewhere.example/"].map((url) => waits(false, true, site, url)))).map((held) => held.stopped) }).toEqual({
       beside: [{ reached: [], stopped }, { reached: [], stopped }],
       window: stopped,

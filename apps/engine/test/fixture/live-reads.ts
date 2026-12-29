@@ -455,7 +455,7 @@ describe("live reads through Chrome", () => {
         matches: (method: string, url: URL) => {
           if (over) later += 1;
           left ||= url.pathname === "/home";
-          if (url.pathname === "/other") moved.resolve();
+          if (url.pathname === "/next") moved.resolve();
           if (left && url.pathname === "/") pages += 1;
           if (method === "GET" && fromEngine(url)) checks += 1;
           if (checks === 2) again.resolve();
@@ -484,7 +484,7 @@ describe("live reads through Chrome", () => {
     const out = [await during(answers(401)), await during(leads("/login"))];
     const moves = await during(async (forward, { moved }) => {
       const at = windowOf();
-      if (at !== undefined) await evaluateIn(at, 'setTimeout(() => { location.href = "/other"; }, 0); 1');
+      if (at !== undefined) await evaluateIn(at, 'setTimeout(() => { location.href = "/next"; }, 0); 1');
       await moved;
       return forward();
     });
@@ -496,7 +496,7 @@ describe("live reads through Chrome", () => {
     });
     const ends = (status: number) => ({ ended: `The sign-in ended without an account: the site answered ${status} at the check of the sign-in.`, checks: 1, pages: 1, later: 0, open: 0 });
     const good = { ended: "true", checks: expect.any(Number), pages: expect.any(Number), later: 0, open: 0 };
-    expect({ refused, before, challenged, unloaded, out, moves, closes }).toEqual({ refused: [403, 429, 500, 999].map(ends), before: ends(403), challenged: ends(302), unloaded: { ...ends(0), ended: "The sign-in ended without an account: a page of the site did not load.", checks: 0 }, out: [good, good], moves: good, closes: good });
+    expect({ refused, before, challenged, unloaded, out, moves, closes }).toEqual({ refused: [403, 429, 500, 999].map(ends), before: ends(403), challenged: ends(302), unloaded: { ...ends(0), ended: "The sign-in ended without an account: a page of the site did not load (ERR_CONNECTION_REFUSED).", checks: 0 }, out: [good, good], moves: good, closes: good });
   }, 300_000);
 
   test("a window that closes before the sign-in, before its page answers or after, ends the run with at most one check more, and no second window opens", async () => {
