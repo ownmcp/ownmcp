@@ -14,6 +14,14 @@ describe("the verdict of ci", () => {
     expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 9 jobs of .github/workflows/ci.yml succeeded." });
   });
 
+  test("passes with the conformance job of the bridges", () => {
+    expect(verdict(ci, [...passing, { name: "test:bridge-conformance", conclusion: "success" }])).toEqual({ state: "success", summary: "The 10 jobs of .github/workflows/ci.yml succeeded." });
+  });
+
+  test.each(["failure", "skipped"])("fails when the conformance job of the bridges ended with %s", (conclusion) => {
+    expect(verdict(ci, [...passing, { name: "test:bridge-conformance", conclusion }])).toEqual({ state: "failure", summary: `test:bridge-conformance ended with ${conclusion}.` });
+  });
+
   test.each([
     ["a failed job", passing.map((job) => (job.name === "desktop windows-latest" ? { ...job, conclusion: "failure" } : job)), "desktop windows-latest ended with failure."],
     ["a cancelled job", passing.map((job) => (job.name === "workflow lint" ? { ...job, conclusion: "cancelled" } : job)), "workflow lint ended with cancelled."],
