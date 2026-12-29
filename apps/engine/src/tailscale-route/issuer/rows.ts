@@ -3,6 +3,7 @@ import { Grant, type Registration } from "@ownmcp/contracts/grant";
 import { StoreRefused } from "@ownmcp/mirror/store";
 import { Duration, Effect, Option, Schema } from "effect";
 import type { SqlClient } from "effect/sql";
+import type { GrantGeneration } from "../../grant-generation.ts";
 import { freshGrant, tailscale } from "../../profiles.ts";
 import type { Bearer } from "../registries.ts";
 
@@ -33,6 +34,7 @@ export type Registered = {
   readonly signedInAt: number | undefined;
   readonly endsAt: number | undefined;
   readonly rights: Rights | undefined;
+  readonly grantGeneration: GrantGeneration | undefined;
 };
 
 export type Memory = { readonly registered: ReadonlyMap<string, Registered>; readonly bearers: ReadonlyMap<string, Bearer> };
@@ -75,6 +77,7 @@ type RegistrationRow = {
   readonly value: string | null;
   readonly desktop_control: number | null;
   readonly recording: number | null;
+  readonly grant_generation: GrantGeneration | null;
 };
 
 type TokenRow = { readonly digest: string; readonly client: string; readonly generation: number; readonly kind: "access" | "refresh"; readonly expires_at: number; readonly spent_at: number | null };
@@ -100,7 +103,7 @@ const decoded = <A, E>(read: Effect.Effect<A, E>) => Effect.mapError(read, () =>
 export const isSame = (one: Registration, other: Registration) => one.issuer === other.issuer && one.clientId === other.clientId;
 
 const heldRows = (sql: SqlClient.SqlClient) => sql<RegistrationRow>`
-  SELECT registration.*, registration_grant.value, registration_grant.desktop_control, registration_grant.recording,
+  SELECT registration.*, registration_grant.value, registration_grant.desktop_control, registration_grant.recording, registration_grant.grant_generation,
     (SELECT MAX(token.expires_at) FROM token WHERE token.client = registration.client AND token.generation = registration.generation AND token.kind = 'refresh' AND token.spent_at IS NULL) AS ends_at
   FROM registration LEFT JOIN registration_grant USING (client) ORDER BY registration.registered_at, registration.client`;
 
@@ -119,6 +122,7 @@ const registeredOf = (row: RegistrationRow) =>
       signedInAt: row.signed_in_at ?? undefined,
       endsAt: row.family === null ? undefined : (row.ends_at ?? undefined),
       rights: row.value === null ? undefined : { grant: yield* decoded(decodeGrant(row.value)), desktopControl: row.desktop_control === 1, recording: row.recording === 1 },
+      grantGeneration: row.grant_generation ?? undefined,
     };
     return held;
   });
@@ -141,10 +145,13 @@ const heldIn = (sql: SqlClient.SqlClient, { issuer, clientId }: Registration) =>
 
 const tokenIn = (sql: SqlClient.SqlClient, secret: string) => Effect.map(sql<TokenRow>`SELECT * FROM token WHERE digest = ${digestOf(secret)}`, ([row]) => row);
 
+const advancing = (sql: SqlClient.SqlClient) => sql`UPDATE grant_counter SET value = value + 1`;
+
 const closing = (sql: SqlClient.SqlClient, clientId: string) =>
   Effect.gen(function* () {
     yield* sql`UPDATE registration SET generation = generation + 1, family = NULL, signed_in_at = NULL WHERE client = ${clientId}`;
-    yield* sql`UPDATE registration_grant SET desktop_control = 0, recording = 0 WHERE client = ${clientId}`;
+    yield* advancing(sql);
+    yield* sql`UPDATE registration_grant SET desktop_control = 0, recording = 0, grant_generation = (SELECT value FROM grant_counter) WHERE client = ${clientId}`;
     yield* sql`DELETE FROM token WHERE client = ${clientId} AND kind = 'access'`;
   });
 
@@ -194,7 +201,8 @@ export const start = (sql: SqlClient.SqlClient, { registration, generation, fami
     if (held.family !== null) yield* closing(sql, clientId);
     const family = crypto.randomUUID();
     yield* sql`UPDATE registration SET family = ${family}, signed_in_at = ${now} WHERE client = ${clientId}`;
-    yield* sql`INSERT INTO registration_grant (client, value, desktop_control, recording) VALUES (${clientId}, ${encodeGrant(freshGrant(tailscale(registration)))}, 0, 0)
+    if ((yield* sql`SELECT client FROM registration_grant WHERE client = ${clientId}`).length === 0) yield* advancing(sql);
+    yield* sql`INSERT INTO registration_grant (client, value, desktop_control, recording, grant_generation) VALUES (${clientId}, ${encodeGrant(freshGrant(tailscale(registration)))}, 0, 0, (SELECT value FROM grant_counter))
       ON CONFLICT (client) DO UPDATE SET desktop_control = 0, recording = 0`;
     yield* sql`INSERT INTO receipt (code, client, family, bindings, expires_at) VALUES (${digestOf(code)}, ${clientId}, ${family}, ${bindings}, ${codeUntil})`;
     return { _tag: "Started", ...(yield* issued(sql, registration, family, held.family === null ? generation : generation + 1, secrets, now)) } satisfies Started;
@@ -249,13 +257,18 @@ export const close = (sql: SqlClient.SqlClient, registration: Registration, fami
 
 export const remove = (sql: SqlClient.SqlClient, { clientId }: Registration) =>
   Effect.gen(function* () {
+    yield* advancing(sql);
     yield* sql`DELETE FROM receipt WHERE client = ${clientId}`;
     yield* sql`DELETE FROM token WHERE client = ${clientId}`;
     yield* sql`DELETE FROM registration_grant WHERE client = ${clientId}`;
     yield* sql`DELETE FROM registration WHERE client = ${clientId}`;
   });
 
-export const regrant = (sql: SqlClient.SqlClient, { clientId }: Registration, grant: Grant) => sql`UPDATE registration_grant SET value = ${encodeGrant(grant)} WHERE client = ${clientId}`;
+export const regrant = (sql: SqlClient.SqlClient, { clientId }: Registration, grant: Grant) =>
+  Effect.gen(function* () {
+    yield* advancing(sql);
+    yield* sql`UPDATE registration_grant SET value = ${encodeGrant(grant)}, grant_generation = (SELECT value FROM grant_counter) WHERE client = ${clientId}`;
+  });
 
 export const turn = (sql: SqlClient.SqlClient, { clientId }: Registration, { desktopControl, recording }: Switches) =>
   Effect.gen(function* () {
