@@ -26,7 +26,8 @@ export const EngineAction = Schema.TaggedUnion({
   People: {},
   Reactions: {},
   OwnChat: {},
-  Count: { of: Schema.Literals(["renewals", "writes", "refused addresses"]) },
+  Messages: {},
+  Count: { of: Schema.Literals(["renewals", "writes", "connections to a named address", "refused addresses", "epochs"]) },
 }).annotate({ identifier: "EngineAction" });
 
 export type EngineAction = typeof EngineAction.Type;
@@ -51,18 +52,26 @@ export const BridgeCase = Schema.Struct({
   self: Id,
   starts: Schema.Literals(["signed out", "linked", "locked"]),
   changeKinds: Schema.UniqueArray(ChangeKind),
+  needs: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
   steps: Schema.NonEmptyArray(CaseStep),
 }).annotate({ identifier: "BridgeCase" });
 
 export type BridgeCase = typeof BridgeCase.Type;
+
+export const ExistingCase = Schema.Struct({ differs: Id, recipe: Id, case: Id }).annotate({ identifier: "ExistingCase" });
+
+export type ExistingCase = typeof ExistingCase.Type;
 
 export const BridgeCases = Schema.Struct({
   format: Schema.Literal(casesFormat),
   version: Schema.Literal(casesVersion),
   platform: Id,
   sources: Schema.Record(Schema.String, Schema.String),
-  cases: Schema.NonEmptyArray(BridgeCase),
-}).annotate({ identifier: "BridgeCases" });
+  cases: Schema.Array(BridgeCase),
+  existing: Schema.optionalKey(Schema.NonEmptyArray(ExistingCase)),
+})
+  .check(Schema.makeFilter(({ cases, existing }) => cases.length > 0 || existing !== undefined, { expected: "a case, or the name of an existing one" }))
+  .annotate({ identifier: "BridgeCases" });
 
 export type BridgeCases = typeof BridgeCases.Type;
 
@@ -70,7 +79,7 @@ export interface Stage {
   readonly reach: (address: URL) => string;
   readonly session: ReadonlyMap<string, Uint8Array>;
   readonly play: (happening: Happening) => Effect.Effect<void>;
-  readonly count: (of: "renewals" | "writes") => number;
+  readonly count: (of: "renewals" | "writes" | "connections to a named address") => number;
   readonly calls: () => number;
 }
 
@@ -82,7 +91,7 @@ export interface Candidate {
 
 const isExpectation = (step: CaseStep) => !("service" in step) && !("engine" in step);
 
-export const expectationOf = ({ steps }: BridgeCase): ReadonlyArray<CaseStep> => steps.filter(isExpectation);
+export const expectationOf = ({ needs, steps }: BridgeCase): ReadonlyArray<CaseStep | { readonly needs: Schema.JsonObject }> => [...(needs === undefined ? [] : [{ needs }]), ...steps.filter(isExpectation)];
 
 const messagesOf = (happening: Happening): ReadonlyArray<Sent> => {
   switch (happening._tag) {

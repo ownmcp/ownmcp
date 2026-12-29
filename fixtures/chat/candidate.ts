@@ -11,12 +11,21 @@ const candidate: Candidate = {
   bridge: chatBridge,
   platforms: "all",
   stage: ({ self, starts }) =>
-    Effect.map(startService({ token: starts === "signed out" ? null : token }), ({ reach, play, count, calls }) => ({
+    Effect.map(startService({ token: starts === "signed out" ? null : token }), ({ reach, play, count, calls, atNamedAddress }) => ({
       reach,
       play,
       calls,
       session: starts === "signed out" ? new Map() : savedSession({ token, who: self }),
-      count: (of) => (of === "renewals" ? count("/renew") : writes.reduce((sum, path) => sum + count(path), 0)),
+      count: (of) => {
+        switch (of) {
+          case "renewals":
+            return count("/renew");
+          case "writes":
+            return writes.reduce((sum, path) => sum + count(path), 0);
+          case "connections to a named address":
+            return atNamedAddress();
+        }
+      },
     })),
 };
 

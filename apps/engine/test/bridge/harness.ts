@@ -104,13 +104,14 @@ export interface Known {
   readonly people: (binding: AccountRoute) => ReadonlyArray<ReadonlyArray<string>>;
   readonly reactions: (binding: AccountRoute) => ReadonlyArray<string>;
   readonly ownChat: (binding: AccountRoute, subject: string) => ReadonlyArray<string> | undefined;
+  readonly messages: (binding: AccountRoute) => ReadonlyArray<ReadonlyArray<string>>;
 }
 
 export const openKnown = (): Known => {
-  const accounts = new Map<string, { readonly people: Array<Set<string>>; readonly threads: Array<Set<string>>; readonly reactions: Set<string> }>();
+  const accounts = new Map<string, { readonly people: Array<Set<string>>; readonly threads: Array<Set<string>>; readonly reactions: Set<string>; readonly messages: Map<string, { readonly id: string; readonly occurrences: Set<string> }> }>();
   const heldAt = ({ account, route }: AccountRoute) => {
     const key = at(account, route);
-    const held = accounts.get(key) ?? { people: [], threads: [], reactions: new Set() };
+    const held = accounts.get(key) ?? { people: [], threads: [], reactions: new Set(), messages: new Map() };
     accounts.set(key, held);
     return held;
   };
@@ -120,15 +121,21 @@ export const openKnown = (): Known => {
     groups.splice(0, groups.length, ...groups.filter((group) => !touched.includes(group)), joined);
   };
   const seen = (binding: Binding, change: Change) => {
-    const { people, threads, reactions } = heldAt(binding);
+    const { people, threads, reactions, messages } = heldAt(binding);
     const person = (id: PersonId | null) => {
       if (id !== null) join(people, id);
     };
     switch (change._tag) {
-      case "MessageCreated":
-        join(threads, change.message.thread.id);
+      case "MessageCreated": {
+        const { id, thread } = change.message;
+        const key = at(thread.id, id);
+        const message = messages.get(key) ?? { id, occurrences: new Set() };
+        messages.set(key, message);
+        if (change.occurrence !== undefined) message.occurrences.add(change.occurrence);
+        join(threads, thread.id);
         if (change.message.contentState === "normal") person(change.message.author.id);
         return;
+      }
       case "ReactionAdded":
       case "ReactionRemoved":
         person(change.userId);
@@ -154,6 +161,7 @@ export const openKnown = (): Known => {
     people: (binding) => sorted(heldAt(binding).people),
     reactions: (binding) => [...heldAt(binding).reactions].toSorted(),
     ownChat: (binding, subject) => sorted(heldAt(binding).threads).find((group) => group.includes(subject)),
+    messages: (binding) => [...heldAt(binding).messages.values()].map(({ id, occurrences }) => [id, ...occurrences]),
   };
 };
 
@@ -214,6 +222,8 @@ export interface Engine {
   readonly session: ReadonlyMap<string, Uint8Array>;
   readonly steps: Queue.Dequeue<Observed>;
   readonly events: Queue.Dequeue<Observed>;
+  readonly stepIds: ReadonlyArray<string>;
+  readonly epochs: ReadonlySet<string>;
   readonly signIn: Effect.Effect<void>;
   readonly signedIn: Effect.Effect<Answered>;
   readonly answer: (fields: Readonly<Record<string, Redacted.Redacted<string>>>) => Effect.Effect<boolean>;
@@ -244,6 +254,8 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
     let stepNumber = 0;
     let proven = yield* Deferred.make<Answered>();
     let checkpoints: ReadonlyArray<Checkpoint> = [];
+    const stepIds: Array<string> = [];
+    const epochs = new Set<string>();
     let open: { readonly connection: Connection; readonly scope: Scope.Closeable } | undefined;
 
     const hostNow = (): Host => {
@@ -268,6 +280,7 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
           if (!allowsStep(capabilities.signIn, step, site)) return yield* new WaitEnded({ stepId: id, cause: "refused" });
           const answer = yield* Deferred.make<Readonly<Record<string, Redacted.Redacted<string>>>, WaitEnded>();
           offered = { id, step, answer };
+          stepIds.push(id);
           yield* Queue.offer(steps, observed(OfferedStep, "step", step));
           return (yield* Deferred.await(answer)) as StepAnswer<Step>;
         }),
@@ -297,7 +310,10 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
         const broken = checkpoint === undefined ? undefined : continued(checkpoint);
         Queue.offerUnsafe(events, broken === undefined ? seen : { malformed: broken, of: event._tag });
         if ("malformed" in seen) return;
-        if (checkpoint !== undefined) checkpoints = [...checkpoints.filter(({ scope }) => scope !== checkpoint.scope), checkpoint];
+        if (checkpoint !== undefined) {
+          checkpoints = [...checkpoints.filter(({ scope }) => scope !== checkpoint.scope), checkpoint];
+          epochs.add(at(checkpoint.scope, checkpoint.epoch));
+        }
         known.take(binding, event);
       });
 
@@ -345,6 +361,8 @@ export const engineWith = ({ bridge, account, route, reach, session: saved = new
       session,
       steps,
       events,
+      stepIds,
+      epochs,
       signIn,
       signedIn: Effect.suspend(() => Deferred.await(proven)),
       answer: (fields) => Effect.suspend(() => (offered === undefined ? Effect.succeed(false) : Deferred.succeed(offered.answer, fields))),

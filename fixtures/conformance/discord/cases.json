@@ -1,0 +1,74 @@
+{
+  "format": "ownmcp.bridge-cases",
+  "version": 1,
+  "platform": "Discord",
+  "sources": { "Discord Developer Documentation": "read on 2026-12-29" },
+  "cases": [
+    {
+      "id": "thread-in-a-channel-of-a-server",
+      "route": "linked",
+      "rule": "A row holds no content of another kind.",
+      "differs": "A server has channels, and a channel has threads.",
+      "self": "100000000000000001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated", "ThreadUpdated"],
+      "steps": [
+        { "service": { "_tag": "ChatSeen", "chat": "400000000000000001", "kind": "channel", "name": "garden", "topic": "Plants and seeds", "under": { "kind": "space", "id": "300000000000000001" } } },
+        { "change": { "_tag": "ThreadUpdated", "info": { "thread": "400000000000000001", "kind": "channel", "name": "garden", "topic": "Plants and seeds", "parent": { "kind": "space", "id": "300000000000000001" } } }, "source": "live" },
+        { "service": { "_tag": "ChatSeen", "chat": "500000000000000001", "kind": "thread", "name": "Tomatoes", "under": { "kind": "thread", "id": "400000000000000001" } } },
+        { "change": { "_tag": "ThreadUpdated", "info": { "thread": "500000000000000001", "kind": "thread", "name": "Tomatoes", "parent": { "kind": "thread", "id": "400000000000000001" } } }, "source": "live" },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "500000000000000001", "id": "600000000000000001", "at": "2026-12-01T10:00:00.000Z", "from": "100000000000000002", "mine": false, "text": "Who waters the tomatoes?" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "600000000000000001", "thread": "500000000000000001", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "100000000000000002", "isSelf": false }, "text": "Who waters the tomatoes?", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        }
+      ]
+    },
+    {
+      "id": "channel-for-reading-only",
+      "route": "linked",
+      "rule": "`capabilities` in `ThreadInfo`",
+      "differs": "A person can use a channel for reading only.",
+      "self": "100000000000000001",
+      "starts": "linked",
+      "changeKinds": ["ThreadUpdated"],
+      "steps": [
+        { "service": { "_tag": "ChatSeen", "chat": "400000000000000001", "kind": "channel", "name": "news", "under": { "kind": "space", "id": "300000000000000001" }, "readOnly": true } },
+        { "change": { "_tag": "ThreadUpdated", "info": { "thread": "400000000000000001", "kind": "channel", "name": "news", "parent": { "kind": "space", "id": "300000000000000001" }, "capabilities": ["history", "fetchMessage", "download", "getThread"] } }, "source": "live" },
+        { "service": { "_tag": "ChatSeen", "chat": "400000000000000002", "kind": "channel", "name": "talk", "under": { "kind": "space", "id": "300000000000000001" } } },
+        { "change": { "_tag": "ThreadUpdated", "info": { "thread": "400000000000000002", "kind": "channel", "name": "talk", "parent": { "kind": "space", "id": "300000000000000001" } } }, "source": "live" }
+      ]
+    },
+    {
+      "id": "address-for-a-new-connection",
+      "route": "linked",
+      "rule": "`https://*.cdn.example.com` is every server under that name, for hosts that a server names later.",
+      "differs": "The server names the address for a new connection.",
+      "self": "100000000000000001",
+      "starts": "linked",
+      "changeKinds": ["MessageCreated"],
+      "steps": [
+        { "service": { "_tag": "AddressNamed", "host": "node-7" } },
+        { "engine": { "_tag": "Count", "of": "connections to a named address" } },
+        { "answer": 0 },
+        { "service": { "_tag": "ConnectionLost" } },
+        { "event": { "_tag": "Health", "state": "disconnected" } },
+        { "service": { "_tag": "ConnectionBack" } },
+        { "event": { "_tag": "Health", "state": "ready" } },
+        { "engine": { "_tag": "Count", "of": "connections to a named address" } },
+        { "answer": 1 },
+        { "service": { "_tag": "MessageSent", "message": { "chat": "500000000000000001", "id": "600000000000000001", "at": "2026-12-01T10:00:00.000Z", "from": "100000000000000002", "mine": false, "text": "Who waters the tomatoes?" } } },
+        {
+          "change": {
+            "_tag": "MessageCreated",
+            "message": { "id": "600000000000000001", "thread": "500000000000000001", "timestamp": "2026-12-01T10:00:00.000Z", "contentState": "normal", "author": { "id": "100000000000000002", "isSelf": false }, "text": "Who waters the tomatoes?", "mentions": [], "attachments": [] }
+          },
+          "source": "live"
+        }
+      ]
+    }
+  ]
+}

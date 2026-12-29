@@ -47,8 +47,10 @@ const reportOf = (candidate: Candidate, held: ReadonlyArray<Suite>, at = now) =>
 const moodle = "Moodle has no case here. Its cases come with its own bridge.";
 
 describe("the conformance cases", () => {
-  test("pass with the invented bridge for WhatsApp and LINE", async () => {
-    expect(await reportOf(defaultCandidate, [suiteOf("WhatsApp"), suiteOf("LINE")])).toEqual({ lines: ["WhatsApp: 20 of 20 cases pass, 20 with current evidence", "LINE: 11 of 11 cases pass, 11 with current evidence", moodle], failures: 0 });
+  test("pass with the invented bridge for each platform", async () => {
+    const counts = { Discord: 3, "E-mail": 3, iMessage: 3, LINE: 11, LinkedIn: 2, Signal: 5, Telegram: 5, Threema: 3, WhatsApp: 20, X: 2 };
+    const { lines, failures } = await reportOf(defaultCandidate, suites);
+    expect({ lines: lines.toSorted(), failures }).toEqual({ lines: [...Object.entries(counts).map(([platform, count]) => `${platform}: ${count} of ${count} cases pass, ${count} with current evidence`), moodle].toSorted(), failures: 0 });
   });
 
   test("name platform, route, case, evidence, rule and difference of a code that a bridge does not renew", async () => {
@@ -310,6 +312,77 @@ describe("the invented service", () => {
     const receipt = (who: string, state: "refused" | "delivered") => [service({ _tag: "Receipt", chat: "chat-1", id: "message-1", who, state }), { event: { _tag: "PostUpdated", update: { thread: "chat-1", messageId: "message-1", state, recipient: who } } }];
     const seen = (chat: string, kind: "channel" | "thread", under: { readonly kind: "space" | "thread"; readonly id: string }) => [service({ _tag: "ChatSeen", chat, kind, under }), { change: { _tag: "ThreadUpdated", info: { thread: chat, kind, parent: under } }, source: "live" as const }];
     await passes([{ engine: { _tag: "Count", of: "writes" } }, { answer: 0 }, ...seen("chat-1", "channel", { kind: "space", id: "space-1" }), ...seen("chat-2", "thread", { kind: "thread", id: "chat-1" }), ...receipt("person-2", "refused"), ...receipt("person-3", "delivered")]);
+  });
+});
+
+describe("a platform with cases of a recipe", () => {
+  const linkedin = suiteOf("LinkedIn");
+  const site = "fixtures/site/recipe";
+  const { cases } = linkedin;
+  const [first, ...others] = cases.existing ?? [];
+
+  test("fails if the recipe has no case of that name", async () => {
+    if (first === undefined) throw new Error("LinkedIn names a case");
+    const { lines, failures } = await reportOf(defaultCandidate, [{ ...linkedin, cases: { ...cases, existing: [{ ...first, case: "whoami/elsewhere" }, ...others] } }]);
+    expect(lines).toContain(`FAIL LinkedIn: ${site} has no case whoami/elsewhere, which stands for "It runs in the browser of the person, as a recipe."`);
+    expect({ last: lines.at(-2), failed: failures > 0 }).toEqual({ last: "LinkedIn: 1 of 2 cases pass, 1 with current evidence", failed: true });
+  });
+
+  test("fails if that case fails", async () => {
+    const recipes = new Map([...linkedin.recipes].map(([folder, held]) => [folder, { ...held, cases: held.cases.map((replayCase) => (replayCase.id === "signed-in" && replayCase.tool === "whoami" ? { ...replayCase, expect: { result: { id: "b" } } } : replayCase)) }]));
+    const { lines, failures } = await reportOf(defaultCandidate, [{ ...linkedin, recipes }]);
+    expect(lines).toContain(`FAIL LinkedIn, recipe ${site}, case whoami/signed-in, written by hand: the case fails`);
+    expect({ last: lines.at(-2), failed: failures > 0 }).toEqual({ last: "LinkedIn: 1 of 2 cases pass, 1 with current evidence", failed: true });
+  });
+});
+
+describe("a peculiarity of one platform", () => {
+  const { capabilities } = chatBridge;
+
+  test("is a deletion without its thread, and only a bridge with ids for the whole account may send one", async () => {
+    const { messageIds: _, ...others } = capabilities;
+    const perThread = candidateWith({ capabilities: others });
+    expect(await problemsWith(perThread, caseOf("Telegram", "deletion-without-a-chat"))).toEqual(["step 4: MessageDeleted arrived without its thread, and messageIds does not say that an id is unique in the whole account"]);
+  });
+
+  test("is an entry of capabilities.json, which the bridge of the platform has to have", async () => {
+    const own: Candidate = { ...defaultCandidate, platforms: ["Signal"] };
+    const bridgeCase = caseOf("Signal", "program-of-its-own");
+    expect(await problemsWith(own, bridgeCase)).toEqual(['capabilities.json.runtime: expected "process", got "library"']);
+    expect(await problemsWith({ ...own, bridge: { ...chatBridge, capabilities: { ...capabilities, runtime: "process" } } }, bridgeCase)).toEqual([]);
+  });
+
+  test("is a gap, which may name more kinds than the case and not fewer", async () => {
+    const naming = (...changeKinds: readonly [Change["_tag"], ...Change["_tag"][]]) => reporting((event) => (event._tag === "SyncGap" ? { ...event, changeKinds } : event));
+    const bridgeCase = caseOf("Telegram", "gap-after-a-long-absence");
+    expect(await problemsWith(naming("MessageEdited", "MessageCreated"), bridgeCase)).toEqual([]);
+    expect(await problemsWith(naming("MessageEdited"), bridgeCase)).toEqual(['step 8: arrived.event.changeKinds[0]: expected "MessageCreated", got "MessageEdited"']);
+  });
+
+  test("is a channel for reading only, which offers no writes", async () => {
+    const silent = changing((change) => {
+      if (change._tag !== "ThreadUpdated") return change;
+      const { capabilities: _, ...info } = change.info;
+      return { ...change, info };
+    });
+    const [problem, ...more] = await problemsWith(silent, caseOf("Discord", "channel-for-reading-only"));
+    expect(more).toEqual([]);
+    expect(problem).toBe('step 2: arrived.change.info.capabilities: expected ["download","fetchMessage","getThread","history"], got nothing');
+  });
+
+  test("is an id with 64 bits, which a number of JavaScript cannot hold", async () => {
+    const rounded = changing((change) => (change._tag === "MessageCreated" ? { ...change, message: { ...change.message, id: MessageId.make(String(Number(change.message.id))) } } : change));
+    expect(await problemsWith(rounded, caseOf("Threema", "ids-with-64-bits"))).toEqual(['step 2: arrived.change.message.id: expected "9007199254740993", got "9007199254740992"']);
+  });
+
+  test("is a mailbox with new numbers, whose checkpoints begin again", async () => {
+    const kept = reporting((event) => (event._tag === "Batch" && event.checkpoint !== undefined ? { ...event, checkpoint: { ...event.checkpoint, epoch: "e1" } } : event));
+    expect(await problemsWith(kept, caseOf("E-mail", "mailbox-renumbered"))).toEqual(["step 10: Batch breaks the contract: the checkpoint of account follows null, and the saved one is 4392"]);
+  });
+
+  test("is an address that the server names, which the next connection uses", async () => {
+    const steady = candidateWith({ connect: (host, checkpoints) => chatBridge.connect({ ...host, webSocket: (address, options) => host.webSocket(address.replace("node-7.", ""), options) }, checkpoints) });
+    expect(await problemsWith(steady, caseOf("Discord", "address-for-a-new-connection"))).toEqual(["step 9: answer.answer: expected 1, got 0"]);
   });
 });
 

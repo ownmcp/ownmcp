@@ -20,6 +20,7 @@
   "signIn": { "pages": [], "schemes": [] },
   "requests": [
     { "purpose": "messages", "method": "GET", "destination": "wss://chat.invented.example" },
+    { "purpose": "messages at a named server", "method": "GET", "destination": "wss://*.chat.invented.example" },
     { "purpose": "reads", "method": "GET", "destination": "https://chat.invented.example" },
     { "purpose": "writes", "method": "POST", "destination": "https://chat.invented.example" },
     { "purpose": "files", "method": "GET", "destination": "https://*.files.invented.example" }

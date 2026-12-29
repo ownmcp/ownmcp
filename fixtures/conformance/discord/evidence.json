@@ -1,0 +1,95 @@
+{
+  "format": "ownmcp.evidence",
+  "version": 1,
+  "entries": [
+    {
+      "id": "discord-thread-in-a-channel-of-a-server",
+      "suite": "cases.json",
+      "case": "thread-in-a-channel-of-a-server",
+      "caseSha256": "5d2ac9ce913d275a2ed1ce4817b2b04bf740c41928447b4af9314a94ebd03d79",
+      "expectation": {
+        "basis": "A row holds no content of another kind.",
+        "sha256": "f4634e58ef8a91195492097b24f15d3aa40420276d42fcb8eedef20df38baff8"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://docs.discord.com/developers/topics/threads"
+      },
+      "assertions": [
+        {
+          "provider": "Discord Developer Documentation",
+          "surface": "https://docs.discord.com/developers/topics/threads",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "guild_id, parent_id",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "discord-channel-for-reading-only",
+      "suite": "cases.json",
+      "case": "channel-for-reading-only",
+      "caseSha256": "186b019bd86d83d3b3d2f24801c85b4d59ac272c274d5d3fb65881156410a05a",
+      "expectation": {
+        "basis": "`capabilities` in `ThreadInfo`",
+        "sha256": "099c5dfc7cae58811e9a1898a4184196becb34cd229bb5908dfaebe67d04c493"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://docs.discord.com/developers/topics/permissions, https://docs.discord.com/developers/topics/threads"
+      },
+      "assertions": [
+        {
+          "provider": "Discord Developer Documentation",
+          "surface": "https://docs.discord.com/developers/topics/permissions",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "VIEW_CHANNEL, SEND_MESSAGES",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        },
+        {
+          "provider": "Discord Developer Documentation",
+          "surface": "https://docs.discord.com/developers/topics/threads",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "SEND_MESSAGES_IN_THREADS",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "discord-address-for-a-new-connection",
+      "suite": "cases.json",
+      "case": "address-for-a-new-connection",
+      "caseSha256": "3c67dd72f91b22b013d2016a92cfa76c8179f11fe714e344f7ce3ed4209e1091",
+      "expectation": {
+        "basis": "`https://*.cdn.example.com` is every server under that name, for hosts that a server names later.",
+        "sha256": "7ed21b42b997495bcfaf91b5a4fecc5221c9f5f56279949d28b78a11f679eb6e"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://docs.discord.com/developers/events/gateway"
+      },
+      "assertions": [
+        {
+          "provider": "Discord Developer Documentation",
+          "surface": "https://docs.discord.com/developers/events/gateway",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "resume_gateway_url",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

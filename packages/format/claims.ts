@@ -112,9 +112,8 @@ export const judgeClaims = (cases: ReadonlyMap<string, HeldCase>, { entries }: C
     return { entries: checked, uncovered: [...held.keys()].filter((name) => !named.has(name)) } satisfies ClaimReport;
   }).pipe(Effect.provide(Digest.layerWebCrypto));
 
+export const heldCases = (recipe: CompiledRecipe, cases: ReadonlyArray<ReplayCase>): Effect.Effect<ReadonlyMap<string, HeldCase>> =>
+  Effect.map(runCases(recipe, cases), (verdicts) => new Map(cases.map((replayCase, index) => [`${replayCase.tool}/${replayCase.id}`, { value: replayCase, expectation: expectationOf(replayCase), passed: verdicts[index]?.passed === true }] as const)));
+
 export const checkClaims = (recipe: CompiledRecipe, cases: ReadonlyArray<ReplayCase>, claims: Claims, now: number) =>
-  Effect.gen(function* () {
-    const verdicts = yield* runCases(recipe, cases);
-    const held = new Map(cases.map((replayCase, index) => [`${replayCase.tool}/${replayCase.id}`, { value: replayCase, expectation: expectationOf(replayCase), passed: verdicts[index]?.passed === true }] as const));
-    return yield* judgeClaims(held, claims, now, { owner: "recipe", command: "recipe test" });
-  });
+  Effect.flatMap(heldCases(recipe, cases), (held) => judgeClaims(held, claims, now, { owner: "recipe", command: "recipe test" }));

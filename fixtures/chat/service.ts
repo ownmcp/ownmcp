@@ -3,6 +3,8 @@ import { Happening, type Sent } from "./happening.ts";
 
 export const socketOrigin = "wss://chat.invented.example";
 
+export const namedAddress = (host: string) => socketOrigin.replace("//", `//${host}.`);
+
 export const callOrigin = "https://chat.invented.example";
 
 export const fileHosts = "https://*.files.invented.example";
@@ -11,9 +13,9 @@ export const clientHeader = "x-invented-client";
 
 export const Pushed = Schema.Struct({ number: Schema.Int, happening: Happening, again: Schema.optionalKey(Schema.Literal(true)) });
 
-export const Welcome = Schema.Struct({ welcome: Schema.Literal(true) });
+export const Welcome = Schema.Struct({ welcome: Schema.Literal(true), numbering: Schema.String });
 
-export const Hello = Schema.Struct({ hello: Schema.Struct({ token: Schema.NullOr(Schema.String), after: Schema.NullOr(Schema.String), signsIn: Schema.Boolean }) });
+export const Hello = Schema.Struct({ hello: Schema.Struct({ token: Schema.NullOr(Schema.String), after: Schema.NullOr(Schema.Struct({ numbering: Schema.String, place: Schema.String })), signsIn: Schema.Boolean }) });
 
 const FromClient = Schema.Union([Hello, Schema.Struct({ took: Schema.Int }), Schema.Struct({ secrets: Schema.Record(Schema.String, Schema.String) })]);
 
@@ -32,6 +34,8 @@ export interface Service {
   readonly play: (happening: Happening) => Effect.Effect<void>;
   readonly count: (path: string) => number;
   readonly calls: () => number;
+  readonly atNamedAddress: () => number;
+  readonly open: () => number;
 }
 
 const unreadable = () => new Response('{"id":', { headers: { "content-type": "application/json" } });
@@ -45,6 +49,10 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
     let token: string | null = firstToken;
     let retired: string | null = null;
     let online = true;
+    let numbering = "e1";
+    let isUnlocked = false;
+    let atNamedAddress = 0;
+    const sockets = new Set<Bun.ServerWebSocket<undefined>>();
     let number = 0;
     let socket: Bun.ServerWebSocket<undefined> | undefined;
     let greeted = Promise.withResolvers<void>();
@@ -69,7 +77,8 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       return done;
     };
 
-    const welcome = (after: string | null) => {
+    const welcome = (held: (typeof Hello.Type)["hello"]["after"]) => {
+      const after = held === null || held.numbering !== numbering ? null : held.place;
       const from = after === null ? 0 : log.findIndex(({ place }) => place === after) + 1;
       if (after !== null && from === 0) void push({ _tag: "EventsMissed" });
       for (const { happening } of after === null ? [] : log.slice(from)) void push(happening, true);
@@ -86,6 +95,11 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       return Response.json({ ...(id === undefined ? {} : { id }), ...(at === undefined ? {} : { at }), ...(reference === undefined ? {} : { reference }) });
     };
 
+    const readable = ({ hides, text, ...sent }: Sent): Sent => {
+      if (hides !== "pin") return { ...sent, ...(hides === undefined ? {} : { hides }), ...(text === undefined ? {} : { text }) };
+      return isUnlocked && text !== undefined ? { ...sent, text } : { ...sent, hides: "key" };
+    };
+
     const older = async (request: Request) => {
       const { chat, before, limit } = decodeOlder(await request.json());
       const history = held.get(chat);
@@ -94,7 +108,8 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       const newestFirst = history.messages;
       const from = before === null ? 0 : newestFirst.findIndex(({ id }) => id === before) + 1;
       const page = newestFirst.slice(from, from + limit);
-      return Response.json({ messages: page, reached: page.at(-1)?.id ?? before, more: from + page.length < newestFirst.length });
+      const more = from + page.length < newestFirst.length;
+      return Response.json({ messages: page.map(readable), reached: page.at(-1)?.id ?? before, more, ...(history.starts === undefined || more ? {} : { starts: history.starts }) });
     };
 
     const renew = async (request: Request) => {
@@ -140,9 +155,15 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
 
     const hello = ({ token: given, after, signsIn }: (typeof Hello.Type)["hello"]) => {
       if (!signsIn && (given === null || given !== token || given === retired)) return void socket?.send(JSON.stringify({ number: 0, happening: { _tag: "SessionEnded", why: "signed_out" } }));
-      socket?.send(JSON.stringify({ welcome: true }));
+      socket?.send(JSON.stringify({ welcome: true, numbering }));
       welcome(after);
       greeted.resolve();
+    };
+
+    const hungUp = () => {
+      socket = undefined;
+      for (const done of taken.values()) done();
+      greeted = Promise.withResolvers<void>();
     };
 
     const server = yield* Effect.acquireRelease(
@@ -155,23 +176,26 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
             counts.set(url.pathname, (counts.get(url.pathname) ?? 0) + 1);
             if (url.pathname !== "/socket") return answer(request, url);
             if (!online || request.headers.get(clientHeader) === null) return new Response("", { status: 503 });
-            return listening.upgrade(request) ? undefined : new Response("", { status: 400 });
+            if (!listening.upgrade(request)) return new Response("", { status: 400 });
+            if (`wss://${url.host}` !== socketOrigin) atNamedAddress += 1;
+            return undefined;
           },
           websocket: {
             open: (opened) => {
               socket = opened;
+              sockets.add(opened);
             },
             message: (_, text) => {
               const frame = decodeClient(JSON.parse(String(text)));
               if ("hello" in frame) return hello(frame.hello);
               if ("took" in frame) return taken.get(frame.took)?.();
-              if (asked !== undefined && frame.secrets[asked.secret] !== asked.accepts) void push(asked);
+              if (asked === undefined) return;
+              if (frame.secrets[asked.secret] === asked.accepts) isUnlocked ||= asked.unlocks === true;
+              else void push(asked);
             },
             close: (closed) => {
-              if (socket !== closed) return;
-              socket = undefined;
-              for (const done of taken.values()) done();
-              greeted = Promise.withResolvers<void>();
+              sockets.delete(closed);
+              if (socket === closed) hungUp();
             },
           },
         }),
@@ -197,6 +221,9 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
           return void files.set(happening.id, { address: `https://${happening.host}.${happening.outside === true ? "elsewhere" : "files.invented"}.example/${happening.id}`, content: happening.content });
         case "AnswerHeld":
           return void answers.set(happening.operation, happening.answer);
+        case "Renumbered":
+          numbering = happening.numbering;
+          return void log.splice(0);
         case "ConnectionLost":
           online = false;
           return void socket?.close();
@@ -210,7 +237,11 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       if (happening._tag === "TokenEnds") renewal = happening;
       if (happening._tag === "SignedIn") token = happening.token;
       await greeted.promise;
-      return push(happening);
+      await push(happening);
+      if (happening._tag !== "SessionEnded") return;
+      const over = socket;
+      hungUp();
+      over?.close();
     };
 
     return {
@@ -218,5 +249,7 @@ export const startService = ({ token: firstToken = null }: { readonly token?: st
       play: (happening) => Effect.promise(() => play(happening)),
       count: (path) => counts.get(path) ?? 0,
       calls: () => [...counts.values()].reduce((sum, count) => sum + count, 0),
+      atNamedAddress: () => atNamedAddress,
+      open: () => sockets.size,
     };
   });

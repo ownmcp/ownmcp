@@ -9,7 +9,7 @@ import type { WriteOutcome, WriteRequestId } from "@ownmcp/bridge-sdk/post";
 import { Cause, DateTime, Deferred, Duration, Effect, Option, Queue, type Redacted, Redacted as Secret, Schema, type Scope, Stream } from "effect";
 import capabilities from "./capabilities.json";
 import { type Happening, type Mark, Sent } from "./happening.ts";
-import { callOrigin, clientHeader, Pushed, socketOrigin, Welcome } from "./service.ts";
+import { callOrigin, clientHeader, type Hello, namedAddress, Pushed, socketOrigin, Welcome } from "./service.ts";
 
 const platform = capabilities.descriptor.platform;
 
@@ -25,7 +25,9 @@ const sessionKey = "session";
 
 const renewalKey = "renewal";
 
-const epoch = "e1";
+const readOnly = ["history", "fetchMessage", "download", "getThread"] as const;
+
+const covered = capabilities.reads.flatMap((read) => read.covered);
 
 const bytesOf = (session: Session) => new TextEncoder().encode(Schema.encodeSync(Session)(session));
 
@@ -37,11 +39,11 @@ const failure = (op: string, reason: ChatError.ChatErrorReason) => new ChatError
 
 const away = (op: string) => failure(op, new ChatError.PlatformUnavailable({ retry: "retry" }));
 
-const opened = (host: Host, hello: { readonly token: string | null; readonly after: string | null; readonly signsIn: boolean }) =>
+const opened = (host: Host, hello: (typeof Hello.Type)["hello"], origin = socketOrigin) =>
   Effect.gen(function* () {
     const frames = yield* Queue.unbounded<Frame, Cause.Done>();
     const socket = yield* Effect.acquireRelease(
-      Effect.sync(() => host.webSocket(`${socketOrigin}/socket`, { headers: { [clientHeader]: "1" } })),
+      Effect.sync(() => host.webSocket(`${origin}/socket`, { headers: { [clientHeader]: "1" } })),
       (held) => Effect.sync(() => held.close()),
     );
     socket.addEventListener("open", () => socket.send(JSON.stringify({ hello })));
@@ -119,12 +121,13 @@ const messageOf = (known: Known, { chat, id, at, from, name, mine, text = "", ma
   };
 };
 
-const threadOf = (known: Known, { chat, kind, name, topic, under }: Extract<Happening, { readonly _tag: "ChatSeen" }>): ThreadInfo => ({
+const threadOf = (known: Known, { chat, kind, name, topic, under, readOnly: isReadOnly }: Extract<Happening, { readonly _tag: "ChatSeen" }>): ThreadInfo => ({
   thread: addressIn(known.host, chat),
   kind,
   ...(name === undefined ? {} : { name }),
   ...(topic === undefined ? {} : { topic }),
   ...(under === undefined ? {} : { parent: { kind: under.kind, id: ThreadId.make(under.id) } }),
+  ...(isReadOnly === undefined ? {} : { capabilities: readOnly }),
 });
 
 const occurred = ({ event, at }: { readonly event?: string; readonly at?: string }) => ({ ...(event === undefined ? {} : { occurrence: OccurrenceId.make(event) }), ...(at === undefined ? {} : { timestamp: instant(at) }) });
@@ -203,7 +206,7 @@ const eventOf = (known: Known, happening: Happening, again: boolean, checkpoint?
   }
 };
 
-const Older = Schema.Union([Schema.Struct({ later: Schema.Literal(true) }), Schema.Struct({ messages: Schema.Array(Sent), reached: Schema.NullOr(Schema.String), more: Schema.Boolean })]);
+const Older = Schema.Union([Schema.Struct({ later: Schema.Literal(true) }), Schema.Struct({ messages: Schema.Array(Sent), reached: Schema.NullOr(Schema.String), more: Schema.Boolean, starts: Schema.optionalKey(Schema.String) })]);
 
 const Accepted = Schema.Struct({ id: Schema.optionalKey(Schema.String), at: Schema.optionalKey(Schema.String), reference: Schema.optionalKey(Schema.String) });
 
@@ -223,7 +226,10 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     const { who } = session;
     const known: Known = { host, mine: new Set([who]) };
     let isUp = true;
-    let reached = checkpoints.find((checkpoint) => checkpoint.scope === "account" && checkpoint.epoch === epoch)?.value ?? null;
+    const held = checkpoints.find((checkpoint) => checkpoint.scope === "account");
+    let after = held === undefined ? null : { numbering: held.epoch, place: held.value };
+    let numbering = held?.epoch;
+    let origin = socketOrigin;
     const events = yield* Queue.unbounded<BridgeEvent>();
     const report = (event: BridgeEvent) => Effect.asVoid(Queue.offer(events, event));
 
@@ -246,14 +252,14 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
     });
 
     const checkpointOf = (happening: Happening): Checkpoint | undefined => {
-      if (!("place" in happening) || happening.place === undefined) return undefined;
-      const checkpoint = { scope: "account", epoch, after: reached, value: happening.place };
-      reached = happening.place;
+      if (!("place" in happening) || happening.place === undefined || numbering === undefined) return undefined;
+      const checkpoint = { scope: "account", epoch: numbering, after: after?.place ?? null, value: happening.place };
+      after = { numbering, place: happening.place };
       return checkpoint;
     };
 
     const listen = Effect.gen(function* () {
-      const { frames, send } = yield* opened(host, { token, after: reached, signsIn: false });
+      const { frames, send } = yield* opened(host, { token, after, signsIn: false }, origin);
       for (;;) {
         const taken = yield* Effect.option(Queue.take(frames));
         if (Option.isNone(taken)) return "lost" as const;
@@ -262,10 +268,16 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
           yield* host.store.transact([renewalKey], () => ({ remove: [renewalKey], result: undefined }));
           isUp = true;
           yield* report({ _tag: "Health", state: "ready" });
+          if (after !== null && after.numbering !== frame.numbering) {
+            yield* report({ _tag: "SyncGap", source: "repair", changeKinds: ["MessageCreated"] });
+            after = null;
+          }
+          ({ numbering } = frame);
           continue;
         }
         const { happening, number, again = false } = frame;
         if (happening._tag === "TokenEnds") yield* renewed;
+        if (happening._tag === "AddressNamed") origin = namedAddress(happening.host);
         const event = eventOf(known, happening, again, checkpointOf(happening));
         if (event !== undefined) yield* report(event);
         yield* send({ took: number });
@@ -287,7 +299,15 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         const before = from === undefined ? null : typeof from === "string" ? from : from.messageId;
         const older = yield* read("history", Older, "/older", { request: id, chat: thread.id, before, limit });
         if ("later" in older) return { _tag: "Pending", request: id };
-        return { _tag: "Page", rows: older.messages.map((message) => messageOf(known, message)), ...(older.reached === null ? {} : { reached: Position.make(older.reached) }), more: older.more ? "yes" : "no" };
+        const rows = older.messages.map((message) => messageOf(known, message));
+        const newest = before ?? rows[0]?.id ?? older.starts;
+        return {
+          _tag: "Page",
+          rows,
+          ...(older.reached === null ? {} : { reached: Position.make(older.reached) }),
+          more: older.more ? "yes" : "no",
+          ...(older.starts === undefined || newest === undefined ? {} : { coverage: { from: Position.make(older.starts), to: Position.make(newest), covered } }),
+        };
       });
 
     const write = (path: string, id: WriteRequestId, thread: ThreadAddress, body: Schema.JsonObject): Effect.Effect<WriteOutcome> =>
@@ -310,7 +330,7 @@ const connect = (host: Host, checkpoints: ReadonlyArray<Checkpoint>): Effect.Eff
         }),
       ).pipe(bounded({ maxBytes, attachment }));
 
-    const ChatSeen = Schema.Struct({ chat: Schema.String, kind: Schema.Literals(["channel", "thread", "direct"]), name: Schema.optionalKey(Schema.String), topic: Schema.optionalKey(Schema.String), under: Schema.optionalKey(Schema.Struct({ kind: Schema.Literals(["space", "thread"]), id: Schema.String })) });
+    const ChatSeen = Schema.Struct({ chat: Schema.String, kind: Schema.Literals(["channel", "thread", "direct"]), name: Schema.optionalKey(Schema.String), topic: Schema.optionalKey(Schema.String), under: Schema.optionalKey(Schema.Struct({ kind: Schema.Literals(["space", "thread"]), id: Schema.String })), readOnly: Schema.optionalKey(Schema.Literal(true)) });
 
     return {
       events: Stream.fromQueue(events),

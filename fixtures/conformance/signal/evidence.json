@@ -1,0 +1,141 @@
+{
+  "format": "ownmcp.evidence",
+  "version": 1,
+  "entries": [
+    {
+      "id": "signal-program-of-its-own",
+      "suite": "cases.json",
+      "case": "program-of-its-own",
+      "caseSha256": "7ba9e924c5ce85733fdb46bb8b58c0589f630c681dab90f6b84f27c0d6d3fd48",
+      "expectation": {
+        "basis": "E-mail over IMAP, Signal with its own program and iMessage with its local files need one more port.",
+        "sha256": "2f9a3364517cd9e1ccbf4816a3097694fec1238c79685afdc61d2078d179405e"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "signal-cli@41123fcce38d533dafe17c104818c8a7aebb03b5/man/signal-cli-jsonrpc.5.adoc"
+      },
+      "assertions": [
+        {
+          "provider": "signal-cli",
+          "surface": "man/signal-cli-jsonrpc.5.adoc",
+          "sourceRevision": "41123fcce38d533dafe17c104818c8a7aebb03b5",
+          "field": "the program answers JSON-RPC on its standard streams or a socket",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "signal-message-known-by-author-and-time",
+      "suite": "cases.json",
+      "case": "message-known-by-author-and-time",
+      "caseSha256": "850b6ba475340f94d223d21f945939fe59e40635932f060d0aa9d33eeaf27d75",
+      "expectation": {
+        "basis": "A bridge links a message to a write by an id, never by equal text, author or time.",
+        "sha256": "c9d0cd82099c37af6c3ada15ee0ec6797ff4cb6a035a059eecc0a26a11c1657d"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "signal-cli@41123fcce38d533dafe17c104818c8a7aebb03b5/man/signal-cli.1.adoc"
+      },
+      "assertions": [
+        {
+          "provider": "signal-cli",
+          "surface": "man/signal-cli.1.adoc",
+          "sourceRevision": "41123fcce38d533dafe17c104818c8a7aebb03b5",
+          "field": "--target-author, --target-timestamp",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "signal-state-for-each-recipient",
+      "suite": "cases.json",
+      "case": "state-for-each-recipient",
+      "caseSha256": "9b3aa1b81b209fa14e9b4bc826e5d56a0857c3128119a397121d86a47f112801",
+      "expectation": {
+        "basis": "Later facts are events: `PostLinked` names the message, `PostUpdated` has the state for each recipient.",
+        "sha256": "bbfd1244904a45f8a4649fb07437390a72d8942cf9e1e3f6b003691ec996a035"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "signal-cli@41123fcce38d533dafe17c104818c8a7aebb03b5/src/main/java/org/asamk/signal/json/JsonReceiptMessage.java"
+      },
+      "assertions": [
+        {
+          "provider": "signal-cli",
+          "surface": "src/main/java/org/asamk/signal/json/JsonReceiptMessage.java",
+          "sourceRevision": "41123fcce38d533dafe17c104818c8a7aebb03b5",
+          "field": "when, isDelivery, isRead, isViewed, timestamps",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "signal-history-starts-with-the-link",
+      "suite": "cases.json",
+      "case": "history-starts-with-the-link",
+      "caseSha256": "03362d4c1ee180be898b414d09e9ff6cc3855573689a87a24635e43b0f962f05",
+      "expectation": {
+        "basis": "`coverage` says which range is complete.",
+        "sha256": "1f5ebe3fc4bc8098781450d8b40d2b1751b077462eb64a57340462dd70482ee0"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://signal.org/blog/a-synchronized-start-for-linked-devices/"
+      },
+      "assertions": [
+        {
+          "provider": "Signal Blog",
+          "surface": "https://signal.org/blog/a-synchronized-start-for-linked-devices/",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "a start with new messages alone",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "signal-chats-brought-along",
+      "suite": "cases.json",
+      "case": "chats-brought-along",
+      "caseSha256": "a17273938490786d5668c1b169525b2f97f9a433d82c832dfb945dc9667e0a54",
+      "expectation": {
+        "basis": "Messages that a provider sends after a new link have no request.",
+        "sha256": "598fee64d4a9ab601c027d7408104b8743bf9a737c259045519da83d13f30990"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://signal.org/blog/a-synchronized-start-for-linked-devices/"
+      },
+      "assertions": [
+        {
+          "provider": "Signal Blog",
+          "surface": "https://signal.org/blog/a-synchronized-start-for-linked-devices/",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "the choice to bring the chats along",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

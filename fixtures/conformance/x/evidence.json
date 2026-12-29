@@ -1,0 +1,68 @@
+{
+  "format": "ownmcp.evidence",
+  "version": 1,
+  "entries": [
+    {
+      "id": "x-pin-unlocks-the-session",
+      "suite": "cases.json",
+      "case": "pin-unlocks-the-session",
+      "caseSha256": "40a238736dc7d85c321fa219f1dac6e9c0635e7f03663bf1a68559359b775db1",
+      "expectation": {
+        "basis": "If a session needs a new sign-in or a PIN, the bridge reports `signed_out` or `locked`, and the engine asks the person.",
+        "sha256": "c4cf46e63379d92638739fcafb366883688eb88f5178b08098b29bd45e3c4625"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://docs.x.com/xchat/handling-private-keys"
+      },
+      "assertions": [
+        {
+          "provider": "X Developer Platform",
+          "surface": "https://docs.x.com/xchat/handling-private-keys",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "the passcode on a new device, and the attempts that are left",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    },
+    {
+      "id": "x-keys-only-with-the-pin",
+      "suite": "cases.json",
+      "case": "keys-only-with-the-pin",
+      "caseSha256": "96babf2433a42e58536ec4bfbab9bbc5aacef9c0d4af3c7de2f401c28e413e7a",
+      "expectation": {
+        "basis": "A message that expires, that a person can open once, or that the bridge cannot show has its id, its thread and its time, and no text, preview or file.",
+        "sha256": "e3ca95fd9ccca1a9a64d9d1d98c0f704a266e0c783f12e208e6ee2af93ff6042"
+      },
+      "integrationRevision": "bridge-sdk draft",
+      "transformationRevision": "written by hand",
+      "maintainer": "ownmcp",
+      "source": {
+        "class": "publication",
+        "reference": "https://docs.x.com/xchat/handling-private-keys, https://docs.x.com/xchat/cryptography-primer"
+      },
+      "assertions": [
+        {
+          "provider": "X Developer Platform",
+          "surface": "https://docs.x.com/xchat/handling-private-keys",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "the keys come back only with the passcode",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        },
+        {
+          "provider": "X Developer Platform",
+          "surface": "https://docs.x.com/xchat/cryptography-primer",
+          "sourceRevision": "read on 2026-12-29",
+          "field": "recovering on a new device",
+          "readAt": "2026-12-29T00:00:00Z",
+          "reviewBy": "2027-03-29T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}
