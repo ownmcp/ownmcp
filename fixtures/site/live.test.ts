@@ -72,8 +72,10 @@ describe("fixture site live connections", () => {
     const { a, b } = { a: await openAll(site.transportOrigin), b: await openAll(site.transportOrigin, "b") };
     try {
       await run(direct(site.live));
-      for (const { gateway } of [a, b]) gateway.send(1, JSON.stringify({ op: 1, d: 1 }));
-      await run(site.live.until((connections) => connections.filter(({ received }) => received.length === 2).length === 2));
+      for (const [before, { gateway }] of [b, a].entries()) {
+        gateway.send(1, JSON.stringify({ op: 1, d: 1 }));
+        await run(site.live.until((connections) => connections.filter(({ received }) => received.length === 2).length === before + 1));
+      }
       const seen = await run(site.live.connections);
       const sent = (account: "a" | "b") => seen.flatMap((connection) => (connection.account === account ? [connection.sent.length] : []));
       expect({ a: sent("a"), b: sent("b") }).toEqual({ a: [...expected.a], b: [...expected.b] });
