@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Arborist from "@npmcli/arborist";
@@ -102,9 +102,11 @@ describe("a resolution by npm", () => {
       writeFile(path.join(above, "package.json"), JSON.stringify({ private: true, workspaces: ["*/project"] })),
       writeFile(path.join(folder, "package.json"), JSON.stringify({ private: true, dependencies: { "@evex-dev/app": "1.0.0" } })),
     ]);
+    const linked = path.join(work, "linked");
+    await symlink(above, linked, "junction");
     credentials.length = 0;
     const inherited = { ...process.env, HOME: home, USERPROFILE: home, npm_config_legacy_peer_deps: "true", NPM_CONFIG_USERCONFIG: path.join(home, ".npmrc") };
-    expect(await resolvedPaths(folder, { inherited, temporary: above })).toEqual(["node_modules/@evex-dev/app", "node_modules/asked-peer"]);
+    expect(await resolvedPaths(folder, { inherited, temporary: linked })).toEqual(["node_modules/@evex-dev/app", "node_modules/asked-peer"]);
     expect({ foreign, sent: credentials.filter((credential) => credential !== null), asked: credentials.length > 0 }).toEqual({ foreign: [], sent: [], asked: true });
   }, 180_000);
 });

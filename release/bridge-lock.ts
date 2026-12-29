@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Arborist, { type Node } from "@npmcli/arborist";
@@ -25,7 +25,7 @@ type Variables = Readonly<Record<string, string | undefined>>;
 const lockfiles = ["package.json", "package-lock.json"] as const;
 
 export const resolveLockfile = async (folder: string, { registry = npmRegistry, inherited = process.env, environment = {}, temporary = tmpdir() }: { readonly registry?: string; readonly inherited?: Variables; readonly environment?: Variables; readonly temporary?: string } = {}) => {
-  const work = await mkdtemp(path.join(temporary, "bridge-lockfile-"));
+  const work = await mkdtemp(path.join(await realpath(temporary), "bridge-lockfile-"));
   try {
     const [project, user, global] = ["project", "user.npmrc", "global.npmrc"].map((name) => path.join(work, name)) as [string, string, string];
     await Promise.all([mkdir(project), writeFile(user, ""), writeFile(global, "")]);
