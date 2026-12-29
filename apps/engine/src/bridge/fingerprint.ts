@@ -43,6 +43,9 @@ export const contentsOf = (members: readonly Member[]): Pick<Placement, "files" 
   return { files: files.length, wasm };
 };
 
+export const lockedMembers = (placement: Placement, bytes: Uint8Array): Result.Result<readonly Member[], ArchiveRefusal | "contents"> =>
+  Result.flatMap(openArchive(placement, bytes), (members) => (Bun.deepEquals(contentsOf(members), { files: placement.files, wasm: placement.wasm }) ? Result.succeed(members) : Result.fail("contents")));
+
 export const lockedFingerprint = ({ path, archive, files, wasm }: Placement): Fingerprint => ({ path, archive: archive.digest, files, wasm });
 
 export const fingerprintOf = (placement: Placement, bytes: Uint8Array): Result.Result<Fingerprint, ArchiveRefusal> => Result.map(openArchive(placement, bytes), (members) => lockedFingerprint({ ...placement, ...contentsOf(members) }));
